@@ -160,6 +160,9 @@ impl Sessions {
             browsers.close().await;
         }
         self.jobs.close();
+        if drained && matches!(ending, Ending::Restart | Ending::Replace) {
+            self.background_history.hand_off();
+        }
         // Restart depends on runtime teardown, not upload storage availability.
         drained
     }

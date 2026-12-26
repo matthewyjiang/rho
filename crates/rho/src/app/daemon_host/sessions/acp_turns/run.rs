@@ -155,6 +155,12 @@ impl AcpTurns {
                     // The calls of rho's tools the agent makes once it
                     // leaves plan mode run in the mode it leaves for.
                     if let Some(plan) = asks.answered(answer, allowed) {
+                        // Exclude steers above their cap before either the
+                        // served tools or the agent learns of the approval.
+                        {
+                            let _turn = view.session.turn();
+                            view.session.feed.update_permission_mode(plan.mode().into());
+                        }
                         if let Some(served) = served.as_mut() {
                             served.leave_plan(plan.mode()).await;
                         }
@@ -183,6 +189,10 @@ impl AcpTurns {
                 Heard::Asked(_) => {}
             }
         }
+        // An approval the agent never took changes no later turn.
+        if left_plan_for.is_none() && mode == PermissionMode::Plan {
+            view.session.feed.update_permission_mode(mode.into());
+        }
         let Told { said, prompted } = of_run;
         let ended = ran
             .map_err(|error| failed(format!("{error:#}")))
@@ -191,9 +201,13 @@ impl AcpTurns {
                 if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
                     unkept.keep();
                 }
-                (status, said, left_plan_for)
+                (status, said)
             });
-        RunEnd { prompted, ended }
+        RunEnd {
+            prompted,
+            left_plan_for,
+            ended,
+        }
     }
 }
 
@@ -201,11 +215,12 @@ impl AcpTurns {
 pub(super) struct RunEnd {
     /// Whether the run sent the agent its prompt.
     pub(super) prompted: bool,
-    /// Its final status, what was said in it after its prompt (its replies,
-    /// one for each of its turns that gave one, and the steers the agent
-    /// took), and the mode a plan the person approved moved it to; or why
-    /// it failed to run.
-    pub(super) ended: Result<(RunStatus, Vec<Message>, Option<PermissionMode>), wire::TurnError>,
+    /// The mode a plan the person approved moved it to.
+    pub(super) left_plan_for: Option<PermissionMode>,
+    /// Its final status, and what was said in it after its prompt (its
+    /// replies, one for each of its turns that gave one, and the steers the
+    /// agent took); or why it failed to run.
+    pub(super) ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
 }
 
 /// The user message a steer the agent took saves as, if `event` shows one:

@@ -15,7 +15,7 @@
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use rho_protocol::{self as wire, ErrorCode, PromptedBy, RpcError};
+use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
 use rho_sdk::{StopReason, UserInput};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use uuid::Uuid;
@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{self, Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -67,6 +67,16 @@ const CHANNEL_COMMANDS: CommandSet = CommandSet {
     agents: Hosting::Refused,
     sessions_label: "sessions that answer in a Discord channel",
 };
+
+impl NextTurn {
+    /// No turn can be for it: it waits no more, and Rho says so.
+    fn give_up(&self, bot: &Bots, channel: ChannelId) {
+        match self {
+            Self::Ask(ask) => bot.cannot_answer(channel, ask),
+            Self::Over(over) => bot.cannot_tell(over),
+        }
+    }
+}
 
 impl LoadedSession {
     /// The commands the person's prompts may be.
@@ -116,8 +126,8 @@ impl Sessions {
         // One of a channel that was removed is named no more.
         let id = parse_session(id)?;
         let loaded = || self.loaded().get(&id).cloned();
-        let is_channels = self.bot.as_ref().is_some_and(named)
-            || loaded().is_some_and(|session| session.channel().is_some());
+        let is_channels =
+            named(&self.bot) || loaded().is_some_and(|session| session.channel().is_some());
         if sender == PromptedBy::Person || !is_channels {
             return Ok(());
         }
@@ -135,13 +145,12 @@ impl Sessions {
         folder: &std::path::Path,
         opener: &Opener,
     ) -> Result<(), RpcError> {
-        // By where it is, so that a daemon with the bot off refuses it too.
         let place = crate::paths::bot_place(folder, &self.rho_home);
         let refused = match (place, opener) {
             (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
             (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
             // It would lose its folder with the bot.
-            (None, _) if bot::is_on() && crate::paths::is_in_bot(folder, &self.rho_home) => {
+            (None, _) if crate::paths::is_in_bot(folder, &self.rho_home) => {
                 "That folder is in the bot's, which goes when the bot is deleted."
             }
             (None, _) => return Ok(()),
@@ -163,7 +172,7 @@ impl Sessions {
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
         let session = self
-            .bot_session(self.bot()?, place, Presence::NobodyThere)
+            .bot_session(&self.bot, place, Presence::NobodyThere)
             .await?;
         Ok(session_to_wire(session.id.clone()))
     }
@@ -242,7 +251,7 @@ impl Sessions {
         // First, as an @ over a limit gives Rho something to say.
         let next = bot.next_turn(channel)?;
         bot.say_owed(channel).await?;
-        let Some(next) = next else {
+        let Some(mut next) = next else {
             return Ok(false);
         };
         let ask = match &next {
@@ -253,45 +262,37 @@ impl Sessions {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(%channel, %error, "could not open a channel's session");
-                match &next {
-                    NextTurn::Ask(ask) => bot.cannot_answer(channel, ask),
-                    NextTurn::Over(over) => bot.cannot_tell(over),
-                }
+                next.give_up(bot, channel);
                 return Ok(true);
             }
             Err(error) => return Err(error),
         };
         // Once a turn under way, or a compaction, let go of it.
         drop(session.engine.lock().await);
-        let asked = match &next {
-            NextTurn::Over(over) => AskedTurn {
-                prompt: over.prompt(),
-                origin: wire::MessageOrigin::session(
-                    wire::SessionId::new(&*over.session),
-                    /*title*/ None,
-                ),
-            },
-            NextTurn::Ask(ask) => match bot.read_ask(channel, ask).await {
-                Ok(Some(asked)) => asked,
-                Ok(None) => return Ok(true),
-                Err(error) if error.is_lasting() => {
-                    tracing::warn!(%channel, %error, "could not read an @");
-                    bot.cannot_answer(channel, ask);
-                    return Ok(true);
-                }
-                Err(error) => return Err(error.into()),
-            },
+        let read = match &mut next {
+            NextTurn::Over(over) => bot.read_over(channel, over).await.map(Some),
+            NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
         };
-        // Before the try, so nothing that is over by its end is missed.
+        let asked = match read {
+            Ok(Some(asked)) => asked,
+            Ok(None) => return Ok(true),
+            Err(error) if error.is_lasting() => {
+                tracing::warn!(%channel, %error, "could not read what a turn is for");
+                next.give_up(bot, channel);
+                return Ok(true);
+            }
+            Err(error) => return Err(error.into()),
+        };
         let (moved, changed) = (session.queue.moved(), bot.changed());
-        let started = self.start_bot_turn(&session, Asker::At(ask.clone()), || {
-            let answers = session.id.as_str();
-            let taken = match &next {
-                NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
-                NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
-            };
-            Ok(taken.then_some(asked))
-        });
+        let started =
+            self.start_bot_turn(&session, Asker::At(ask.clone()), /*key*/ None, || {
+                let answers = session.id.as_str();
+                let taken = match &next {
+                    NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                    NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
+                };
+                Ok(taken.then_some(asked))
+            });
         let (turn, prompt) = match started {
             Ok(Some(started)) => started,
             not_started => {
@@ -328,10 +329,10 @@ impl Sessions {
             }
         };
         if bot.wants_work(channel) {
-            let mode = self.mode_of_work(bot).await.inspect_err(|error| {
+            let modes = self.modes_of_work(bot).await.inspect_err(|error| {
                 tracing::warn!(%channel, %error, "could not tell in which mode work would run");
             });
-            bot.turn_with_work_was(channel, was, mode.ok());
+            bot.turn_with_work_was(channel, was, modes.ok());
         } else {
             bot.turn_was(channel, was);
         }
@@ -342,11 +343,13 @@ impl Sessions {
 
     /// Starts a turn of `session` that `asker` asked for, on what `take`
     /// gives, and tells once the session has that. `take` runs once nothing
-    /// refuses a turn any more, and `None` from it starts none.
+    /// refuses a turn any more, and `None` from it starts none. Nor does a
+    /// `key` that an earlier one had.
     pub(super) fn start_bot_turn(
         &self,
         session: &Arc<LoadedSession>,
         asker: Asker,
+        key: Option<IdempotencyKey>,
         take: impl FnOnce() -> Result<Option<AskedTurn>, RpcError>,
     ) -> Result<Option<(JoinHandle<TurnEnd>, PromptMessage)>, RpcError> {
         let grant = self.jobs.grant_of(&session.job).ok_or_else(stopping)?;
@@ -373,7 +376,9 @@ impl Sessions {
             let message = Arc::new(Message {
                 turn: wire::TurnId::new(Uuid::new_v4().hyphenated().to_string()),
                 earlier: Vec::new(),
-                key: KeyDigest::random(),
+                key: key
+                    .as_ref()
+                    .map_or_else(KeyDigest::random, |key| KeyDigest::of(&session.id, key)),
                 content: vec![wire::ContentBlock::Text {
                     text: prompt.clone(),
                 }],
@@ -404,7 +409,7 @@ impl Sessions {
                     self.background_history.prompted(&session.id);
                     (turn, message, prompt)
                 }
-                // With no key and no wake wait it starts, or is refused.
+                // Sent before with its key. There is no wake wait.
                 Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait => {
                     return Ok(None)
                 }

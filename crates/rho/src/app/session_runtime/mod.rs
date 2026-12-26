@@ -90,6 +90,7 @@ mod title;
 mod tool_sources;
 mod tree;
 mod turn;
+mod turn_anchor;
 mod workflow;
 mod workspace_rewind;
 
@@ -520,9 +521,9 @@ impl SessionRuntime {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
     }
 
-    /// The processes an earlier daemon's end took from the session.
-    pub(crate) fn lost_processes(&self) -> Option<&crate::app::lost_processes::LostInbox> {
-        self.build.host.lost_processes.as_ref()
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) fn lost_work(&self) -> Option<&crate::app::lost_work::LostInbox> {
+        self.build.host.lost_work.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

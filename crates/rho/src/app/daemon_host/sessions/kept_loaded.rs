@@ -15,6 +15,9 @@ const LONG: Duration = Duration::from_secs(60 * 60);
 pub(super) enum KeptBy {
     /// A turn or a subagent writes the session.
     Turn,
+    /// Its last turn ended, and a lookup of its branch's pull request has
+    /// yet to say whether that marks it done.
+    Settling,
     /// A settings change or a delete holds it.
     Hold,
     /// A guest link shares it.

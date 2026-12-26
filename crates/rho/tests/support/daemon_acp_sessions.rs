@@ -944,8 +944,9 @@ pub(super) async fn new_claude_session(
 }
 
 /// The environment of a client whose `claude-agent-acp` plays `script`, a
-/// file among the committed ones in `tests/fixtures/claude_acp`, signed
-/// in, appending what it heard and answered to [`fake_claude_journal`].
+/// file among the committed ones in `tests/fixtures/claude_acp`, or one by
+/// its absolute path, signed in, appending what it heard and answered to
+/// [`fake_claude_journal`].
 pub(super) fn fake_claude_playing(sandbox: &Sandbox, script: &str) -> ClientEnvironment {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_acp");
     let bin = sandbox.workspace.parent().unwrap().join("fake-claude-bin");

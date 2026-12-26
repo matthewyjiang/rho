@@ -5,12 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_spelled, reconcile_all_workspaces, summary_from_row, workspace_key, SessionSummary,
-    SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
+    open_spelled, reconcile_all_workspaces, still_saved, summary_from_row, workspace_key,
+    RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH,
+    SUMMARY_COLUMNS,
 };
 
 /// Where a saved session works, and which session it works for.
@@ -52,6 +53,63 @@ pub(in crate::session) fn workplace(
     Ok(workplace)
 }
 
+/// The sessions of the rows `filter`, a `where` clause or nothing, selects.
+///
+/// In no order, for the caller to sort once it released `connection`: a row
+/// carries whole messages, and a sort of those in SQL outgrows the
+/// connection's page cache and goes through temporary files.
+pub(super) fn read_unsorted(
+    connection: &Connection,
+    spelling: &RootSpelling,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<SessionSummary>> {
+    let mut statement =
+        connection.prepare(&format!("select {SUMMARY_COLUMNS} from sessions {filter}"))?;
+    let summaries = statement
+        .query_map(params, |row| summary_from_row(spelling, row))?
+        .collect();
+    #[cfg(test)]
+    SQL_SORTS.with(|sorts| {
+        let sorted = statement.get_status(rusqlite::StatementStatus::Sort);
+        sorts.borrow_mut().push(sorted);
+    });
+    summaries
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often each [`read_unsorted`] of this thread sorted in SQL.
+    pub(super) static SQL_SORTS: std::cell::RefCell<Vec<i32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One row of each file, the newest and then the one of the first `cwd`, in
+/// [`sort_newest_first`]'s order. Compares text, as SQL would: [`Path`]
+/// orders `/a/b` before `/a-b`.
+pub(super) fn one_row_per_file(mut summaries: Vec<SessionSummary>) -> Vec<SessionSummary> {
+    summaries.sort_by(|left, right| {
+        left.path
+            .as_os_str()
+            .cmp(right.path.as_os_str())
+            .then_with(|| right.updated_at.cmp(&left.updated_at))
+            .then_with(|| left.cwd.as_os_str().cmp(right.cwd.as_os_str()))
+    });
+    summaries.dedup_by(|later, kept| later.path.as_os_str() == kept.path.as_os_str());
+    sort_newest_first(&mut summaries);
+    summaries
+}
+
+/// Newest first, then by id, then by workspace, as the catalog pages them.
+pub(super) fn sort_newest_first(summaries: &mut [SessionSummary]) {
+    summaries.sort_by(|left, right| {
+        (right.updated_at, right.created_at)
+            .cmp(&(left.updated_at, left.created_at))
+            .then_with(|| left.id.cmp(&right.id))
+            .then_with(|| left.cwd.as_os_str().cmp(right.cwd.as_os_str()))
+    });
+}
+
 /// Lists sessions across every workspace under `session_root`.
 ///
 /// Reconciles the global index against on-disk units in one pass, then reads
@@ -62,26 +120,13 @@ pub(in crate::session) fn list_all_sessions(
 ) -> anyhow::Result<Vec<SessionSummary>> {
     reconcile_all_workspaces(session_root)?;
     let index = open_spelled(session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
-    let mut statement = connection.prepare(&format!(
-        "select {SUMMARY_COLUMNS}
-         from (
-             select {SUMMARY_COLUMNS},
-                    row_number() over (
-                        partition by path
-                        order by updated_at desc, cwd asc
-                    ) as rn
-             from sessions
-         )
-         where rn = 1
-         order by updated_at desc, created_at desc, id asc"
-    ))?;
-    let rows = statement.query_map([], |row| summary_from_row(&index.spelling, row))?;
-    Ok(rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|summary| summary.path.exists())
-        .collect())
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let summaries = read_unsorted(&connection, &index.spelling, "", [])?;
+    let summaries = still_saved(connection, summaries, |summary| &summary.path);
+    Ok(one_row_per_file(summaries))
 }
 
 /// The saved sessions `parent` owns, oldest first: those whose header names
@@ -113,11 +158,9 @@ pub(in crate::session) fn child_summaries(
     let rows = statement.query_map(params![workspace_key(&parent.cwd), parent.id], |row| {
         summary_from_row(&index.spelling, row)
     })?;
-    Ok(rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|summary| summary.path.exists())
-        .collect())
+    let summaries = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    Ok(still_saved(connection, summaries, |summary| &summary.path))
 }
 
 /// Returns index summaries whose id starts with `id_prefix` (any workspace).
@@ -147,11 +190,9 @@ pub(in crate::session) fn summaries_matching_id_prefix(
     let rows = statement.query_map(params![id_prefix], |row| {
         summary_from_row(&index.spelling, row)
     })?;
-    let summaries = rows
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|summary| summary.path.exists())
-        .collect();
+    let summaries = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    let summaries = still_saved(connection, summaries, |summary| &summary.path);
     Ok(prefer_exact(summaries, id_prefix, |summary| {
         Some(summary.id.clone())
     }))

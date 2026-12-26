@@ -29,9 +29,7 @@ use std::{
 
 use rho_protocol::{SessionId, TriggerTarget};
 use rho_sdk::{
-    tool::{
-        OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata, ToolOutput,
-    },
+    tool::{OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata},
     CapabilityRequest, CapabilitySource, PathScope, SessionControlAction, SessionControlTarget,
 };
 use serde_json::{json, Map, Value};
@@ -41,7 +39,7 @@ use crate::{
         agent_concurrency::AgentConcurrency,
         peer_sessions::PeerInbox,
         session_control::{
-            self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
+            self, ActedOn, Action, Caller, ControlError, Limits, Ran, DAEMON_MAX_SESSIONS,
         },
     },
     caller_context::{Access, CallerContext},
@@ -148,7 +146,6 @@ pub(super) async fn prepare<'a>(
         tool_workspace: workspace.cloned(),
         ..caller(SessionId::new(session), environment, limits)?
     };
-    let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call {
         action,
         arguments,
@@ -173,8 +170,6 @@ pub(super) async fn prepare<'a>(
     {
         return Err(ToolError::new(ToolErrorKind::InvalidArguments, "quiet_handoff needs the sole blocked session that woke this lead; use prompt for ordinary follow-up"));
     }
-    // Another machine's daemon tells this one of no turn yet.
-    let told = told && !checked.remote();
     let (capability, metadata) = match checked.acted_on() {
         None => {
             let root = root
@@ -202,7 +197,7 @@ pub(super) async fn prepare<'a>(
         move |context| {
             Box::pin(async move {
                 let run = core.run(&caller, checked);
-                let value = match action.needs() {
+                let Ran { result, news } = match action.needs() {
                     // A wait or read stops with the tool. An action runs to
                     // its end, so a session it opened is never left behind
                     // unreported, or uncounted against the caller's cap.
@@ -215,15 +210,10 @@ pub(super) async fn prepare<'a>(
                     Access::Write => run.await,
                 }
                 .map_err(tool_error)?;
-                let mut text = serde_json::to_string_pretty(&value)
-                    .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-                if told {
-                    text.push_str("\nrho tells you when this turn ends or asks a question.");
-                }
                 if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
                     inbox.resumed(call);
                 }
-                Ok(ToolOutput::text(text))
+                Ok(super::answer::output(action, result, news))
             })
         },
     ))
@@ -310,12 +300,16 @@ pub(in crate::tools) async fn ended_trigger_target(
 /// each action's use in its description, as [`describe`] words it. The
 /// core's schema carries its protocol docs, which a model does not need:
 /// each argument keeps the first sentence of its own, and [`compact`] drops
-/// the rest.
+/// the rest. `steer` is left out, though a call may still name it: `prompt`
+/// does what it does, and starts a turn when none runs.
 pub(super) fn extend_schema(schema: &mut Value) {
     // Each argument's descriptions, by the actions that give them, in
     // action order.
     let mut uses: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
     for action in Action::ALL {
+        if action == Action::Steer {
+            continue;
+        }
         let mut own = Value::Object(action.input_schema());
         let defs = own.get("$defs").cloned().unwrap_or(Value::Null);
         inline_refs(&mut own, &defs);
@@ -475,7 +469,7 @@ fn strip_inner_docs(fields: &mut Map<String, Value>) {
 
 /// Drops the [doc keywords](is_doc_keyword) of `schema` and every schema
 /// inside it.
-fn strip_docs(schema: &mut Value) {
+pub(super) fn strip_docs(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
             fields.retain(|key, _| !is_doc_keyword(key));
@@ -599,6 +593,8 @@ pub(super) fn tool_error(error: ControlError) -> ToolError {
         | ControlError::UnknownSession(_)
         | ControlError::Folder(_)
         | ControlError::NotSteerable(_)
+        | ControlError::NotTaken { .. }
+        | ControlError::MaybeSent { .. }
         | ControlError::PeerConversationLimit { .. }
         | ControlError::Machine(_)
         | ControlError::Daemon(_)

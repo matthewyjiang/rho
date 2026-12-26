@@ -147,6 +147,9 @@ mod message_origins;
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
 
+#[cfg(unix)]
+#[path = "support/daemon_linked_bot.rs"]
+mod linked_bot;
 #[path = "support/daemon_queue.rs"]
 mod queue;
 

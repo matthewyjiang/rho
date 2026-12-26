@@ -15,9 +15,9 @@
 use std::sync::Arc;
 
 use rho_protocol::{
-    ErrorCode, IdleWake, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError, SessionId,
-    SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse, SessionPromptSentParams,
-    SessionPromptSentResponse, SessionSetup, TurnId,
+    ErrorCode, IdleWake, MessageOrigin, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError,
+    SessionId, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
+    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
@@ -169,6 +169,8 @@ impl Sessions {
         let from_person = query.from_person();
         let from = query.from;
         let unattended = query.unattended;
+        // Only a linked machine says that its person approved the work.
+        let for_bot = query.for_bot.filter(|_| limit.is_some());
         let params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
@@ -237,6 +239,10 @@ impl Sessions {
         } else if unattended {
             with = with.watched_like(None);
         }
+        let is_for_bot = for_bot.is_some();
+        let written_by = for_bot
+            .map(|work| MessageOrigin::approved_work(work.asker, work.task))
+            .or(written_by);
         let mut message = Message {
             turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
             earlier: Vec::new(),
@@ -254,7 +260,7 @@ impl Sessions {
             timeout_ms: params.timeout_ms,
             answers,
             unattended,
-            kept,
+            kept: kept && !is_for_bot,
             owed: key.as_ref().is_some_and(PeerInbox::may_claim),
             sent_ms: unix_ms(),
             brought: Some(Brought {
@@ -273,6 +279,21 @@ impl Sessions {
                     &with,
                     FirstTurn::Prompt,
                     |session, turn| {
+                        if is_for_bot {
+                            if let Some(limit) = limit {
+                                if !self.jobs.started_from(&session.job, &limit.peer) {
+                                    return Err(limit.refused("it did not start this session"));
+                                }
+                            }
+                            if turn.keys.sent_before(&message.key).is_none()
+                                && self.has_begun(&session.id)
+                            {
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!("session {} was told something else first", session.id),
+                                ));
+                            }
+                        }
                         let entered = self.take_prompt(session, turn, &message, limit)?;
                         // As it is first sent, also when it has to wait: how
                         // what runs now ends is no more for the bot's asker.
@@ -288,7 +309,10 @@ impl Sessions {
                         );
                         if new && prompted_by == PromptedBy::Person {
                             self.background_history.prompted(&session.id);
-                            self.person_wrote_in(&session.id);
+                        }
+                        let by_owner = matches!(message.owner, Owner::Machine(_)) && !is_for_bot;
+                        if new && (by_owner || prompted_by == PromptedBy::Person) {
+                            self.person_wrote_in(session);
                         }
                         Ok(entered)
                     },
@@ -579,6 +603,7 @@ impl Sessions {
                 .replace(grant::carrying(&grant, &with.environment));
         }
         turn.active = Some(id.clone());
+        turn.end_settling();
         turn.cancel = CancellationToken::new();
         turn.stopped = false;
         turn.kind = TurnKind::Prompt;

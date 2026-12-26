@@ -185,11 +185,18 @@ impl Daemon {
         if let Some(link) = current.as_ref().filter(|link| link.is_alive()) {
             return Ok(Arc::clone(link));
         }
+        let link = self.open(daemon_cli::connect_with(reach, self.connect_as).await?);
+        *current = Some(Arc::clone(&link));
+        Ok(link)
+    }
+
+    /// The link on `connection`, whose notifications it routes.
+    fn open(&self, connection: Connection) -> Arc<Link> {
         let Connection {
             client,
             notifications,
             hello,
-        } = daemon_cli::connect_with(reach, self.connect_as).await?;
+        } = connection;
         let closed = CancellationToken::new();
         let (fences, fence_receiver) = mpsc::unbounded_channel();
         tokio::spawn(tokio::task::unconstrained(route(
@@ -204,7 +211,7 @@ impl Daemon {
         let applies_setup_models = features.contains(&DaemonFeature::SetupModels);
         let follows_jobs = features.contains(&DaemonFeature::JobChanges);
         let steers_attachments = features.contains(&DaemonFeature::SteerAttachments);
-        let link = Arc::new(Link {
+        Arc::new(Link {
             client,
             daemon: hello.daemon,
             skew: hello.skew,
@@ -215,9 +222,15 @@ impl Daemon {
             steers_attachments,
             closed,
             fences,
-        });
-        *current = Some(Arc::clone(&link));
-        Ok(link)
+        })
+    }
+
+    /// A daemon already reached on `connection`, never started.
+    #[cfg(test)]
+    pub(crate) fn connected(connection: Connection) -> Self {
+        let mut daemon = Self::for_frontend_if_running();
+        *daemon.link.get_mut() = Some(daemon.open(connection));
+        daemon
     }
 
     /// The open connection, if there is one; never connects. For requests
@@ -409,6 +422,16 @@ async fn route(
     if let Some(login) = login {
         let _ = login.send(LoginEvent::Lost);
     }
+    release_fences(fences).await;
+}
+
+/// Lets go of every fence still in the channel, also one that is being sent
+/// right now. Dropping the receiver alone can miss that one: it would stay in
+/// the channel for as long as its [`Link`] lives, and whoever sent it would
+/// wait forever.
+async fn release_fences(mut fences: mpsc::UnboundedReceiver<oneshot::Sender<()>>) {
+    fences.close();
+    while fences.recv().await.is_some() {}
 }
 
 fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
@@ -500,3 +523,7 @@ fn deliver(routes: &Mutex<Routes>, notification: DaemonNotification) {
 fn lock(routes: &Mutex<Routes>) -> std::sync::MutexGuard<'_, Routes> {
     routes.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;

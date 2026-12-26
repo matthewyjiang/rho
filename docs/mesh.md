@@ -115,7 +115,7 @@ Allow it, then link again with a new string.
 
 Each machine decides what each linked machine may do **on it**, and enforces it. It reads as a sentence: "mac may start sessions here, up to Bypass, in any folder."
 
-- **Start sessions**: start, prompt, steer, cancel and answer sessions here. Without it, the machine may only list, read, search and wait for them. Links get session control only, never terminals, files, settings or secrets, with one exception: the settings a person shares between their machines, once a person turned sharing on here ([Shared settings](#shared-settings)). They pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
+- **Start sessions**: start, prompt, cancel and answer sessions here. Without it, the machine may only list, read, search and wait for them. Your private chat with the [bot](/bot) here is never among them. Links get session control only, never terminals, files, settings or secrets, with two exceptions. One is the settings a person shares between their machines, once a person turned sharing on here ([Shared settings](#shared-settings)). The other is the other machine's [bot](/bot#folders-it-can-read): it may read the folders its owner chose for a channel, only where that machine may start sessions. They pair no device beyond vouching for one, which this machine accepts only while the link may do all a new link may ([Vouching for a device](#vouching-for-a-device)).
 - **Up to** a permission mode: the most permissive mode a session it starts here runs in. From least to most permissive, the modes are Plan, Supervised, Allow edits, Auto and Bypass. A session it starts opens in the lower of the mode it would have had and this one. A start may ask for a mode, but only one no more permissive than the mode the session would open in; a looser one is refused.
 - **In** folders: any folder, or only the folders you name on this machine, each with everything under it.
 
@@ -136,11 +136,11 @@ A linked machine reaches this one over the link the two keep ([Staying connected
 
 ## Driving another machine's sessions
 
-An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `steer`, `cancel`, `wait`, `read` and `answer` take. `list` and `search` take `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
+An agent names the other machine with its `sessions` tool: `new` takes `machine`, and the session it starts there comes back as `mac:<id>`, which `prompt`, `cancel`, `wait`, `read` and `answer` take. `list` and `search` take `machine`, or `"*"` for every machine. See [Sessions on another machine](/sessions#sessions-on-another-machine).
 
 If you chose Plan for a session's children, a child it starts on a linked machine opens in **at most** Plan, even if that machine and the link both allow Bypass. The same goes for an inherited choice. The other machine uses its own settings within that limit. If the runtime offers no mode within it, the start fails.
 
-The limit goes with the start, not with later prompts or steers. It also limits sessions the child starts there. Changing the starter's choice later doesn't reach a child already on another machine. A person there can still raise the child's own mode.
+The limit goes with the start, not with later prompts. It also limits sessions the child starts there. Changing the starter's choice later doesn't reach a child already on another machine. A person there can still raise the child's own mode.
 
 The other machine holds each call to what it lets this one do. A session it starts for this machine carries this machine as its **origin**: it and every session it starts may use sessions on their own machine only, within the grant's folders and mode. So links never chain: a session one machine started on a second can't reach a third, or back. This machine keeps a record of each session its sessions started on another, in `daemon/remote-children.json` in its rho home, and lists them with its own sessions, so a client shows a worker on an asleep machine under the session that started it.
 

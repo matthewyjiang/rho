@@ -1,6 +1,7 @@
 //! What Discord sends, as far as Rho reads it.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use super::super::ids::{AccountId, ApplicationId, ChannelId, MessageId, RoleId, ServerId};
 
@@ -10,6 +11,8 @@ pub(in crate::app::bot) struct User {
     pub(in crate::app::bot) id: AccountId,
     /// Unique among people, unlike the name they show.
     pub(in crate::app::bot) username: String,
+    #[serde(default, deserialize_with = "avatar")]
+    pub(in crate::app::bot) avatar: Option<String>,
     #[serde(default)]
     pub(in crate::app::bot) bot: bool,
 }
@@ -18,6 +21,8 @@ pub(in crate::app::bot) struct User {
 pub(in crate::app::bot) struct Message {
     pub(in crate::app::bot) id: MessageId,
     pub(in crate::app::bot) author: User,
+    #[serde(default, rename = "member", deserialize_with = "member_avatar")]
+    pub(in crate::app::bot) member_avatar: Option<String>,
     #[serde(default)]
     pub(in crate::app::bot) content: String,
     #[serde(default)]
@@ -32,6 +37,22 @@ pub(in crate::app::bot) struct Message {
     /// What it replies to, unless that was deleted.
     #[serde(default)]
     pub(in crate::app::bot) referenced_message: Option<Box<Message>>,
+}
+
+// A malformed optional picture must not drop the message. Discord uses
+// 32 hex digits, with an a_ prefix for animated avatars.
+fn avatar_hash(value: &Value) -> Option<String> {
+    let hash = value.as_str()?;
+    let digits = hash.strip_prefix("a_").unwrap_or(hash);
+    (digits.len() == 32 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_owned())
+}
+
+fn avatar<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Ok(avatar_hash(&Value::deserialize(input)?))
+}
+
+fn member_avatar<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Ok(avatar_hash(&Value::deserialize(input)?["avatar"]))
 }
 
 /// A file with a message.

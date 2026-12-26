@@ -29,6 +29,9 @@
 //! notice of its end. One naming another machine's session is refused, and
 //! a session of this machine it names, as a bare `from`, is ignored.
 //!
+//! A prompt that starts work of its bot ([`SessionPromptQuery::for_bot`])
+//! names no sender, and only a session it started here takes one.
+//!
 //! It starts a session with no session of its own in the call, as an
 //! outside agent's call there does, by naming itself
 //! ([`SessionNewQuery::started_by_machine`]), which the session's job
@@ -44,18 +47,19 @@ use rho_protocol::{
         SESSION_PROMPT, SESSION_QUEUE_READ, SESSION_QUEUE_REMOVE, SESSION_STEER,
     },
     BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedReadParams, BotLinkedReadResponse,
-    DaemonId, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter, RpcError,
-    SessionAddress, SessionAnswerQuestionByAgentParams, SessionAnswerQuestionByAgentResponse,
-    SessionAnswerQuestionParams, SessionAnswerQuestionResponse, SessionCancelParams,
-    SessionCancelResponse, SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId,
-    SessionNewQuery, SessionNewResponse, SessionPromptAnswer, SessionPromptQuery,
-    SessionQueueMessageParams, SessionQueueReadResponse, SessionQueueRemoveResponse,
-    SessionSteerQuery, SessionSteerResponse,
+    ContentBlock, DaemonId, DaemonIdentity, ErrorCode, LinkGrant, LinkedService, MachineStarter,
+    RpcError, SessionAddress, SessionAnswerQuestionByAgentParams,
+    SessionAnswerQuestionByAgentResponse, SessionAnswerQuestionParams,
+    SessionAnswerQuestionResponse, SessionCancelParams, SessionCancelResponse,
+    SessionEvidenceParams, SessionEvidenceResponse, SessionGrant, SessionId, SessionNewQuery,
+    SessionNewResponse, SessionPromptAnswer, SessionPromptQuery, SessionQueueMessageParams,
+    SessionQueueReadResponse, SessionQueueRemoveResponse, SessionSteerQuery, SessionSteerResponse,
 };
 
 use super::{load_links, Mesh};
 use crate::{
     app::{
+        bot::FirstMessage,
         daemon_host::{
             auth::off_workers,
             sessions::{Asker, Opener, RemoteStarter, SessionLimit, Sessions, Workspace},
@@ -307,6 +311,12 @@ impl LinkedService for Mesh {
         mut query: SessionPromptQuery,
     ) -> Result<SessionPromptAnswer, RpcError> {
         let (sessions, mut limit) = self.driving(peer, SESSION_PROMPT).await?;
+        if query.for_bot.is_some() && query.from_address.is_some() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "from_address and for_bot each say whose prompt it is; send one",
+            ));
+        }
         limit.sender = query
             .from_address
             .take()
@@ -318,6 +328,12 @@ impl LinkedService for Mesh {
         sessions.reached_by(&query.params.session, &limit).await?;
         query.from = None;
         query.params.grant = Some(bounded(query.params.grant.take(), &limit));
+        // Written here, so that the model gets what the person reads.
+        if let Some(work) = query.for_bot.take() {
+            let first = FirstMessage::from_linked(*work, &limit.machine);
+            query.params.content = vec![ContentBlock::Text { text: first.prompt }];
+            query.for_bot = Some(Box::new(first.work));
+        }
         sessions.prompt_within(query, Some(&limit)).await
     }
 

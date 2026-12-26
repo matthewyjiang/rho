@@ -302,7 +302,7 @@ async fn list_jobs<Svc: Service>(
     match watch {
         Some(watch) => {
             let outbox = responder.outbox.clone();
-            forwarders.watch_jobs(watch, finished, outbox, move |list| {
+            forwarders.watch_jobs(watch, query, outbox, move |list| {
                 responder.send(encode_result::<JobList>(&list.clone().listed(finished)));
             });
         }

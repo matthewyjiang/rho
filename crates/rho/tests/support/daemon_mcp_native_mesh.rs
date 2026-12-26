@@ -115,13 +115,14 @@ impl Linked {
     }
 
     /// [`Self::start`] with the default grant, and `a` dialing `b`'s bridge
-    /// through a [`Gate`], which is open.
-    async fn start_gated() -> (Self, Gate) {
+    /// through a [`Gate`], which is open and `hides` a feature of `b`'s, if
+    /// one is named.
+    async fn start_gated(hides: Option<&'static str>) -> (Self, Gate) {
         let b = Sandbox::new();
         b.set_permission_mode("bypass");
         let b_client = b.start_titling_daemon("tool-call").await;
         let served = serve_restartable_bridge(&b).await;
-        let gate = Gate::before(&b, &served.1).await;
+        let gate = Gate::before_hiding(&b, &served.1, hides).await;
         gate.open();
         let linked = Self::link(b, b_client, served, LinkGrant::default(), Caller::Session).await;
         (linked, gate)
@@ -361,15 +362,9 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     let prompted = linked
         .ask(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}))
         .await;
-    // Steerable once its turn reads input, past its start.
-    let steered = linked
-        .a
-        .poll_until("the worker's turn to take a steer", async || {
-            linked
-                .ask(json!({"action": "steer", "session": worker, "prompt": "hurry"}))
-                .await
-                .ok()
-        })
+    // Its turn starts or runs by now, so this one joins it.
+    let joined = linked
+        .ask(json!({"action": "prompt", "session": worker, "prompt": "hurry"}))
         .await;
     let cancelled = linked
         .ask(json!({"action": "cancel", "session": worker}))
@@ -422,13 +417,13 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     assert_eq!(
         (
             prompted.map(|prompted| prompted["session"].clone()),
-            steered["session"].clone(),
+            joined.map(|joined| (joined["session"].clone(), joined["turn"].clone())),
             cancelled.map(|cancelled| cancelled["session"].clone()),
             ended["state"].clone(),
         ),
         (
             Ok(json!(worker)),
-            json!(worker),
+            Ok((json!(worker), json!("joined"))),
             Ok(json!(worker)),
             json!("cancelled"),
         )
@@ -445,7 +440,7 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
 // Owner: session-control router fan-out, through two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_of_every_machine_names_one_it_cannot_reach() {
-    let (linked, gate) = Linked::start_gated().await;
+    let (linked, gate) = Linked::start_gated(/*hides*/ None).await;
     let workspace = linked.b.workspace.canonicalize().unwrap();
     let worker = started(
         &linked

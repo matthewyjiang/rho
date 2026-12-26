@@ -14,10 +14,11 @@ use super::{
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     removal::Removal,
-    service::{At, Refused},
+    service::{At, Refused, SavedTalk},
     there::FolderThere,
     work::Started,
 };
+use crate::paths::BotPlace;
 
 impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
@@ -77,6 +78,23 @@ impl Record {
     pub(super) fn name(&self) -> Result<&str, Refused> {
         let bot = self.bot.as_ref().ok_or(Refused::NoBot)?;
         Ok(&bot.name)
+    }
+
+    /// The talk that `session` is in `place`. A subagent works in the talk's
+    /// folder too and is none.
+    pub(super) fn talk(&self, session: &str, place: BotPlace) -> Option<SavedTalk> {
+        let bot = self.bot.as_ref()?;
+        let (own, channel) = match place {
+            BotPlace::Chat => (bot.chat.as_ref()?, None),
+            BotPlace::Channel(id) => {
+                let channel = bot.discord.as_ref()?.channels.get(&ChannelId(id))?;
+                (&channel.talk.as_ref()?.session, Some(channel.name.clone()))
+            }
+        };
+        (own == session).then(|| SavedTalk {
+            bot: bot.name.clone(),
+            channel,
+        })
     }
 
     /// The bot on Discord, for all that needs it there.

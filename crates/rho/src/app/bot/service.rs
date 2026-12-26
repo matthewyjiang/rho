@@ -83,6 +83,8 @@ pub(crate) enum Refused {
          the most there can be"
     )]
     TooManyOpen,
+    #[error("that session does other work of the bot's already")]
+    OtherWork,
     #[error("this question is not open any more")]
     NotAsked,
     #[error("this is being started already")]
@@ -153,8 +155,25 @@ fn saved(rho_home: &Path) -> Record {
     state_file::read(&file, "a bot's record").unwrap_or_default()
 }
 
+/// A session in which the machine's bot talks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedTalk {
+    /// What the bot is called.
+    pub(crate) bot: String,
+    /// The name of the channel it answers in; none in the private chat.
+    pub(crate) channel: Option<String>,
+}
+
+/// The talk that `session` is, which works in `workspace`.
+pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
+    let rho_home = crate::paths::rho_dir().ok()?;
+    // The folder first, which spares other sessions the read.
+    let place = crate::paths::bot_place(workspace, &rho_home)?;
+    saved(&rho_home).talk(session, place)
+}
+
 /// Whether `session`, which works in `workspace`, is the private chat of this
-/// machine's bot. A subagent of the chat works there too and is not.
+/// machine's bot.
 pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
     let Ok(rho_home) = crate::paths::rho_dir() else {
         return false;
@@ -203,6 +222,7 @@ pub(super) struct Shared {
     pub(super) signed_in: Notify,
     /// Told when a server is to be looked at or a channel's history read.
     pub(super) behind: Notify,
+    pub(super) question_read: Notify,
     /// Told when an @ starts to wait, or the record changes otherwise.
     changed: Notify,
     /// Held while a channel's session is found or started.
@@ -220,6 +240,7 @@ pub(super) struct State {
 
 /// What Rho knows until it stops.
 pub(super) struct Live {
+    pub(super) recent: super::continuity::Recent,
     /// Asks Discord as the bot, once its token was read.
     pub(super) api: Option<Arc<Api>>,
     pub(super) connection: BotConnection,
@@ -240,6 +261,7 @@ pub(super) struct Live {
     pub(super) attended: BTreeSet<ChannelId>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+    pub(super) refreshing: Option<ServerId>,
     /// Why what was removed could not all be deleted at the last try.
     pub(super) removal_failed: Option<String>,
 }
@@ -257,6 +279,7 @@ pub(super) struct LiveServer {
     pub(super) name: String,
     /// The bot's own role there.
     pub(super) role: Option<RoleId>,
+    pub(super) avatars: super::backlog::MemberAvatars,
 }
 
 /// How the messages of a channel are read: from its history once, then as
@@ -322,6 +345,7 @@ impl Live {
 impl Default for Live {
     fn default() -> Self {
         Self {
+            recent: Default::default(),
             api: None,
             connection: BotConnection::Connecting,
             servers: BTreeMap::new(),
@@ -331,6 +355,7 @@ impl Default for Live {
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
             attended: BTreeSet::new(),
+            refreshing: None,
             removal_failed: None,
         }
     }
@@ -383,6 +408,7 @@ impl Bots {
             reading: tokio::sync::Mutex::default(),
             signed_in: Notify::new(),
             behind: Notify::new(),
+            question_read: Notify::new(),
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
             deciding: Mutex::default(),
@@ -419,6 +445,14 @@ impl Bots {
             if *record != before {
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                let previous = before.bot.as_ref().and_then(|bot| bot.chat.as_ref());
+                if previous.is_some()
+                    && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref())
+                {
+                    live.recent = Default::default();
+                } else {
+                    live.recent.retain_linked(record);
+                }
                 // Told of a change that is taken back, one who retries it
                 // would do so without a pause.
                 self.tell_changed();
@@ -441,7 +475,7 @@ impl Bots {
     }
 
     fn save(&self, record: &Record) -> io::Result<()> {
-        state_file::write(&self.0.file, record).map_err(io::Error::other)
+        state_file::write_over_leftover(&self.0.file, record).map_err(io::Error::other)
     }
 
     /// Saves how far the channels were read as the daemon stops, which a

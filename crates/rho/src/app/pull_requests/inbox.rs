@@ -129,6 +129,7 @@ pub(crate) struct ListedPullRequest {
     pub(crate) url: String,
     pub(crate) origin: LinkOrigin,
     pub(crate) watched: bool,
+    pub(crate) comments_paused: bool,
     /// rho's last read of it; `None` before the first.
     pub(crate) last_read: Option<LastRead>,
     /// Why the last read of it failed, if it did.
@@ -319,8 +320,10 @@ impl PullRequestInbox {
     /// the session's own, or in each it holds, and links the pull request it
     /// finds as a tick's lookup would (see
     /// `poller::link_branch_pull_requests`). Nothing for a shared checkout,
-    /// or one on no branch to look up.
-    pub(crate) async fn look_up_own_branches(&self, checkout: Checkout, now: u64) {
+    /// or one on no branch to look up. Whether the forge answered for each: a
+    /// branch it didn't answer for may have a pull request nothing links.
+    #[must_use]
+    pub(crate) async fn look_up_own_branches(&self, checkout: Checkout, now: u64) -> bool {
         let each = match checkout {
             Checkout::Repos { repos, .. } => repos.into_iter().map(|repo| repo.checkout).collect(),
             branch @ Checkout::Branch { .. } => vec![branch],
@@ -329,17 +332,19 @@ impl PullRequestInbox {
             | Checkout::NoForge { .. }
             | Checkout::DefaultBranch { .. } => Vec::new(),
         };
+        let mut answered = true;
         for checkout in each {
             if let Checkout::Branch {
                 worktree: Worktree::Own { added_at },
                 ..
             } = checkout
             {
-                self.shared
-                    .look_up_own_branch(&self.session, checkout, added_at, now)
-                    .await;
+                let looked =
+                    (self.shared).look_up_own_branch(&self.session, checkout, added_at, now);
+                answered &= looked.await.is_ok();
             }
         }
+        answered
     }
 
     /// The PR `target` names in the session's workspace, as
@@ -393,7 +398,8 @@ impl PullRequestInbox {
             .shared
             .read_detail(&pr, now)
             .await
-            .map_err(|error| refusal(error, &pr.repo.host))?;
+            .map_err(|error| refusal(error, &pr.repo.host))?
+            .detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {
             let watching = self.watching(&state.sessions, &pr)?;
@@ -557,6 +563,8 @@ impl PullRequestInbox {
                     origin: link.origin,
                     watched: link.watch.is_some(),
                     last_read,
+                    comments_paused: link.watch.is_some()
+                        && snapshot.is_some_and(|read| read.viewer_unavailable()),
                     trouble: snapshot
                         .and_then(|snapshot| snapshot.trouble.as_ref())
                         .map(ToString::to_string),

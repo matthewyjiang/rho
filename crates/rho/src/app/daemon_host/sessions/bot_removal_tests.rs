@@ -18,7 +18,7 @@ use crate::{
 
 fn sessions(home: &Path, bots: Bots) -> Arc<Sessions> {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
-    Sessions::with_bot(jobs, home, ScriptedForge::new(), Some(bots))
+    Sessions::with_bot(jobs, home, ScriptedForge::new(), bots)
 }
 
 /// Whether nothing is left of `session`.

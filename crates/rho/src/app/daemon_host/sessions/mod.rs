@@ -37,14 +37,16 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
-    time::Duration,
 };
 
 use rho_protocol::{RpcError, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
-    jobs::{Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd},
+    jobs::{
+        Admission, JobEvent, JobId, JobRecord, JobRegistry, Keeping, SessionJob, TurnEnd,
+        WordChange,
+    },
     subagents::Subagents,
     wire::state_event,
 };
@@ -84,6 +86,7 @@ mod bot_hooks;
 mod bot_removal;
 mod bot_turns;
 mod bot_work;
+mod bot_work_there;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -307,7 +310,7 @@ pub(super) struct Sessions {
     /// The messages that wait in each session (see [`queue`]).
     queues: queue::Queues,
     /// The machine's bot (see [`bot`]).
-    bot: Option<crate::app::bot::Bots>,
+    bot: crate::app::bot::Bots,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// Told as a person sets whether projects' hooks are trusted.
@@ -436,6 +439,9 @@ struct LoadedSession {
     /// It as a session of the machine's bot; `None` for any other (see
     /// [`bot_turns`] and [`bot_chat`]).
     bot: Option<crate::app::bot::BotSession>,
+    /// The bot whose approved work it is to begin, unless its person wrote in
+    /// it: that is asked once more as its first turn begins (see [`bot_work`]).
+    works_for: Mutex<Option<crate::app::bot::Bots>>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -464,15 +470,6 @@ struct LoadedSession {
     /// Where its waiting spells go to push, set once the
     /// daemon loads it; a test's session has none (see [`push`]).
     push: std::sync::OnceLock<push::SessionPush>,
-}
-
-/// Times out input request `id` of `session` after `after`, unless the
-/// request closed or was held by then, or the daemon dropped the session.
-async fn time_out(session: Weak<LoadedSession>, id: rho_protocol::InputRequestId, after: Duration) {
-    tokio::time::sleep(after).await;
-    if let Some(session) = session.upgrade() {
-        session.change_inputs(|inputs| inputs.time_out(id));
-    }
 }
 
 /// Whether a session being added is new to the daemon or one it reopened,
@@ -560,6 +557,7 @@ impl LoadedSession {
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
             bot,
+            works_for: Mutex::default(),
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -593,6 +591,7 @@ impl LoadedSession {
                 active: None,
                 cancel: CancellationToken::new(),
                 stopped: false,
+                settling: None,
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,
@@ -662,6 +661,8 @@ impl LoadedSession {
         // as one whose end interrupts this turn, tells it again as the
         // starter loads (see `peer_wake`).
         let starter = told.notice();
+        let owes_another =
+            !told.reports.is_empty() && matches!(told.word, WordChange::Answered { .. });
         self.keep_reports(told.reports);
         let ended = outcome
             .clone()
@@ -685,6 +686,9 @@ impl LoadedSession {
             )
         });
         self.tell_ended(&turn, told.owed, told.end);
+        if owes_another {
+            self.tell_earlier_reports();
+        }
         if let Some((owed, end)) = prompted {
             self.tell_ended(&turn, Some(owed), Some(end));
         }
@@ -724,12 +728,12 @@ impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
     /// home, and their pull requests are read through `forges`.
-    /// `bot` is the machine's; none while that is off.
+    /// `bot` is the machine's.
     fn with_bot(
         jobs: Arc<JobRegistry>,
         rho_home: &Path,
         forges: impl Into<ForgeRegistry>,
-        bot: Option<crate::app::bot::Bots>,
+        bot: crate::app::bot::Bots,
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
@@ -769,9 +773,7 @@ impl Sessions {
             pull_requests: pull_request_wake::PullRequestWake::open(rho_home, forges),
             deleted_elsewhere: tokio::sync::Notify::new(),
             to_clear: tokio::sync::Notify::new(),
-            background_history: background_history::BackgroundHistory::open(
-                &rho_home.join("daemon"),
-            ),
+            background_history: background_history::BackgroundHistory::open(rho_home),
             hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
             index_build: search::IndexBuild::default(),
@@ -781,18 +783,6 @@ impl Sessions {
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
         })
-    }
-
-    /// What a session the daemon runs serves its tools from.
-    fn run_services(&self) -> run_services::RunServices<'_> {
-        run_services::RunServices {
-            rho_home: &self.rho_home,
-            pull_requests: &self.pull_requests,
-            triggers: &self.triggers,
-            bot: self.bot.as_ref(),
-            background_history: &self.background_history,
-            browsers: self.browsers.as_ref(),
-        }
     }
 
     /// The daemon's settings.
@@ -849,6 +839,8 @@ impl Sessions {
             ),
             None => (Vec::new(), None, Default::default()),
         };
+        // Before the lock every opening takes, and the first turn.
+        self.read_lost_runs(&session).await;
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
             job.job(),
@@ -924,7 +916,6 @@ impl Sessions {
             }
         };
         drop(choices);
-        self.background_history.wake_failed(&entry.id);
         // Never added, so nothing else holds the runtime or queues on it.
         if let Some(engine) = Arc::into_inner(entry.engine).and_then(tokio::sync::Mutex::into_inner)
         {

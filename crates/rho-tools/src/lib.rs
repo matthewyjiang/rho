@@ -19,6 +19,8 @@ mod host_files;
 mod host_terminals;
 pub mod image_format;
 mod image_preview;
+mod long_command;
+pub use long_command::{is_still_running, LongCommand, LongCommandOutput, LongCommands};
 mod long_text;
 #[doc(hidden)]
 pub use long_text::end_within;
@@ -30,6 +32,7 @@ pub use process_env::SharedProcessEnvironment;
 #[doc(hidden)]
 pub mod process_session;
 mod process_stream;
+pub use process_stream::StreamKind;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod process_supervision;

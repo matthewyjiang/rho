@@ -524,6 +524,11 @@ impl KeyBinding {
         }
     }
 
+    /// The press it stands for.
+    pub(crate) fn key(&self) -> KeyEvent {
+        KeyEvent::new(self.code, self.modifiers)
+    }
+
     pub fn matches(&self, event: KeyEvent) -> bool {
         self.modifiers == event.modifiers && key_codes_match(self.code, event.code)
     }

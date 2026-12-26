@@ -16,7 +16,7 @@ use super::{
 use crate::app::bot::{ChannelSession, ChatSession, LONGEST, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
-const REACT: &str = "react";
+pub(crate) const REACT: &str = "react";
 const START_WORK: &str = "start_work";
 
 /// The tools of a session that answers in a channel.
@@ -172,7 +172,7 @@ impl Tool for StartWork {
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
             let WantedWork { folder, task } = arguments(invocation)?;
-            output(START_WORK, self.channel.start_work(&folder, &task))
+            output(START_WORK, self.channel.start_work(&folder, &task).await)
         })
     }
 }

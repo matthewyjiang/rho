@@ -27,10 +27,10 @@ const WIDEST_BLOCK: usize = (frame_inner(MAX_WIDTH) - MARKS) / 2 - ROW_GAP - 1;
 /// What the items of one list share.
 pub(super) struct List {
     /// Cells before every item.
-    inset: usize,
-    width: usize,
+    pub(super) inset: usize,
+    pub(super) width: usize,
     /// Cells before every title, and before what is below it.
-    indent: usize,
+    pub(super) indent: usize,
     /// The width of the block. `None` where it would leave titles half of the
     /// room or less: every item then has its actions below its title.
     actions_width: Option<usize>,
@@ -41,7 +41,11 @@ impl Painter<'_> {
     /// between them, and the width the actions of each child need. It is as
     /// wide as the frame at the surface's own edges, and in line with the text
     /// around it elsewhere.
-    pub(super) fn list(&self, children: &[Node], outer: usize) -> (List, Vec<usize>) {
+    pub(super) fn list<'n>(
+        &self,
+        children: impl ExactSizeIterator<Item = &'n Node>,
+        outer: usize,
+    ) -> (List, Vec<usize>) {
         let inset = if self.margin > 0 { 0 } else { self.gutter() };
         let width = (outer + self.margin).saturating_sub(inset).max(1);
         let mut indent = 0;
@@ -68,11 +72,41 @@ impl Painter<'_> {
 
     /// Draws one item, whose actions need `needed` cells for equal shares.
     pub(super) fn collapsible(&self, item: &Node, needed: usize, list: &List) -> Block {
-        let painter = Painter { margin: 0, ..*self };
-        painter.item(item, needed, list).indented(list.inset)
+        let (title, content) = self.collapsible_parts(item, needed, list);
+        self.with_content(item, title, content)
     }
 
-    fn item(&self, item: &Node, needed: usize, list: &List) -> Block {
+    /// `closed`, the title of `item`, above `content`, which it opened to and
+    /// which comes into view with it.
+    pub(super) fn with_content(
+        &self,
+        item: &Node,
+        mut closed: Block,
+        content: Option<Block>,
+    ) -> Block {
+        if let Some(content) = content {
+            closed.append(content);
+        }
+        if matches!(item, Node::Collapsible { focus, .. } if self.is_focused(Some(*focus))) {
+            closed.focus = Some(0..closed.lines.len());
+        }
+        closed
+    }
+
+    /// One item's title with its actions, and what is open below it.
+    pub(super) fn collapsible_parts(
+        &self,
+        item: &Node,
+        needed: usize,
+        list: &List,
+    ) -> (Block, Option<Block>) {
+        let painter = Painter { margin: 0, ..*self };
+        let (title, content) = painter.item(item, needed, list);
+        let content = content.map(|content| content.indented(list.inset));
+        (title.indented(list.inset), content)
+    }
+
+    fn item(&self, item: &Node, needed: usize, list: &List) -> (Block, Option<Block>) {
         let Node::Collapsible {
             focus,
             title,
@@ -81,7 +115,7 @@ impl Painter<'_> {
             content,
         } = item
         else {
-            return self.block(item, list.width);
+            return (self.block(item, list.width), None);
         };
         let List { width, indent, .. } = *list;
         let inner = width.saturating_sub(indent).max(1);
@@ -118,17 +152,15 @@ impl Painter<'_> {
         if let Some(focus) = &mut block.focus {
             focus.end = block.lines.len();
         }
-        if let Some(content) = content {
-            // Its gutter is the last cells of the marks.
-            block.append(
-                self.block(content, inner + gutter)
-                    .indented(indent - gutter),
-            );
-        }
         if self.is_focused(Some(*focus)) {
             block.focus = Some(0..block.lines.len());
         }
-        block
+        let content = content.as_ref().map(|content| {
+            // Its gutter is the last cells of the marks.
+            self.block(content, inner + gutter)
+                .indented(indent - gutter)
+        });
+        (block, content)
     }
 
     /// `style`, bold and underlined under the keyboard: a title is not bold
@@ -192,6 +224,7 @@ impl Painter<'_> {
                 | Node::VerticalRule
                 | Node::Row { .. }
                 | Node::Column { .. }
+                | Node::LongList(_)
                 | Node::Card(_)
                 | Node::Tabs { .. }
                 | Node::Modal { .. }

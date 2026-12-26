@@ -82,6 +82,12 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         )
         .with_diagnostic(sanitize_diagnostic(&details)),
         ModelError::RetryableInvalidResponse {
+            ref error_type,
+            ref message,
+        } if error.is_empty_assistant() => {
+            ProviderError::empty_response(sanitize_diagnostic(&format!("{error_type}: {message}")))
+        }
+        ModelError::RetryableInvalidResponse {
             error_type,
             message,
         } => ProviderError::new(

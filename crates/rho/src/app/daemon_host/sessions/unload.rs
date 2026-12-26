@@ -145,6 +145,7 @@ impl Sessions {
             if let Some(guest) = turn.guest.take() {
                 guest.cancel();
             }
+            turn.end_settling();
             turn.residency = Residency::Unloaded;
         }
         true
@@ -229,6 +230,9 @@ impl Sessions {
                 Err(_) => tracing::warn!("could not retire discarded session uploads"),
             }
         }
+        if saved {
+            session.background.keep_untold();
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }
@@ -299,9 +303,11 @@ impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
     /// own; see [`Sessions::upgrade_blockers`].
     fn keeps_upgrade_waiting(&self) -> bool {
-        if self.turn().hold.is_some() {
+        let turn = self.turn();
+        if turn.hold.is_some() || turn.is_settling() {
             return true;
         }
+        drop(turn);
         match self.engine.try_lock() {
             Ok(runtime) => runtime.as_ref().is_some_and(|runtime| {
                 self.background_keeps(runtime) || (!runtime.is_saved() && self.feed.followed())
@@ -335,6 +341,7 @@ impl LoadedSession {
             .chain(self.runtime_keeps())
             .chain(self.word_keeps())
             .chain(holding([
+                (KeptBy::Settling, turn.is_settling()),
                 (KeptBy::Client, self.feed.followed()),
                 (KeptBy::QuietCompaction, self.quiet_compaction_due()),
             ]))

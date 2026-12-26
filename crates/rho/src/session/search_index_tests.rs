@@ -883,7 +883,8 @@ fn others_write_while_a_transcript_is_read() {
         let (path, other) = (root.path().to_owned(), session.clone());
         MEANWHILE.with(|slot| {
             *slot.borrow_mut() = Some(Box::new(move || {
-                assert!(TURN.try_lock().is_err(), "others here could read it too");
+                let turns = turns_of(RootSpelling::of(&path).stored_root());
+                assert!(turns.try_lock().is_err(), "others here could read it too");
                 let mut peer = open(&path).unwrap();
                 // Fail at once on a held lock.
                 peer.busy_timeout(Duration::ZERO).unwrap();
@@ -1110,14 +1111,86 @@ fn a_folder_is_looked_at_before_the_lock() {
 // Owner: search index refresh.
 #[test]
 fn waiting_for_a_turn_ends() {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let turns = Mutex::default();
+    let _turn = turns.lock().unwrap();
     let cancelled = CancellationToken::new();
     cancelled.cancel();
 
-    let mut patience = Duration::ZERO;
-    let gave_up = take_turn(&mut patience, &CancellationToken::new()).unwrap_err();
-    let stopped = take_turn(&mut patience, &cancelled).unwrap_err();
+    let gave_up = take_turn(&turns, Duration::ZERO, &CancellationToken::new()).unwrap_err();
+    let stopped = take_turn(&turns, Duration::ZERO, &cancelled).unwrap_err();
 
     let busy = |error: &anyhow::Error| crate::sqlite_support::is_lock_contention(error.as_ref());
     assert_eq!((busy(&gave_up), busy(&stopped)), (true, false));
+}
+
+// Covers: a refresh must not wait for one of another index, whose files it
+// doesn't read. Owner: search index refresh.
+#[test]
+fn a_refresh_does_not_wait_for_another_index() {
+    let (busy, root) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let turns = turns_of(RootSpelling::of(busy.path()).stored_root());
+    let _turn = turns.lock().unwrap();
+    let mut connection = open(root.path()).unwrap();
+
+    refreshed(&mut connection, root.path(), row_locations).unwrap();
+}
+
+thread_local! {
+    /// What [`before_file`] runs, for each file of a refresh on this thread.
+    static BEFORE_FILE: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
+
+/// Runs as a refresh turns to its next file.
+pub(super) fn before_file() {
+    BEFORE_FILE.with(|before| {
+        if let Some(before) = before.borrow_mut().as_mut() {
+            before();
+        }
+    });
+}
+
+// Covers: newer searches must not take the turn from a refresh between its
+// files, or it runs out of patience and the cursor never moves; one that
+// waited for it must not check the same files again. Owner: search index
+// refresh.
+#[test]
+fn a_refresh_keeps_its_turn_until_it_is_done() {
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    for text in ["firstneedle", "secondneedle"] {
+        let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+        session.append_message(&Message::user_text(text)).unwrap();
+    }
+    let mut connection = open(root.path()).unwrap();
+    let turns = turns_of(RootSpelling::of(root.path()).stored_root());
+    let (path, got_in) = (root.path().to_owned(), Arc::new(Mutex::new(Vec::new())));
+    let (entries, (started, newcomer)) = (Arc::clone(&got_in), mpsc::channel());
+    let mut started = Some(started);
+    BEFORE_FILE.with(|before| {
+        *before.borrow_mut() = Some(Box::new(move || {
+            let turn = take_turn(&turns, Duration::ZERO, &CancellationToken::new());
+            entries.lock().unwrap().push(turn.is_ok());
+            drop(turn);
+            let Some(started) = started.take() else {
+                return;
+            };
+            let (path, users) = (path.clone(), Arc::strong_count(&turns));
+            let waiting = std::thread::spawn(move || {
+                let mut connection = open(&path).unwrap();
+                refreshed(&mut connection, &path, row_locations).unwrap()
+            });
+            // It has the lock at hand, so it waits for it from here on.
+            while Arc::strong_count(&turns) == users {
+                assert!(!waiting.is_finished(), "the newcomer never waited");
+                std::thread::yield_now();
+            }
+            started.send(waiting).unwrap();
+        }));
+    });
+
+    let first = refreshed(&mut connection, root.path(), row_locations).unwrap();
+    BEFORE_FILE.with(|before| before.borrow_mut().take());
+    let second = newcomer.recv().unwrap().join().unwrap();
+
+    assert_eq!(*got_in.lock().unwrap(), [false, false]);
+    assert_eq!((first.files_checked, second.files_checked), (2, 0));
 }

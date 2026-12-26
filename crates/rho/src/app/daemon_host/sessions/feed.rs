@@ -426,6 +426,19 @@ impl Feed {
         }
     }
 
+    /// Tells attached clients the session runs in `mode` now, its other
+    /// options as they are, unless it already does.
+    pub(super) fn update_permission_mode(&self, mode: wire::PermissionMode) {
+        let mut state = self.state();
+        if state.options.permission_mode.current != mode {
+            let mut options = state.options.clone();
+            options.permission_mode.current = mode;
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
     /// Tells attached clients the session runs as agent `id` now, unless
     /// they already know: an `/agent:` rebind changes it.
     pub(super) fn update_agent(&self, id: &str) {

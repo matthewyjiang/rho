@@ -24,13 +24,17 @@ use rmcp::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    super::{job_of, native, started},
+    super::{
+        job_of,
+        joins::{blocked, blocks, times},
+        native, started,
+    },
     cut, on_b, outcome, restore,
     switch::followed,
     Caller, Linked,
 };
 use crate::mcp::{
-    bash, call, http_client, rotate,
+    bash, call, http_client, rotate, stdio_server,
     webhooks::{add_webhook, receiver},
     McpClient, Sandbox, BLOCKED, DEADLINE,
 };
@@ -471,6 +475,72 @@ async fn last_turn(sandbox: &Sandbox, session: &SessionId) -> Option<TurnId> {
         .turn
 }
 
+// Covers: `b` runs a rho from before it held a steer to a permission mode,
+// and a session there has a turn that takes messages. An agent on `a` held to
+// a mode is told to update rho on `b` when it steers that turn or its prompt
+// finds the session busy, and refused for its limit on running sessions when
+// it prompts at it; none of these messages is sent. A steer of an agent held
+// to no mode joins as before. Kills: a message an earlier rho takes whatever
+// the session's mode.
+// Owner: session-control prompt and steer (the mode-cap feature gate),
+// through two linked daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_agent_steers_only_a_linked_machine_whose_rho_checks_the_mode() {
+    let (linked, _gate) = Linked::start_gated(/*hides*/ Some("steer_mode_caps")).await;
+    let workspace = linked.b.workspace.canonicalize().unwrap();
+    let worker = started(
+        &linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": blocked().to_string()}))
+            .await,
+    );
+    blocks(&linked.b, &workspace).await;
+    // The worker's own mode, so only the older rho stands in the way.
+    let scope = json!({"access": "write", "workspaces": "any", "max_mode": "bypass"}).to_string();
+    let held: &[(&str, &str)] = &[("RHO_SESSION_SCOPE", &scope)];
+    let (free, unlimited): (&[(&str, &str)], &[&str]) = (&[], &[]);
+    let at_limit: &[&str] = &["--max-sessions", "0"];
+    let calls = [
+        ("steer", unlimited, held, "held steer"),
+        ("prompt", at_limit, held, "held at limit"),
+        ("prompt", unlimited, held, "held prompt"),
+        ("steer", unlimited, free, "free steer"),
+    ];
+
+    let mut answered = Vec::new();
+    for (tool, limits, env, text) in calls {
+        let host = stdio_server(&linked.a, "tool-call", limits, env).await;
+        let message = json!({"session": worker, "prompt": text});
+        answered.push(call(&host, tool, message).await.map(|_| ()));
+    }
+    std::fs::write(workspace.join("go"), "").unwrap();
+    linked.done(&worker).await;
+    let arrived = calls.map(|(.., text)| times(&linked.b, &on_b(&worker), text));
+
+    let refusals: Vec<_> = answered
+        .iter()
+        .map(|answer| {
+            answer.as_ref().err().map(|refusal| {
+                ["update rho on b to", "concurrent sessions budget"]
+                    .map(|why| refusal.contains(why))
+            })
+        })
+        .collect();
+    assert_eq!(
+        (refusals, arrived),
+        (
+            vec![
+                Some([true, false]),
+                Some([false, true]),
+                Some([true, false]),
+                None
+            ],
+            [0, 0, 0, 1]
+        ),
+        "{answered:?}\nb's log:\n{}",
+        linked.b.isolated.daemon_log()
+    );
+}
+
 /// What `client`'s call of `tool` with `arguments` answered, marked as a
 /// hub marks a call it forwards (`rho/forwarded`): its text, and whether it
 /// is an error.
@@ -725,6 +795,13 @@ impl HeldWorktree {
                 workspace.display()
             ),
         );
+        // The person's own setting: rho fetches with no program that only a
+        // repository's settings allow.
+        std::fs::write(
+            sandbox.isolated.home.join(".gitconfig"),
+            "[protocol \"ext\"]\n\tallow = always\n",
+        )
+        .unwrap();
         for args in [
             vec!["init", "--quiet", "--initial-branch=main"],
             vec![
@@ -737,7 +814,6 @@ impl HeldWorktree {
                 "--allow-empty",
                 "--message=first",
             ],
-            vec!["config", "protocol.ext.allow", "always"],
             vec![
                 "remote",
                 "add",

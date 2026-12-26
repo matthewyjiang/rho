@@ -189,18 +189,21 @@ fn turn_rows_join_the_nodes_that_carry_a_prompt_on() -> anyhow::Result<()> {
 fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
     let (_root, _cwd, session) = create_session();
     let said = |name: &str, text: &str| DiscordMessage::new(name, text, /*bot*/ false);
+    let mut john = said("john", "@rho why?\nnow");
+    let hash = "0123456789abcdef0123456789abcdef";
+    john.avatar_url = Some(format!("https://cdn.discordapp.com/avatars/1/{hash}.png"));
+    john.member_avatar_url = Some(format!(
+        "https://cdn.discordapp.com/guilds/50/users/1/avatars/{hash}.png"
+    ));
     let origin = MessageOrigin::discord(
         "1",
         "john",
         "agents",
-        vec![
-            said("matt", "it\rbroke\r\nagain"),
-            said("john", "@rho why?\nnow"),
-        ],
+        vec![said("matt", "it\rbroke\r\nagain"), john],
         /*older_left_out*/ false,
     );
     let marks = DisplayMarks {
-        origins: vec![(0, origin)],
+        origins: vec![(0, origin.clone())],
         ..DisplayMarks::default()
     };
     let snapshot = snapshot(
@@ -224,6 +227,7 @@ fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
     let summary = tree.summary_record(session.path(), Path::new("/"))?.summary;
     assert_eq!(summary.last_user_message, asked);
     let rows = active_display_from_tree(&tree)?;
+    assert_eq!(rows[0].message_origin.as_ref(), Some(&origin));
     let locations = vec![None; rows.len()];
     let found = search_evidence::extract(&rows, locations);
     let found: Vec<_> = found.iter().map(|found| &*found.text).collect();
