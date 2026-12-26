@@ -21,7 +21,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::watch;
 
 use super::{
-    super::jobs::{TurnEnd, WorkLeft},
+    super::jobs::{JobState, TurnEnd, WorkLeft},
     awaited::{self, AwaitedWork},
     background_history::{LoadHistory, Sighting},
     LoadedSession, Sessions,
@@ -424,6 +424,30 @@ impl LoadedSession {
     pub(super) fn report_background(&self) {
         self.feed.update_background(|| self.background.pending());
     }
+
+    /// Whether the session waits on work [`Sessions::background_list`] lists:
+    /// awaited work that runs, or that ended and has the daemon start a turn
+    /// for its result. `turn_recorded` is whether the job, read before, had a turn
+    /// under way.
+    fn awaits_work(&self, turn_recorded: bool) -> bool {
+        let wakes = self.daemon_will_wake();
+        self.feed.look_at_background(|turn_under_way, work| {
+            // It may have taken the result already, which would show the
+            // session as done between the work and its turn.
+            if turn_under_way && !turn_recorded {
+                return true;
+            }
+            let mut waited = work
+                .iter()
+                .filter(|work| wakes || work.status.is_running())
+                .peekable();
+            if waited.peek().is_none() {
+                return false;
+            }
+            let awaited = self.background.awaited();
+            waited.any(|work| awaited::awaits(awaited.as_ref(), &work.item) == Some(true))
+        })
+    }
 }
 
 impl Sessions {
@@ -468,6 +492,18 @@ impl Sessions {
             .collect();
         sessions.sort_by(|a, b| a.session.cmp(&b.session));
         wire::SessionBackgroundListAnswer::new(sessions)
+    }
+
+    /// Whether loaded session `session` waits on background work, as its job
+    /// in `rho/job/list` says; false for one not loaded. `job` is the state
+    /// that list has of the job, read before this.
+    pub(in crate::app::daemon_host) fn awaits_work(
+        &self,
+        session: &rho_sdk::SessionId,
+        job: &JobState,
+    ) -> bool {
+        let loaded = self.loaded().get(session).cloned();
+        loaded.is_some_and(|loaded| loaded.awaits_work(job.in_progress()))
     }
 
     /// `rho/session/background/ended`: the session's ended work, loaded or

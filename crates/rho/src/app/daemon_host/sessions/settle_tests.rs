@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, TurnId};
@@ -7,6 +7,7 @@ use tokio::{sync::watch, time::timeout};
 
 use super::super::{
     background::SessionBackground,
+    hold::Hold,
     idle_wake::try_give_up,
     pull_request_wake::watch_for_tests,
     test_sessions::{load, load_waiting_on, seen, until, Load, Seen, TEST_BUDGET},
@@ -15,7 +16,10 @@ use super::super::{
 use crate::{
     app::{
         agent_executor::AgentRunHandle,
-        daemon_host::jobs::{JobRegistry, JobStore, TurnEnd},
+        daemon_host::{
+            job_feed,
+            jobs::{JobRegistry, JobStore, TurnEnd},
+        },
         pull_requests::ScriptedForge,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
@@ -245,6 +249,30 @@ impl Fixture {
         );
     }
 
+    /// Its job's state in the job list, whether the job says it waits on
+    /// running work, and whether the background list does.
+    fn waits_on_work(&self) -> (wire::JobState, bool, bool) {
+        let jobs = job_feed::list(&self.sessions.jobs, &self.sessions).jobs;
+        let [job] = jobs.as_slice() else {
+            panic!("the fixture has one job: {jobs:?}");
+        };
+        let listed = self.sessions.background_list().sessions;
+        let listed = listed.iter().flat_map(|session| &session.work);
+        let waits = |listed: &wire::ListedBackgroundWork| {
+            listed.work.status.is_running() && listed.awaited == Some(true)
+        };
+        (job.state, job.awaits_work, listed.into_iter().any(waits))
+    }
+
+    /// Ends every process of the session.
+    async fn stop_processes(&self) {
+        for process in self.processes.live_summaries() {
+            let id = process.process_id;
+            self.processes.stop(&id, Duration::ZERO).await.unwrap();
+            until(|| !self.processes.is_live(&id), "the process exits").await;
+        }
+    }
+
     async fn shutdown(self) {
         self.processes.shutdown().await;
     }
@@ -303,6 +331,103 @@ async fn a_session_settles_unless_its_waker_will_start_a_turn() {
         );
         fixture.shutdown().await;
     }
+}
+
+// Covers: from the moment its turn ended, a session's job says it waits on
+// background work where the background list names running work the session
+// waits on. Once that work ended, it says so only where the daemon starts a
+// turn for the result, until it gives that up, and while a turn the job
+// doesn't show yet takes it. A client
+// that reads only the job list otherwise shows the session done while its
+// work runs or before that turn, or waiting for good.
+// Owner: daemon job list (awaited work).
+#[tokio::test]
+async fn a_job_says_its_session_waits_until_its_works_result_is_taken() {
+    use wire::JobState::Cancelled;
+    let cases = [
+        (BackgroundWait::HoldPrompt, Left::Task, false),
+        (BackgroundWait::HostTurns, Left::Service, false),
+        (BackgroundWait::HostTurns, Left::Task, true),
+        (BackgroundWait::HostTurns, Left::Subagent, true),
+        (BackgroundWait::HostWakes, Left::Subagent, false),
+        (BackgroundWait::HostWakes, Left::Task, true),
+    ];
+    for (wait, left, waits) in cases {
+        let fixture = Fixture::new(wait).await;
+        let turn = fixture.start_turn();
+        let subagent = match left {
+            Left::Task => {
+                fixture.start_process(TASK).await;
+                None
+            }
+            Left::Service => {
+                fixture.start_process(ProcessRole::Service).await;
+                None
+            }
+            Left::Subagent => Some(fixture.run_subagent()),
+        };
+        fixture.end_turn(turn, TurnEnd::Cancelled);
+        let running = fixture.waits_on_work();
+        fixture.stop_processes().await;
+        if let Some((status, completion)) = &subagent {
+            status.send_modify(|status| status.state = RunState::Ok);
+            completion.send(true).unwrap();
+        }
+        // As the background watcher does once the work ended.
+        fixture.session.report_background();
+        let ended = fixture.waits_on_work();
+        fixture.session.give_up_waking();
+
+        assert_eq!(
+            (running, ended, fixture.waits_on_work()),
+            (
+                (Cancelled, waits, waits),
+                (Cancelled, waits && wait == BackgroundWait::HostTurns, false),
+                (Cancelled, false, false)
+            ),
+            "{wait:?} with a {left:?} left running"
+        );
+        fixture.shutdown().await;
+    }
+
+    let fixture = Fixture::new(BackgroundWait::HostTurns).await;
+    let job = fixture.sessions.jobs.get(&fixture.session.job).unwrap();
+    fixture.start_turn();
+    let started_since = fixture
+        .sessions
+        .awaits_work(&fixture.session.id, &job.state);
+    assert!(started_since, "a turn that started since the job was read");
+    fixture.shutdown().await;
+}
+
+// Covers: a session whose delivery turn is refused, as while a delete holds
+// it, stops saying that it waits, though its result stays and it is active:
+// the refusal may last for good. A later try that starts the turn still
+// goes ahead. Owner: daemon job list (awaited work).
+#[tokio::test]
+async fn a_job_does_not_say_its_session_waits_on_a_refused_wake() {
+    let fixture = Fixture::new(BackgroundWait::HostTurns).await;
+    let session = &fixture.session;
+    let turn = fixture.start_turn();
+    fixture.finish_subagent();
+    fixture.end_turn(turn, TurnEnd::Cancelled);
+    let work = session.background.awaited().unwrap();
+    // Held here, so the delivery turn ends cancelled before it begins.
+    let runtime = session.engine.lock().await;
+    let deliver = || {
+        let started = fixture.sessions.deliver_idle_results(session, &work);
+        (started.is_some(), fixture.waits_on_work().1)
+    };
+    let before = fixture.waits_on_work().1;
+    session.turn().hold = Some(Hold::Deleting);
+    let refused = deliver();
+    session.turn().hold = None;
+    let (started, _) = deliver();
+    session.cancel_turn();
+    drop(runtime);
+
+    assert_eq!((before, refused, started), (true, (false, false), true));
+    fixture.shutdown().await;
 }
 
 // Covers: a subagent that finishes while its session idles keeps the session

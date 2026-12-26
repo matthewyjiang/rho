@@ -36,6 +36,7 @@ fn job(id: &str, kind: JobKind, session: &str, state: JobState) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        awaits_work: false,
         bot_channel: None,
     }
 }

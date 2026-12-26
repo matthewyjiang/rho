@@ -133,6 +133,7 @@ fn every_session_job_names_what_it_runs_as() {
                 /*queue*/ None,
                 &HashSet::new(),
                 /*live*/ None,
+                /*awaits_work*/ false,
                 /*worktree_stale*/ false,
             );
             (job.agent, job.engine, job.title, job.child)

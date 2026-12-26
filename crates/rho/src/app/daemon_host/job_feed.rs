@@ -40,7 +40,8 @@ const LIVE_TICK: Duration = Duration::from_millis(500);
 /// Every job clients are shown, as `rho/job/list` reports them, oldest first.
 pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListResponse {
     // A drive marks its run finished before its job ends, so a job read
-    // first that has ended is already in the tracker read second.
+    // first that has ended is already in the tracker read second. So does a
+    // turn report the work it left running before its job ends.
     let records = registry.listed();
     let parents = wire::ParentJob::of(&records);
     let undelivered = sessions.undelivered_workflow_runs();
@@ -75,8 +76,24 @@ pub(super) fn list(registry: &JobRegistry, sessions: &Sessions) -> JobListRespon
                     } if record.state.in_progress() => sessions.subagents().feeds().live(session),
                     JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => None,
                 };
+                let awaits_work = match &record.subject {
+                    JobSubject::Session { session } if live.is_some() => {
+                        sessions.awaits_work(session, &record.state)
+                    }
+                    JobSubject::Session { .. }
+                    | JobSubject::Subagent { .. }
+                    | JobSubject::Workflow { .. } => false,
+                };
                 let worktree_stale = worktree_stale(&record, &in_use, now);
-                wire::job_summary(record, parent, queue, &undelivered, live, worktree_stale)
+                wire::job_summary(
+                    record,
+                    parent,
+                    queue,
+                    &undelivered,
+                    live,
+                    awaits_work,
+                    worktree_stale,
+                )
             })
             .collect(),
     }

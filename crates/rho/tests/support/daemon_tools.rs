@@ -8,18 +8,20 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        McpSecretSet, SessionBackgroundHold, SessionBackgroundList, SessionBackgroundListAnswered,
-        SessionBackgroundStop, SessionCancel, SessionDelete, SessionMcpAnswered,
+        JobListQueried, McpSecretSet, SessionBackgroundHold, SessionBackgroundList,
+        SessionBackgroundListAnswered, SessionBackgroundStop, SessionCancel, SessionDelete,
+        SessionMcpAnswered,
     },
-    BackgroundStatus, DeleteWork, ErrorCode, IdleWake, JobState, McpSecretKind, McpSecretSetParams,
-    McpSecretSlot, SessionBackgroundHoldParams, SessionBackgroundListParams,
-    SessionBackgroundStopParams, SessionCancelParams, SessionDeleteParams, SessionEvent,
-    SessionMcpParams, SessionMcpStatus, SessionSetup, TurnOutcome,
+    BackgroundStatus, DaemonNotification, DeleteWork, ErrorCode, FinishedJobs, IdleWake,
+    JobListQuery, JobState, JobSummary, McpSecretKind, McpSecretSetParams, McpSecretSlot,
+    SessionBackgroundHoldParams, SessionBackgroundListParams, SessionBackgroundStopParams,
+    SessionCancelParams, SessionDeleteParams, SessionEvent, SessionMcpParams, SessionMcpStatus,
+    SessionSetup, TurnOutcome,
 };
 use serde_json::json;
 
 use super::{
-    sessions::{settled_job, through_codemode, Follower, Sandbox, UNLOAD_SOON},
+    sessions::{settled_job, through_codemode, Follower, Sandbox, DEADLINE, UNLOAD_SOON},
     upgrade::{fifo, open_gate},
 };
 
@@ -148,6 +150,88 @@ async fn the_background_list_shows_work_that_outlives_the_turn() {
         })
         .await;
     settled_job(&sandbox, &client, &session).await;
+}
+
+// Covers: a client that follows the job list hears in one message that a
+// turn ended and that its session still waits on a process. When the process
+// ends, no message says that the session neither works nor waits before the
+// turn that takes the result ended; with the results held, so that no turn
+// follows, the job is sent for that alone, no longer waiting. A miss shows a
+// session done while its work runs or before that turn, or waiting until
+// something else of its job changes.
+// Owner: daemon job feed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follower_hears_when_a_session_waits_on_work_and_when_it_no_longer_does() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let session = sandbox.new_session_with_setup(&client, setup).await;
+    let (follower, mut notifications) = sandbox.connect_following().await;
+    follower
+        .request::<JobListQueried>(&JobListQuery::following(FinishedJobs::Include))
+        .await
+        .unwrap();
+    // How often the session's job is sent as neither working nor waiting
+    // for its turns that ended after `since`, until `last` holds of one.
+    let mut rests_until = async |since: Option<u64>, last: &dyn Fn(&JobSummary) -> bool| {
+        let mut rests = 0;
+        loop {
+            let notification = tokio::time::timeout(DEADLINE, notifications.recv())
+                .await
+                .expect("the daemon sends the change")
+                .expect("the connection stays open");
+            let DaemonNotification::JobChanged(changed) = notification else {
+                continue;
+            };
+            let mut jobs = changed.jobs.into_iter();
+            let job = jobs.find(|job| job.session.as_ref() == Some(&session));
+            let Some(job) = job.filter(|job| job.seen.turn_ended_at_ms > since) else {
+                continue;
+            };
+            rests += usize::from(job.state.ended() && !job.awaits_work);
+            if job.state.ended() && last(&job) {
+                return (rests, job.seen.turn_ended_at_ms);
+            }
+        }
+    };
+    let mut ended_at = None;
+    let mut heard = Vec::new();
+    for (id, held) in [("woken", false), ("held", true)] {
+        let gate = fifo(sandbox.workspace.join(format!("{id}.fifo")));
+        let process = json!({
+            "id": id,
+            "name": "process",
+            "arguments": {"action": "start", "command": format!("read _ < {id}.fifo")},
+        });
+        sandbox.prompt_tool_call(&client, &session, &process).await;
+        let (at_its_end, waits_since) = rests_until(ended_at, &|job| job.awaits_work).await;
+        if held {
+            client
+                .request::<SessionBackgroundHold>(&SessionBackgroundHoldParams {
+                    session: session.clone(),
+                })
+                .await
+                .unwrap();
+        }
+        open_gate(&sandbox, &gate).await;
+        let (after, rests_since) = rests_until(ended_at, &|job| {
+            !job.awaits_work && (held || job.seen.turn_ended_at_ms > waits_since)
+        })
+        .await;
+        ended_at = rests_since;
+        heard.push((id, at_its_end, after));
+    }
+
+    assert_eq!(
+        heard,
+        [("woken", 0, 1), ("held", 0, 1)],
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
 }
 
 // Covers: a delete refuses a session with work, a background process that

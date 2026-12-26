@@ -38,6 +38,7 @@ fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        awaits_work: false,
         bot_channel: None,
     }
 }

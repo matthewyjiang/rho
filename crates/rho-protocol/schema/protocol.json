@@ -6516,6 +6516,11 @@
           "type": "string"
         },
         {
+          "const": "awaits_work",
+          "description": "It says which sessions wait on background work\n([`super::JobSummary::awaits_work`]). An earlier daemon leaves the field\nout, so a client reads [`super::SESSION_BACKGROUND_LIST`] there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AwaitsWork feature gate; every daemon says which sessions wait on work.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -11951,6 +11956,10 @@
             "string",
             "null"
           ]
+        },
+        "awaits_work": {
+          "description": "Whether the session of a [`JobKind::Session`] job waits on background\nwork: [`super::SESSION_BACKGROUND_LIST`] lists a piece of its work\nthat is [`super::ListedBackgroundWork::awaited`] and runs, or ended\nand has the daemon start a turn for its result. Read it once the turn\nended, as it may be true during one too; it stays true from the\nwork's end until the turn it starts is under way.\nAbsent, which reads as false, for a session the daemon has not\nloaded, for other jobs, and from a daemon that does not name\n[`super::DaemonFeature::AwaitsWork`], which says nothing of the work.",
+          "type": "boolean"
         },
         "bot_channel": {
           "description": "The Discord channel the session of a [`JobKind::Session`] job answers\nin as the machine's bot, by id ([`super::BotChannel::id`]), also once\nanother session has taken its place; absent for any other job.",

@@ -34,6 +34,7 @@ fn job(id: &str, kind: JobKind, parent: Option<&str>, session: Option<&str>) -> 
         agent: None,
         engine: None,
         title: None,
+        awaits_work: false,
         bot_channel: None,
     }
 }

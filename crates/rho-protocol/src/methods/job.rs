@@ -291,6 +291,17 @@ pub struct JobSummary {
     /// delete the session all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<JobWaiting>,
+    /// Whether the session of a [`JobKind::Session`] job waits on background
+    /// work: [`super::SESSION_BACKGROUND_LIST`] lists a piece of its work
+    /// that is [`super::ListedBackgroundWork::awaited`] and runs, or ended
+    /// and has the daemon start a turn for its result. Read it once the turn
+    /// ended, as it may be true during one too; it stays true from the
+    /// work's end until the turn it starts is under way.
+    /// Absent, which reads as false, for a session the daemon has not
+    /// loaded, for other jobs, and from a daemon that does not name
+    /// [`super::DaemonFeature::AwaitsWork`], which says nothing of the work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaits_work: bool,
     /// The agent the session of a [`JobKind::Session`] job runs as, by id,
     /// whoever started it: as it last opened or an `/agent:` rebind moved
     /// it. A started session's is its [`ChildInfo::agent`] too. Absent for

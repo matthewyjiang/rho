@@ -51,6 +51,7 @@ pub(in crate::tui::daemon_requests) fn job(
         agent: None,
         engine: None,
         title: None,
+        awaits_work: false,
         bot_channel: None,
     }
 }

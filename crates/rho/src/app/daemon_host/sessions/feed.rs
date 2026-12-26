@@ -533,6 +533,17 @@ impl Feed {
         self.state().background.clone()
     }
 
+    /// What `look` finds in whether a turn is under way and
+    /// [`Self::background`], without copying it. `look` runs under the feed's
+    /// lock, as [`Self::update_background`]'s read does.
+    pub(super) fn look_at_background<T>(
+        &self,
+        look: impl FnOnce(bool, &[wire::BackgroundWork]) -> T,
+    ) -> T {
+        let state = self.state();
+        look(state.job.in_progress(), &state.background)
+    }
+
     /// The session's options now.
     pub(super) fn options(&self) -> wire::SessionOptions {
         self.state().options.clone()

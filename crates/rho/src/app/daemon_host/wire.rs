@@ -111,7 +111,8 @@ pub(super) fn state_event(moved: &Moved) -> wire::SessionEvent {
 /// `record` as `rho/job/list` reports it, with where the job waits for
 /// capacity, if it does. `undelivered` names the workflow runs whose result
 /// a session has yet to be given, and `live` is what the daemon follows of
-/// the job, if it streams the job's session. `worktree_stale` is whether
+/// the job, if it streams the job's session. `awaits_work` is whether that
+/// session waits on background work. `worktree_stale` is whether
 /// its worktree is stale (see `sessions::worktree_stale`). `parent_job` is
 /// what the job's parent is, as [`ParentJob::of`] says.
 pub(super) fn job_summary(
@@ -120,6 +121,7 @@ pub(super) fn job_summary(
     queue: Option<QueuePlace>,
     undelivered: &HashSet<String>,
     live: Option<wire::JobLive>,
+    awaits_work: bool,
     worktree_stale: bool,
 ) -> wire::JobSummary {
     let JobRecord {
@@ -232,6 +234,7 @@ pub(super) fn job_summary(
         seen,
         prompted_by: turn.and_then(|turn| turn.prompted_by),
         waiting: waiting.wire(),
+        awaits_work,
         agent,
         engine,
         title,

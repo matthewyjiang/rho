@@ -836,6 +836,14 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the fields, so a client tells one
     /// that takes them by this name until then.
     TriggerAgentAndMode,
+    /// It says which sessions wait on background work
+    /// ([`super::JobSummary::awaits_work`]). An earlier daemon leaves the field
+    /// out, so a client reads [`super::SESSION_BACKGROUND_LIST`] there.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the AwaitsWork feature gate; every daemon says which sessions wait on work.
+    AwaitsWork,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

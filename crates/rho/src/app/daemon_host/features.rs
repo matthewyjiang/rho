@@ -11,6 +11,7 @@ fn always() -> BTreeSet<DaemonFeature> {
     let mut features = BTreeSet::from([
         DaemonFeature::AgentRuntimes,
         DaemonFeature::AnswerFingerprints,
+        DaemonFeature::AwaitsWork,
         DaemonFeature::ControlAct,
         DaemonFeature::DaemonUpdate,
         DaemonFeature::DaemonUpdateCheck,

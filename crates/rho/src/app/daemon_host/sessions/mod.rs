@@ -413,6 +413,9 @@ struct LoadedSession {
     /// session settles; cleared as a turn starts. Only [`settle`]'s methods
     /// (`give_up_waking`, `mark_wake_given_up`, `rearm_wake`) touch it.
     wake_gave_up: AtomicBool,
+    /// Set once the turn that would take the session's results was refused;
+    /// cleared as a turn starts. Only [`settle`]'s methods touch it.
+    wake_refused: AtomicBool,
     /// Set once a client asked that the session's results wait for its next
     /// turn ([`rho_protocol::SESSION_BACKGROUND_HOLD`]): the daemon starts
     /// no turn to deliver them (see [`idle_wake`]), and its background work
@@ -594,6 +597,7 @@ impl LoadedSession {
             wake,
             idle_wake,
             wake_gave_up: AtomicBool::new(false),
+            wake_refused: AtomicBool::new(false),
             wake_held: AtomicBool::new(false),
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,

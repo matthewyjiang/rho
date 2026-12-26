@@ -26,6 +26,7 @@
 use std::sync::atomic::Ordering;
 
 use super::{super::jobs::Delivered, LoadedSession, TurnSlot};
+use crate::app::session_runtime::BackgroundWait;
 
 impl LoadedSession {
     /// Tells the session's clients whether it is settled, if that changed
@@ -146,12 +147,29 @@ impl LoadedSession {
         self.wake_gave_up.load(Ordering::Relaxed)
     }
 
+    /// The turn that would take the session's results was refused, as by a
+    /// broken hook of the bot's chat. The session stays active, as another
+    /// try may follow, but nothing says that one does.
+    pub(super) fn refuse_wake(&self) {
+        self.wake_refused.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the daemon starts a turn for a result the session's work
+    /// holds. False where the session's host does, as the daemon can't tell
+    /// whether that turn ever comes.
+    pub(super) fn daemon_will_wake(&self) -> bool {
+        self.background.wait() == BackgroundWait::HostTurns
+            && !self.wake_given_up()
+            && !self.wake_refused.load(Ordering::Relaxed)
+    }
+
     /// A turn starts and takes the session's results, so whatever gave up
     /// waking the session for them, or held them, looks again once it ends.
     /// Call under the turn lock as the turn starts, before its activity is
     /// reported.
     pub(super) fn rearm_wake(&self) {
         self.wake_gave_up.store(false, Ordering::Relaxed);
+        self.wake_refused.store(false, Ordering::Relaxed);
         self.wake_held.store(false, Ordering::Relaxed);
         self.wake_held_for_prompt.store(false, Ordering::Relaxed);
         self.background.set_held(false);

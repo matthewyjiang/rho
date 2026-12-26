@@ -135,6 +135,7 @@ impl Sessions {
             return None;
         }
         if session.chat_misses().is_some() {
+            session.refuse_wake();
             return None;
         }
         let mut slot = session.enter()?;
@@ -171,6 +172,11 @@ impl Sessions {
             /*limit*/ None,
             Some(background.wakes_as()),
         ) else {
+            // Still under the turn lock, so no turn starts meanwhile.
+            let job = self.jobs.get(&session.job);
+            if job.is_some_and(|job| !job.state.in_progress()) {
+                session.refuse_wake();
+            }
             return None;
         };
         drop(slot);

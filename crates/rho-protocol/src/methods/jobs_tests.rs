@@ -88,6 +88,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
         agent: None,
         engine: None,
         title: None,
+        awaits_work: false,
         bot_channel: None,
     }
 }
