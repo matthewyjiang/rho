@@ -976,7 +976,7 @@ fn session_transcript_contents(cwd: &Path, id: &str, created_at: u64, prompt: &s
     super::super::persistence::test_transcript(cwd, id, created_at, &[prompt])
 }
 
-fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexRecord {
+pub(super) fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexRecord {
     SessionIndexRecord {
         summary: SessionSummary {
             id: id.into(),

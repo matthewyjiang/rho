@@ -77,6 +77,7 @@ where
         db: connection,
         reader,
         spelling,
+        ..
     } = open_spelled(session_root)?;
     let opened_root = session_root;
     // Everything below compares with rows and writes them, so it reads the
