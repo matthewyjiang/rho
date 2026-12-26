@@ -1,8 +1,12 @@
 //! GitCafe's read-only REST provider. Public repositories need no login.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
+use tokio::time::{timeout_at, Instant};
 
-use futures_util::future::{join_all, BoxFuture};
+use futures_util::{
+    future::{join_all, BoxFuture},
+    FutureExt,
+};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use rho_protocol::{
     methods::{
@@ -14,7 +18,7 @@ use rho_protocol::{
 use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{
-    adapter::run::ANSWER_MAX_BYTES,
+    adapter::{run::ANSWER_MAX_BYTES, SLOW_FAILURE},
     checkout::RESOLVES_AT_ONCE,
     forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
     gh::{ReadError, DEADLINE},
@@ -132,7 +136,7 @@ struct Api<'a> {
 }
 
 impl Api<'_> {
-    fn pulls(&self, repo: &RepoId, suffix: &str) -> Result<RequestBuilder, ReadError> {
+    fn request(&self, repo: &RepoId, suffix: &str) -> Result<RequestBuilder, ReadError> {
         let valid = |part: &str| {
             !matches!(part, "" | "." | "..")
                 && part
@@ -143,7 +147,7 @@ impl Api<'_> {
             return Err(ReadError::Failed("Invalid GitCafe repository.".into()));
         }
         let request = self.client.get(format!(
-            "https://git.cafe/api/repos/{}/{}/pulls{suffix}",
+            "https://git.cafe/api/repos/{}/{}{suffix}",
             repo.owner, repo.name
         ));
         Ok(match self.token {
@@ -152,18 +156,30 @@ impl Api<'_> {
         })
     }
 
-    async fn branch(&self, branch: &BranchId) -> Result<Found, ReadError> {
+    async fn default_branch(&self, repo: &RepoId) -> Result<String, ReadError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repository {
+            default_branch: String,
+        }
+        get::<Repository>(self.request(repo, "")?)
+            .await?
+            .map(|repo| repo.default_branch)
+            .ok_or_else(|| ReadError::Failed("Check repository access and GITCAFE_TOKEN.".into()))
+    }
+
+    async fn branch(&self, branch: &BranchId, default: &str) -> Result<Found, ReadError> {
         #[derive(Deserialize)]
         struct Page {
             items: Vec<Pull>,
         }
-        let Some(name) = branch.head.branch() else {
+        let Some(name) = branch.head.branch().filter(|name| *name != default) else {
             return Ok(Found::None);
         };
         // The list omits source repository identity. Exclude forks on the server.
         let names = serde_json::json!([name]).to_string();
         for state in [Some("open"), None] {
-            let request = self.pulls(&branch.repo, "")?.query(&[
+            let request = self.request(&branch.repo, "/pulls")?.query(&[
                 ("sourceBranches", names.as_str()),
                 ("crossForkValues", "[false]"),
                 ("sort", "newest"),
@@ -188,7 +204,7 @@ impl Api<'_> {
     }
 
     async fn pull(&self, id: &PrId) -> Result<Option<Pull>, ReadError> {
-        let pr = get::<Pull>(self.pulls(&id.repo, &format!("/{}", id.number))?).await?;
+        let pr = get::<Pull>(self.request(&id.repo, &format!("/pulls/{}", id.number))?).await?;
         if pr.as_ref().is_some_and(|pr| pr.number != id.number) {
             return Err(invalid());
         }
@@ -207,7 +223,7 @@ async fn get<T: DeserializeOwned>(request: RequestBuilder) -> Result<Option<T>, 
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Ok(None),
         StatusCode::UNAUTHORIZED => {
-            return Err(ReadError::SignedOut(
+            return Err(ReadError::Failed(
                 "Check GITCAFE_TOKEN on the daemon machine.".into(),
             ))
         }
@@ -263,14 +279,7 @@ impl Forge for GitCafeForge {
                     })?,
                 token,
             };
-            tokio::time::timeout(DEADLINE, read(&api, plan))
-                .await
-                .map_err(|_| {
-                    ReadError::Failed(format!(
-                        "GitCafe did not answer within {} seconds.",
-                        DEADLINE.as_secs()
-                    ))
-                })
+            Ok(read(&api, plan).await)
         })
     }
 
@@ -279,20 +288,49 @@ impl Forge for GitCafeForge {
     }
 }
 
+async fn lookup<T>(
+    end: Instant,
+    request: impl std::future::Future<Output = Result<T, ReadError>>,
+) -> Result<T, ReadError> {
+    timeout_at(end, request).await.map_err(|_| {
+        ReadError::Failed(format!(
+            "GitCafe did not answer within {} seconds.",
+            DEADLINE.as_secs()
+        ))
+    })?
+}
+
 async fn read(api: &Api<'_>, plan: &FetchPlan) -> Batch {
+    let started = Instant::now();
+    let end = started + DEADLINE;
     let mut batch = Batch::default();
-    let branches = plan
-        .branches
-        .iter()
-        .map(|branch| async move { (branch, api.branch(branch).await) })
-        .collect::<Vec<_>>();
+    let mut defaults = HashMap::new();
+    let mut branches = Vec::new();
+    for branch in &plan.branches {
+        let default = defaults
+            .entry(&branch.repo)
+            .or_insert_with(|| lookup(end, api.default_branch(&branch.repo)).shared())
+            .clone();
+        branches.push(async move {
+            let answer = match default.await {
+                Ok(name) => lookup(end, api.branch(branch, &name)).await,
+                Err(error) => Err(error),
+            };
+            (branch, answer)
+        });
+    }
     let pulls = plan
         .links
         .iter()
         .chain(plan.details.iter().filter(|id| !plan.links.contains(id)))
-        .map(|id| async move { (id, api.pull(id).await) })
+        .map(|id| async move { (id, lookup(end, api.pull(id)).await) })
         .collect::<Vec<_>>();
     let (branches, pulls) = tokio::join!(join_all(branches), join_all(pulls));
+    for (repo, default) in defaults {
+        if let Ok(name) = default.await {
+            batch.default_branches.push((repo.clone(), Some(name)));
+        }
+    }
     for (branch, answer) in branches {
         match answer {
             Ok(found) => batch.branches.push((branch.clone(), found)),
@@ -316,6 +354,19 @@ async fn read(api: &Api<'_>, plan: &FetchPlan) -> Batch {
                 }
             }
         }
+    }
+    if batch.default_branches.is_empty()
+        && batch.links.is_empty()
+        && batch.details.is_empty()
+        && started.elapsed() >= SLOW_FAILURE
+    {
+        batch.out_of_reach = batch
+            .failed_prs
+            .iter()
+            .map(|(_, error)| error)
+            .chain(batch.failed_branches.iter().map(|(_, error)| error))
+            .next()
+            .cloned();
     }
     batch
 }

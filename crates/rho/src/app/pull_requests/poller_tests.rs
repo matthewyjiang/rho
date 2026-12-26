@@ -663,7 +663,7 @@ async fn a_watch_that_cannot_work_is_refused_with_its_cause() {
             "a host that is neither built-in nor origin's",
             Given::ForeignHost,
             PullRequestError::InvalidTarget(
-                "rho only reads pull requests on github.com, gitlab.com or this workspace's origin host, \
+                "rho only reads pull requests on git.cafe, github.com, gitlab.com or this workspace's origin host, \
                  not ghe.example.com"
                     .into(),
             ),
