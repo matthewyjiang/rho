@@ -414,6 +414,11 @@ impl Triggers {
         self.change(|book| book.pause(name, paused, by, unix_now_secs()))
     }
 
+    /// Lets the trigger `name` run up to `daily_limit` times in 24 hours.
+    pub(crate) fn limit(&self, name: &str, daily_limit: u32, by: By<'_>) -> Result<(), Refused> {
+        self.change(|book| book.limit(name, daily_limit, by))
+    }
+
     /// Resumes the trigger a person `allowed` the agent of `session` to,
     /// unless it changed since.
     pub(crate) fn resume_allowed(

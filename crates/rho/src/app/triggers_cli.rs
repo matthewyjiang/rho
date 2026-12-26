@@ -3,9 +3,9 @@
 use std::io::Read as _;
 
 use rho_protocol::{
-    methods, Client, ClientError, DaemonFeature, SessionId, Trigger, TriggerList, TriggerTarget,
-    TriggersListParams, TriggersPauseParams, TriggersRemoveParams, TriggersRunParams,
-    TriggersSaveParams,
+    methods, Client, ClientError, DaemonFeature, ErrorCode, SessionId, Trigger, TriggerList,
+    TriggerTarget, TriggersLimitParams, TriggersListParams, TriggersPauseParams,
+    TriggersRemoveParams, TriggersRunParams, TriggersSaveParams,
 };
 
 use anyhow::Context as _;
@@ -94,6 +94,19 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             let answer = client.request::<methods::TriggersRun>(&params).await?;
             println!("{}", ran(&answer));
         }
+        TriggersCommand::Limit { name, count } => {
+            let params = TriggersLimitParams::new(name.clone(), count, calling_session()?);
+            let limited = client.request::<methods::TriggersLimit>(&params).await;
+            limited.map_err(|error| match error {
+                ClientError::Rpc { error, .. }
+                    if error.error_code() == Some(ErrorCode::MethodNotFound) =>
+                {
+                    too_old("sets no trigger's limit by itself")
+                }
+                error => error.into(),
+            })?;
+            println!("Trigger {name} runs up to {count} times a day");
+        }
         TriggersCommand::Pause { name } => {
             pause(client, &name, /*paused*/ true).await?;
             println!("Paused trigger {name}");
@@ -122,11 +135,15 @@ async fn connect() -> anyhow::Result<Client> {
 /// Refuses a daemon without `feature`, which then `lacks` what was asked.
 fn needs(client: &Client, feature: &DaemonFeature, lacks: &str) -> anyhow::Result<()> {
     if !client.daemon_features().contains(feature) {
-        anyhow::bail!(
-            "the Rho that runs is older than this one and {lacks}; run `rho daemon restart` once its jobs finish, then try again"
-        );
+        return Err(too_old(lacks));
     }
     Ok(())
+}
+
+fn too_old(lacks: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "the Rho that runs is older than this one and {lacks}; run `rho daemon restart` once its jobs finish, then try again"
+    )
 }
 
 async fn pause(client: &Client, name: &str, paused: bool) -> anyhow::Result<()> {

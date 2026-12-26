@@ -144,7 +144,7 @@ async fn a_trigger_from_a_sessions_shell_is_its_agents() {
 }
 
 // Covers: `rho triggers` in a session's shell setting a daily limit, or a
-// person's own dropping the one they gave
+// person's own dropping the one they gave or making an agent's trigger theirs
 // Owner: daemon triggers (who sets a daily limit)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_shell_sets_no_daily_limit() {
@@ -153,20 +153,43 @@ async fn a_sessions_shell_sets_no_daily_limit() {
     let session = open(&sandbox, &client, /*parent*/ None, /*grant*/ None).await;
     let add = format!("'{RHO}' triggers add agents Look. --daily-limit 60");
     let by_agent = run(&sandbox, &client, &session, &add).await;
-    let by_person = sandbox
-        .rho("tool-call")
-        .args(["triggers", "add", "persons", "Look.", "--daily-limit", "60"])
-        .output()
-        .unwrap();
+    let add = format!("'{RHO}' triggers add agents Look.");
+    assert!(run(&sandbox, &client, &session, &add).await.0);
+    let limit = format!("'{RHO}' triggers limit agents 60");
+    let limited_by_agent = run(&sandbox, &client, &session, &limit).await;
+    let as_person = |args: &[&str]| {
+        let args = ["triggers"].iter().chain(args);
+        let ran = sandbox.rho("tool-call").args(args).output().unwrap();
+        ran.status.success()
+    };
+    let by_person = as_person(&["add", "persons", "Look.", "--daily-limit", "60"]);
+    let limited_by_person = as_person(&["limit", "agents", "70"]);
 
     let params = TriggersListParams::default();
     let list = client.request::<TriggersList>(&params).await.unwrap();
-    let limits = list.triggers.into_iter().map(|listed| listed.trigger);
-    let limits: Vec<_> = limits.map(|set| (set.name, set.daily_limit)).collect();
+    let limits: Vec<_> = list
+        .triggers
+        .into_iter()
+        .map(|listed| {
+            let set = listed.trigger;
+            (set.name, set.daily_limit, listed.added_by)
+        })
+        .collect();
     assert_eq!(
-        (by_agent.0, by_person.status.success(), limits),
-        (false, true, vec![("persons".to_owned(), Some(60))]),
-        "{by_agent:#?}"
+        (
+            [by_agent.0, limited_by_agent.0],
+            [by_person, limited_by_person],
+            limits
+        ),
+        (
+            [false; 2],
+            [true; 2],
+            vec![
+                ("agents".to_owned(), Some(70), Some(session)),
+                ("persons".to_owned(), Some(60), None),
+            ]
+        ),
+        "{by_agent:#?} {limited_by_agent:#?}"
     );
 }
 

@@ -892,6 +892,35 @@ fn only_a_person_sets_a_daily_limit() {
     }
 }
 
+// Covers: an agent's trigger counted as a person's, or no longer held to its
+// mode, once a person sets its limit; an agent setting one; and a limit that
+// is none
+// Owner: pure unit
+#[test]
+fn a_person_sets_the_limit_of_an_agents_trigger_and_it_stays_the_agents() {
+    let home = session("home");
+    let mut book = Book::default();
+    add(&mut book, limited(None), By::Agent(&home)).unwrap();
+    let mut expected = book.saved("ci").unwrap();
+    expected.trigger.daily_limit = Some(60);
+    assert_eq!(book.limit("ci", 60, By::Person), Ok(()));
+    let refused = [
+        book.limit("ci", 70, By::Agent(&home)),
+        book.limit("ci", 0, By::Person),
+        book.limit("gone", 70, By::Person),
+    ];
+    assert_eq!(
+        refused,
+        [
+            Err(Refused::PersonSetsLimit),
+            Err(Refused::DailyLimit),
+            Err(Refused::NotFound("gone".into())),
+        ]
+    );
+    assert_eq!(book.saved("ci").unwrap(), expected);
+    assert_eq!(ran(&mut book, 100), 60);
+}
+
 // Covers: a trigger an agent replaced keeping the limit a person set for the
 // one before, or starting its day again
 // Owner: pure unit

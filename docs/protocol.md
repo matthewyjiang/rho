@@ -102,7 +102,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/sync/compare`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
   - `rho/sync/export`: handling saved keys ([below](#copying-saved-keys-to-another-daemon))
   - `rho/usage/history/read`: reading recorded [usage history](#usage-history) across this home
-  - `rho/triggers/pause`, `rho/triggers/remove`, `rho/triggers/run` and `rho/triggers/save`: changing and running [triggers](#triggers)
+  - `rho/triggers/limit`, `rho/triggers/pause`, `rho/triggers/remove`, `rho/triggers/run` and `rho/triggers/save`: changing and running [triggers](#triggers)
   - `rho/bot/add`, `rho/bot/set`, `rho/bot/open`, `rho/bot/removal`, `rho/bot/remove`, `rho/bot/channels`, `rho/bot/discord/*` and `rho/bot/channel/*`: setting up [the bot](#the-bot)
   - `rho/worktree/delete` and `rho/worktree/list`: [deleting worktrees](#deleting-worktrees)
 
@@ -226,6 +226,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/triggers/list` | none | `triggers`: every [trigger](#triggers) and where it stands; the connection then gets `rho/triggers/changed`. |
 | `rho/triggers/save` | `trigger`, `session`? | Adds the trigger, or replaces the one of its name, and returns what its new check `printed`. Needs the `answer` capability, as the next three do. |
 | `rho/triggers/remove` | `name` | Removes the trigger and returns `{}`. A turn it started goes on. |
+| `rho/triggers/limit` | `name`, `daily_limit`, `session`? | Sets how often the trigger may run in 24 hours, changes nothing else about it, and returns `{}`. With a `session`, whose agent then asks, it is refused. An earlier daemon answers `MethodNotFound`. |
 | `rho/triggers/pause` | `name`, `paused`, `session`? | Pauses the trigger or resumes it, and returns `{}`. |
 | `rho/triggers/run` | `name`, `text`? | Runs the trigger now, with `text` in place of its check. The result says by `kind` what came of it: `started` with the `session`, `waiting` with the one it waits for, or without one for a new session, or `nothing_new`. |
 | `rho/bot/get` | none | `bot`: the machine's [bot](#the-bot) and where it stands, absent without one, and `removal_waits`; the connection then gets `rho/bot/changed`. |

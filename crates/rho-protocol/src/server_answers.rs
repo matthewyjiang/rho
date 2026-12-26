@@ -176,7 +176,7 @@ impl TriggerCall {
         match self {
             // They run a check the user wrote, or start a turn.
             Self::Save(_) | Self::Run(_) => Answers::Eventually,
-            Self::Remove(_) | Self::Pause(_) => Answers::Promptly,
+            Self::Remove(_) | Self::Pause(_) | Self::Limit(_) => Answers::Promptly,
         }
     }
 }

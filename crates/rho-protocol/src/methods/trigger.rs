@@ -23,6 +23,9 @@ pub const TRIGGERS_REMOVE: &str = "rho/triggers/remove";
 /// Pause a trigger, or resume it. A paused one still runs by hand.
 pub const TRIGGERS_PAUSE: &str = "rho/triggers/pause";
 
+/// Set how often a trigger may run in 24 hours. Whose it is stays.
+pub const TRIGGERS_LIMIT: &str = "rho/triggers/limit";
+
 /// Run a trigger now.
 pub const TRIGGERS_RUN: &str = "rho/triggers/run";
 
@@ -389,6 +392,35 @@ impl TriggersPauseParams {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct TriggersPauseResponse {}
+
+/// Params of [`TRIGGERS_LIMIT`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TriggersLimitParams {
+    pub name: String,
+    /// As [`Trigger::daily_limit`].
+    pub daily_limit: u32,
+    /// The session whose agent asks, as [`TriggersSaveParams::session`],
+    /// which is refused: only a person sets a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl TriggersLimitParams {
+    /// Builds it from each of its fields.
+    pub fn new(name: impl Into<String>, daily_limit: u32, session: Option<SessionId>) -> Self {
+        Self {
+            name: name.into(),
+            daily_limit,
+            session,
+        }
+    }
+}
+
+/// Result of [`TRIGGERS_LIMIT`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TriggersLimitResponse {}
 
 /// Params of [`TRIGGERS_RUN`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

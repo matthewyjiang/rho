@@ -78,6 +78,14 @@ rho triggers add ci-main "CI failed on main. Find out why and tell me how to fix
 
 For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it, so its new sessions are no longer held to [that agent's permission mode](#what-an-agent-may-do). The runs of the last 24 hours still count, each from when it was due, so a late one doesn't hold up the next. The list then shows `up to 200 a day`.
 
+To raise or lower only the limit of a trigger you already have, name it:
+
+```bash
+rho triggers limit ci-main 200
+```
+
+One that an agent added stays that agent's, so its new sessions still open under the agent's own, in no more permissive a mode.
+
 Only a person can set it. Pausing and resuming keep it. A trigger that is added again without it, by you or an agent, is back at 50.
 
 ## Choose the agent and the mode

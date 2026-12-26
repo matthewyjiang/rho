@@ -568,6 +568,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho triggers [--json]` | List the [triggers](/tools-workspace/triggers) and where each stands. |
 | `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID] [--daily-limit COUNT] [--agent NAME] [--permission-mode MODE]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. `--agent` and `--permission-mode` say [what each new session opens as](/tools-workspace/triggers#choose-the-agent-and-the-mode). From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |
 | `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
+| `rho triggers limit <NAME> <COUNT>` | Let a trigger [run up to so many times](/tools-workspace/triggers#let-one-run-more-often) in 24 hours, and leave the rest of it as it is. Only a person can. |
 | `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
 | `rho bot [--json]` | Show the machine's [bot](/bot), its Discord channels, and who has access. |
 | `rho bot add --name <NAME> [--face FACE]` | Add a bot that lives in Rho, without Discord. |

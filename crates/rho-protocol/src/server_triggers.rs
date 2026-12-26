@@ -66,6 +66,15 @@ pub trait TriggerService: Send + Sync {
         unsupported(TRIGGERS_PAUSE)
     }
 
+    /// Handles `rho/triggers/limit`.
+    fn limit(
+        &self,
+        params: TriggersLimitParams,
+    ) -> impl Future<Output = Result<TriggersLimitResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(TRIGGERS_LIMIT)
+    }
+
     /// Handles `rho/triggers/run`.
     fn run(
         &self,
@@ -81,6 +90,7 @@ pub(crate) enum TriggerCall {
     Save(TriggersSaveParams),
     Remove(TriggersRemoveParams),
     Pause(TriggersPauseParams),
+    Limit(TriggersLimitParams),
     Run(TriggersRunParams),
 }
 
@@ -95,6 +105,7 @@ impl TriggerCall {
             TRIGGERS_SAVE => decode_params::<TriggersSave>(params).map(Self::Save),
             TRIGGERS_REMOVE => decode_params::<TriggersRemove>(params).map(Self::Remove),
             TRIGGERS_PAUSE => decode_params::<TriggersPause>(params).map(Self::Pause),
+            TRIGGERS_LIMIT => decode_params::<TriggersLimit>(params).map(Self::Limit),
             TRIGGERS_RUN => decode_params::<TriggersRun>(params).map(Self::Run),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
@@ -109,6 +120,7 @@ impl TriggerCall {
             Self::Save(params) => answer::<TriggersSave, _>(|| service.save(params)),
             Self::Remove(params) => answer::<TriggersRemove, _>(|| service.remove(params)),
             Self::Pause(params) => answer::<TriggersPause, _>(|| service.pause(params)),
+            Self::Limit(params) => answer::<TriggersLimit, _>(|| service.limit(params)),
             Self::Run(params) => answer::<TriggersRun, _>(|| service.run(params)),
         }
     }
