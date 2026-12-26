@@ -41,16 +41,21 @@ impl Sessions {
             // Before the look, so no change after it is missed.
             let changed = bot.changed();
             tokio::pin!(changed);
-            self.show_bot_approvals_now(bot).await;
+            let waiting = self.show_bot_approvals_now(bot).await;
+            let settled = waiting
+                .iter()
+                .map(|lead| Box::pin(lead.feed.until_settled()));
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}
+                _ = async { futures_util::future::select_all(settled).await }, if !waiting.is_empty()=>{}
                 () = tokio::time::sleep(PAUSE), if !bot.open_approvals().is_empty() => {}
             }
         }
     }
 
-    pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) {
+    pub(super) async fn show_bot_approvals_now(&self, bot: &Bots) -> Vec<Arc<LoadedSession>> {
+        let mut waiting = Vec::new();
         let direct = bot.requests(/*required*/ false);
         let belongs = |session: &Arc<LoadedSession>| {
             session
@@ -94,8 +99,8 @@ impl Sessions {
                     let sent = self
                         .dispatch_request(session, question, approval, Decision::Direct)
                         .await;
-                    if sent.is_err() {
-                        bot.cancel_direct(question);
+                    if let Ok(Some(lead)) = sent {
+                        waiting.push(lead);
                     }
                 }
                 for approval in gone {
@@ -104,6 +109,7 @@ impl Sessions {
                 }
             }
         }
+        waiting
     }
 
     /// Carries out the person's answer to request `id` in `session`, the
@@ -123,6 +129,7 @@ impl Sessions {
         };
         self.dispatch_request(session, &answered.question, &answered.approval, decision)
             .await
+            .map(drop)
     }
 
     async fn dispatch_request(
@@ -131,7 +138,7 @@ impl Sessions {
         question: &crate::app::self_questions::QuestionId,
         approval: &rho_protocol::BotApproval,
         decision: Decision,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Option<Arc<LoadedSession>>, RpcError> {
         let (id, denied) = match decision {
             Decision::Owner { id, allowed } => (Some(id), !allowed),
             Decision::Direct => (None, false),
@@ -142,124 +149,81 @@ impl Sessions {
             .filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current())
             .ok_or_else(|| not_counted(Refused::NoBot))?;
         let bot = seat.owner();
-        if let rho_protocol::BotAction::Handoff { lead, .. } = &approval.action {
-            // Reopening can block. Leave the question revocable until every
-            // asynchronous preparation has finished, including the message check.
-            let prepared = if !denied {
-                match self.lead_recipient(lead).await {
-                    Ok(recipient) => bot
-                        .verify_handoff(approval)
-                        .await
-                        .map(|()| recipient)
-                        .map_err(|_| {
-                            Ended::Closed(
-                                "the original Discord message changed or is unavailable".to_owned(),
-                            )
-                        }),
-                    Err(error) => Err(lead_failure(&error)),
-                }
-            } else {
-                Err(Ended::Refused)
-            };
-            let (channel, ask, text) = session
-                .change_inputs(|inputs| {
-                    let taken =
-                        bot.consume_handoff(&session.id, question, approval, id.is_some())?;
-                    if let Some(id) = id {
-                        inputs.close_bot_approval(id, Resolution::Answered);
+        let deciding = bot
+            .claim(question, id.is_some(), Some(session.id.as_str().to_owned()))
+            .map_err(not_counted)?;
+        let mut waiting = None;
+        let mut opened = None;
+        let ended = match &deciding.target {
+            _ if denied => Ended::Refused,
+            bot::Target::Lead { lead, .. } => {
+                let result = match self.lead_recipient(lead).await {
+                    Ok(recipient) => {
+                        self.deliver_to_lead(&recipient, || deciding.sending().map_err(not_counted))
                     }
-                    Ok::<_, Refused>(taken)
-                })
-                .map_err(not_counted)?;
-            let ended = match prepared {
-                Err(ended) => ended,
-                Ok(recipient) => match self.deliver_to_lead(&recipient, text) {
+                    Err(error) => Err(error),
+                };
+                match result {
                     Ok(()) => Ended::Allowed,
-                    Err(error) => lead_failure(&error),
-                },
-            };
-            bot.handoff_outcome(channel, ask, ended == Ended::Allowed);
-            if id.is_some() {
-                let line = bot::ended_line(approval, &ended, &machine_name());
-                session.leave_line(line, /*work*/ None);
-            }
-            return Ok(());
-        }
-        let deciding = if id.is_some() {
-            bot.decide(question)
-        } else {
-            bot.claim_work(question, /*required*/ false)
-        }
-        .map_err(not_counted)?;
-        let work = &deciding.work;
-        // Its asker had the level a moment ago, or it would be withdrawn.
-        let (ended, work) = match denied {
-            true => (Ended::Refused, None),
-            false => match bot.may_start(deciding.channel, work).await {
-                Err(why @ Refused::FolderAway(_)) => return Err(not_counted(why)),
-                // Another try can't help.
-                Err(why) => (Ended::Closed(why.to_string()), None),
-                Ok(()) => match self.open_work(session, work).await {
-                    Ok(opened) => (Ended::Allowed, Some(opened)),
-                    Err(NotOpened::FolderElse) => {
-                        (Ended::Closed(bot::FOLDER_ELSE.to_owned()), None)
+                    Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
+                        let recipient = super::reopen::parse_session(lead)?;
+                        waiting = self.loaded().get(&recipient).cloned();
+                        if waiting.is_some() {
+                            Ended::Allowed
+                        } else {
+                            Ended::Closed(error.message)
+                        }
                     }
-                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) => return Err(error),
+                    Err(_) => {
+                        Ended::Closed("unable to deliver; check the designated lead".to_owned())
+                    }
+                }
+            }
+            bot::Target::Project(work) => match bot.may_start(deciding.channel, work).await {
+                Err(why @ Refused::FolderAway(_)) if id.is_some() => return Err(not_counted(why)),
+                Err(why) => Ended::Closed(why.to_string()),
+                Ok(()) => match self.open_work(session, work).await {
+                    Ok(worker) => {
+                        opened = Some((work, worker));
+                        Ended::Allowed
+                    }
+                    Err(NotOpened::FolderElse) => Ended::Closed(bot::FOLDER_ELSE.to_owned()),
+                    Err(NotOpened::Later(error) | NotOpened::Failed(error)) if id.is_some() => {
+                        return Err(error)
+                    }
+                    Err(_) => Ended::Closed("could not open the project".to_owned()),
                 },
             },
-        };
-        let (ended, work) = if let (Some(opened), Some(source)) = (&work, &deciding.work.source) {
-            if source.verify(bot, deciding.channel).await.is_err() {
-                self.discard_work(&deciding.work, opened).await;
-                (
-                    Ended::Closed("the original message changed or is unavailable".to_owned()),
-                    None,
-                )
-            } else {
-                (ended, work)
-            }
-        } else {
-            (ended, work)
         };
         let resolution = match ended {
             Ended::Closed(_) => Resolution::Withdrawn,
             Ended::Allowed | Ended::Refused => Resolution::Answered,
         };
-        let waited = session.change_inputs(|inputs| {
-            let waited = match &work {
-                Some(work) => self
-                    .bots
-                    .start_work(work.as_str(), || deciding.started(work.as_str())),
-                None => deciding.refused(),
+        let counted = session.change_inputs(|inputs| {
+            let counted = if let Some((_, worker)) = &opened {
+                self.bots
+                    .start_work(worker.as_str(), || deciding.started(worker.as_str()))
+            } else if waiting.is_some() {
+                deciding.queued()
+            } else {
+                deciding.finish(ended.clone())
             }?;
-            if let Some(id) = id.filter(|_| waited) {
+            if let Some(id) = id.filter(|_| counted) {
                 inputs.close_bot_approval(id, resolution);
             }
-            Ok::<_, Refused>(waited)
+            Ok::<_, Refused>(counted)
         });
-        if !matches!(waited, Ok(true)) {
-            if let Some(opened) = &work {
-                self.discard_work(&deciding.work, opened).await;
+        if !matches!(counted, Ok(true)) {
+            if let Some((work, worker)) = &opened {
+                self.discard_work(work, worker).await;
             }
+            return Err(not_counted(counted.err().unwrap_or(Refused::NotAsked)));
         }
-        if !waited.map_err(not_counted)? {
-            return Err(not_counted(Refused::NotAsked));
+        if id.is_some() {
+            let work = opened.map(|(work, worker)| work.done_in(worker.as_str()));
+            session.leave_line(bot::ended_line(approval, &ended, &machine_name()), work);
         }
-        if id.is_none() {
-            return Ok(());
-        }
-        let work = work.map(|opened| deciding.work.done_in(opened.as_str()));
-        let line = bot::ended_line(approval, &ended, &machine_name());
-        session.leave_line(line, work);
-        Ok(())
-    }
-}
-
-fn lead_failure(error: &RpcError) -> Ended {
-    if error.error_code() == Some(ErrorCode::SessionBusy) {
-        Ended::Closed("the lead is busy; ask again when idle".to_owned())
-    } else {
-        Ended::Closed("unable to deliver; check the designated lead".to_owned())
+        Ok(waiting)
     }
 }
 

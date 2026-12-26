@@ -359,7 +359,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
         let chat = chat.await.unwrap();
         assert_eq!(sessions.loaded_mode(&chat.id), Some(chat_in));
         let work = Work {
-            source: None,
+            approved: true,
             folder: shop.clone(),
             there: None,
             task: "Fix the door".to_owned(),
@@ -476,6 +476,11 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
             .into_iter()
             .find(|work| !before.contains(work))
             .expect("no new worker");
+        let first = crate::app::bot::AskedTurn::from(bots.first_message(&work).unwrap());
+        assert!(
+            matches!(first.origin,wire::MessageOrigin::Discord{approved,..} if approved==required)
+        );
+        assert!(!first.prompt.contains("approved"));
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(

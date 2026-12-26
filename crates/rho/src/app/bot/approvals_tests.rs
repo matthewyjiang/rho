@@ -1,7 +1,10 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{self as wire, BotLevel, BotWork, DaemonId, DaemonIdentity};
 
-use super::{approval_ask, ended_line, place, said_there, Ended};
+use super::{
+    approval_ask, ended_line, place, said_there, AtAsk, Channel, Ended, Pending, QuestionId, State,
+    Target, Work,
+};
 use crate::{
     app::bot::{
         test_support::{Fake, CHANNEL, JOHN},
@@ -27,6 +30,7 @@ async fn the_reason_says_all_of_it() {
         "\
 john (account 3) asks for work in #agents.
 Folder: /code/shop on workstation
+Channel 100. Original message (escaped): \"<@2> look\"
 Runs in {label}: {does}
 How it went is told in #agents.
 Task:
@@ -71,7 +75,7 @@ async fn a_question_ends_once() {
     assert!(matches!(bots.decide(&deciding), Err(Refused::NotAsked)));
     // Each kind of sentence once.
     bots.say_owed(CHANNEL).await.unwrap();
-    assert_eq!(fake.said(), ["Not approved."]);
+    assert_eq!(fake.said(), ["Request withdrawn.", "Not approved."]);
 }
 
 // Covers: a yes to work on another machine than the person thinks, as both
@@ -120,4 +124,22 @@ fn a_reason_from_another_machine_is_said_to_be_its() {
     );
     let long = said(&"é".repeat(5_000), "laptop");
     assert!(long.ends_with("é… (1000 of 5000 characters; the log has the rest)"));
+}
+
+impl Channel {
+    pub(in crate::app::bot) fn fixture_request(
+        &mut self,
+        ask: AtAsk,
+        work: Work,
+        original: String,
+    ) {
+        self.pending.push(Pending {
+            id: QuestionId::generate(),
+            ask,
+            author: "john".to_owned(),
+            original,
+            target: Target::Project(work),
+            state: State::Waiting,
+        });
+    }
 }

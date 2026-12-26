@@ -431,12 +431,12 @@ impl ChannelSession {
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
         let folder = match target {
             WorkTarget::Lead => {
-                let required = bots.propose_handoff(*channel, ask, task).map_err(|_| "Cannot propose this message. It needs a live direct request from a person with work access and a designated lead.".to_owned())?;
+                let required = bots.propose(*channel, ask, /*project*/ None, task).map_err(|_| "Cannot propose this message. It needs a live direct request from a person with work access and a designated lead.".to_owned())?;
                 self.turn().wants_work = true;
                 if !required {
                     return Ok("Message requested. Only delivery status will be posted.".to_owned());
                 }
-                return Ok("Asked your owner privately. Say only that approval is pending. The channel gets delivery status, not the lead's reply.".to_owned());
+                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. The channel gets delivery status, not the lead's reply.".to_owned());
             }
             WorkTarget::Project(folder) => folder,
         };

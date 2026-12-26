@@ -43,6 +43,7 @@ fn set(bot: &mut Discord, account: AccountId, level: Level) {
 
 fn ask(message: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
     Ask {
+        live: None,
         message: MessageId(message),
         thread,
         asker,

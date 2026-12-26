@@ -50,6 +50,7 @@ impl Bots {
                 .into_iter()
                 .flat_map(|discord| discord.channels.iter_mut());
             channels.for_each(|(id, channel)| {
+                channel.recover_sending();
                 channel.turn_was(*id, TurnWas::Unread, /*modes*/ None)
             });
             Ok(())

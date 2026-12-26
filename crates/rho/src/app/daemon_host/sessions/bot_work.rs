@@ -83,6 +83,7 @@ pub(super) enum NotOpened {
 /// How work ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
+    Unknown,
     Answered(String),
     /// It failed or was stopped, and its session shows why.
     Stopped,
@@ -287,6 +288,7 @@ impl Sessions {
         end: WorkEnd,
     ) -> Result<(), Refused> {
         let (had, why) = match end {
+            WorkEnd::Unknown => return bot.delivery_unknown(session),
             WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
             WorkEnd::Stopped => (Had::Begun, None),
             WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
@@ -341,6 +343,9 @@ impl Sessions {
         let is_here = bot.work_of(session).is_ok_and(|on| on.work.there.is_none());
         if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
+        }
+        if bot.work_of(session)?.told == Told::Sending {
+            return Ok(bot.delivery_unknown(session)?);
         }
         if bot.work_of(session)?.told != Told::Not {
             // It may have run there, and been deleted since.
@@ -397,6 +402,9 @@ impl Sessions {
         let id = parse_session(&wire::SessionId::new(session))?;
         let has_begun = self.has_begun(&id);
         if !has_begun {
+            if bot.work_of(session)?.told == Told::Sending {
+                return Ok(WorkEnd::Unknown);
+            }
             if let Err(why) = bot.may_still_start(session).await {
                 return Ok(WorkEnd::no_longer(&why));
             }

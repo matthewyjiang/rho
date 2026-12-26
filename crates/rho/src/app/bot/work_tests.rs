@@ -114,7 +114,7 @@ async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
     may(&bots, BotLevel::Ask).await;
     assert!(!bots.wants_work(CHANNEL));
     bots.say_owed(CHANNEL).await.unwrap();
-    assert!(fake.said().contains(&"Not approved.".to_owned()));
+    assert!(fake.said().contains(&"Request withdrawn.".to_owned()));
     assert!(wants(&project, "x").await.is_err());
 }
 
@@ -434,11 +434,6 @@ async fn work_is_its_persons_though_that_cannot_be_saved() {
 #[test]
 fn work_there_runs_in_the_lower_of_both_modes() {
     use PermissionMode::{Auto, Bypass, Plan};
-    let there = |mode| Project {
-        folder: "/code/shop".into(),
-        there: None,
-        mode,
-    };
     for (chosen, on_it, runs_in) in [
         (None, None, Auto),
         (Some(Plan), None, Plan),
@@ -448,7 +443,7 @@ fn work_there_runs_in_the_lower_of_both_modes() {
     ] {
         let otherwise = Auto;
         let modes = Modes { chosen, otherwise };
-        assert_eq!(modes.of(&there(on_it)), runs_in);
+        assert_eq!(modes.for_machine(on_it), runs_in);
     }
 }
 
@@ -530,4 +525,39 @@ async fn project_reads_are_independent_of_lead_notes_and_new_work() {
     bots.set_can_read(CHANNEL, &project, /*allowed*/ false)
         .unwrap();
     assert!(read(&project).await.is_err());
+}
+
+// Covers: switching off local approval silently dispatching work to an older linked peer.
+// Owner: bot admission before the daemon opens any worker
+#[tokio::test]
+async fn linked_projects_always_wait_for_one_owner_decision() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    fake.require_work_approval(&bots, /*required*/ false);
+    let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    let id = rho_protocol::DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let project = Project {
+        folder: "/code/shop".into(),
+        there: Some(There {
+            machine: DaemonIdentity::new(id, "workstation"),
+            shown: "/code/shop".to_owned(),
+        }),
+        mode: Some(PermissionMode::Bypass),
+    };
+    assert!(bots
+        .propose(CHANNEL, &ask, Some(project), "fix the shop")
+        .unwrap());
+    bots.answered(CHANNEL, &ask);
+    bots.turn_with_work_was(
+        CHANNEL,
+        TurnWas::Finished,
+        Some(Modes {
+            chosen: None,
+            otherwise: PermissionMode::Bypass,
+        }),
+    );
+    assert_eq!(bots.open_approvals().len(), 1);
+    assert!(bots.requests(/*waiting*/ false).is_empty());
+    assert!(bots.works().is_empty());
 }

@@ -130,8 +130,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
             .is_err());
         assert_eq!(prompts_shown(&recipient), 0);
         if id == 203 {
-            let owner = bots.clone();
-            fake.during_message_read(move || owner.set_lead(CHANNEL, /*lead*/ None).unwrap());
+            bots.set_lead(CHANNEL, /*lead*/ None).unwrap();
             assert!(Box::pin(sessions.answer(answer(decision))).await.is_err());
             assert_eq!(status(first.clone()).await.unwrap().session, None);
             assert_eq!(prompts_shown(&recipient), 0);
@@ -155,7 +154,10 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
             .is_err());
         bots.say_owed(CHANNEL).await.unwrap();
     }
-    assert_eq!(fake.said(), ["Not approved.", "Message delivered."]);
+    assert_eq!(
+        fake.said(),
+        ["Not approved.", "Request withdrawn.", "Message delivered."]
+    );
     until(|| prompts_shown(&recipient) > 0, "nothing reached the lead").await;
     let events = recipient.feed.buffered_for_tests();
     let mut prompts = events.iter().filter_map(|event| match event {
@@ -176,8 +178,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     fake.require_work_approval(&bots, /*required*/ false);
     Box::pin(fake.propose(&bots, 210, "Check another shipment")).await;
     assert!(bots.open_approvals().is_empty());
-    let owner = bots.clone();
-    fake.during_message_read(move || owner.set_lead(CHANNEL, /*lead*/ None).unwrap());
+    bots.set_lead(CHANNEL, /*lead*/ None).unwrap();
     sessions.show_bot_approvals_now(&bots).await;
     assert!(bots.requests(/*required*/ false).is_empty());
     assert_eq!(status(first.clone()).await.unwrap().session, None);
@@ -264,7 +265,7 @@ async fn overlap(cancelling: bool) {
     fake.require_work_approval(&bots, /*required*/ false);
     sessions.open_bot_chat(&bots).await.unwrap();
     sessions
-        .deliver_to_lead(&recipient, "earlier task".to_owned())
+        .deliver_to_lead(&recipient, || Ok("earlier task".to_owned()))
         .unwrap();
     // The current-thread executor hasn't polled the turn yet. Hold its engine
     // so neither completion nor cancellation can release the slot early.

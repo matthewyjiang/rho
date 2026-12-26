@@ -67,7 +67,8 @@ mod work;
 
 pub(crate) use answering::AskedTurn;
 pub(crate) use approvals::{
-    approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, There, Work, WorkSession,
+    approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, Target, There, Work,
+    WorkSession,
 };
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;

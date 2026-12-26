@@ -11,7 +11,7 @@ use rho_protocol::{BotFace, BotLevel};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    approvals::Approval,
+    approvals::Pending,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     owed::{Answering, Limits, Say, Talk},
     removal::Removal,
@@ -225,10 +225,7 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             lead: None,
-            live_requests: BTreeMap::new(),
-            handoffs: Vec::new(),
-            direct_work: Vec::new(),
-            approvals: Vec::new(),
+            pending: Vec::new(),
             works: Vec::new(),
         }
     }
@@ -405,18 +402,8 @@ pub(super) struct Channel {
     pub(super) limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lead: Option<rho_protocol::SessionId>,
-    /// The latest eligible live mention per writer, never restored from history.
-    #[serde(skip)]
-    pub(super) live_requests: BTreeMap<AccountId, super::handoff::Source>,
-    /// Never restore authority or store the Discord text across restarts.
-    #[serde(skip)]
-    pub(super) handoffs: Vec<super::handoff::Handoff>,
-    /// Requests that need no initial decision expire with this daemon.
-    #[serde(skip)]
-    pub(super) direct_work: Vec<Approval>,
-    /// The work asked for here that waits for a yes.
     #[serde(default)]
-    pub(super) approvals: Vec<Approval>,
+    pub(super) pending: Vec<Pending>,
     /// The work that was approved.
     #[serde(default)]
     pub(super) works: Vec<Started>,
@@ -435,6 +422,8 @@ pub(super) struct Account {
 /// at a time, so nobody can make the list long by asking again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Ask {
+    #[serde(skip)]
+    pub(super) live: Option<super::handoff::LiveRequest>,
     /// The latest message that @s it there.
     pub(crate) message: MessageId,
     /// The thread it was written in; `None` for the channel itself.
@@ -498,6 +487,7 @@ impl Discord {
             return false;
         };
         let ask = Ask {
+            live: None,
             message: at.message,
             thread: at.thread,
             asker: at.asker,

@@ -72,24 +72,25 @@ impl Sessions {
     pub(super) fn deliver_to_lead(
         &self,
         session: &std::sync::Arc<LoadedSession>,
-        request: String,
+        claim: impl FnOnce() -> Result<String, RpcError>,
     ) -> Result<(), RpcError> {
-        // Discord origin keeps the prompt out of slash command resolution.
-        // The framed request itself carries the attribution.
-        let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
-        let origin = MessageOrigin::discord(
-            "",
-            "Discord",
-            "",
-            vec![message],
-            /*older_left_out*/ false,
-        );
         let started = self.start_bot_turn(session, Asker::Other, /*key*/ None, || {
             // Under the turn lock, after any reopen or agent change.
             if self.takes_no_daemon_turns(&session.id) {
                 return Err(not_lead());
             }
             session.check_builtin_lead()?;
+            let request = claim()?;
+            // Discord origin keeps the prompt out of slash command resolution.
+            // The framed request itself carries the attribution.
+            let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
+            let origin = MessageOrigin::discord(
+                "",
+                "Discord",
+                "",
+                vec![message],
+                /*older_left_out*/ false,
+            );
             Ok(Some(AskedTurn {
                 prompt: request,
                 origin,

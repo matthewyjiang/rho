@@ -216,8 +216,11 @@ impl Fake {
         folder: &Path,
         task: &str,
     ) {
+        let me = bots.state().record.discord().unwrap().account;
+        let text = format!("<@{me}> look");
+        self.wrote(201, JOHN, CHANNEL, &text);
         let work = Work {
-            source: None,
+            approved: false,
             folder: folder.to_path_buf(),
             there: machine.map(|machine| There {
                 machine,
@@ -227,7 +230,7 @@ impl Fake {
             mode: PermissionMode::Supervised,
         };
         let ask = ask(201, /*thread*/ None, JOHN, Level::Work);
-        bots.change_channel(CHANNEL, |channel| channel.ask_for(ask, work));
+        bots.change_channel(CHANNEL, |channel| channel.fixture_request(ask, work, text));
     }
 
     /// Begins a new session, as after one that could not be resumed.
@@ -351,10 +354,6 @@ impl Fake {
             .unwrap();
     }
 
-    pub(in crate::app) fn during_message_read(&self, change: impl FnOnce() + Send + 'static) {
-        self.world().meanwhile = Some(Box::new(change));
-    }
-
     /// John @s the bot in [`CHANNEL`].
     pub(in crate::app) fn asks(&self, bots: &Bots, id: u64) {
         bots.hear(self.at(id, JOHN, CHANNEL));
@@ -413,6 +412,7 @@ fn name_of(who: AccountId) -> &'static str {
 
 pub(super) fn ask(id: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
     Ask {
+        live: None,
         message: MessageId(id),
         thread,
         asker,

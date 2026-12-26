@@ -376,9 +376,6 @@ impl State {
             }
         }
         let changed = by_person(&message) && discord.person_wrote(channel);
-        if thread.is_none() && live.can_read(channel) && at.is_some() {
-            discord.remember_request(channel, &message);
-        }
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
@@ -392,7 +389,21 @@ impl State {
             }
             (Some(_), None) => {}
             (None, Some(at)) if !reading.read.contains(&at.message) => {
-                return discord.notice(channel, &at) || changed
+                let source = if live.can_read(channel) && thread.is_none() {
+                    discord.capture(channel, &message)
+                } else {
+                    None
+                };
+                let noticed = discord.notice(channel, &at);
+                if let Some(ask) = discord.channels.get_mut(&channel).and_then(|added| {
+                    added
+                        .waiting
+                        .iter_mut()
+                        .find(|ask| ask.message == at.message)
+                }) {
+                    ask.live = source;
+                }
+                return noticed || changed;
             }
             (None, _) => discord.noticed(channel, message.id),
         }

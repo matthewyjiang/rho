@@ -55,6 +55,9 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     assert!(bots.open_approvals().is_empty());
     propose().await.unwrap();
     assert!(propose().await.is_err());
+    assert!(bots.open_approvals().is_empty());
+    bots.change_channel(CHANNEL, |channel| channel.answered(|_| true));
+    bots.turn_was(CHANNEL, TurnWas::Finished);
     let (_, approval) = bots.open_approvals().remove(0);
     let reason = approval_ask(approval.clone(), "here").reason;
     assert!(
@@ -62,9 +65,10 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
         "{reason}"
     );
     assert!(reason.ends_with(r#""check the shipment""#));
-    assert!(bots.verify_handoff(&approval).await.is_ok());
+
     fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["content"] = json!("<@2> Different");
-    assert!(bots.verify_handoff(&approval).await.is_err());
+    fake.world().messages.get_mut(&CHANNEL).unwrap().clear();
+    assert_eq!(bots.open_approvals().remove(0).1, approval);
     bots.set_lead(CHANNEL, Some(SessionId::new("other")))
         .unwrap();
     bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
@@ -92,4 +96,53 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     let reopened = fake.bots();
     assert!(reopened.open_approvals().is_empty());
     assert_eq!(reopened.lead(CHANNEL).unwrap(), Some(lead));
+}
+
+// Covers: an active and a waiting mention from one writer displacing each other's authority,
+// revocation while queued, and an ambiguous delivery replayed after a restart.
+// Owner: bot record and Discord outbox
+#[tokio::test]
+async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_lead(CHANNEL, Some(SessionId::new("local")))
+        .unwrap();
+    fake.require_work_approval(&bots, /*required*/ false);
+    let first = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    fake.asks(&bots, 202);
+    let finish = |ask, task: &str| {
+        assert!(!bots.propose(CHANNEL, ask, /*project*/ None, task).unwrap());
+        bots.answered(CHANNEL, ask);
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+    };
+    finish(&first, "one");
+    let next = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &next, "session").unwrap());
+    finish(&next, "two");
+    let ready = bots.requests(/*waiting*/ false);
+    assert_eq!(ready.len(), 2);
+    let claim = bots
+        .claim(&ready[0].0, /*waiting*/ false, bots.chat().unwrap())
+        .unwrap();
+    assert!(claim.queued().unwrap());
+    fake.require_work_approval(&bots, /*required*/ true);
+    fake.require_work_approval(&bots, /*required*/ false);
+    assert!(claim.sending().is_err());
+    assert!(bots.requests(/*waiting*/ false).is_empty());
+    Box::pin(fake.propose(&bots, 203, "three")).await;
+    let id = bots.requests(/*waiting*/ false).remove(0).0;
+    let claim = bots
+        .claim(&id, /*waiting*/ false, bots.chat().unwrap())
+        .unwrap();
+    assert!(claim.sending().unwrap().contains("three"));
+    let reopened = fake.bots();
+    reopened.no_turn_runs();
+    fake.connect(&reopened);
+    assert!(reopened.requests(/*waiting*/ false).is_empty());
+    reopened.say_owed(CHANNEL).await.unwrap();
+    assert!(fake
+        .said()
+        .iter()
+        .any(|line| line == "Delivery could not be confirmed."));
 }

@@ -327,7 +327,8 @@ impl Sessions {
                             .map(|()| Looked::Over(WorkEnd::Stopped))
                             .map_err(|error| error.to_string()),
                         // It may have run there, and been deleted since.
-                        Told::Sending | Told::Yes => Ok(Looked::Over(WorkEnd::Stopped)),
+                        Told::Sending => Ok(Looked::Over(WorkEnd::Unknown)),
+                        Told::Yes => Ok(Looked::Over(WorkEnd::Stopped)),
                     };
                 }
                 Err(error) => return Err(error.to_string()),
@@ -335,30 +336,35 @@ impl Sessions {
             if look.person_wrote {
                 return Ok(taken_over(bot, session));
             }
-            // One with a turn may have the task, and only its answer was lost.
-            if look.at.turn.is_none() {
-                if let Some(end) = no_longer_there(bot, &on.work, session).await? {
-                    return Ok(Looked::Over(end));
+            if on.told == Told::Sending {
+                if look.at.turn.is_none() {
+                    return Ok(Looked::Over(WorkEnd::Unknown));
                 }
-            }
-            let first = bot.first_message(session);
-            // From here on it may run there, whatever this Rho still hears.
-            let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
-            let first = first.map_err(|error| error.to_string())?;
-            let query = first_prompt(session, on.work.mode, first.work);
-            match link.client.request::<SessionPromptQueried>(&query).await {
-                Ok(_) => {}
-                Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
-                    // Its person may have been first by a moment.
-                    let look = look_from(None).await.map_err(|error| error.to_string())?;
-                    if look.person_wrote {
-                        return Ok(taken_over(bot, session));
+            } else {
+                if look.at.turn.is_none() {
+                    if let Some(end) = no_longer_there(bot, &on.work, session).await? {
+                        return Ok(Looked::Over(end));
                     }
-                    tracing::warn!(session, %error, "a linked machine refused the bot's work");
-                    let why = said_there(machine, &error.message, &machine_name());
-                    return Ok(Looked::Over(WorkEnd::NotStarted(why)));
                 }
-                Err(error) => return Err(error.to_string()),
+                let first = bot.first_message(session);
+                // From here on it may run there, whatever this Rho still hears.
+                let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
+                let first = first.map_err(|error| error.to_string())?;
+                let query = first_prompt(session, on.work.mode, first.work);
+                match link.client.request::<SessionPromptQueried>(&query).await {
+                    Ok(_) => {}
+                    Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
+                        // Its person may have been first by a moment.
+                        let look = look_from(None).await.map_err(|error| error.to_string())?;
+                        if look.person_wrote {
+                            return Ok(taken_over(bot, session));
+                        }
+                        tracing::warn!(session, %error, "a linked machine refused the bot's work");
+                        let why = said_there(machine, &error.message, &machine_name());
+                        return Ok(Looked::Over(WorkEnd::NotStarted(why)));
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
             }
             bot.work_began(session);
         }

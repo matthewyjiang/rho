@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Channel, Discord, Level},
-    work::{Modes, Wanted},
+    work::Modes,
 };
 
 /// The most turns in a row that bots start with no person writing between.
@@ -33,10 +33,6 @@ pub(super) struct Answering {
     pub(super) session: String,
     /// Whether its asker, a person with a level still, has no answer yet.
     pub(super) owed: bool,
-    /// The work it wants, which the person is asked for once the @ has its
-    /// answer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) wanted: Vec<Wanted>,
     /// If it tells how work for the @ ended, which was answered before: what
     /// Rho says of that when it doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,7 +67,11 @@ pub(super) enum Sentence {
     NoAnswer,
     NotAnswered,
     BotTurns,
+    Queued,
+    Withdrawn,
+    Unknown,
     Delivered,
+    Started,
     Approved,
     NotApproved,
     NotStarted,
@@ -81,11 +81,15 @@ pub(super) enum Sentence {
 }
 
 impl Sentence {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 14] = [
         Self::NoAnswer,
         Self::NotAnswered,
         Self::BotTurns,
+        Self::Queued,
+        Self::Withdrawn,
+        Self::Unknown,
         Self::Delivered,
+        Self::Started,
         Self::Approved,
         Self::NotApproved,
         Self::NotStarted,
@@ -106,7 +110,11 @@ impl Sentence {
     pub(super) fn is_for_an_answer(self) -> bool {
         match self {
             Self::NoAnswer | Self::NotAnswered | Self::BotTurns => true,
-            Self::Delivered
+            Self::Queued
+            | Self::Withdrawn
+            | Self::Unknown
+            | Self::Delivered
+            | Self::Started
             | Self::Approved
             | Self::NotApproved
             | Self::NotStarted
@@ -126,7 +134,11 @@ impl std::fmt::Display for Sentence {
                 formatter,
                 "{BOT_TURNS} turns without a person. @ me to go on."
             ),
+            Self::Queued => write!(formatter, "Message queued."),
+            Self::Withdrawn => write!(formatter, "Request withdrawn."),
+            Self::Unknown => write!(formatter, "Delivery could not be confirmed."),
             Self::Delivered => write!(formatter, "Message delivered."),
+            Self::Started => write!(formatter, "Work started."),
             Self::Approved => write!(formatter, "Approved. I've started."),
             Self::NotApproved => write!(formatter, "Not approved."),
             Self::NotStarted => write!(formatter, "Couldn't start."),
@@ -187,20 +199,16 @@ impl Channel {
             ask,
             session,
             owed,
-            wanted,
             tells,
             after,
         }) = self.answering.take()
         else {
             return;
         };
-        if self
-            .live_requests
-            .get(&ask.asker)
-            .is_some_and(|source| source.message == ask.message)
-        {
-            self.live_requests.remove(&ask.asker);
-        }
+        let pending = self
+            .pending
+            .iter()
+            .any(|item| item.ask.message == ask.message);
         if let Some(what) = tells {
             // It reads nothing of the channel.
             if owed {
@@ -216,7 +224,7 @@ impl Channel {
             // Rho may have ended after the bot said that it asks for the work
             // and before it could save that. Below those words,
             // "Couldn't answer." would be left out.
-            TurnWas::Unread if !wanted.is_empty() => (false, Sentence::NotStarted),
+            TurnWas::Unread if pending => (false, Sentence::NotStarted),
             TurnWas::Unread => (false, Sentence::NotAnswered),
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);
@@ -225,9 +233,9 @@ impl Channel {
             let read = talk.read.entry(place).or_insert(ask.message);
             *read = ask.message.max(*read);
         }
-        match owed {
-            true => self.say(ask, what),
-            false => self.ask_for_wanted(&ask, wanted, modes),
+        self.finish_requests(&ask, !owed && was == TurnWas::Finished, modes);
+        if owed || pending && was != TurnWas::Finished {
+            self.say(ask, what);
         }
     }
 
@@ -291,15 +299,17 @@ impl Discord {
         if !added.talk.as_ref().is_some_and(is_current) {
             return false;
         }
-        added.waiting.remove(waits);
+        let live = added.waiting.remove(waits).live;
         if by_bot {
             added.limits.bot_turns += 1;
         }
         added.answering = Some(Answering {
-            ask: ask.clone(),
+            ask: Ask {
+                live,
+                ..ask.clone()
+            },
             session: session.to_owned(),
             owed: !by_bot,
-            wanted: Vec::new(),
             tells: None,
             after: None,
         });
