@@ -261,6 +261,7 @@ rho/session/pull_request/show tui
 rho/session/pull_request/unlink tui
 rho/session/queue/read gap: taking a waiting message back in full
 rho/session/queue/remove gap: removing a waiting message
+rho/session/remote_changed no: the terminal lists local sessions
 rho/session/rename tui
 rho/session/report no: the TUI reads rho/session/inspect
 rho/session/rewind tui

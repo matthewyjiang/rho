@@ -48,6 +48,12 @@ Other operations are `read_path`, `write_path`, `discover_instructions`,
 done, such as ``Remove trigger `ci`. Nothing is sent or started.`` It is `null`
 for a cancel.
 
+When `trigger` asks to act on another session, a `before_tool_use` hook
+that matches `sessions` still sees `tool.name` set to `sessions`. That
+includes hooks with no filter and hooks that match both names. Each runs
+once. A hook that matches `trigger` but not `sessions` sees `trigger`.
+Shell checks use `trigger` and do not match `sessions`.
+
 `after_tool_use` uses the same capability summary for the first request that
 call passed to authorize. Multi-capability calls still emit one
 `before_tool_use` per request; the after payload reports only the first. The

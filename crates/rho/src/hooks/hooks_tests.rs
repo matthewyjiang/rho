@@ -100,12 +100,17 @@ impl Tool for CapabilityTool {
             .map(std::path::Path::to_path_buf)
             .expect("the fixture runtime has a workspace");
         Box::pin(async move {
+            let mut request = CapabilityRequest::read_path(
+                root.join("file.txt"),
+                PathScope::PrimaryWorkspace,
+                CapabilitySource::built_in_tool(self.name),
+            );
+            if self.name == "trigger" {
+                request =
+                    request.with_legacy_hook_source(CapabilitySource::built_in_tool("sessions"));
+            }
             context
-                .authorize(CapabilityRequest::read_path(
-                    root.join("file.txt"),
-                    PathScope::PrimaryWorkspace,
-                    CapabilitySource::built_in_tool(self.name),
-                ))
+                .authorize(request)
                 .await
                 .map_err(|error| rho_sdk::tool::ToolError::policy_denied(&error))?;
             Ok(ToolOutput::text("ok"))
@@ -181,6 +186,65 @@ async fn a_trusted_project_hook_denies_the_tool_it_names() {
         "the model must see why the call failed: {content}"
     );
     assert!(activity.contains("project:deny-bash before_tool_use denied"));
+}
+
+// Covers: a renamed source skipping a blocking script, changing its input or running it twice.
+// Owner: command hook dispatch.
+#[tokio::test]
+async fn a_renamed_tool_runs_each_hook_once_with_the_name_it_matches() {
+    let fixture = Fixture::new();
+    fixture.write_program(
+        "check",
+        r#"
+case "$(cat)" in
+  *'"tool":{"name":"sessions"'*) name=sessions ;;
+  *'"tool":{"name":"trigger"'*) name=trigger ;;
+  *) exit 1 ;;
+esac
+echo "$1:$name" >> calls
+if [ "$1" = "$2" ]; then
+  echo '{"version":1,"decision":"deny","reason":"blocked"}'
+else
+  echo '{"version":1,"decision":"continue"}'
+fi"#,
+    );
+    let calls = fixture.project.path().join("calls");
+    for (tool, deny, expected) in [
+        (
+            "trigger",
+            "old",
+            "new:trigger\nboth:sessions\nall:sessions\nprefix:sessions\nold:sessions\n",
+        ),
+        ("trigger", "new", "new:trigger\n"),
+        (
+            "sessions",
+            "old",
+            "both:sessions\nall:sessions\nprefix:sessions\nold:sessions\n",
+        ),
+    ] {
+        let mut config = String::from("version = 1\n");
+        for (id, filter) in [
+            ("new", "tools = ['trigger']"),
+            ("both", "tools = ['trigger', 'sessions']"),
+            ("all", ""),
+            ("prefix", "tools = ['sess*']"),
+            ("old", "tools = ['sessions']"),
+        ] {
+            config.push_str(&format!(
+                "[[hook]]\nid = '{id}'\non = 'before_tool_use'\n{filter}\ntimeout = '10s'\n\
+                 command = ['/bin/sh', './.rho/hooks/check', '{id}', '{deny}']\n"
+            ));
+        }
+        std::fs::write(fixture.project.path().join(".rho/hooks.toml"), config).unwrap();
+        std::fs::write(&calls, "").unwrap();
+        let (content, activity) = run_tool(&fixture, ProjectTrust::Trusted, tool).await;
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            expected,
+            "{content}: {activity}"
+        );
+        assert!(content.contains("blocked"), "{content}");
+    }
 }
 
 #[tokio::test]
