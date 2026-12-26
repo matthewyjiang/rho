@@ -7,7 +7,8 @@
 //! so is taken away and made again, but only when no process works there,
 //! as a git that outlived its daemon does, and when it holds nothing but
 //! files as the commit has them, and git's record of it no work of its own.
-//! In doubt, or when git gives no answer, both stay.
+//! In doubt, or when git gives no answer, both stay. One git had finished may
+//! also hold files git ignores ([`ToBringBack::finished`]).
 //!
 //! A worktree that is a folder by itself is added back by a plain `git
 //! worktree add` ([`super::restore`]). [`ToBringBack::take_half_added`] takes
@@ -18,11 +19,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_sdk::CancellationToken;
+
 use super::{
     adding::{Adding, ByHand},
     answered,
     aside::{is_folder, remove_empty_folders},
-    folder::{admin_named_by, in_git_dir, lacks_only, Linked},
+    folder::{admin_named_by, in_git_dir, lacks_only, survey, Folder, Linked},
     present,
     programs::{as_the_persons, Allowed},
     ran,
@@ -58,8 +61,13 @@ pub(crate) struct ToBringBack<'a> {
 impl ToBringBack<'_> {
     /// Adds it back, unless it is there already. Adds to `left` where the
     /// files of a checkout it took away are, which the caller deletes, also
-    /// when this fails.
-    pub(crate) async fn bring_back(self, left: &mut Vec<PathBuf>) -> Result<(), WorktreeError> {
+    /// when this fails. Once `stopping`, git ends, and what it had made of the
+    /// checkout stays for the next try to take away.
+    pub(crate) async fn bring_back(
+        self,
+        left: &mut Vec<PathBuf>,
+        stopping: &CancellationToken,
+    ) -> Result<(), WorktreeError> {
         let at = self.at();
         if !present(self.git_dir)? {
             return Err(self.failed("the repository is no longer there"));
@@ -98,9 +106,13 @@ impl ToBringBack<'_> {
             }
             None => {}
         }
-        let Err(error) = self.add(&at, &add).await else {
+        let Err(error) = self.add(&at, &add, stopping).await else {
             return Ok(());
         };
+        if error.is_stop() {
+            // The next reopen takes away what is left.
+            return Err(error);
+        }
         // Git keeps one whose hook failed. That may have run for long, with
         // someone at work in the checkout.
         let taken = match self.kept()?.filter(is_adding) {
@@ -152,7 +164,88 @@ impl ToBringBack<'_> {
         self.take_away(&linked, &self.at(), commit, left).await
     }
 
-    fn at(&self) -> PathBuf {
+    /// What git has of the worktree there when git had finished it and only its
+    /// hook, or what rho does after, was cut short: rho's own lock is on it, and
+    /// its files are in its place. `None` too when git's record of it may have
+    /// work of its own.
+    pub(crate) async fn finished(&self) -> Result<Option<Linked>, WorktreeError> {
+        let Some(linked) = self.kept()?.filter(is_adding) else {
+            return Ok(None);
+        };
+        self.refuse_links()?;
+        let named = admin_named_by(&self.at()).ok().flatten();
+        let finished = present(&linked.admin.join("index"))? && named == Some(linked.admin.clone());
+        let whole = finished && own_work(&linked, self.commit).await.is_empty();
+        Ok(whole.then_some(linked))
+    }
+
+    /// Takes away `finished`, checked to be `folder` and to lose only what
+    /// stands behind `seen`, if it still does once it is out of its place, with
+    /// no process in it. Until that is known it has a name no daemon deletes,
+    /// from which [`Self::put_back`] brings it back.
+    pub(crate) async fn take_finished(
+        &self,
+        finished: &Linked,
+        folder: &mut Folder,
+        seen: &str,
+        left: &mut Vec<PathBuf>,
+    ) -> Result<(), WorktreeError> {
+        self.refuse_worked_in().await?;
+        let at = self.at();
+        let name = at.file_name().and_then(|name| name.to_str());
+        let (within, name) = at
+            .parent()
+            .zip(name)
+            .ok_or_else(|| self.failed("its folder has no name"))?;
+        let checking = Aside::checking(within, name);
+        std::fs::rename(&at, &checking).map_err(|error| WorktreeError::Io {
+            path: at.clone(),
+            error,
+        })?;
+        let again = survey(&checking, folder).await;
+        let checked = match again.is_ok_and(|again| again.seen == seen) {
+            true => self.refuse_worked_in().await,
+            false => Err(self.failed(&format!("{} just changed", at.display()))),
+        };
+        if let Err(changed) = checked {
+            self.put_back()?;
+            return Err(changed);
+        }
+        left.push(self.set_aside(&checking)?);
+        finished.forget_locked(&at).await
+    }
+
+    /// Puts back what [`Self::take_finished`] had out of its place when the
+    /// daemon went down, or the open was dropped, before it was checked.
+    pub(crate) fn put_back(&self) -> Result<(), WorktreeError> {
+        let at = self.at();
+        let Some(checking) = Aside::waiting_for(&at) else {
+            return Ok(());
+        };
+        self.refuse_links()?;
+        std::fs::rename(&checking, &at).map_err(|error| {
+            self.failed(&format!(
+                "the checkout set aside at {} could not be put back at {}: {error}; move one of the two away first",
+                checking.display(),
+                at.display()
+            ))
+        })
+    }
+
+    /// Moves what is at `at` from its place, to where its files wait to go.
+    fn set_aside(&self, at: &Path) -> Result<PathBuf, WorktreeError> {
+        let (root, name) = self.folder_in_root()?;
+        // The next try has git forget it, if this one doesn't get to.
+        let aside = Aside::deleted(root, name);
+        let aside = Aside::forgotten(&aside).unwrap_or(aside);
+        std::fs::rename(at, &aside).map_err(|error| WorktreeError::Io {
+            path: at.to_owned(),
+            error,
+        })?;
+        Ok(aside)
+    }
+
+    pub(crate) fn at(&self) -> PathBuf {
         // Joined, an empty place would end the path in a separator.
         match self.place.as_os_str().is_empty() {
             true => self.folder.to_owned(),
@@ -161,7 +254,12 @@ impl ToBringBack<'_> {
     }
 
     /// Adds it at `at`, locked until git and its hook are done.
-    async fn add(&self, at: &Path, add: &AddBack) -> Result<(), WorktreeError> {
+    async fn add(
+        &self,
+        at: &Path,
+        add: &AddBack,
+        stopping: &CancellationToken,
+    ) -> Result<(), WorktreeError> {
         std::fs::create_dir_all(self.folder).map_err(|error| WorktreeError::Io {
             path: self.folder.to_owned(),
             error,
@@ -175,6 +273,7 @@ impl ToBringBack<'_> {
             path: at,
             target: add.target.clone(),
             locked: Some(ADDING),
+            stopping: Some(stopping),
         };
         adding.add(self.allowed.below_project()).await?;
         let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
@@ -294,15 +393,7 @@ impl ToBringBack<'_> {
             return Err(self.failed(&why.join("; ")));
         }
         if present(at)? {
-            let (root, name) = self.folder_in_root()?;
-            // The next try has git forget it, if this one doesn't get to.
-            let aside = Aside::deleted(root, name);
-            let aside = Aside::forgotten(&aside).unwrap_or(aside);
-            std::fs::rename(at, &aside).map_err(|error| WorktreeError::Io {
-                path: at.to_owned(),
-                error,
-            })?;
-            left.push(aside);
+            left.push(self.set_aside(at)?);
         }
         linked.forget_locked(at).await
     }

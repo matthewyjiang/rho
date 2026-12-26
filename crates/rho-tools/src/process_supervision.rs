@@ -57,6 +57,27 @@ impl WindowsJob {
         }
     }
 
+    /// How many processes run in the job. Killing them takes effect only a
+    /// moment later, and until then they hold their files open.
+    pub fn active_processes(&self) -> std::io::Result<u32> {
+        use windows_sys::Win32::System::JobObjects::*;
+
+        let mut counts = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let read = unsafe {
+            QueryInformationJobObject(
+                self.job,
+                JobObjectBasicAccountingInformation,
+                (&raw mut counts).cast(),
+                std::mem::size_of_val(&counts) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        match read {
+            0 => Err(std::io::Error::last_os_error()),
+            _ => Ok(counts.ActiveProcesses),
+        }
+    }
+
     /// Terminate every process in the job. Safe to call repeatedly.
     pub fn kill(&self) {
         unsafe {

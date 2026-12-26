@@ -5,6 +5,7 @@ use rho_protocol::{ErrorCode, RpcError, TurnOutcome};
 use rho_sdk::SessionId;
 
 use super::super::jobs::JobId;
+use crate::worktree::WorktreeError;
 
 /// The error for a session job `job` writes, so the daemon must not open it
 /// a second time.
@@ -32,6 +33,17 @@ pub(super) fn switching() -> RpcError {
 
 pub(super) fn stopping() -> RpcError {
     RpcError::new(ErrorCode::DaemonStopping, "the daemon is stopping")
+}
+
+/// The error of an open whose worktree could not be added, for `error`, as
+/// `message` says, or whose adding the daemon's stop ended.
+pub(super) fn worktree_failed(error: &WorktreeError, message: String) -> RpcError {
+    match error {
+        WorktreeError::Stopping => stopping(),
+        // Something of it is left, which the message names.
+        error if error.is_stop() => RpcError::new(ErrorCode::DaemonStopping, message),
+        _ => RpcError::new(ErrorCode::SessionOpenFailed, message),
+    }
 }
 
 /// The error a prompt answers when its turn ended, as `outcome` says,

@@ -12,7 +12,7 @@
 //! ([`Sessions::take_half_added`], [`Sessions::remove_checkout`]).
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -189,6 +189,68 @@ impl Sessions {
         taken
     }
 
+    /// Whether the checkout at `at`, checked to be `folder` and to lose
+    /// `loss`, may go for `record`'s session to get it anew: it has no changes,
+    /// though perhaps files git ignores, and no other session worked in or
+    /// below `path` since it was added, or within the last day when that is
+    /// shorter.
+    async fn may_go(
+        &self,
+        record: &JobRecord,
+        path: &Path,
+        at: &Path,
+        (folder, loss): (&Folder, &WorktreeLoss),
+    ) -> Result<(), WorktreeVerdict> {
+        if let Some(kept) = kept_by_changes(loss) {
+            return Err(kept);
+        }
+        // What was in this place before is gone, with the work in it.
+        let since = added_at(at).unwrap_or(0).max(quiet_since());
+        let kept = self.keeps_unasked(path, (folder, loss), since, Some(record));
+        kept.await.map_or(Ok(()), Err)
+    }
+
+    /// Takes away `half`, one worktree of the folder of `record`'s session,
+    /// when a stop cut it short while its hook ran and nothing but files git
+    /// ignores would go with it, by the rule of [`Self::remove_checkout`]. It
+    /// refuses while another session has to do with the folder. Any other
+    /// worktree it leaves to [`ToBringBack::bring_back`], which deletes no file
+    /// the commit doesn't have, and says how a person gets past those. The
+    /// caller deletes `left`, and holds the session's reopen lock.
+    pub(super) async fn take_with_hook_cut_short(
+        &self,
+        record: &JobRecord,
+        half: ToBringBack<'_>,
+        left: &mut Vec<PathBuf>,
+    ) -> Result<(), WorktreeError> {
+        half.put_back()?;
+        let Some(finished) = half.finished().await? else {
+            return Ok(());
+        };
+        let others = |kept| Err(WorktreeError::Left(why_kept(kept)));
+        if self.is_open_in(half.folder) {
+            return others(WorktreeVerdict::InUse);
+        }
+        let at = half.at();
+        let surveyed = async {
+            let mut folder = identify(&at).await?;
+            let survey = survey(&at, &mut folder).await?;
+            Ok::<_, Unfit>((folder, survey))
+        };
+        let Ok((mut folder, survey)) = surveyed.await else {
+            return Ok(());
+        };
+        let may_go = self.may_go(record, half.folder, &at, (&folder, &survey.loss));
+        match may_go.await {
+            Ok(()) => {
+                half.take_finished(&finished, &mut folder, &survey.seen, left)
+                    .await
+            }
+            Err(kept @ WorktreeVerdict::Recent) => others(kept),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Removes the checkout in the place of `record`'s worktree, which the
     /// job has as removed already, by a delete's steps. It stays when it has
     /// changes, when something uses it, or when [`Self::keeps_unasked`] says
@@ -203,17 +265,10 @@ impl Sessions {
         let checked = self.check_folder(path, /*job*/ None).await;
         let survey = checked.deletion.map_err(|why| kept_by(&why))?;
         let Some(folder @ Folder::Worktree(..)) = &checked.folder else {
-            return Err(failed("what is there is not a git worktree"));
+            return Err(failed(NOT_A_WORKTREE));
         };
-        if let Some(kept) = kept_by_changes(&survey.loss) {
-            return Err(kept);
-        }
-        // What was in this place before is gone, with the work in it.
-        let since = added_at(path).unwrap_or(0).max(quiet_since());
-        let kept = self.keeps_unasked(path, (folder, &survey.loss), since, Some(record));
-        if let Some(kept) = kept.await {
-            return Err(kept);
-        }
+        self.may_go(record, path, path, (folder, &survey.loss))
+            .await?;
         let taken = self.take_folder(path, folder, &survey.seen, /*job*/ None);
         let files = taken
             .await
@@ -240,8 +295,11 @@ fn kept_by_commits(
             Folder::Worktree(_, Head::Detached { commit }),
             WorktreeLoss::Worktree { commits, .. },
         ) => {
-            let is_recorded =
-                matches!(recorded, Some(Removed::Worktree(removed)) if removed.commit == *commit);
+            let is_recorded = match recorded {
+                Some(Removed::Worktree(removed)) => removed.commit == *commit,
+                Some(Removed::Folder(all)) => all.iter().any(|one| one.commit == *commit),
+                None => false,
+            };
             (*commits > 0 && !is_recorded).then(|| failed(why(commit)))
         }
         (Folder::Worktrees(all), WorktreeLoss::Worktrees { worktrees, .. }) => {
@@ -292,14 +350,27 @@ fn added_at(path: &Path) -> Option<u64> {
     Some(since.as_secs())
 }
 
-/// Why a session's worktree can't be added back at `path` while the checkout
-/// there is `kept`.
-pub(super) fn in_the_way(path: &Path, kept: WorktreeVerdict) -> RpcError {
+/// What is said of a folder in a worktree's place that is none, as one git was
+/// killed deleting. Moved away, nothing of it is in the way.
+const NOT_A_WORKTREE: &str =
+    "what is there is not a git worktree; move that folder away, then open the session again";
+
+/// Why a session's `worktree` can't be added back while the checkout in its
+/// place is `kept`.
+pub(super) fn in_the_way(worktree: &SessionWorktree, kept: WorktreeVerdict) -> RpcError {
+    let path = worktree.path.display();
+    // Git still has it once its folder is gone.
+    let way_past = match kept {
+        WorktreeVerdict::Dirty => format!(
+            "; move that folder away, run `git worktree remove --force \"{path}\"` in {}, then open the session again",
+            worktree.origin.display()
+        ),
+        _ => String::new(),
+    };
     RpcError::new(
         ErrorCode::SessionOpenFailed,
         format!(
-            "could not add back the session's worktree at {}: {}",
-            path.display(),
+            "could not add back the session's worktree at {path}: {}{way_past}",
             why_kept(kept)
         ),
     )

@@ -52,12 +52,14 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    ErrorCode, RpcError, SessionWorktree, WorktreeHead, WorktreeInFolderRefusal,
-    WorktreeInFolderVerdict, WorktreeRefusal, WorktreeReport, WorktreeVerdict,
+    RpcError, SessionWorktree, WorktreeHead, WorktreeInFolderRefusal, WorktreeInFolderVerdict,
+    WorktreeRefusal, WorktreeReport, WorktreeVerdict,
 };
 
 use super::{
+    errors::worktree_failed,
     keyed_locks::KeyedLocks,
+    worktree_adds::AddsUnderWay,
     worktree_delete::{Checked, NotTaken},
     worktree_folder::{kept_by_changes, verdicts},
     worktree_used::{in_the_way, quiet_since, used_at},
@@ -129,6 +131,8 @@ impl Prune {
 /// checks and deletes take in turn.
 pub(super) struct Folders {
     pub(super) root: PathBuf,
+    /// Those being added for sessions, which a stop waits for.
+    pub(super) adds: AddsUnderWay,
     /// How many worktrees may be checked at once, over every pass, list and
     /// delete running: a person can ask again while one still runs. Take a
     /// permit before a session's reopen lock or one of `unowned`.
@@ -151,6 +155,7 @@ impl Folders {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
             root: crate::worktree::root(rho_home),
+            adds: AddsUnderWay::default(),
             checks: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
             sizes: tokio::sync::Semaphore::new(crate::worktree::checks_at_once()),
             unowned: KeyedLocks::default(),
@@ -255,8 +260,8 @@ impl Sessions {
         };
         let commit = removed.commit.as_str();
         let failed = |error: crate::worktree::WorktreeError| {
-            RpcError::new(
-                ErrorCode::SessionOpenFailed,
+            worktree_failed(
+                &error,
                 format!(
                     "could not add back the session's worktree at {} on branch {}: {error}",
                     worktree.path.display(),
@@ -295,17 +300,22 @@ impl Sessions {
             match (removed, purpose) {
                 (Ok(()), _) => {}
                 (Err(_), Restore::Reading) => return Ok(Restored::Nothing),
-                (Err(kept), Restore::Turns) => return Err(in_the_way(&worktree.path, kept)),
+                (Err(kept), Restore::Turns) => return Err(in_the_way(worktree, kept)),
             }
         }
-        let workspace = &record.workspace;
-        let restore = |checkout, allowed| {
-            crate::worktree::restore(worktree, commit, workspace, checkout, allowed)
+        let restore = async |checkout, allowed| {
+            let (worktree, commit) = (worktree.clone(), commit.to_owned());
+            let (workspace, stopping) = (record.workspace.clone(), self.stopping.clone());
+            let adding = async move {
+                let (cwd, stopping) = (&workspace, &stopping);
+                crate::worktree::restore(&worktree, &commit, cwd, checkout, allowed, stopping).await
+            };
+            self.worktrees.adds.run(adding).await
         };
         let restored = match (restore(Checkout::Branch, allowed).await, purpose) {
             (Ok(_), _) => Ok(Checkout::Branch),
             (Err(error @ WorktreeError::NeedsPrograms(_)), _) => Err(error),
-            (Err(error), Restore::Reading) => {
+            (Err(error), Restore::Reading) if !error.is_stop() => {
                 tracing::warn!(
                     branch = %worktree.branch,
                     %error,
@@ -318,7 +328,7 @@ impl Sessions {
                     .await
                     .map(|_| Checkout::Detached)
             }
-            (Err(error), Restore::Turns) => Err(error),
+            (Err(error), Restore::Turns | Restore::Reading) => Err(error),
         };
         let checkout = match (restored, purpose) {
             // Reading needs only the directory.
@@ -902,3 +912,7 @@ impl Pass {
 #[cfg(test)]
 #[path = "worktree_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "worktree_cut_short_tests.rs"]
+mod cut_short_tests;

@@ -17,6 +17,10 @@ use tokio::{
     process::Command,
 };
 
+mod soft_end;
+
+pub(crate) use soft_end::{output_until, LeftRunning};
+
 /// Terminates a supervised process tree.
 ///
 /// `kill` must be idempotent and safe to call repeatedly: the run loop calls it

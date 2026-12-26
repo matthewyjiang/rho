@@ -534,12 +534,9 @@ impl Sessions {
                     .folder_repos()
                     .look(self.forges(), workspace.path())
                     .await;
-                let (root, named) = (&self.worktrees.root, &repos);
-                let stopping = &self.stopping;
-                let added = worktree_repos::add_for_session(
-                    root, &workspace, &found, named, start, allowed, stopping,
-                )
-                .await?;
+                let added = self
+                    .add_worktree(workspace, found, repos, start, allowed)
+                    .await?;
                 (added.workspace, Some(added.made), Some(added.opening))
             }
         };

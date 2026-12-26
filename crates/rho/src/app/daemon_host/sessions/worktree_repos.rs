@@ -15,7 +15,12 @@ use std::path::{Path, PathBuf};
 use rho_protocol::{ErrorCode, RpcError, SessionId, SessionWorktree};
 use rho_sdk::CancellationToken;
 
-use super::{open::Workspace, worktree_used::why_kept, Sessions};
+use super::{
+    errors::{stopping as stopping_error, worktree_failed},
+    open::Workspace,
+    worktree_used::why_kept,
+    Sessions,
+};
 use crate::{
     app::{
         daemon_host::{
@@ -142,8 +147,9 @@ pub(super) async fn add_for_session(
             .into());
         }
     };
-    let (worktree, kind, cwd, started, opening) = if repos.is_empty() {
-        let added = match crate::worktree::add(root, asked, start, allowed).await {
+    let (worktree, kind, starts, cwd, started, opening) = if repos.is_empty() {
+        let added = crate::worktree::add_until(root, asked, start, allowed, stopping).await;
+        let added = match added {
             // A search cut short that found none can't say whether the
             // folder is in a repository or holds some. Git said it is in none.
             Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
@@ -155,6 +161,7 @@ pub(super) async fn add_for_session(
         (
             added.worktree,
             Kind::Single,
+            vec![added.start],
             added.cwd,
             started,
             added.opening,
@@ -163,20 +170,27 @@ pub(super) async fn add_for_session(
         let added = crate::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
         let added = added.await.map_err(not_added)?;
         let folder = added.worktree.path.clone();
-        let started = added.repos.into_iter();
-        let started = started.map(|repo| (folder.join(repo.folder), repo.started));
+        let each = added.repos.into_iter();
+        let (started, starts) = each
+            .map(|repo| ((folder.join(repo.folder), repo.started), repo.start))
+            .unzip();
         (
             added.worktree,
             Kind::Folder(repos),
+            starts,
             folder.clone(),
-            started.collect(),
+            started,
             added.opening,
         )
     };
     for (path, started) in &started {
         log_started(&worktree.branch, &path.display().to_string(), started);
     }
-    let made = Made { worktree, kind };
+    let made = Made {
+        worktree,
+        kind,
+        starts,
+    };
     match Workspace::parse("cwd", &cwd) {
         Ok(workspace) => Ok(ForSession {
             workspace,
@@ -199,8 +213,8 @@ fn not_added(error: WorktreeError) -> NotOpened {
 }
 
 fn not_added_for(error: &WorktreeError) -> RpcError {
-    RpcError::new(
-        ErrorCode::SessionOpenFailed,
+    worktree_failed(
+        error,
         format!("could not open session in a worktree: {error}"),
     )
 }
@@ -235,6 +249,31 @@ pub(super) async fn undo(mut error: RpcError, made: Option<&Made>) -> RpcError {
 }
 
 impl Sessions {
+    /// [`add_for_session`] in this daemon, until it stops.
+    pub(super) async fn add_worktree(
+        &self,
+        workspace: Workspace,
+        found: Found,
+        named: Vec<String>,
+        start: Start,
+        allowed: Allowed,
+    ) -> Result<ForSession, NotOpened> {
+        let (root, stopping) = (self.worktrees.root.clone(), self.stopping.clone());
+        let (answer, asker) = tokio::sync::oneshot::channel();
+        let adding = async move {
+            let added =
+                add_for_session(&root, &workspace, &found, &named, start, allowed, &stopping).await;
+            // Whoever asked was dropped meanwhile, so nobody would undo it. One
+            // dropped after this leaves it to the daily cleanup.
+            if let Err(Ok(ForSession { made, opening, .. })) = answer.send(added) {
+                undo(stopping_error(), Some(&made)).await;
+                drop(opening);
+            }
+        };
+        self.worktrees.adds.run(adding).await;
+        asker.await.unwrap_or_else(|_| Err(stopping_error().into()))
+    }
+
     /// Undoes the open of `opened`, a session refused with `error` once it
     /// had opened, whose job is `job`: deletes it, then does as [`undo`].
     /// Its worktree stays, and the error says so, when the session could not

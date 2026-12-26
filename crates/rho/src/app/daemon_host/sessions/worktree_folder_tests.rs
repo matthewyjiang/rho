@@ -1289,6 +1289,7 @@ async fn work_in_a_refused_sessions_new_worktrees_keeps_them() {
             origin: shop.shop.clone(),
         },
         kind: Kind::Folder(PLACES.map(PathBuf::from).to_vec()),
+        starts: Vec::new(),
     };
     let kept = || async { shop.sessions.keeps_opened(&made).await.map(wordless) };
     // Commits it started from are not its own, though only what its

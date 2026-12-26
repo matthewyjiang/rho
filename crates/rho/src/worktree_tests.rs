@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
+use rho_sdk::CancellationToken;
 use tempfile::TempDir;
 
 use super::{
@@ -499,9 +500,16 @@ async fn a_removed_worktree_comes_back_at_the_commit_it_was_removed_at() {
         git(&origin, &["commit", "--quiet", "-m", case]);
         let cwd = worktree.path.join("untracked/dir");
 
-        restore(worktree, &removed_at, &cwd, checkout, Allowed::Nothing)
-            .await
-            .unwrap();
+        restore(
+            worktree,
+            &removed_at,
+            &cwd,
+            checkout,
+            Allowed::Nothing,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
 
         found.push((
             case,
@@ -564,6 +572,7 @@ async fn a_removed_worktree_whose_commit_git_collected_comes_back_at_head() {
             &worktree.path,
             checkout,
             Allowed::Nothing,
+            &CancellationToken::new(),
         )
         .await
         .unwrap();

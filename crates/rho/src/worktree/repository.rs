@@ -201,3 +201,24 @@ pub(crate) async fn tip_of(origin: &Path, branch: &str) -> Result<Option<String>
     let verify = ["rev-parse", "--verify", "--quiet", tip.as_str()];
     answered(origin, "rev-parse", verify).await
 }
+
+/// Refuses a new branch that is there already, which nothing may undo.
+pub(super) async fn refuse_taken(repository: &Path, branch: &str) -> Result<(), WorktreeError> {
+    match tip_of(repository, branch).await? {
+        None => Ok(()),
+        Some(_) => Err(WorktreeError::Git {
+            action: "worktree add".to_owned(),
+            repository: repository.to_owned(),
+            detail: format!("a branch named {branch} already exists"),
+        }),
+    }
+}
+
+/// The commit `named` is in `repository` now, so that it stays the same one
+/// when `HEAD` moves. One there is none of stays as named, for git to refuse.
+pub(super) async fn resolved(repository: &Path, named: &str) -> Result<String, WorktreeError> {
+    let object = format!("{named}^{{commit}}");
+    let verify = ["rev-parse", "--verify", "--quiet", object.as_str()];
+    let commit = answered(repository, "rev-parse", verify).await?;
+    Ok(commit.unwrap_or_else(|| named.to_owned()))
+}

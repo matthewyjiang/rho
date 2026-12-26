@@ -22,6 +22,7 @@ use rho_protocol::{
 };
 
 use super::{
+    errors::stopping,
     worktree::{failed, merge_verdict, wire_head, Restore, Restored},
     worktree_delete::Step,
     Sessions,
@@ -187,6 +188,22 @@ pub(super) fn still_removed(recorded: Option<Removed>, folder: &Folder) -> Optio
     })
 }
 
+/// `one` of the worktrees the session's `folder` held.
+fn to_bring_back<'a>(
+    folder: &'a Path,
+    one: &'a RemovedInFolder,
+    allowed: Allowed,
+) -> ToBringBack<'a> {
+    ToBringBack {
+        folder,
+        place: &one.place,
+        git_dir: &one.git_dir,
+        commit: &one.commit,
+        branch: one.branch.as_deref(),
+        allowed,
+    }
+}
+
 impl Sessions {
     /// Adds back `removed`, every worktree the folder of `record`'s session
     /// held, for `purpose`. The caller holds the session's reopen lock.
@@ -224,22 +241,30 @@ impl Sessions {
         }
         let mut back: Vec<String> = Vec::new();
         for one in removed {
+            let (folder, one_of) = (folder.to_owned(), one.clone());
             let mut left = Vec::new();
-            let brought = ToBringBack {
-                folder,
-                place: &one.place,
-                git_dir: &one.git_dir,
-                commit: &one.commit,
-                branch: one.branch.as_deref(),
-                allowed,
-            }
-            .bring_back(&mut left)
-            .await;
+            let half = to_bring_back(&folder, &one_of, allowed);
+            let cleared = self.take_with_hook_cut_short(record, half, &mut left).await;
+            let (brought, left) = match cleared {
+                Ok(()) => {
+                    let stopping = self.stopping.clone();
+                    let adding = async move {
+                        let half = to_bring_back(&folder, &one_of, allowed);
+                        let brought = half.bring_back(&mut left, &stopping).await;
+                        (brought, left)
+                    };
+                    self.worktrees.adds.run(adding).await
+                }
+                Err(kept) => (Err(kept), left),
+            };
             for left in left {
                 // Logged there, and tried again later.
                 let _ = self.delete_or_sweep_later(left).await;
             }
             if let Err(error) = brought {
+                if error.is_stop() {
+                    return Err(stopping());
+                }
                 let stays = match back.is_empty() {
                     true => String::new(),
                     false => format!("; back already: {}", back.join(", ")),

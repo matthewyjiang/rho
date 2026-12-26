@@ -1,30 +1,15 @@
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::AtomicUsize,
-};
+use std::{path::PathBuf, sync::atomic::AtomicUsize};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::git::test_git::git;
-
-/// A folder in no repository holding a repository at each of `folders`,
-/// with one commit on `main` unless it is in `empty`.
-fn folder_of_repositories(home: &Path, folders: &[&str], empty: &[&str]) -> PathBuf {
-    let workspace = home.join("work");
-    for folder in folders {
-        let repository = workspace.join(folder);
-        std::fs::create_dir_all(&repository).unwrap();
-        git(&repository, &["init", "--quiet", "--initial-branch=main"]);
-        if !empty.contains(folder) {
-            std::fs::write(repository.join("shared.txt"), *folder).unwrap();
-            git(&repository, &["add", "."]);
-            git(&repository, &["commit", "--quiet", "-m", "base"]);
-        }
-    }
-    crate::paths::canonicalize(&workspace).unwrap()
-}
+#[cfg(unix)]
+use crate::worktree::test_held::{executable, post_checkout, Held, TRIPWIRE};
+use crate::{
+    git::test_git::git,
+    worktree::test_held::{folder_of_repositories, path_str, worktrees},
+};
 
 // Covers: a folder of repositories gets one folder under the root that
 // holds a worktree of each at its place in the workspace, all on one new
@@ -308,29 +293,6 @@ async fn undoing_deletes_nothing_elsewhere_and_says_what_is_left() {
     assert_eq!(undone, expected.collect::<Vec<_>>());
 }
 
-/// Has git run `script` in each worktree of `repository` it adds.
-#[cfg(unix)]
-fn post_checkout(repository: &Path, script: &str) {
-    let hook = repository.join(".git/hooks/post-checkout");
-    executable(&hook, script);
-}
-
-#[cfg(unix)]
-fn executable(path: &Path, script: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    crate::executable::write_program(path, &format!("#!/bin/sh\n{script}\n"));
-}
-
-/// How many worktrees `repository` knows, its own checkout included.
-fn worktrees(repository: &Path) -> usize {
-    let listed = git(repository, &["worktree", "list", "--porcelain"]);
-    listed.matches("worktree ").count()
-}
-
-fn path_str(path: &Path) -> &str {
-    path.to_str().unwrap()
-}
-
 // Covers: at most 8 checkouts run at a time, the next one starts when one
 // ends, and none starts once one failed or the daemon began to stop, while
 // those that run finish. Otherwise a folder of 30 repositories writes 30
@@ -379,78 +341,6 @@ async fn eight_check_out_at_a_time_and_none_after_a_failure_or_a_stop() {
             (seen, outcomes.len()),
             (started.to_vec(), ended),
             "fails {fails:?}, stops {stops}"
-        );
-    }
-}
-
-/// How long a test waits for git to come to where it holds it.
-#[cfg(unix)]
-const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(20);
-
-/// Holds the git commands that run [`Held::script`] until it opens.
-#[cfg(unix)]
-struct Held {
-    arrived: tokio::net::unix::pipe::Receiver,
-    pipes: [PathBuf; 2],
-    open: Option<std::fs::File>,
-}
-
-#[cfg(unix)]
-impl Held {
-    fn new(home: &Path) -> Self {
-        let pipes = ["arrived", "gate"].map(|name| home.join(name));
-        for pipe in &pipes {
-            let made = std::process::Command::new("mkfifo").arg(pipe).status();
-            assert!(made.unwrap().success());
-        }
-        let arrived = Self::hold(&pipes[0]);
-        Self {
-            arrived: tokio::net::unix::pipe::Receiver::from_file(arrived).unwrap(),
-            pipes,
-            open: None,
-        }
-    }
-
-    /// Opens `pipe` at both ends, so neither end waits for the other.
-    fn hold(pipe: &Path) -> std::fs::File {
-        let mut both = std::fs::OpenOptions::new();
-        both.read(true).write(true).open(pipe).unwrap()
-    }
-
-    /// Says it arrived, then waits until the gate is open, and stays so.
-    fn script(&self) -> String {
-        let [arrived, gate] = &self.pipes;
-        format!("echo > '{}'; : < '{}'", arrived.display(), gate.display())
-    }
-
-    /// Waits until `count` arrived.
-    async fn arrived(&mut self, count: usize) {
-        use tokio::io::AsyncReadExt as _;
-        let mut lines = vec![0; count];
-        let all = self.arrived.read_exact(&mut lines);
-        tokio::time::timeout(TRIPWIRE, all)
-            .await
-            .expect("fewer git commands run at once")
-            .unwrap();
-    }
-
-    fn open(&mut self) {
-        self.open = Some(Self::hold(&self.pipes[1]));
-    }
-
-    /// Gives `repository` an `origin` that answers once the gate is open.
-    fn origin(&self, repository: &Path, home: &Path) {
-        let serve = home.join("serve");
-        executable(
-            &serve,
-            &format!("{}; exec git-upload-pack \"$@\"", self.script()),
-        );
-        let origin = folder_of_repositories(&home.join("remotes"), &["origin"], &[]);
-        let origin = origin.join("origin");
-        git(repository, &["remote", "add", "origin", path_str(&origin)]);
-        git(
-            repository,
-            &["config", "remote.origin.uploadpack", path_str(&serve)],
         );
     }
 }
@@ -552,8 +442,9 @@ async fn a_failure_or_a_stop_does_not_wait_for_the_fetches() {
 }
 
 // Covers: when the daemon begins to stop with checkouts under way, the rest
-// don't start, those under way go once they end, and the session is refused
-// as the daemon stops, not opened with some repositories missing.
+// don't start, those under way end though their hooks never would, and all
+// of them go: the session is refused as the daemon stops, not opened with
+// some repositories missing.
 // Owner: session worktrees (a folder of repositories).
 #[cfg(unix)]
 #[tokio::test]
@@ -582,7 +473,6 @@ async fn a_stop_amid_the_checkouts_undoes_them() {
         async {
             held.arrived(CHECKOUTS_AT_ONCE).await;
             stopping.cancel();
-            held.open();
         }
     );
 
