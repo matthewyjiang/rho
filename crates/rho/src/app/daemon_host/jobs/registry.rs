@@ -36,7 +36,8 @@ use crate::{
 // ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
 // 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
 // profile says otherwise. The lock is a leaf: nothing under it takes
-// another lock or runs a caller's code, so callers may hold theirs.
+// another lock, but for the `followers`' own, or runs a caller's code, so
+// callers may hold theirs.
 pub(in crate::app::daemon_host) struct JobRegistry {
     store: JobStore,
     jobs: Mutex<BTreeMap<JobId, JobRecord>>,
@@ -54,6 +55,9 @@ pub(in crate::app::daemon_host) struct JobRegistry {
     restarting: AtomicBool,
     /// Woken after every job is added, moves, or is forgotten.
     changed: tokio::sync::Notify,
+    /// Told, under the `jobs` lock, when a job's state changes or one in
+    /// progress is forgotten.
+    followers: alone::Followers,
 }
 
 /// The daemon found idle, as of [`JobRegistry::idle`]: no job was in
@@ -191,6 +195,7 @@ impl JobRegistry {
             started: AtomicU64::new(0),
             restarting: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
+            followers: alone::Followers::default(),
         };
         {
             let mut jobs = registry.lock();
@@ -247,6 +252,7 @@ impl JobRegistry {
         if record.state.in_progress() {
             self.started.fetch_add(1, Ordering::Relaxed);
         }
+        self.followers.tell(&record);
         jobs.insert(record.id.clone(), record);
         self.forget_ended_runs(&mut jobs);
         self.changed.notify_waiters();
@@ -277,21 +283,6 @@ impl JobRegistry {
     /// change in between is not missed.
     pub(in crate::app::daemon_host) fn changed(&self) -> tokio::sync::futures::Notified<'_> {
         self.changed.notified()
-    }
-
-    /// Whether job `id` runs a turn alone: `running`, with no job it
-    /// started still queued, running, or waiting for input. Only then does
-    /// a started session's turn hold its slot in the daemon-wide budget
-    /// (#1714). A job it started may be one it does not wait on yet; the
-    /// turn lends its slot all the same, since it cannot tell (see
-    /// `sessions::budget`).
-    pub(in crate::app::daemon_host) fn runs_alone(&self, id: &JobId) -> bool {
-        let jobs = self.lock();
-        jobs.get(id)
-            .is_some_and(|record| record.state == JobState::Running)
-            && !jobs
-                .values()
-                .any(|record| record.parent.as_ref() == Some(id) && record.state.in_progress())
     }
 
     /// Whether a job that writes `session` started a job still queued,
@@ -812,6 +803,7 @@ impl JobRegistry {
                 .is_some_and(|turn| turn.began && turn.continues_after_restart)
             && self.restarting.load(Ordering::Relaxed);
         apply(record, event)?;
+        self.followers.tell(record);
         record.resume_after_restart = marks;
         Ok(())
     }
@@ -869,6 +861,9 @@ fn runs_under<'a>(
         }
     }
 }
+
+#[path = "registry_alone.rs"]
+mod alone;
 
 #[path = "registry_keeping.rs"]
 mod keeping;

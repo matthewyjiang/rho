@@ -69,7 +69,9 @@ impl JobRegistry {
                 continue;
             };
             if !has_worktree(record) && self.store.remove(&id).is_ok() {
-                jobs.remove(&id);
+                if let Some(record) = jobs.remove(&id) {
+                    self.followers.tell(&record);
+                }
                 continue;
             }
             record.presence = Presence::Deleted;

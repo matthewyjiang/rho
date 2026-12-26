@@ -225,8 +225,8 @@ async fn run_on_slot<T>(
 }
 
 /// Gives the turn's slot back whenever `job` does not run alone and
-/// `lending` allows, looking again whenever the jobs, the agent's activity
-/// or the slot change. Decides under the slot's lock
+/// `lending` allows, looking again whenever its job or one it started, the
+/// agent's activity or the slot change. Decides under the slot's lock
 /// ([`ModelSlot::give_back_if`]), so a request whose answer stopped it
 /// blocking the agent either finds the slot lent and takes it back, or
 /// keeps the turn from lending it. Runs until the turn drops it.
@@ -237,8 +237,9 @@ async fn lend_when_waiting(
     lending: Lending,
 ) -> Infallible {
     let mut activity = model.activity.watch();
+    let alone = jobs.follow_alone(job);
     loop {
-        let changed = jobs.changed();
+        let changed = alone.changed();
         tokio::pin!(changed);
         changed.as_mut().enable();
         let retaken = model.retaken.notified();
