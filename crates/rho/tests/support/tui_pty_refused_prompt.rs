@@ -2,15 +2,18 @@
 //! whose turn was stopped at once.
 
 use std::{
-    ffi::CString, fs, os::unix::ffi::OsStrExt as _, os::unix::fs::OpenOptionsExt as _,
-    path::PathBuf, time::Duration,
+    ffi::CString, fs, io::Write as _, os::unix::ffi::OsStrExt as _, path::PathBuf, thread,
+    time::Duration,
 };
 
-use rho_protocol::{methods::SessionCancel, SessionCancelParams};
+use rho_protocol::{
+    methods::{SessionCancel, SessionMcpReload},
+    JobState, JobSummary, SessionCancelParams, SessionMcpReloadParams,
+};
 use rho_tui_pty::{
     IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, ScreenModel, WaitTimeout,
 };
-use tokio::time::timeout;
+use tokio::{sync::oneshot, time::timeout};
 
 use super::seen_state::OtherClient;
 
@@ -46,48 +49,61 @@ async fn a_refused_prompt_and_a_newer_draft_both_stay() {
         tui.submit_text("one").unwrap();
         tui.wait_for_text("fixture response: one", WAIT).unwrap();
         tui.wait_for_text("session titled:", WAIT).unwrap();
-        let client = OtherClient::connect(&home).await;
-        let session = client.jobs.jobs.iter().find_map(|job| job.session.clone());
-        let session = session.expect("the open session's job is listed");
+        let mut client = OtherClient::connect(&home).await;
+        let ended = |job: &JobSummary| job.state.ended();
+        let job = client.session_job("at rest", ended).await;
+        let session = job.session.unwrap();
 
-        // The turn reads the config before it begins its prompt, and this
-        // pipe holds up whoever reads it.
-        let config = &home.config_path;
-        let whole = fs::read(config).unwrap();
-        let pipe = config.with_file_name("config.pipe");
-        let name = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        // Starting an MCP server on a reload keeps the session's runtime from
+        // the prompt's turn, and this one's start ends only once `release`
+        // exists.
+        let started = home.config_path.with_file_name("started");
+        let name = CString::new(started.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        fs::rename(&pipe, config).unwrap();
+        let release = home.config_path.with_file_name("release");
+        let mut config = fs::OpenOptions::new()
+            .append(true)
+            .open(&home.config_path)
+            .unwrap();
+        writeln!(
+            config,
+            r#"
+[mcp.servers.held]
+transport = "stdio"
+command = "sh"
+args = ["-c", ": > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done"]"#,
+            started.display(),
+            release.display()
+        )
+        .unwrap();
+        drop(config);
+        let reload = SessionMcpReloadParams::new(session.clone());
+        let reloader = OtherClient::connect(&home).await.client;
+        let reload =
+            tokio::spawn(async move { reloader.request::<SessionMcpReload>(&reload).await });
+        // The open returns once the server opens the pipe too.
+        let (opened, starts) = oneshot::channel();
+        thread::spawn(move || opened.send(fs::File::open(started).is_ok()));
+        let starts = timeout(Duration::from_secs(30), starts).await;
+        assert!(starts.expect("the reload starts the server").unwrap());
+
         tui.type_text("refused prompt").unwrap();
         tui.wait_for_text("> refused prompt", WAIT).unwrap();
         // In one write, so the terminal has it all as it sends the prompt.
         tui.inject_bytes(format!("\r{typed}").as_bytes()).unwrap();
-        let reader = async {
-            loop {
-                let opened = fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(config);
-                if let Ok(reader) = opened {
-                    break reader;
-                }
-                tokio::task::yield_now().await;
-            }
-        };
-        let reader = timeout(Duration::from_secs(30), reader).await;
-        let reader = reader.expect("a turn reads the config");
-        let finished = config.with_file_name("config.finished");
-        fs::write(&finished, &whole).unwrap();
-        fs::rename(&finished, config).unwrap();
+
+        let running = |job: &JobSummary| job.state == JobState::Running;
+        client.session_job("running its prompt", running).await;
         client
             .client
             .request::<SessionCancel>(&SessionCancelParams { session })
             .await
             .unwrap();
-        drop(reader);
 
         // How the refused turn ended; until then the screen is the old one.
         tui.wait_for_text("Stopped after", WAIT).unwrap();
+        fs::write(&release, "").unwrap();
+        reload.await.unwrap().unwrap();
         tui.wait_for_screen("the refused prompt above the draft", WAIT, |screen| {
             composer(screen) == left
         })

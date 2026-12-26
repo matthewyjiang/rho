@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rho_protocol::{
     methods::JobListQueried, Client, ClientHello, ClientInfo, DaemonNotification, FinishedJobs,
-    JobListQuery, JobListResponse, Notifications, SessionSeen,
+    JobListQuery, JobListResponse, JobSummary, Notifications, SessionSeen,
 };
 use rho_tui_pty::IsolatedHome;
 
@@ -47,11 +47,20 @@ impl OtherClient {
         what: &str,
         holds: impl Fn(SessionSeen) -> bool,
     ) -> SessionSeen {
+        self.session_job(what, |job| holds(job.seen)).await.seen
+    }
+
+    /// The job of the one session, once `holds` is true of it.
+    pub(super) async fn session_job(
+        &mut self,
+        what: &str,
+        holds: impl Fn(&JobSummary) -> bool,
+    ) -> JobSummary {
         let wait = async {
             loop {
                 if let Some(job) = self.jobs.jobs.iter().find(|job| job.session.is_some()) {
-                    if holds(job.seen) {
-                        return job.seen;
+                    if holds(job) {
+                        return job.clone();
                     }
                 }
                 let next = self.notifications.recv().await;
