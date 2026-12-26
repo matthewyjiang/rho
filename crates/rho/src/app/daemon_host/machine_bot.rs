@@ -107,7 +107,8 @@ impl BotService for Machine {
             .sessions()?
             .bots()
             .create(&params.name, params.face, params.additional)?;
-        Ok(added(&bot, bot.shown(), !params.additional))
+        let legacy = !params.additional;
+        Ok(added(&bot, bot.shown(), legacy))
     }
 
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
