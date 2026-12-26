@@ -355,7 +355,7 @@ async fn a_settled_lead_waits_for_its_engine_and_a_closed_one_never_dispatches()
     assert_eq!(lead.feed.until_settled().now_or_never(), Some(true));
     let waiting = Box::pin(sessions.show_bot_approvals_now(&bots)).await;
     assert_eq!(waiting.len(), 1);
-    assert!(waiting[0].available_for_lead().now_or_never().is_none());
+    assert!(waiting[0].feed.until_settled().now_or_never().is_none());
     lead.feed.close(rho_protocol::DetachReason::DaemonStopping);
     drop(lock);
     assert!(Box::pin(sessions.show_bot_approvals_now(&bots))
@@ -376,16 +376,22 @@ async fn a_ready_request_survives_chat_open_failure() {
     fake.require_work_approval(&bots, /*required*/ false);
     Box::pin(fake.propose(&bots, 201, "check")).await;
     let folder = bots.chat_folder();
-    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    let aside = folder.with_extension("aside");
+    std::fs::rename(&folder, &aside).unwrap();
     std::fs::write(&folder, "blocked").unwrap();
     assert!(sessions.open_bot_chat(&bots).await.is_err());
     tokio::time::pause();
     let mut dispatch = Box::pin(sessions.show_bot_approvals(&bots));
     assert!(futures_util::poll!(&mut dispatch).is_pending());
-    std::fs::remove_file(folder).unwrap();
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(aside, folder).unwrap();
     tokio::select! {
-        ()=&mut dispatch=>panic!("dispatcher stopped"),
-        ()=async {tokio::time::advance(std::time::Duration::from_secs(61)).await;tokio::time::resume();until(||prompts_shown(&lead)==1,"ready request stalled").await;}=>{}
+        () = &mut dispatch => panic!("dispatcher stopped"),
+        () = async {
+            tokio::time::advance(std::time::Duration::from_secs(61)).await;
+            tokio::time::resume();
+            until(|| prompts_shown(&lead) == 1, "ready request stalled").await;
+        } => {}
     }
     lead.cancel_turn();
 }
