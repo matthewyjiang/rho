@@ -148,7 +148,13 @@ struct Entry {
     run: Option<Run>,
 }
 
+pub(super) type WorkId = (wire::BackgroundItem, u64);
+
 impl Entry {
+    fn id(&self) -> WorkId {
+        (self.work.item.clone(), self.started_at)
+    }
+
     fn listed(&self) -> wire::EndedBackgroundWork {
         wire::EndedBackgroundWork::new(self.work.clone(), self.started_at, self.ended_at)
     }
@@ -249,11 +255,6 @@ pub(super) struct Record {
     /// Ended work, in the order the daemon saw it end; at most
     /// [`ENDED_PER_SESSION`].
     ended: VecDeque<Entry>,
-    /// A daemon woke the session for a lost task, or was about to, and has
-    /// not stopped in order since, nor was the session prompted: so if that
-    /// daemon is gone, it crashed, maybe for what the session did.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    woken: bool,
     /// How many ended entries were dropped to keep at most
     /// [`ENDED_PER_SESSION`].
     #[serde(default)]
@@ -427,15 +428,39 @@ impl Record {
         changed
     }
 
-    /// See the field. Whether that changed the record.
-    pub(super) fn set_woken(&mut self, woken: bool) -> bool {
-        std::mem::replace(&mut self.woken, woken) != woken
+    /// Only this daemon's runs can grant a wake. Older entries have no live run.
+    pub(super) fn handoff(&self) -> Vec<WorkId> {
+        self.ended
+            .iter()
+            .chain(&self.running)
+            .filter(|entry| {
+                entry.run.is_some()
+                    && entry
+                        .untold
+                        .is_some_and(|end| end.kind == LostKind::Task && !end.held)
+            })
+            .map(Entry::id)
+            .collect()
     }
 
-    pub(super) fn woken(&self) -> bool {
-        self.woken
+    pub(super) fn recover(&self, handoff: &[WorkId]) -> (Vec<LostWork>, Vec<LostWork>) {
+        let mut ready = Vec::new();
+        let mut deferred = Vec::new();
+        for entry in self.ended.iter().chain(&self.running) {
+            if let Some(work) = entry.untold_work() {
+                if entry.untold.is_some_and(|end| end.kind == LostKind::Task)
+                    && !handoff.contains(&entry.id())
+                {
+                    deferred.push(work);
+                } else {
+                    ready.push(work);
+                }
+            }
+        }
+        (ready, deferred)
     }
 
+    #[cfg(test)]
     /// The work the agent has yet to be told of that no live load has.
     pub(super) fn untold(&self) -> Vec<LostWork> {
         let entries = self.ended.iter().chain(&self.running);

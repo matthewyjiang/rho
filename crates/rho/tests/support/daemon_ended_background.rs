@@ -2,7 +2,7 @@
 //! connects only once the work ended, and the daemon unloaded the session,
 //! lists how each piece ended, and still does after the daemon restarts;
 //! past the cap the oldest is dropped, and the answer says so. A process the
-//! daemon's stop took from a session wakes its agent in the next daemon.
+//! daemon's restart took from a session wakes its agent in the next daemon.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -85,8 +85,13 @@ fn process(id: &str, command: &str) -> Value {
 
 /// Restarts the sandbox's daemon, and connects to the new one.
 async fn restart(sandbox: &Sandbox) -> Client {
-    stop(sandbox);
-    sandbox.start_daemon_with(MODE, DAEMON_ARGS).await
+    let status = sandbox
+        .rho(MODE)
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    sandbox.connect().await
 }
 
 fn stop(sandbox: &Sandbox) {
@@ -212,14 +217,14 @@ async fn ended_background_work_is_listed_to_a_client_that_came_later() {
     );
 }
 
-// Covers: a daemon that stops ends the task and the service of sessions no
+// Covers: a daemon that restarts ends the task and the service of sessions no
 // client opens again. The next daemon gives the session with the task a
 // turn of its own that names it, once: a third daemon gives it none. The
 // session with only a service is not woken. Before this the agent waited
 // for its task for good.
 // Owner: daemon wake for lost background tasks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_task_the_stop_ended_wakes_its_session_once() {
+async fn a_task_a_restart_ended_wakes_its_session_once() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
@@ -281,7 +286,7 @@ async fn a_task_the_stop_ended_wakes_its_session_once() {
     );
 }
 
-// Covers: a stop that cuts off a turn, inside a script whose poll already
+// Covers: a restart that cuts off a turn, inside a script whose poll already
 // had a process's exit, loses that answer with the script, so the next
 // daemon wakes the session to tell it, though nothing ran any more. A turn
 // the stop cut off is not one a person cancelled, which stays asleep.
@@ -371,13 +376,13 @@ async fn a_result_nobody_heard_outlives_an_idle_unload() {
     );
 }
 
-// Covers: a daemon that stops ends a session's running subagent. The next
+// Covers: a daemon that restarts ends a session's running subagent. The next
 // daemon gives its parent one turn that names it and its session, and a third
 // daemon none; it is listed lost, not cancelled, which nobody asked for.
 // Before this the parent waited for it for good.
 // Owner: daemon wake for lost background work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_subagent_the_stop_ended_wakes_its_parent_once() {
+async fn a_subagent_a_restart_ended_wakes_its_parent_once() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let client = sandbox.start_daemon_with(MODE, DAEMON_ARGS).await;
