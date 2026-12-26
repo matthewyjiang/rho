@@ -51,10 +51,7 @@ impl Sessions {
                     let Some(_turn) = session.enter() else {
                         continue;
                     };
-                    return Ok(attach_response(
-                        &session.workspace,
-                        session.feed.attach(from),
-                    ));
+                    return Ok(session.attach_response(session.feed.attach(from)));
                 }
                 // A subagent run under way writes it: its stream is the run's.
                 Located::Unloaded { run: Some(run), .. } => return Ok(run.attach(from)),
@@ -95,9 +92,11 @@ impl Sessions {
                 )
                 .await
             }
-            Unloaded::Saved { workspace, feed } => {
-                Ok(attach_response(&workspace, feed.attach(from)))
-            }
+            Unloaded::Saved { workspace, feed } => Ok(attach_response(
+                &workspace,
+                feed.attach(from),
+                /*missing*/ Vec::new(),
+            )),
         }
     }
 }

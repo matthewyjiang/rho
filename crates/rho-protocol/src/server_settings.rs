@@ -319,7 +319,8 @@ pub trait SettingsService: Send + Sync {
     }
 
     /// Handles `rho/hooks/file/set`: replace or delete the user's hooks file
-    /// when the params' revision is current and the text parses.
+    /// when the params' revision is current and [`HooksFileSetParams`]' rule
+    /// allows it.
     fn write_hooks_file(
         &self,
         params: HooksFileSetParams,
@@ -339,8 +340,8 @@ pub trait SettingsService: Send + Sync {
     }
 
     /// Handles `rho/hooks/config/set`: put or remove hooks of the user's or
-    /// a project's hooks file when the params' revision is current and the
-    /// file still loads with every change.
+    /// a project's hooks file when the params' revision is current and
+    /// [`HooksConfigSetParams`]' rule allows it.
     fn write_hooks_config(
         &self,
         params: HooksConfigSetParams,

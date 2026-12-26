@@ -3,9 +3,10 @@
 //! and changes that put or remove a hook ([`apply_hook_changes`]) while the
 //! rest of the text, comments included, stays as it was, byte for byte.
 //!
-//! This only edits text. Whether the result loads is the caller's check, as
-//! a session of the file's scope would load it (`check_user_hooks`,
-//! `check_project_hooks`).
+//! This only edits text. Whether the result may be saved is the caller's
+//! check ([`super::HooksSave`]).
+
+use std::collections::BTreeSet;
 
 use rho_protocol::{HookConfigChange, HookConfigEntry};
 use serde_json::{Map, Value as Json};
@@ -53,19 +54,30 @@ pub(crate) fn hook_entries(text: &str) -> Result<Vec<HookConfigEntry>, HookEditE
     Ok(HooksDoc::parse(text)?.entries())
 }
 
+/// Hooks text after [`apply_hook_changes`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EditedHooks {
+    pub(crate) text: String,
+    /// The IDs whose first entry is one a change put.
+    pub(crate) written: BTreeSet<String>,
+}
+
 /// `text`, `None` for an absent file, with `changes` applied in order. An
 /// absent or blank file starts as `version = 1`. Every change applies or
 /// the first that cannot is the error.
 pub(crate) fn apply_hook_changes(
     text: Option<&str>,
     changes: &[HookConfigChange],
-) -> Result<String, HookEditError> {
+) -> Result<EditedHooks, HookEditError> {
     let text = text
         .filter(|text| !text.trim().is_empty())
         .unwrap_or(NEW_FILE);
     let mut doc = HooksDoc::parse(text)?;
-    doc.apply(changes)?;
-    Ok(doc.0.to_string())
+    let written = doc.apply(changes)?;
+    Ok(EditedHooks {
+        text: doc.0.to_string(),
+        written,
+    })
 }
 
 /// Hooks text whose hooks can be told apart: its `hook`, when set, is an
@@ -116,7 +128,9 @@ impl HooksDoc {
     }
 
     /// Applies `changes` in order, stopping at the first that cannot apply.
-    fn apply(&mut self, changes: &[HookConfigChange]) -> Result<(), HookEditError> {
+    /// Returns [`EditedHooks::written`].
+    fn apply(&mut self, changes: &[HookConfigChange]) -> Result<BTreeSet<String>, HookEditError> {
+        let mut written = BTreeSet::new();
         for change in changes {
             let hooks = self
                 .0
@@ -136,14 +150,16 @@ impl HooksDoc {
                         }
                         None => hooks.push(new_hook(id, fields)),
                     }
+                    written.insert(id.clone());
                 }
                 HookConfigChange::Remove { id } => {
                     let index = found.ok_or_else(|| HookEditError::Missing { id: id.clone() })?;
                     hooks.remove(index);
+                    written.remove(id);
                 }
             }
         }
-        Ok(())
+        Ok(written)
     }
 }
 
