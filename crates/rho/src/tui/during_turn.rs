@@ -98,7 +98,7 @@ impl App {
             return Ok(());
         }
 
-        if self.handle_plan_scroll_key(key) {
+        if self.handle_questionnaire_scroll_key(key) {
             return Ok(());
         }
         if self.handle_history_key(key, terminal)? {

@@ -135,6 +135,26 @@ async fn a_workspace_names_its_checkout() {
     }
 }
 
+// Covers: qualified shorthand must not switch a GitCafe checkout to GitHub.
+// Owner: PR target resolution
+#[tokio::test]
+async fn gitcafe_shorthand_stays_on_the_origin_host() {
+    let dir = TempDir::new().unwrap();
+    make(
+        dir.path(),
+        &Given::OnFeature {
+            origin: Some("git@git.cafe:team/app.git"),
+        },
+    );
+    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(
+        crate::daemon::user_login::UserLogin::new(None),
+    ));
+    let named = super::super::target::resolve(&forges, "other/lib#12", dir.path(), &[])
+        .await
+        .unwrap();
+    assert_eq!(named.url, "https://git.cafe/other/lib/pull/12");
+}
+
 // Covers: checkout and explicit links agree on a nested GitLab project,
 // including before the first read gives us the merge request's URL.
 // Owner: PR service / git

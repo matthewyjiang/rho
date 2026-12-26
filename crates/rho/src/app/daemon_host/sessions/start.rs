@@ -325,6 +325,14 @@ impl Sessions {
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
                     // stops waiting once the daemon stops.
+                    let direct = answers && !unattended && limit.is_none() && written_by.is_none();
+                    let asker = if prompted_by == PromptedBy::Person
+                        && (direct || session.channel().is_some())
+                    {
+                        Asker::Owner
+                    } else {
+                        Asker::Other
+                    };
                     TurnTask {
                         session,
                         turn,
@@ -336,10 +344,7 @@ impl Sessions {
                         params.author,
                         sender,
                         written_by.take(),
-                        match prompted_by {
-                            PromptedBy::Person => Asker::Owner,
-                            _ => Asker::Other,
-                        },
+                        asker,
                     );
                     break (sent, /*sent_again*/ false);
                 }

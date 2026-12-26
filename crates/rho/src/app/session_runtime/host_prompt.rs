@@ -106,7 +106,7 @@ impl super::SessionRuntime {
         self.built
             .prompt
             .adopt(next, &self.built.diagnostics, self.built.tools.advisor());
-        self.report_ignored_model_prompts();
+        self.report_prompt_problems();
         self.build.launch.host_prompt = Some(prompt);
         self.save_state()
             .context("gave the session the system prompt, but could not save it")

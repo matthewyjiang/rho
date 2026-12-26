@@ -120,6 +120,14 @@ impl NotifyingCredentialStore {
 }
 
 impl CredentialStore for NotifyingCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        let (gate, pinned) = self.inner.renewal_gate(account)?;
+        Ok((
+            gate,
+            pinned.map(|store| notifying_store(store, self.backend)),
+        ))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.notify_if_slow(|| self.inner.get_secret(account))
     }

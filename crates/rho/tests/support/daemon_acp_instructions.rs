@@ -223,6 +223,50 @@ fn shown<C>(events: Vec<(C, SessionEvent)>) -> Vec<String> {
         .collect()
 }
 
+// Covers: a Claude Code session whose user's AGENTS.md is there but cannot be
+// read tells the person so in each turn that runs without it, and still gives
+// the agent the project's.
+// Owner: daemon sessions on an external runtime (instructions).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_session_says_which_instructions_it_could_not_read() {
+    let sandbox = with_rules();
+    let unread = sandbox.isolated.home.join(".rho/AGENTS.md");
+    // Not text, which fails to read on every system.
+    std::fs::write(&unread, b"\xff").unwrap();
+    let environment = fake_claude_playing(&sandbox, "session_replies.json");
+    sandbox.set_permission_mode("supervised");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    // Other notices come too, such as that nothing could title the session.
+    let names_it = |event: &SessionEvent| matches!(event, SessionEvent::Notice { text } if text.contains("AGENTS.md"));
+    for text in ["First.", "Second."] {
+        prompt(&client, &session, text, &environment).await;
+        live.read_until(names_it).await;
+        settled_job(&sandbox, &client, &session).await;
+    }
+    let told = live
+        .leave()
+        .await
+        .into_iter()
+        .filter(|(_, event)| names_it(event))
+        .count();
+
+    assert_eq!(
+        (
+            told,
+            appended(
+                &fake_claude_journal(&sandbox),
+                "session/new",
+                "/systemPrompt/append"
+            ),
+        ),
+        (2, vec![vec![PROJECT_RULE]]),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 // Covers: agy, which reads the project's AGENTS.md itself and takes a
 // reopened session's system prompt anew, gets the user's rule as the system
 // prompt of every setup, new, resumed or, where it only loads sessions,

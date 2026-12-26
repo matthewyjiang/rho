@@ -10,7 +10,7 @@ use rho_protocol::{
         NotificationTone, NotificationVisibility,
     },
     AnswerStop, MessageId, MessageOrigin, PastEnd, SessionEvent, SessionId, ToolCallId,
-    ToolCallUpdate, ToolStatus, TurnOutcome,
+    ToolCallUpdate, ToolContent, ToolStatus, TurnOutcome,
 };
 use serde_json::Value;
 
@@ -84,11 +84,16 @@ impl SavedTalk {
     }
 }
 
+struct Pending {
+    said: Said,
+    linked: bool,
+}
+
 /// Reads a talk's events for what its person sees of them.
 pub(super) struct BotTalk {
     shown: SavedTalk,
     /// The `message_channel` and `react` calls under way, with what each says.
-    calls: HashMap<ToolCallId, Said>,
+    calls: HashMap<ToolCallId, Pending>,
     /// Whether the turn under way sent a message or a reaction.
     sent: bool,
     /// The last message the model wrote in the turn under way.
@@ -129,20 +134,34 @@ impl BotTalk {
         };
         if let Some(by) = by {
             let said = self.said(String::new(), by);
-            self.calls.entry(update.id.clone()).or_insert(said);
+            self.calls.entry(update.id.clone()).or_insert(Pending {
+                said,
+                linked: false,
+            });
         }
-        let said = self.calls.get_mut(&update.id)?;
+        let pending = self.calls.get_mut(&update.id)?;
         let input = |field| update.raw_input.as_ref()?.get(field);
+        pending.linked |= input("destination").is_some();
         let text = input("text").or_else(|| input("emoji"));
         if let Some(text) = text.and_then(Value::as_str) {
             let mention = input("mention").and_then(Value::as_array);
             let names = mention.into_iter().flatten().filter_map(Value::as_str);
             let names = names.map(|name| format!("@{} ", name.trim_start_matches('@')));
-            said.text = names.chain([text.to_owned()]).collect();
+            pending.said.text = names.chain([text.to_owned()]).collect();
         }
         match update.status {
             Some(ToolStatus::Completed) => {
-                let said = self.calls.remove(&update.id)?;
+                let Pending { mut said, linked } = self.calls.remove(&update.id)?;
+                if linked {
+                    // Both live events and saved calls carry the receipt in
+                    // the result. Never manufacture a link from the proposal.
+                    said.text = match update.content.as_deref() {
+                        Some([ToolContent::Text { text }]) => {
+                            format!("sent to {text}\n{}", said.text)
+                        }
+                        _ => "external message: receipt unavailable".to_owned(),
+                    };
+                }
                 self.sent = true;
                 Some(vec![DaemonView::Said(said)])
             }
