@@ -1,133 +1,88 @@
 name: macOS
 
-# The full macOS checks: Clippy for the macOS-only code Linux's Clippy never
-# compiles, and the whole test suite on one runner. With one shard, archiving
-# only adds a second wait for a macOS slot.
-#
-# The account runs at most 5 macOS jobs at once, shared with rho-ui and
-# rho-mobile, so pull requests and single merges start none. macos-batch.yml
-# starts this on main about every 8th merge. Run it by hand for a change that
-# could break macOS, and before a release (docs/development.md, "macOS checks"):
-# `gh workflow run macos.yml --ref <branch>`.
-#
-# Keep workflow_dispatch the only trigger and every job unconditional:
-# macos-batch.yml counts each finished run on main as a full one.
-#
-# Throwaway branch, never merged: also Windows, which has no run by hand.
+# Throwaway branch, never merged: people's old services move into rho's one
+# service, on real service managers of machines that are deleted afterwards.
+# The logs are public.
 on:
   workflow_dispatch:
     inputs:
-      since:
-        description: Commit of the last macOS run on main. macos-batch.yml sets it; leave it empty by hand.
-        required: false
-        type: string
+      systems:
+        description: The machines, as a JSON list
+        default: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+      debug:
+        description: Parts for the build that ends itself at a step
+        default: Recorded Stopped Listening Removed Stopped,Stopped offrace offback midlogin
+      release:
+        description: Parts for the build as released
+        default: plain stop off offleft remove
+      back:
+        description: Parts from 3.31.0
+        default: back
 
 permissions:
   contents: read
 
-# No concurrency group: a newer run on the same ref would replace a pending
-# one, such as a release's. macos-batch.yml already counts queued runs.
-
-# Same as ci.yml's env; workspace-tests.yml repeats it for the tests.
 env:
   CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  clippy:
-    name: macOS clippy
-    runs-on: macos-latest
+  moves:
+    name: ${{ matrix.build }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+        build: [debug, release]
     steps:
-      - name: Link the merges this run covers
-        if: inputs.since
-        env:
-          RANGE: ${{ github.server_url }}/${{ github.repository }}/compare/${{ inputs.since }}...${{ github.sha }}
-        run: |
-          echo "Merges since the last macOS run on main: $RANGE" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Rust
         uses: ./.github/actions/rust
       - name: Cache Cargo registry
         uses: swatinem/rust-cache@v2
         with:
-          # Its own key: two jobs saving one key keep only the first's, and
-          # Clippy's check build shares little with the test build.
-          shared-key: clippy-macos-latest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Keep the cached packages
-        uses: ./.github/actions/keep-packages
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-  tests:
-    name: macOS workspace
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: ./.github/actions/rust
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: workspace-tests-macos-latest
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Keep the cached packages
-        uses: ./.github/actions/keep-packages
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Build the workspace tests
-        # The same build flags as the test step, so that step rebuilds nothing.
-        # rust-cache saves after a failed job only if CACHE_ON_FAILURE is set.
-        # Setting it here keeps the cache when a test fails, but never saves a
-        # partial build: nothing replaces a cache until its key changes.
-        run: |
-          cargo nextest run --workspace --all-targets --locked --build-jobs 8 --no-run
-          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
-      - name: Run workspace tests
-        env:
-          RHO_PTY_ARTIFACTS: ${{ runner.temp }}/rho-pty-native-artifacts
-        run: >-
-          cargo nextest run --workspace --all-targets --locked --build-jobs 8
-          --profile ci-unix --test-threads 6 --no-fail-fast
-      - name: Upload native PTY failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-pty-macos-latest-1-artifacts
-          path: ${{ runner.temp }}/rho-pty-native-artifacts/
-          if-no-files-found: ignore
-
-  windows-clippy:
-    name: Windows clippy
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install Rust
-        uses: ./.github/actions/rust
-      - name: Cache Cargo registry
-        uses: swatinem/rust-cache@v2
-        with:
-          shared-key: workspace-tests-windows-latest
+          shared-key: workspace-tests-${{ matrix.os }}
           save-if: false
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-  windows-unit:
-    name: Windows unit tests
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: windows-latest
-      suite: unit
-      targets: --lib
-      shards: '[1, 2, 3]'
-
-  windows-integration:
-    name: Windows integration tests
-    uses: ./.github/workflows/workspace-tests.yml
-    with:
-      os: windows-latest
-      suite: integration
-      targets: --bins --examples --test '*'
-      shards: '[1]'
+      - name: Get the old releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RUNNER_OS" in
+            Windows) asset=rho-x86_64-pc-windows-msvc.zip ;;
+            macOS) asset=rho-aarch64-apple-darwin.tar.gz ;;
+            *) asset=rho-x86_64-unknown-linux-gnu.tar.gz ;;
+          esac
+          for version in 3.35.0 3.31.0; do
+            mkdir -p "old/$version"; cd "old/$version"
+            gh release download "rho-coding-agent-v$version" --repo "$GITHUB_REPOSITORY" -p "$asset" -p "$asset.sha256"
+            if [ "$RUNNER_OS" = macOS ]; then shasum -a 256 -c "$asset.sha256"; else sha256sum -c "$asset.sha256"; fi
+            case "$asset" in *.zip) unzip -q "$asset" ;; *) tar xzf "$asset" ;; esac
+            cd ../..
+          done
+      - name: Build rho
+        shell: bash
+        run: |
+          # As released, a build has no debug assertions; one with them ends itself where the proof says.
+          assertions=$([ "${{ matrix.build }}" = debug ] && echo true || echo false)
+          cargo build --locked --config "profile.dev.debug-assertions=$assertions" -p rho-coding-agent --bin rho
+      - name: Prove the moves
+        shell: bash
+        env:
+          DEBUG_PARTS: ${{ inputs.debug }}
+          RELEASE_PARTS: ${{ inputs.release }}
+          BACK_PARTS: ${{ inputs.back }}
+        run: |
+          exe=; python=python3
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe python=python; fi
+          if [ "$RUNNER_OS" = Linux ]; then export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo loginctl enable-linger "$(id -un)"; fi
+          new=$PWD/target/debug/rho$exe failed=0
+          run() {
+            version=$1; shift
+            [ $# -eq 0 ] || "$python" -X utf8 -u proof/moves.py "old/$version/rho$exe" "$new" "${{ matrix.build }}" "$@" || failed=1
+          }
+          if [ "${{ matrix.build }}" = debug ]; then run 3.35.0 $DEBUG_PARTS; else run 3.35.0 $RELEASE_PARTS; run 3.31.0 $BACK_PARTS; fi
+          exit $failed
