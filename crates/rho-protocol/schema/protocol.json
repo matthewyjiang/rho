@@ -9827,6 +9827,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_held",
+          "description": "Something keeps a trigger from running, and a person should look.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true

@@ -66,6 +66,9 @@ impl WorkflowHookEventKind {
 pub(crate) enum ConfiguredHookEvent {
     Sdk(HookEventKind),
     Workflow(WorkflowHookEventKind),
+    /// Something keeps a trigger from running. Only the user's own hooks hear
+    /// it: a trigger is no project's.
+    TriggerHeld,
 }
 
 impl ConfiguredHookEvent {
@@ -73,19 +76,30 @@ impl ConfiguredHookEvent {
         HookEventKind::from_wire_name(name)
             .map(Self::Sdk)
             .or_else(|| WorkflowHookEventKind::from_wire_name(name).map(Self::Workflow))
+            .or_else(|| (name == Self::TriggerHeld.wire_name()).then_some(Self::TriggerHeld))
     }
 
     pub(crate) const fn wire_name(self) -> &'static str {
         match self {
             Self::Sdk(event) => event.wire_name(),
             Self::Workflow(event) => event.wire_name(),
+            Self::TriggerHeld => "trigger_held",
         }
     }
 
     pub(crate) const fn is_blocking(self) -> bool {
         match self {
             Self::Sdk(event) => event.is_blocking(),
-            Self::Workflow(_) => false,
+            Self::Workflow(_) | Self::TriggerHeld => false,
+        }
+    }
+
+    /// Whether a session runs its hooks. The daemon runs those of
+    /// `trigger_held`, from the hooks file as it is then.
+    pub(super) const fn runs_in_a_session(self) -> bool {
+        match self {
+            Self::Sdk(_) | Self::Workflow(_) => true,
+            Self::TriggerHeld => false,
         }
     }
 
@@ -406,6 +420,15 @@ fn validate(
         )
     })?;
 
+    if source == HookSource::Project && event == ConfiguredHookEvent::TriggerHeld {
+        return Err(HookConfigError::at_hook(
+            path,
+            &id,
+            "on",
+            format!("'{event}' runs only hooks of your own hooks file, not of a project's"),
+        ));
+    }
+
     let tools = build_matcher(path, contents, &id, event, raw.tools, canonical_tools)?;
     let (executable, command) = resolve_command(path, &id, raw.command, source, project_root)?;
     let timeout = parse_timeout(path, &id, &raw.timeout)?;
@@ -633,6 +656,7 @@ fn known_events() -> String {
                 .iter()
                 .map(|event| event.wire_name()),
         )
+        .chain([ConfiguredHookEvent::TriggerHeld.wire_name()])
         .collect::<Vec<_>>()
         .join(", ")
 }
