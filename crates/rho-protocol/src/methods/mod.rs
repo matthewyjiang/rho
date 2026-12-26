@@ -123,6 +123,7 @@
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
 //! | [`BOT_CHANNEL_LEAD`] | [`BotChannelLeadParams`] | [`BotChannelLeadResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
 //! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
@@ -659,6 +660,7 @@ protocol! {
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
         BotChannelLead = BOT_CHANNEL_LEAD: BotChannelLeadParams => BotChannelLeadResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
+        BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse,
         BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
         BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
         BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,

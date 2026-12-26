@@ -76,6 +76,8 @@ pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 
 /// Show or change the local lead designated for an added channel.
 pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
+/// Set whether the owner approves each work request in this channel.
+pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
 
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
@@ -285,6 +287,43 @@ impl BotServer {
     }
 }
 
+/// Whether each new work request needs its own private owner decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotWorkApproval {
+    pub required: bool,
+    /// Opaque, valid only for this bot, channel link and preference.
+    pub revision: String,
+}
+
+impl BotWorkApproval {
+    pub fn new(required: bool, revision: String) -> Self {
+        Self { required, revision }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_WORK_APPROVAL`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelWorkApprovalParams {
+    pub bot_id: BotId,
+    pub channel: String,
+    /// The current revision from [`BotChannel::work_approval`].
+    pub revision: String,
+    pub required: bool,
+}
+
+impl BotChannelWorkApprovalParams {
+    pub fn new(bot_id: BotId, channel: String, revision: String, required: bool) -> Self {
+        Self {
+            bot_id,
+            channel,
+            revision,
+            required,
+        }
+    }
+}
+
 /// A channel the bot answers in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -294,6 +333,9 @@ pub struct BotChannel {
     pub server: BotServer,
     /// The channel's own folder on the daemon's machine.
     pub folder: PathBuf,
+    /// Absent on older daemons: approval is required and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_approval: Option<BotWorkApproval>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -326,6 +368,7 @@ impl BotChannel {
             name: name.into(),
             server,
             folder,
+            work_approval: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,

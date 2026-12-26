@@ -158,6 +158,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_LEVEL)
     }
 
+    /// Handles `rho/bot/channel/work_approval`.
+    fn set_work_approval(
+        &self,
+        params: BotChannelWorkApprovalParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_WORK_APPROVAL)
+    }
+
     /// Handles `rho/bot/channel/can_read`.
     fn set_can_read(
         &self,
@@ -184,6 +193,7 @@ pub(crate) enum BotCall {
     ChannelWriters(BotChannelParams),
     ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
+    ChannelWorkApproval(BotChannelWorkApprovalParams),
     ChannelCanRead(BotChannelCanReadParams),
     /// A linked machine's, which [`crate::LinkedService`] answers.
     LinkedFolder(BotLinkedFolderParams),
@@ -230,6 +240,9 @@ impl BotCall {
             BOT_CHANNEL_LEVEL => {
                 decode_params::<BotChannelSetLevel>(params).map(Self::ChannelLevel)
             }
+            BOT_CHANNEL_WORK_APPROVAL => {
+                decode_params::<BotChannelSetWorkApproval>(params).map(Self::ChannelWorkApproval)
+            }
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
             }
@@ -272,6 +285,9 @@ impl BotCall {
             }
             Self::ChannelLevel(params) => {
                 answer::<BotChannelSetLevel, _>(|| service.set_level(params))
+            }
+            Self::ChannelWorkApproval(params) => {
+                answer::<BotChannelSetWorkApproval, _>(|| service.set_work_approval(params))
             }
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))

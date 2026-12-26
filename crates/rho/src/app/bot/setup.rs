@@ -396,6 +396,26 @@ impl Bots {
         })
     }
 
+    pub(crate) fn set_work_approval(
+        &self,
+        channel: ChannelId,
+        revision: &str,
+        required: bool,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channel = record
+                .discord_mut()?
+                .channels
+                .get_mut(&channel)
+                .ok_or(Refused::NotAdded)?;
+            if channel.work_approval.revision != revision {
+                return Err(Refused::WorkApprovalChanged);
+            }
+            channel.work_approval = super::record::WorkApproval::new(required);
+            Ok(())
+        })
+    }
+
     /// Lets the bot read the folder `path` for `channel`, or no longer.
     pub(crate) fn set_can_read(
         &self,
@@ -428,6 +448,10 @@ impl Bots {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "work_approval_tests.rs"]
+mod work_approval_tests;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

@@ -94,6 +94,7 @@ fn only_a_persons_frontend_may_do_what_acts_for_the_person() {
             BOT_CHANNEL_LEVEL,
             BOT_CHANNEL_OPEN,
             BOT_CHANNEL_REMOVE,
+            BOT_CHANNEL_WORK_APPROVAL,
             BOT_CHANNEL_WRITERS,
             BOT_CHANNELS,
             BOT_DISCORD_ADD,

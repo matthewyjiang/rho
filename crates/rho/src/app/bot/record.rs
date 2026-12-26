@@ -210,6 +210,7 @@ impl Channel {
     /// One just added, whose messages up to `noticed` don't count.
     pub(super) fn new(name: String, server: Server, noticed: MessageId) -> Self {
         Self {
+            work_approval: WorkApproval::default(),
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -348,9 +349,33 @@ pub(super) struct Server {
     pub(super) name: String,
 }
 
+/// The revision changes even when a channel is removed and linked again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct WorkApproval {
+    pub(super) required: bool,
+    pub(super) revision: String,
+}
+
+impl WorkApproval {
+    pub(super) fn new(required: bool) -> Self {
+        Self {
+            required,
+            revision: Uuid::new_v4().to_string(),
+        }
+    }
+}
+
+impl Default for WorkApproval {
+    fn default() -> Self {
+        Self::new(/*required*/ true)
+    }
+}
+
 /// A channel a person added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Channel {
+    #[serde(default)]
+    pub(super) work_approval: WorkApproval,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -441,6 +466,7 @@ impl Discord {
             if owner.id != before {
                 channel.live_requests.clear();
                 channel.handoffs.clear();
+                channel.work_approval = WorkApproval::default();
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

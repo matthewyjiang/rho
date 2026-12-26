@@ -237,6 +237,16 @@ impl BotService for Machine {
         Ok(BotChangeResponse::default())
     }
 
+    async fn set_work_approval(
+        &self,
+        params: rho_protocol::BotChannelWorkApprovalParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        bot.set_work_approval(id(&params.channel)?, &params.revision, params.required)?;
+        Ok(BotChangeResponse::default())
+    }
+
     async fn set_can_read(
         &self,
         params: BotChannelCanReadParams,
