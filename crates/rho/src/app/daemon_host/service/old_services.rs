@@ -25,7 +25,6 @@ impl DaemonHost {
         };
         let old_servers = service.old_servers();
         let mut watch = Watch::new(own_store);
-        let mut asked_for_service = false;
         loop {
             if own_service::in_service() {
                 if let Some(_under_way) = self.begin_move() {
@@ -38,12 +37,10 @@ impl DaemonHost {
                 continue;
             }
             if !own_service::in_service() {
-                // Once, as one that did not work would not a minute later.
-                if !asked_for_service {
-                    asked_for_service = true;
-                    // Its failure is logged.
-                    let _ = service.change(daemon_service::turn_on_if_open).await;
-                }
+                // Its failure, which is logged, may pass, as when the manager is
+                // busy. It is tried again at the next look that asks: once a file
+                // changed, or after `ASK_EVERY`. It does nothing where it is on.
+                let _ = service.change(daemon_service::turn_on_if_open).await;
                 continue;
             }
             for ready in ready {
