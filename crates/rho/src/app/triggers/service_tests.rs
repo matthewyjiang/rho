@@ -162,7 +162,7 @@ async fn what_was_told_is_saved_before_a_hook_hears_it() {
     change_saved(|saved| saved["trigger"]["check"] = "exit 1".into());
     for told in [1, 0] {
         let triggers = daemon.start();
-        let failed = triggers.run("ci", None, By::Person).await;
+        let failed = triggers.run("ci", None).await;
         assert!(matches!(failed, Err(Refused::Check(_))), "{failed:?}");
         assert_eq!(triggers.take_held().len(), told);
     }

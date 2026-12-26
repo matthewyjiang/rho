@@ -114,7 +114,7 @@ async fn the_users_hook_runs_when_a_trigger_is_held() {
         let sessions = Arc::clone(&sessions);
         async move { sessions.run_triggers(Duration::ZERO).await }
     });
-    assert!(triggers.run("ci", None, By::Person).await.is_err());
+    assert!(triggers.run("ci", None).await.is_err());
 
     let mut lines = BufReader::new(heard).lines();
     let read = async { [lines.next_line().await, lines.next_line().await] };
