@@ -176,7 +176,7 @@ fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
         ),
         (
             "reviewer",
-            "e3df0b76cab91c24944c5e30547b9f4fa08bdf4d38ad31786629a04b069be460",
+            "28aa628da9f0521c91ac56e02473d79eded3975b7955a1e90118776f6f5eab83",
         ),
         (
             "worker",

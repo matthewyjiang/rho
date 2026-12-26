@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::process::{record::RetainedChunk, Chunk};
 use pretty_assertions::assert_eq;
 
 // Covers: exact page boundaries across empty/mixed streams and cursor digit widths.
@@ -185,34 +186,12 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
 
 fn manager_with_record(state: State) -> (ProcessManager, SharedRecord) {
     let manager = ProcessManager::new(ProcessLimits::default());
-    let record = Arc::new(Mutex::new(Record {
-        id: "fixture".into(),
-        command: "fixture".into(),
-        state,
-        started: Instant::now(),
-        exited_at: None,
-        completed: None,
-        last_output_at: None,
-        chunks: VecDeque::new(),
-        bytes: 0,
-        next: 0,
-        exit_code: None,
-        signal: None,
-        detail: None,
-        stop: None,
-        tree: None,
-        notify: Arc::new(Notify::new()),
-        observed: false,
-        explicitly_observed: false,
-        told: false,
-        stop_asked: false,
-        exit_claims: 0,
-        read_to: 0,
-        role: ProcessRole::Task {
-            keep_warm: KeepWarm::Off,
-        },
-        started_by: None,
-    }));
+    let role = ProcessRole::Task {
+        keep_warm: KeepWarm::Off,
+    };
+    let mut record = Record::new("fixture".into(), "fixture".into(), role);
+    record.state = state;
+    let record = Arc::new(Mutex::new(record));
     manager
         .inner
         .lock()

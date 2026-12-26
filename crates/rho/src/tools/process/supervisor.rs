@@ -1,6 +1,7 @@
 use super::{
-    manager::{RetainedChunk, SharedRecord},
+    handover::{SilenceNotice, SilenceWatch},
     platform::ProcessTree,
+    record::{RetainedChunk, SharedRecord},
     types::{Chunk, ProcessLimits, State, Stream},
 };
 use std::{
@@ -28,20 +29,39 @@ pub(super) async fn reader<R: AsyncRead + Unpin>(
     tx: mpsc::Sender<(Stream, Vec<u8>)>,
 ) {
     let mut b = [0; 8192];
-    let mut pending = Vec::new();
+    let mut characters = WholeCharacters::default();
     while let Ok(n) = r.read(&mut b).await {
         if n == 0 {
             break;
         }
-        pending.extend_from_slice(&b[..n]);
-        let tail = pending.split_off(whole_utf8_len(&pending));
-        let bytes = std::mem::replace(&mut pending, tail);
+        let bytes = characters.whole(&b[..n]);
         if !bytes.is_empty() && tx.send((stream, bytes)).await.is_err() {
             return;
         }
     }
-    if !pending.is_empty() {
-        let _ = tx.send((stream, pending)).await;
+    let rest = characters.rest();
+    if !rest.is_empty() {
+        let _ = tx.send((stream, rest)).await;
+    }
+}
+
+/// Keeps back a character the end of a read cuts in two until the next.
+#[derive(Default)]
+pub(super) struct WholeCharacters(Vec<u8>);
+
+impl WholeCharacters {
+    /// `read` after what was kept back, up to its last whole character.
+    pub(super) fn whole(&mut self, read: &[u8]) -> Vec<u8> {
+        let Self(pending) = self;
+        pending.extend_from_slice(read);
+        let tail = pending.split_off(whole_utf8_len(pending));
+        std::mem::replace(pending, tail)
+    }
+
+    /// What is left once the stream ended.
+    pub(super) fn rest(self) -> Vec<u8> {
+        let Self(pending) = self;
+        pending
     }
 }
 
@@ -63,14 +83,11 @@ fn whole_utf8_len(bytes: &[u8]) -> usize {
 }
 #[expect(
     clippy::too_many_arguments,
-    reason = "supervisor owns the child and its distinct I/O and control channels"
+    reason = "supervisor owns the child and its distinct output and control channels"
 )]
 pub(super) async fn supervise(
     rec: SharedRecord,
     mut child: tokio::process::Child,
-    stdout: impl AsyncRead + Unpin + Send + 'static,
-    stderr: impl AsyncRead + Unpin + Send + 'static,
-    tx: mpsc::Sender<(Stream, Vec<u8>)>,
     mut rx: mpsc::Receiver<(Stream, Vec<u8>)>,
     mut stop: mpsc::UnboundedReceiver<Duration>,
     timeout: Option<Duration>,
@@ -78,8 +95,10 @@ pub(super) async fn supervise(
     tree: Arc<ProcessTree>,
     exited: Arc<tokio::sync::Notify>,
 ) {
-    tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
-    tokio::spawn(reader(Stream::Stderr, stderr, tx));
+    // The agent didn't choose to run it here, and its call wouldn't have
+    // waited for output that something it started keeps open either.
+    let handed_over = rec.lock().unwrap().silence != SilenceNotice::Off;
+    let mut silence = SilenceWatch::new(rec.clone());
     let mut final_state = State::Exited;
     // When to stop reading output that doesn't end, once rho ended it.
     let mut give_up: Option<tokio::time::Instant> = None;
@@ -94,7 +113,11 @@ pub(super) async fn supervise(
     tokio::pin!(deadline);
     loop {
         tokio::select! {
-            Some((stream, bytes)) = rx.recv() => push(&rec, stream, bytes, &limits),
+            Some((stream, bytes)) = rx.recv() => {
+                push(&rec, stream, bytes, &limits);
+                silence.restart();
+            }
+            () = silence.passed() => silence.tell(&exited),
             grace = stop.recv() => {
                 // An exit the stop came too late for is told as it was.
                 if let Ok(Some(status)) = child.try_wait() {
@@ -116,6 +139,9 @@ pub(super) async fn supervise(
             }
             status = child.wait() => {
                 record_exit(&rec, status);
+                if handed_over {
+                    give_up = Some(tokio::time::Instant::now() + DRAIN_GRACE);
+                }
                 // The leader can exit while descendants survive (`sleep
                 // 300 & exit 0`). End the whole group so the drain below
                 // always reaches EOF and no descendant outlives the
@@ -128,7 +154,8 @@ pub(super) async fn supervise(
     rec.lock().unwrap().exited_at = Some(Instant::now());
     // The process has ended, and so has its tree: only output is left. A
     // descendant that left the tree can hold the pipes open for good, so a
-    // stop, before or during this, bounds it. How the process ended stays.
+    // stop or the timeout, before or during this, bounds it. How the process
+    // ended stays.
     loop {
         let given_up = async {
             match give_up {
@@ -144,6 +171,10 @@ pub(super) async fn supervise(
             // Its grace was for the process, which has ended.
             Some(_) = stop.recv() => {
                 give_up.get_or_insert_with(|| tokio::time::Instant::now() + DRAIN_GRACE);
+            }
+            // The time the agent gave it holds for its output too.
+            () = &mut deadline, if give_up.is_none() => {
+                give_up = Some(tokio::time::Instant::now() + DRAIN_GRACE);
             }
             () = given_up => {
                 rec.lock().unwrap().detail = Some(OUTPUT_LEFT_OPEN.into());
@@ -170,7 +201,7 @@ fn record_exit(rec: &SharedRecord, status: std::io::Result<std::process::ExitSta
         r.signal = std::os::unix::process::ExitStatusExt::signal(&status);
     }
 }
-fn push(rec: &SharedRecord, stream: Stream, b: Vec<u8>, limits: &ProcessLimits) {
+pub(super) fn push(rec: &SharedRecord, stream: Stream, b: Vec<u8>, limits: &ProcessLimits) {
     let mut r = rec.lock().unwrap();
     let len = b.len();
     let cursor = r.next;

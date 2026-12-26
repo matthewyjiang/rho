@@ -136,7 +136,8 @@ pub enum HookToolStatus {
 /// Exit status and output of the process an `after_tool_use` call ran.
 ///
 /// Present only for calls that ran a process to completion. A call that timed
-/// out, was cancelled, or never started has no process result.
+/// out, was cancelled, never started, or left its process running in the
+/// background has no process result.
 ///
 /// Output is cut at two layers. The tool keeps what it can under its own budget
 /// and sets `truncated` when it lost some. Past the hook field bound, each
@@ -316,7 +317,7 @@ pub struct AfterToolUsePayload {
     pub capability: Option<HookCapability>,
     /// How the process the call ran exited; `None` (JSON `null`) when it ran
     /// no process to completion: the tool runs none, or the call was denied,
-    /// timed out, or was cancelled.
+    /// timed out, was cancelled, or left its process running.
     pub process: Option<HookProcessResult>,
     pub status: HookToolStatus,
     pub failure: Option<HookFailure>,

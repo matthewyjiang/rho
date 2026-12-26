@@ -1,7 +1,11 @@
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::super::{bridge::ToolHostBridge, exposure::CodeModeSurface};
+use super::super::{
+    bridge::ToolHostBridge,
+    call_log::{NestedCallRecord, Unsaid},
+    exposure::CodeModeSurface,
+};
 use super::{
     evaluate_code_mode, format_engine_output, CapturedPrints, EngineLimits, EngineOutput,
     Evaluation,
@@ -69,7 +73,7 @@ async fn engine_output_has_one_total_byte_budget() {
             error: Some(format!("diagnostic head\n{}", "é".repeat(limit))),
         },
     ] {
-        let rendered = format_engine_output(&output, /*failures*/ None, limit);
+        let rendered = format_engine_output(&output, &Unsaid::default(), limit);
         assert!(rendered.len() <= limit, "{} > {limit}", rendered.len());
         if let Some(error) = &output.error {
             assert!(error.lines().count() > 1, "missing Starlark diagnostic");
@@ -218,4 +222,46 @@ async fn check_bad_and_oversized_values() {
         assert!(evaluation.result.is_err(), "no error: {script}");
         assert_eq!(evaluation.prints, ["before"], "{script}");
     }
+}
+
+// Covers: a script that doesn't say that its command still runs, or takes it
+// for failed, hides that from the model, which may start it again; or a
+// running command hides why another call failed.
+// Owner: codemode final model text.
+#[test]
+fn a_running_command_is_told_whatever_the_script_says() {
+    const LINE: &str = "Still running, now process a";
+    let call = |command: &str| NestedCallRecord::running("bash", &json!({"command": command}));
+    let mut build = call("make");
+    build.set_still_running(&format!("stdout:\ncompiling\n\n{LINE}"));
+    let mut tests = call("test");
+    tests.set_error("1 failed");
+    let unsaid = Unsaid::of(&[build, tests]);
+
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let output = |prints: &[&str], error: Option<&str>| EngineOutput {
+        return_value: serde_json::Value::Null,
+        prints: prints.iter().map(|print| (*print).to_owned()).collect(),
+        calls: 2,
+        error: error.map(str::to_owned),
+    };
+    let top = format!("in the background: bash make\n{LINE}\n\n");
+    let said = format!("make: {LINE}");
+    for (output, expected) in [
+        (
+            output(&[], /*error*/ None),
+            format!("{top}(no output; 2 nested tool call(s))\nfailed: bash test\nfirst error:\n1 failed"),
+        ),
+        (output(&["done"], /*error*/ None), format!("{top}done")),
+        (
+            output(&[], Some("tests failed")),
+            format!("{top}script failed: tests failed"),
+        ),
+        (output(&[&said], /*error*/ None), said.clone()),
+    ] {
+        assert_eq!(format_engine_output(&output, &unsaid, limit), expected);
+    }
+    let long = output(&[&"x".repeat(limit)], /*error*/ None);
+    let text = format_engine_output(&long, &unsaid, limit);
+    assert!(text.starts_with(&top) && text.len() <= limit);
 }
