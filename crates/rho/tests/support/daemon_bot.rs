@@ -2,6 +2,8 @@
 
 use std::process::Stdio;
 
+use pretty_assertions::assert_eq;
+
 use super::sessions::{Sandbox, DEADLINE};
 
 // Covers: an agent talked into it lets someone ask the bot, or the bot read
