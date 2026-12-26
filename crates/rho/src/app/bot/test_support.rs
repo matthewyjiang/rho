@@ -43,7 +43,7 @@ pub(in crate::app) const TRIPWIRE: Duration = Duration::from_secs(30);
 /// What the fake answers with; tests change it as people would.
 pub(super) struct World {
     pub(super) app: Value,
-    messages: HashMap<ChannelId, Vec<Value>>,
+    pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
     /// The last archived first.
     pub(super) archived: Vec<Value>,
@@ -235,6 +235,31 @@ impl Fake {
     /// Returns the event that brings it.
     pub(super) fn at(&self, id: u64, who: AccountId, place: ChannelId) -> Event {
         self.wrote(id, who, place, &format!("<@{BOT}> look"))
+    }
+
+    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots) {
+        let id = rho_sdk::SessionId::from_string("channel").unwrap();
+        bots.set_session(CHANNEL, id.as_str()).unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let message = u64::try_from(now - MessageId(0).at_ms()).unwrap() << 22;
+        bots.hear(self.wrote(
+            message,
+            OWNER,
+            CHANNEL,
+            &format!("<@{BOT}> Which should I try, the ferry or the train?"),
+        ));
+        let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+        bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
+        let session = bots.channel_session(CHANNEL, &id);
+        session.turn_began(super::Asker::At(ask));
+        session
+            .post(
+                "First: the ferry is scenic. Second: the train takes 45 minutes.",
+                &[],
+            )
+            .await
+            .unwrap();
     }
 
     /// John @s the bot in [`CHANNEL`].

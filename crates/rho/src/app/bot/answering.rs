@@ -5,7 +5,7 @@ use rho_protocol::MessageOrigin;
 use tokio::sync::MutexGuard;
 
 use super::{
-    backlog::{Asked, Backlog, Span},
+    backlog::{Asked, Backlog, MemberAvatars, Span},
     discord::{
         api::{Api, ApiError},
         wire::Message,
@@ -207,16 +207,27 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, read, channel_name, role, my_name) = {
+        let (me, avatars, read, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
             let talk = added.talk.as_ref();
             let read = talk.and_then(|talk| talk.read.get(&place).copied());
-            let role = state.live.servers.get(&added.server.id);
-            let role = role.and_then(|server| server.role);
+            let server = state.live.servers.get(&added.server.id);
+            let role = server.and_then(|server| server.role);
+            let avatars = server.map_or_else(
+                || MemberAvatars::new(added.server.id),
+                |s| s.avatars.clone(),
+            );
             let my_name = state.record.name()?.to_owned();
-            (discord.account, read, added.name.clone(), role, my_name)
+            (
+                discord.account,
+                avatars,
+                read,
+                added.name.clone(),
+                role,
+                my_name,
+            )
         };
         let message = match api.message(place, ask.message).await {
             // It waits on, if no message here can be read.
@@ -231,13 +242,13 @@ impl Bots {
             }
             message => message?,
         };
-        let asked = Asked::read(&api, &message, me, ask.thread.is_some()).await;
+        let asked = Asked::read(&api, &message, me, &avatars, ask.thread.is_some()).await;
         let span = Span {
             place,
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&api, &span, me, asked.bytes()).await?;
+        let mut backlog = Backlog::read(&api, &span, me, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&api, to, me).await;
         }
@@ -249,6 +260,7 @@ impl Bots {
                 started_from => backlog.add_unless_there(&api, &started_from?, me).await,
             }
         }
+        self.read_question(channel, ask, &message);
         Ok(Some(AskedTurn {
             prompt: backlog.prompt(&asked),
             origin: backlog.origin(asked, channel_name, role, &my_name),

@@ -105,11 +105,15 @@ timout = "1s"
     );
 }
 
-// Covers: workflow lifecycle hook names must load without adding workflow policy to the SDK.
+// Covers: the hook names of workflows and triggers must load without adding their policy to the SDK.
 // Owner: app hook configuration.
 #[test]
-fn workflow_lifecycle_events_are_app_owned_and_observational() {
-    for event in WorkflowHookEventKind::ALL {
+fn workflow_and_trigger_events_are_app_owned_and_observational() {
+    let events = WorkflowHookEventKind::ALL
+        .iter()
+        .map(|event| ConfiguredHookEvent::Workflow(*event))
+        .chain([ConfiguredHookEvent::TriggerHeld]);
+    for event in events {
         let hooks = parse_user(&format!(
             r#"
 version = 1
@@ -124,7 +128,7 @@ timeout = "1s"
         ))
         .unwrap();
 
-        assert_eq!(hooks[0].event(), ConfiguredHookEvent::Workflow(*event));
+        assert_eq!(hooks[0].event(), event);
         assert!(!hooks[0].event().is_blocking());
     }
 }

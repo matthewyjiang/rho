@@ -394,7 +394,7 @@ pub(super) fn turn_ended(
     // What this turn cut short as it started. A person's prompt drops it,
     // and any other turn that settles nothing itself takes it over, unless
     // it leaves work of the session's in progress.
-    let unsettled = session.turn().settling.take().map(|cut| cut.settle);
+    let unsettled = cut_short(session);
     if !close.began && unsettled.is_some() {
         return unsettled;
     }
@@ -451,6 +451,12 @@ pub(super) fn turn_ended(
             }
         }
     }
+}
+
+/// Takes what `session`'s current turn cut short as it started: the end of
+/// the turn before, not settled yet.
+pub(super) fn cut_short(session: &LoadedSession) -> Option<Settle> {
+    session.turn().settling.take().map(|cut| cut.settle)
 }
 
 /// A turn's end that leaves the session done while its work is over, which

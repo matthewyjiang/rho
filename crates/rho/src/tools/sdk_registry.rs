@@ -63,6 +63,7 @@ pub struct ToolSetOptions {
     process_keep_warm: super::process::KeepWarmOffer,
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
+    pub(crate) session_secret_asks: super::request_secret::SessionSecretAsks,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     triggers: Option<crate::app::triggers::TriggerInbox>,
     browser: Option<crate::browser::SessionBrowser>,
@@ -87,6 +88,7 @@ impl ToolSetOptions {
             process_keep_warm: super::process::KeepWarmOffer::Hidden,
             environment: Default::default(),
             surfaces: None,
+            session_secret_asks: Default::default(),
             pull_requests: None,
             triggers: None,
             browser: None,
@@ -340,6 +342,7 @@ impl AppToolSet {
             process_keep_warm,
             environment,
             surfaces,
+            session_secret_asks,
             pull_requests,
             triggers,
             browser,
@@ -423,6 +426,7 @@ impl AppToolSet {
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
             tool_set.add_bundle(super::ui::UiBundle::new(
                 surfaces.clone(),
+                session_secret_asks,
                 caller,
                 result_limit,
             ));
@@ -953,13 +957,6 @@ impl AppToolSet {
         inbox: crate::app::pull_requests::PullRequestInbox,
     ) {
         self.pull_requests = Some(inbox);
-    }
-
-    /// Gives a tool set built without a config the surfaces of a session
-    /// that offers the `ui` tool.
-    #[cfg(test)]
-    pub(crate) fn set_surfaces_for_tests(&mut self, surfaces: super::ui::SurfaceHost) {
-        self.surfaces = Some(surfaces);
     }
 
     pub fn processes(&self) -> Option<&super::process::ProcessManager> {

@@ -5,10 +5,10 @@
 //! sessions with news.
 //!
 //! Locks, each taken before the next and never after it:
-//! - a host's turn to read, the async lock every read of it takes (see
-//!   [`super::reader::Readers`]), held until what the read learned is kept
-//!   in `state`, so a read that started later is never overwritten by an
-//!   older one; a tick tells sessions their news only once it is released;
+//! - `lines`, held only to join a host's line or take what waits there (see
+//!   [`super::line`]). Each host's one task keeps what a batch learned in
+//!   `state` before it starts the next, so a read that started later is
+//!   never overwritten by an older one;
 //! - a session's feed lock in the daemon, under which its reporter reads
 //!   the session's view; nothing takes a feed lock while holding `state`;
 //! - `state`, a plain mutex, never held across an await, and held while a
@@ -38,9 +38,9 @@ use super::{
     gh::ReadError,
     inbox::{PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
+    line::Lines,
     model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
-    reader::Readers,
     record::SessionRecord,
     registry::ForgeRegistry,
     state::News,
@@ -59,12 +59,12 @@ pub(super) struct Shared {
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
     state: Mutex<State>,
-    /// Shared with `readers`, which alone can read through them; the rest
-    /// ask which hosts they serve.
+    /// Only a host's task reads through them ([`super::reader::Reader`]);
+    /// the rest ask which hosts they serve.
     pub(super) forges: Arc<ForgeRegistry>,
-    pub(super) readers: Readers,
-    /// Each host's budget as `readers` last kept it, readable without
-    /// waiting on a read in flight. `readers` is its one writer.
+    pub(super) lines: Lines,
+    /// Each host's budget as its task last kept it, readable without
+    /// waiting on a read in flight.
     pub(super) budgets: Arc<Budgets>,
     /// Told after every [`Self::update`]: a session's view may differ.
     changed: Arc<Notify>,
@@ -536,16 +536,15 @@ impl PullRequests {
             .collect();
         let (wakes, wake_requests) = mpsc::unbounded_channel();
         let (merges, merge_requests) = mpsc::unbounded_channel();
-        let budgets = Arc::new(Budgets::default());
         Self(Arc::new(Shared {
             store,
             state: Mutex::new(State {
                 sessions,
                 ..State::default()
             }),
-            readers: Readers::new(Arc::clone(&forges), Arc::clone(&budgets)),
             forges,
-            budgets,
+            lines: Lines::default(),
+            budgets: Arc::new(Budgets::default()),
             changed: Arc::new(Notify::new()),
             poke: Notify::new(),
             wakes,
@@ -567,7 +566,7 @@ impl PullRequests {
     }
 
     /// Polls every [`due::tick_period`], or sooner when a new lease pokes
-    /// it, until `stopping` resolves; the ticks under way stop with it. A
+    /// it, until `stopping` resolves; every read under way stops with it. A
     /// tick waits on the slowest host it reads, so the next starts without
     /// waiting for it.
     pub(crate) async fn run(&self, stopping: impl Future<Output = ()>) {
@@ -579,7 +578,7 @@ impl PullRequests {
             tokio::pin!(period);
             loop {
                 tokio::select! {
-                    () = &mut stopping => return,
+                    () = &mut stopping => return self.0.stop_reading(),
                     () = &mut period => break,
                     () = self.0.poke.notified() => break,
                     Some(()) = ticks.next() => {}
@@ -699,7 +698,7 @@ impl PullRequests {
     /// so the tick a new lease wakes finds the target just asked rather than
     /// reading it again.
     ///
-    /// It reads the forge first, in the host's turn and through its budget
+    /// It reads the forge first, in the host's line and through its budget
     /// guard, when [`due::show_reads`] says so: when `read` is
     /// [`ShowRead::Fresh`], or there is no detail to answer with and the
     /// last attempt did not fail within the shown cadence. A read that
@@ -754,21 +753,16 @@ impl PullRequests {
         let reads = show_of(&shown, own.as_ref())
             .is_some_and(|of| due::show_reads(&self.0.state(), of, read, now));
         let fresh = match (&shown, &mut own) {
-            (Shown::Linked(pr), _) if reads => self
-                .0
-                .read_detail(pr, now)
-                .await
-                .ok()
-                .map(|detail| Detailed { detail, at: now }),
+            (Shown::Linked(pr), _) if reads => self.0.read_detail(pr, now).await.ok(),
             (Shown::Branch | Shown::Repo(_), Some(own)) if reads => {
                 let by_commit_on = own.by_commit_on().map(str::to_owned);
-                let detail = self.0.read_branch(own, read, now).await.ok().flatten();
+                let looked = self.0.read_branch(own, read, now).await;
                 // Its host's adapter goes by branch.
                 if let (Some(host), None) = (by_commit_on, own.by_commit_on()) {
                     look.checkout.go_by_branch(&host);
                     self.0.update(|state| state.interest.go_by_branch(&host));
                 }
-                detail
+                looked.ok().and_then(|looked| looked.detail)
             }
             (Shown::Linked(_) | Shown::Branch | Shown::Repo(_), _) => None,
         };

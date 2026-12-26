@@ -17,9 +17,10 @@ use crate::app::{
 /// on the changes themselves.
 const CHANGE_DEADLINE: Duration = Duration::from_secs(10);
 
-fn ids(receiver: &watch::Receiver<Arc<rho_protocol::JobListResponse>>) -> Vec<String> {
+fn ids(receiver: &watch::Receiver<Arc<rho_protocol::BuiltJobs>>) -> Vec<String> {
     let mut ids: Vec<_> = receiver
         .borrow()
+        .list
         .jobs
         .iter()
         .map(|job| job.id.to_string())
@@ -103,7 +104,7 @@ async fn a_follower_gets_a_job_with_its_new_agent() {
         .await
         .unwrap()
         .unwrap();
-    let before = follower.borrow_and_update().jobs.clone();
+    let before = follower.borrow_and_update().list.jobs.clone();
     let _hanging = gate.hang(None);
     registry.set_agent(&job, agent("lead", rho_protocol::AgentRuntime::ClaudeCli));
     timeout(CHANGE_DEADLINE, follower.changed())
@@ -114,5 +115,5 @@ async fn a_follower_gets_a_job_with_its_new_agent() {
     let mut expected = before;
     expected[0].agent = Some("lead".into());
     expected[0].engine = Some(rho_protocol::AgentRuntime::ClaudeCli);
-    assert_eq!(follower.borrow().jobs, expected);
+    assert_eq!(follower.borrow().list.jobs, expected);
 }

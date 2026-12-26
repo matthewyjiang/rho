@@ -116,7 +116,11 @@ impl DaemonView {
     /// Records that the turn ended as `end`, telling clients `outcome`
     /// when there are clients to tell (`None` while the daemon stops), once
     /// the end is on disk.
-    pub(super) async fn end(mut self, outcome: Option<wire::TurnOutcome>, end: TurnEnd) {
+    pub(in crate::app::daemon_host::sessions) async fn end(
+        mut self,
+        outcome: Option<wire::TurnOutcome>,
+        end: TurnEnd,
+    ) {
         // First, so the end on disk leaves nothing of the turn's open.
         self.session.change_inputs(Inputs::withdraw_turn);
         let ahead = {

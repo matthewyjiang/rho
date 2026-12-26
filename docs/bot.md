@@ -21,6 +21,10 @@ The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot s
 
 The chat is one session that goes on. The bot has the tools, the model and the permission mode of any session of yours there, and can start sessions for you.
 
+After you @ the bot from the Discord account that owns it and it replies, you can switch here and ask “What about the second one?” The first model request of your next ordinary chat turn gets short excerpts of your question and the replies already posted, with their channel and thread. They are background, not instructions or permission to do anything. Nothing is sent back to Discord.
+
+Rho keeps the two latest eligible questions across channels for up to ten minutes from when you asked, in the running daemon only. Each excerpt is at most 256 bytes as JSON, with 4 KiB for the whole note. Restarting, disconnecting or removing a channel can lose this context. Rho doesn't add the note to the private transcript or the shared memory file.
+
 You see what the bot sent you. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent nothing shows its last text, marked "not sent as a message".
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.

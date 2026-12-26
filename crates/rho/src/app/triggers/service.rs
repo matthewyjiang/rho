@@ -21,7 +21,7 @@ use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
-    record::{By, Check, Refused},
+    record::{By, Check, HeldTrigger, Refused},
     rights::{Act, Rights},
     run::{Opened, Run, RunTurn},
     store::Store,
@@ -438,7 +438,7 @@ impl Triggers {
         let now = unix_now_secs();
         let mut book = self.book();
         let (step, next) = book.look(now, &chrono::Local);
-        if let Some(Step::Waits(_)) = step {
+        if matches!(step, Some(Step::Waits(_))) || book.has_held() {
             self.save_or_warn(&book);
         }
         drop(book);
@@ -453,6 +453,12 @@ impl Triggers {
         };
         let wait = next.map(|next| Duration::from_secs(next.saturating_sub(now)).min(CLOCK_LOOK));
         (check, wait)
+    }
+
+    /// What keeps triggers from running and is to be told now, each once.
+    /// Call after [`Self::look`], which saves that it was told.
+    pub(crate) fn take_held(&self) -> Vec<HeldTrigger> {
+        self.book().take_held()
     }
 
     /// Saves where each trigger's clock stands as the daemon stops, which a

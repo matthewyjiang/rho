@@ -222,6 +222,7 @@ pub(super) struct Shared {
     pub(super) signed_in: Notify,
     /// Told when a server is to be looked at or a channel's history read.
     pub(super) behind: Notify,
+    pub(super) question_read: Notify,
     /// Told when an @ starts to wait, or the record changes otherwise.
     changed: Notify,
     /// Held while a channel's session is found or started.
@@ -239,6 +240,7 @@ pub(super) struct State {
 
 /// What Rho knows until it stops.
 pub(super) struct Live {
+    pub(super) recent: super::continuity::Recent,
     /// Asks Discord as the bot, once its token was read.
     pub(super) api: Option<Arc<Api>>,
     pub(super) connection: BotConnection,
@@ -256,6 +258,7 @@ pub(super) struct Live {
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+    pub(super) refreshing: Option<ServerId>,
     /// Why what was removed could not all be deleted at the last try.
     pub(super) removal_failed: Option<String>,
 }
@@ -273,6 +276,7 @@ pub(super) struct LiveServer {
     pub(super) name: String,
     /// The bot's own role there.
     pub(super) role: Option<RoleId>,
+    pub(super) avatars: super::backlog::MemberAvatars,
 }
 
 /// How the messages of a channel are read: from its history once, then as
@@ -338,6 +342,7 @@ impl Live {
 impl Default for Live {
     fn default() -> Self {
         Self {
+            recent: Default::default(),
             api: None,
             connection: BotConnection::Connecting,
             servers: BTreeMap::new(),
@@ -346,6 +351,7 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            refreshing: None,
             removal_failed: None,
         }
     }
@@ -398,6 +404,7 @@ impl Bots {
             reading: tokio::sync::Mutex::default(),
             signed_in: Notify::new(),
             behind: Notify::new(),
+            question_read: Notify::new(),
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
             deciding: Mutex::default(),
@@ -434,6 +441,14 @@ impl Bots {
             if *record != before {
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                let previous = before.bot.as_ref().and_then(|bot| bot.chat.as_ref());
+                if previous.is_some()
+                    && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref())
+                {
+                    live.recent = Default::default();
+                } else {
+                    live.recent.retain_linked(record);
+                }
                 // Told of a change that is taken back, one who retries it
                 // would do so without a pause.
                 self.tell_changed();

@@ -6,6 +6,7 @@ use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt, Strea
 use tokio::time::{timeout_at, Instant};
 
 use super::super::super::{
+    adapter::SLOW_FAILURE,
     checkout::RESOLVES_AT_ONCE,
     model::{Batch, BranchId, FetchPlan, RepoId, Viewer},
 };
@@ -55,10 +56,23 @@ enum Answer<'a> {
     Detail(PrId, Result<Box<PrDetail>, ReadError>),
 }
 
+impl Answer<'_> {
+    /// Whether GitLab said anything, that something isn't there included.
+    fn heard(&self) -> bool {
+        match self {
+            Self::Project(_, _, _, result) => result.is_ok(),
+            Self::Branch(_, result) => result.is_ok(),
+            Self::Mr(_, result) => result.is_ok(),
+            Self::Detail(_, result) => result.is_ok(),
+        }
+    }
+}
+
 pub(in super::super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Batch, ReadError> {
+    let started = Instant::now();
     let budget = &Budget {
         slots: tokio::sync::Semaphore::new(RESOLVES_AT_ONCE),
-        end: Instant::now() + DEADLINE,
+        end: started + DEADLINE,
     };
     let viewer = budget.run(api.get::<User>("user")).shared();
     let mut batch = Batch::default();
@@ -104,7 +118,9 @@ pub(in super::super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Bat
     // A branch may discover its MR before or after the direct lookup finishes.
     let mut matches = Vec::new();
     let mut summaries = HashMap::new();
+    let mut heard = false;
     while let Some(answer) = running.next().await {
+        heard |= answer.heard();
         match answer {
             Answer::Project(repo, branches, path, result) => {
                 let info = match result {
@@ -229,6 +245,11 @@ pub(in super::super) async fn read(api: &GitLab, plan: &FetchPlan) -> Result<Bat
             Ok(found) => batch.branches.push((branch.clone(), found.clone())),
             Err(error) => batch.failed_branches.push((branch.clone(), error.clone())),
         }
+    }
+    if !heard && started.elapsed() >= SLOW_FAILURE {
+        let prs = batch.failed_prs.iter().map(|(_, error)| error);
+        let branches = batch.failed_branches.iter().map(|(_, error)| error);
+        batch.out_of_reach = prs.chain(branches).next().cloned();
     }
     Ok(batch)
 }

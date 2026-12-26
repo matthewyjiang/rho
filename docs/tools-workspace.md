@@ -138,6 +138,8 @@ Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 
+Don't use a form for passwords, tokens or keys. Rho refuses new `TextField` components with `variant="obscured"`, including in updates. Older forms still work, but the bullets only hide what you type on screen. See [Secrets](#secrets).
+
 The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic and Rho catalogs and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
 
 | Argument | Meaning |
@@ -183,7 +185,7 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
-What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. Passwords are never kept. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
+What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. The terminal skips obscured fields when saving drafts. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
@@ -232,6 +234,8 @@ A daemon session's agent can link pull requests to its session and have the daem
 `watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
+
+Never enter a secret on a [surface](#surfaces), even if the field shows bullets. Submitted values reach the model and are saved in the session file. Use the masked `request_secret` prompt instead. If your session doesn't offer it, set up the secret outside the conversation.
 
 When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. A secret has at least 8 characters, since every occurrence of a shorter one in tool output would be masked too. The agent learns only whether you gave it, and an answer that arrives after the turn that asked ended is refused.
 

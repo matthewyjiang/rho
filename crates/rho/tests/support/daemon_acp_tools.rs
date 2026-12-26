@@ -248,7 +248,11 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         .find(|tool| tool["name"] == "ui")
         .expect("the session serves `ui`");
     let offers_parts = ui["inputSchema"]["properties"]["part"].is_object();
-    let notation = (format!("{first}{second}"), first_failed, second_failed);
+    let notation = (
+        served_notation(&format!("{first}{second}")),
+        first_failed,
+        second_failed,
+    );
 
     assert_eq!(
         (
@@ -266,7 +270,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
             [false; 7],
             Some(ToolCallId::new("call_rho_ask")),
             (json!([{"id": "color", "answer": "Blue"}]), false),
-            (true, (express_notation(), false, false)),
+            (true, (true, false, false)),
             JobState::Completed,
         ),
         "log:\n{}",
@@ -374,6 +378,13 @@ pub(super) async fn new_drawn_claude_session(
         .await
         .expect("the agent's session opens")
         .session
+}
+
+/// Neither external runtime offers the masked secret prompt. Its guidance
+/// must leave the full catalog notation intact.
+fn served_notation(text: &str) -> bool {
+    text.strip_suffix(&express_notation())
+        .is_some_and(|guidance| !guidance.trim().is_empty() && !guidance.contains("request_secret"))
 }
 
 /// The Express notation for the surfaces a `ui` call can show.
@@ -539,7 +550,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
     let replies = journaled(&journal, "mcp/message", Part::Reply);
     let (heard, failed) = call_result(&replies[2]);
-    let notation = express_notation();
+    let (notation, notation_failed) = call_result(&replies[4]);
     let ui = replies[1]["result"]["tools"]
         .as_array()
         .into_iter()
@@ -556,14 +567,14 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     assert_eq!([acted_on, waits_again], [None, ended.waiting]);
     assert_eq!(
         (
-            instructions.contains(&notation),
+            instructions.contains(&express_notation()),
             ui["inputSchema"]["properties"]["notation"]["type"].clone(),
-            call_result(&replies[4]),
+            (served_notation(&notation), notation_failed),
             updates_of("toolu_rho_notation", &events)
                 .iter()
                 .any(|update| surface_of(update).is_some()),
         ),
-        (false, json!("boolean"), (notation, false), false),
+        (false, json!("boolean"), (true, false), false),
     );
     assert_eq!(
         (

@@ -65,6 +65,64 @@ async fn nobodys_text_reads_as_someone_elses() {
     );
 }
 
+// Covers: losing the writers’ pictures between Discord and the channel transcript.
+// Owner: runtime contract
+#[tokio::test]
+async fn channel_writers_keep_their_avatars() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    fake.wrote(201, OWNER, CHANNEL, "one");
+    let mut event = fake.at(202, JOHN, CHANNEL);
+    let ask = ask(202, /*thread*/ None, JOHN, Level::Ask);
+    let before = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+    let hash = "0123456789abcdef0123456789abcdef";
+    {
+        let mut world = fake.world();
+        let messages = world.messages.get_mut(&CHANNEL).unwrap();
+        messages[1]["member"] = json!({"avatar": "../invalid"});
+        messages[1]["author"]["avatar"] = json!(hash);
+        let Event::Message { message, .. } = &mut event else {
+            unreachable!()
+        };
+        message["member"] = json!({"avatar": format!("a_{hash}")});
+        messages[0]["author"]["avatar"] = json!(hash);
+    }
+    bots.hear(event);
+    bots.hear(fake.server());
+    let after = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+    assert_eq!(after.prompt, before.prompt);
+    let origin = serde_json::to_value(after.origin).unwrap();
+    let messages = &origin["messages"];
+    assert!(messages[0].get("member_avatar_url").is_none());
+    assert_eq!(
+        messages[0]["avatar_url"],
+        format!("https://cdn.discordapp.com/avatars/1/{hash}.png")
+    );
+    assert_eq!(
+        messages[1]["avatar_url"],
+        format!("https://cdn.discordapp.com/avatars/3/{hash}.png")
+    );
+    assert_eq!(
+        messages[1]["member_avatar_url"],
+        format!("https://cdn.discordapp.com/guilds/50/users/3/avatars/a_{hash}.png")
+    );
+    {
+        let mut world = fake.world();
+        let messages = world.messages.get_mut(&CHANNEL).unwrap();
+        messages[0]["member"] = json!(false);
+        messages[0]["id"] = json!("203");
+        messages[0]["author"]["avatar"] = json!([hash]);
+        messages[1]["webhook_id"] = json!("42");
+    }
+    let next = super::super::test_support::ask(203, /*thread*/ None, JOHN, Level::Ask);
+    let after = bots.read_ask(CHANNEL, &next).await.unwrap().unwrap();
+    let origin = serde_json::to_value(after.origin).unwrap();
+    for message in origin["messages"].as_array().unwrap() {
+        assert!(message.get("avatar_url").is_none());
+        assert!(message.get("member_avatar_url").is_none());
+    }
+}
+
 // Covers: a turn that reads messages twice, more than it may, or without a
 // word that some are missing; and what the bot's session sent shown again to
 // people, or what Rho itself said there not at all
