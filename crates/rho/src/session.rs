@@ -717,7 +717,15 @@ impl Session {
     }
 
     fn list_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
-        let mut sessions = SessionStore::new(session_root, cwd).list()?;
+        Self::list_in_root_when(session_root, cwd, index::WhenBusy::Answer)
+    }
+
+    fn list_in_root_when(
+        session_root: &Path,
+        cwd: &Path,
+        when_busy: index::WhenBusy,
+    ) -> anyhow::Result<Vec<SessionSummary>> {
+        let mut sessions = SessionStore::new(session_root, cwd).list(when_busy)?;
         person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
@@ -751,7 +759,14 @@ impl Session {
     }
 
     pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
-        let mut sessions = index::list_all_sessions(session_root)?;
+        Self::list_all_in_root_when(session_root, index::WhenBusy::Answer)
+    }
+
+    fn list_all_in_root_when(
+        session_root: &Path,
+        when_busy: index::WhenBusy,
+    ) -> anyhow::Result<Vec<SessionSummary>> {
+        let mut sessions = index::list_all_when(session_root, when_busy)?;
         person_facing::keep(session_root, &mut sessions);
         Ok(sessions)
     }
@@ -778,7 +793,7 @@ impl Session {
         id_prefix: &str,
     ) -> anyhow::Result<Vec<SessionSummary>> {
         let local = SessionStore::new(session_root, cwd)
-            .list()?
+            .list(index::WhenBusy::Wait)?
             .into_iter()
             .filter(|session| session.id.starts_with(id_prefix))
             .collect::<Vec<_>>();

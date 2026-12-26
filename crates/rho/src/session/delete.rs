@@ -203,7 +203,7 @@ struct LinkedRun {
 pub(super) fn list_missing_workspaces_in_root(
     session_root: &Path,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    index::list_all_sessions(session_root)?
+    index::list_all_when(session_root, index::WhenBusy::Wait)?
         .into_iter()
         .filter_map(
             |session| match workspace_directory_is_missing(&session.cwd) {

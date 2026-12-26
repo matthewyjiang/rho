@@ -20,15 +20,16 @@ pub(super) use connection::{database_path, open_index, sync_committed_writes};
 use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
-pub(super) use list::{
-    child_summaries, list_all_sessions, summaries_matching_id_prefix, workplace,
-};
+#[cfg(test)]
+pub(super) use list::list_all_sessions;
+pub(super) use list::{child_summaries, list_all_when, summaries_matching_id_prefix, workplace};
 #[path = "index_paths.rs"]
 mod paths;
 pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
-pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
+pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey, WhenBusy};
+use reconcile::{reconcile_to_list, ReconcileScope};
 #[path = "index_saves.rs"]
 mod saves;
 use saves::SavedRow;
@@ -72,22 +73,37 @@ pub(super) fn transcript_binding(
     }))
 }
 
+/// [`list_workspace_when`], for a list a person looks at.
+#[cfg(test)]
 pub(super) fn list_workspace_sessions(
     session_root: &Path,
     cwd: &Path,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    sync_workspace(session_root, cwd)?;
+    list_workspace_when(session_root, cwd, WhenBusy::Answer)
+}
+
+/// Lists the sessions saved in workspace `cwd`, newest first.
+pub(super) fn list_workspace_when(
+    session_root: &Path,
+    cwd: &Path,
+    when_busy: WhenBusy,
+) -> anyhow::Result<Vec<SessionSummary>> {
+    let workspace_key = workspace_key(cwd);
+    let scope = ReconcileScope::Workspace {
+        workspace_key: workspace_key.clone(),
+    };
+    let behind = reconcile_to_list(session_root, scope, when_busy)?;
     let index = open_spelled(session_root)?;
     let connection = index
         .reader
         .lock()
         .expect("session index connection poisoned");
-    let workspace_key = workspace_key(cwd);
-    let mut summaries = list::read_unsorted(
+    let mut summaries = list::read_with_behind(
         &connection,
         &index.spelling,
         "where workspace_key = ?1",
         params![workspace_key],
+        behind.as_deref(),
     )?;
     drop(connection);
     list::sort_newest_first(&mut summaries);
@@ -728,6 +744,10 @@ fn encode_origin(origin: SessionOrigin) -> String {
 fn decode_origin(column: String) -> Option<SessionOrigin> {
     serde_json::from_str(&column).ok()
 }
+
+#[cfg(test)]
+#[path = "index_busy_tests.rs"]
+mod busy_tests;
 
 #[cfg(test)]
 #[path = "index_open_session_tests.rs"]

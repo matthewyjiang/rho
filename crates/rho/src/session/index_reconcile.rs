@@ -7,11 +7,18 @@
 //! changed, checking again just those. A session whose saves in this process
 //! write its row ([`FollowingRows`]) is not read when its file is ahead: that
 //! save's own row write follows.
+//!
+//! A list doesn't wait for the writer ([`reconcile_for_list`]): while saves
+//! or another process hold it, the list shows what this module read, and the
+//! rows are written off its path.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError, TryLockError},
+    thread::JoinHandle,
+    time::Duration,
 };
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -27,6 +34,7 @@ use super::super::{
 use super::{
     indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, OpenIndex,
 };
+use crate::sqlite_support::{is_lock_contention, BUSY_TIMEOUT};
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
     reconcile_sessions(
@@ -39,6 +47,30 @@ pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> any
 
 pub(in crate::session) fn reconcile_all_workspaces(session_root: &Path) -> anyhow::Result<()> {
     reconcile_sessions(session_root, ReconcileScope::All)
+}
+
+/// What a list does about rows behind their transcripts while the index's
+/// writer is busy.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::session) enum WhenBusy {
+    /// Waits and writes them, for a caller that goes on to use the rows.
+    Wait,
+    /// Shows what the transcripts hold and leaves the write for later, for a
+    /// list a person looks at.
+    Answer,
+}
+
+/// Brings the rows in `scope` in line as `when_busy` says. Returns those left
+/// behind, for the list to show what they lack.
+pub(super) fn reconcile_to_list(
+    session_root: &Path,
+    scope: ReconcileScope,
+    when_busy: WhenBusy,
+) -> anyhow::Result<Option<Arc<RowsBehind>>> {
+    match when_busy {
+        WhenBusy::Wait => reconcile_sessions(session_root, scope).map(|()| None),
+        WhenBusy::Answer => reconcile_for_list(session_root, scope),
+    }
 }
 
 /// `(workspace_key, id)`: one index row.
@@ -61,6 +93,24 @@ struct Transcript {
     cwd: PathBuf,
 }
 
+/// Rows that are behind their transcripts, and what those hold.
+pub(super) struct RowsBehind {
+    index: OpenIndex,
+    /// The rows as they were before the transcripts were read.
+    pub(super) scanned: HashMap<IndexKey, IndexedFile>,
+    pub(super) changed: Vec<(IndexKey, SessionIndexRecord)>,
+    /// Rows no transcript of their workspace stands behind any more.
+    pub(super) stale: HashSet<IndexKey>,
+}
+
+/// How long to wait for the write lock every Rho process shares.
+#[derive(Clone, Copy)]
+enum SharedLock {
+    Wait,
+    OnlyIfFree,
+}
+
+/// Brings the rows in `scope` in line, waiting for the writer.
 fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
     reconcile_sessions_with_hook(session_root, scope, || Ok(()))
 }
@@ -73,47 +123,128 @@ pub(super) fn reconcile_sessions_with_hook<F>(
 where
     F: FnOnce() -> anyhow::Result<()>,
 {
-    let OpenIndex {
-        db: connection,
-        reader,
-        spelling,
-        ..
-    } = open_spelled(session_root)?;
+    let Some(behind) = rows_behind(session_root, &scope)? else {
+        return Ok(());
+    };
+    before_transaction()?;
+    let writer = behind
+        .index
+        .db
+        .lock()
+        .expect("session index connection poisoned");
+    behind.write(&writer, SharedLock::Wait)?;
+    Ok(())
+}
+
+/// Brings the rows in `scope` in line if the writer is free at once. If it
+/// isn't, returns the rows behind, for the list to show what they lack, and
+/// leaves their write to a thread of its own.
+fn reconcile_for_list(
+    session_root: &Path,
+    scope: ReconcileScope,
+) -> anyhow::Result<Option<Arc<RowsBehind>>> {
+    let Some(behind) = rows_behind(session_root, &scope)? else {
+        return Ok(None);
+    };
+    let written = match behind.index.db.try_lock() {
+        Ok(writer) => behind.write(&writer, SharedLock::OnlyIfFree)?,
+        Err(TryLockError::WouldBlock) => false,
+        Err(TryLockError::Poisoned(_)) => panic!("session index connection poisoned"),
+    };
+    if written {
+        return Ok(None);
+    }
+    let behind = Arc::new(behind);
+    write_later(session_root, &behind);
+    Ok(Some(behind))
+}
+
+/// The writes [`write_later`] started, by session root.
+static WRITING_LATER: Mutex<BTreeMap<PathBuf, JoinHandle<()>>> = Mutex::new(BTreeMap::new());
+
+/// Writes `behind` once this process's other writers let it, at most one such
+/// write per session root at a time: what one leaves out, the next list finds
+/// again. Another process may hold SQLite's lock for minutes, as a `VACUUM`
+/// does, and every save here would wait behind this one, so it doesn't wait
+/// for that.
+fn write_later(session_root: &Path, behind: &Arc<RowsBehind>) {
+    let mut writing = WRITING_LATER.lock().unwrap_or_else(PoisonError::into_inner);
+    if writing
+        .get(session_root)
+        .is_some_and(|write| !write.is_finished())
+    {
+        return;
+    }
+    let behind = Arc::clone(behind);
+    let write = move || {
+        let writer = behind
+            .index
+            .db
+            .lock()
+            .expect("session index connection poisoned");
+        if let Err(error) = behind.write(&writer, SharedLock::OnlyIfFree) {
+            tracing::warn!("could not bring the session index in line: {error:#}");
+        }
+    };
+    match std::thread::Builder::new()
+        .name("session-index".into())
+        .spawn(write)
+    {
+        Ok(write) => drop(writing.insert(session_root.to_owned(), write)),
+        Err(error) => tracing::warn!("could not start a session index write: {error}"),
+    }
+}
+
+/// Waits for the write [`write_later`] started for `session_root`, if any.
+#[cfg(test)]
+pub(super) fn finish_later_write(session_root: &Path) {
+    let write = WRITING_LATER.lock().unwrap().remove(session_root);
+    if let Some(write) = write {
+        write.join().unwrap();
+    }
+}
+
+/// The rows in `scope` that are behind the transcripts, `None` when none is.
+fn rows_behind(session_root: &Path, scope: &ReconcileScope) -> anyhow::Result<Option<RowsBehind>> {
+    let index = open_spelled(session_root)?;
     let opened_root = session_root;
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
-    let session_root = spelling.stored_root();
+    let session_root = index.spelling.stored_root();
     if !session_root.is_dir() {
         // The home moved since its index was opened. That is no evidence that
         // its sessions, whose titles and marks only the rows hold, are gone.
-        return Ok(());
+        return Ok(None);
     }
-    let indexed_files = {
-        let connection = reader.lock().expect("session index connection poisoned");
-        indexed_files_for_scope(&connection, &scope)?
+    let scanned_rows = {
+        let connection = index
+            .reader
+            .lock()
+            .expect("session index connection poisoned");
+        indexed_files_for_scope(&connection, scope)?
     };
 
     let following = FollowingRows::now();
-    let scanned = scan_sessions(session_root, &scope, &indexed_files, |(workspace, id)| {
+    let on_disk = scan_sessions(session_root, scope, &scanned_rows, |(workspace, id)| {
         following.contains(opened_root, workspace, id)
     })?;
-    let seen = scanned
+    let seen = on_disk
         .iter()
         .map(|session| session.key.clone())
         .collect::<HashSet<_>>();
-    let mut records = Vec::new();
-    for session in scanned {
+    let mut changed = Vec::new();
+    for session in on_disk {
         let Some(transcript) = session.to_read else {
             continue;
         };
         if let Ok(record) = summarize_session_file(&transcript.path, &transcript.cwd) {
             if record.summary.cwd == transcript.cwd {
-                records.push((session.key, record));
+                changed.push((session.key, record));
             }
         }
     }
-    let refreshed = records.iter().map(|(key, _)| key).collect::<HashSet<_>>();
-    let stale_keys = indexed_files
+    let refreshed = changed.iter().map(|(key, _)| key).collect::<HashSet<_>>();
+    let stale = scanned_rows
         .iter()
         .filter(|(key, indexed)| {
             !refreshed.contains(key)
@@ -125,48 +256,75 @@ where
 
     // Most lists find nothing to write. They must not wait for, or make
     // others wait for, the one write lock every Rho process shares.
-    if records.is_empty() && stale_keys.is_empty() {
-        return Ok(());
+    if changed.is_empty() && stale.is_empty() {
+        return Ok(None);
     }
+    Ok(Some(RowsBehind {
+        index,
+        scanned: scanned_rows,
+        changed,
+        stale,
+    }))
+}
 
-    before_transaction()?;
-    let mut connection = connection
-        .lock()
-        .expect("session index connection poisoned");
-    // IMMEDIATE excludes writers from other Rho processes too. Check again
-    // under it, so a stale scan cannot undo a concurrent sync, but only the
-    // sessions about to be written: whatever else changed since the scan is
-    // the next reconciliation's.
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut upserts = Vec::with_capacity(records.len());
-    for (key, record) in records {
-        let path = &record.summary.path;
-        let (file_size, file_mtime) = session_file_stats(path);
-        let unchanged = record.file_size == file_size
-            && record.file_mtime == file_mtime
-            && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd);
-        let already_synced = indexed_file(&transaction, &key.0, &key.1)?.is_some_and(|indexed| {
-            indexed.cwd == record.summary.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
-                && indexed.is_current(path, file_size, file_mtime)
-        });
-        if unchanged && !already_synced {
-            upserts.push((key, record));
+impl RowsBehind {
+    /// Writes the rows on `writer`, the index's locked write connection.
+    /// Returns false when another process holds the lock `lock` won't wait
+    /// for.
+    fn write(&self, writer: &Connection, lock: SharedLock) -> anyhow::Result<bool> {
+        let session_root = self.index.spelling.stored_root();
+        // IMMEDIATE excludes writers from other Rho processes too. Check again
+        // under it, so a stale scan cannot undo a concurrent sync, but only the
+        // sessions about to be written: whatever else changed since the scan is
+        // the next reconciliation's.
+        let begin = || Transaction::new_unchecked(writer, TransactionBehavior::Immediate);
+        let transaction = match lock {
+            SharedLock::Wait => begin()?,
+            SharedLock::OnlyIfFree => {
+                writer.busy_timeout(Duration::ZERO)?;
+                let begun = begin();
+                writer.busy_timeout(BUSY_TIMEOUT)?;
+                match begun {
+                    Ok(transaction) => transaction,
+                    Err(error) if is_lock_contention(&error) => return Ok(false),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        };
+        let mut upserts = Vec::with_capacity(self.changed.len());
+        for changed in &self.changed {
+            let (key, record) = changed;
+            let path = &record.summary.path;
+            let (file_size, file_mtime) = session_file_stats(path);
+            let unchanged = record.file_size == file_size
+                && record.file_mtime == file_mtime
+                && transcript_matches_workspace(session_root, key, path, &record.summary.cwd);
+            let already_synced =
+                indexed_file(&transaction, &key.0, &key.1)?.is_some_and(|indexed| {
+                    indexed.cwd == record.summary.cwd.to_string_lossy()
+                        && indexed_record_belongs_to_workspace(session_root, key, &indexed)
+                        && indexed.is_current(path, file_size, file_mtime)
+                });
+            if unchanged && !already_synced {
+                upserts.push(changed);
+            }
         }
-    }
-    let on_disk = sessions_on_disk(session_root, &stale_keys)?;
-    let mut deletes = Vec::with_capacity(stale_keys.len());
-    for key in stale_keys {
-        let scanned_row = &indexed_files[&key];
-        let still_stale = !on_disk.contains(&key)
-            || !indexed_record_belongs_to_workspace(session_root, &key, scanned_row);
-        if still_stale && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
-        {
-            deletes.push(key);
+        let on_disk = sessions_on_disk(session_root, &self.stale)?;
+        let mut deletes = Vec::with_capacity(self.stale.len());
+        for key in &self.stale {
+            let scanned_row = &self.scanned[key];
+            let still_stale = !on_disk.contains(key)
+                || !indexed_record_belongs_to_workspace(session_root, key, scanned_row);
+            if still_stale
+                && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
+            {
+                deletes.push(key);
+            }
         }
-    }
 
-    apply_reconciliation_transaction(transaction, &upserts, &deletes)
+        apply_reconciliation_transaction(transaction, upserts, deletes)?;
+        Ok(true)
+    }
 }
 
 fn scan_sessions(
@@ -356,10 +514,10 @@ pub(super) fn apply_reconciliation_updates(
     apply_reconciliation_transaction(transaction, records, stale_keys)
 }
 
-fn apply_reconciliation_transaction(
+fn apply_reconciliation_transaction<'r>(
     transaction: Transaction<'_>,
-    records: &[(IndexKey, SessionIndexRecord)],
-    stale_keys: &[IndexKey],
+    records: impl IntoIterator<Item = &'r (IndexKey, SessionIndexRecord)>,
+    stale_keys: impl IntoIterator<Item = &'r IndexKey>,
 ) -> anyhow::Result<()> {
     for ((workspace_key, _), record) in records {
         upsert_record(&transaction, &record.summary.path, workspace_key, record)?;

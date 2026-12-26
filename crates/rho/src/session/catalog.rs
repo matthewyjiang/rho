@@ -129,28 +129,37 @@ fn list_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    Ok(page(listable_in_root(root, cwd)?, after.as_ref(), limit))
+    Ok(page(
+        listable_in_root(root, cwd, index::WhenBusy::Answer)?,
+        after.as_ref(),
+        limit,
+    ))
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
 /// unpaged. Blocking, as [`list`] is.
-pub(crate) fn listable_in_root(
+pub(super) fn listable_in_root(
     root: &Path,
     cwd: Option<&Path>,
+    when_busy: index::WhenBusy,
 ) -> Result<Vec<SessionSummary>, CatalogError> {
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
-    let mut summaries = saved_in_root(root, cwd)?;
+    let mut summaries = saved_in_root(root, cwd, when_busy)?;
     retain_listable(&mut summaries);
     Ok(summaries)
 }
 
 /// The person-facing sessions saved in workspace `cwd`, or in every
 /// workspace without one, listable or not.
-fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>, CatalogError> {
+fn saved_in_root(
+    root: &Path,
+    cwd: Option<&Path>,
+    when_busy: index::WhenBusy,
+) -> Result<Vec<SessionSummary>, CatalogError> {
     let Some(cwd) = cwd else {
-        return Session::list_all_in_root(root).map_err(CatalogError::Store);
+        return Session::list_all_in_root_when(root, when_busy).map_err(CatalogError::Store);
     };
     // In the form a session's workspace is saved under.
     let presence = folder_check::look_at(cwd);
@@ -162,7 +171,7 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
     match saved_as {
         // Listing would create the directory.
         Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => {
-            Session::list_in_root(root, &cwd).map_err(CatalogError::Store)
+            Session::list_in_root_when(root, &cwd, when_busy).map_err(CatalogError::Store)
         }
         Some(_) if presence == Presence::Unknown => Err(CatalogError::Store(anyhow::anyhow!(
             "could not look at {}, so the sessions saved in it are not known",

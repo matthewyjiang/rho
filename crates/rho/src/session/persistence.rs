@@ -210,9 +210,9 @@ impl SessionStore {
         Ok(session_dir.join(SESSION_TRANSCRIPT_FILE_NAME))
     }
 
-    pub(super) fn list(&self) -> anyhow::Result<Vec<SessionSummary>> {
+    pub(super) fn list(&self, when_busy: index::WhenBusy) -> anyhow::Result<Vec<SessionSummary>> {
         self.ensure_dir()?;
-        match index::list_workspace_sessions(&self.root, &self.cwd) {
+        match index::list_workspace_when(&self.root, &self.cwd, when_busy) {
             Ok(summaries) => Ok(summaries),
             Err(error) => {
                 let sqlite_code = crate::sqlite_support::extended_code(&error);
