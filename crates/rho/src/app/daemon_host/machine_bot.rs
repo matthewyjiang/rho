@@ -13,57 +13,77 @@ use crate::app::bot::{id, Part};
 
 impl BotService for Machine {
     async fn get(&self, _: BotGetParams) -> Result<BotWatch, RpcError> {
-        Ok(BotWatch::new(self.sessions()?.bot().follow()?))
+        Ok(BotWatch::new(self.sessions()?.bots().single()?.follow()?))
     }
 
     async fn add(&self, params: BotAddParams) -> Result<BotState, RpcError> {
-        Ok(self.sessions()?.bot().add(&params.name, params.face)?)
+        let bot =
+            self.sessions()?
+                .bots()
+                .create(&params.name, params.face, /*additional*/ false)?;
+        Ok(bot.shown())
     }
 
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
         let sessions = self.sessions()?;
-        sessions.bot().set(params.name.as_deref(), params.face)?;
-        sessions.name_bot_chat().await;
+        let bot = sessions.bots().single()?;
+        bot.set(params.name.as_deref(), params.face)?;
+        sessions.name_bot_chat(bot).await;
         Ok(BotSetResponse::default())
     }
 
     async fn open(&self, _: BotOpenParams) -> Result<BotOpenResponse, RpcError> {
         let sessions = self.sessions()?;
-        let session = sessions.open_bot_chat().await?;
-        Ok(BotOpenResponse::new(session, sessions.bot().chat_folder()))
+        let bot = sessions.bots().single()?;
+        let session = sessions.open_bot_chat(bot).await?;
+        Ok(BotOpenResponse::new(session, bot.chat_folder()))
     }
 
     async fn add_discord(&self, params: BotDiscordAddParams) -> Result<BotState, RpcError> {
-        Ok(self.sessions()?.bot().add_discord(&params.token).await?)
+        let sessions = self.sessions()?;
+        let bots = sessions.bots();
+        let bot = bots.single()?;
+        if bot.shown().bot.is_none() {
+            return Ok(bots.create_discord(&params.token).await?.shown());
+        }
+        Ok(bot.add_discord(&params.token).await?)
     }
 
     async fn removal(&self, params: BotRemovalParams) -> Result<BotRemoval, RpcError> {
         let part = Part::try_from(&params.part)?;
-        Ok(self.sessions()?.bot().would_remove(part).await?)
+        Ok(self.sessions()?.bots().single()?.would_remove(part).await?)
     }
 
     async fn remove_discord(
         &self,
         _: BotDiscordRemoveParams,
     ) -> Result<BotChangeResponse, RpcError> {
-        self.sessions()?.remove_of_bot(Part::Discord).await?;
+        let sessions = self.sessions()?;
+        sessions
+            .remove_of_bot(sessions.bots().single()?, Part::Discord)
+            .await?;
         Ok(BotChangeResponse::default())
     }
 
     async fn remove(&self, _: BotRemoveParams) -> Result<BotChangeResponse, RpcError> {
-        self.sessions()?.remove_of_bot(Part::Whole).await?;
+        let sessions = self.sessions()?;
+        sessions
+            .remove_of_bot(sessions.bots().single()?, Part::Whole)
+            .await?;
         Ok(BotChangeResponse::default())
     }
 
     async fn channels(&self, _: BotChannelsParams) -> Result<BotChannelsResponse, RpcError> {
         let sessions = self.sessions()?;
-        let channels = sessions.answer_on_bot(sessions.bot().channels()).await?;
+        let channels = sessions
+            .answer_on_bot(sessions.bots().single()?.channels())
+            .await?;
         Ok(BotChannelsResponse::new(channels))
     }
 
     async fn add_channel(&self, params: BotChannelParams) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let adding = sessions.bot().add_channel(id(&params.channel)?);
+        let adding = sessions.bots().single()?.add_channel(id(&params.channel)?);
         sessions.answer_on_bot(adding).await?;
         Ok(BotChangeResponse::default())
     }
@@ -73,7 +93,10 @@ impl BotService for Machine {
         params: BotChannelParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let part = Part::Channel(id(&params.channel)?);
-        self.sessions()?.remove_of_bot(part).await?;
+        let sessions = self.sessions()?;
+        sessions
+            .remove_of_bot(sessions.bots().single()?, part)
+            .await?;
         Ok(BotChangeResponse::default())
     }
 
@@ -82,7 +105,9 @@ impl BotService for Machine {
         params: BotChannelParams,
     ) -> Result<BotChannelOpenResponse, RpcError> {
         let sessions = self.sessions()?;
-        let session = sessions.open_bot_channel(id(&params.channel)?).await?;
+        let session = sessions
+            .open_bot_channel(sessions.bots().single()?, id(&params.channel)?)
+            .await?;
         Ok(BotChannelOpenResponse::new(session))
     }
 
@@ -91,7 +116,7 @@ impl BotService for Machine {
         params: BotChannelParams,
     ) -> Result<BotChannelWritersResponse, RpcError> {
         let sessions = self.sessions()?;
-        let reading = sessions.bot().writers(id(&params.channel)?);
+        let reading = sessions.bots().single()?.writers(id(&params.channel)?);
         let accounts = sessions.answer_on_bot(reading).await?;
         Ok(BotChannelWritersResponse::new(accounts))
     }
@@ -101,7 +126,7 @@ impl BotService for Machine {
         params: BotChannelLevelParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bot();
+        let bot = sessions.bots().single()?;
         let (channel, account) = (id(&params.channel)?, id(&params.account)?);
         let setting = bot.set_level(channel, account, params.level);
         sessions.answer_on_bot(setting).await?;
@@ -113,7 +138,7 @@ impl BotService for Machine {
         params: BotChannelCanReadParams,
     ) -> Result<BotChangeResponse, RpcError> {
         let sessions = self.sessions()?;
-        let bot = sessions.bot();
+        let bot = sessions.bots().single()?;
         let channel = id(&params.channel)?;
         match &params.machine {
             None => bot.set_can_read(channel, &params.path, params.allowed)?,

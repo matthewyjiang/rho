@@ -46,7 +46,8 @@ pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
 }
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
-    if !daemon_cli::runs_daemon(cli.command.as_ref()) {
+    let daemon = daemon_cli::runs_daemon(cli.command.as_ref());
+    if !daemon {
         crate::logging::install_from_env();
     }
     // `rho update` on Windows moves the rho it replaces aside; a later run
@@ -70,6 +71,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Run { output, .. }) => Some(*output),
         _ => None,
     };
+    rho_providers::auth::set_renewal_process_kind(match &cli.command {
+        _ if daemon => "daemon",
+        Some(Command::Run { .. }) => "rho run",
+        Some(Command::Workflow { .. }) => "workflow",
+        _ => "rho",
+    });
     let result = run_inner(cli)
         .instrument(tracing::info_span!("startup"))
         .await;
