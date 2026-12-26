@@ -86,7 +86,7 @@ fn session(home: &tempfile::TempDir) -> Arc<dyn CredentialStore> {
     Arc::new(FileCredentialStore::with_rho_home(home.path()).unwrap())
 }
 
-async fn renew(store: Arc<dyn CredentialStore>, url: String) -> String {
+async fn renew(store: Arc<dyn CredentialStore>, url: String) -> Result<String, ModelError> {
     renew_codex(
         crate::reqwest_client(),
         store,
@@ -96,8 +96,7 @@ async fn renew(store: Arc<dyn CredentialStore>, url: String) -> String {
         url,
     )
     .await
-    .unwrap()
-    .access_token
+    .map(|tokens| tokens.access_token)
 }
 
 // The first request spends the grant. Hold its reply until the test releases it.
@@ -157,15 +156,15 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
         let independent = renew(session(&independent), url);
         let (result, started) = tokio::join!(independent, accepted);
         started.unwrap();
-        assert_eq!(result, "independent");
+        assert_eq!(result.unwrap(), "independent");
         if cancel {
             drop(first);
             release.send(()).unwrap();
         } else {
             release.send(()).unwrap();
-            assert_eq!(first.await, "fresh");
+            assert_eq!(first.await.unwrap(), "fresh");
         }
-        assert_eq!(other.await, "fresh");
+        assert_eq!(other.await.unwrap(), "fresh");
         assert_eq!(
             load_codex_tokens(session(&home).as_ref()).unwrap(),
             Some(CodexTokens {
@@ -176,6 +175,35 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
             })
         );
     }
+}
+
+// Covers: the turn times out, but its retry still gets the one-use grant's reply.
+// Owner: provider renewal wait and public error mapping.
+#[tokio::test]
+async fn slow_codex_renewal_survives_the_turn_deadline() {
+    use std::time::Duration;
+    use tokio::time::{pause, resume, timeout};
+
+    let home = tempfile::tempdir().unwrap();
+    save_codex_tokens(session(&home).as_ref(), &old()).unwrap();
+    let (url, accepted, release) = one_use("fresh").await;
+    let mut first = Box::pin(renew(session(&home), url.clone()));
+    tokio::select! { _ = &mut first => panic!("missing renewal"), r = accepted => r.unwrap() }
+    pause();
+    let error = timeout(Duration::from_secs(30), first)
+        .await
+        .expect("turn still waiting after 30 seconds")
+        .unwrap_err();
+    resume();
+    let error = crate::providers::sdk_contract::provider_error_from_model_error(error);
+    assert_eq!(error.kind(), rho_sdk::ProviderErrorKind::Timeout);
+    assert!(error.is_retryable());
+    assert!(error.message().contains("30"));
+
+    let mut retry = Box::pin(renew(session(&home), url));
+    assert!(futures_util::poll!(&mut retry).is_pending());
+    release.send(()).unwrap();
+    assert_eq!(retry.await.unwrap(), "fresh");
 }
 
 // Covers: a retry belongs to the account that sent the original request.
