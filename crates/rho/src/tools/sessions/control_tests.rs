@@ -146,9 +146,10 @@ async fn an_approval_of_a_start_covers_only_that_start() {
     let folder = tempfile::tempdir().unwrap();
     let work = folder.path().canonicalize().unwrap();
     // A repository, which a session in it gets a worktree of unasked.
-    let own = work.join("own");
+    let plain = crate::paths::without_verbatim_prefix(work.clone());
+    let own = plain.join("own");
     std::fs::create_dir_all(own.join(".git")).unwrap();
-    let at = |path: &str| work.join(path).display().to_string();
+    let at = |path: &str| work.join(path);
     let environment = SessionEnvironment::new(crate::session_environment::Ambient::client(&[]));
     let limits = Limits {
         max_depth: 1,
@@ -175,27 +176,27 @@ async fn an_approval_of_a_start_covers_only_that_start() {
         (json!({"worktree": true}), Some(either.to_owned())),
         (
             json!({"worktree": ["api"]}),
-            Some(format!(r#"{one}: "{}""#, at("api"))),
+            Some(format!("{one}: {:?}", at("api"))),
         ),
         (
             json!({"worktree": ["api", "src/web"]}),
-            Some(format!(r#"{two}: "{}", "{}""#, at("api"), at("src/web"))),
+            Some(format!("{two}: {:?}, {:?}", at("api"), at("src/web"))),
         ),
         (
-            json!({"worktree": ["web", at("own")]}),
-            Some(format!(r#"{two}: "{}", "{}""#, at("web"), at("own"))),
+            json!({"worktree": ["web", own]}),
+            Some(format!("{two}: {:?}, {own:?}", at("web"))),
         ),
         (
             json!({"workspace": own, "worktree": [folder.path()]}),
-            Some(format!(r#"{two}: "{}", "{}""#, at("own"), work.display())),
+            Some(format!("{two}: {own:?}, {plain:?}")),
         ),
         (
             json!({"worktree": ["api\", \"src/web"]}),
-            Some(format!(r#"{one}: "{}\", \"src/web""#, at("api"))),
+            Some(format!("{one}: {:?}", at("api\", \"src/web"))),
         ),
         (
             json!({"worktree": ["api\n\u{202e}"]}),
-            Some(format!(r#"{one}: "{}\n\u{{202e}}""#, at("api"))),
+            Some(format!("{one}: {:?}", at("api\n\u{202e}"))),
         ),
         (
             json!({"agent": "reviewer"}),
@@ -216,7 +217,7 @@ async fn an_approval_of_a_start_covers_only_that_start() {
         (
             json!({"agent": "a", "model": "m", "worktree": ["api"]}),
             Some(format!(
-                r#"{one}, as agent "a", with model "m": "{}""#,
+                r#"{one}, as agent "a", with model "m": {:?}"#,
                 at("api")
             )),
         ),

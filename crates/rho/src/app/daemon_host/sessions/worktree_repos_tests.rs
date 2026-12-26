@@ -214,7 +214,7 @@ async fn a_list_rho_cant_take_is_refused_saying_what_to_name() {
             format!(
                 "the worktrees of {} and {} would be one inside the other, `src/web` and `src`; \
                  name them for separate sessions",
-                at(&work.join("src/web")),
+                at(&work.join("src").join("web")),
                 at(&src)
             ),
         ),
