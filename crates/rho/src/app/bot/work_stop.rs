@@ -37,7 +37,7 @@ impl WorkStop {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::NotStarted => "It never began, so nothing was done.",
-            Self::Cancelled => "It was cancelled. It didn't fail by itself.",
+            Self::Cancelled => "It was cancelled, by someone or because too many of its steps were denied.",
             Self::TimedOut => "It reached its time limit.",
             Self::StepLimit => "It used up its model steps. A smaller task may fit.",
             Self::OutputLimit => {
