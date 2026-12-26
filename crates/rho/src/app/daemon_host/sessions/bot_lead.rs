@@ -2,7 +2,9 @@
 
 use rho_protocol::{AgentRuntime, DiscordMessage, ErrorCode, MessageOrigin, RpcError, SessionId};
 
-use super::{super::jobs::SessionJob, reopen::parse_session, LoadedSession, Sessions};
+use super::{
+    super::jobs::SessionJob, engine::Engine, reopen::parse_session, LoadedSession, Sessions,
+};
 use crate::{
     agent::LEAD_AGENT_ID,
     app::bot::{AskedTurn, Asker},
@@ -31,11 +33,10 @@ impl LoadedSession {
 
     // A project can define its own agent named `lead`. Only the binding
     // knows its origin; the job saves just the agent id and runtime.
-    fn check_builtin_lead(&self) -> Result<(), RpcError> {
+    fn check_builtin_lead(&self, engine: &Option<Engine>) -> Result<(), RpcError> {
         if self.feed.is_closed() {
             return Err(not_lead());
         }
-        let engine = self.engine.try_lock().map_err(|_| busy())?;
         let runtime = engine.as_ref().and_then(|engine| engine.as_rho());
         if self.bot.is_some() || !runtime.is_some_and(|runtime| runtime.builtin_lead()) {
             return Err(not_lead());
@@ -49,7 +50,14 @@ impl Sessions {
         &self,
         lead: &SessionId,
     ) -> Result<(), RpcError> {
-        self.lead_recipient(lead).await.map(drop)
+        let session = self.lead_recipient(lead).await?;
+        // A turn may have started as the lead loaded. What else may have the
+        // engine, such as the look for a quiet compaction, is waited for.
+        if matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_)) {
+            return Err(busy());
+        }
+        let engine = session.engine.lock().await;
+        session.check_builtin_lead(&engine)
     }
 
     pub(super) async fn lead_recipient(
@@ -72,9 +80,7 @@ impl Sessions {
         if self.takes_no_daemon_turns(&id) {
             return Err(not_lead());
         }
-        let session = self.session_unattended(&id).await?;
-        session.check_builtin_lead()?;
-        Ok(session)
+        self.session_unattended(&id).await
     }
 
     /// No await between the final authority check and starting the turn.
@@ -88,7 +94,7 @@ impl Sessions {
             if self.takes_no_daemon_turns(&session.id) {
                 return Err(not_lead());
             }
-            session.check_builtin_lead()?;
+            session.check_builtin_lead(&*session.engine.try_lock().map_err(|_| busy())?)?;
             let request = claim()?;
             // Discord origin keeps the prompt out of slash command resolution.
             // The framed request itself carries the attribution.
