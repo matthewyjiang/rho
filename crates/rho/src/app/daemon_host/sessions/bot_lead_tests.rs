@@ -196,9 +196,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
 }
 
 async fn fixture() -> Option<(Arc<Sessions>, crate::app::bot::Bots, Fake)> {
-    let Some(home) = isolated_delete_home() else {
-        return None;
-    };
+    let home = isolated_delete_home()?;
     std::fs::create_dir_all(home.join("sessions")).unwrap();
     std::fs::write(
         home.join("config.toml"),
