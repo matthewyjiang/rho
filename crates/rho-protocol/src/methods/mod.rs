@@ -121,6 +121,7 @@
 //! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
 //! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEAD`] | [`BotChannelLeadParams`] | [`BotChannelLeadResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
@@ -654,6 +655,7 @@ protocol! {
         BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
         BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
         BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
+        BotChannelLead = BOT_CHANNEL_LEAD: BotChannelLeadParams => BotChannelLeadResponse,
         BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
         BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
         BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,

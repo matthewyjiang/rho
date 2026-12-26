@@ -55,6 +55,16 @@ pub enum BotCommand {
         #[arg(value_enum)]
         level: Option<BotLevelName>,
     },
+    /// Show or change which existing local lead can receive approved requests.
+    Lead {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// The lead's session id. This grants no folder access.
+        session: Option<String>,
+        /// Remove the designation without deleting the lead.
+        #[arg(long, conflicts_with = "session")]
+        rm: bool,
+    },
     /// Let the bot read a folder for a channel. A lead's is its folder in
     /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {

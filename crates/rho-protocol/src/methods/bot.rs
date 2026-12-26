@@ -65,6 +65,9 @@ pub const BOT_CHANNEL_WRITERS: &str = "rho/bot/channel/writers";
 /// Set what an account may do in an added channel.
 pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 
+/// Show or change the local lead designated for an added channel.
+pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
+
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
 
@@ -525,8 +528,7 @@ pub struct BotDiscordRemoveParams {}
 #[non_exhaustive]
 pub struct BotRemoveParams {}
 
-/// Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes
-/// something.
+/// Empty result of bot removals, channel additions and access changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChangeResponse {}
@@ -639,6 +641,30 @@ impl BotChannelLevelParams {
             account: account.into(),
             level,
         }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_LEAD`]. Only the owner may see the destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotChannelLeadParams {
+    Status { channel: String },
+    Set { channel: String, session: SessionId },
+    Remove { channel: String },
+}
+
+/// The designated lead after [`BOT_CHANNEL_LEAD`], if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelLeadResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
+}
+
+impl BotChannelLeadResponse {
+    pub fn new(session: Option<SessionId>) -> Self {
+        Self { session }
     }
 }
 

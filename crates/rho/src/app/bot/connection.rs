@@ -376,6 +376,12 @@ impl State {
             }
         }
         let changed = by_person(&message) && discord.person_wrote(channel);
+        if super::handoff::command(&message, discord.account).is_some() {
+            return thread.is_none()
+                && live.can_read(channel)
+                && discord.request_handoff(channel, &message)
+                || changed;
+        }
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
@@ -411,7 +417,8 @@ impl State {
             .get(&discord.channels.get(&channel)?.server.id);
         let role = server.and_then(|server| server.role);
         let asker = message.author.id;
-        let counts = addresses(message, discord.account, role)
+        let counts = super::handoff::command(message, discord.account).is_none()
+            && addresses(message, discord.account, role)
             && discord.level(channel, asker) > Level::None;
         counts.then_some(At {
             message: message.id,

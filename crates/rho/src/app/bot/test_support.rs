@@ -268,6 +268,10 @@ impl Fake {
             .unwrap();
     }
 
+    pub(in crate::app) fn handoff(&self, bots: &Bots, id: u64, text: &str) {
+        bots.hear(self.wrote(id, JOHN, CHANNEL, &format!("<@{BOT}> handoff: {text}")));
+    }
+
     /// John @s the bot in [`CHANNEL`].
     pub(in crate::app) fn asks(&self, bots: &Bots, id: u64) {
         bots.hear(self.at(id, JOHN, CHANNEL));
@@ -275,10 +279,11 @@ impl Fake {
 
     /// `who` writes `text`, as [`Self::at`] an @.
     pub(super) fn wrote(&self, id: u64, who: AccountId, place: ChannelId, text: &str) -> Event {
-        let mentions = match text.contains(&format!("<@{BOT}>")) {
-            true => json!([{ "id": BOT, "username": name_of(BOT) }]),
-            false => json!([]),
-        };
+        let mentions =
+            match text.contains(&format!("<@{BOT}>")) || text.contains(&format!("<@!{BOT}>")) {
+                true => json!([{ "id": BOT, "username": name_of(BOT) }]),
+                false => json!([]),
+            };
         let message = json!({
             "id": id.to_string(), "channel_id": place, "type": 0,
             "author": { "id": who, "username": name_of(who), "bot": who == ROBOT },

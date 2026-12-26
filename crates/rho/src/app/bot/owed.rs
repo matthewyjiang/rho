@@ -71,6 +71,7 @@ pub(super) enum Sentence {
     NoAnswer,
     NotAnswered,
     BotTurns,
+    Delivered,
     Approved,
     NotApproved,
     NotStarted,
@@ -80,10 +81,11 @@ pub(super) enum Sentence {
 }
 
 impl Sentence {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::NoAnswer,
         Self::NotAnswered,
         Self::BotTurns,
+        Self::Delivered,
         Self::Approved,
         Self::NotApproved,
         Self::NotStarted,
@@ -104,7 +106,8 @@ impl Sentence {
     pub(super) fn is_for_an_answer(self) -> bool {
         match self {
             Self::NoAnswer | Self::NotAnswered | Self::BotTurns => true,
-            Self::Approved
+            Self::Delivered
+            | Self::Approved
             | Self::NotApproved
             | Self::NotStarted
             | Self::TakenOver
@@ -123,6 +126,7 @@ impl std::fmt::Display for Sentence {
                 formatter,
                 "{BOT_TURNS} turns without a person. @ me to go on."
             ),
+            Self::Delivered => write!(formatter, "Message delivered."),
             Self::Approved => write!(formatter, "Approved. I've started."),
             Self::NotApproved => write!(formatter, "Not approved."),
             Self::NotStarted => write!(formatter, "Couldn't start."),

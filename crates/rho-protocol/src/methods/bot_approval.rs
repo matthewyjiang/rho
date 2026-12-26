@@ -29,6 +29,14 @@ impl BotApproval {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum BotAction {
+    /// Forward this one message to an existing lead. The request is quoted
+    /// with non-ASCII and control characters escaped for display.
+    #[non_exhaustive]
+    Handoff {
+        lead: crate::SessionId,
+        message: String,
+        request: String,
+    },
     /// Start work in a project.
     StartWork(BotWork),
     /// A kind a newer daemon sends. The ask's `reason` still says all of it.
@@ -132,5 +140,16 @@ impl BotWorkFor {
     /// Builds it from each of its fields.
     pub fn new(asker: BotAsker, task: super::DiscordMessage) -> Self {
         Self { asker, task }
+    }
+}
+
+impl BotAction {
+    /// A direct request to message one existing local lead.
+    pub fn handoff(lead: crate::SessionId, message: String, request: String) -> Self {
+        Self::Handoff {
+            lead,
+            message,
+            request,
+        }
     }
 }

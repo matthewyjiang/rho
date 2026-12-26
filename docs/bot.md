@@ -109,12 +109,16 @@ Rho reaches Discord through the HTTP proxy in `HTTPS_PROXY` or `ALL_PROXY`, exce
 ## Folders it can read
 
 ```bash
-rho bot can-read agents ~/code/shop
+rho bot can-read agents ~/.rho/projects/shop
+rho bot can-read agents ~/.rho/projects/site
 rho bot can-read agents workstation:~/code/shop
-rho bot can-read agents ~/code/shop --rm
+rho bot
+rho bot can-read agents ~/.rho/projects/site --rm
 ```
 
-What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
+Choose each project separately in the channel's folder picker or pass its full path to `can-read`. `rho bot` lists the folders for each channel. Check the machine and resolved path, then ask about a harmless file unique to that project. Removing a folder stops new reads through that grant, not what the bot already knows. Check for a broader grant too.
+
+Sharing a lead's notes doesn't share its projects, even if the lead worked there recently. A read grant allows no writes. What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
 
 You can't add a whole home folder or drive. Inside Rho's own folder, you can add an individual lead or project, such as `~/.rho/projects/rho-ui`, but not `leads` or `projects` itself. Share only folders that nobody else on that machine can write to.
 
@@ -124,6 +128,22 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 - That machine has to let this one start sessions, and in that folder (`rho machines allow`).
 - While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
 - The bot can't look at pictures there.
+
+## Message an existing lead
+
+In your own terminal, choose one existing local lead by its full session ID. This doesn't share any files or give the channel access to that session.
+
+```bash
+rho bot lead agents "$LEAD_SESSION_ID"
+rho bot lead agents            # check the destination
+rho bot lead agents --rm       # stop accepting handoffs
+```
+
+The lead must accept daemon turns and match the current built-in lead definition. A custom agent called `lead` doesn't count. After an upgrade, a lead that kept older instructions may no longer qualify. Choose another eligible local lead and check the destination again. A busy lead can't take a message; wait until it's idle before asking again.
+
+While the bot is connected, a person with `work` access can mention it directly in the channel: `@Pip handoff: Check why the nightly test failed.` Start a new text message, not a reply, thread or attachment. The bot doesn't take handoffs from other bots, from history or through its model.
+
+In the bot's private Rho chat, check the Discord account, channel, local lead ID and full escaped message. Allow once to send just that message, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination, lowering access or restarting the daemon cancels pending requests. If delivery fails, send a new request.
 
 ## Work
 

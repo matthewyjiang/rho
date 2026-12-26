@@ -1,11 +1,12 @@
 //! `rho/bot/*`, answered by the machine's bot (`crate::app::bot`).
 
 use rho_protocol::{
-    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLevelParams,
-    BotChannelOpenResponse, BotChannelParams, BotChannelWritersResponse, BotChannelsParams,
-    BotChannelsResponse, BotDiscordAddParams, BotDiscordRemoveParams, BotGetParams, BotOpenParams,
-    BotOpenResponse, BotRemoval, BotRemovalParams, BotRemoveParams, BotService, BotSetParams,
-    BotSetResponse, BotState, BotWatch, RpcError,
+    BotAddParams, BotChangeResponse, BotChannelCanReadParams, BotChannelLeadParams,
+    BotChannelLeadResponse, BotChannelLevelParams, BotChannelOpenResponse, BotChannelParams,
+    BotChannelWritersResponse, BotChannelsParams, BotChannelsResponse, BotDiscordAddParams,
+    BotDiscordRemoveParams, BotGetParams, BotOpenParams, BotOpenResponse, BotRemoval,
+    BotRemovalParams, BotRemoveParams, BotService, BotSetParams, BotSetResponse, BotState,
+    BotWatch, ErrorCode, RpcError,
 };
 
 use super::machine::Machine;
@@ -94,6 +95,34 @@ impl BotService for Machine {
         let reading = sessions.bot().writers(id(&params.channel)?);
         let accounts = sessions.answer_on_bot(reading).await?;
         Ok(BotChannelWritersResponse::new(accounts))
+    }
+
+    async fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> Result<BotChannelLeadResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = sessions.bot();
+        let lead = match params {
+            BotChannelLeadParams::Status { channel } => bot.lead(id(&channel)?)?,
+            BotChannelLeadParams::Set { channel, session } => {
+                let channel = id(&channel)?;
+                sessions.check_lead(&session).await?;
+                bot.set_lead(channel, Some(session.clone()))?;
+                Some(session)
+            }
+            BotChannelLeadParams::Remove { channel } => {
+                bot.set_lead(id(&channel)?, /*lead*/ None)?;
+                None
+            }
+            _ => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "unknown lead action",
+                ))
+            }
+        };
+        Ok(BotChannelLeadResponse::new(lead))
     }
 
     async fn set_level(

@@ -140,6 +140,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_WRITERS)
     }
 
+    /// Handles `rho/bot/channel/lead`.
+    fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> impl Future<Output = Result<BotChannelLeadResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_LEAD)
+    }
+
     /// Handles `rho/bot/channel/level`.
     fn set_level(
         &self,
@@ -173,6 +182,7 @@ pub(crate) enum BotCall {
     ChannelOpen(BotChannelParams),
     ChannelRemove(BotChannelParams),
     ChannelWriters(BotChannelParams),
+    ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
     ChannelCanRead(BotChannelCanReadParams),
     /// A linked machine's, which [`crate::LinkedService`] answers.
@@ -207,6 +217,7 @@ impl BotCall {
             BOT_CHANNEL_WRITERS => {
                 decode_params::<BotChannelWriters>(params).map(Self::ChannelWriters)
             }
+            BOT_CHANNEL_LEAD => decode_params::<BotChannelLead>(params).map(Self::ChannelLead),
             BOT_CHANNEL_LEVEL => {
                 decode_params::<BotChannelSetLevel>(params).map(Self::ChannelLevel)
             }
@@ -246,6 +257,9 @@ impl BotCall {
             }
             Self::ChannelWriters(params) => {
                 answer::<BotChannelWriters, _>(|| service.writers(params))
+            }
+            Self::ChannelLead(params) => {
+                answer::<BotChannelLead, _>(|| service.channel_lead(params))
             }
             Self::ChannelLevel(params) => {
                 answer::<BotChannelSetLevel, _>(|| service.set_level(params))

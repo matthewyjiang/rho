@@ -93,6 +93,40 @@ impl Sessions {
         answered: Answered,
     ) -> Result<(), RpcError> {
         let bot = &self.bot;
+        if let rho_protocol::BotAction::Handoff { lead, .. } = &answered.approval.action {
+            let text = if answered.allowed {
+                Some(bot.handoff_text(&answered.approval).await)
+            } else {
+                None
+            };
+            let (channel, ask) = session
+                .change_inputs(|inputs| {
+                    let taken =
+                        bot.consume_handoff(&session.id, &answered.question, &answered.approval)?;
+                    inputs.close_bot_approval(id, Resolution::Answered);
+                    Ok::<_, Refused>(taken)
+                })
+                .map_err(not_counted)?;
+            let ended = match text {
+                None => Ended::Refused,
+                Some(Err(_)) => Ended::Closed(
+                    "the original Discord message changed or is unavailable".to_owned(),
+                ),
+                Some(Ok(text)) => match self.deliver_to_lead(lead, text).await {
+                    Ok(()) => Ended::Allowed,
+                    Err(error) if error.error_code() == Some(ErrorCode::SessionBusy) => {
+                        Ended::Closed("the lead is busy; ask again when idle".to_owned())
+                    }
+                    Err(_) => {
+                        Ended::Closed("unable to deliver; check the designated lead".to_owned())
+                    }
+                },
+            };
+            bot.handoff_outcome(channel, ask, ended == Ended::Allowed);
+            let line = bot::ended_line(&answered.approval, &ended, &machine_name());
+            session.leave_line(line, /*work*/ None);
+            return Ok(());
+        }
         let deciding = bot.decide(&answered.question).map_err(not_counted)?;
         let work = &deciding.work;
         // Its asker had the level a moment ago, or it would be withdrawn.
