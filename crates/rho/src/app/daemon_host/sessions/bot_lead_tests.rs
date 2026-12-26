@@ -25,27 +25,9 @@ use crate::app::{
 // Owner: daemon bot delivery.
 #[tokio::test]
 async fn the_existing_lead_receives_the_approved_channel_request_once() {
-    let Some(home) = isolated_delete_home() else {
+    let Some((sessions, bots, fake)) = fixture().await else {
         return;
     };
-    std::fs::create_dir_all(home.join("sessions")).unwrap();
-    std::fs::write(
-        home.join("config.toml"),
-        r#"
-        web_search.mode = "off"
-        [model]
-        provider = "fake"
-        model = "m"
-        auth = "none"
-        [providers.custom.fake]
-        base_url = "http://127.0.0.1:9/v1"
-    "#,
-    )
-    .unwrap();
-    let fake = Fake::start_in(home.clone()).await;
-    let bots = fake.in_channel().await;
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
     let notes = tempfile::tempdir().unwrap();
     let open = |idle_wake| {
         sessions.open_new(SessionNewQuery::from(SessionNewParams {
@@ -210,4 +192,107 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     until(|| prompts_shown(&other_lead) == 1, "no direct delivery").await;
     assert_eq!(prompts_shown(&recipient), 1);
     other_lead.cancel_turn();
+}
+
+async fn fixture() -> Option<(Arc<Sessions>, crate::app::bot::Bots, Fake)> {
+    let Some(home) = isolated_delete_home() else {
+        return None;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        r#"
+        web_search.mode = "off"
+        [model]
+        provider = "fake"
+        model = "m"
+        auth = "none"
+        [providers.custom.fake]
+        base_url = "http://127.0.0.1:9/v1"
+    "#,
+    )
+    .unwrap();
+    let fake = Fake::start_in(home.clone()).await;
+    let bots = fake.in_channel().await;
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
+    Some((sessions, bots, fake))
+}
+
+// Covers: direct messages dropped or reported as refused during a live turn.
+// Owner: daemon delivery to the existing lead
+#[tokio::test]
+async fn overlap_busy_lead() {
+    overlap(/*cancelling*/ false).await;
+}
+
+// Covers: an accepted message lost while a cancelled turn still owns the slot.
+// Owner: daemon delivery to the existing lead
+#[tokio::test]
+async fn overlap_cancelling_lead() {
+    overlap(/*cancelling*/ true).await;
+}
+
+async fn overlap(cancelling: bool) {
+    let Some((sessions, bots, fake)) = fixture().await else {
+        return;
+    };
+    let notes = tempfile::tempdir().unwrap();
+    let lead = Box::pin(sessions.open_new(SessionNewQuery::from(SessionNewParams {
+        cwd: notes.path().to_owned(),
+        environment: Default::default(),
+        agent: Some(LEAD_AGENT_ID.to_owned()),
+        setup: rho_protocol::SessionSetup {
+            idle_wake: rho_protocol::IdleWake::Turn,
+            ..Default::default()
+        },
+        parent: None,
+        grant: None,
+        worktree: false,
+    })))
+    .await
+    .unwrap()
+    .session;
+    let recipient = sessions
+        .loaded()
+        .get(&parse_session(&lead).unwrap())
+        .cloned()
+        .unwrap();
+    sessions.check_lead(&lead).await.unwrap();
+    bots.set_lead(CHANNEL, Some(lead)).unwrap();
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    fake.require_work_approval(&bots, /*required*/ false);
+    sessions.open_bot_chat(&bots).await.unwrap();
+    sessions
+        .deliver_to_lead(&recipient, "earlier task".to_owned())
+        .unwrap();
+    // The current-thread executor hasn't polled the turn yet. Hold its engine
+    // so neither completion nor cancellation can release the slot early.
+    let engine = recipient.engine.try_lock().unwrap();
+    if cancelling {
+        recipient.cancel_turn();
+    }
+    assert_eq!(recipient.turn().cancel.is_cancelled(), cancelling);
+    let task = "Send the lead the updated shipping address";
+    Box::pin(fake.propose(&bots, 201, task)).await;
+    assert_eq!(bots.requests(/*required*/ false).len(), 1);
+    Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["Message queued."]);
+    assert_eq!(recipient.turn().cancel.is_cancelled(), cancelling);
+    if !cancelling {
+        recipient.cancel_turn();
+    }
+    drop(engine);
+    assert!(recipient.feed.until_settled().await);
+    Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["Message queued.", "Message delivered."]);
+    let count = || {
+        recipient.feed.buffered_for_tests().iter().filter(|event|matches!(event, SessionEvent::UserMessage{content,..} if content.iter().any(|block|matches!(block,ContentBlock::Text{text} if text.contains(task))))).count()
+    };
+    until(|| count() == 1, "queued task was lost").await;
+    Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    assert_eq!(count(), 1);
+    recipient.cancel_turn();
 }
