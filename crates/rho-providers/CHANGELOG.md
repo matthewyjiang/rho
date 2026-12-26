@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.22.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.22.0...rho-providers-v3.22.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **auth:** keep overlapping processes from spending a sign-in twice ([#3119](https://github.com/matthewyjiang/rho/issues/3119)) ([a99d5ce](https://github.com/matthewyjiang/rho/commit/a99d5ce707f75e45f8cb15dfdba31dc94664a151))
+* **auth:** keep sign-ins when renewals overlap or a turn stops ([#3103](https://github.com/matthewyjiang/rho/issues/3103)) ([4b920c9](https://github.com/matthewyjiang/rho/commit/4b920c9e39573c953a4f81a410571bf33b5ea37a))
+* **auth:** save pending sign-in renewals before shutdown ([#3113](https://github.com/matthewyjiang/rho/issues/3113)) ([2a0101d](https://github.com/matthewyjiang/rho/commit/2a0101d7d9361903baa4a09d959a4fad656a2b78))
+* **auth:** stop waiting after 30 seconds without cancelling sign-in renewal ([#3107](https://github.com/matthewyjiang/rho/issues/3107)) ([45e4908](https://github.com/matthewyjiang/rho/commit/45e49080063d402b422e13a22fe6ec70e9557bcb))
+* **ui:** refuse obscured fields on live surfaces ([#3088](https://github.com/matthewyjiang/rho/issues/3088)) ([c4f6fde](https://github.com/matthewyjiang/rho/commit/c4f6fdeae4f9d446cc3066496bd8204cd2a6a1dd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.11.0 to 6.12.0
+
 ## [3.22.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.21.0...rho-providers-v3.22.0) (2026-12-25)
 
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [6.12.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.11.0...rho-sdk-v6.12.0) (2026-12-26)
+
+
+### Features
+
+* **tools:** let a long command go on in the background instead of blocking the agent ([#3054](https://github.com/matthewyjiang/rho/issues/3054)) ([49f6c9a](https://github.com/matthewyjiang/rho/commit/49f6c9ab882755833a1b26df870a907a3f12bffb))
+* **triggers:** choose an agent and permission mode for new sessions ([#3112](https://github.com/matthewyjiang/rho/issues/3112)) ([f052808](https://github.com/matthewyjiang/rho/commit/f0528084218287c92dd515a69d5880656c67935e))
+
+
+### Bug Fixes
+
+* **triggers:** identify session approvals without skipping existing hooks ([#3131](https://github.com/matthewyjiang/rho/issues/3131)) ([90e29a5](https://github.com/matthewyjiang/rho/commit/90e29a53e0f1b2ad311260280cf60a33e328207c))
+
 ## [6.11.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.10.1...rho-sdk-v6.11.0) (2026-12-25)
 
 
