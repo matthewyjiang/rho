@@ -230,18 +230,24 @@ impl Bots {
                 my_name,
             )
         };
-        let message = match api.message(place, ask.message).await {
-            // It waits on, if no message here can be read.
-            Err(ApiError::NotShown) if !self.still_reads(&api, channel).await? => return Ok(None),
-            Err(ApiError::NotShown) => {
-                self.change_channel(channel, |channel| {
-                    channel
-                        .waiting
-                        .retain(|waiting| waiting.message != ask.message);
-                });
-                return Ok(None);
+        let message = if let Some(live) = &ask.live {
+            (*live.message).clone()
+        } else {
+            match api.message(place, ask.message).await {
+                // It waits on, if no message here can be read.
+                Err(ApiError::NotShown) if !self.still_reads(&api, channel).await? => {
+                    return Ok(None)
+                }
+                Err(ApiError::NotShown) => {
+                    self.change_channel(channel, |channel| {
+                        channel
+                            .waiting
+                            .retain(|waiting| waiting.message != ask.message);
+                    });
+                    return Ok(None);
+                }
+                message => message?,
             }
-            message => message?,
         };
         let asked = Asked::read(&api, &message, me, &avatars, ask.thread.is_some()).await;
         let span = Span {

@@ -2,7 +2,6 @@
 
 use super::{
     addressed::by_person,
-    approvals::shown,
     discord::wire::Message,
     ids::AccountId,
     record::{Discord, Level},
@@ -10,11 +9,10 @@ use super::{
 };
 use rho_protocol::SessionId;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(super) struct LiveRequest {
     pub(super) revision: String,
-    pub(super) author: String,
-    pub(super) text: String,
+    pub(super) message: std::sync::Arc<Message>,
 }
 
 fn direct(message: &Message, me: AccountId) -> bool {
@@ -44,8 +42,7 @@ impl Discord {
             && direct(message, self.account))
         .then(|| LiveRequest {
             revision: channel.work_approval.revision.clone(),
-            author: shown(&message.author.username),
-            text: message.content.clone(),
+            message: std::sync::Arc::new(message.clone()),
         })
     }
 }

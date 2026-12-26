@@ -131,7 +131,7 @@ impl Bots {
             asked |= discord.notice(channel, at, source);
         }
         for (at, source) in heard {
-            if !reading.read.contains(&at.message) {
+            if source.is_some() || !reading.read.contains(&at.message) {
                 asked |= discord.notice(channel, &at, source);
             }
         }

@@ -139,7 +139,7 @@ impl Sessions {
         approval: &rho_protocol::BotApproval,
         decision: Decision,
     ) -> Result<Option<Arc<LoadedSession>>, RpcError> {
-        let (id, denied) = match decision {
+        let (mut id, denied) = match decision {
             Decision::Owner { id, allowed } => (Some(id), !allowed),
             Decision::Direct => (None, false),
         };
@@ -158,9 +158,15 @@ impl Sessions {
             _ if denied => Ended::Refused,
             bot::Target::Lead { lead, .. } => {
                 let result = match self.lead_recipient(lead).await {
-                    Ok(recipient) => {
-                        self.deliver_to_lead(&recipient, || deciding.sending().map_err(not_counted))
-                    }
+                    Ok(recipient) => self.deliver_to_lead(&recipient, || {
+                        session.change_inputs(|inputs| {
+                            let prompt = deciding.sending().map_err(not_counted)?;
+                            if let Some(input) = id.take() {
+                                inputs.close_bot_approval(input, Resolution::Answered);
+                            }
+                            Ok(prompt)
+                        })
+                    }),
                     Err(error) => Err(error),
                 };
                 match result {
@@ -219,7 +225,7 @@ impl Sessions {
             }
             return Err(not_counted(counted.err().unwrap_or(Refused::NotAsked)));
         }
-        if id.is_some() {
+        if matches!(decision, Decision::Owner { .. }) {
             let work = opened.map(|(work, worker)| work.done_in(worker.as_str()));
             session.leave_line(bot::ended_line(approval, &ended, &machine_name()), work);
         }

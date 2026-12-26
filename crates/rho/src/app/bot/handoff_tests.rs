@@ -173,12 +173,22 @@ async fn a_live_mention_survives_the_history_read_once() {
     bots.set_lead(CHANNEL, Some(SessionId::new("lead")))
         .unwrap();
     fake.connect(&bots);
-    let at = fake.at(201, JOHN, CHANNEL);
+    let at = fake.wrote(201, JOHN, CHANNEL, &format!("<@{BOT}> check shipment 4513"));
+    fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["content"] = json!("edited away");
     let hearing = bots.clone();
     fake.world().meanwhile = Some(Box::new(move || hearing.hear(at)));
     fake.read(&bots).await;
     let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
     bots.set_session(CHANNEL, "session").unwrap();
+    for delete in [false, true] {
+        if delete {
+            fake.world().messages.get_mut(&CHANNEL).unwrap().clear();
+        }
+        let turn = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(
+            turn.prompt.contains("check shipment 4513") && !turn.prompt.contains("edited away")
+        );
+    }
     assert!(bots.take_ask(CHANNEL, &ask, "session").unwrap());
     assert!(bots
         .propose(CHANNEL, &ask, /*project*/ None, "check")

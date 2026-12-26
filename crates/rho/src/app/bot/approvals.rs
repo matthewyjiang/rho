@@ -179,8 +179,8 @@ impl Channel {
                 live: None,
                 ..ask.clone()
             },
-            author: live.author.clone(),
-            original: live.text.clone(),
+            author: shown(&live.message.author.username),
+            original: live.message.content.clone(),
             target,
             state,
         });
