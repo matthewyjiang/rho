@@ -811,8 +811,14 @@ fn an_approval_does_not_cover_a_more_permissive_mode() {
     let mut add_as = |mode| {
         adder.mode = ModeCap(mode);
         let folder = PathBuf::from("/work");
-        book.save(fresh("ci"), folder, Some(&adder), None, NOW)
-            .unwrap();
+        book.save(
+            fresh("ci"),
+            folder,
+            Some(&adder),
+            /*printed*/ None,
+            NOW,
+        )
+        .unwrap();
         book.saved("ci").unwrap()
     };
     let allowed = add_as(PermissionMode::Supervised);

@@ -36,8 +36,14 @@ struct Told {
 impl Told {
     fn new(trigger: Trigger) -> Self {
         let mut book = Book::default();
-        book.save(trigger, PathBuf::from("/work"), None, Some(""), NOW)
-            .unwrap();
+        book.save(
+            trigger,
+            PathBuf::from("/work"),
+            /*adder*/ None,
+            Some(""),
+            NOW,
+        )
+        .unwrap();
         Self { book, now: NOW }
     }
 
@@ -328,7 +334,13 @@ fn saving_a_trigger_again_keeps_what_is_untold_and_still_a_problem() {
         assert!(ci.book.has_held(), "{at}");
         edit(&mut trigger);
         ci.book
-            .save(trigger, "/work".into(), None, None, ci.now)
+            .save(
+                trigger,
+                "/work".into(),
+                /*adder*/ None,
+                /*printed*/ None,
+                ci.now,
+            )
             .unwrap();
         let expected = if kept { vec![kind] } else { vec![] };
         assert_eq!(ci.told(), expected, "{at}");
