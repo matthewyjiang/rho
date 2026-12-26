@@ -515,6 +515,20 @@ fn maps_model_errors_to_sanitized_provider_errors() {
     }
 }
 
+// Covers: an empty answer, as every protocol reports it, that the SDK can't
+// tell from another temporary failure, or takes one of those for it
+// Owner: provider SDK error mapping
+#[test]
+fn only_an_empty_answer_is_marked_as_one() {
+    let other = ModelError::RetryableInvalidResponse {
+        error_type: "malformed_generation".into(),
+        message: "try again".into(),
+    };
+    let marked = [ModelError::empty_assistant(), other]
+        .map(|error| provider_error_from_model_error(error).is_empty_response());
+    assert_eq!(marked, [true, false]);
+}
+
 #[test]
 fn http_error_messages_include_status_without_bodies() {
     let converted = provider_error_from_model_error(ModelError::HttpStatus {

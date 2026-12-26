@@ -2,7 +2,10 @@
 
 use serde_json::{json, Value};
 
-use super::ids::{AccountId, ChannelId, MessageId};
+use super::{
+    ids::{AccountId, ChannelId, MessageId},
+    owed::Sentence,
+};
 
 /// The longest message Discord takes, in characters.
 //
@@ -56,10 +59,10 @@ impl Post {
         }
     }
 
-    /// One of Rho's own sentences.
-    pub(super) fn sentence(text: String, nonce: String) -> Self {
+    /// One of Rho's own sentences, the only way to post one.
+    pub(super) fn sentence(what: Sentence, nonce: String) -> Self {
         Self {
-            text,
+            text: what.to_string(),
             whole: None,
             mention: Vec::new(),
             nonce,

@@ -237,6 +237,9 @@ impl TurnTask {
                     else {
                         return Ok(Ran::Cancelled);
                     };
+                    if !session.may_begin_work() {
+                        return Ok(Ran::Cancelled);
+                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -316,6 +319,9 @@ impl TurnTask {
                         else {
                             return Ok(Ran::Cancelled);
                         };
+                        if !session.may_begin_work() {
+                            return Ok(Ran::Cancelled);
+                        }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.

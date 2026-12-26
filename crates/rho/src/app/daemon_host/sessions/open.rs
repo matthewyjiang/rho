@@ -392,13 +392,6 @@ pub(super) async fn open_session(
         remote_starter,
     } = under;
     let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
-    if place.is_some() && services.bot.is_none() {
-        // It would open as any other, with all its tools.
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "This session is the bot's, and this Rho has no bot.",
-        ));
-    }
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
@@ -603,7 +596,7 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    let bots = services.and_then(|services| services.bot);
+    let bots = services.map(|services| services.bot);
     let bot = bots
         .zip(place)
         .map(|(bots, place)| bots.session_in(place, &id));

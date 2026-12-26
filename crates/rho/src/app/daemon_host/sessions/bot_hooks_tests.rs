@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     app::{
         bot::{
-            test_support::{has_bot, Fake, CHANNEL, JOHN},
+            test_support::{Fake, CHANNEL, JOHN},
             Bots,
         },
         daemon_host::{
@@ -44,11 +44,8 @@ struct Asking {
 }
 
 impl Asking {
-    /// `None` where this test can't run, or runs in a process of its own.
+    /// `None` where this test can't run.
     async fn new() -> Option<Self> {
-        if !has_bot() {
-            return None;
-        }
         let home = isolated_delete_home()?;
         let home = crate::paths::canonicalize(&home).unwrap();
         std::fs::create_dir_all(home.join("sessions")).unwrap();
@@ -85,7 +82,7 @@ impl Asking {
         fake.asks_for_work_in(&bots, &shop, "Fix the door");
         let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
         let forge = ScriptedForge::new();
-        let sessions = Sessions::with_bot(jobs, &home, forge.clone(), Some(bots.clone()));
+        let sessions = Sessions::with_bot(jobs, &home, forge.clone(), bots.clone());
         let chat = || {
             let loaded = sessions.loaded();
             let mut loaded = loaded.values();
@@ -179,13 +176,14 @@ async fn a_session_opened_for_no_work_goes_with_its_worktree() {
     std::fs::remove_file(&asking.hooks).unwrap();
     asking.yes().await.unwrap();
     let opened = SessionId::new(asking.bots.works().remove(0));
+    let work = asking.bots.work_of(opened.as_str()).unwrap().work;
     let id = parse_session(&opened).unwrap();
     let sessions = &asking.sessions;
     let worktree = sessions.loaded().get(&id).unwrap().workspace.clone();
     let branches = || git(&asking.shop, &["branch", "--list", "rho/*"]);
     assert!(worktree.is_dir() && !branches().is_empty());
 
-    sessions.discard_work(&opened).await;
+    sessions.discard_work(&work, &opened).await;
     let is_loaded = sessions.loaded().contains_key(&id);
     assert_eq!(
         (worktree.is_dir(), branches().as_str(), is_loaded),

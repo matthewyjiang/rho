@@ -66,7 +66,8 @@ async fn nobodys_text_reads_as_someone_elses() {
 }
 
 // Covers: a turn that reads messages twice, more than it may, or without a
-// word that some are missing
+// word that some are missing; and what the bot's session sent shown again to
+// people, or what Rho itself said there not at all
 // Owner: runtime contract
 #[tokio::test]
 async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
@@ -82,12 +83,20 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     fake.wrote(203, OWNER, CHANNEL, "two");
-    fake.at(204, JOHN, CHANNEL);
-    let new = prompt(&bots, 204, /*place*/ None).await;
-    assert_eq!(before(&new), ["two"]);
-    let ask = ask(204, None, JOHN, Level::Ask);
+    fake.wrote(204, BOT, CHANNEL, "mine");
+    fake.wrote(205, BOT, CHANNEL, "The work is over.");
+    fake.wrote(206, OWNER, CHANNEL, "three");
+    fake.at(207, JOHN, CHANNEL);
+    let new = prompt(&bots, 207, /*place*/ None).await;
+    assert_eq!(before(&new), ["two", "mine", "The work is over.", "three"]);
+    let ask = ask(207, None, JOHN, Level::Ask);
     let shown = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap().origin;
-    let messages = [("matt", "two"), ("john", "@matt-rho look")];
+    let messages = [
+        ("matt", "two"),
+        ("matt-rho", "The work is over."),
+        ("matt", "three"),
+        ("john", "@matt-rho look"),
+    ];
     let messages = messages.map(|(name, text)| DiscordMessage::new(name, text, /*bot*/ false));
     let older_left_out = false;
     let expected = MessageOrigin::discord("3", "john", "agents", messages.into(), older_left_out);
@@ -95,11 +104,11 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     assert!(!new.contains("left out"));
 
     let long = |letter: &str| letter.repeat(30_000);
-    for (id, letter) in [(205, "a"), (206, "b"), (207, "c")] {
+    for (id, letter) in [(208, "a"), (209, "b"), (210, "c")] {
         fake.wrote(id, MALLORY, CHANNEL, &long(letter));
     }
-    fake.at(208, JOHN, CHANNEL);
-    let newest = prompt(&bots, 208, /*place*/ None).await;
+    fake.at(211, JOHN, CHANNEL);
+    let newest = prompt(&bots, 211, /*place*/ None).await;
     assert_eq!(before(&newest), [long("b"), long("c")]);
     assert!(newest.starts_with("Older messages were left out"));
     assert!(newest.len() < MOST + 1_000);

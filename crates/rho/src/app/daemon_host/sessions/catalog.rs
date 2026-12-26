@@ -381,9 +381,7 @@ impl Sessions {
         gone.dedup();
         for gone in &gone {
             self.forget_session(gone);
-            if let Some(bot) = &self.bot {
-                bot.forget_session(gone);
-            }
+            self.bot.forget_session(gone);
         }
         self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");

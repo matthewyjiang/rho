@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fmt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     str::FromStr,
     sync::{Arc, RwLock},
 };
@@ -14,6 +14,8 @@ use rho_sdk::{
     CapabilityOperation, CapabilityRequest, CapabilitySource, NetworkTarget, PathScope,
     PolicyDecision, Workspace, WorkspacePolicy,
 };
+
+use crate::git::Reader;
 
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";
@@ -697,13 +699,12 @@ fn git_status_check(path: &Path, args: &[&str]) -> bool {
     let Some(file_name) = path.file_name() else {
         return false;
     };
-    Command::new("git")
-        .args(args)
+    Reader::of_this_process(parent)
+        .names(args)
         .arg(file_name)
-        .current_dir(parent)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .as_std_mut()
         .status()
         .is_ok_and(|status| status.success())
 }

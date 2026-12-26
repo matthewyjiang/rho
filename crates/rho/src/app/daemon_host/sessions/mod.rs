@@ -83,6 +83,7 @@ mod bot_hooks;
 mod bot_removal;
 mod bot_turns;
 mod bot_work;
+mod bot_work_there;
 mod browser;
 #[cfg(feature = "browser")]
 mod browser_drive;
@@ -299,7 +300,7 @@ pub(super) struct Sessions {
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
     /// The machine's bot (see [`bot`]).
-    bot: Option<crate::app::bot::Bots>,
+    bot: crate::app::bot::Bots,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// Told as a person sets whether projects' hooks are trusted.
@@ -425,6 +426,9 @@ struct LoadedSession {
     /// It as a session of the machine's bot; `None` for any other (see
     /// [`bot_turns`] and [`bot_chat`]).
     bot: Option<crate::app::bot::BotSession>,
+    /// The bot whose approved work it is to begin, unless its person wrote in
+    /// it: that is asked once more as its first turn begins (see [`bot_work`]).
+    works_for: Mutex<Option<crate::app::bot::Bots>>,
     /// What a session on Claude Code runs on, for one its agent starts on
     /// the same; `None` on another runtime.
     claude_model: std::sync::Mutex<Option<started_agent::ClaudeModel>>,
@@ -591,6 +595,7 @@ impl LoadedSession {
             wake_held_for_prompt: AtomicBool::new(false),
             reopened_by_prompt: false,
             bot,
+            works_for: Mutex::default(),
             claude_model: std::sync::Mutex::new(claude_model),
             turn_started: AtomicBool::new(turn_started),
             cache_warm,
@@ -754,12 +759,12 @@ impl Sessions {
     /// No sessions yet; their turns are recorded in `jobs`, they keep
     /// their T3 wake watchers' files under `rho_home`, the daemon's Rho
     /// home, and their pull requests are read through `forges`.
-    /// `bot` is the machine's; none while that is off.
+    /// `bot` is the machine's.
     fn with_bot(
         jobs: Arc<JobRegistry>,
         rho_home: &Path,
         forges: impl Into<ForgeRegistry>,
-        bot: Option<crate::app::bot::Bots>,
+        bot: crate::app::bot::Bots,
     ) -> Arc<Self> {
         let stopping = CancellationToken::new();
         let subagents = Subagents::new(Arc::clone(&jobs), stopping.clone());
@@ -810,18 +815,6 @@ impl Sessions {
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
         })
-    }
-
-    /// What a session the daemon runs serves its tools from.
-    fn run_services(&self) -> run_services::RunServices<'_> {
-        run_services::RunServices {
-            rho_home: &self.rho_home,
-            pull_requests: &self.pull_requests,
-            triggers: &self.triggers,
-            bot: self.bot.as_ref(),
-            background_history: &self.background_history,
-            browsers: self.browsers.as_ref(),
-        }
     }
 
     /// The daemon's settings.

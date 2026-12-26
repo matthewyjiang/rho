@@ -6,6 +6,7 @@ Orchestrate agents across providers from one Rho parent session. Each agent can 
 
 Rho uses one agent definition model for interactive sessions, `rho run`, and delegated work. The built-in catalog contains:
 
+- `bot` - the machine's [bot](/bot); Rho starts it, one session for each place it talks in
 - `default` - standard root coding-agent behavior
 - `explorer` - fast read-only investigation
 - `lead` - takes a goal to merged pull requests by running other sessions; see [Leading a goal](#leading-a-goal)

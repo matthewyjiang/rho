@@ -201,6 +201,11 @@ impl SessionsView {
         })
     }
 
+    /// Whether the selected row is the bot's private chat.
+    fn on_bot_chat(&self) -> bool {
+        self.selected_node().is_some_and(|node| node.bot_chat)
+    }
+
     fn act_key(&mut self, key: KeyEvent) -> PanelKeyOutcome {
         let choices = self.choices();
         let offers = |choice| choices.contains(&choice);
@@ -216,6 +221,7 @@ impl SessionsView {
             KeyCode::Char('d') if offers(ApprovalChoice::Deny) => {
                 self.answer(InputAnswer::Deny { reason: None })
             }
+            KeyCode::Char('m' | 'r' | 's' | 'n') if self.on_bot_chat() => {}
             KeyCode::Char('m') => self.begin_message(),
             KeyCode::Char('r') => self.begin_rename(),
             KeyCode::Char('s') => self.confirm(Confirm::Stop),
@@ -238,6 +244,7 @@ impl SessionsView {
             KeyCode::End => self.select_row(usize::MAX),
             KeyCode::Right => self.unfold(),
             KeyCode::Left => self.fold(),
+            KeyCode::Delete if self.on_bot_chat() => {}
             KeyCode::Delete => self.confirm(Confirm::Delete),
             // Closing the list opens the session.
             KeyCode::Enter if self.open_selected() => return PanelKeyOutcome::Close,
@@ -354,6 +361,7 @@ impl SessionsView {
     /// the last go first, but `Esc` and what answers.
     pub(super) fn hints(&self, width: usize) -> Vec<Hint> {
         let node = self.selected_node();
+        let is_managed = node.is_some_and(Node::is_managed);
         let row = self.selected_row().map(|at| self.rows[at]);
         let mut hints = Vec::new();
         match (&self.dialog, self.letters) {
@@ -370,7 +378,7 @@ impl SessionsView {
                     Some(row) if row.children > 0 => hints.push(hint("→ unfold", 4)),
                     _ => {}
                 }
-                if node.is_some_and(|node| node.session.is_some()) {
+                if is_managed {
                     hints.push(hint("Del delete", 3));
                 }
                 hints.push(hint("Esc close", 7));
@@ -393,20 +401,24 @@ impl SessionsView {
                                 ApprovalChoice::Deny => hint("d deny", 12),
                             });
                         }
-                    } else if node.session.is_some() && node.ask.is_none() {
+                    } else if is_managed && node.ask.is_none() {
                         hints.push(hint("m message", 10));
                     }
-                    if node.session.is_some() {
+                    if is_managed {
                         if node.in_progress {
                             hints.push(hint("s stop", 9));
                         }
                         hints.push(hint("r rename", 8));
                     }
                 }
-                hints.push(hint("n new", 7));
+                if !self.on_bot_chat() {
+                    hints.push(hint("n new", 7));
+                }
                 if let Some(node) = node {
                     if node.session.is_some() {
                         hints.push(hint("c copy id", 6));
+                    }
+                    if is_managed {
                         hints.push(hint("Del delete", 5));
                     }
                     if self.ask_after_selected().is_some() {

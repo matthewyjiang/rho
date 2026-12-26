@@ -616,7 +616,7 @@ impl App {
         let attempt = self.turn.provider_attempt_mut();
         if self
             .history
-            .remove_entries(|transcript| attempt.reset_output(transcript))
+            .change_entries(|transcript| attempt.reset_output(transcript))
         {
             self.history.images_mut().clear();
         }

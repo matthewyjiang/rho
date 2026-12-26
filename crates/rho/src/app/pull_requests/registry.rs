@@ -12,7 +12,8 @@ use rho_protocol::methods::ForgeSource;
 
 use super::{
     adapter::ExternalForge,
-    gh::{Forge, GhCli, ReadError},
+    forge::Forge,
+    gh::{GhCli, ReadError},
     model::GITHUB,
 };
 use crate::{
@@ -47,31 +48,14 @@ pub(crate) struct ForgeRegistry {
 #[derive(Default)]
 struct Entries {
     config: ForgesConfig,
-    by_host: BTreeMap<String, Entry>,
-}
-
-#[derive(Clone)]
-struct Entry {
-    runs: Runs,
-    forge: Arc<dyn Forge>,
-}
-
-/// What a forge runs.
-#[derive(Clone)]
-pub(crate) enum Runs {
-    /// This `gh`.
-    Gh(ForgeProgram),
-    Adapter(Arc<ExternalForge>),
+    by_host: BTreeMap<String, Arc<dyn Forge>>,
 }
 
 /// The forge that serves one host.
 pub(crate) struct Served {
     pub(crate) host: String,
     pub(crate) source: ForgeSource,
-    pub(crate) runs: Runs,
-    /// Reads through it: `gh` in the daemon's own environment, an adapter
-    /// in one rho makes for it.
-    pub(super) forge: Arc<dyn Forge>,
+    pub(crate) forge: Arc<dyn Forge>,
 }
 
 impl ForgeRegistry {
@@ -149,13 +133,11 @@ impl ForgeRegistry {
 
     /// The forge of `host` if it is trusted, given `entries`.
     fn trusted_among(&self, entries: &Entries, host: &str) -> Option<Served> {
-        if let Some(entry) = entries.by_host.get(host) {
-            let Entry { runs, forge } = entry.clone();
+        if let Some(forge) = entries.by_host.get(host) {
             return Some(Served {
                 host: host.to_owned(),
                 source: ForgeSource::Config,
-                runs,
-                forge,
+                forge: Arc::clone(forge),
             });
         }
         (host == GITHUB).then(|| self.built_in_for(host, ForgeSource::BuiltIn))
@@ -165,17 +147,13 @@ impl ForgeRegistry {
         Served {
             host: host.to_owned(),
             source,
-            runs: Runs::Gh(ForgeProgram::gh()),
             forge: Arc::clone(&self.gh),
         }
     }
 
     /// The adapter that serves `host`, if its entry has one.
     pub(crate) async fn adapter(&self, host: &str) -> Option<Arc<ExternalForge>> {
-        match &self.entries().await.by_host.get(host)?.runs {
-            Runs::Adapter(adapter) => Some(Arc::clone(adapter)),
-            Runs::Gh(_) => None,
-        }
+        self.entries().await.by_host.get(host)?.clone().adapter()
     }
 
     /// Each host's adapter, by host.
@@ -184,10 +162,7 @@ impl ForgeRegistry {
         entries
             .by_host
             .iter()
-            .filter_map(|(host, entry)| match &entry.runs {
-                Runs::Adapter(adapter) => Some((host.clone(), Arc::clone(adapter))),
-                Runs::Gh(_) => None,
-            })
+            .filter_map(|(host, forge)| Some((host.clone(), forge.clone().adapter()?)))
             .collect()
     }
 
@@ -224,12 +199,8 @@ impl ForgeRegistry {
     /// This registry with an entry of `host` that `forge` reads.
     #[cfg(test)]
     fn with(self, host: &str, forge: Arc<dyn Forge>) -> Self {
-        let entry = Entry {
-            runs: Runs::Gh(ForgeProgram::gh()),
-            forge,
-        };
         let entries = Entries {
-            by_host: BTreeMap::from([(host.to_owned(), entry)]),
+            by_host: BTreeMap::from([(host.to_owned(), forge)]),
             ..Entries::default()
         };
         Self {
@@ -252,24 +223,17 @@ impl Entries {
                 if let Some(kept) = self.by_host.get(host).filter(|_| same) {
                     return (host.to_owned(), kept.clone());
                 }
-                let entry = match entry.clone() {
-                    ForgeConfig::Gh(program) => Entry {
-                        forge: Arc::new(GhCli::for_daemon(program.clone())),
-                        runs: Runs::Gh(program),
-                    },
+                let entry: Arc<dyn Forge> = match entry.clone() {
+                    ForgeConfig::Gh(program) => Arc::new(GhCli::for_daemon(program)),
                     ForgeConfig::Adapter(adapter) => {
-                        let login = Arc::clone(login);
-                        let mut forge = ExternalForge::new(host.to_owned(), adapter, login);
-                        if let Some(Runs::Adapter(before)) =
-                            self.by_host.get(host).map(|entry| &entry.runs)
+                        let mut forge =
+                            ExternalForge::new(host.to_owned(), adapter, Arc::clone(login));
+                        if let Some(before) =
+                            self.by_host.get(host).and_then(|old| old.clone().adapter())
                         {
-                            forge = forge.replacing(before);
+                            forge = forge.replacing(&before);
                         }
-                        let forge = Arc::new(forge);
-                        Entry {
-                            runs: Runs::Adapter(Arc::clone(&forge)),
-                            forge,
-                        }
+                        Arc::new(forge)
                     }
                 };
                 (host.to_owned(), entry)

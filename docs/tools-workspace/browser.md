@@ -53,6 +53,13 @@ stays current until the agent switches. A tab that closes itself, as a
 sign-in popup does when it finishes, leaves the session's tabs the same way,
 and frees its place; if it was current, the last tab opened becomes current.
 
+Chrome shows a page in a process of its own, which can die, for lack of memory
+or by a crash. The tab stays, with nothing in it. A call under way then ends at
+once, and so does each later one that needs the page: it says which tab it was
+and what Chrome reports, such as `killed`, which is all that is known of the
+reason. `list_tabs` marks the tab. `read_console` and `read_network` still have
+what came before, and `navigate` brings the tab back.
+
 ## Reading a page
 
 `read_page` is the usual way in. With no `filter` it lists the elements in the
@@ -94,6 +101,9 @@ Iframe "Card details" from "https://pay.example" [ref_12]
 - **Slow frames.** A frame that doesn't answer within 2 seconds is left out, and
   the rest of the page still shows. The reply names the first three such frames
   and counts the others.
+- **Dead frames.** A frame that Chrome runs in a process of its own can die alone.
+  The reply says so, and the rest of the page works on. An action in that frame
+  fails until the page is loaded again.
 
 `find` searches the same frames. Of equal matches the page's own come first, and
 a match in a frame of another origin names it. `get_page_text` leaves frames out

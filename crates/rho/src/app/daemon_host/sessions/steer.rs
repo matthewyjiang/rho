@@ -118,6 +118,8 @@ impl Sessions {
         let agent = prompter.as_ref().and_then(Addressed::local);
         let agent = agent.cloned().map(session_to_wire);
         let speaker = speaker(agent.as_ref(), by_person);
+        // As a prompt of a linked machine's that names no session.
+        let by_owner = by_person || (limit.is_some() && prompter.is_none());
         let written_by = prompter.and_then(|prompter| self.written_by(&prompter, limit));
         let staging = Staging {
             expected: query.expected_turn.as_ref(),
@@ -130,8 +132,8 @@ impl Sessions {
         if let Some(by) = speaker {
             self.triggers.spoke(by, &query.params.session);
         }
-        if by_person {
-            self.person_wrote_in(&session.id);
+        if by_owner {
+            self.person_wrote_in(&session);
         }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());

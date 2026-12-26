@@ -103,6 +103,9 @@ pub(super) struct StatusLineState {
     /// names the gap instead of a model the session cannot reach.
     signed_in: bool,
     not_saved: bool,
+    /// What a talk with the bot says here in place of the folder, which is
+    /// always the bot's own.
+    talk_hint: Option<String>,
     /// Click target under the pointer; its fields paint with a hover lift.
     hovered: Option<StatusClick>,
 }
@@ -149,6 +152,7 @@ impl Default for StatusLineState {
             cache_warm: None,
             signed_in: true,
             not_saved: false,
+            talk_hint: None,
             hovered: None,
         }
     }
@@ -167,7 +171,7 @@ impl StatusLineState {
             model_name: None,
             fast_mode_active: info.fast_mode_active(),
             persistent_reasoning: false,
-            zen_mode: info.zen_mode,
+            zen_mode: info.is_zen(),
             reasoning: info.reasoning,
             reasoning_configurable: reasoning_is_configurable(&info.provider, &info.model),
             permission_mode: info.permission_mode,
@@ -176,6 +180,7 @@ impl StatusLineState {
             cache_warm: None,
             signed_in: true,
             not_saved: false,
+            talk_hint: None,
             hovered: None,
         }
     }
@@ -268,7 +273,7 @@ impl StatusLine {
         self.state.provider != info.provider
             || self.state.model != info.model
             || self.state.fast_mode_active != fast_mode_active
-            || self.state.zen_mode != info.zen_mode
+            || self.state.zen_mode != info.is_zen()
             || self.state.reasoning != info.reasoning
             || self.state.permission_mode != info.permission_mode
     }
@@ -282,7 +287,7 @@ impl StatusLine {
         self.state.provider.clone_from(&info.provider);
         self.state.model.clone_from(&info.model);
         self.state.fast_mode_active = fast_mode_active;
-        self.state.zen_mode = info.zen_mode;
+        self.state.zen_mode = info.is_zen();
         self.state.reasoning = info.reasoning;
         self.state.reasoning_configurable = reasoning_configurable;
         self.state.permission_mode = info.permission_mode;
@@ -317,6 +322,13 @@ impl StatusLine {
     pub(super) fn update_signed_in(&mut self, signed_in: bool) {
         if self.state.signed_in != signed_in {
             self.state.signed_in = signed_in;
+            self.invalidate();
+        }
+    }
+
+    pub(super) fn update_talk_hint(&mut self, talk_hint: Option<String>) {
+        if self.state.talk_hint != talk_hint {
+            self.state.talk_hint = talk_hint;
             self.invalidate();
         }
     }
@@ -564,15 +576,16 @@ fn statusline_lines(
     let cwd_path = compact_cwd(&state.cwd);
     let (bottom_left, bottom_right) = pack_bottom_status(state, width);
     let (fields_row, hits) = status_fields_line(&bottom_left, &bottom_right, width, state.hovered);
-    let lines = vec![
-        render_cwd_row(
+    let first_row = match &state.talk_hint {
+        Some(hint) => Line::styled(hint.clone(), Theme::dim()),
+        None => render_cwd_row(
             &cwd_path,
             state.branch.as_deref(),
             state.cwd_extra.as_ref(),
             width,
         ),
-        fields_row,
-    ];
+    };
+    let lines = vec![first_row, fields_row];
     debug_assert_eq!(lines.len(), FIELDS_ROW + 1);
     (lines, hits)
 }

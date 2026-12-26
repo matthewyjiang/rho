@@ -29,7 +29,7 @@ impl Sessions {
         &self,
         part: Part,
     ) -> Result<(), RpcError> {
-        let bot = self.bot()?;
+        let bot = &self.bot;
         bot.begin_removal(part).await?;
         Ok(self.finish_removal(bot).await?)
     }

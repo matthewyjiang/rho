@@ -74,6 +74,15 @@ impl BotSession {
         }
     }
 
+    /// Whether the turn did something its people see, so that a model with no
+    /// more to say may just end it.
+    pub(crate) fn may_end(&self) -> bool {
+        match self {
+            Self::Chat(chat) => chat.turn().answered,
+            Self::Channel(channel) => channel.may_end(),
+        }
+    }
+
     /// What its turns are told of the place, as it is now. What it is told of
     /// files, its agent has `seen`.
     pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {

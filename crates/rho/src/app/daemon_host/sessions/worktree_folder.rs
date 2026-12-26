@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     app::daemon_host::jobs::{JobRecord, Presence, Removed, RemovedInFolder},
-    worktree::{Folder, InFolder, ToBringBack},
+    worktree::{Allowed, Folder, InFolder, ToBringBack},
 };
 
 /// What cleanup finds the folder of `worktrees` to be, which loses `loss`,
@@ -196,6 +196,7 @@ impl Sessions {
         folder: &Path,
         removed: &[RemovedInFolder],
         purpose: Restore,
+        allowed: Allowed,
     ) -> Result<Restored, RpcError> {
         let failed = |why: String| {
             RpcError::new(
@@ -230,6 +231,7 @@ impl Sessions {
                 git_dir: &one.git_dir,
                 commit: &one.commit,
                 branch: one.branch.as_deref(),
+                allowed,
             }
             .bring_back(&mut left)
             .await;
@@ -256,6 +258,14 @@ impl Sessions {
         record.set_removed_worktree(None);
         self.record_removed(&record.id, None);
         Ok(Restored::OnBranch)
+    }
+
+    /// [`Self::end_folder_read`] for a single worktree at `path`. A checkout
+    /// there is no such directory, and may hold `workspace`, empty.
+    pub(super) fn end_directory_read(workspace: &Path, path: &Path) {
+        if !path.join(".git").exists() {
+            Self::end_folder_read(workspace, path);
+        }
     }
 
     /// Removes the empty directories made for a read of `workspace` in

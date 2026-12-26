@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, BotLevel, InputAnswer, InputRequestId, QuestionAnswer, SessionAnswerParams,
-    SessionAnswerQuery,
+    self as wire, Ask, BotLevel, DaemonId, DaemonIdentity, InputAnswer, InputRequestId,
+    QuestionAnswer, SessionAnswerParams, SessionAnswerQuery,
 };
 use tempfile::TempDir;
 
@@ -14,6 +14,7 @@ use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
         sessions::{
+            bot_work::WorkEnd,
             feed::ResumeFrom,
             inputs::AgentAnswerer,
             test_sessions::{insert, opened_unsaved, until},
@@ -35,7 +36,7 @@ impl Asking {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
-        let bot = Some(bots.clone());
+        let bot = bots.clone();
         let sessions = Sessions::with_bot(jobs, fake.home(), ScriptedForge::new(), bot);
         Self {
             sessions,
@@ -94,17 +95,21 @@ fn open(session: &LoadedSession) -> Vec<(InputRequestId, String)> {
         .collect()
 }
 
-/// The rows `session` saved that say how something ended.
-fn lines(session: &LoadedSession) -> Vec<String> {
+/// What `session` saved.
+fn saved_text(session: &LoadedSession) -> String {
     let engine = session.engine.try_lock();
-    let Some(saved) = engine
+    let file = engine
         .as_ref()
         .ok()
-        .and_then(|engine| engine.as_ref()?.as_rho()?.saved_file().cloned())
-    else {
-        return Vec::new();
-    };
-    let text = std::fs::read_to_string(saved.path()).unwrap();
+        .and_then(|engine| engine.as_ref()?.as_rho()?.saved_file().cloned());
+    file.map_or_else(String::new, |file| {
+        std::fs::read_to_string(file.path()).unwrap()
+    })
+}
+
+/// The rows `session` saved that say how something ended.
+fn lines(session: &LoadedSession) -> Vec<String> {
+    let text = saved_text(session);
     let rows = text.lines().filter(|line| line.contains("asked for work"));
     let how = ["approved", "refused", "closed"];
     rows.filter_map(|row| how.iter().find(|how| row.contains(*how)))
@@ -198,4 +203,82 @@ async fn a_question_follows_the_chat_until_it_is_withdrawn() {
     asking.sessions.show_bot_approvals_now(&asking.bots).await;
     assert_eq!(open(&second), []);
     until(|| lines(&second) == ["closed"], "no line stayed").await;
+}
+
+// Covers: a way to the work on a linked machine that is lost once the machine
+// has another name, or that leads to a session of this one, and a reason of
+// that machine's that is cut or told twice
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn the_line_of_work_elsewhere_names_its_machine_by_id() {
+    let asking = Asking::new().await;
+    let chat = asking.session(BotPlace::Chat).await;
+    let level = BotLevel::Work;
+    asking.bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+    let id = DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let machine = Some(DaemonIdentity::new(id.clone(), "workstation"));
+    let folder = std::path::Path::new("/code/shop");
+    asking
+        .fake
+        .asks_for_work_on(&asking.bots, machine, folder, "Fix it");
+    let (question, _) = asking.bots.open_approvals().remove(0);
+    let deciding = asking.bots.decide(&question).unwrap();
+    assert!(deciding.started("work").unwrap());
+
+    let end = WorkEnd::NotStarted("workstation: This can't start.".to_owned());
+    let ended = asking.sessions.end_work(&asking.bots, "work", end);
+    ended.await.unwrap();
+    // A row is saved as JSON in a string.
+    let saved = || {
+        let saved = saved_text(&chat).replace('\\', "");
+        saved.contains(&format!(r#""machine":"{id}""#))
+            && saved.contains(r#""session":"work""#)
+            // That machine's words are whole, and below Rho's own.
+            && saved.contains(r#": not started""#)
+            && saved.contains(r#""output":"workstation: This can't start.""#)
+            && saved.contains(r#""preview":"full""#)
+    };
+    until(saved, "the line doesn't lead to the work").await;
+}
+
+// Covers: a linked machine that names a session of this one, or work it
+// doesn't do, as the one it opened: that is deleted, or its end is taken from
+// there
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_linked_machine_names_nothing_of_this_one() {
+    let asking = Asking::new().await;
+    let sessions = &asking.sessions;
+    let theirs = asking.session(BotPlace::Chat).await;
+    asking.asks().await;
+    let (question, _) = asking.bots.open_approvals().remove(0);
+    let under_way = "7f0c1d52-3b84-4c57-9d0e-52a1c6b8e911";
+    let deciding = asking.bots.decide(&question).unwrap();
+    assert!(deciding.started(under_way).unwrap());
+
+    let here = session_to_wire(theirs.id.clone());
+    let new = "0d9a4c1e-6a55-4f0b-8b57-b8f2f7f3c0aa";
+    let mut may_be = Vec::new();
+    for id in [here.as_str(), under_way, "../../config", "", new] {
+        may_be.push(
+            sessions
+                .is_nothing_here(&asking.bots, &wire::SessionId::new(id))
+                .await,
+        );
+    }
+    assert_eq!(may_be, [false, false, false, false, true]);
+
+    let id = DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    let machine = Some(DaemonIdentity::new(id, "workstation"));
+    let folder = std::path::Path::new("/code/shop");
+    asking
+        .fake
+        .asks_for_work_on(&asking.bots, machine, folder, "Fix it");
+    let (question, _) = asking.bots.open_approvals().remove(0);
+    let elsewhere = asking.bots.decide(&question).unwrap();
+    // As two at once can be, which each asked before the other was saved.
+    let started = elsewhere.started(under_way);
+    assert!(matches!(started, Err(Refused::OtherWork)));
+    sessions.discard_work(&elsewhere.work, &here).await;
+    assert!(sessions.loaded().contains_key(&theirs.id));
 }

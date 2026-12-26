@@ -26,7 +26,7 @@ pub(super) fn channel(
         .collect();
     let work = match may_start {
         true => format!(
-            "\nWhen someone needs work done, such as a change to a project, use `start_work`. {} approves it once, then a session does it and you tell the channel how it went.",
+            "\nWhen someone needs something changed or run, use `start_work`. {} approves it once, then a session does it and you tell the channel how it went.",
             owner.name
         ),
         false => String::new(),
