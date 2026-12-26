@@ -58,8 +58,8 @@ impl Holder {
         ) || self.machine.is_empty()
             || !self
                 .machine
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c))
+                .chars()
+                .all(|c| c.is_alphanumeric() || ".-_ ".contains(c))
         {
             return None;
         }
@@ -145,6 +145,8 @@ impl LockPath {
             None => {
                 // The OS keychain is shared even across different RHO_HOME values.
                 crate::paths::home_dir()
+                    .or_else(std::env::home_dir)
+                    .filter(|home| home.is_absolute())
                     .ok_or(LockError::Unavailable)?
                     .join(".rho/keychain-renewals")
             }

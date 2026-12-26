@@ -10,7 +10,7 @@ fn renewal_timeout_names_only_the_published_holder() {
     let holder = Holder {
         pid: 1234,
         kind: "daemon".into(),
-        machine: "other-machine".into(),
+        machine: "Renée Mac".into(),
         step: Step::Provider,
         since: SystemTime::UNIX_EPOCH,
     };
@@ -23,7 +23,7 @@ fn renewal_timeout_names_only_the_published_holder() {
     assert!(path.holder().is_none());
     note.unlock().unwrap();
     let advice = LockError::timeout(RENEWAL_TIMEOUT, path.holder()).to_string();
-    assert!(advice.contains("other-machine") && advice.contains("rho daemon stop"));
+    assert!(advice.contains("Renée Mac") && advice.contains("rho daemon stop"));
     drop(lock);
     let lease = path.acquire().unwrap().unwrap();
     assert!(!path.holder().unwrap().contains("keychain"));
