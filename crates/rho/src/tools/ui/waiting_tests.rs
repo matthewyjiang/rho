@@ -144,37 +144,30 @@ send = Button(Text("Send"), action=Event("send", {rows: $/rows, which: $/which})
     assert_eq!(titles(&told), ["Store", "Log", "Deploy", "Left", "Right"]);
 }
 
-// Covers: a button that is a choice itself, or sends no marked part's
-// control, must answer the part it stands in, and in a list that of its own
-// row; one that sends an empty field or a text of two must answer none
+// Covers: a button must answer the part it stands in, in a list that of its
+// own row, whatever it sends, and the part of a field it sends filled in;
+// a text of two fields must not answer a part that may be empty
 // Owner: surface host
 #[test]
-fn a_button_answers_its_own_part_only_when_the_press_is_the_answer() {
+fn a_button_answers_its_own_part_and_those_it_sends_filled_in() {
     let express = r#"$/rows = [{id: "a", title: "A"}, {id: "b", title: "B"}]
-root = Column([list, plan, note, x, y, both])
+root = Column([list, x, y, both])
 list = List(_template($/rows, row))
-row = Collapsible($title, say, actions=[yes, no], waits=true)
+row = Collapsible($title, say, actions=[yes], waits=true)
 say = TextField("Note", $note)
 yes = Button(Text("Yes"), action=Event("yes", {id: $id, note: $note}))
-no = Button(Text("No"), action=Event("no", {id: $id, note: $note}))
-plan = Collapsible("Plan", Text("Go on?"), actions=[ok], waits=true)
-ok = Button(Text("OK"), action=Event("ok", {note: $/note}))
-note = TextField("Note", $/note)
-x = Collapsible("X", x_field, actions=[mix], waits=true)
-mix = Button(Text("Mix"), action=Event("mix", {said: formatString("${/x} ${/note}")}))
-x_field = TextField("X", $/x)
-y = Collapsible("Y", y_field, actions=[save], waits=true)
-save = Button(Text("Save"), action=Event("save", {y: $/y}))
-y_field = TextField("Y", $/y)
-both = Button(Text("Both"), action=Event("both", {said: formatString("${/x} ${/y}")}))"#;
+x = Collapsible("X", x_field, actions=[save], waits=true)
+x_field = TextField("X", $/f/x)
+save = Button(Text("Save"), action=Event("save", {f: $/f}))
+y = Collapsible("Y", y_field, waits=true)
+y_field = TextField("Y", $/f/y)
+both = Button(Text("Both"), action=Event("both", {said: formatString("${/f/x} ${/f/y}")}))"#;
     let cases = [
-        ("yes", json!({"id": "b", "note": "fine"}), "A Plan X Y"),
-        ("no", json!({"id": "b", "note": ""}), "A Plan X Y"),
-        ("ok", json!({"note": "soon"}), "A B X Y"),
-        ("mix", json!({"said": "one two"}), "A B Plan X Y"),
-        ("save", json!({"y": ""}), "A B Plan X Y"),
-        ("save", json!({"y": "two"}), "A B Plan X"),
-        ("both", json!({"said": "one "}), "A B Plan X Y"),
+        ("yes", json!({"id": "b", "note": "fine"}), "A X Y"),
+        ("yes", json!({"id": "b", "note": ""}), "A X Y"),
+        ("save", json!({"f": {"x": "", "y": ""}}), "A B Y"),
+        ("save", json!({"f": {"x": "", "y": "two"}}), "A B"),
+        ("both", json!({"said": "one "}), "A B X Y"),
     ];
     for (button, context, left) in cases {
         let (host, told) = followed();

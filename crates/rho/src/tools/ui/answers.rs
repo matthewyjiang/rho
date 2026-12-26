@@ -38,20 +38,12 @@ pub(crate) struct SurfaceAnswer {
 /// stands in.
 pub(super) type Place = (String, Scope);
 
-/// Where on the surface an action's answers were given, as far as the event
-/// tells.
+/// Where on the surface an action's answers were given.
 #[derive(Default)]
 pub(super) struct Origin {
     /// For each answer a control gave, every control that could have given
     /// it: those that edit its value, or those its text is made of.
     pub(super) controls: Vec<Vec<Place>>,
-    /// Every control the event reads, with a value or without.
-    pub(super) reads: Vec<Place>,
-    /// Whether the event says something beside its controls' values.
-    pub(super) says_more: bool,
-    /// The buttons that send another event with the same values, as Reject
-    /// does beside Approve.
-    pub(super) rivals: Vec<Place>,
     /// The button, unless the event doesn't tell which item of a list it
     /// stands in.
     pub(super) button: Option<Place>,
@@ -64,24 +56,19 @@ pub(super) fn answers(
     surface: &Surface,
     action: &Map<String, Value>,
 ) -> (Vec<SurfaceAnswer>, Origin) {
-    let mut origin = Origin::default();
-    let answers = read(surface, action, &mut origin).unwrap_or_else(|| {
+    read(surface, action).unwrap_or_else(|| {
         let name = action.get("name").and_then(Value::as_str);
-        vec![SurfaceAnswer {
+        let answer = SurfaceAnswer {
             question: None,
             reply: name.and_then(line).unwrap_or_else(|| "answered".to_owned()),
-        }]
-    });
-    (answers, origin)
+        };
+        (vec![answer], Origin::default())
+    })
 }
 
 /// `None` when the surface can't say: it is too large to read whole, or the
 /// event doesn't tell which item of a list its button stands in.
-fn read(
-    surface: &Surface,
-    action: &Map<String, Value>,
-    origin: &mut Origin,
-) -> Option<Vec<SurfaceAnswer>> {
+fn read(surface: &Surface, action: &Map<String, Value>) -> Option<(Vec<SurfaceAnswer>, Origin)> {
     let source = action.get("sourceComponentId")?.as_str()?;
     let context = action.get("context").unwrap_or(&Value::Null);
     let mut page = Page {
@@ -102,19 +89,9 @@ fn read(
         places.retain(|place| page.sent(event, context, &drawn[*place].scope, &drawn));
     }
     let scope = &drawn[*places.first()?].scope;
-    let reads: Vec<Reads> = places
-        .iter()
-        .map(|place| Reads::of_event(event, &drawn[*place].scope))
-        .collect();
-    let read = drawn.iter().filter(|control| {
-        let at = control.at.as_ref();
-        at.is_some_and(|at| reads.iter().any(|reads| reads.reach(at)))
-    });
-    origin.reads = read.map(Drawn::place).collect();
-    origin.says_more = says_more(&event.context);
-    origin.rivals = rivals(&drawn, event, &reads).map(Drawn::place).collect();
     if places.iter().any(|place| drawn[*place].scope != *scope) {
-        return page.same_press(&drawn, &places, event);
+        let answers = page.same_press(&drawn, &places, event)?;
+        return Some((answers, Origin::default()));
     }
 
     let sent = {
@@ -130,6 +107,7 @@ fn read(
     // By the place among what is drawn of the control each one answers.
     let mut answers: Vec<(usize, SurfaceAnswer)> = Vec::new();
     let mut answered = HashSet::new();
+    let mut origin = Origin::default();
     for (index, control) in drawn.iter().enumerate() {
         let Some(at) = control.at.as_ref().filter(|at| sent.brings(at)) else {
             continue;
@@ -176,10 +154,10 @@ fn read(
         .iter()
         .position(|drawn| drawn.component.id() == source && drawn.scope == *scope)?;
     origin.button = Some(drawn[place].place());
-    if answers.is_empty() || origin.says_more || !origin.rivals.is_empty() {
+    if answers.is_empty() || says_more(&event.context) || rivals(&drawn, event, scope) {
         answers.insert(0, page.press(&drawn, place, event));
     }
-    Some(answers)
+    Some((answers, origin))
 }
 
 /// A component where the surface draws it.
@@ -567,20 +545,14 @@ fn labelled(
     }
 }
 
-/// The buttons that send another event that reads a place `event` reads too,
-/// as Approve and Reject beside one note do. `own` is what `event` reads,
-/// from each scope it may have been sent from.
-fn rivals<'d, 'a>(
-    drawn: &'d [Drawn<'a>],
-    event: &'d Event,
-    own: &'d [Reads],
-) -> impl Iterator<Item = &'d Drawn<'a>> {
-    drawn.iter().filter(move |other| {
-        let sent = self::event(other.component).filter(|sent| *sent != event);
-        sent.is_some_and(|sent| {
-            let reads = Reads::of_event(sent, &other.scope);
-            own.iter().any(|own| own.share(&reads))
-        })
+/// Whether a button sends another event that reads a place `event`, sent
+/// from `scope`, reads too, as Approve and Reject beside one note do.
+fn rivals(drawn: &[Drawn], event: &Event, scope: &Scope) -> bool {
+    let own = Reads::of_event(event, scope);
+    drawn.iter().any(|other| {
+        self::event(other.component)
+            .filter(|sent| *sent != event)
+            .is_some_and(|sent| own.share(&Reads::of_event(sent, &other.scope)))
     })
 }
 
