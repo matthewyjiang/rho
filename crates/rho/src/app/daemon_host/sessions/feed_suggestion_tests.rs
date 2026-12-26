@@ -44,8 +44,13 @@ fn suggestions(events: Vec<wire::SessionEvent>) -> Vec<wire::SessionEvent> {
 
 /// A queue with one message.
 fn waiting() -> wire::SessionQueue {
-    let message = wire::QueuedMessage::new(turn("next"), "next", 0, /*from*/ None);
-    wire::SessionQueue::new(/*held*/ true, vec![message], None)
+    let message = wire::QueuedMessage::new(
+        turn("next"),
+        "next",
+        /*attachments*/ 0,
+        /*from*/ None,
+    );
+    wire::SessionQueue::new(/*held*/ true, vec![message], /*problem*/ None)
 }
 
 /// What moves a session on from a suggestion.
