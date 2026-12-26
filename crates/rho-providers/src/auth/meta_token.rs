@@ -121,7 +121,9 @@ pub(crate) async fn refresh_locked(
     let renewal = super::renewal::Renewal::begin(store, META_MUSE_TOKENS_ACCOUNT).await?;
     if let Some(current) = renewal.newer(tokens, "meta-muse")? {
         *tokens = current;
-        return Ok(());
+        if !meta_api_key_is_expiring(tokens, now_unix()) {
+            return Ok(());
+        }
     }
     let client = client.clone();
     let previous = tokens.clone();

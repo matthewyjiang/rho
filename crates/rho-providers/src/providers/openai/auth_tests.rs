@@ -121,7 +121,7 @@ async fn one_use(
                 reply.await.unwrap();
                 (
                     200,
-                    serde_json::json!({"access_token":access,"refresh_token":"next"}),
+                    serde_json::json!({"access_token":access,"refresh_token":"next","account_id":"resolved"}),
                 )
             } else {
                 (400, serde_json::json!({"error":"invalid_grant"}))

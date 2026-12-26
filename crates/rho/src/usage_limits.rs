@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use {
-    rho_providers::auth::{kimi_oauth::refresh_kimi_tokens, xai_token::refresh_xai_tokens},
+    rho_providers::auth::{
+        kimi_oauth::{refresh_kimi_tokens, KimiOAuthError},
+        xai_token::refresh_xai_tokens,
+    },
     rho_providers::credentials::{
         load_codex_tokens, load_kimi_tokens, load_provider_api_key, load_xai_tokens,
         save_refreshed_kimi_tokens, save_refreshed_xai_tokens, CodexTokens, CredentialStore,
@@ -474,25 +477,40 @@ impl UsageProvider for KimiUsage {
         source: TokenAuthSource,
     ) -> RefreshFuture<'a, KimiTokens> {
         Box::pin(async move {
-            let (TokenAuthSource::Store, Some(refresh_token)) =
-                (source, tokens.refresh_token.clone())
-            else {
+            if source != TokenAuthSource::Store {
                 return Ok(None);
-            };
+            }
             let (gate, pinned) = store.renewal_gate(KIMI_TOKENS_ACCOUNT)?;
             let _guard = gate.lock().await;
             let store = pinned.as_deref().unwrap_or(store);
-            let current = fresh_tokens::<KimiTokens>(store, KIMI_TOKENS_ACCOUNT)?;
-            if current.as_ref() != Some(tokens) {
-                return Ok(current);
+            let Some(current) = fresh_tokens::<KimiTokens>(store, KIMI_TOKENS_ACCOUNT)? else {
+                return Ok(None);
+            };
+            if &current != tokens
+                && current
+                    .expires_at_unix
+                    .is_none_or(|expiry| expiry > now_unix())
+            {
+                return Ok(Some(current));
             }
-            let refreshed = refresh_kimi_tokens(client, &refresh_token)
+            let Some(refresh_token) = current.refresh_token.as_deref() else {
+                return Ok(None);
+            };
+            let refreshed = refresh_kimi_tokens(client, refresh_token)
                 .await
                 .map_err(|error| UsageLimitsError::Refresh {
                     provider: Self::PROVIDER,
-                    detail: error.to_string(),
+                    detail: match error {
+                        KimiOAuthError::Timeout => {
+                            "timed out renewing Kimi credentials; try again".into()
+                        }
+                        KimiOAuthError::Request(_)
+                        | KimiOAuthError::Unauthorized(_)
+                        | KimiOAuthError::Device(_)
+                        | KimiOAuthError::InvalidToken(_) => error.to_string(),
+                    },
                 })?;
-            save_refreshed_kimi_tokens(store, tokens, &refreshed)?;
+            save_refreshed_kimi_tokens(store, &current, &refreshed)?;
             Ok(Some(refreshed))
         })
     }
@@ -564,25 +582,32 @@ impl UsageProvider for XaiUsage {
         source: TokenAuthSource,
     ) -> RefreshFuture<'a, XaiTokens> {
         Box::pin(async move {
-            let (TokenAuthSource::Store, Some(refresh_token)) =
-                (source, tokens.refresh_token.clone())
-            else {
+            if source != TokenAuthSource::Store {
                 return Ok(None);
-            };
+            }
             let (gate, pinned) = store.renewal_gate(XAI_TOKENS_ACCOUNT)?;
             let _guard = gate.lock().await;
             let store = pinned.as_deref().unwrap_or(store);
-            let current = fresh_tokens::<XaiTokens>(store, XAI_TOKENS_ACCOUNT)?;
-            if current.as_ref() != Some(tokens) {
-                return Ok(current);
+            let Some(current) = fresh_tokens::<XaiTokens>(store, XAI_TOKENS_ACCOUNT)? else {
+                return Ok(None);
+            };
+            if &current != tokens
+                && current
+                    .expires_at_unix
+                    .is_none_or(|expiry| expiry > now_unix())
+            {
+                return Ok(Some(current));
             }
-            let refreshed = refresh_xai_tokens(client, &refresh_token, tokens)
+            let Some(refresh_token) = current.refresh_token.as_deref() else {
+                return Ok(None);
+            };
+            let refreshed = refresh_xai_tokens(client, refresh_token, &current)
                 .await
                 .map_err(|error| UsageLimitsError::Refresh {
                     provider: Self::PROVIDER,
                     detail: error.to_string(),
                 })?;
-            save_refreshed_xai_tokens(store, tokens, &refreshed)?;
+            save_refreshed_xai_tokens(store, &current, &refreshed)?;
             Ok(Some(refreshed))
         })
     }

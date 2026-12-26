@@ -83,7 +83,9 @@ pub(crate) async fn refresh_locked(
     let renewal = super::renewal::Renewal::begin(store, KIMI_TOKENS_ACCOUNT).await?;
     if let Some(current) = renewal.newer(tokens, "kimi-code")? {
         *tokens = current;
-        return Ok(());
+        if !token_is_expiring(tokens) {
+            return Ok(());
+        }
     }
     let client = client.clone();
     let previous = tokens.clone();
@@ -99,7 +101,11 @@ pub(crate) async fn refresh_locked(
                         KimiOAuthError::Unauthorized(_) => {
                             crate::model::registry::missing_credentials_error("kimi-code")
                         }
-                        error => ModelError::InvalidResponse(error.to_string()),
+                        KimiOAuthError::Request(_)
+                        | KimiOAuthError::Device(_)
+                        | KimiOAuthError::InvalidToken(_) => {
+                            ModelError::InvalidResponse(error.to_string())
+                        }
                     },
                 )?;
                 save_refreshed_tokens(store, KIMI_TOKENS_ACCOUNT, &previous, &refreshed)?;

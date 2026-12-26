@@ -142,14 +142,17 @@ impl XaiAuthManager {
                 access_token: current.access_token.clone(),
             });
         }
-        let previous = current.clone();
+        let mut previous = current.clone();
         let client = self.client.clone();
         let store = self.store.clone();
         let refreshed = super::renewal::run(async move {
             let renewal =
                 super::renewal::Renewal::begin(store.as_ref(), XAI_TOKENS_ACCOUNT).await?;
             if let Some(current) = renewal.newer(&previous, "xai-oauth")? {
-                return Ok(current);
+                if !token_is_expiring(&current) {
+                    return Ok(current);
+                }
+                previous = current;
             }
             let refresh_token = previous.refresh_token.as_deref().ok_or(
                 crate::model::registry::missing_credentials_error("xai-oauth"),

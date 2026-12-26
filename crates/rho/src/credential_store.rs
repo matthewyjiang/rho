@@ -153,6 +153,13 @@ fn pin_store(store: Arc<dyn CredentialStore>, account: &str) -> CredentialResult
 struct Tracked(Arc<dyn CredentialStore>);
 
 impl CredentialStore for Tracked {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        self.0.environment_variable(name)
+    }
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.0.environment()
+    }
+
     fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
         let (gate, pinned) = self.0.renewal_gate(account)?;
         Ok((
