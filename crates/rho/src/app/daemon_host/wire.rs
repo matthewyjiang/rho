@@ -112,11 +112,11 @@ pub(super) fn state_event(moved: &Moved) -> wire::SessionEvent {
 /// capacity, if it does. `undelivered` names the workflow runs whose result
 /// a session has yet to be given, and `live` is what the daemon follows of
 /// the job, if it streams the job's session. `worktree_stale` is whether
-/// its worktree is stale (see `sessions::worktree_stale`). `parent_job` is
-/// what the job's parent is, as [`ParentJob::of`] says.
+/// its worktree is stale (see `sessions::worktree_stale`). `listed_parent`
+/// is the job's parent, as [`ListedParent::of`] says.
 pub(super) fn job_summary(
     record: JobRecord,
-    parent_job: ParentJob,
+    listed_parent: ListedParent,
     queue: Option<QueuePlace>,
     undelivered: &HashSet<String>,
     live: Option<wire::JobLive>,
@@ -127,7 +127,9 @@ pub(super) fn job_summary(
         subject,
         state,
         workspace,
-        parent,
+        // On the wire as `listed_parent`, both.
+        parent: _,
+        subagent_of: _,
         parent_address,
         started_by_machine,
         grant,
@@ -169,7 +171,7 @@ pub(super) fn job_summary(
         opening: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
-    let child = child_role(&subject, parent_job).map(|role| {
+    let child = child_role(&subject, listed_parent.kind).map(|role| {
         let child = wire::ChildInfo::new(role);
         let child = match &agent {
             Some(agent) => child.running_as(&agent.id, agent.engine),
@@ -210,7 +212,7 @@ pub(super) fn job_summary(
         kind,
         state: (&state).into(),
         workspace,
-        parent: parent.as_ref().map(Into::into),
+        parent: listed_parent.id.as_ref().map(Into::into),
         parent_address: parent_address.and_then(Addressed::into_remote),
         started_by_machine,
         grant: (!grant.is_root()).then(|| grant.into()),
@@ -250,29 +252,66 @@ pub(super) enum ParentJob {
     Workflow,
     /// The parent runs agent turns: a session's, or a subagent's.
     Agent,
+    /// The job runs the turns of a finished subagent's session
+    /// ([`JobRecord::subagent_of`]), whether or not its parent is known.
+    Subagents,
 }
 
-impl ParentJob {
-    /// The parent of each of `records`, in their order.
+/// A job's parent as the job list gives it.
+pub(super) struct ListedParent {
+    /// The parent, if the job names one. For a subagent's session a client
+    /// prompted, the latest job of the session that started the subagent,
+    /// while the daemon knows one: see [`JobRecord::subagent_of`].
+    id: Option<JobId>,
+    kind: ParentJob,
+}
+
+impl ListedParent {
+    /// The parent of each of `records`, oldest first, in their order.
     pub(super) fn of(records: &[JobRecord]) -> Vec<Self> {
-        let kinds: HashMap<&JobId, Self> = records
+        let kinds: HashMap<&JobId, ParentJob> = records
             .iter()
             .map(|record| {
                 let kind = match record.subject {
-                    JobSubject::Workflow { .. } => Self::Workflow,
-                    JobSubject::Session { .. } | JobSubject::Subagent { .. } => Self::Agent,
+                    JobSubject::Workflow { .. } => ParentJob::Workflow,
+                    JobSubject::Session { .. } | JobSubject::Subagent { .. } => ParentJob::Agent,
                 };
                 (&record.id, kind)
             })
             .collect();
+        let latest: HashMap<&rho_sdk::SessionId, &JobId> = records
+            .iter()
+            .filter_map(|record| Some((record.subject.session()?, &record.id)))
+            .collect();
         records
             .iter()
-            .map(|record| match &record.parent {
-                None => Self::Client,
-                Some(parent) => kinds.get(parent).copied().unwrap_or(Self::Forgotten),
+            .map(|record| match (&record.parent, starter_of(record)) {
+                (Some(parent), _) => Self {
+                    id: Some(parent.clone()),
+                    kind: kinds.get(parent).copied().unwrap_or(ParentJob::Forgotten),
+                },
+                (None, Some(starter)) => Self {
+                    id: latest.get(starter).copied().cloned(),
+                    kind: ParentJob::Subagents,
+                },
+                (None, None) => Self {
+                    id: None,
+                    kind: ParentJob::Client,
+                },
             })
             .collect()
     }
+}
+
+/// The session that started the subagent whose session `record` ran a turn
+/// in, if it is one's. Before that turn its `idle` would read as the
+/// subagent waiting to run, though its run ended and has a job of its own.
+/// A job is `idle` again after a rewind, and keeps its turn.
+fn starter_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
+    record
+        .subagent_of
+        .as_ref()
+        .filter(|_| record.turn.is_some())
 }
 
 /// What a job running `subject` is to its parent: `None` for a job a client
@@ -284,6 +323,7 @@ impl ParentJob {
 fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole> {
     match (subject, parent) {
         (_, ParentJob::Client) | (JobSubject::Workflow { .. }, _) => None,
+        (JobSubject::Session { .. }, ParentJob::Subagents) => Some(wire::ChildRole::Delegated),
         (
             JobSubject::Session { .. },
             ParentJob::Forgotten | ParentJob::Workflow | ParentJob::Agent,
@@ -307,7 +347,7 @@ fn child_role(subject: &JobSubject, parent: ParentJob) -> Option<wire::ChildRole
                 started_by: RunStarter::Rho,
                 ..
             },
-            ParentJob::Forgotten | ParentJob::Agent,
+            ParentJob::Forgotten | ParentJob::Agent | ParentJob::Subagents,
         ) => Some(wire::ChildRole::Delegated),
     }
 }

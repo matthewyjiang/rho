@@ -16,6 +16,8 @@ pub(super) struct JobOpening {
     pub(super) title: Option<String>,
     /// The session it reports to, if it reports to its starter.
     pub(super) reports_to: Option<Addressed>,
+    /// The session it is a subagent's of, if it is one's.
+    pub(super) subagent_of: Option<SessionId>,
     /// What the daemon opens it with later with no client.
     pub(super) opening: SavedOpening,
 }
@@ -50,6 +52,7 @@ impl SessionJobRecord {
             agent,
             title,
             reports_to,
+            subagent_of,
             opening,
         } = opening;
         match (self, jobs.session_job(session)) {
@@ -58,6 +61,7 @@ impl SessionJobRecord {
                     agent: Some(agent),
                     title,
                     reports_to,
+                    subagent_of,
                     opening: Some(opening),
                     ..record
                 };
@@ -78,6 +82,7 @@ impl SessionJobRecord {
                 jobs.set_grant(&record.id, record.grant);
                 jobs.set_agent(&record.id, agent);
                 jobs.set_reports_to(&record.id, reports_to.as_ref());
+                jobs.set_subagent_of(&record.id, subagent_of);
                 jobs.set_opening(&record.id, opening);
                 if let Some(title) = title {
                     jobs.set_title(&record.id, &title);

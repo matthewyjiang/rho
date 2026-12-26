@@ -101,7 +101,7 @@ Prompting or attaching to a saved session reopens it in its own workspace, whate
 - a subagent's run, or a follow-up of it, is still writing the session
 - the agent the session was saved as has changed or no longer exists
 
-A finished subagent's session reopens like any other, so you can prompt it, for example with the TUI's `/resume <session>`. While it's loaded, its parent's follow-ups of that subagent are refused, until the daemon [unloads](#unloading-idle-sessions) the session.
+A finished subagent's session reopens like any other, so you can prompt it, for example with the TUI's `/resume <session>`. It stays under its parent in the list of sessions, and deleting the parent deletes it. While it's loaded, its parent's follow-ups of that subagent are refused, until the daemon [unloads](#unloading-idle-sessions) the session.
 
 ### Sessions in worktrees
 

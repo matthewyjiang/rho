@@ -29,6 +29,25 @@ impl JobRegistry {
         }
     }
 
+    /// Records that job `id`'s session is that of a subagent of
+    /// `subagent_of`, if of any, where its record doesn't say so yet. Not a
+    /// transition.
+    pub(in crate::app::daemon_host) fn set_subagent_of(
+        &self,
+        id: &JobId,
+        subagent_of: Option<SessionId>,
+    ) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.subagent_of.is_none() && subagent_of.is_some() {
+            record.subagent_of = subagent_of;
+            persist(&self.store, record);
+            self.changed.notify_waiters();
+        }
+    }
+
     /// Records that job `id`'s session runs in `mode` now.
     pub(in crate::app::daemon_host) fn set_opening_mode(&self, id: &JobId, mode: PermissionMode) {
         let mut jobs = self.lock();

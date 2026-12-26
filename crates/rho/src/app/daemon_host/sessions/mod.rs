@@ -905,6 +905,7 @@ impl Sessions {
             agent,
             title: entry.feed.title(),
             reports_to: entry.peer_wake.reports_to().cloned(),
+            subagent_of: entry.owner.as_ref().and_then(Owner::subagent_of).cloned(),
             opening: SavedOpening::of(&entry),
         };
         let refused = 'added: {

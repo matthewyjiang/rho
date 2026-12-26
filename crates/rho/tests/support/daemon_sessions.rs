@@ -1623,15 +1623,18 @@ async fn prompt_as_a_person(
 // daemon reopens it as a session of its own job, whose turn continues the
 // subagent's conversation, keeping its first turn, and, as the subagent's
 // did, starts no agents, though its agent (`worker`, with every tool) has
-// the `agent` tool.
+// the `agent` tool. That job is listed as the subagent, under its parent,
+// whose own job the turn leaves alone; and one an earlier daemon recorded
+// without whose subagent it was is so again from its next prompt on.
 // Owner: daemon session reopen (subagent sessions).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_prompts_a_finished_subagents_session() {
     let sandbox = Sandbox::new();
-    let client = sandbox.start_daemon("tool-call").await;
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
     let session = sandbox.new_session(&client).await;
     let (_, first) = delegate_and_deliver(&sandbox, &client, &session, "worker").await;
     let child_session = first.session.clone().unwrap();
+    let parent = settled_job(&sandbox, &client, &session).await;
     let delegate = serde_json::json!({
         "id": "delegate-again",
         "name": "agent",
@@ -1645,15 +1648,58 @@ async fn a_person_prompts_a_finished_subagents_session() {
         .iter()
         .filter(|started| started.parent.as_ref() == Some(&job.id))
         .count();
+    let parent_after = settled_job(&sandbox, &client, &session).await;
+    drop(client);
+    let stop = sandbox
+        .rho("tool-call")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let file = sandbox
+        .isolated
+        .rho_home()
+        .join("daemon/jobs")
+        .join(format!("{}.json", job.id.as_str()));
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let noted = record.as_object_mut().unwrap().remove("subagent_of");
+    std::fs::write(&file, record.to_string()).unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let earlier = settled(&sandbox, &client, |listed| listed.id == job.id).await;
+    let again = prompt_as_a_person(&sandbox, &client, &child_session, "and then?").await;
+    let child_of = |job: JobSummary| (job.id, job.parent, job.child.map(|child| child.role));
+    let reopened = (
+        job.id.clone(),
+        Some(parent.id.clone()),
+        Some(ChildRole::Delegated),
+    );
+    assert_eq!(
+        (parent_after.seen, parent_after.updated_at),
+        (parent.seen, parent.updated_at),
+    );
     assert_eq!(
         (
             job.state,
-            job.parent,
+            child_of(job),
+            noted,
+            earlier.parent,
+            child_of(again),
             started,
             mentions(&sandbox, &child_session, REPLY),
             mentions(&sandbox, &child_session, "delegate-again"),
         ),
-        (JobState::Completed, None, 0, true, true),
+        (
+            JobState::Completed,
+            reopened.clone(),
+            Some(serde_json::json!(session)),
+            None,
+            reopened,
+            0,
+            true,
+            true
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

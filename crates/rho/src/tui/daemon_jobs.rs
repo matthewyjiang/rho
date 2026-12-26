@@ -174,7 +174,8 @@ pub(super) fn session_jobs<'a>(
 
 /// The jobs of `kind` the session `session` started itself, whatever they
 /// are doing. A workflow's agent nodes are not the session's own, and keep
-/// their artifacts elsewhere.
+/// their artifacts elsewhere. A reopened subagent's session is not one it
+/// started: its run stands for it.
 pub(super) fn own_jobs<'a>(
     jobs: &'a [JobSummary],
     session: &str,
@@ -184,6 +185,7 @@ pub(super) fn own_jobs<'a>(
     jobs.iter()
         .filter(|job| {
             job.kind == kind
+                && !daemon_job::is_reopened_subagent(job)
                 && job
                     .parent
                     .as_ref()

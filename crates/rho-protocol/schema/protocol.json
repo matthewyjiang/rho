@@ -3691,7 +3691,7 @@
       "description": "What a job is to the job that started it, as [`JobSummary::child`]\nsays: one description for every child, whatever its [`JobKind`], with\nwhat a row for it shows without opening it.",
       "properties": {
         "agent": {
-          "description": "The agent the child runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: a subagent's as its run\nstarted, a started session's as it last opened or an `/agent:`\nrebind moved it. Absent when the daemon does not know it, as for a\njob an earlier daemon recorded.",
+          "description": "The agent the child runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: a subagent's as its run\nstarted, a started session's as it last opened or an `/agent:`\nrebind moved it, as is that of a subagent's session a client\nprompted. Absent when the daemon does not know it, as for a\njob an earlier daemon recorded.",
           "type": [
             "string",
             "null"
@@ -3712,7 +3712,7 @@
           "$ref": "#/$defs/ChildRole"
         },
         "title": {
-          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first line of its task that has text, as plain text, which\nstays if the run is never titled. A started session's is its title,\nas it was last titled or renamed through the daemon; from its first\nprompt until then, the first line of that prompt the same way,\nwhich stays if it is never titled. Plain text means Markdown left\nout (heading markers, emphasis, code backticks, link syntax), on\none line, cut at a word to 80 characters with an ellipsis. Kept\nonce the child ends, unloads or the daemon restarts, unlike\n[`JobLive::title`]. Absent until a started session's first prompt,\nand for a child whose task or prompt has no text. A child an\nearlier daemon recorded has none: a started session's until it\nreopens or the daemon renames it, a subagent's for good.",
+          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first line of its task that has text, as plain text, which\nstays if the run is never titled. A started session's is its title,\nas it was last titled or renamed through the daemon; from its first\nprompt until then, the first line of that prompt the same way,\nwhich stays if it is never titled. Plain text means Markdown left\nout (heading markers, emphasis, code backticks, link syntax), on\none line, cut at a word to 80 characters with an ellipsis. Kept\nonce the child ends, unloads or the daemon restarts, unlike\n[`JobLive::title`]. The job of a subagent's session a client\nprompted has its session's title, as a started session's does.\nAbsent until a started session's first prompt,\nand for a child whose task or prompt has no text. A child an\nearlier daemon recorded has none: a started session's until it\nreopens or the daemon renames it, a subagent's for good.",
           "type": [
             "string",
             "null"
@@ -3728,7 +3728,7 @@
       "anyOf": [
         {
           "const": "delegated",
-          "description": "A subagent the `agent` tool of its parent, a session or another\nsubagent, started: its result returns into the turn that started it,\nnobody attends it, and its session is owned, deleted with the\nparent's ([`super::SESSION_OWNED`] lists it).",
+          "description": "A subagent the `agent` tool of its parent, a session or another\nsubagent, started: its result returns into the turn that started it,\nnobody attends it, and its session is owned, deleted with the\nparent's ([`super::SESSION_OWNED`] lists it). Also the\n[`JobKind::Session`] job of that session once a client prompted it:\nits turns answer whoever prompts them, and its parent is told\nnothing of them. The run keeps its own job.",
           "type": "string"
         },
         {
@@ -11595,7 +11595,7 @@
               "type": "null"
             }
           ],
-          "description": "What the job is to the job that started it ([`Self::parent`]):\nabsent for a job a client started, and for a workflow run's drive."
+          "description": "What the job is to the job that started it ([`Self::parent`]):\nabsent for a job with no parent, and for a workflow run's drive."
         },
         "created_at": {
           "description": "Unix time, in seconds, when the job was created.",
@@ -11669,7 +11669,7 @@
               "type": "null"
             }
           ],
-          "description": "The job that started this one; `None` for a job a client started."
+          "description": "The job that started this one; `None` for a job a client started. On\nthe [`JobKind::Session`] job of a finished subagent's session that a\nclient prompted, the job that started the subagent."
         },
         "parent_address": {
           "anyOf": [
