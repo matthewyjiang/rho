@@ -10,7 +10,7 @@ use std::{
 };
 
 use rho_protocol::{
-    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TurnId,
+    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TriggerTime, TurnId,
 };
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
@@ -45,7 +45,7 @@ const ARRIVALS: usize = 64;
 /// What the triggers ask of the daemon that runs them. An implementor
 /// answers from what it holds, without waiting on a session's turn.
 pub(crate) trait TriggerHost: Send + Sync {
-    /// Restore forwarded work before the scheduler starts.
+    /// Reconcile durable receipts and forwarded work before the scheduler starts.
     fn recover(&self, _triggers: &Triggers, _since: std::time::SystemTime) {}
 
     /// How `session`'s last turn stands; `None` for one it does not know.
@@ -144,6 +144,10 @@ impl Triggers {
     /// `session`'s side of the triggers.
     pub(crate) fn inbox(&self, session: SessionId) -> TriggerInbox {
         TriggerInbox::new(self.clone(), session)
+    }
+
+    pub(crate) fn has_claim(&self, session: &SessionId) -> bool {
+        self.book().has_claim(session)
     }
 
     pub(super) fn book(&self) -> MutexGuard<'_, Book> {
@@ -252,6 +256,10 @@ impl Triggers {
         // Once, before the check, so that all of it goes by the same.
         let (adder, check_is_new) = self.admit(&trigger, by).await?;
         let adder = adder.as_ref();
+        let check_is_new = match trigger.when {
+            Some(TriggerTime::Once { at, .. }) => at.is_none() && !trigger.paused,
+            _ => check_is_new,
+        };
         let folder = self.folder(&trigger.target)?;
         let printed = match &trigger.check {
             Some(command) if check_is_new => Some(
@@ -260,6 +268,11 @@ impl Triggers {
                     .map_err(Refused::Check)?,
             ),
             _ => None,
+        };
+        let printed = if matches!(trigger.when, Some(TriggerTime::Once { .. })) {
+            printed.map(|text| super::seen::fitted(&text, self.0.host.max_output_bytes()))
+        } else {
+            printed
         };
         self.change(|book| book.save(trigger, folder, adder, printed.as_deref(), unix_now_secs()))?;
         Ok(printed)
@@ -547,9 +560,21 @@ impl Triggers {
             Err(unknown) => Err(unknown.to_string()),
         };
         let max_bytes = self.0.host.max_output_bytes();
-        self.book().check_ended(&check);
-        self.tell_changed();
-        let checked = self.record(|book| book.checked(&check, printed, max_bytes, unix_now_secs()));
+        let checked = if check.once.is_some() {
+            let result = self.change(|book| {
+                book.check_ended(&check);
+                Ok(book.checked(&check, printed, max_bytes, unix_now_secs()))
+            });
+            if let Err(error) = &result {
+                self.book().check_not_saved(&check, error);
+                self.tell_changed();
+            }
+            result?
+        } else {
+            self.book().check_ended(&check);
+            self.tell_changed();
+            self.record(|book| book.checked(&check, printed, max_bytes, unix_now_secs()))
+        };
         if checked == Ok(Checked::Waits) {
             self.tell_arrived(&check.name);
         }
@@ -625,7 +650,21 @@ impl Triggers {
         if !self.book().waits_for(session) {
             return Vec::new();
         }
-        self.record(|book| book.take(session, unix_now_secs()))
+        // No turn may see a claim or its provenance before both are durable.
+        self.change(|book| Ok(book.take(session, unix_now_secs())))
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not claim trigger runs");
+                Vec::new()
+            })
+    }
+
+    pub(super) fn saved_runs(&self, session: &SessionId, ids: &[&str]) {
+        if let Err(error) = self.change(|book| {
+            book.retire(session, ids);
+            Ok(())
+        }) {
+            tracing::warn!(%error, "could not retire saved trigger runs");
+        }
     }
 
     /// No turn read `runs`.

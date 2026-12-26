@@ -1120,3 +1120,80 @@ fn forwarding_follows_each_transcript_not_job_order() {
         assert_eq!(book.triggered.contains(&recipient), restricted);
     }
 }
+
+// Covers: a paused timestamp or failed poll consuming the sole result,
+// a racing manual check appending a second result, and overbooking on restart
+// Owner: pure unit
+#[test]
+fn the_first_result_wins_and_keeps_its_slot_until_delivery() {
+    let mut once = checked("news");
+    once.when = Some(TriggerTime::Once {
+        at: Some(NOW + 10),
+        every_seconds: Some(60),
+    });
+    once.paused = true;
+    let mut book = book_of([once]);
+    assert_eq!(book.look(NOW + 20, &chrono::Utc).0, None);
+    book.pause("news", false, By::Person, NOW + 20).unwrap();
+    for (now, result) in [
+        (NOW + 20, Err("failed".to_owned())),
+        (NOW + 80, Ok(String::new())),
+    ] {
+        let Some(Step::Check(check)) = book.look(now, &chrono::Utc).0 else {
+            panic!()
+        };
+        book.check_ended(&check);
+        let _ = book.checked(&check, result, MAX_BYTES, now);
+        assert!(!book.waits_for(&session("home")));
+    }
+    let Some(Step::Check(check)) = book.look(NOW + 140, &chrono::Utc).0 else {
+        panic!()
+    };
+    book.run("news", Some("winner"), MAX_BYTES, NOW + 140)
+        .unwrap();
+    book.check_ended(&check);
+    assert_eq!(
+        book.checked(&check, Ok("late".into()), MAX_BYTES, NOW + 140),
+        Ok(Checked::Nothing)
+    );
+    for i in 1..25 {
+        add(&mut book, fresh(&i.to_string()), By::Person).unwrap();
+    }
+    let mut book: Book = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap())
+        .unwrap()
+        .after_restart();
+    assert_eq!(book.look(NOW + 200, &chrono::Utc).0, None);
+    assert_eq!(
+        add(&mut book, fresh("extra"), By::Person),
+        Err(Refused::Limit(LimitReached::Triggers))
+    );
+    assert_eq!(taken(&mut book), ["winner\n"]);
+}
+
+// Covers: waiting forever for an unsaved workspace session after a crash
+// before the turn claims its result, or checking the same result twice
+// Owner: pure unit
+#[test]
+fn an_unclaimed_result_reopens_with_the_same_bounded_output() {
+    let mut once = fresh("ci");
+    once.check = Some("poll".into());
+    once.when = Some(TriggerTime::Once {
+        at: None,
+        every_seconds: Some(60),
+    });
+    let mut book = book_of([once]);
+    let large = "x".repeat(2 * MAX_BYTES);
+    check(&mut book, "ci", &large).unwrap();
+    let opening = opening(&mut book, "ci", NOW);
+    book.opened("ci", opening, Opened::Session(session("lost")), NOW);
+    let mut restored = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap())
+        .unwrap()
+        .after_restart();
+    assert!(matches!(
+        restored.undelivered()[0].to,
+        Destination::New { .. }
+    ));
+    let open = restored.opening(&restored.undelivered()[0], NOW).unwrap();
+    restored.opened("ci", open, Opened::Session(session("home")), NOW);
+    assert_eq!(taken(&mut restored), [super::fitted(&large, MAX_BYTES)]);
+}

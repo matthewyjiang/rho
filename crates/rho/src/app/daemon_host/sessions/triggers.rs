@@ -82,8 +82,10 @@ impl TriggerHost for Host {
             app::{session_events::persons_blocks, triggers::Activity},
             session::Session,
         };
+        use rho_sdk::model::Message;
 
         let mut activity = Activity::default();
+        let mut receipts = Vec::new();
         let boundary = since
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -93,22 +95,33 @@ impl TriggerHost for Host {
                 continue;
             };
             let id = wire::SessionId::new(session.to_string());
+            let claimed = triggers.has_claim(&id);
             let ran =
                 job.updated_at >= boundary && job.turn.as_ref().is_some_and(|turn| turn.began);
-            if !ran {
+            if !claimed && !ran {
                 continue;
             }
-            let rows = match Session::display_by_id(&job.workspace, id.as_str(), Some(since)) {
+            let rows = match Session::display_by_id(
+                &job.workspace,
+                id.as_str(),
+                (!claimed).then_some(since),
+            ) {
                 Ok(Some(rows)) => rows,
                 Ok(None) => continue,
                 Err(_) => {
-                    activity.active.insert(id.clone());
-                    activity.uncertain.insert(id);
+                    if ran {
+                        activity.active.insert(id.clone());
+                        activity.uncertain.insert(id);
+                    }
                     continue;
                 }
             };
             for row in rows {
-                let Some(at) = row.saved_at.filter(|at| *at / 1000 >= boundary) else {
+                if claimed && matches!(row.message, Message::System(_)) {
+                    receipts.push((id.clone(), row.message));
+                    continue;
+                }
+                let Some(at) = row.saved_at.filter(|at| ran && *at / 1000 >= boundary) else {
                     continue;
                 };
                 activity.active.insert(id.clone());
@@ -128,6 +141,9 @@ impl TriggerHost for Host {
             }
         }
         triggers.recover_messages(activity);
+        for (session, receipt) in receipts {
+            triggers.inbox(session).saved([&receipt]);
+        }
     }
 
     fn state(&self, session: &wire::SessionId) -> Option<wire::JobState> {
