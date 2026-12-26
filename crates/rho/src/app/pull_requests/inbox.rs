@@ -398,7 +398,8 @@ impl PullRequestInbox {
             .shared
             .read_detail(&pr, now)
             .await
-            .map_err(|error| refusal(error, &pr.repo.host))?;
+            .map_err(|error| refusal(error, &pr.repo.host))?
+            .detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {
             let watching = self.watching(&state.sessions, &pr)?;

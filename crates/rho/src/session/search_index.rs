@@ -6,11 +6,11 @@
 //! refresh never a half-read file.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, TryLockError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
@@ -403,6 +403,10 @@ pub(crate) fn refresh(
     cancellation: &CancellationToken,
 ) -> anyhow::Result<Refresh> {
     let spelling = RootSpelling::of(root);
+    // Before the cursor is read, so one that waited finds what the refresh
+    // before it did.
+    let turns = turns_of(spelling.stored_root());
+    let _turn = take_turn(&turns, BUSY_TIMEOUT, cancellation)?;
     let cursor = connection
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -443,16 +447,16 @@ pub(crate) fn refresh(
         reconciled: reconcile,
         ..Refresh::default()
     };
-    let mut patience = BUSY_TIMEOUT;
     for path in inside.into_iter().chain(outside) {
-        let _turn = take_turn(&mut patience, cancellation)?;
+        #[cfg(test)]
+        tests::before_file();
+        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
         refresh_file(connection, root, &path, locate, cancellation, &mut report)?;
     }
-    let turn = take_turn(&mut patience, cancellation)?;
     let transaction = begin(connection)?;
-    // Refreshes run side by side (the daemon's build, an agent's `sessions`
-    // tool), so one that read the journal earlier must not move the
-    // cursor back past what a faster one covered.
+    // Another process's refresh may run beside this one, so one that read the
+    // journal earlier must not move the cursor back past what a faster one
+    // covered.
     let stored = transaction
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -473,7 +477,6 @@ pub(crate) fn refresh(
          create index if not exists files_omitted on files(omitted) where omitted>0;",
     )?;
     transaction.commit()?;
-    drop(turn);
     report.omitted_records = connection.query_row(OMITTED_SQL, [], |row| row.get(0))?;
     if let Err(error) = vacuum_if_bloated(connection, VACUUM_MIN_FREE_BYTES) {
         // Compaction is an optimization; the committed index is still valid.
@@ -510,38 +513,44 @@ pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-/// Held by this process's refresh that is on a file. Searches at once
-/// refresh the same files: in turn, the first reads a file and the rest find
-/// it indexed. Otherwise each would hold the whole parsed transcript in
-/// memory, then queue on SQLite's lock, which times out.
-static TURN: Mutex<()> = Mutex::new(());
+/// The lock this process's refresh of the index of `root`, a
+/// [`RootSpelling::stored_root`], holds to its end. Searches at once refresh
+/// the same files: in turn, the first reads them and the rest find them
+/// indexed. Were it let go between files, each newcomer could take it from
+/// the refresh under way, which might then never move the cursor.
+fn turns_of(root: &Path) -> Arc<Mutex<()>> {
+    static TURNS: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(turns.entry(root.to_path_buf()).or_default())
+}
 
-/// Waits for [`TURN`] for as long as `patience` lasts, which it uses up, then
-/// fails as SQLite does on a lock it cannot get ([`is_lock_contention`]).
+/// Waits up to `patience` for one of the [`turns_of`] an index, then fails as
+/// SQLite does on a lock it cannot get ([`is_lock_contention`]).
 ///
 /// [`is_lock_contention`]: crate::sqlite_support::is_lock_contention
-fn take_turn(
-    patience: &mut Duration,
+fn take_turn<'t>(
+    turns: &'t Mutex<()>,
+    patience: Duration,
     cancellation: &CancellationToken,
-) -> anyhow::Result<MutexGuard<'static, ()>> {
+) -> anyhow::Result<MutexGuard<'t, ()>> {
     const POLL: Duration = Duration::from_millis(10);
+    let waiting = Instant::now();
     loop {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-        match TURN.try_lock() {
+        match turns.try_lock() {
             Ok(turn) => return Ok(turn),
             Err(TryLockError::Poisoned(turn)) => return Ok(turn.into_inner()),
             Err(TryLockError::WouldBlock) => {}
         }
-        if patience.is_zero() {
+        let left = patience.saturating_sub(waiting.elapsed());
+        if left.is_zero() {
             return Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                 Some("another search is still refreshing the index".into()),
             )
             .into());
         }
-        let waiting = Instant::now();
-        std::thread::sleep(POLL.min(*patience));
-        *patience = patience.saturating_sub(waiting.elapsed());
+        std::thread::sleep(POLL.min(left));
     }
 }
 

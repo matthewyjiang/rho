@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use super::{
     super::{jobs::TurnEnd, wire::state_event},
     budget::{self, Lending},
+    cancel::{end_waiting, runtime_unless_cancelled},
     cost,
     engine::Engine,
     handoff::Gate,
@@ -198,14 +199,14 @@ impl TurnTask {
         } = self;
         let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
-        // Locked for the whole turn and released only after the turn's end
-        // is recorded, so the daemon's stop, which waits for the lock, finds
-        // every turn it waited for recorded. Free once the session's last
-        // turn recorded its end and the settings changes counted before
-        // this turn started applied (see `configure`).
-        let mut runtime = runtime.acquire().await;
-        // Declared after the lock, so even a panic records the end (see
-        // `DaemonView`'s drop) before the lock is released.
+        let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
+            Ok(runtime) => runtime,
+            Err(place) => {
+                let view = DaemonView::new(session, id, start, message, stopping.clone());
+                return end_waiting(place, view, input, &pull_requests, &stopping).await;
+            }
+        };
+        // After the lock, so a panic too records the end before its release.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
         // What started the turn, which its end marks the session by (see
         // `marks::turn_ended`); none for one the stop ends before it runs.
@@ -227,9 +228,8 @@ impl TurnTask {
             });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
-            // The daemon began stopping while the turn waited for the
-            // runtime, behind changes or the last turn: it ends interrupted
-            // without beginning its prompt, as the turns the stop stops do.
+            // The daemon began stopping while the turn waited: it ends
+            // interrupted without beginning its prompt, as the stop's do.
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {

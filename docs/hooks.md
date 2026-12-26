@@ -142,6 +142,7 @@ flowchart TD
     tools --> asked[input_requested]
     runEnd --> sessionEnd[session_completed or session_failed]
     tools --> workflow[workflow_* observational events]
+    triggers[a trigger, outside any session] --> held[trigger_held]
 ```
 
 | Event | Kind | Fires |
@@ -160,6 +161,7 @@ flowchart TD
 | `workflow_completed` | observational | when a workflow succeeds |
 | `workflow_failed` | observational | when a workflow ends in denial, failure, or a blocked state |
 | `workflow_cancelled` | observational | when cancellation intent ends a workflow |
+| `trigger_held` | observational | when something keeps a trigger from running. Only in your own hooks file |
 
 `run_completed` and `run_failed` are what you want for "tell me when the agent
 finishes". In an interactive session, `session_completed` fires at exit, which
@@ -173,6 +175,33 @@ subagents. `rho run` has nobody to ask, so it never fires there. The
 interactive TUI's own approvals and questions do not fire it yet; the TUI
 notifies through the terminal instead (see `notifications` in
 [Configuration](/configuration)).
+
+`trigger_held` tells you that a [trigger](/tools-workspace/triggers) needs a
+look:
+
+- **Its check failed:** at once.
+- **Its session can't be opened:** once Rho waits a full hour between two tries,
+  about an hour after the first. At the first failed try if the trigger is
+  paused or runs only by hand, as nothing tries again by itself. At once if
+  the session closed before it read the run, or Rho gave the run up.
+- **A run that was due is held back by the limit of runs in 24 hours:** at most
+  once in 24 hours for each trigger. It goes on by itself later.
+
+You hear of each problem once, also when Rho restarts. If Rho stops before the
+hook ended, that one is lost: Rho doesn't run the hook for it again. A failed
+check is over once a check goes through, and a session that can't be opened once
+a session takes a run. After that, you hear of it again.
+
+The [daemon](/daemon) runs these hooks, not a session, and reads your hooks file
+each time. They get the environment of your login shell, and a `rho` they run
+reaches that daemon. When one fails, the daemon's log says so. A project's hooks
+file can't have this event: Rho says so and skips that hook.
+
+An older Rho doesn't know `trigger_held`. **Rho 3.34 and older then run none of
+your hooks, also not those that block tools**, and say so only in the log. Rho
+3.35 skips only this hook, but can't tell whether it blocks tools, so sessions
+with nobody there [don't start](#when-something-is-wrong). Add it once every Rho
+that reads the file knows it.
 
 `before_tool_use` fires per capability request, so it sees tool calls that ask
 for filesystem, process, network, skill, or instruction authority. A tool that

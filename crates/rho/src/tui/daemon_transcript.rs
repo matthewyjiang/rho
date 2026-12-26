@@ -16,7 +16,7 @@ use super::{
     settings_screen::SettingsUpdate,
     tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
-    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StatusSource, StreamKind, ToolEntry,
 };
 use crate::presentation::{
     compaction::compaction_call_id,
@@ -369,6 +369,7 @@ impl App {
                 // No turn shows busy to say it retries.
                 DaemonView::Retrying(_) => {}
                 DaemonView::Status(text) => self.set_status(text),
+                DaemonView::Reconnected(text) => self.set_reconnected_status(text),
                 // Held until the message under way ends: a
                 // notice such as a new title does not break into a reply.
                 DaemonView::Notice(text) => self.insert_entry(&Entry::Notice(text)),
@@ -521,7 +522,13 @@ impl App {
         }
         // After the turn's user row, which the daemon sent first.
         self.turn.set_current_turn_start(Some(self.history.len()));
-        self.set_status("running");
+        // A daemon that restarted may start a turn at once. Any other toast goes,
+        // as the turn may end what it says, such as that a message is queued.
+        if self.status_source == StatusSource::Reconnected {
+            self.set_background_status("running");
+        } else {
+            self.set_status("running");
+        }
         self.begin_provider_turn_ui();
         self.turn.set_activity_phase(ActivityPhase::Starting);
         self.turn.start_loading();

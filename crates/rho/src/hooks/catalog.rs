@@ -130,6 +130,13 @@ impl HookCatalog {
         self.hooks.iter().any(|hook| !hook.event().is_blocking())
     }
 
+    /// Whether any observational hook is configured that a session runs.
+    pub(super) fn has_session_observers(&self) -> bool {
+        self.hooks
+            .iter()
+            .any(|hook| !hook.event().is_blocking() && hook.event().runs_in_a_session())
+    }
+
     #[cfg(test)]
     pub fn hooks(&self) -> &[HookDefinition] {
         &self.hooks
@@ -364,10 +371,10 @@ pub(super) fn spawn_contract(hook: &HookDefinition) -> HookSpawnContract {
         command: hook.command().to_vec(),
         working_directory: hook.working_directory().to_path_buf(),
         timeout: hook.timeout(),
-        // The names `build_command` gives the child: the base set, Rho's own
-        // marker, and the hook's allowlist.
+        // The names `build_command` gives the child: the base set, where the
+        // daemon listens, Rho's own marker, and the hook's allowlist.
         environment: crate::child_env::base_names()
-            .chain([super::IN_HOOK_ENV])
+            .chain([crate::daemon::DaemonPaths::RUNTIME_ENV, super::IN_HOOK_ENV])
             .map(str::to_owned)
             .chain(hook.env().iter().cloned())
             .collect(),
