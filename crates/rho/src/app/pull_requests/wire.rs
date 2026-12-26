@@ -88,9 +88,7 @@ fn linked(
     linked.trouble = trouble(
         host,
         paused(host),
-        snapshot
-            .and_then(|snapshot| snapshot.link_trouble(link))
-            .as_ref(),
+        snapshot.and_then(|snapshot| snapshot.trouble.as_ref()),
     );
     linked
 }

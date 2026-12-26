@@ -391,16 +391,14 @@ async fn a_watched_link_reports_paused_comments_until_the_account_recovers() {
     inbox.watch(&target(12), NOW).await.unwrap();
     let warning = |now| {
         let linked = fixture.service.view(&session, now).linked.remove(0);
-        (
-            linked.watched,
-            linked.trouble.is_some(),
-            inbox.list(now)[0].trouble.is_some(),
-        )
+        let listed = inbox.list(now).remove(0);
+        assert!(linked.watched && linked.trouble.is_none() && listed.trouble.is_none());
+        listed.comments_paused
     };
-    assert_eq!(warning(NOW), (true, true, true));
+    assert!(warning(NOW));
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture.service.tick(TICK).await;
-    assert_eq!(warning(TICK), (true, false, false));
+    assert!(!warning(TICK));
 }
 
 // Covers: sessions watching one PR share each read, and each gets the news
@@ -728,6 +726,7 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
                 url: url(12),
                 origin: LinkOrigin::Agent,
                 watched: false,
+                comments_paused: false,
                 last_read: Some(LastRead {
                     state: PrState::Merged,
                     rollup: Rollup::Passing,

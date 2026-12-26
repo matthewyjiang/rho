@@ -66,8 +66,8 @@ struct Want {
     /// Whether it needs a summary of its own: it is linked. A PR a branch
     /// lookup found comes with that lookup.
     linked: bool,
-    /// Whether a watch of it has not taken its baseline.
-    pending: bool,
+    /// A watch needs its baseline or a retry of the account lookup.
+    watch_needs_detail: bool,
     /// Whether a link to it is newer than the last time it was asked for,
     /// so that link has no read of its own: due whatever its cadence says,
     /// else a merge before its first read would never be found.
@@ -112,7 +112,11 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             }
             if let Some(pending) = watched {
                 want.at(Cadence::Watched);
-                want.pending |= pending;
+                want.watch_needs_detail |= pending
+                    || state
+                        .snapshots
+                        .get(&link.pr)
+                        .is_some_and(Snapshot::viewer_unavailable);
             }
         }
     }
@@ -185,7 +189,7 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
             Cadence::Shown | Cadence::Watched => {
                 let due = hosts.entry(host.to_owned()).or_default();
                 due.wants_detail.insert(pr.clone());
-                if want.pending || detail_due(snapshot, now) {
+                if want.watch_needs_detail || detail_due(snapshot, now) {
                     due.plan.details.push(pr.clone());
                 } else if want.linked {
                     due.plan.links.push(pr.clone());
@@ -355,9 +359,6 @@ pub(super) fn detail_due(snapshot: Option<&Snapshot>, now: u64) -> bool {
         return true;
     };
     let detail = &detailed.detail;
-    if matches!(detail.viewer, super::model::Viewer::Unavailable) {
-        return true;
-    }
     let running = detail.checks_to_come()
         || detail
             .checks

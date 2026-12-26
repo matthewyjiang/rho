@@ -41,7 +41,7 @@ use super::{
     model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
     reader::Readers,
-    record::{Link, SessionRecord},
+    record::SessionRecord,
     registry::ForgeRegistry,
     state::News,
     store::PullRequestStore,
@@ -375,16 +375,10 @@ pub(crate) enum ShowTarget {
 }
 
 impl Snapshot {
-    pub(super) fn link_trouble(&self, link: &Link) -> Option<Trouble> {
-        self.trouble.clone().or_else(|| {
-            link.watch.as_ref()?;
-            let viewer = &self.detail.as_ref()?.detail.viewer;
-            matches!(viewer, super::model::Viewer::Unavailable).then(|| {
-                Trouble::Failed(ReadError::Failed(
-                    "Comment notifications are paused because the forge could not identify your account. Rho will retry on the next watch check.".into(),
-                ))
-            })
-        })
+    pub(super) fn viewer_unavailable(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|read| matches!(read.detail.viewer, super::model::Viewer::Unavailable))
     }
 
     pub(super) fn saw_summary(&mut self, summary: PrSummary, now: u64) {

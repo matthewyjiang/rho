@@ -129,6 +129,7 @@ pub(crate) struct ListedPullRequest {
     pub(crate) url: String,
     pub(crate) origin: LinkOrigin,
     pub(crate) watched: bool,
+    pub(crate) comments_paused: bool,
     /// rho's last read of it; `None` before the first.
     pub(crate) last_read: Option<LastRead>,
     /// Why the last read of it failed, if it did.
@@ -557,9 +558,11 @@ impl PullRequestInbox {
                     origin: link.origin,
                     watched: link.watch.is_some(),
                     last_read,
+                    comments_paused: link.watch.is_some()
+                        && snapshot.is_some_and(|read| read.viewer_unavailable()),
                     trouble: snapshot
-                        .and_then(|snapshot| snapshot.link_trouble(link))
-                        .map(|trouble| trouble.to_string()),
+                        .and_then(|snapshot| snapshot.trouble.as_ref())
+                        .map(ToString::to_string),
                 }
             })
             .collect()
