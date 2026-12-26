@@ -176,9 +176,15 @@ async fn names_a_project_it_cannot_check_out() {
     fs::rename(at("linked/.git"), at("moved")).unwrap();
     std::os::unix::fs::symlink(at("moved"), at("linked/.git")).unwrap();
 
+    project(&at("linked-head"), &[]);
+    let head = at("linked-head/.git/HEAD");
+    fs::remove_file(&head).unwrap();
+    std::os::unix::fs::symlink("refs/heads/main", head).unwrap();
+
     for name in [
         "borrows",
         "linked",
+        "linked-head",
         "no-commit",
         "partial",
         "reftable",
@@ -193,6 +199,17 @@ async fn names_a_project_it_cannot_check_out() {
         let said = format!("{} is not here", bad.display());
         assert!(text.contains(&said), "{name}: {text}");
     }
+
+    // One in another, which Git could take for it.
+    let damaged = good.join("damaged");
+    project(&damaged, &[]);
+    fs::write(damaged.join(".git/HEAD"), "").unwrap();
+    let script = format!("ls {}", good.display());
+    let text = printed(&script, &[&damaged, &good]).await;
+    let lines: Vec<_> = text.lines().take(3).collect();
+    assert_eq!(lines, ["stdout:", "code", ""], "{text}");
+    let said = format!("{} is not here", damaged.display());
+    assert!(text.contains(&said), "{text}");
 }
 
 // Covers: a command changes a shared folder, or leaves something behind.
@@ -282,6 +299,7 @@ refused("pipe", write)
 refused("vsock", lambda: socket.socket(40))
 refused("netlink", lambda: socket.socket(socket.AF_NETLINK))
 refused("lease", lambda: fcntl.fcntl(os.open("/git/0/HEAD", os.O_RDONLY), fcntl.F_SETLEASE, fcntl.F_RDLCK))
+refused("delegation", lambda: fcntl.fcntl(os.open("/git/0/HEAD", os.O_RDONLY), 1040, b"\0" * 8))
 refused("io_uring", lambda: system_call(425, 1, 0))
 refused("keys", lambda: system_call(keyctl, 0, -3, 0))
 refused("other numbers", lambda: system_call(0x40000000 + 41, 1, 1, 0))
@@ -307,6 +325,7 @@ END"#,
             "vsock refused",
             "netlink refused",
             "lease refused",
+            "delegation refused",
             "io_uring refused",
             "keys refused",
             "other numbers refused",

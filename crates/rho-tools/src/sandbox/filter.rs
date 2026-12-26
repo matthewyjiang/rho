@@ -24,6 +24,9 @@ const PROCESSOR: u32 = 4;
 const FIRST_ARGUMENT: u32 = 16;
 const SECOND_ARGUMENT: u32 = 24;
 
+/// Since Linux 6.19; `libc` doesn't have it.
+const F_SETDELEG: u32 = 1040;
+
 const REFUSED: [libc::c_long; 6] = [
     // Opens sockets, and more, without a call this could look at.
     libc::SYS_io_uring_setup,
@@ -54,12 +57,14 @@ pub(super) fn program() -> Vec<u8> {
     for call in REFUSED {
         lines.extend([is(call as u32), refuse]);
     }
-    // A lease makes whoever wants to write a file wait for its holder, as Git
-    // on the host for a project's branch.
+    // Each of these makes whoever wants to write a file wait for its holder, as
+    // Git on the host for a project's branch.
     lines.extend([
-        (BPF_JMP | BPF_JEQ | BPF_K, 0, 4, libc::SYS_fcntl as u32),
+        (BPF_JMP | BPF_JEQ | BPF_K, 0, 6, libc::SYS_fcntl as u32),
         load(SECOND_ARGUMENT),
         is(libc::F_SETLEASE as u32),
+        refuse,
+        is(F_SETDELEG),
         refuse,
         load(NUMBER),
     ]);

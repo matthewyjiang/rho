@@ -109,7 +109,8 @@ pub async fn unavailable() -> Option<String> {
     };
     let checked = run_within(
         limits,
-        "true",
+        // Which the sandbox needs for its checkouts.
+        "git --version",
         Vec::new(),
         crate::DEFAULT_MAX_OUTPUT_BYTES,
         &RunCancellation::default(),
@@ -199,6 +200,8 @@ fn sandboxed(limits: Limits, command: &str, projects: &[Project]) -> Result<Comm
     let mut sandboxed = Command::new(SYSTEMD_RUN);
     sandboxed
         .args(["--user", "--scope", "--quiet", "--collect"])
+        // Or it is the command, which the journal would keep.
+        .arg("--description=A command that Rho runs in a sandbox")
         // Or it puts its own environment in for each `${name}` of the command.
         .arg("--expand-environment=no")
         .arg(format!("--property=MemoryMax={memory}"))
