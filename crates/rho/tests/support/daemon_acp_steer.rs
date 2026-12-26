@@ -145,7 +145,7 @@ async fn a_steer_held_to_plan_joins_no_claude_turn_that_left_plan_mode() {
     sandbox.set_permission_mode("plan");
     let client = sandbox.start_daemon("tool-call").await;
     let session = new_claude_session(&sandbox, &client, environment.clone()).await;
-    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
     prompt(&client, &session, "Plan it, then go.", &environment).await;
     let plan = next_input(&mut live).await;
     let approved = InputAnswer::ApprovePlan {
@@ -218,7 +218,7 @@ async fn a_claude_turn_that_fails_keeps_the_mode_an_approved_plan_moved_it_to() 
         sandbox.set_permission_mode("plan");
         let client = sandbox.start_daemon("tool-call").await;
         let session = new_claude_session(&sandbox, &client, environment.clone()).await;
-        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
         prompt(&client, &session, "Plan it, then go.", &environment).await;
         if let FailsAfter::LeavingPlan = fails {
             let plan = next_input(&mut live).await;
@@ -229,14 +229,14 @@ async fn a_claude_turn_that_fails_keeps_the_mode_an_approved_plan_moved_it_to() 
             answer(&client, &session, &plan, approved).await;
         }
         let state = settled_job(&sandbox, &client, &session).await.state;
-        let (_, ended) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        let (_, ended) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
         let restarted = sandbox
             .rho("tool-call")
             .args(["daemon", "restart"])
             .status()
             .unwrap();
         assert!(restarted.success(), "rho daemon restart");
-        let (_, reopened) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+        let (_, reopened) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
 
         assert_eq!(
             (
