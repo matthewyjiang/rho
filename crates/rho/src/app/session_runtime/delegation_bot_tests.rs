@@ -94,7 +94,7 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
                 surfaces: None,
                 pull_requests: None,
                 triggers: None,
-                lost_processes: None,
+                lost_work: None,
                 subagents: None,
                 processes: None,
                 workflows: &workflows,

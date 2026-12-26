@@ -52,7 +52,7 @@ use super::{
 use crate::{
     added_dirs::AddedDirs,
     app::{
-        active_prompt::ActivePrompt, lost_processes::ReadEnds, starter_report::StarterReport,
+        active_prompt::ActivePrompt, lost_work::ReadEnds, starter_report::StarterReport,
         subagent_manager::SubagentManager,
     },
     config::Config,
@@ -285,7 +285,8 @@ impl SessionRuntime {
             report: self.starter_report().cloned(),
             read_ends: ReadEnds {
                 processes: self.built.tools.processes().cloned(),
-                lost: self.lost_processes().cloned(),
+                subagents: self.built.tools.subagents().cloned(),
+                lost: self.lost_work().cloned(),
             },
             display: Mutex::new(display),
         }));
@@ -604,7 +605,7 @@ struct CheckpointStore {
     /// starter. The run saves each model reply as it is complete, before
     /// anything makes the turn go on past it.
     report: Option<StarterReport>,
-    /// The processes' ends the saves settle.
+    /// The ends of the session's work that the saves settle.
     read_ends: ReadEnds,
     /// Never held while a save writes: the run's pump and whoever steers the
     /// turn take it on async workers. So only the turn's order keeps its

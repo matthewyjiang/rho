@@ -156,6 +156,9 @@ impl Sessions {
         }
         self.jobs.close();
         self.jobs.flush().await;
+        if drained && matches!(ending, Ending::Restart | Ending::Replace) {
+            self.background_history.hand_off();
+        }
         // Restart depends on runtime teardown, not upload storage availability.
         drained
     }

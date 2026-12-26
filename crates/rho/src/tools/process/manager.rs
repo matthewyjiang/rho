@@ -6,6 +6,7 @@ use super::{
     types::{terminal, KeepWarm, ProcessLimits},
     ProcessRole, Snapshot, State, Stream,
 };
+use crate::app::lost_work::Got;
 use rho_sdk::{ProcessExecution, ProcessInvocation, ProcessOutputLimits};
 use std::{
     collections::HashMap,
@@ -305,6 +306,17 @@ impl ProcessManager {
     /// The conversation was saved with every answer the agent got so far:
     /// it is told of the ends among them, whatever becomes of the daemon.
     pub(crate) fn conversation_saved(&self) {
+        self.settle(|record| record.got != Got::NotYet);
+    }
+
+    /// The conversation was saved with the notices it took, but maybe not
+    /// with every answer its calls got: a turn that is cut off loses those of
+    /// a script.
+    pub(crate) fn notices_saved(&self) {
+        self.settle(|record| record.got == Got::AsNotice);
+    }
+
+    fn settle(&self, saved: impl Fn(&Record) -> bool) {
         let records: Vec<_> = self
             .inner
             .lock()
@@ -316,7 +328,7 @@ impl ProcessManager {
         let mut any = false;
         for record in records {
             let mut record = record.lock().unwrap();
-            if record.explicitly_observed && !record.told {
+            if saved(&record) && !record.told {
                 record.told = true;
                 any = true;
             }
@@ -331,7 +343,9 @@ impl ProcessManager {
     pub(crate) fn delivered(&self, notifications: &[super::ProcessNotification]) {
         for notification in notifications.iter().filter(|news| terminal(news.state)) {
             if let Ok(record) = self.get(&notification.process_id) {
-                record.lock().unwrap().mark_answered();
+                let mut record = record.lock().unwrap();
+                record.mark_answered();
+                record.got = Got::AsNotice;
             }
         }
     }
@@ -455,7 +469,7 @@ impl ProcessManager {
             if notification.is_of_silence() {
                 // An end since then is told in its place.
                 record.silence = SilenceNotice::Due;
-            } else if record.observed && !record.explicitly_observed {
+            } else if record.observed && record.got == Got::NotYet {
                 record.observed = false;
             }
         }
