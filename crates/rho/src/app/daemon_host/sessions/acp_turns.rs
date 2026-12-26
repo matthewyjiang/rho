@@ -46,6 +46,7 @@ use super::{
     acp_tools::{ServedTools, ToolsSetup, TurnBackground},
     engine_replay::publish_journal,
     feed::Feed,
+    held_context::UnsentContext,
     last_turn,
     open::Opening,
     open_failed::ModeUnsupported,
@@ -57,13 +58,13 @@ use crate::{
     app::{
         agent_binding::ExternalAgent,
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
-        prompt_content::Prompt,
+        prompt_content::{Prompt, PromptContext},
         session_options::available_auths,
         session_runtime::{first_user_message, stamp_origin, TitleJob, TitleState},
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
-    cli_runtime::CliPrompt,
+    cli_runtime::{CliPrompt, PromptKind},
     permission::PermissionMode,
     run_artifacts::{AttachmentReader, PromptRecord},
     session::{
@@ -76,8 +77,10 @@ use crate::{
 
 mod attendance;
 mod children;
+mod commands;
 mod daemon_turn;
 pub(super) mod handed_off;
+mod heard;
 mod run;
 pub(super) mod settings;
 pub(super) mod started;
@@ -86,6 +89,7 @@ mod unsent;
 
 pub(super) use attendance::{attendance, Opener, StartedAs};
 
+use commands::AgentCommands;
 use unsent::UnsentPrompt;
 
 /// Opens what runs the turns of the session `opening` names, which `agent`,
@@ -177,6 +181,7 @@ pub(super) struct AcpTurns {
     added_dirs: AddedDirs,
     /// The agent's status and attach journal.
     artifacts: PathBuf,
+    commands: AgentCommands,
     /// The conversation the file holds: each prompt, and each reply.
     history: Vec<Message>,
     model: ModelIdentity,
@@ -227,6 +232,7 @@ impl AcpTurns {
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
+            commands: AgentCommands::in_folder(&artifacts),
             artifacts,
             history: Vec::new(),
             agent_session: None,
@@ -300,6 +306,7 @@ impl AcpTurns {
             agent,
             file: Arc::new(file),
             added_dirs: AddedDirs::default(),
+            commands: AgentCommands::in_folder(&artifacts),
             artifacts,
             history,
             prompted: agent_session.is_some(),
@@ -461,10 +468,11 @@ impl AcpTurns {
     }
 
     /// Runs `prompt`'s turn, which `view` shows, as one run of the agent,
-    /// in `environment`, until it ends or `cancel` stops it, its message
-    /// saved under `key`. The agent reads
+    /// in `environment`, until it ends or `cancel` stops it. The agent reads
     /// who wrote the prompt, `origin`, when the person did not; the session
-    /// saves and shows it as sent.
+    /// saves and shows it as sent. A command of the agent's goes alone: the
+    /// prompt's context, and whatever else the agent is owed, waits for the
+    /// next message.
     pub(super) async fn run_turn(
         &mut self,
         view: &mut DaemonView,
@@ -476,12 +484,20 @@ impl AcpTurns {
     ) -> Result<Ran, wire::TurnError> {
         let Prompt { person, context } = prompt;
         let saved = Message::User(person.blocks().to_vec().into());
-        let sent = prompt_of(&context.clone().before(stamp_origin(person.clone(), origin)))?;
+        // Back to the session, for its next prompt, unless the run sends it.
+        let context = UnsentContext::take_kept(&view.session, &self.artifacts, context);
+        let stamped = stamp_origin(person.clone(), origin);
+        let kind = self.kind_of(&prompt_of(&stamped)?);
+        let ahead = match kind {
+            PromptKind::Message => context.held(),
+            PromptKind::Command => PromptContext::default(),
+        };
+        let sent = prompt_of(&ahead.before(stamped))?;
         // Clients see who wrote it elsewhere, not the line that tells the
         // agent.
         let record = match origin {
             Some(_) => {
-                PromptRecord::ShownAs(prompt_of(&context.before(person))?.to_attachment_event())
+                PromptRecord::ShownAs(prompt_of(&ahead.before(person))?.to_attachment_event())
             }
             None => PromptRecord::Shown,
         };
@@ -491,12 +507,34 @@ impl AcpTurns {
         let asked = TurnPrompt {
             save: PromptSave::First(saved, key),
             sent,
+            kind,
+            context: match kind {
+                PromptKind::Message => Some(context),
+                // Kept before the run, which the daemon may not outlive.
+                PromptKind::Command => {
+                    drop(context);
+                    None
+                }
+            },
             record,
         };
         // What the served tools' background work left rides ahead of it.
-        let background = self.tools.as_mut().map(ServedTools::deliver_into_turn);
+        let background = self
+            .tools
+            .as_mut()
+            .map(|tools| tools.deliver_into_turn(kind));
         self.run_asked(view, asked, background, environment, cancel)
             .await
+    }
+
+    /// How the agent reads `prompt`. The one that starts its conversation is
+    /// a message, whatever it says: it carries what the agent must have from
+    /// the start, such as a handoff's summary.
+    fn kind_of(&self, prompt: &CliPrompt) -> PromptKind {
+        match self.agent_session {
+            Some(_) => self.commands.kind_of(prompt),
+            None => PromptKind::Message,
+        }
     }
 
     /// Runs `asked`'s turn, which `view` shows, as one run of the agent, in
@@ -512,7 +550,13 @@ impl AcpTurns {
         environment: Ambient,
         cancel: &CancellationToken,
     ) -> Result<Ran, wire::TurnError> {
-        let TurnPrompt { save, sent, record } = asked;
+        let TurnPrompt {
+            save,
+            sent,
+            kind,
+            context,
+            record,
+        } = asked;
         let saved = self.history.len();
         if let Err(error) = self.prepare(&save, &sent) {
             if self.history.len() > saved {
@@ -531,10 +575,13 @@ impl AcpTurns {
             }
         }
         let run = self
-            .run(view, sent, record, background, environment, cancel)
+            .run(view, (sent, kind), record, background, environment, cancel)
             .await;
         // The agent's session holds the runtime options it opened with.
         if run.prompted {
+            if let Some(context) = context {
+                context.send();
+            }
             self.prompted = true;
             view.session.mark_turn_started();
         }
@@ -674,6 +721,11 @@ impl AcpTurns {
 struct TurnPrompt {
     save: PromptSave,
     sent: CliPrompt,
+    /// How the agent reads it.
+    kind: PromptKind,
+    /// The clients' context it carries, which the session holds until the
+    /// run sends it.
+    context: Option<UnsentContext>,
     record: PromptRecord,
 }
 
