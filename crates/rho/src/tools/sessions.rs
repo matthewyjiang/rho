@@ -30,6 +30,7 @@ use crate::{
 mod answer;
 mod control;
 mod linked;
+mod reply;
 
 pub(crate) use answer::listed;
 pub(crate) use control::queue_in_agent_budget;
@@ -285,6 +286,9 @@ impl Tool for Sessions {
                         .push("quiet_handoff".into());
                     action["description"] = format!("{} quiet_handoff: prompt the sole blocked reporter and end this automatic turn if successful. Use alone without text, only when nothing needs the user.", action["description"].as_str().unwrap_or_default()).into();
                 }
+                if self.lead_replies().is_some() {
+                    reply::extend_schema(&mut schema);
+                }
                 schema
             },
         }
@@ -315,6 +319,12 @@ impl Tool for Sessions {
             let invalid = |error: String| ToolError::new(ToolErrorKind::InvalidArguments, error);
             let handoff = (invocation.arguments()["action"] == "quiet_handoff")
                 .then(|| invocation.id().as_str().to_owned());
+            if invocation.arguments()["action"] == reply::ACTION {
+                if let Some(bots) = self.lead_replies() {
+                    let lead = rho_protocol::SessionId::new(self.current()?);
+                    return reply::prepare(bots.clone(), lead, invocation.arguments());
+                }
+            }
             let request = match Action::parse(invocation.into_arguments())
                 .map_err(|error| invalid(error.to_string()))?
             {
@@ -428,6 +438,11 @@ impl Tool for Sessions {
 }
 
 impl Sessions {
+    fn lead_replies(&self) -> Option<&crate::app::bot::BotRegistry> {
+        let inbox = self.binding.peers.get()?;
+        inbox.bots.as_ref().filter(|_| inbox.builtin_lead)
+    }
+
     /// The id of the session the tool serves.
     fn current(&self) -> Result<String, ToolError> {
         self.binding

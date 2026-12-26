@@ -324,7 +324,12 @@ impl Bots {
     }
 
     async fn say(&self, channel: ChannelId, me: AccountId, say: &Say) -> Result<(), Refused> {
-        let Say { ask, what, after } = say;
+        let Say {
+            ask,
+            what,
+            after,
+            of_lead,
+        } = say;
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
         let text = what.to_string();
@@ -334,7 +339,7 @@ impl Bots {
                 && to == Some(ask.message)
                 && match after {
                     Some(after) => message.id > *after,
-                    None => what.is_for_an_answer() || message.content == text,
+                    None => !of_lead && what.is_for_an_answer() || message.content == text,
                 }
         };
         let newest = api.messages(place, /*before*/ None).await?;

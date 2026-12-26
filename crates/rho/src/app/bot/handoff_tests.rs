@@ -1,13 +1,15 @@
 use crate::app::bot::{
     approval_ask,
+    approvals::Ended,
+    handoff::MOST_HANDED,
     session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
     work::MOST_OPEN_APPROVALS,
-    Asker, Refused, TurnWas,
+    Asker, Bots, Refused, TurnWas,
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotLevel, SessionId};
-use serde_json::json;
+use serde_json::{json, Value};
 
 // Covers: malformed targets, bots, history and stale decisions borrowing a human's work access.
 // Owner: the real channel tool host and bot authorization record
@@ -251,4 +253,135 @@ async fn a_live_mention_survives_the_history_read_once() {
     assert!(bots.next_ask(CHANNEL).unwrap().is_none());
     bots.say_owed(CHANNEL).await.unwrap();
     assert_eq!(fake.said(), ["Request withdrawn."]);
+}
+
+/// The bot, whose lead is `lead` and whose requests need no approval.
+async fn with_lead(fake: &Fake) -> Bots {
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_lead(CHANNEL, Some(SessionId::new("lead")))
+        .unwrap();
+    fake.require_work_approval(&bots, /*required*/ false);
+    bots
+}
+
+/// Sends the lead what waits for it, and returns the request's id.
+fn delivered(bots: &Bots, has_reply: bool) -> String {
+    let id = bots.requests(/*waiting*/ false).remove(0).0;
+    let chat = bots.chat().unwrap();
+    let claim = bots.claim_request(&id, /*waiting*/ false, chat).unwrap();
+    claim.sending(has_reply).unwrap();
+    assert!(claim.finish(Ended::Allowed).unwrap());
+    id.as_str().to_owned()
+}
+
+// Covers: a reply taken from another session than the designated lead, for a
+// request that an earlier Rho said has none, that the lead was told no way to
+// reply to, or whose channel, lead or asker changed; or refused after a restart
+// Owner: bot record
+#[tokio::test]
+async fn a_reply_counts_only_from_the_lead_that_may_still_send_it() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum But {
+        Restarted,
+        AnotherSession,
+        ReadyBefore,
+        HasNoReply,
+        LeadChanged,
+        AskerGone,
+    }
+    for but in [
+        But::Restarted,
+        But::AnotherSession,
+        But::ReadyBefore,
+        But::HasNoReply,
+        But::LeadChanged,
+        But::AskerGone,
+    ] {
+        let fake = Fake::start().await;
+        let bots = with_lead(&fake).await;
+        Box::pin(fake.propose(&bots, 201, "check")).await;
+        if but == But::ReadyBefore {
+            let mut saved: Value =
+                serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
+            let channel = &mut saved["bot"]["discord"]["channels"][CHANNEL.to_string()];
+            let request = channel["pending"][0].as_object_mut().unwrap();
+            request.remove("returns").unwrap();
+            std::fs::write(fake.file(), serde_json::to_vec(&saved).unwrap()).unwrap();
+        }
+        let bots = fake.bots();
+        let id = delivered(&bots, but != But::HasNoReply);
+        let lead = SessionId::new("lead");
+        match but {
+            But::LeadChanged => {
+                bots.set_lead(CHANNEL, /*lead*/ None).unwrap();
+                bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
+            }
+            But::AskerGone => bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap(),
+            But::Restarted | But::AnotherSession | But::ReadyBefore | But::HasNoReply => {}
+        }
+        let from = match but {
+            But::AnotherSession => SessionId::new("another"),
+            _ => lead,
+        };
+
+        let bots = fake.bots();
+        bots.no_turn_runs();
+        fake.connect(&bots);
+        let counted = bots.lead_replied(&from, &id, "On Monday.").unwrap();
+
+        assert_eq!(counted, but == But::Restarted, "{but:?}");
+        let over = bots.next_over(CHANNEL).unwrap();
+        assert_eq!(over.is_some(), counted, "{but:?}");
+    }
+}
+
+// Covers: requests that no lead replies to kept for ever, or a newer one, or a
+// reply not told yet, dropped for them
+// Owner: bot record
+#[tokio::test]
+async fn a_channel_keeps_its_newest_requests_and_every_reply() {
+    let fake = Fake::start().await;
+    let bots = with_lead(&fake).await;
+    let lead = SessionId::new("lead");
+    let mut ids = Vec::new();
+    for id in (0..=MOST_HANDED).map(|n| 201 + 10 * n as u64) {
+        Box::pin(fake.propose(&bots, id, "check")).await;
+        ids.push(delivered(&bots, /*has_reply*/ true));
+        if ids.len() == 1 {
+            assert!(bots.lead_replied(&lead, &ids[0], "First.").unwrap());
+        }
+    }
+
+    // The first had its reply, so the second went.
+    assert!(!bots.lead_replied(&lead, &ids[1], "Second.").unwrap());
+    assert!(bots.lead_replied(&lead, &ids[2], "Third.").unwrap());
+    assert!(bots
+        .lead_replied(&lead, &ids[MOST_HANDED], "Last.")
+        .unwrap());
+    let kept: Vec<_> = {
+        let state = bots.state();
+        let channel = &state.record.discord().unwrap().channels[&CHANNEL];
+        let replies = channel.handed.iter().filter_map(|it| it.reply.clone());
+        replies.collect()
+    };
+    assert_eq!(kept, ["First.", "Third.", "Last."]);
+}
+
+// Covers: a lead's reply that no turn could tell of lost without a word, as Rho
+// had already posted below the message that asked
+// Owner: bot record and Discord outbox
+#[tokio::test]
+async fn a_reply_that_no_turn_can_tell_of_is_not_lost_in_silence() {
+    let fake = Fake::start().await;
+    let bots = with_lead(&fake).await;
+    Box::pin(fake.propose(&bots, 201, "check")).await;
+    let id = delivered(&bots, /*has_reply*/ true);
+    bots.say_owed(CHANNEL).await.unwrap();
+    let lead = SessionId::new("lead");
+    assert!(bots.lead_replied(&lead, &id, "On Monday.").unwrap());
+    let over = bots.next_over(CHANNEL).unwrap().unwrap();
+    bots.cannot_tell(&over);
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["Message delivered.", "Couldn't answer."]);
 }

@@ -48,6 +48,7 @@ use tokio::sync::Notify;
 use self::reading::Reading;
 use crate::{
     app::{
+        bot::BotRegistry,
         mesh::{addressed::Addressed, store::Unlinker},
         prompt_content::longest_backtick_run,
         starter_report::{Report, ReportId, ReportKind},
@@ -72,6 +73,8 @@ const DETAIL_CHARS: usize = 160;
 #[derive(Clone, Default)]
 pub(crate) struct PeerInbox {
     pub(crate) builtin_lead: bool,
+    /// Takes the lead's replies to what the machine's bots sent it.
+    pub(crate) bots: Option<BotRegistry>,
     shared: Arc<Shared>,
 }
 
@@ -294,6 +297,7 @@ impl PeerInbox {
     pub(crate) fn for_agent(&self, agent: &crate::app::agent_binding::BoundAgent) -> Self {
         Self {
             builtin_lead: agent.builtin_lead(),
+            bots: self.bots.clone(),
             shared: self.shared.clone(),
         }
     }

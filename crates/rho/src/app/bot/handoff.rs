@@ -1,13 +1,48 @@
 //! Only a live, directly addressed human message can authorize a proposal.
+//! What comes back of one is only what the lead sends as its reply to it.
 
 use super::{
     addressed::by_person,
     discord::wire::Message,
     ids::AccountId,
-    record::{Discord, Level},
+    record::{Ask, Channel, Discord, Level},
+    work::shortened,
     Bots, ChannelId, Refused,
 };
+use crate::app::self_questions::QuestionId;
 use rho_protocol::SessionId;
+use serde::{Deserialize, Serialize};
+
+/// How many messages to its lead a channel keeps, so that ones the lead never
+/// replies to don't pile up.
+pub(super) const MOST_HANDED: usize = 20;
+
+/// A message the channel's lead has, until whoever asked for it heard the
+/// reply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Handed {
+    pub(super) id: QuestionId,
+    /// As [`super::work::Started::ask`].
+    pub(super) ask: Ask,
+    pub(super) task: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reply: Option<String>,
+}
+
+impl Channel {
+    pub(super) fn hand(&mut self, handed: Handed) {
+        if self.handed.len() >= MOST_HANDED {
+            if let Some(oldest) = self.handed.iter().position(|it| it.reply.is_none()) {
+                self.handed.remove(oldest);
+            }
+        }
+        self.handed.push(handed);
+    }
+
+    pub(super) fn take_back(&mut self, id: &QuestionId) {
+        self.handed.retain(|handed| handed.id != *id);
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct LiveRequest {
@@ -48,6 +83,26 @@ impl Discord {
 }
 
 impl Bots {
+    /// `lead` replies to message `id`. `false` if it is not open to it: a
+    /// channel forgets its messages once another lead is designated.
+    pub(super) fn lead_replied(
+        &self,
+        lead: &SessionId,
+        id: &str,
+        reply: &str,
+    ) -> Result<bool, Refused> {
+        self.change(|record, _| {
+            let channels = record.discord_mut()?.channels.values_mut();
+            let handed = channels
+                .filter(|channel| channel.lead.as_ref() == Some(lead))
+                .flat_map(|channel| &mut channel.handed)
+                .find(|handed| handed.id.as_str() == id && handed.reply.is_none());
+            Ok(handed
+                .map(|handed| handed.reply = Some(shortened(reply.to_owned())))
+                .is_some())
+        })
+    }
+
     pub(crate) fn lead(&self, channel: ChannelId) -> Result<Option<SessionId>, Refused> {
         self.readable()?;
         let state = self.state();

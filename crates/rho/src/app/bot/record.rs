@@ -240,6 +240,7 @@ impl Channel {
             expired: Vec::new(),
             pending: Vec::new(),
             works: Vec::new(),
+            handed: Vec::new(),
         }
     }
 }
@@ -435,6 +436,9 @@ pub(super) struct Channel {
     /// The work that was approved.
     #[serde(default)]
     pub(super) works: Vec<Started>,
+    /// The messages to the lead whose reply is still to come or to be told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) handed: Vec<super::handoff::Handed>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -473,6 +477,18 @@ impl PartialEq for Ask {
     fn eq(&self, other: &Self) -> bool {
         (self.message, self.thread, self.asker, self.level)
             == (other.message, other.thread, other.asker, other.level)
+    }
+}
+
+impl Ask {
+    /// It for a turn that tells how what it asked for ended, from which its
+    /// asker can't have more started.
+    pub(super) fn for_its_end(&self) -> Self {
+        Self {
+            live: None,
+            level: Level::Ask,
+            ..self.clone()
+        }
     }
 }
 
