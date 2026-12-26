@@ -209,10 +209,10 @@ pub(crate) fn agent_session_instructions(
                 .into_iter()
                 .map(|dir| dir.join("AGENTS.md"))
                 .collect();
-            let added = agent_instruction_paths(cwd, added_dirs, /*home*/ None);
-            home.map(crate::paths::user_agents_md)
+            let global = home.map(crate::paths::user_agents_md);
+            agent_instruction_paths(cwd, added_dirs, home)
                 .into_iter()
-                .chain(added.into_iter().filter(|path| !read.contains(path)))
+                .filter(|path| Some(path) == global.as_ref() || !read.contains(path))
                 .collect()
         }
     };
