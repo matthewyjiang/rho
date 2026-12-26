@@ -460,16 +460,6 @@ impl PullRequestInbox {
         Ok(Unwatched { pr, was_watched })
     }
 
-    /// Stops watching all of them, as [`Self::unwatch`] does one.
-    pub(crate) fn unwatch_all(&self) {
-        self.shared.update(|state| {
-            if let Some(entry) = state.sessions.get_mut(&self.session) {
-                entry.record.unwatch_all();
-                let _ = self.shared.save(&self.session, &entry.record);
-            }
-        });
-    }
-
     /// Links the PR `target` names ([`Self::resolve`]) as
     /// [`Self::link_named`] does.
     pub(crate) async fn link(

@@ -25,6 +25,7 @@
 //! - [`approvals`]: work that waits for the person's yes.
 //! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
 //!   without an answer.
+//! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!

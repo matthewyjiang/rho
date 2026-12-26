@@ -23,6 +23,7 @@ use crate::{
         },
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
+        triggers::By,
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
@@ -198,8 +199,8 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
     }
 }
 
-// Covers: a stop from the channel that leaves the work's turn, a process or a
-// pull request watch of it going; that waits for that process to end; or that
+// Covers: a stop from the channel that leaves the work's turn, a process, a
+// trigger, a pull request watch or its news of it going; that waits for that process to end; or that
 // tells work that never began as cancelled part way
 // Owner: daemon bot work
 #[tokio::test]
@@ -252,6 +253,19 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             let left = processes.start_as("sleep 300".into(), root.path(), None, task);
             left.await.unwrap();
             assert!(watches() && is_left());
+            let own = session_to_wire(session.id.clone());
+            let target = wire::TriggerTarget::Session {
+                session: own.clone(),
+            };
+            let trigger = wire::Trigger::new("later", "Look again.", target);
+            let saved = sessions.triggers().save(trigger, By::Agent(&own)).await;
+            saved.unwrap();
+            // Between turns, news would begin the next one.
+            if work == Work::Runs {
+                let wakes = &sessions.pull_requests;
+                wakes.fail_checks_for_tests(&forge, &["ci"], 1).await;
+                assert!(wakes.service().has_news(&session.id));
+            }
             if work == Work::IsBetweenTurns {
                 session.cancel_turn();
                 let ended = || !sessions.jobs.get(&session.job).unwrap().state.in_progress();
@@ -277,6 +291,9 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         assert_eq!(prompts_shown(&session), 1);
         let live = session.background.processes().unwrap().has_live_task();
         assert_eq!((live, watches()), (false, false), "{work:?}");
+        let has_news = sessions.pull_requests.service().has_news(&session.id);
+        let triggers = sessions.triggers().list().triggers.len();
+        assert_eq!((has_news, triggers), (false, 0), "{work:?}");
     }
 }
 
