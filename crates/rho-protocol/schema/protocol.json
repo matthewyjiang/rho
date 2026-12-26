@@ -1708,6 +1708,9 @@
       "oneOf": [
         {
           "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
             "channel": {
               "type": "string"
             },
@@ -1718,12 +1721,16 @@
           },
           "required": [
             "kind",
+            "bot_id",
             "channel"
           ],
           "type": "object"
         },
         {
           "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
             "channel": {
               "type": "string"
             },
@@ -1737,6 +1744,7 @@
           },
           "required": [
             "kind",
+            "bot_id",
             "channel",
             "session"
           ],
@@ -1744,6 +1752,9 @@
         },
         {
           "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
             "channel": {
               "type": "string"
             },
@@ -1754,6 +1765,7 @@
           },
           "required": [
             "kind",
+            "bot_id",
             "channel"
           ],
           "type": "object"
