@@ -75,7 +75,7 @@ rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord
 rho/bot/discord/remove cli: rho bot rm discord
-rho/bot/get cli: rho bot
+rho/bot/get cli: rho bot list
 rho/bot/linked/folder no: between machines
 rho/bot/linked/read no: between machines
 rho/bot/open cli: rho bot chat

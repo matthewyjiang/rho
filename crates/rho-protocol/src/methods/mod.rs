@@ -451,6 +451,12 @@ pub trait Method {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
     type Result: Serialize + DeserializeOwned + JsonSchema;
+
+    /// A capability the sending connection must advertise before these params
+    /// are safe to send. Older daemons can silently ignore unknown fields.
+    fn required_feature(_params: &Self::Params) -> Option<DaemonFeature> {
+        None
+    }
 }
 
 /// A notification the daemon sends, typed like [`Method`].
@@ -488,7 +494,7 @@ macro_rules! protocol {
     (@wire $params:ty, $wire:ty) => { $wire };
     (
         methods {
-            $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)?,)+
+            $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)? $([$feature:ident if $p:ident => $condition:expr])?,)+
         }
         notifications {
             $($notification:ident = $notification_name:ident: $notification_params:ty $(as $notification_wire:ty)?,)+
@@ -502,6 +508,9 @@ macro_rules! protocol {
                 const NAME: &'static str = $method_name;
                 type Params = $params;
                 type Result = $result;
+                $(fn required_feature($p: &Self::Params) -> Option<DaemonFeature> {
+                    ($condition).then_some(DaemonFeature::$feature)
+                })?
             }
         )+
         $(
@@ -645,20 +654,34 @@ protocol! {
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
         BotGet = BOT_GET: BotGetParams => BotState,
-        BotAdd = BOT_ADD: BotAddParams => BotState,
-        BotSet = BOT_SET: BotSetParams => BotSetResponse,
-        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
-        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
-        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval,
-        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
-        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
-        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
-        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
-        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
-        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
-        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
-        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
-        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
+        BotAdd = BOT_ADD: BotAddParams => BotState
+            [MultipleBots if p => p.additional],
+        BotSet = BOT_SET: BotSetParams => BotSetResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState
+            [MultipleBots if p => p.bot_id.is_some() || p.create_only],
+        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
         BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
         BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,

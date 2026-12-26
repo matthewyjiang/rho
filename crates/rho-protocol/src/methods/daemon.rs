@@ -756,6 +756,11 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Bot,
+    /// Bot snapshots carry stable machine-local IDs. Send those IDs on
+    /// management requests; older daemons would ignore them.
+    ///
+    /// NEXT_MAJOR(rho-protocol): require bot IDs without a capability check.
+    MultipleBots,
     /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
     /// with can use folders here.
     ///
