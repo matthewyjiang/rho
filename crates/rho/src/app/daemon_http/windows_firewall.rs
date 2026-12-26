@@ -432,7 +432,7 @@ mod probe {
             return false;
         }
         match read(Some(std::process::id()), READ_TIMEOUT).await {
-            Ok(Reading::Local(firewall)) => verdict(&firewall, listen) != Verdict::default(),
+            Ok(Reading::Local(firewall)) => verdict(&firewall, listen) != super::Verdict::default(),
             Ok(Reading::ManagedByPolicy) => true,
             Err(error) => {
                 tracing::debug!(error = %format!("{error:#}"), "could not read Windows Firewall's state");
