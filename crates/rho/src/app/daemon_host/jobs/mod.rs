@@ -186,6 +186,14 @@ pub(super) struct JobRecord {
     /// `None` for every other job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) started_by_machine: Option<rho_protocol::MachineStarter>,
+    /// The session whose subagent's this session job's session is, for one
+    /// a client opened again once the run ended: only what lists the job
+    /// reads it. Not `parent`, which would give that session's job the
+    /// questions, notices and marks of turns it didn't start. `None` for
+    /// other sessions and jobs, and in a record an earlier daemon wrote
+    /// until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) subagent_of: Option<rho_sdk::SessionId>,
     /// What a session job's turn under way, or its last, may do through
     /// session control (#1780): the session's own depth and the scope the
     /// request that started the turn asked for, held to `grant_limit` (see
@@ -693,6 +701,7 @@ impl JobRecord {
             parent,
             parent_address: None,
             started_by_machine: None,
+            subagent_of: None,
             grant: CallerContext::ROOT,
             grant_limit: None,
             admission: Admission::Immediate,

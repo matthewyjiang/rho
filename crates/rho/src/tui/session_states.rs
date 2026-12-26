@@ -82,9 +82,12 @@ pub(super) fn is_listed(is_bot_chat: bool, state: SessionState) -> bool {
 
 /// Whether another session, here or on a linked machine, or an agent there
 /// started the session of `job`. Its starter reads how its turns end, so
-/// only its asks call the person.
+/// only its asks call the person. Nobody else reads how those of a reopened
+/// subagent's session end, though it has a parent.
 pub(super) fn is_child(job: &JobSummary) -> bool {
-    job.parent.is_some() || job.parent_address.is_some() || job.started_by_machine.is_some()
+    let started =
+        job.parent.is_some() || job.parent_address.is_some() || job.started_by_machine.is_some();
+    started && !daemon_job::is_reopened_subagent(job)
 }
 
 /// The newest job of each session among `jobs`, oldest first as the daemon

@@ -35,4 +35,12 @@ impl Owner {
             Self::Forked(session) | Self::Delegated(session) => session,
         }
     }
+
+    /// The session that started the subagent, for a subagent's.
+    pub(super) fn subagent_of(&self) -> Option<&SessionId> {
+        match self {
+            Self::Delegated(session) => Some(session),
+            Self::Forked(_) => None,
+        }
+    }
 }
