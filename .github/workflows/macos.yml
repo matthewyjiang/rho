@@ -12,6 +12,8 @@ name: macOS
 #
 # Keep workflow_dispatch the only trigger and every job unconditional:
 # macos-batch.yml counts each finished run on main as a full one.
+#
+# Throwaway branch, never merged: also Windows, which has no run by hand.
 on:
   workflow_dispatch:
     inputs:
@@ -96,3 +98,36 @@ jobs:
           name: native-pty-macos-latest-1-artifacts
           path: ${{ runner.temp }}/rho-pty-native-artifacts/
           if-no-files-found: ignore
+
+  windows-clippy:
+    name: Windows clippy
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: ./.github/actions/rust
+      - name: Cache Cargo registry
+        uses: swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-tests-windows-latest
+          save-if: false
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  windows-unit:
+    name: Windows unit tests
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      suite: unit
+      targets: --lib
+      shards: '[1, 2, 3]'
+
+  windows-integration:
+    name: Windows integration tests
+    uses: ./.github/workflows/workspace-tests.yml
+    with:
+      os: windows-latest
+      suite: integration
+      targets: --bins --examples --test '*'
+      shards: '[1]'
