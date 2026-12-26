@@ -314,7 +314,7 @@ fn goes_again<T>(answer: &Result<T, DaemonFailure>, pinned: &Pinned) -> bool {
 
 async fn ask_configure(configure: Configure, attached: Option<(Arc<Link>, SessionId)>) -> Answered {
     let Some((link, session)) = unless_pinned_elsewhere(attached, &configure.pinned) else {
-        return Answered::Configure(configure, None);
+        return Answered::Configure(configure, /*answer*/ None);
     };
     let params = SessionConfigureParams {
         session,
@@ -365,7 +365,7 @@ async fn ask_prompt(mut prompt: Prompt, attached: Option<(Arc<Link>, SessionId)>
 
 async fn ask_rewind(rewind: Rewind, attached: Option<(Arc<Link>, SessionId)>) -> Answered {
     let Some((link, session)) = attached else {
-        return Answered::Rewind(rewind, None);
+        return Answered::Rewind(rewind, /*answer*/ None);
     };
     let (checkpoint, tip) = (rewind.checkpoint.clone(), rewind.tip.clone());
     let params = SessionRewindParams::new(session, checkpoint, tip);
