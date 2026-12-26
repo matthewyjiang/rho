@@ -37,7 +37,7 @@ impl BuiltJobs {
 /// [`crate::Service::watch_jobs`] returns one; the connection answers with
 /// the jobs the query lists, then sends what changed of them as a
 /// `rho/job/changed` notification.
-pub struct JobWatch(pub(super) Published);
+pub struct JobWatch(pub(super) Published, pub(super) Option<watch::Receiver<()>>);
 
 pub(super) enum Published {
     Undated(watch::Receiver<Arc<JobListResponse>>),
@@ -55,12 +55,20 @@ impl JobWatch {
     ///
     /// A minor cannot change what this takes.
     pub fn new(receiver: watch::Receiver<Arc<JobListResponse>>) -> Self {
-        Self(Published::Undated(receiver))
+        Self(Published::Undated(receiver), None)
     }
 
     /// A watch of lists that say when they were built.
     pub fn built(receiver: watch::Receiver<Arc<BuiltJobs>>) -> Self {
-        Self(Published::Built(receiver))
+        Self(Published::Built(receiver), None)
+    }
+
+    /// Notify local followers when the linked rows of the detailed session
+    /// list change. Never relayed to another machine.
+    #[must_use]
+    pub fn with_remote_sessions(mut self, changes: watch::Receiver<()>) -> Self {
+        self.1 = Some(changes);
+        self
     }
 }
 

@@ -54,7 +54,7 @@ async fn routes_close_once_their_routing_is_dropped() {
     for dropped in [Dropped::WhileWaiting, Dropped::BeforeItRan] {
         let (client, notifications) = connected(&shutdown).await;
         let routes = Arc::new(SessionRoutes::default());
-        let routing = Arc::clone(&routes).serve(notifications);
+        let routing = Arc::clone(&routes).serve(notifications, /*jobs*/ None);
         let mut held = routes
             .observe(&client, &SessionId::new("held"), within)
             .await

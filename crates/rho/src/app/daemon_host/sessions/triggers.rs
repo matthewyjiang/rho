@@ -33,9 +33,10 @@ use super::{
     ConfigStore, Sessions,
 };
 use crate::{
+    agent::AgentCatalog,
     app::triggers::{
-        Destination, HeldTrigger, Opened, Opening, Refused, Rights, TriggerHost, Triggers,
-        Undelivered, CLOCK_LOOK, START_GAP,
+        Destination, HeldTrigger, NewSession, Opened, Opening, Refused, Rights, TriggerHost,
+        Triggers, Undelivered, CLOCK_LOOK, START_GAP,
     },
     caller_context::{CallerContext, ModeCap, Scope},
     daemon::user_login::UserLogin,
@@ -76,6 +77,59 @@ struct Host {
 }
 
 impl TriggerHost for Host {
+    fn recover(&self, triggers: &Triggers, since: std::time::SystemTime) {
+        use crate::{
+            app::{session_events::persons_blocks, triggers::Activity},
+            session::Session,
+        };
+
+        let mut activity = Activity::default();
+        let boundary = since
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        for job in self.jobs.list() {
+            let Some(session) = job.subject.session() else {
+                continue;
+            };
+            let id = wire::SessionId::new(session.to_string());
+            let ran =
+                job.updated_at >= boundary && job.turn.as_ref().is_some_and(|turn| turn.began);
+            if !ran {
+                continue;
+            }
+            let rows = match Session::display_by_id(&job.workspace, id.as_str(), Some(since)) {
+                Ok(Some(rows)) => rows,
+                Ok(None) => continue,
+                Err(_) => {
+                    activity.active.insert(id.clone());
+                    activity.uncertain.insert(id);
+                    continue;
+                }
+            };
+            for row in rows {
+                let Some(at) = row.saved_at.filter(|at| *at / 1000 >= boundary) else {
+                    continue;
+                };
+                activity.active.insert(id.clone());
+                let from = match &row.message_origin {
+                    Some(wire::MessageOrigin::Session {
+                        id,
+                        machine: None,
+                        address: None,
+                        ..
+                    }) => Some(id.clone()),
+                    // A row from the checkpoint second can predate the
+                    // restriction. Only a strictly later person can clear it.
+                    None if at / 1000 > boundary && persons_blocks(&row).is_some() => None,
+                    _ => continue,
+                };
+                activity.messages.push((at, id.clone(), from));
+            }
+        }
+        triggers.recover_messages(activity);
+    }
+
     fn state(&self, session: &wire::SessionId) -> Option<wire::JobState> {
         let id = parse_session(session).ok()?;
         let job = match self.jobs.session_job(&id) {
@@ -150,6 +204,31 @@ impl TriggerHost for Host {
             grant,
             max_depth: self.settings.max_session_depth(),
             mode: opening.map_or(ModeCap::STRICTEST, |opening| opening.mode()),
+        })
+    }
+
+    fn find_agent<'a>(
+        &'a self,
+        folder: &'a Path,
+        agent: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            let unreadable =
+                |why: String| format!("could not read the agents in {}: {why}", folder.display());
+            let login = untrusting(self.login.environment().await);
+            let ambient = session_environment(&login).map_err(|error| error.message)?;
+            let (cwd, trust) = (folder.to_path_buf(), ambient.project_trusts());
+            let catalog =
+                tokio::task::spawn_blocking(move || AgentCatalog::discover(&cwd, trust)).await;
+            let catalog = catalog
+                .map_err(|error| unreadable(error.to_string()))?
+                .map_err(|error| unreadable(error.to_string()))?;
+            match catalog.find(agent) {
+                Ok(_) => Ok(()),
+                // Its file is there, but does not read.
+                Err(error) if error.path.is_file() => Err(error.to_string()),
+                Err(error) => Err(format!("{} in {}", error.message, folder.display())),
+            }
         })
     }
 
@@ -366,15 +445,7 @@ impl Sessions {
         let Undelivered { name, to } = run;
         let (opened, is_new) = match to {
             Destination::Session(session) => (self.wake_for_run(session).await, false),
-            Destination::New {
-                folder,
-                parent,
-                max_mode,
-                last: _,
-            } => {
-                let opened = self.new_for_run(&name, folder, parent, max_mode).await;
-                (opened, true)
-            }
+            Destination::New { session, last: _ } => (self.new_for_run(&name, session).await, true),
         };
         match opened {
             Ok(session) => {
@@ -409,24 +480,48 @@ impl Sessions {
         }
     }
 
-    /// A new session in `folder`, named after the trigger `name`. One an
-    /// agent's trigger starts is its session's child, so the agent gives it
-    /// no right its own `sessions new` could not, and opens in no mode more
-    /// permissive than `max_mode`, the one its session was in then.
-    async fn new_for_run(
-        &self,
-        name: &str,
-        folder: PathBuf,
-        parent: Option<wire::SessionId>,
-        max_mode: Option<ModeCap>,
-    ) -> Result<wire::SessionId, RpcError> {
+    /// The session `new`, named after the trigger `name`. One an agent's
+    /// trigger starts is its session's child, so the agent gives it no right
+    /// its own `sessions new` could not, and opens in no mode more permissive
+    /// than `max_mode`, the one its session was in then, nor in a named one
+    /// more permissive than a person chose for the sessions that one starts.
+    async fn new_for_run(&self, name: &str, new: NewSession) -> Result<wire::SessionId, RpcError> {
+        let NewSession {
+            folder,
+            agent,
+            permission_mode,
+            parent,
+            max_mode,
+        } = new;
+        // Here for its words, which the list shows: the opening refuses it too.
+        if let Some(agent) = &agent {
+            self.triggers.find_agent(&folder, agent).await?;
+        }
         let limit = self.triggers.mode_limit(parent.as_ref(), max_mode);
-        let query = SessionNewQuery::from(SessionNewParams {
+        let mode = match (permission_mode, &parent) {
+            (None, _) => None,
+            (Some(mode), None) => Some(ModeCap::from_wire(mode)),
+            (Some(mode), Some(parent)) => {
+                // Naming a mode takes the place of the one a person chose for
+                // the sessions this one starts, so that limits it here.
+                let chosen = self.linked_child_mode(parent).await?.map(ModeCap);
+                // Nor does its own grant let it start a session above its cap,
+                // which it may be above since a person raised its mode.
+                let starter = parse_session(parent)
+                    .ok()
+                    .and_then(|parent| self.job_writing(&parent))
+                    .and_then(|job| self.jobs.runs_under(&job));
+                let granted = starter.and_then(|starter| starter.grant.scope.max_mode);
+                let limits = [limit, chosen, granted].into_iter().flatten();
+                Some(limits.fold(ModeCap::from_wire(mode), ModeCap::lower))
+            }
+        };
+        let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: folder,
             // Hooks follow the setting, for an agent's trigger as far as its
             // session trusts them.
             environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
-            agent: None,
+            agent,
             setup: SessionSetup {
                 idle_wake: IdleWake::Turn,
                 ..SessionSetup::default()
@@ -435,6 +530,7 @@ impl Sessions {
             grant: limit.map(held_to),
             worktree: false,
         });
+        query.permission_mode = mode.map(|mode| mode.0.into());
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let session = Box::pin(self.open_new_for(query, Opener::Trigger))
             .await?

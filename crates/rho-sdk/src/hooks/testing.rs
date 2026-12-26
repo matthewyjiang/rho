@@ -15,8 +15,8 @@ use super::{
     event::HookEventKind,
     gate::PreToolUseRequest,
     payload::{
-        summarize_capability, BeforeToolUsePayload, HookPayload, HookPolicyOutcome, HookStopReason,
-        HookTool, RunCompletedPayload, ToolOutcomeRef,
+        HookPayload, HookPolicyOutcome, HookStopReason, HookTool, RunCompletedPayload,
+        ToolOutcomeRef,
     },
 };
 use crate::{
@@ -51,20 +51,26 @@ fn process_request(tool: &str, command: &str) -> CapabilityRequest {
 /// A `before_tool_use` envelope for `tool` running `command` through a shell.
 pub fn before_tool_use_envelope(tool: &str, command: &str) -> HookEnvelope {
     let request = process_request(tool, command);
-    let bounds = HookPayloadBounds::default();
-    let mut builder = HookEnvelopeBuilder::new(identity(), None, bounds);
-    let capability = summarize_capability(&request, bounds, builder.truncation());
-    let tool = HookTool::new(tool, Some("test-call".into()), bounds, builder.truncation());
-    builder.finish(HookPayload::BeforeToolUse(BeforeToolUsePayload {
-        tool,
-        capability,
-        policy: HookPolicyOutcome::Allow,
-    }))
+    HookEnvelopeBuilder::new(
+        identity(),
+        /*workspace_root*/ None,
+        HookPayloadBounds::default(),
+    )
+    .finish_before_tool_use(
+        &request,
+        request.source(),
+        Some("test-call"),
+        HookPolicyOutcome::Allow,
+    )
 }
 
 /// A `before_tool_use` request a gate under test can be handed directly.
 pub fn before_tool_use_request(tool: &str, policy: HookPolicyOutcome) -> PreToolUseRequest {
-    PreToolUseRequest::new(before_tool_use_envelope(tool, "git push --force"), policy)
+    PreToolUseRequest::new(
+        before_tool_use_envelope(tool, "git push --force"),
+        /*legacy_envelope*/ None,
+        policy,
+    )
 }
 
 /// An `after_tool_use` envelope reporting a successful call of `tool`.

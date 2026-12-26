@@ -6211,6 +6211,11 @@
           "type": "string"
         },
         {
+          "const": "linked_job_changes",
+          "description": "A linked machine may follow the jobs of sessions it started. Local\njob followers hear [`super::REMOTE_SESSIONS_CHANGED`].",
+          "type": "string"
+        },
+        {
           "const": "setup_models",
           "description": "It opens a new session on its [`super::SessionSetup::model`]. An\nearlier daemon ignores the field and opens the session on the\nconversation model, so a client sends the model as a\n[`super::SessionChange::Model`] with `setup` after the open instead.",
           "type": "string"
@@ -6498,6 +6503,11 @@
         {
           "const": "steer_mode_caps",
           "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "trigger_agent_and_mode",
+          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
           "type": "string"
         },
         {
@@ -9949,6 +9959,17 @@
         "holder": {
           "description": "Whose call started it: the name of the MCP server token its outside\nagent called with.",
           "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
         },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
@@ -20753,6 +20774,17 @@
             "null"
           ]
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -20793,6 +20825,10 @@
         "cwd",
         "updated_at"
       ],
+      "type": "object"
+    },
+    "RemoteSessionsChangedParams": {
+      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows.",
       "type": "object"
     },
     "ReplaceParams": {
@@ -31091,6 +31127,13 @@
     "Trigger": {
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
+        "agent": {
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
           "type": [
@@ -31113,6 +31156,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode its new sessions open in; absent for the one any new session\nthere gets. A save that names a [`TriggersSaveParams::session`] and a\nmode more permissive than that session's is refused. A saved one that\nthe daemon does not know counts as the strictest."
         },
         "prompt": {
           "type": "string"
@@ -36243,6 +36297,11 @@
     "rho/session/event": {
       "params": {
         "$ref": "#/$defs/SessionEventEnvelope"
+      }
+    },
+    "rho/session/remote_changed": {
+      "params": {
+        "$ref": "#/$defs/RemoteSessionsChangedParams"
       }
     },
     "rho/shared/changed": {

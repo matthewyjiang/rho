@@ -312,6 +312,7 @@ impl SessionControl {
             title: None,
             state: None,
             updated_at: unix_ms() / 1000,
+            job: None,
             detached_since: None,
         });
     }
