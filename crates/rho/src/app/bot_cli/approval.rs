@@ -50,7 +50,13 @@ async fn change(
                 .await
         }
     };
-    Ok(set.map(drop)?)
+    set?;
+    if what == BotApprovalName::Posts && !required {
+        eprintln!(
+            "The bot now posts there without showing you first. What others write can mislead it, so it could post something wrong or private."
+        );
+    }
+    Ok(())
 }
 
 /// Both settings of `channel`.
