@@ -288,7 +288,10 @@ pub(super) fn set_private_dir_permissions(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        const PRIVATE: u32 = 0o700;
+        if !has_mode(fs::metadata(path), PRIVATE) {
+            fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE))?;
+        }
     }
     #[cfg(not(unix))]
     {
@@ -301,13 +304,25 @@ pub(super) fn set_private_file_permissions(file: &fs::File) -> anyhow::Result<()
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        const PRIVATE: u32 = 0o600;
+        if !has_mode(file.metadata(), PRIVATE) {
+            file.set_permissions(fs::Permissions::from_mode(PRIVATE))?;
+        }
     }
     #[cfg(not(unix))]
     {
         let _ = file;
     }
     Ok(())
+}
+
+/// Whether a mode need not be set. Setting one waits for the file system's
+/// journal even when it changes nothing, and every list, lookup and save asks
+/// for modes that are right already.
+#[cfg(unix)]
+fn has_mode(metadata: std::io::Result<fs::Metadata>, mode: u32) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.is_ok_and(|metadata| metadata.permissions().mode() & 0o7777 == mode)
 }
 
 pub(super) fn workspace_key(cwd: &Path) -> String {
