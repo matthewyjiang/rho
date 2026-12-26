@@ -354,6 +354,7 @@ impl<'a> WireView<'a> {
                     options: Box::new(options),
                     agent: runtime.agent_id().to_string(),
                     runtime: crate::agent::AgentRuntime::Rho,
+                    hooks: Some(runtime.hooks_watch().clone()),
                 });
             }
         }

@@ -5,6 +5,7 @@
 //! files. Unknown keys are rejected so a typo cannot silently disable a hook.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -301,6 +302,28 @@ pub fn parse_hooks_file(
     project_root: Option<&Path>,
     canonical_tools: &[&str],
 ) -> Result<ParsedHooks, HookConfigError> {
+    let mut parsed = ParsedHooks::default();
+    for (_, read) in read_entries(path, contents, source, project_root, canonical_tools)? {
+        match read {
+            Ok(hook) => parsed.hooks.push(hook),
+            Err(error) => parsed.wrong.push(error),
+        }
+    }
+    Ok(parsed)
+}
+
+/// One `[[hook]]` as its file holds it, and the hook it is or why it is wrong.
+pub(super) type ReadEntry = (toml::Table, Result<HookDefinition, HookConfigError>);
+
+/// Every entry of one hooks file, in file order, as [`parse_hooks_file`]
+/// reads them.
+pub(super) fn read_entries(
+    path: &Path,
+    contents: &str,
+    source: HookSource,
+    project_root: Option<&Path>,
+    canonical_tools: &[&str],
+) -> Result<Vec<ReadEntry>, HookConfigError> {
     let raw: RawHooksFile = toml_text::from_str(contents)
         .map_err(|problem| HookConfigError::at_file(path, problem.to_string()))?;
     if raw.version != HOOKS_SCHEMA_VERSION {
@@ -315,29 +338,30 @@ pub fn parse_hooks_file(
 
     let document = toml_text::spanned(contents)
         .ok_or_else(|| HookConfigError::at_file(path, "the file could not be read"))?;
-    let mut parsed = ParsedHooks::default();
-    for (index, table) in raw.hook.iter().enumerate() {
+    let mut entries = Vec::new();
+    let mut accepted = BTreeSet::new();
+    for (index, table) in raw.hook.into_iter().enumerate() {
         let read = entry(path, contents, &document, index).and_then(|hook| {
-            let taken = |id: &str| parsed.hooks.iter().any(|existing| existing.id == id);
-            if taken(hook.id.get_ref().trim()) {
+            let id = hook.id.get_ref().trim();
+            if accepted.contains(id) {
                 return Err(HookConfigError::at_hook(
                     path,
-                    hook.id.get_ref().trim(),
+                    id,
                     "id",
                     "duplicate hook ID in this file",
                 ));
             }
-            validate(path, contents, hook, source, project_root, canonical_tools)
+            let hook = validate(path, contents, hook, source, project_root, canonical_tools)?;
+            accepted.insert(hook.id.clone());
+            Ok(hook)
         });
-        match read {
-            Ok(hook) => parsed.hooks.push(hook),
-            Err(error) => parsed.wrong.push(HookConfigError {
-                missing: missing_without(table),
-                ..error
-            }),
-        }
+        let read = read.map_err(|error| HookConfigError {
+            missing: missing_without(&table),
+            ..error
+        });
+        entries.push((table, read));
     }
-    Ok(parsed)
+    Ok(entries)
 }
 
 /// The entry at `index` of `contents`, whose ID [`is_hook_id`] accepts.

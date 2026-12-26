@@ -311,12 +311,10 @@ pub(crate) enum News {
 }
 
 impl News {
-    /// What `caller` hears of a turn it starts on `target`. Another
-    /// machine's daemon tells this one, which the result does not promise.
-    fn started(caller: &Caller, target: &Target) -> Self {
-        match (&caller.told, target) {
-            (Some(_), Target::Local) => Self::Started,
-            _ => Self::None,
+    fn started(caller: &Caller) -> Self {
+        match &caller.told {
+            Some(_) => Self::Started,
+            None => Self::None,
         }
     }
 }
@@ -369,7 +367,7 @@ impl SessionControl {
                 target,
                 workspace,
             } => {
-                news = News::started(caller, &target);
+                news = News::started(caller);
                 json(self.new_session(caller, params, target, workspace).await?)
             }
             CheckedCall::Prompt { params, at } => {
