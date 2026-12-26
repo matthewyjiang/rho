@@ -92,7 +92,7 @@ fn one_server_holds_the_watches() {
     assert_eq!(
         (second.is_some(), after.is_some()),
         (false, true),
-        "the lock is held while its file is open, and free after"
+        "the lock is free once it is dropped"
     );
 }
 

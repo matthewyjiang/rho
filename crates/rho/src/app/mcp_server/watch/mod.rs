@@ -38,7 +38,6 @@
 
 use std::{
     collections::HashMap,
-    fs::File,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -191,7 +190,7 @@ struct State {
     /// The task running each watch the book runs.
     tasks: HashMap<Key, AbortHandle>,
     /// The store's lock, held until [`Watches::close`].
-    lock: Option<File>,
+    lock: Option<store::WatchLock>,
 }
 
 impl State {
@@ -262,12 +261,7 @@ impl Watches {
             state.lock.take()
         };
         self.writer.close();
-        if let Some(held) = held {
-            // A process started meanwhile may hold a copy of the file.
-            if let Err(error) = fs2::FileExt::unlock(&held) {
-                tracing::warn!(%error, "could not give up the webhook watches");
-            }
-        }
+        drop(held);
     }
 
     /// The name news says it is from: the remote's the session is on, or

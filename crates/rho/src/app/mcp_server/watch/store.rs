@@ -96,6 +96,19 @@ pub(crate) enum DeliveryResult {
     Failed(String),
 }
 
+/// The store's lock, which the server that keeps it holds. Dropping it
+/// releases it at once.
+#[derive(Debug)]
+pub(crate) struct WatchLock(File);
+
+impl Drop for WatchLock {
+    /// Closing the file would not do: a program being started just then has
+    /// a copy of it until it runs.
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
 /// Where the file and its lock are.
 #[derive(Clone, Debug)]
 pub(crate) struct WatchStore {
@@ -116,9 +129,9 @@ impl WatchStore {
         self.dir.join(LOCK)
     }
 
-    /// Takes the store's lock for as long as the file is held, creating
-    /// the private directory first; `None` while another server holds it.
-    pub(crate) fn lock(&self) -> anyhow::Result<Option<File>> {
+    /// Takes the store's lock, creating the private directory first; `None`
+    /// while another server holds it.
+    pub(crate) fn lock(&self) -> anyhow::Result<Option<WatchLock>> {
         crate::daemon::create_private_dir(&self.dir)
             .with_context(|| format!("could not create {}", self.dir.display()))?;
         let path = self.lock_path();
@@ -130,7 +143,7 @@ impl WatchStore {
             .open(&path)
             .with_context(|| format!("could not open {}", path.display()))?;
         match FileExt::try_lock_exclusive(&file) {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(WatchLock(file))),
             Err(error)
                 if error.kind() == io::ErrorKind::WouldBlock
                     || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
