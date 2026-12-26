@@ -21,11 +21,15 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     let bots = fake.in_channel().await;
     bots.set_chat(&id("chat")).unwrap();
     let chat = bots.chat_session(&id("chat"));
-    let host = ToolHost::builder()
-        .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
-        .invocation_source(ToolInvocationSource::Model)
-        .build()
-        .unwrap();
+    // One host serializes calls. Two can race for the same private turn.
+    let client = || {
+        ToolHost::builder()
+            .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
+            .invocation_source(ToolInvocationSource::Model)
+            .build()
+            .unwrap()
+    };
+    let (host, other) = (client(), client());
     let call = |args| ToolHostCall::new(TOOL_NAME, args);
     let proposal = || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3"]}));
     host.invoke(call(json!({"text":"Example: tell John hi"})))
@@ -61,7 +65,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
             if let Some(old) = previous.replace(yes.clone()) {
                 assert!(pending.respond(old).is_err());
             }
-            assert!(host.invoke(proposal()).await.is_err());
+            assert!(other.invoke(proposal()).await.is_err());
             let answer = match decision {
                 "no" => no,
                 "agent" => yes.with_source(HostInputSource::Agent),
