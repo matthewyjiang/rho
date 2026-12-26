@@ -79,12 +79,13 @@ a.txt
     );
 }
 
-// Covers: binary and oversized files must not be scanned as text
+// Covers: skipped files are omitted in walks but diagnosed when named
 // Owner: pure unit (grep safety)
 #[test]
-fn skips_binary_and_oversized_files() {
+fn reports_skipped_files_only_when_named() {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("bin.dat"), b"a\0b\nx\n").unwrap();
+    std::fs::write(dir.path().join("bad.txt"), b"needle\n\xff").unwrap();
     let oversized = dir.path().join("huge.txt");
     {
         let file = std::fs::File::create(&oversized).unwrap();
@@ -96,6 +97,19 @@ fn skips_binary_and_oversized_files() {
     assert!(content.contains("ok.txt"), "{content}");
     assert!(!content.contains("bin.dat"), "{content}");
     assert!(!content.contains("huge.txt"), "{content}");
+    assert!(!content.contains("bad.txt"), "{content}");
+
+    for (path, reason) in [
+        ("bin.dat", "binary data"),
+        ("bad.txt", "invalid UTF-8"),
+        ("huge.txt", "5242881 bytes, over the 5242880-byte limit"),
+    ] {
+        let err = call_grep(&dir, json!({"pattern": "needle|x", "path": path})).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("could not search {path}: {reason}")
+        );
+    }
 }
 
 // Covers: files_with_matches must still honor MAX_FILE_BYTES when the first line hits
@@ -179,6 +193,11 @@ src/lib.rs
             "matching glob",
             json!({"pattern": "needle", "path": "src/lib.rs", "glob": "*.rs"}),
             matched,
+        ),
+        (
+            "no match in text",
+            json!({"pattern": "absent", "path": "src/lib.rs"}),
+            "no matches for 'absent' under src/lib.rs".to_string(),
         ),
         (
             "non-matching glob",
