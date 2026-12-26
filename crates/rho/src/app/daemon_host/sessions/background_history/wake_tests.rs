@@ -93,7 +93,7 @@ fn restart_hands_off_once() {
     let dir = TempDir::new().unwrap();
     let id = session_with_lost_task(dir.path());
     let first = BackgroundHistory::open(dir.path());
-    assert_eq!(first.sessions_with_lost_tasks(), [id.clone()]);
+    assert_eq!(first.sessions_with_lost_tasks(), std::slice::from_ref(&id));
     let next = BackgroundHistory::open(dir.path());
     assert!(next.sessions_with_lost_tasks().is_empty());
     let inbox = next.lost(&id);
