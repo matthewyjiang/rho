@@ -55,6 +55,7 @@ use rho_protocol::{MessageOrigin, RhoNotice};
 use rho_sdk::{SessionId, UserInput};
 
 use super::{
+    queue::CutOff,
     start::{Entered, StartedTurn},
     DaemonTurn, LoadedSession, OpenWith, Sessions, TurnSlot, TurnTask,
 };
@@ -88,6 +89,12 @@ impl RestartResumes {
 }
 
 impl Sessions {
+    /// Whether the interrupted turn continues on its own, either as a
+    /// resumed turn or by running its queued message again.
+    pub(super) fn goes_on(&self, id: &SessionId) -> bool {
+        self.restart_resumes.waits(id) || self.queues.cut_off(id) == Some(CutOff::RunsOn)
+    }
+
     /// Continues the turns of `sessions`, which the restart that ran this
     /// daemon interrupted, as clients attach to them. Call once, as the
     /// daemon starts.

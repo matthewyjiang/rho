@@ -766,16 +766,8 @@ impl Sessions {
         }
     }
 
-    /// Whether the turn a daemon's end cut short in session `id` goes on by
-    /// itself: as one a restart continues, or as another of its message.
-    pub(super) fn goes_on(&self, id: &SessionId) -> bool {
-        self.restart_resumes.waits(id) || self.queues.cut_off(id) == Some(CutOff::RunsOn)
-    }
-
-    /// Makes `session`'s turn `turn` owe its end to `prompter`, whose call
-    /// sent the message it runs before the daemon restarted, as
-    /// [`Self::owe_for_turn`] would have then. Call under `session`'s turn
-    /// lock, right after the turn started.
+    /// Restore the end notice owed to the message's pre-restart sender.
+    /// Call under the turn lock just after the new turn starts.
     pub(super) fn owe_after_restart(
         &self,
         session: &LoadedSession,
