@@ -768,7 +768,7 @@ async fn run_turn(
             let chat = chat.clone();
             Some(runtime.first_request(move || chat.private_request()))
         }
-        Some(crate::app::bot::BotSession::Channel(channel)) => {
+        Some(BotSession::Channel(channel)) => {
             let channel = channel.clone();
             Some(runtime.first_request(move || channel.owner_activity()))
         }
