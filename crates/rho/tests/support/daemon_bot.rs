@@ -167,8 +167,11 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
 #[tokio::test]
 async fn the_terminal_changes_one_approval_setting() {
     let sandbox = Sandbox::new();
+    // One daemon makes the private folder that the next finds the bot in.
+    let (mut first, _) = sandbox.spawn_daemon(sandbox.rho("echo"), &[]).await;
+    first.kill().unwrap();
+    first.wait().unwrap();
     let state = sandbox.isolated.rho_home().join("daemon");
-    std::fs::create_dir_all(&state).unwrap();
     let saved = serde_json::json!({"bot": {"name": "Pip", "face": "chat", "discord": {
         "application": "9", "account": "2", "owner": {"id": "1", "name": "matt"},
         "channels": {"100": {
