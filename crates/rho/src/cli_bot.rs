@@ -77,8 +77,12 @@ pub enum BotCommand {
         channel: String,
         #[arg(value_enum, requires = "required")]
         what: Option<BotApprovalName>,
-        /// `on` or `off`.
-        #[arg(value_parser = clap::builder::BoolishValueParser::new())]
+        /// Whether it needs your approval.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
         required: Option<bool>,
     },
     /// Let the bot read a folder for a channel. A lead's is its folder in

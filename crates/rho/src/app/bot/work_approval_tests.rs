@@ -62,7 +62,20 @@ fn shown(bot: &Bots, id: ChannelId) -> BotChannel {
         .unwrap()
 }
 
-// Covers: existing channels losing approval on upgrade, or accepting an incomplete write.
+// Covers: a write that leaves out what it changes, or what the owner saw.
+// Owner: bot settings compatibility
+#[test]
+fn an_incomplete_approval_change_is_refused() {
+    let update = json!({"bot_id":"bot", "channel":"100", "revision":"seen", "required":false});
+    serde_json::from_value::<BotChannelWorkApprovalParams>(update.clone()).unwrap();
+    for key in ["bot_id", "channel", "revision", "required"] {
+        let mut incomplete = update.clone();
+        incomplete.as_object_mut().unwrap().remove(key);
+        assert!(serde_json::from_value::<BotChannelWorkApprovalParams>(incomplete).is_err());
+    }
+}
+
+// Covers: existing channels losing approval on upgrade.
 // Owner: bot settings compatibility
 #[tokio::test]
 async fn approval_defaults_to_required_and_round_trips() {
@@ -84,12 +97,6 @@ async fn approval_defaults_to_required_and_round_trips() {
         legacy.as_object_mut().unwrap().remove(setting.field());
         let legacy = serde_json::from_value(legacy).unwrap();
         assert_eq!(setting.of(&legacy), None);
-        let update = json!({"bot_id":bot.id().to_string(), "channel":CHANNEL.to_string(), "revision":initial.revision, "required":false});
-        for key in ["bot_id", "channel", "revision", "required"] {
-            let mut incomplete = update.clone();
-            incomplete.as_object_mut().unwrap().remove(key);
-            assert!(serde_json::from_value::<BotChannelWorkApprovalParams>(incomplete).is_err());
-        }
         let kept = other.shown(&bot);
         setting
             .set(&bot, CHANNEL, &initial, /*required*/ false)

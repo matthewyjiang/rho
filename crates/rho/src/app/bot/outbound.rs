@@ -1,4 +1,5 @@
-//! A linked message prepared for one private decision. Never a channel turn.
+//! A linked message prepared for one send, which its owner confirms unless they
+//! turned that off for the channel. Never a channel turn.
 
 use std::{
     fmt::Write as _,
@@ -109,25 +110,24 @@ impl Bots {
                 format!("{:024x}", rand::random::<u128>() >> 32),
             ),
         };
-        if !current() || !outbound.linked() {
-            return Err(outbound.changed().to_owned());
+        if !current() {
+            return Err(CHANGED.to_owned());
         }
+        outbound.linked()?;
         Ok(outbound)
     }
 }
 
 impl Outbound {
-    fn linked(&self) -> bool {
+    /// Whether the route and the owner's choice still stand, or what changed.
+    fn linked(&self) -> Result<(), &'static str> {
         let state = self.bots.state();
         let live = &state.live;
-        let Ok(discord) = state.record.discord() else {
-            return false;
-        };
-        let Some(room) = discord.channels.get(&self.channel) else {
-            return false;
-        };
+        let discord = state.record.discord().map_err(|_| CHANGED)?;
+        let room = discord.channels.get(&self.channel).ok_or(CHANGED)?;
         let verified = &self.audience;
-        live.api
+        let same_route = live
+            .api
             .as_ref()
             .is_some_and(|api| Arc::ptr_eq(api, &self.api))
             && self.link.ptr_eq(&Arc::downgrade(&room.link))
@@ -140,28 +140,19 @@ impl Outbound {
             && !verified.username.trim().is_empty()
             && room.server.id == self.server
             && room.server.name == verified.server
-            && room.name == verified.channel
-            && room.post_approval == self.approval
+            && room.name == verified.channel;
+        if !same_route {
+            return Err(CHANGED);
+        }
+        if room.post_approval != self.approval {
+            return Err(APPROVAL_CHANGED);
+        }
+        Ok(())
     }
 
     /// Whether the owner must confirm it before [`Self::send`].
     pub(super) fn needs_approval(&self) -> bool {
         self.approval.required
-    }
-
-    /// What says why it is not [`Self::linked`] any more.
-    fn changed(&self) -> &'static str {
-        let state = self.bots.state();
-        let discord = state.record.discord().ok();
-        match discord.and_then(|discord| discord.channels.get(&self.channel)) {
-            Some(room)
-                if self.link.ptr_eq(&Arc::downgrade(&room.link))
-                    && room.post_approval != self.approval =>
-            {
-                APPROVAL_CHANGED
-            }
-            _ => CHANGED,
-        }
     }
 
     pub(super) fn preview(&self) -> String {
@@ -194,12 +185,12 @@ impl Outbound {
         self,
         current: impl Fn() -> bool + Send + Sync,
     ) -> Result<String, String> {
-        let authorized = || current() && self.linked();
+        let authorized = || current() && self.linked().is_ok();
         let verified = self
             .api
             .audience(self.server, self.channel, &self.post.mention, &authorized)
             .await
-            .map_err(|why| format!("{} {why}", self.changed()))?;
+            .map_err(|why| format!("{} {why}", self.linked().err().unwrap_or(CHANGED)))?;
         if verified != self.audience {
             return Err(CHANGED.to_owned());
         }
