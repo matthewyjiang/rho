@@ -132,6 +132,7 @@ pub(crate) use check::{ActedOn, Checked};
 pub(crate) use delivery::{messaged, unanswered};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
+use driven::Admission;
 pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
@@ -612,47 +613,30 @@ impl SessionControl {
             Arc::clone(admission.entry(holder.clone()).or_default())
         };
         let admitted = lock.lock_owned().await;
-        let mine = self
-            .driven
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .of(holder);
-        let running = self.running_of(&mine).await?;
-        // Its admission lock keeps the holder's own starts out of
-        // `running`'s blind spot, so its ended sessions leave at once.
-        let mine = self
-            .driven
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .keep_running(holder, &running);
-        self.prune_others(holder);
-        // A session whose turn already runs starts no new one: the daemon
-        // refuses that prompt itself.
-        let adds = adding.is_none_or(|at| {
-            at.addressed()
-                .is_none_or(|session| !mine.contains(&session))
+        let adding = adding.and_then(Routed::addressed);
+        let limit = caller.limits.max_sessions;
+        let admission = driven::admit(&self.driven, holder, adding.as_ref(), limit, async |mine| {
+            self.running_of(&mine).await
         });
-        let asked = u32::try_from(mine.len())
-            .unwrap_or(u32::MAX)
-            .saturating_add(u32::from(adds));
-        if let Some(limit) = caller
-            .limits
-            .max_sessions
-            .filter(|limit| adds && asked > *limit)
-        {
-            return Err(Refusal::Sessions {
-                holder: holder.clone(),
-                limit,
-                asked,
+        match admission.await? {
+            Admission::Unasked => {}
+            Admission::Asked => self.prune_others(holder),
+            Admission::Refused { limit, asked } => {
+                self.prune_others(holder);
+                return Err(Refusal::Sessions {
+                    holder: holder.clone(),
+                    limit,
+                    asked,
+                }
+                .into());
             }
-            .into());
         }
         Ok(admitted)
     }
 
     /// Drops, in the background, the ended sessions of every holder but
     /// `holder`, whose admission does its own: a holder that never calls
-    /// again, as a stdio server that exited, so leaves nothing behind. One
+    /// again, as a stdio server that exited, so does not stay for good. One
     /// prune runs at a time, off the admission, so no holder waits on
     /// another's machines.
     fn prune_others(&self, holder: &Holder) {
@@ -678,8 +662,8 @@ impl SessionControl {
                 .iter()
                 .flat_map(|seen| seen.sessions.iter().cloned())
                 .collect();
-            // A list that fails prunes nothing; the next admission tries
-            // again.
+            // A list that fails prunes nothing; the next admission that asks
+            // what runs tries again.
             if let Ok(running) = core.running_of(&sessions).await {
                 core.driven
                     .lock()
