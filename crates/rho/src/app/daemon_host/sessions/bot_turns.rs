@@ -342,8 +342,8 @@ impl Sessions {
 
     /// Starts a turn of `session` that `asker` asked for, on what `take`
     /// gives, and tells once the session has that. `take` runs once nothing
-    /// refuses a turn any more, and `None` from it starts none. Nor does a
-    /// `key` that an earlier one had.
+    /// refuses a turn any more, and `None` from it starts none. The caller
+    /// claims the work in `take`; `key` identifies its saved prompt.
     pub(super) fn start_bot_turn(
         &self,
         session: &Arc<LoadedSession>,
@@ -416,7 +416,6 @@ impl Sessions {
                     self.background_history.prompted(&session.id);
                     (turn, message, prompt)
                 }
-                // Sent before with its key. There is no wake wait.
                 Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait => {
                     return Ok(None)
                 }

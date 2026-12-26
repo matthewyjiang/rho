@@ -61,28 +61,27 @@ impl Queues {
     pub(super) fn open(state_dir: &Path, jobs: &JobRegistry, sessions: Weak<Sessions>) -> Self {
         let dir = state_dir.join("queues");
         let found = store::read_all(&dir);
-        let queues =
-            found
-                .queues
-                .into_iter()
-                .map(|(id, saved)| {
-                    let last = match jobs.session_job(&id) {
-                        SessionJob::Last(job) => job.turn,
-                        SessionJob::Busy(_) | SessionJob::New => None,
-                    };
-                    let queue = Queue {
-                        file: Some(QueueFile::of(&dir, &id)),
-                        sessions: Weak::clone(&sessions),
-                        state: Mutex::new(load::loaded(saved, last.as_ref())),
-                        moved: Notify::new(),
-                    };
-                    // Clears the mark to run on before anything runs.
-                    queue.save(&queue.lock(), /*run_on*/ false).unwrap_or_else(|error| {
+        let queues = found
+            .queues
+            .into_iter()
+            .map(|(id, saved)| {
+                let last = match jobs.session_job(&id) {
+                    SessionJob::Last(job) => job.turn,
+                    SessionJob::Busy(_) | SessionJob::New => None,
+                };
+                let queue = Queue {
+                    file: Some(QueueFile::of(&dir, &id)),
+                    sessions: Weak::clone(&sessions),
+                    state: Mutex::new(load::loaded(saved, last.as_ref())),
+                    moved: Notify::new(),
+                };
+                // Clears the mark to run on before anything runs.
+                if let Err(error) = queue.save(&queue.lock(), /*run_on*/ false) {
                     tracing::error!(session = %id, %error, "could not save a session's queue");
-                });
-                    (id, Arc::new(queue))
-                })
-                .collect();
+                }
+                (id, Arc::new(queue))
+            })
+            .collect();
         Self {
             dir,
             sessions,
