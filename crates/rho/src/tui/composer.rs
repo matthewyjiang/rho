@@ -450,6 +450,7 @@ impl App {
     }
 
     pub(super) fn input_changed(&mut self) {
+        self.unsent_command = None;
         self.input_ui.set_command_palette_dismissed(false);
         self.input_ui.set_file_palette_dismissed(false);
         self.clamp_command_selection();
