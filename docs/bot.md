@@ -133,6 +133,8 @@ rho bot lead agents            # check the destination
 rho bot lead agents --rm       # stop accepting handoffs
 ```
 
+The lead must accept daemon turns and match the current built-in lead definition. A custom agent called `lead` doesn't count. After an upgrade, a lead that kept older instructions may no longer qualify. Choose another eligible local lead and check the destination again. A busy lead can't take a message; wait until it's idle before asking again.
+
 While the bot is connected, a person with `work` access can mention it directly in the channel: `@Pip handoff: Check why the nightly test failed.` Start a new text message, not a reply, thread or attachment. The bot doesn't take handoffs from other bots, from history or through its model.
 
 In the bot's private Rho chat, check the Discord account, channel, local lead ID and full escaped message. Allow once to send just that message, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination, lowering access or restarting the daemon cancels pending requests. If delivery fails, send a new request.
