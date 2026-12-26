@@ -152,7 +152,7 @@ fn read_stdin() -> anyhow::Result<String> {
 }
 
 /// Two lines a trigger: its name, when it runs and how it stands, then where
-/// it runs and when it does and did. A third says what went wrong.
+/// it runs and when it does and did. A third says what went wrong, or why it asks.
 fn text<Z: chrono::TimeZone>(list: &TriggerList, now: u64, zone: &Z) -> String {
     if list.triggers.is_empty() {
         return "no triggers\n".to_owned();

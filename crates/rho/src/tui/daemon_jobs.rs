@@ -207,7 +207,7 @@ pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&
 pub(super) fn shows_on_rail(job: &JobSummary, now: u64) -> bool {
     let working = match job.kind {
         // Between turns, one still waits on a person while its
-        // subagent's question does.
+        // subagent's question does, or something on its surfaces.
         JobKind::Session => job.state.in_progress() || daemon_job::waits_on(job).is_some(),
         JobKind::Subagent | JobKind::Workflow => may_still_change(job.state),
         // `JobKind` is non-exhaustive.

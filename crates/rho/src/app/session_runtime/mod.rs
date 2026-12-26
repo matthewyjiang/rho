@@ -248,8 +248,8 @@ pub(crate) struct SessionRuntime {
     opening_notices: Vec<String>,
     /// A card the next turn shows the person, for the same reason.
     opening_card: Option<Box<NotificationRow>>,
-    /// The problems with other models' prompt files already reported.
-    reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
+    /// What [`Self::report_prompt_problems`] already reported.
+    reported_prompt_problems: Vec<String>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
@@ -319,7 +319,7 @@ impl SessionRuntime {
             unsaved_compaction: false,
             opening_notices: Vec::new(),
             opening_card: None,
-            reported_model_prompts: Vec::new(),
+            reported_prompt_problems: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
@@ -327,25 +327,35 @@ impl SessionRuntime {
             started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
         };
-        runtime.report_ignored_model_prompts();
+        runtime.report_prompt_problems();
         runtime
     }
 
-    /// Tells the person, with the next turn, which other models' prompt files
-    /// the prompt just installed ignored, each problem once a session. A
-    /// subagent only logs them, not to repeat its parent's: a parent that
-    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// Tells the person, with the next turn, which files the session's prompt
+    /// lacks: the other models' prompt files it ignored and the AGENTS.md
+    /// files that could not be read, each problem once a session. A subagent
+    /// only logs them, not to repeat its parent's: a parent that never reads
+    /// the model prompts, as one on another runtime, tells nobody, but
     /// `rho doctor` lists them all the same.
-    fn report_ignored_model_prompts(&mut self) {
-        for problem in std::mem::take(&mut self.built.prompt.ignored) {
-            if self.reported_model_prompts.contains(&problem) {
+    fn report_prompt_problems(&mut self) {
+        let ignored = std::mem::take(&mut self.built.prompt.ignored)
+            .into_iter()
+            .map(|problem| format!("ignored {problem}"));
+        let unread = self
+            .built
+            .prompt_template
+            .iter()
+            .flat_map(|template| template.unread_instructions())
+            .map(ToString::to_string);
+        for problem in ignored.chain(unread) {
+            if self.reported_prompt_problems.contains(&problem) {
                 continue;
             }
-            tracing::warn!("ignored {problem}");
+            tracing::warn!("{problem}");
             if self.build.run.role.parent().is_none() {
-                self.opening_notices.push(format!("ignored {problem}"));
+                self.opening_notices.push(problem.clone());
             }
-            self.reported_model_prompts.push(problem);
+            self.reported_prompt_problems.push(problem);
         }
     }
 

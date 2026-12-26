@@ -76,7 +76,7 @@ rho triggers add ci-main "CI failed on main. Find out why and tell me how to fix
   --check 'gh run list --branch main --status failure --limit 20 --json url --jq ".[].url"'
 ```
 
-For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it. The runs of the last 24 hours still count. The list then shows `up to 200 a day`.
+For a trigger you already have, give its whole command again, with `--session` if it runs in one. It then counts as yours, also if an agent added it, so its new sessions are no longer held to [that agent's permission mode](#what-an-agent-may-do). The runs of the last 24 hours still count. The list then shows `up to 200 a day`.
 
 Only a person can set it. Pausing and resuming keep it. A trigger that is added again without it, by you or an agent, is back at 50.
 
@@ -116,6 +116,6 @@ A program an agent starts keeps its `RHO_SESSION_ID`, and so does what you later
 
 This is a rule for agents, not a sandbox: a command runs as your user. What a session may run at all is up to its [permission mode](/configuration/permissions).
 
-A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one.
+A run has the permissions of the session it runs in, and shares the [agent budget](/daemon#subagents) when it gets a new one. For a trigger an agent added, the new sessions are never more permissive than that agent's session was when it added or last changed the trigger. So one added in Supervised opens them in Supervised at most, and when a run waits for your approval there, the list says `Supervised, as its session was`. They start and prompt no session in a more permissive mode either. A trigger you add or change yourself has no such limit. For one an agent added before Rho kept this, the mode its session was last in counts, or Plan if that is unknown.
 
 A machine has at most 25 triggers, one runs at most once a minute, and at most 50 times in 24 hours unless [a person sets another limit](#let-one-run-more-often); a check that finds nothing new doesn't count, and neither does a run whose session couldn't be opened. Triggers that are due together start 2 seconds apart.
