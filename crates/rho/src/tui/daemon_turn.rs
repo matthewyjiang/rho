@@ -202,12 +202,14 @@ impl App {
         self.pending_input_changed();
         self.select_pending_recall_target();
         let turn = TurnPrompt::standard(prompt.prompt.clone(), prompt.display_prompt.clone());
-        let unattended = self
-            .info
-            .runtime
-            .bot
-            .as_ref()
-            .is_some_and(|talk| talk.channel.is_none());
+        // A queued private prompt isn't direct even if the terminal couldn't
+        // read the bot record when attaching to its workspace.
+        let unattended = crate::paths::rho_dir().ok().is_none_or(|home| {
+            matches!(
+                crate::paths::bot_place(self.info.session.daemon.workspace(), &home),
+                Some(crate::paths::BotPlace::Chat)
+            )
+        });
         if let Err(error) = self
             .request_daemon_prompt(&turn, &prompt.media, PromptAuthor::Person, unattended)
             .await
