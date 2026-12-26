@@ -113,9 +113,9 @@ impl Sessions {
             let prepared = if answered.allowed {
                 match self.lead_recipient(lead).await {
                     Ok(recipient) => bot
-                        .handoff_text(&answered.approval)
+                        .verify_handoff(&answered.approval)
                         .await
-                        .map(|text| (recipient, text))
+                        .map(|()| recipient)
                         .map_err(|_| {
                             Ended::Closed(
                                 "the original Discord message changed or is unavailable".to_owned(),
@@ -126,7 +126,7 @@ impl Sessions {
             } else {
                 Err(Ended::Refused)
             };
-            let (channel, ask) = session
+            let (channel, ask, text) = session
                 .change_inputs(|inputs| {
                     let taken =
                         bot.consume_handoff(&session.id, &answered.question, &answered.approval)?;
@@ -136,7 +136,7 @@ impl Sessions {
                 .map_err(not_counted)?;
             let ended = match prepared {
                 Err(ended) => ended,
-                Ok((recipient, text)) => match self.deliver_to_lead(&recipient, text) {
+                Ok(recipient) => match self.deliver_to_lead(&recipient, text) {
                     Ok(()) => Ended::Allowed,
                     Err(error) => lead_failure(&error),
                 },

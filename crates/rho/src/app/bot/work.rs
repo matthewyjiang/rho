@@ -42,6 +42,8 @@ pub(super) struct Wanted {
     #[serde(flatten)]
     project: Project,
     task: String,
+    #[serde(default)]
+    source: Option<super::handoff::Source>,
 }
 
 /// Where work may run.
@@ -228,6 +230,14 @@ impl OverWork {
 }
 
 impl Channel {
+    pub(super) fn invalidate_unstarted(&mut self, account: Option<super::ids::AccountId>) {
+        for started in &mut self.works {
+            if started.told != Told::Yes && account.is_none_or(|who| who == started.ask.asker) {
+                started.ask.level = Level::None;
+            }
+        }
+    }
+
     pub(super) fn has_work_to_tell(&self) -> bool {
         self.works.iter().any(|started| started.over.is_some())
     }
@@ -235,17 +245,22 @@ impl Channel {
     /// The turn that answered `ask` ended. What it wanted is asked for now,
     /// in the mode `modes` give it, if they are known.
     pub(super) fn ask_for_wanted(&mut self, ask: &Ask, wanted: Vec<Wanted>, modes: Option<Modes>) {
-        for Wanted { project, task } in wanted {
+        for Wanted { project, task, source } in wanted {
             let Some(mode) = modes.map(|modes| modes.of(&project)) else {
                 self.say(ask.clone(), Sentence::NotStarted);
                 continue;
             };
+            if mode == PermissionMode::Plan || !source.as_ref().is_some_and(|source| source.current(self)) {
+                self.say(ask.clone(), Sentence::NotStarted);
+                continue;
+            }
             let Project { folder, there, .. } = project;
             let work = Work {
                 folder,
                 there,
                 task,
-                mode,
+                mode: PermissionMode::Supervised,
+                source,
             };
             self.ask_for(ask.clone(), work);
         }
@@ -279,6 +294,9 @@ impl Discord {
     /// The work of `session`, as [`Bots::still_allowed`] has it.
     fn allowed(&self, session: &str) -> Result<(ChannelId, &Started), Refused> {
         let (id, channel, started) = self.started(session)?;
+        if started.ask.level == Level::None || started.told != Told::Yes && started.work.source.as_ref().is_some_and(|source| !source.current(channel)) {
+            return Err(Refused::MayNotStart);
+        }
         if self.level(id, started.ask.asker) != Level::Work {
             return Err(Refused::MayNotStart);
         }
@@ -371,6 +389,9 @@ impl Bots {
             }
             let channel = discord.channels.get_mut(&channel);
             let channel = channel.ok_or(Refused::NotAdded)?;
+            let source = channel.live_requests.get(&ask.asker)
+                .filter(|source| source.message == ask.message && source.current(channel) && ask.thread.is_none())
+                .ok_or(Refused::MayNotStart)?.clone();
             let open = channel.open_approvals_of(ask.asker);
             let answering = channel.answering.as_mut();
             let answering = answering.filter(|answering| answering.ask == *ask);
@@ -378,7 +399,9 @@ impl Bots {
             if open + wanted.len() >= MOST_OPEN_APPROVALS {
                 return Err(Refused::TooManyOpen);
             }
+            if !source.required && !wanted.is_empty() { return Err(Refused::MayNotStart); }
             wanted.push(Wanted {
+                source: Some(source),
                 project,
                 task: task.to_owned(),
             });

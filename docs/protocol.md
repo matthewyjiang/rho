@@ -1670,7 +1670,7 @@ What the bot may do only once its person approved it is an `approval` in its pri
 
 An `action` of the `kind` `start_work` waits across daemon restarts and starts a session in a new worktree. It has the `folder` as a person reads it, the linked `machine` it is on, absent for this one, the whole `task`, and the `mode` the session runs in. The daemon writes out whatever in these texts would hide or reorder some of them, so a client shows them as they are. For a `kind` a client doesn't know, the approval's `reason` says all of it.
 
-An `action` of the `kind` `handoff` names the existing local `lead` session ID, the Discord `message` ID and the complete quoted and escaped `request`. Show the full reason before accepting an answer. Approval forwards that message once, not the lead's output. Restarting the daemon, changing the destination or revoking access cancels pending handoffs. A questionnaire answer confirming an outbound Discord post cannot approve a handoff.
+An `action` of the `kind` `handoff` names the `bot_id`, existing local `lead` session ID, Discord `message` ID, original `request` and proposed `task`. Both texts are quoted and escaped. Show the full reason before accepting an answer. Approval forwards only the proposed task once, not the lead’s output. Restarting the daemon, changing the destination or revoking access cancels pending handoffs. A questionnaire answer confirming an outbound Discord post cannot approve a handoff.
 
 A `notification` card with the subject `bot_approval` says how it ended. Another one follows if the work then stopped without an answer or never began.
 

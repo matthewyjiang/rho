@@ -224,8 +224,9 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             lead: None,
-            last_handoff: None,
+            live_requests: BTreeMap::new(),
             handoffs: Vec::new(),
+            direct_work: Vec::new(),
             approvals: Vec::new(),
             works: Vec::new(),
         }
@@ -379,13 +380,15 @@ pub(super) struct Channel {
     pub(super) limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lead: Option<rho_protocol::SessionId>,
-    /// Live handoffs can arrive before the catch-up read. Advancing `noticed`
-    /// for one would skip ordinary questions still in that history.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) last_handoff: Option<MessageId>,
+    /// The latest eligible live mention per writer, never restored from history.
+    #[serde(skip)]
+    pub(super) live_requests: BTreeMap<AccountId, super::handoff::Source>,
     /// Never restore authority or store the Discord text across restarts.
     #[serde(skip)]
     pub(super) handoffs: Vec<super::handoff::Handoff>,
+    /// Requests that need no initial decision expire with this daemon.
+    #[serde(skip)]
+    pub(super) direct_work: Vec<Approval>,
     /// The work asked for here that waits for a yes.
     #[serde(default)]
     pub(super) approvals: Vec<Approval>,
@@ -436,6 +439,7 @@ impl Discord {
         for channel in self.channels.values_mut() {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
+                channel.live_requests.clear();
                 channel.handoffs.clear();
                 channel.owes_nobody(before);
                 channel.end_talk();

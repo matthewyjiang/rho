@@ -350,6 +350,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
         let chat = chat.await.unwrap();
         assert_eq!(sessions.loaded_mode(&chat.id), Some(chat_in));
         let work = Work {
+            source: None,
             folder: shop.clone(),
             there: None,
             task: "Fix the door".to_owned(),

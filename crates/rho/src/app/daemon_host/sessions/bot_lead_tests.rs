@@ -115,7 +115,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
         (203, InputAnswer::AllowOnce),
         (204, InputAnswer::AllowOnce),
     ] {
-        fake.handoff(&bots, id, request);
+        Box::pin(fake.propose(&bots, id, request)).await;
         sessions.show_bot_approvals_now(&bots).await;
         sessions.show_bot_approvals_now(&other).await;
         let chat = sessions

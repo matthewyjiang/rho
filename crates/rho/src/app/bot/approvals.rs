@@ -50,6 +50,8 @@ pub(crate) struct Work {
     pub(crate) there: Option<There>,
     pub(crate) task: String,
     pub(crate) mode: PermissionMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<super::handoff::Source>,
 }
 
 /// The linked machine that work is on.
@@ -82,6 +84,9 @@ impl Work {
 impl Channel {
     /// `account` may ask for no work any more.
     pub(super) fn withdraw_work(&mut self, account: AccountId) {
+        self.live_requests.remove(&account);
+        self.direct_work.retain(|pending| pending.ask.asker != account);
+        self.invalidate_unstarted(Some(account));
         self.handoffs.retain(|pending| pending.ask.asker != account);
         let of = |approval: &Approval| approval.ask.asker == account;
         let approvals = std::mem::take(&mut self.approvals).into_iter();
@@ -102,7 +107,7 @@ impl Channel {
     /// How many questions of `account` wait for an answer.
     pub(super) fn open_approvals_of(&self, account: AccountId) -> usize {
         let of = |approval: &&Approval| approval.ask.asker == account;
-        self.approvals.iter().filter(of).count()
+        self.approvals.iter().chain(&self.direct_work).filter(of).count()
             + self
                 .handoffs
                 .iter()
@@ -113,7 +118,12 @@ impl Channel {
     /// Asks the person whether whoever wrote `ask` gets `work`.
     pub(super) fn ask_for(&mut self, ask: AtAsk, work: Work) {
         let id = QuestionId::generate();
-        self.approvals.push(Approval { id, ask, work });
+        let queue = if work.source.as_ref().is_some_and(|source| !source.required) {
+            &mut self.direct_work
+        } else {
+            &mut self.approvals
+        };
+        queue.push(Approval { id, ask, work });
     }
 }
 
@@ -185,11 +195,13 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
             lead,
             message,
             request,
+            task,
+            bot_id,
             ..
         },
     ) = (&approval.asker, &approval.action)
     {
-        reason = format!("Send this Discord message to existing local lead {lead}?\nAccount {} in channel {}, message {}.\nThe lead keeps its permissions. No result goes back.\nExact request (escaped): {request}", asker.id, asker.channel.id, message);
+        reason = format!("Send the proposed task to existing local lead {lead}?\nBot {bot_id}. Account {} in channel {}, message {}.\nThe lead keeps its permissions. No result goes back.\nOriginal message (escaped): {request}\nProposed task (escaped): {task}", asker.id, asker.channel.id, message);
     }
     ApprovalAsk {
         source: ApprovalSource::Rho,
@@ -289,11 +301,16 @@ fn line(approval: &BotApproval, how: &str, here: &str) -> String {
 impl Bots {
     /// What waits for a yes, as a client shows it.
     pub(crate) fn open_approvals(&self) -> Vec<(QuestionId, BotApproval)> {
+        self.requests(/*required*/ true)
+    }
+
+    pub(crate) fn requests(&self, required: bool) -> Vec<(QuestionId, BotApproval)> {
         let state = self.state();
         let discord = state.record.discord().into_iter();
         let shown = discord.flat_map(|discord| {
-            discord.channels.iter().flat_map(|(id, channel)| {
-                let approvals = channel.approvals.iter();
+            discord.channels.iter().flat_map(move |(id, channel)| {
+                let approvals = if required { &channel.approvals } else { &channel.direct_work };
+                let approvals = approvals.iter();
                 approvals
                     .map(|it| {
                         (
@@ -305,6 +322,7 @@ impl Bots {
                         channel
                             .handoffs
                             .iter()
+                            .filter(move |it| it.source.required == required && it.source.current(channel))
                             .map(|it| (it.id.clone(), it.approval.clone())),
                     )
             })
@@ -337,7 +355,7 @@ impl Bots {
             let state = self.state();
             let channels = &state.record.discord()?.channels;
             let waits = channels.iter().find_map(|(channel, added)| {
-                let asked = added.approvals.iter().find(|approval| approval.id == *id)?;
+                let asked = added.approvals.iter().chain(&added.direct_work).find(|approval| approval.id == *id)?;
                 Some((*channel, asked.work.clone()))
             });
             waits.ok_or(Refused::NotAsked)?
@@ -407,10 +425,12 @@ impl Deciding<'_> {
                 return Ok(false);
             };
             let is_it = |approval: &Approval| approval.id == self.id;
-            let Some(at) = channel.approvals.iter().position(is_it) else {
+            if session.is_some() && self.work.source.as_ref().is_some_and(|source| !source.current(channel)) { return Ok(false); }
+            let queue = if self.work.source.as_ref().is_some_and(|source| !source.required) { &mut channel.direct_work } else { &mut channel.approvals };
+            let Some(at) = queue.iter().position(is_it) else {
                 return Ok(false);
             };
-            let approval = channel.approvals.remove(at);
+            let approval = queue.remove(at);
             end(channel, approval);
             Ok(true)
         })
