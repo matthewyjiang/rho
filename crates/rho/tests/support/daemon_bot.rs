@@ -2,7 +2,7 @@
 
 use std::process::Stdio;
 
-use super::sessions::Sandbox;
+use super::sessions::{Sandbox, DEADLINE};
 
 // Covers: an agent talked into it lets someone ask the bot, or the bot read
 // a folder, or removes it; or can't take access away
@@ -128,25 +128,22 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
         survivor.bot.as_ref().unwrap().chat.as_ref(),
         Some(&opened.session)
     );
-    sandbox
-        .poll_until(
-            "the surviving bot alone on the original watch",
-            async || {
-                while let Some(event) = changes.recv().await {
-                    if let DaemonNotification::BotChanged(update) = event {
-                        assert!(update
-                            .bot
-                            .as_ref()
-                            .is_none_or(|bot| bot.chat.as_ref() != Some(&opened.session)));
-                        if update.bots == after.bots {
-                            return Some(());
-                        }
-                    }
+    tokio::time::timeout(DEADLINE, async {
+        while let Some(event) = changes.recv().await {
+            if let DaemonNotification::BotChanged(update) = event {
+                assert!(update
+                    .bot
+                    .as_ref()
+                    .is_none_or(|bot| bot.chat.as_ref() != Some(&opened.session)));
+                if update.bots == after.bots {
+                    return;
                 }
-                None
-            },
-        )
-        .await;
+            }
+        }
+        panic!("watch closed before removal");
+    })
+    .await
+    .expect("the surviving bot alone on the original watch");
     daemon.kill().unwrap();
     daemon.wait().unwrap();
     let _client = sandbox.start_daemon("echo").await;

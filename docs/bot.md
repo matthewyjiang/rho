@@ -64,7 +64,7 @@ rho bot add discord
 3. Open the link Rho prints to add the bot to a server. That takes the right to manage the server.
 4. Choose a channel, who has access there, and the folders the bot can read for it.
 
-The app must belong to you, not to a team. To replace its token, run the command again.
+Each bot needs its own Discord app. The app must belong to you, not to a team. To replace its token, run the command again.
 
 ### Who may do what
 
@@ -181,7 +181,7 @@ Each says what it deletes and asks first; `--yes` skips the question.
 | `rho bot rm discord` | that for every channel, and the token | the private chat and the memory |
 | `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
 
-Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. Until all is gone, you can't add a bot, Discord or a channel. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
 ## Your duties
 
