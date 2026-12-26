@@ -420,7 +420,7 @@ pub(super) struct Account {
 
 /// An account with a level @ the bot. There is one for each asker and place
 /// at a time, so nobody can make the list long by asking again.
-#[derive(Clone, Debug, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Ask {
     #[serde(skip)]
     pub(super) live: Option<super::handoff::LiveRequest>,
@@ -435,6 +435,7 @@ pub(crate) struct Ask {
 }
 
 // Losing permission to request work does not change which message a reply answers.
+impl Eq for Ask {}
 impl PartialEq for Ask {
     fn eq(&self, other: &Self) -> bool {
         (self.message, self.thread, self.asker, self.level)
