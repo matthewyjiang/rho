@@ -37,12 +37,14 @@ impl App {
             return;
         }
         self.surfaces.session = self.info.session.daemon.id().map(str::to_owned);
+        let live = self.is_live_call(&call);
+        self.surfaces.update_destinations(&surface, live);
         let entry = SurfaceEntry {
             call,
             surface,
             view: None,
         };
-        if self.is_live_call(&entry.call) {
+        if live {
             // A call that shows its surface while still open waits for the
             // user to act on it, so the keyboard goes there unless the user
             // is busy in the composer. A replay shows every call open
@@ -73,6 +75,7 @@ impl App {
         for entry in settled {
             self.insert_entry(&Entry::Surface(entry));
         }
+        self.surfaces.retain_live_calls();
     }
 
     /// Start the processor over, keeping expansion choices only within
@@ -84,6 +87,7 @@ impl App {
         {
             self.surfaces.store.begin_replay();
             self.surfaces.live.clear();
+            self.surfaces.destinations.clear();
             self.surfaces.focus = SurfaceFocus::Idle;
         } else {
             let session = self.info.session.daemon.id().map(str::to_owned);
@@ -151,7 +155,7 @@ impl App {
     /// Takes a new snapshot of each surface for the entry that draws it,
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
-    fn sync_surfaces(&mut self) {
+    pub(super) fn sync_surfaces(&mut self) {
         self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;
@@ -355,11 +359,14 @@ impl App {
         changed
     }
 
-    /// Moves the keyboard from the composer to the latest surface that
-    /// has a control, if `key` is the chord for it.
+    /// Go to the next waiting part, or the latest interactive surface.
     pub(in crate::tui) fn handle_surface_focus_chord(&mut self, key: KeyEvent) -> bool {
         if !is_focus_chord(key) {
             return false;
+        }
+        if let Some(destination) = self.surfaces.next_waiting(self.history.entries()).cloned() {
+            self.focus_waiting(destination);
+            return true;
         }
         let store = &self.surfaces.store;
         let surface = store
@@ -554,7 +561,8 @@ impl App {
     /// such as undo or paste image, cannot reach it by being left off.
     fn passes_surface(&self, key: KeyEvent) -> bool {
         let bindings = &self.info.runtime.keybindings;
-        (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
+        is_focus_chord(key)
+            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
             || bindings.search_transcript.matches(key)
             || bindings.jump_to_bottom.matches(key)
             || bindings.toggle_tool_output.matches(key)

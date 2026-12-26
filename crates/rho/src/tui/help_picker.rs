@@ -172,7 +172,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             "Alt+U",
             "Use surface",
-            "Move the keyboard to the latest form or card the ui tool showed in the transcript. Tab, Shift+Tab, and the arrow keys move between its controls. Enter or Space presses a button, toggles a choice, or edits a field. Left/Right move a slider or switch tabs. Esc returns to the composer.",
+            "Go to the next part that needs you, or the latest surface if none do. Tab, Shift+Tab, and the arrow keys move between its controls. Enter or Space presses a button, toggles a choice, or edits a field. Left/Right move a slider or switch tabs. Esc returns to the composer.",
         ),
         entry(
             cycle_streaming,

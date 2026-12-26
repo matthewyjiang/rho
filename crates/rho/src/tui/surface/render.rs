@@ -48,6 +48,8 @@ pub(super) const MAX_WIDTH: usize = 80;
 pub(in crate::tui) struct Block {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
+    /// The control and title row of each section actually drawn.
+    pub(super) sections: Vec<(usize, usize)>,
     pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
 }
 

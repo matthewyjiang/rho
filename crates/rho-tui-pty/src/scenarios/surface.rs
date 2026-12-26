@@ -571,6 +571,52 @@ pub(super) const BOARD: Scenario = Scenario::new(
     /*smoke*/ false,
 );
 
+pub(super) const NEXT_WAITING: Scenario = Scenario::new(
+    "surface_next_waiting",
+    "Alt+U reveals hidden questions in order and wraps instead of jumping to the latest control",
+    DEFAULT_SIZE,
+    &[
+        Step::WaitText {
+            text: "gpt-5.5",
+            timeout: STARTUP,
+        },
+        Step::SubmitText(concat!(
+            r#"fixture tools call [{"tool":"ui","arguments":{"surface":"board","express":""#,
+            r#"root = Column([group, send])\n"#,
+            r#"group = Collapsible(\"Settings\", Column([first, second]))\n"#,
+            r#"first = Collapsible(\"First question\", Text(\"First details\"), waits=true)\n"#,
+            r#"second = Collapsible(\"Second question\", Text(\"Second details\"), waits=true)\n"#,
+            r#"send = Button(Text(\"Send\"), action=Event(\"answers\"))"}}]"#,
+        )),
+        Step::WaitText {
+            text: "2 need you · Alt+U",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Alt('u')),
+        Step::WaitText {
+            text: "▾ First question",
+            timeout: STREAM,
+        },
+        Step::AssertText("▸ Second question"),
+        Step::AssertTextGone("2 need you · Alt+U"),
+        Step::Key(Key::Alt('u')),
+        Step::WaitText {
+            text: "▾ Second question",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Alt('u')),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "▸ First question",
+            timeout: STREAM,
+        },
+        Step::AssertText("▾ Second question"),
+        Step::Key(Key::Esc),
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+);
+
 /// One turn that shows two questions with one Send button, and runs until
 /// [`BOARD_RELEASE`].
 const SHOW_QUESTIONS: &str = concat!(

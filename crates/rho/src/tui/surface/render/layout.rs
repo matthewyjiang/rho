@@ -36,6 +36,12 @@ impl Block {
             self.focus = Some(top + range.start..top + range.end);
         }
         self.place(other.pictures, top, /*left*/ 0);
+        self.sections.extend(
+            other
+                .sections
+                .into_iter()
+                .map(|(stop, row)| (stop, top + row)),
+        );
         self.lines.extend(other.lines);
     }
 
@@ -71,6 +77,9 @@ impl Block {
     pub(super) fn framed(mut self, width: usize, border: Style, left: &'static str) -> Self {
         if width >= MIN_FRAMED {
             self.focus = self.focus.map(|range| range.start + 1..range.end + 1);
+            for (_, row) in &mut self.sections {
+                *row += 1;
+            }
             self.lines = framed(self.lines, width, border, left);
             let pictures = std::mem::take(&mut self.pictures);
             self.place(pictures, /*top*/ 1, left.chars().count());
@@ -91,6 +100,12 @@ impl Block {
                 joined.focus = Some(top + range.start..top + range.end);
             }
             joined.place(block.pictures, top, x);
+            joined.sections.extend(
+                block
+                    .sections
+                    .into_iter()
+                    .map(|(stop, row)| (stop, top + row)),
+            );
             for (line, row) in joined.lines.iter_mut().skip(top).zip(block.lines) {
                 let pad = x.saturating_sub(spans_display_width(&line.spans));
                 if pad > 0 {

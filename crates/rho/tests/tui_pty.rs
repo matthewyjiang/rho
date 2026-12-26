@@ -1399,6 +1399,13 @@ fn surface_board_keeps_the_users_place_when_an_item_goes() {
     assert_pass("surface_board");
 }
 
+// Covers: Alt+U must reach a waiting part even when its parent is closed.
+// Owner: interactive TUI
+#[test]
+fn surface_reveals_the_next_waiting_part() {
+    assert_pass("surface_next_waiting");
+}
+
 // Covers: what the user entered on a surface and has not sent is there again
 // after another session, a daemon restart and a quit; a password never
 // reaches the disk, and what was sent does not come back.

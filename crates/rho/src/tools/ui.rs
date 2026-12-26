@@ -36,8 +36,8 @@ pub(crate) use notation::{notation, notation_part};
 pub(crate) use answer_card::answered_row;
 pub(crate) use answers::SurfaceAnswer;
 pub(crate) use host::{
-    children as surface_children, surface_processor, Found, SurfaceAction, SurfaceContent,
-    SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
+    children as surface_children, surface_processor, walk_surface_parts, Found, SurfaceAction,
+    SurfaceContent, SurfaceHost, SurfaceRequest, SurfaceViewer, WaitingItem, WaitingItemId,
 };
 pub(crate) use reach::Components;
 pub(crate) use whole::{deletion, whole_surface};

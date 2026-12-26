@@ -25,6 +25,7 @@ mod search;
 mod store;
 mod tree;
 mod unsent;
+mod waiting;
 
 pub(super) use focus::SurfaceFocus;
 use pictures::{ShownPictures, SurfacePictures};
@@ -103,6 +104,8 @@ pub(super) struct Surfaces {
     /// live cards. A call that closes takes its surface to the transcript.
     live: Vec<SurfaceEntry>,
     focus: SurfaceFocus,
+    pub(super) waiting: Option<u32>,
+    destinations: Vec<waiting::Destination>,
     pictures: SurfacePictures,
     /// Reveal the new stop once, without fighting subsequent manual scrolling.
     reveal: bool,
@@ -132,12 +135,17 @@ impl Surfaces {
         let inner_width = padded_content_width(width);
         let gutter = leading_gutter(inner_width);
         let lines = &mut live.lines;
-        for view in self.live.iter().filter_map(|entry| entry.view.as_ref()) {
+        for entry in &self.live {
+            let Some(view) = entry.view.as_ref() else {
+                continue;
+            };
             let block = surface_layout(view, inner_width, max_image_height);
             if let Some(range) = block.focus {
                 live.surface_focus = Some(lines.len() + range.start..lines.len() + range.end);
             }
             let top = lines.len();
+            live.surfaces
+                .insert(entry.surface.clone(), top..top + block.lines.len());
             live.pictures.extend(
                 block
                     .pictures

@@ -149,6 +149,7 @@ impl Painter<'_> {
             checks.append_checks(self.checks(action, inner));
         }
         block.append(checks.indented(indent));
+        block.sections.push((*focus, 0));
         if let Some(focus) = &mut block.focus {
             focus.end = block.lines.len();
         }

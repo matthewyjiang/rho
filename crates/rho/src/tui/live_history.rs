@@ -19,6 +19,7 @@ pub(super) struct LiveHistory {
     pub(super) pictures: Vec<RenderedImagePlacement>,
     /// The focused part of a surface, relative to the start of `lines`.
     pub(super) surface_focus: Option<Range<usize>>,
+    pub(super) surfaces: std::collections::HashMap<String, Range<usize>>,
 }
 
 pub(super) struct LiveCard {

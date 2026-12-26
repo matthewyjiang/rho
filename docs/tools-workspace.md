@@ -172,11 +172,13 @@ The terminal UI centers a surface in the transcript under the card of the `ui` c
 
 The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated; a [long list](#long-lists) shows part of its rows at a time.
 
-A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
+A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. When all the parts that need you are out of sight, `Needs you · Alt+U` points to the next one. Press `Alt+U` to reveal it, then press again to visit the others in conversation order and wrap back to the first.
+
+The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
 
 | Key | Action |
 | --- | --- |
-| `Alt+U` | From the composer, move the keyboard to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
+| `Alt+U` | Go to the next part that needs you, or the latest surface if nothing waits. A key you bound to something else in `[keybindings]` keeps that binding |
 | `Tab` / `Down`, `Shift+Tab` / `Up` | Move to the next or previous control |
 | `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |

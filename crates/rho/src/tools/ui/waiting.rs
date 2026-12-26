@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use rho_a2ui::{Catalog, Resolved, Scope};
+use rho_a2ui::{Catalog, MessageProcessor, Resolved, ResolvedComponent, Scope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -226,30 +226,14 @@ impl State {
     /// down, as far as a call's own check of it goes ([`MAX_RESOLVED`]).
     fn parts(&self, surface: &str) -> Vec<Part> {
         let mut parts: Vec<Part> = Vec::new();
-        // Most surfaces have none, and need no walk.
-        let markable = self.processor.surface(surface).is_some_and(|shown| {
-            let mut components = shown.components().iter();
-            components.any(|component| component.kind() == MARKABLE)
-        });
-        if !markable {
-            return parts;
-        }
-        // Each with the marked part it is in, as an index into `parts`.
-        let mut pending = vec![("root".to_owned(), Scope::root(), None)];
-        for _ in 0..MAX_RESOLVED {
-            let Some((id, scope, mut within)) = pending.pop() else {
-                break;
-            };
-            let Some(component) = self.processor.resolve(surface, &id, &scope) else {
-                continue;
-            };
-            let property = |name: &str| component.properties.get(name);
-            let markable =
-                component.kind == MARKABLE && component.catalog_id == Catalog::rho().id();
-            if markable && property("waits").and_then(Resolved::boolean) == Some(true) {
+        let mut enclosing = Vec::new();
+        walk_surface_parts(&self.processor, surface, |depth, id, scope, marked| {
+            enclosing.truncate(depth);
+            let mut within = enclosing.last().copied().flatten();
+            if let Some(part) = marked {
                 let item = WaitingItem {
-                    id: WaitingItemId::part(surface, &id, &scope),
-                    title: property("title").and_then(Resolved::text),
+                    id: WaitingItemId::part(surface, id, scope),
+                    title: part.properties.get("title").and_then(Resolved::text),
                 };
                 // One shown in two places is one item.
                 let known = parts.iter().position(|part| part.item.id == item.id);
@@ -260,17 +244,48 @@ impl State {
                 }));
             }
             if let Some(part) = within {
-                parts[part].holds.insert((id, scope));
+                parts[part].holds.insert((id.to_owned(), scope.clone()));
             }
-            let mut inside = Vec::new();
-            for property in component.properties.values() {
-                children(property, &mut inside);
-            }
-            // The last pushed is taken first.
-            let inside = inside.into_iter().rev();
-            pending.extend(inside.map(|(id, scope)| (id, scope, within)));
-        }
+            enclosing.push(within);
+        });
         parts
+    }
+}
+
+/// Visit the whole surface in display order, including closed parts. Pass
+/// the resolved component for marked parts only.
+pub(crate) fn walk_surface_parts(
+    processor: &MessageProcessor,
+    surface: &str,
+    mut visit: impl FnMut(usize, &str, &Scope, Option<&ResolvedComponent>),
+) {
+    // Most surfaces have none, and need no walk.
+    let markable = processor.surface(surface).is_some_and(|shown| {
+        let mut components = shown.components().iter();
+        components.any(|component| component.kind() == MARKABLE)
+    });
+    if !markable {
+        return;
+    }
+    let mut pending = vec![("root".to_owned(), Scope::root(), 0)];
+    for _ in 0..MAX_RESOLVED {
+        let Some((id, scope, depth)) = pending.pop() else {
+            break;
+        };
+        let Some(component) = processor.resolve(surface, &id, &scope) else {
+            continue;
+        };
+        let property = |name: &str| component.properties.get(name);
+        let markable = component.kind == MARKABLE && component.catalog_id == Catalog::rho().id();
+        let marked = markable && property("waits").and_then(Resolved::boolean) == Some(true);
+        visit(depth, &id, &scope, marked.then_some(&component));
+        let mut inside = Vec::new();
+        for property in component.properties.values() {
+            children(property, &mut inside);
+        }
+        // The last pushed is taken first.
+        let inside = inside.into_iter().rev();
+        pending.extend(inside.map(|(id, scope)| (id, scope, depth + 1)));
     }
 }
 

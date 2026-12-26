@@ -277,6 +277,9 @@ impl App {
         let now = subagent::unix_now_secs();
         // A session not opened yet runs nothing.
         let session = self.info.session.daemon.id();
+        self.surfaces.waiting = session
+            .and_then(|id| session_jobs(&jobs, id).last())
+            .map(|job| job.waiting.map_or(0, |waiting| waiting.count));
         let rail = |kind| match session {
             Some(session) => rail_jobs(&jobs, session, kind, now),
             None => Vec::new(),
