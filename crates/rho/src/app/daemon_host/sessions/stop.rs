@@ -138,9 +138,13 @@ impl Sessions {
         }
         // Nothing on disk could reopen them.
         let dropped: Vec<_> = dropped.into_iter().flatten().collect();
-        for session in &dropped {
-            self.forget_session(&session.id).await;
-        }
+        // Each queues its removal as it is called, so the disk takes them side
+        // by side and leaves time for the folders.
+        let forgotten: Vec<_> = dropped
+            .iter()
+            .map(|session| self.forget_session(&session.id))
+            .collect();
+        futures_util::future::join_all(forgotten).await;
         // Only once every session is torn down: one cut off by the deadline
         // may still work in a folder.
         if drained {

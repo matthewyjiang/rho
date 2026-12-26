@@ -198,3 +198,33 @@ async fn a_stop_waits_for_the_records_it_leaves() {
         (false, vec![JobState::Ended(TurnEnd::Interrupted)])
     );
 }
+
+// Covers: the daemon's stop, which has seconds for all of it, forgets its
+// unsaved sessions side by side: one that waits for each removal in turn
+// runs out of time on a slow disk, and leaves the folders made for them.
+// Owner: daemon session stop.
+#[tokio::test]
+async fn a_stop_removes_the_jobs_of_unsaved_sessions_side_by_side() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let jobs = Arc::new(JobRegistry::open(store));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let mut unsaved = Vec::new();
+    for _ in 0..3 {
+        let session = load(&sessions, &root, Load::Unsaved).await;
+        unsaved.push(session.job.clone());
+    }
+    sessions.jobs.flush().await;
+
+    let hanging = gate.hang(None);
+    let stop = sessions.stop(Ending::Stop, tokio::time::Instant::now());
+    let removals = async {
+        for job in &unsaved {
+            gate.reached_by(job).await;
+        }
+        drop(hanging);
+    };
+    let (drained, ()) = tokio::join!(stop, removals);
+
+    assert_eq!((drained, sessions.jobs.list()), (true, Vec::new()));
+}
