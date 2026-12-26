@@ -93,7 +93,14 @@ async fn queue_of(sandbox: &Sandbox, session: &SessionId) -> Option<SessionQueue
 fn held(messages: &[(&TurnId, &str)]) -> Option<SessionQueue> {
     let messages = messages
         .iter()
-        .map(|(turn, text)| QueuedMessage::new((*turn).clone(), *text, 0, /*from*/ None))
+        .map(|(turn, text)| {
+            QueuedMessage::new(
+                (*turn).clone(),
+                *text,
+                /*attachments*/ 0,
+                /*from*/ None,
+            )
+        })
         .collect();
     Some(SessionQueue::new(
         /*held*/ true, messages, /*problem*/ None,

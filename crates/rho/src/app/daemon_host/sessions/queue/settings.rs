@@ -263,18 +263,18 @@ impl Sessions {
         setting: &Arc<SessionChange>,
         error: Option<&RpcError>,
     ) {
-        match error.and_then(RpcError::error_code) {
+        let problem = match error.and_then(RpcError::error_code) {
             Some(ErrorCode::DaemonStopping) => return,
             // Nothing joined the queue before reopen. A refused mode still
             // holds it so saved work cannot start under wider permissions.
-            Some(ErrorCode::SessionNotLoaded)
-                if !matches!(**setting, SessionChange::PermissionMode { .. }) =>
-            {
-                return;
+            Some(ErrorCode::SessionNotLoaded) => {
+                if !matches!(**setting, SessionChange::PermissionMode { .. }) {
+                    return;
+                }
+                Some("Held after a permission change was refused.".into())
             }
-            _ => {}
-        }
-        let problem = error.map(|error| format!("a setting did not apply: {}", error.message));
+            _ => error.map(|error| format!("a setting did not apply: {}", error.message)),
+        };
         if let Some(queue) = self.queues.existing(id) {
             self.may_hold(id, || {
                 self.change_queue_of(id, &queue, |queue| queue.setting_done(setting, problem));
