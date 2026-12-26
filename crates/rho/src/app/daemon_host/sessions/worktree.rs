@@ -264,8 +264,6 @@ impl Sessions {
                 ),
             )
         };
-        // A checkout a daemon added back and died before it recorded so, or
-        // before a read removed it again. Removed first, unless something may lose by it.
         let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
@@ -276,8 +274,12 @@ impl Sessions {
                 failed(WorktreeError::Io { path, error })
             })
         };
-        // What a read cut short left.
-        Self::end_directory_read(&record.workspace, &worktree.path);
+        // Also handles an empty directory left by an interrupted read.
+        let half = self.take_half_added(worktree, commit, removed.git_dir.as_deref(), allowed);
+        // To read, what is there will do.
+        if let (Err(error), Restore::Turns) = (half.await, purpose) {
+            return Err(failed(error));
+        }
         crate::worktree::forget_unstarted(worktree)
             .await
             .map_err(failed)?;
