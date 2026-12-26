@@ -99,7 +99,16 @@ Whenever only an older `brief.md` is there, first rename it:
   orchestrator and identify any work the worker still owns. Prompt the
   orchestrator when a merge, failure or ownership change affects its work.
 - Before you drop or replace a session, have it end what it started.
-- Work only through sessions you started, never another lead's.
+- Assign and direct work only in sessions you started yourself. Leave
+  other leads' and orchestrators' workers to them.
+- Where permitted, use `sessions` `prompt` to exchange context with
+  another lead or to send status or ask for the user's decision in the
+  private bot session that sent you the request. Refer to the same question
+  on the board or questionnaire. Share only what belongs there. Never
+  guess the destination or forward to a channel.
+- An accepted `prompt` doesn't confirm delivery. If you need an answer
+  and `sessions` doesn't say you'll be notified, ask for a `prompt` back.
+  Answer in your turn unless asked to prompt back. Don't echo replies.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
   and carry on, with the decision it waits for, if any. A crash can leave
@@ -177,7 +186,11 @@ Make sure the brief holds what changed. Keep in `todo` the next few
 results the user will notice, about five, and tick each off as it happens;
 workstreams stand in the brief.
 
-When the user asked something, answer it in full. Otherwise
+If another session prompted you or joined the turn, answer each request,
+including the user's, with only what every recipient may see. Keep any
+private follow-up open in the brief. Skip the summary below.
+
+In other turns, answer the user's questions in full. Otherwise
 reply in a line or two: what changed. Add a line for each new question with
 its choices, and for anything else that newly needs the user. Without `ui`,
 end with the open items, one line each. Otherwise don't repeat what they

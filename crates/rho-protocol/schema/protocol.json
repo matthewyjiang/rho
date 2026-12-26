@@ -6159,6 +6159,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_agent_and_mode",
+          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -13642,6 +13647,16 @@
       "properties": {
         "outcome": {
           "$ref": "#/$defs/McpProbeOutcome"
+        },
+        "tools": {
+          "description": "The tools [`McpProbeOutcome::Connected`] names, in the same order, each\nwith the mark the started server's `tools` table gives it. Absent for\nany other outcome, and from a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.\n\nA variant's field cannot change its type or gain a sibling in a minor.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -14426,6 +14441,33 @@
         }
       ],
       "description": "Where a server's configuration comes from."
+    },
+    "McpToolInfo": {
+      "description": "A tool a server lists and its `tools` filter keeps.",
+      "properties": {
+        "name": {
+          "description": "The name its server gives it.",
+          "type": "string"
+        },
+        "read_only": {
+          "description": "Whether the user says it only reads: `read_only` in the server's\n`tools` table of `config.toml` names it, or holds `*`, which says it of\nthe whole server. Absent when the user can't say so, as for a server\nfrom a plugin or a client. A client changes it with a\n[`super::MCP_CONFIG_SET`] put of the server. A tool a server names `*`\ncan't be marked alone: that name marks the whole server.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "read_only_hint": {
+          "description": "What the server says of itself with `readOnlyHint`; absent when it\nsays nothing. It decides nothing: a client may only suggest it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "McpTransport": {
       "anyOf": [
@@ -24851,7 +24893,7 @@
       "type": "object"
     },
     "SessionMcpInventoryAnswer": {
-      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "config_path": {
           "description": "The configuration file the session was opened with, not the client's.",
@@ -24980,7 +25022,7 @@
       "type": "object"
     },
     "SessionMcpReloadAnswer": {
-      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "inventory": {
           "$ref": "#/$defs/SessionMcpInventoryAnswer",
@@ -25243,7 +25285,7 @@
       "type": "object"
     },
     "SessionMcpServerAnswer": {
-      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, and the stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, the stored secrets it waits for, and its tools.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "detail": {
           "description": "Human-readable transport, errors, exported tools, live changes, prompts\nand resources. Presentation only: clients must not parse this text.",
@@ -25280,6 +25322,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "tools": {
+          "description": "The tools a connected server exports to this session, in the order it\nlisted them. A mark set since the session opened shows here at once.\nAbsent for a server that is not connected, and from a daemon that\npredates it.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -30885,6 +30937,13 @@
     "Trigger": {
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
+        "agent": {
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
           "type": [
@@ -30907,6 +30966,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode its new sessions open in; absent for the one any new session\nthere gets. A save that names a [`TriggersSaveParams::session`] and a\nmode more permissive than that session's is refused. A saved one that\nthe daemon does not know counts as the strictest."
         },
         "prompt": {
           "type": "string"

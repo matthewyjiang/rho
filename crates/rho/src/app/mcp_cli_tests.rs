@@ -13,6 +13,7 @@ fn show_missing_identity_lists_known_servers() {
                 url: "https://example.com/mcp".into(),
             },
             tools: vec![McpToolReport {
+                read_only_hint: None,
                 remote_name: "read".into(),
                 exported_name: "mcp__filesystem__read".into(),
             }],

@@ -177,6 +177,71 @@ async fn overlapping_codex_renewals_keep_the_next_grant() {
     }
 }
 
+// Covers: a separate process has spent the grant but hasn't saved its replacement.
+// Owner: Codex renewal through the file store and turn error boundary.
+#[tokio::test]
+async fn cross_process_codex_renewal() {
+    const PORT: &str = "RHO_TEST_RENEWAL_PORT";
+    if let Ok(port) = std::env::var(PORT) {
+        let url = format!("http://127.0.0.1:{}", port.parse::<u16>().unwrap());
+        crate::auth::set_renewal_process_kind("daemon");
+        let store = Arc::new(FileCredentialStore::open().unwrap());
+        assert_eq!(renew(store, url).await.unwrap(), "fresh");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    save_codex_tokens(session(&home).as_ref(), &old()).unwrap();
+    let (url, accepted, release) = one_use("fresh").await;
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .arg("cross_process_codex_renewal")
+        .env("HOME", home.path())
+        .env("RHO_HOME", home.path())
+        .env(PORT, url.rsplit_once(':').unwrap().1)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::select! { r = child.wait() => panic!("holder exited: {r:?}"), r = accepted => r.unwrap() }
+    let duplicate = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", duplicate.local_addr().unwrap());
+    let store = session(&home);
+    let client = crate::reqwest_client();
+    let previous = old();
+    let waiter = || {
+        refresh_codex_token_at(
+            &client,
+            store.as_ref(),
+            "once",
+            CodexAuthSource::Store,
+            &previous,
+            &endpoint,
+        )
+    };
+    tokio::time::pause();
+    let error = tokio::select! {
+        _ = duplicate.accept() => panic!("sent the spent grant"),
+        r = crate::auth::renewal::wait_for_turn(waiter()) => r.unwrap_err(),
+    };
+    let public = crate::providers::sdk_contract::provider_error_from_model_error(error);
+    assert!(public.is_retryable());
+    assert!(
+        public.message().contains(&child.id().unwrap().to_string()),
+        "{public:?}"
+    );
+    assert!(public.message().contains("daemon"));
+    let error = tokio::select! {
+        _ = duplicate.accept() => panic!("sent the spent grant on lock timeout"),
+        r = waiter() => r.unwrap_err(),
+    };
+    tokio::time::resume();
+    let public = crate::providers::sdk_contract::provider_error_from_model_error(error);
+    assert!(public.is_retryable() && public.message().contains("45"));
+    let mut retry = Box::pin(waiter());
+    assert!(futures_util::poll!(&mut retry).is_pending());
+    release.send(()).unwrap();
+    assert!(child.wait().await.unwrap().success());
+    assert_eq!(retry.await.unwrap().access_token, "fresh");
+}
+
 // Covers: shutdown with no caller left must save a spent grant's replacement.
 // Owner: provider renewal lifetime.
 #[tokio::test]

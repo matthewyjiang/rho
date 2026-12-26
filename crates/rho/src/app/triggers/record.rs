@@ -9,7 +9,7 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{app::session_control::Refusal, caller_context::ModeCap};
+use crate::{app::session_control::Refusal, caller_context::ModeCap, permission::PermissionMode};
 
 use super::{
     due::{Look, Schedule, Since},
@@ -36,6 +36,18 @@ pub(crate) enum Refused {
     DailyLimit,
     #[error("only a person can set a trigger's daily limit")]
     PersonSetsLimit,
+    #[error("only a trigger with new sessions takes an agent or a permission mode; session {} keeps its own", .0.as_str())]
+    KeepsItsOwn(SessionId),
+    #[error("this session is in {}, so its trigger can't open sessions in {}", .session.label(), .asked.label())]
+    LooserMode {
+        session: PermissionMode,
+        asked: PermissionMode,
+    },
+    #[error("this Rho does not know that permission mode")]
+    UnknownMode,
+    /// The agent of its new sessions can't be found, and why.
+    #[error("{0}")]
+    Agent(String),
     #[error("a time of day is written as 09:00, not `{0}`")]
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
@@ -187,8 +199,17 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
     if trigger.prompt.trim().is_empty() {
         return Err(Refused::NoPrompt);
     }
-    if matches!(trigger.target, TriggerTarget::Unknown) {
-        return Err(Refused::UnknownKind);
+    match &trigger.target {
+        TriggerTarget::Session { session }
+            if trigger.agent.is_some() || trigger.permission_mode.is_some() =>
+        {
+            return Err(Refused::KeepsItsOwn(session.clone()));
+        }
+        TriggerTarget::Session { .. } | TriggerTarget::Workspace { .. } => {}
+        _ => return Err(Refused::UnknownKind),
+    }
+    if let Some(mode) = trigger.permission_mode {
+        PermissionMode::try_from(mode).map_err(|_| Refused::UnknownMode)?;
     }
     if !MAY_RUN_A_DAY.contains(&runs_a_day(trigger)) {
         return Err(Refused::DailyLimit);
@@ -277,8 +298,10 @@ impl Record {
         if checks_as_before {
             // Who added it and the mode kept with it limit the new sessions.
             let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
-            let same_sessions =
-                same_limit || matches!(self.trigger.target, TriggerTarget::Session { .. });
+            let same_sessions = (same_limit
+                && old.trigger.agent == self.trigger.agent
+                && old.trigger.permission_mode == self.trigger.permission_mode)
+                || matches!(self.trigger.target, TriggerTarget::Session { .. });
             self.seen = old.seen;
             self.pending = old.pending;
             if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
@@ -352,8 +375,16 @@ impl Record {
     /// that already does.
     pub(super) fn wait_with(&mut self, text: String, due: Option<u64>, now: u64) {
         match &mut self.pending {
-            Some(pending) => pending.join(&text),
+            Some(pending) => pending.join(&text, due),
             None => self.pending = Some(Pending::new(text, due)),
+        }
+        self.count(now);
+    }
+
+    /// The pending run, whose session could not be opened, waits for one again.
+    pub(super) fn try_again(&mut self, now: u64) {
+        if let Some(pending) = &mut self.pending {
+            pending.start_again();
         }
         self.count(now);
     }
@@ -362,7 +393,7 @@ impl Record {
     fn count(&mut self, now: u64) {
         if let Some(pending) = self.pending.as_mut().filter(|run| !run.counted) {
             pending.counted = true;
-            self.runs.record(now);
+            self.runs.record(pending.counts_from(now), now);
         }
     }
 
@@ -516,14 +547,14 @@ impl Record {
 
     /// Whether a run may start at `now`. One that joins a pending run always
     /// may, unless that starts it again, as one that fails each time must
-    /// not go on for ever.
+    /// not go on for ever, or a turn has that one, as this is then the next.
     pub(super) fn admit(&self, now: u64) -> Result<(), Refused> {
         if let Some(until) = self.waits_until(now) {
             let seconds = until - now;
             return Err(Refused::TriedLater { seconds });
         }
         match &self.pending {
-            Some(pending) if !pending.is_held() => Ok(()),
+            Some(pending) if pending.is_unheard() => Ok(()),
             Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
     }

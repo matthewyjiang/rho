@@ -54,10 +54,28 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
     }
 }
 
-/// When `trigger` runs, and which it is: `Every hour, as trigger ci-main`.
+/// When `trigger` runs, which it is, and what its new sessions open as if it
+/// says so: `Every hour, as trigger ci-main, with agent reviewer, in Plan`.
 pub(crate) fn as_trigger(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
-    format!("{time}, as trigger {}", trigger.name)
+    let agent = agent(trigger).map(|agent| format!("with {agent}"));
+    let opens = [agent, mode(trigger)].into_iter().flatten();
+    let opens: String = opens.map(|part| format!(", {part}")).collect();
+    format!("{time}, as trigger {}{opens}", trigger.name)
+}
+
+/// `agent reviewer`, for one that names the agent of its new sessions.
+fn agent(trigger: &Trigger) -> Option<String> {
+    let agent = trigger.agent.as_ref()?;
+    Some(format!("agent {agent}"))
+}
+
+/// `in Plan`, for one that names the mode of its new sessions.
+fn mode(trigger: &Trigger) -> Option<String> {
+    Some(match PermissionMode::try_from(trigger.permission_mode?) {
+        Ok(mode) => format!("in {}", mode.label()),
+        Err(_) => "in a mode this Rho does not know".to_owned(),
+    })
 }
 
 /// [`as_trigger`] with the prompt, for a request that has no other place for
@@ -194,7 +212,7 @@ fn daily_limit(trigger: &Trigger) -> Option<String> {
 }
 
 /// When a trigger runs next and did last, when an earlier run failed, its own
-/// limit, where, and whose agent added it. What a narrow list may cut comes
+/// limit, agent and mode, where, and whose agent added it. What a narrow list may cut comes
 /// last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
@@ -226,6 +244,8 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         last,
         failed,
         daily_limit(&listed.trigger),
+        agent(&listed.trigger),
+        mode(&listed.trigger),
         Some(place),
         added_by,
     ]
@@ -238,12 +258,18 @@ fn short(session: &SessionId) -> String {
     session.as_str().chars().take(8).collect()
 }
 
-/// `Added trigger ci-main · Every hour`, and its own limit if it has one.
+/// `Added trigger ci-main · Every hour`, and its own limit, agent and mode if
+/// it has them.
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    let limit = daily_limit(trigger).map_or_else(String::new, |limit| format!(" · {limit}"));
-    format!("Added trigger {} · {time}{limit}{paused}", trigger.name)
+    let own = [daily_limit(trigger), agent(trigger), mode(trigger)];
+    let own: String = own
+        .iter()
+        .flatten()
+        .map(|own| format!(" · {own}"))
+        .collect();
+    format!("Added trigger {} · {time}{own}{paused}", trigger.name)
 }
 
 /// That `trigger` was added, with what its new check `printed`.

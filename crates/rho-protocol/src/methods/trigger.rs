@@ -54,11 +54,23 @@ pub struct Trigger {
     /// not name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_limit: Option<u32>,
+    /// The agent its new sessions run as; absent for the default one. Like
+    /// [`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a
+    /// save with either and another target is refused. A daemon that does not
+    /// name [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The mode its new sessions open in; absent for the one any new session
+    /// there gets. A save that names a [`TriggersSaveParams::session`] and a
+    /// mode more permissive than that session's is refused. A saved one that
+    /// the daemon does not know counts as the strictest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
 }
 
 impl Trigger {
-    /// A trigger that runs only by hand, with no check and the normal limit,
-    /// until those are set.
+    /// A trigger that runs only by hand, with no check, the normal limit, and
+    /// the default agent and mode, until those are set.
     pub fn new(name: impl Into<String>, prompt: impl Into<String>, target: TriggerTarget) -> Self {
         Self {
             name: name.into(),
@@ -68,6 +80,8 @@ impl Trigger {
             target,
             paused: false,
             daily_limit: None,
+            agent: None,
+            permission_mode: None,
         }
     }
 }

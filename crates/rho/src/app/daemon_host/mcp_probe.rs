@@ -54,8 +54,7 @@ pub(super) async fn probe(
         McpAuthorizationMode::NonInteractive,
         environment,
     );
-    let outcome = crate::tools::mcp::probe(&identity, &server, options, secrets).await;
-    Ok(McpProbeResponse::new(outcome))
+    Ok(crate::tools::mcp::probe(&identity, &server, options, secrets).await)
 }
 
 /// Server `identity` of `config`, which must hold it and load it.

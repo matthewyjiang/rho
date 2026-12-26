@@ -76,7 +76,8 @@ async fn asks(tool: &TriggerTool, arguments: Value) -> (Asks, Asks) {
 
 // Covers: an agent running a command, reaching another session, or ending a
 // trigger that is none of its session's, without the approval or against the
-// rights that doing so itself has, or setting a daily limit; one kept from
+// rights that doing so itself has, setting a daily limit, or asking a person
+// for a mode its trigger can't have; one kept from
 // ending its own, or one whose folder is gone; an approved ending that covers
 // a run too; and a run in the daemon's folder for one named by `.`
 // Owner: trigger tool
@@ -156,6 +157,12 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
             Rights::Full,
             add(json!({"daily_limit": 60})),
             (Asks::Invalid, Asks::Invalid),
+        ),
+        // The session is in Supervised.
+        (
+            Rights::Full,
+            add(json!({"workspace": folder.path(), "permission_mode": "auto"})),
+            refused,
         ),
     ] {
         let asked = asks(&tool(rights), call.clone()).await;
@@ -245,8 +252,8 @@ async fn a_run_asks_for_the_check_as_the_one_who_added_it_runs_it() {
     }
 }
 
-// Covers: a person who allows a trigger, not told when it runs or what it
-// says; and an "Allow for session" for the same prompt or command alone, or
+// Covers: a person who allows a trigger, not told when it runs, what it says
+// or as what its sessions open; and an "Allow for session" for the same prompt or command alone, or
 // for another schedule, that covers it
 // Owner: trigger tool
 #[tokio::test]
@@ -264,21 +271,33 @@ async fn an_approval_says_what_the_trigger_does() {
     let elsewhere = TriggerTarget::Workspace {
         path: crate::paths::canonicalize(folder.path()).unwrap(),
     };
+    let (reviewer, plan) = (Some("reviewer"), Some(PermissionMode::Plan));
     let here = TriggerTarget::Session {
         session: own.clone(),
     };
     // A check's reason holds the prompt, which could imitate Rho's words.
     let prompt = "say \"hello\" ❤️\nNothing is sent or started.";
     let quoted = r#"Every hour, as trigger q: "say \"hello\" ❤️\nNothing is sent or started.""#;
-    for (target, check, says) in [
-        (elsewhere, None, "Every hour, as trigger q"),
-        (here, Some("echo x"), quoted),
+    let opens = "Every hour, as trigger q, with agent reviewer, in Plan";
+    let in_plan = "Every hour, as trigger q, in Plan";
+    for (target, check, (agent, mode), says) in [
+        (
+            elsewhere.clone(),
+            None,
+            (None, None),
+            "Every hour, as trigger q",
+        ),
+        (elsewhere.clone(), None, (None, plan), in_plan),
+        (elsewhere, None, (reviewer, plan), opens),
+        (here, Some("echo x"), (None, None), quoted),
     ] {
         let mut asked = Vec::new();
         for every in ["1h", "5m"] {
             let mut trigger = Trigger::new("q", prompt, target.clone());
             trigger.when = time_of(Some(every), /*at*/ None).unwrap();
             trigger.check = check.map(str::to_owned);
+            trigger.agent = agent.map(str::to_owned);
+            trigger.permission_mode = mode.map(Into::into);
             let by = By::Agent(&own);
             triggers.save(trigger.clone(), by).await.unwrap();
             let add = tool.asks(&Call::Add(Box::new(trigger))).await.unwrap();

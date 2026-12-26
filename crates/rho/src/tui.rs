@@ -169,6 +169,7 @@ mod markdown_image;
 mod masked_input;
 mod mcp_actions;
 mod mcp_argument_completion;
+mod mcp_marks;
 mod mcp_picker;
 mod mcp_resource;
 mod mcp_source;
