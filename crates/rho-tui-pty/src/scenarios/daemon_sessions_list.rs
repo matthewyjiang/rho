@@ -73,6 +73,12 @@ const ACTIONS_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("stop"),
+    // Its title comes once its prompt is saved. A turn stopped before that
+    // refuses the prompt, and leaves no session to rename.
+    Step::WaitText {
+        text: "Fixture session title",
+        timeout: STREAM,
+    },
     Step::Key(Key::Char('s')),
     Step::WaitText {
         text: "Enter stop",

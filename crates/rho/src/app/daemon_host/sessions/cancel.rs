@@ -59,7 +59,8 @@ pub(super) async fn end_waiting(
         drop(UnsentContext::take(&session, input.context));
     }
     let settling = marks::cut_short(&session).map(|settle| settle.begin(&session));
-    view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
+    view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled)
+        .await;
     // Only now: the daemon's stop may be next in line, and takes the runtime
     // as a sign that the end is recorded.
     drop(place);

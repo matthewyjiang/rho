@@ -7,7 +7,7 @@
 //! while an approval, plan approval, or question is open, `running`
 //! otherwise. A request is never denied because no client is attached.
 
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
@@ -39,9 +39,9 @@ use crate::{
         },
         session_events::{outcome, CompactionEnd},
         session_runtime::{
-            model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
-            PromptScope, SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
-            UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
+            model_scoped_config, turn_error, CommandRejected, InsertedMessage, PromptScope,
+            SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
+            UnsavedCompaction, WorkflowStart,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -199,6 +199,9 @@ impl TurnTask {
         } = self;
         let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
+        // Nothing of the turn runs that a daemon killed meanwhile would not
+        // know of.
+        session.jobs.saved(&session.job).await;
         let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
             Ok(runtime) => runtime,
             Err(place) => {
@@ -233,9 +236,23 @@ impl TurnTask {
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
-                    let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
-                    else {
-                        return Ok(Ran::Cancelled);
+                    let slot = match budget::admit(&mut view, budget, &cancel, &stopping).await {
+                        Ok(slot) => slot,
+                        // Its accepted prompt is saved, and starts no agent.
+                        Err(budget::Withdrawn)
+                            if !stopping.is_cancelled()
+                                && view.owes_prompt()
+                                && matches!(
+                                    input,
+                                    TurnInput::Prompt {
+                                        author: wire::PromptAuthor::Person,
+                                        ..
+                                    }
+                                ) =>
+                        {
+                            budget::Slot::Unbudgeted
+                        }
+                        Err(budget::Withdrawn) => return Ok(Ran::Cancelled),
                     };
                     if !session.may_begin_work() {
                         return Ok(Ran::Cancelled);
@@ -375,11 +392,8 @@ impl TurnTask {
                 if blocked {
                     session.hold_wake();
                 }
-                // Ended by the stop alone.
-                let stopped = stopping.is_cancelled() && !cancel.is_cancelled();
-                let keeps = stopped && view.owes_prompt();
-                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, keeps, accepted) {
-                    accepted.keep(&mut view, runtime);
+                if let Some(accepted) = accepted {
+                    accepted.keep_if_owed(&mut view, runtime, &cancel, &stopping);
                 }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
@@ -431,7 +445,7 @@ impl TurnTask {
         // Before the end is told: from then on a prompt may start a turn.
         let settling = settle.map(|settle| settle.begin(&session));
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
-        view.end(outcome, end.clone());
+        view.end(outcome, end.clone()).await;
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
@@ -561,36 +575,6 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
             .into(),
     });
     session.feed.publish(usage.into_iter().chain(unread));
-}
-
-/// Wake an out-of-provider wait too, draining the run through the normal
-/// cancellation path so paired tool results and the cutoff are saved.
-async fn within_reasoning_deadline(
-    session: &LoadedSession,
-    deadline: Option<&PersistentReasoningTurn>,
-    turn: impl Future<Output = anyhow::Result<Ran>>,
-) -> anyhow::Result<Ran> {
-    let Some(deadline) = deadline else {
-        return turn.await;
-    };
-    tokio::pin!(turn);
-    if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
-        anyhow::bail!(REASONING_DEADLINE_REACHED);
-    }
-    let ended = tokio::select! {
-        biased;
-        () = deadline.expired() => {
-            session.cancel_turn_for(&session.turn(), CancelCause::ReasoningDeadline);
-            turn.await
-        }
-        ended = &mut turn => ended,
-    };
-    if deadline.deadline().remaining().is_zero() {
-        session.hold_wake();
-        anyhow::bail!(REASONING_DEADLINE_REACHED);
-    }
-    ended
 }
 
 /// A client's prompt, as its turn runs it.
@@ -985,8 +969,8 @@ use accepted::AcceptedPrompt;
 
 #[path = "turn_limit.rs"]
 mod limit;
-use limit::within_limit;
 pub(super) use limit::TurnLimit;
+use limit::{within_limit, within_reasoning_deadline};
 
 #[path = "turn_view.rs"]
 mod view;

@@ -25,9 +25,9 @@ use rho_protocol::UnsteerOutcome;
 use tokio::time::{timeout_at, Instant};
 
 use super::{
-    chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
-    ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
-    PasteSegment, QueuedPrompt,
+    chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode,
+    terminal_session::TerminalSession, App, ChatMedia, ComposerAttachment, DefaultTerminal, Entry,
+    InputDraft, InputSubmissionMode, PasteSegment, QueuedPrompt,
 };
 use crate::drafts::{
     Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell, InputChanges,
@@ -55,6 +55,9 @@ pub(super) struct Drafts {
     saved: Draft,
     /// What the message box held, while the launch's prompt is in it.
     pub(super) aside: Option<Draft>,
+    /// Refused prompts, oldest first, until the message box has them (see
+    /// [`App::show_returned_prompts`]).
+    pub(super) returning: Vec<Draft>,
     errors: Receiver<String>,
 }
 
@@ -67,6 +70,7 @@ impl Drafts {
             owner: None,
             message: Draft::default(),
             saved: Draft::default(),
+            returning: Vec::new(),
             aside: None,
             errors,
         }
@@ -443,6 +447,7 @@ impl App {
     /// Saves the draft as the TUI quits. Returns what became drafts, as
     /// [`kept_as_draft`] says it; `None` when they could not be saved.
     pub(super) async fn finish_drafts(&mut self, terminal: &mut DefaultTerminal) -> Option<String> {
+        self.show_returning();
         self.flush_pending_paste_burst();
         if let Err(error) = self.take_back_unread(terminal).await {
             tracing::warn!(%error, "could not take back the messages the turn has not read");
@@ -462,6 +467,31 @@ impl App {
         let queued = self.queued_messages();
         let saved = self.drafts.writer.flush();
         kept_as_draft(queued, unsent).filter(|_| saved)
+    }
+
+    /// Shows the prompts that come back once the input held while they were
+    /// on their way is handled. Reports whether there were any.
+    pub(super) fn show_returned_prompts(&mut self) -> bool {
+        let input_waits = self
+            .terminal_session
+            .as_ref()
+            .is_some_and(TerminalSession::has_held_input);
+        if self.drafts.returning.is_empty() || input_waits {
+            return false;
+        }
+        self.show_returning();
+        true
+    }
+
+    /// Puts the prompts that come back in the message box, above what it
+    /// holds.
+    pub(super) fn show_returning(&mut self) {
+        if !self.drafts.returning.is_empty() {
+            self.flush_pending_paste_burst();
+        }
+        while let Some(draft) = self.drafts.returning.pop() {
+            self.show_draft(draft);
+        }
     }
 
     /// Puts `draft` in the message box, ahead of what it holds.

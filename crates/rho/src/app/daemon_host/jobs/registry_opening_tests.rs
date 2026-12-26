@@ -92,6 +92,7 @@ fn a_session_that_could_not_be_opened_shows_a_failed_turn() {
         let kept = if matches!(before, Before::Running) {
             jobs.get(&id).unwrap().state
         } else {
+            jobs.store.flush_blocking();
             JobRegistry::open(store).get(&id).unwrap().state
         };
         assert_eq!((shown, kept), (recorded, state), "{before:?}");

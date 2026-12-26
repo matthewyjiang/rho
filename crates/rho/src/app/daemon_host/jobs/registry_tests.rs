@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -161,6 +161,7 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
         Err(RegisterError::Closed)
     ));
     assert_eq!(states(registry.list()), expected);
+    registry.store.flush_blocking();
     assert_eq!(states(store.load().unwrap()), expected);
 }
 
@@ -899,8 +900,8 @@ fn a_session_whose_files_are_away_is_not_listed() {
 // subagent runs under it at any depth, whose files the delete took; the
 // session it started, its workflow run and that run's node stay.
 // Owner: daemon job registry.
-#[test]
-fn a_deleted_session_takes_its_job_and_its_subagents() {
+#[tokio::test]
+async fn a_deleted_session_takes_its_job_and_its_subagents() {
     let home = TempDir::new().unwrap();
     let store = JobStore::open(home.path()).unwrap();
     let workspace = PathBuf::from("/work");
@@ -938,9 +939,9 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
     for record in [&deleted_job, &run, &nested, &started, &drive, &node] {
         store.write(record).unwrap();
     }
-    let registry = JobRegistry::open(store.clone());
+    let registry = Arc::new(JobRegistry::open(store.clone()));
 
-    registry.forget_session(&deleted).unwrap();
+    registry.forget_session(&deleted).await.unwrap();
 
     assert_eq!(states(registry.list()), stay);
     assert_eq!(states(store.load().unwrap()), stay);
@@ -949,8 +950,8 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
 // Covers: the record of a deleted session kept for its worktree holds none of
 // the session's text, on disk too, but keeps the worktree and the limit.
 // Owner: daemon job registry.
-#[test]
-fn a_deleted_sessions_kept_job_holds_no_text() {
+#[tokio::test]
+async fn a_deleted_sessions_kept_job_holds_no_text() {
     let home = TempDir::new().unwrap();
     let store = JobStore::open(home.path()).unwrap();
     let worktree = TempDir::new().unwrap();
@@ -976,9 +977,9 @@ fn a_deleted_sessions_kept_job_holds_no_text() {
             ..kept.clone()
         })
         .unwrap();
-    let registry = JobRegistry::open(store.clone());
+    let registry = Arc::new(JobRegistry::open(store.clone()));
 
-    registry.forget_session(&id).unwrap();
+    registry.forget_session(&id).await.unwrap();
 
     let expected = JobRecord {
         presence: Presence::Deleted,

@@ -50,7 +50,9 @@
 //! taking. Each tells the starter as a client that takes the daemon's
 //! turns loads it, as rho-ui and the TUI do as they show it (see
 //! [`Sessions::tell_untold_ends`]), until a turn of it takes the notice:
-//! exactly one notice delivered of each such turn. No restart
+//! exactly one notice delivered of each such turn, unless the daemon dies
+//! right after the starter took one. That it took it is saved without a turn
+//! waiting for it, so the next daemon may tell that notice again. No restart
 //! continues the turn of a session `sessions new` opened, which no client
 //! attaches to continue, even one the daemon takes turns for (see
 //! `restart_resume`): its starter decides whether to prompt it again.
@@ -79,10 +81,7 @@ use rho_protocol::{self as wire, IdempotencyKey};
 use rho_sdk::SessionId;
 
 use super::{
-    super::jobs::{
-        Delivered, JobId, JobRegistry, OwedAs, OwedWord, Owing, StarterNotice, TurnEnd, UntoldEnd,
-        UntoldReport, WordChange,
-    },
+    super::jobs::{Delivered, JobId, JobRegistry, OwedAs, Owing, UntoldEnd, UntoldReport},
     held_questions::Kept,
     LoadedSession, Sessions,
 };
@@ -90,8 +89,13 @@ use crate::app::{
     mesh::addressed::Addressed,
     peer_sessions::{Expectation, PeerInbox, PeerTurnEnd, Receipt, Stop},
     session_runtime::SessionRuntime,
-    starter_report::{Report, ReportKind, StarterReport},
+    starter_report::StarterReport,
 };
+
+#[path = "peer_wake_end.rs"]
+mod end;
+
+pub(super) use end::turn_end;
 
 /// A loaded session's part in telling sessions of the turns they started.
 pub(super) struct PeerWake {
@@ -136,35 +140,6 @@ pub(super) struct Owed {
     notice: Expectation,
     starter: Addressed,
     session: Weak<LoadedSession>,
-}
-
-/// What a turn that ended tells the session that started it, and does to
-/// what the session owes it (see [`PeerWake::ended`]).
-pub(super) struct Ended {
-    /// The reports the turn made, oldest first.
-    pub(super) reports: Vec<Report>,
-    /// How the turn ended, if it tells that: a turn of a session that
-    /// reports to its starter that answered tells its reports alone, unless
-    /// a content filter stopped it before it reported.
-    pub(super) end: Option<PeerTurnEnd>,
-    /// Where to tell them, when the session that started the turn is loaded
-    /// to hear; else the turn's job keeps them for its next load. Also
-    /// `None` should the session still owe its starter a report: it owes it
-    /// between turns now, which keeps the starter's notice owed (see
-    /// `Word::Unreported`).
-    pub(super) owed: Option<Owed>,
-    /// What the end does to the word the session owes its starter.
-    pub(super) word: WordChange,
-}
-
-impl Ended {
-    /// What the turn's job keeps of its end for the session that started it.
-    pub(super) fn notice(&self) -> StarterNotice {
-        match self.end {
-            Some(_) => StarterNotice::Owed,
-            None => StarterNotice::Nothing,
-        }
-    }
 }
 
 impl Owed {
@@ -351,83 +326,6 @@ impl PeerWake {
     pub(super) fn forget(&self) {
         *self.owed() = None;
         *self.prompter() = None;
-    }
-
-    /// What the turn that just ended as `end` with `outcome` tells the
-    /// session that prompted it, when the session reports to another: the
-    /// notice of its end, as it ended, with no report, which only the
-    /// starter reads as one. Call under the turn lock.
-    pub(super) fn prompted(
-        &self,
-        end: &TurnEnd,
-        outcome: Option<&wire::TurnOutcome>,
-    ) -> Option<(Owed, PeerTurnEnd)> {
-        let owed = self.prompter().take()?;
-        Some((owed, turn_end(end, outcome, /*report*/ None)))
-    }
-
-    /// What the turn that ended as `end` with `outcome` tells the session
-    /// that started it, and what the end does to the word the session owes
-    /// it, `word` until now; tell it once the job recorded the end. A turn
-    /// of a session that reports to its starter tells it the reports it
-    /// made. If it answered it tells nothing else: a session that owes a
-    /// report and made none owes it between turns then, its notice still
-    /// owed. A turn that ended any other way tells its end after them, as
-    /// one that failed once it had reported and a steer made it go on; so
-    /// does an answer without a report that a content filter stopped. Call
-    /// under the turn lock.
-    pub(super) fn ended(
-        &self,
-        end: &TurnEnd,
-        outcome: Option<&wire::TurnOutcome>,
-        word: Option<&OwedWord>,
-    ) -> Ended {
-        let peer_end = turn_end(end, outcome, /*report*/ None);
-        let Some(report) = &self.report else {
-            return Ended {
-                reports: Vec::new(),
-                end: Some(peer_end),
-                owed: self.owed().take(),
-                word: WordChange::Keep,
-            };
-        };
-        let answer = match &peer_end {
-            PeerTurnEnd::Answered { answer, stop, .. } => Some((answer.as_str(), *stop)),
-            PeerTurnEnd::StepLimit { .. }
-            | PeerTurnEnd::Failed { .. }
-            | PeerTurnEnd::Cancelled
-            | PeerTurnEnd::TimedOut { .. }
-            | PeerTurnEnd::Interrupted => None,
-        };
-        let before_ask = report.before_ask();
-        let reports = report.take(answer);
-        // Whether it reported since its starter last asked it for more.
-        let reported = reports.len() > before_ask;
-        // An answer a content filter stopped says so itself, as a failure
-        // does, rather than counting as work without a report.
-        let answer = answer.filter(|(_, stop)| *stop != wire::AnswerStop::Refusal || reported);
-        let word = match (reported, answer, word) {
-            (true, _, _) => WordChange::Reported,
-            (false, Some((answer, _)), Some(_)) => WordChange::Answered {
-                answer: answer.to_owned(),
-            },
-            // Its end stands for the report the session could not make.
-            (false, None, Some(_)) => WordChange::Told,
-            // Having reported, the session owes its starter nothing more
-            // until it prompts again.
-            (false, _, None) => WordChange::Keep,
-        };
-        let owed = match word {
-            WordChange::Answered { .. } => None,
-            WordChange::Keep | WordChange::Reported | WordChange::Told => self.owed().take(),
-        };
-        let end = answer.is_none().then_some(peer_end);
-        Ended {
-            reports,
-            end,
-            owed,
-            word,
-        }
     }
 
     /// Whether the session, between turns, still owes its starter word of
@@ -798,15 +696,6 @@ impl Sessions {
 }
 
 impl LoadedSession {
-    /// Keeps `reports`, which the session's turn that is ending made, on its
-    /// job, until its starter took each. Call before the job records the
-    /// turn's end, so a daemon that ends in between loses none.
-    pub(super) fn keep_reports(&self, reports: Vec<Report>) {
-        if let Some(starter) = self.peer_wake.reports_to() {
-            self.jobs.keep_reports(&self.job, starter, reports);
-        }
-    }
-
     /// Tells `owed`, the session that started turn `turn`, if it is loaded
     /// to hear, every report of the session it has yet to take, in order,
     /// then `end`, if the turn tells how it ended. Call once the job
@@ -922,48 +811,6 @@ pub(super) fn ask_of(question: &wire::QuestionAsk) -> String {
         .find(|text| !text.trim().is_empty())
         .cloned()
         .unwrap_or_default()
-}
-
-impl UntoldEnd {
-    /// How the turn's end reads to its starter, with the report a rho
-    /// before 3.32 kept on it, if any. A turn of a session that reports to
-    /// its starter that answered goes untold only if a content filter stopped
-    /// it (see [`Ended::end`]).
-    pub(super) fn peer_end(&self) -> PeerTurnEnd {
-        turn_end(&self.end, self.outcome.as_ref(), self.report)
-    }
-}
-
-/// How a turn that ended as `end` with `outcome`, its answer being
-/// `report` if it is one, reads to its starter.
-pub(super) fn turn_end(
-    end: &TurnEnd,
-    outcome: Option<&wire::TurnOutcome>,
-    report: Option<ReportKind>,
-) -> PeerTurnEnd {
-    match end {
-        TurnEnd::Completed => match outcome {
-            Some(wire::TurnOutcome::Answered { text, stop }) => PeerTurnEnd::Answered {
-                answer: text.clone(),
-                stop: *stop,
-                report,
-            },
-            Some(wire::TurnOutcome::MaxSteps { text }) => PeerTurnEnd::StepLimit {
-                reply: text.clone(),
-            },
-            // A completed turn records one of those two, unless the daemon
-            // stops, when it records none (see `DaemonView::end`).
-            Some(_) | None => PeerTurnEnd::Interrupted,
-        },
-        TurnEnd::Failed(error) => PeerTurnEnd::Failed {
-            error: error.clone(),
-        },
-        TurnEnd::Cancelled => PeerTurnEnd::Cancelled,
-        TurnEnd::TimedOut { timeout_ms } => PeerTurnEnd::TimedOut {
-            timeout_ms: *timeout_ms,
-        },
-        TurnEnd::Interrupted => PeerTurnEnd::Interrupted,
-    }
 }
 
 #[cfg(test)]

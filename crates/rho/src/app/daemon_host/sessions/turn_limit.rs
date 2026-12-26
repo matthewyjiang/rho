@@ -1,12 +1,12 @@
-//! A turn's time limit, which cancels it.
+//! A turn's time limit and its reasoning deadline, which cancel it.
 
 use std::{future::Future, time::Duration};
 
-use rho_sdk::CancellationToken;
+use rho_sdk::{provider::PersistentReasoningTurn, CancellationToken};
 use tokio::time::Instant;
 
-use super::super::LoadedSession;
-use crate::app::session_runtime::CancelCause;
+use super::{super::LoadedSession, Ran};
+use crate::app::session_runtime::{CancelCause, REASONING_DEADLINE_REACHED};
 
 /// A turn's time limit (#1669), counted from when the daemon took its
 /// prompt, waiting for the session included: the limit is the caller's
@@ -64,4 +64,34 @@ async fn expired(limit: Option<TurnLimit>) -> u64 {
         }
         None => std::future::pending().await,
     }
+}
+
+/// Wake an out-of-provider wait too, draining the run through the normal
+/// cancellation path so paired tool results and the cutoff are saved.
+pub(super) async fn within_reasoning_deadline(
+    session: &LoadedSession,
+    deadline: Option<&PersistentReasoningTurn>,
+    turn: impl Future<Output = anyhow::Result<Ran>>,
+) -> anyhow::Result<Ran> {
+    let Some(deadline) = deadline else {
+        return turn.await;
+    };
+    tokio::pin!(turn);
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
+    }
+    let ended = tokio::select! {
+        biased;
+        () = deadline.expired() => {
+            session.cancel_turn_for(&session.turn(), CancelCause::ReasoningDeadline);
+            turn.await
+        }
+        ended = &mut turn => ended,
+    };
+    if deadline.deadline().remaining().is_zero() {
+        session.hold_wake();
+        anyhow::bail!(REASONING_DEADLINE_REACHED);
+    }
+    ended
 }

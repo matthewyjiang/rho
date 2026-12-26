@@ -489,7 +489,8 @@ impl AcpTurns {
             }
             None => PromptRecord::Shown,
         };
-        if cancel.is_cancelled() {
+        // An accepted prompt is saved first; the run then starts no agent.
+        if cancel.is_cancelled() && !view.owes_prompt() {
             return Ok(Ran::Cancelled);
         }
         let asked = TurnPrompt {

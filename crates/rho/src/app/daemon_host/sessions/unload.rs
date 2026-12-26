@@ -249,7 +249,7 @@ impl Sessions {
             // its job goes with it, and so does its worktree when cleanup
             // may remove it unasked; a later pass checks one it keeps.
             let record = self.jobs.get(&session.job);
-            self.forget_session(id);
+            self.forget_session(id).await;
             if let Some(record) = record {
                 self.prune_worktree(&record, Prune::Unasked, Act::Remove)
                     .await;

@@ -6,7 +6,8 @@
 //! parent is the job of the session or workflow run that started it (see
 //! `subagents.rs`).
 //! A job's state moves only through the events in `state.rs`, and every
-//! transition rewrites the job's durable record (see `store.rs`), so a
+//! transition rewrites the job's durable record (see `store.rs`), off the
+//! registry's lock (see `writer.rs`), so a
 //! daemon that restarts lists the jobs its predecessor ran and marks the
 //! ones it left unfinished as interrupted.
 //!
@@ -31,18 +32,24 @@ mod registry;
 mod retention;
 mod state;
 mod store;
+#[cfg(test)]
+mod store_gate;
+mod writer;
 
+use registry::EndAhead;
 pub(super) use registry::PeerHops;
 pub(super) use registry::{
     AnswerRefused, Delivered, JobListing, JobRegistry, Moved, OwedAs, OwedWord, Owing, PersonWaits,
-    Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice, StoppedWord,
-    TransitionError, UntoldEnd, Word, WordChange, WorkLeft,
+    PreparedJob, Presence, RegisterError, Reporter, SessionJob, StartTurnError, StarterNotice,
+    StoppedWord, TransitionError, TurnEnding, UntoldEnd, Word, WordChange, WorkLeft,
 };
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use registry::{KeptReport, UntoldReport};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
+#[cfg(test)]
+pub(super) use store_gate::StoreGate;
 
 /// One job's identity: a UUID v4, as a string on the wire and as the name
 /// of its record file. Only [`JobId::generate`] and [`JobId::parse`] make
@@ -361,6 +368,11 @@ pub(super) struct JobRecord {
     /// holds is kept.
     #[serde(skip)]
     pub(super) keeping: Keeping,
+    /// How the turn under way ends, on its way to disk before the job records
+    /// it (see [`JobRegistry::end_ahead`]). A file holds the job as that end
+    /// leaves it, never this.
+    #[serde(skip)]
+    pub(super) end_ahead: Option<Box<EndAhead>>,
 }
 
 /// An agent a job runs as, by id, and what runs its turns.
@@ -386,6 +398,9 @@ pub(super) enum Keeping {
     /// reopen registers for a saved session no job ran: until then it holds
     /// nothing a later open needs.
     OnceUsed,
+    /// In the store until the removal of its file, which is on its way, ends:
+    /// no change writes it, as that would take the removal's place.
+    Removing,
 }
 
 /// One turn of a session job, as its record keeps it.
@@ -721,6 +736,7 @@ impl JobRecord {
             opening: None,
             presence: Presence::There,
             keeping: Keeping::Stored,
+            end_ahead: None,
         }
     }
 }

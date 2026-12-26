@@ -211,7 +211,10 @@ async fn another_sessions_work_keeps_a_worktree_from_the_daemons_own_cleanup() {
         for owner_deleted in [false, true] {
             let fixture = Fixture::new().await;
             if owner_deleted {
-                fixture.sessions.forget_session(fixture.owner_session());
+                fixture
+                    .sessions
+                    .forget_session(fixture.owner_session())
+                    .await;
             }
             other(&fixture);
 
@@ -242,7 +245,10 @@ async fn a_dropped_sessions_worktree_stays_with_another_session_in_it() {
             fixture.saved(HOUR);
         }
 
-        fixture.sessions.forget_session(fixture.owner_session());
+        fixture
+            .sessions
+            .forget_session(fixture.owner_session())
+            .await;
         fixture
             .sessions
             .prune_worktree(&dropped, Prune::Unasked, Act::Remove)
@@ -609,7 +615,9 @@ async fn a_worktree_that_needs_a_program_comes_back_only_by_hand_or_allowed() {
             &fixture.repository,
             &["worktree", "remove", "--force", path],
         );
-        sessions.record_removed(&owner.id, owner.removed_worktree());
+        sessions
+            .record_removed(&owner.id, owner.removed_worktree())
+            .await;
     }
 }
 
@@ -676,7 +684,7 @@ async fn a_worktree_comes_back_with_a_program_only_as_its_session_may() {
         if restored == whole {
             let path = fixture.path.to_str().unwrap();
             git_there(&["worktree", "remove", "--force", path]);
-            sessions.record_removed(&owner.id, removed);
+            sessions.record_removed(&owner.id, removed).await;
         }
     }
     let expected = cases.map(|(case, .., expected)| (case, expected));

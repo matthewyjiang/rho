@@ -120,6 +120,7 @@ impl App {
     /// text and queued messages become its draft. Returns how many messages
     /// were queued.
     fn leave_for(&mut self, opened: DaemonSession) -> usize {
+        self.show_returning();
         self.join_folder_draft();
         self.keep_draft();
         // Part of the draft now.

@@ -91,6 +91,8 @@ impl Sessions {
         let Some(due) = self.jobs.end_grace(job, send) else {
             return Grace::No;
         };
+        // A daemon that dies after the push would else send it again.
+        self.jobs.saved(job).await;
         let notification = Notification::surfaces(
             rho_protocol::SessionId::new(due.session.as_str()),
             due.title.as_deref().unwrap_or_default(),

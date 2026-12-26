@@ -9,23 +9,31 @@ use std::{
 };
 
 use rho_protocol as wire;
-use rho_sdk::provider::ModelProvider;
+use rho_sdk::{
+    model::{ContentBlock as SavedBlock, Message},
+    provider::ModelProvider,
+    SessionId,
+};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::{
-    background::SessionBackground, open::OpenedSession, LoadedSession, Owner, SavedOpening,
-    Sessions,
+    acp_turns::{settings::tests::claude_code, AcpTurns},
+    background::SessionBackground,
+    engine::Engine,
+    open::OpenedSession,
+    LoadedSession, Owner, SavedOpening, Sessions,
 };
 use crate::{
     app::{
-        daemon_host::jobs::{JobId, JobRecord, TurnRecord},
+        daemon_host::jobs::{Admission, JobId, JobRecord, TurnRecord},
         session_runtime::{
             idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
             unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
     config::Config,
+    session::{SessionOrigin, SessionProvenance},
     session_environment::SessionEnvironment,
 };
 
@@ -202,6 +210,63 @@ pub(super) async fn load_started(
     insert(sessions, session)
 }
 
+/// A saved session loaded in `sessions` as [`load`] loads it, whose turns
+/// wait for a slot in the daemon-wide budget.
+pub(super) async fn load_budgeted(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) =
+        opened_unadded(sessions, root, Load::Saved, provider, /*parent*/ None).await;
+    let job = record.id.clone();
+    let record = JobRecord {
+        admission: Admission::SharedBudget,
+        ..record
+    };
+    sessions.jobs.register(record).unwrap();
+    insert(sessions, recorded(sessions, &job, opened))
+}
+
+/// A session another runtime's agent, which is not installed here, runs.
+pub(super) async fn agent_session(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession> {
+    let id = SessionId::new();
+    let provenance = SessionProvenance {
+        origin: SessionOrigin::Daemon,
+        parent: None,
+        started_by: None,
+    };
+    let workspace = root.path().to_owned();
+    let agent = claude_code(root.path());
+    let turns = AcpTurns::create(id.clone(), workspace, agent, provenance).unwrap();
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) =
+        opened_unadded(sessions, root, Load::Saved, provider, /*parent*/ None).await;
+    let job = record.id.clone();
+    let record = JobRecord {
+        admission: Admission::SharedBudget,
+        ..JobRecord::new_session(job.clone(), record.workspace, id)
+    };
+    sessions.jobs.register(record).unwrap();
+    let opened = OpenedSession {
+        engine: Engine::Acp(Box::new(turns)),
+        ..opened
+    };
+    insert(sessions, recorded(sessions, &job, opened))
+}
+
+/// How many messages in `session`'s file say `said`.
+pub(super) async fn saved(session: &LoadedSession, said: &str) -> usize {
+    let engine = session.engine.lock().await;
+    let history = match engine.as_ref().unwrap() {
+        Engine::Rho(runtime) => runtime.saved_file().unwrap().active_display_history(),
+        Engine::Acp(turns) => turns.file().active_display_history(),
+    };
+    let says = |block: &SavedBlock| matches!(block, SavedBlock::Text(text) if text == said);
+    history
+        .unwrap()
+        .into_iter()
+        .filter(|row| matches!(&row.message, Message::User(blocks) if blocks.iter().any(says)))
+        .count()
+}
+
 /// A session that takes daemon turns, as [`load`] loads one, opened but not
 /// yet added, so a test can record what waits for its id before it loads.
 pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> LoadedSession {
@@ -295,7 +360,7 @@ pub(super) async fn opened(
 /// `opened` as a loaded session of `sessions` on `job`, which its registry
 /// already records, and which keeps what it opened with, as the daemon's
 /// `add` has it.
-fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
+pub(super) fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
     let session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),

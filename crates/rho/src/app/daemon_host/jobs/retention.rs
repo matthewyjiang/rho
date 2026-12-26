@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::{JobId, JobRecord, JobSubject};
+use super::{JobId, JobRecord, JobSubject, Keeping};
 
 /// How many ended subagent and workflow runs the daemon keeps.
 ///
@@ -34,7 +34,8 @@ pub(super) fn beyond_kept(jobs: &BTreeMap<JobId, JobRecord>, kept: usize) -> Vec
                 JobSubject::Session { .. } => false,
                 JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => true,
             };
-            run && !record.state.in_progress()
+            // One whose file is being removed goes, or stays, as that ends.
+            run && !record.state.in_progress() && record.keeping != Keeping::Removing
         })
         .collect();
     ended.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));

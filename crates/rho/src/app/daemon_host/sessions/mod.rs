@@ -217,7 +217,7 @@ pub(super) use guest::GuestInstalls;
 use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
-use job_record::{JobOpening, SessionJobRecord};
+use job_record::SessionJobRecord;
 pub(super) use limit::SessionLimit;
 pub(super) use new::{Opener, RemoteStarter};
 use open::OpenedSession;
@@ -850,10 +850,11 @@ impl Sessions {
         &self.subagents
     }
 
-    /// Adds `opened`, whose turns are recorded as `job` says. Checked,
-    /// recorded, and added under the lock the stop drains the sessions
-    /// under, so a session opened while the daemon stops is shut down here,
-    /// neither left running nor recorded. Its saved conversation is replayed
+    /// Adds `opened`, whose turns are recorded as `job` says. A new job's
+    /// record is written first. The rest is checked, listed, and added under
+    /// the lock the stop drains the sessions under, so a session opened while
+    /// the daemon stops is shut down here, neither left running nor
+    /// recorded. Its saved conversation is replayed
     /// before that lock, which every request takes.
     async fn add(
         &self,
@@ -900,17 +901,15 @@ impl Sessions {
                 entry.reopened_by_prompt = true;
             }
         }
-        let opening = JobOpening {
-            agent,
-            title: entry.feed.title(),
-            reports_to: entry.peer_wake.reports_to().cloned(),
-            opening: SavedOpening::of(&entry),
+        let ready = match seeded {
+            Ok(()) => job.prepare(&self.jobs, agent, &entry).await,
+            Err(error) => Err(error),
         };
         let refused = 'added: {
             let mut loaded = self.loaded();
-            match seeded
-                .and_then(|()| self.refuse_when_stopping())
-                .and_then(|()| job.claim(&self.jobs, &session, opening))
+            match self
+                .refuse_when_stopping()
+                .and_then(|()| ready?.claim(&self.jobs, &session))
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);

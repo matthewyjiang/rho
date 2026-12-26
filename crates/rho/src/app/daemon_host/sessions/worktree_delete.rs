@@ -333,6 +333,7 @@ impl Sessions {
                 if let Some(removed) = removed_as(found, job).await {
                     self.jobs
                         .set_worktree_removed(&job.id, Some(removed))
+                        .await
                         .map_err(|error| whole(format!("could not record its removal: {error}")))?;
                 }
             }
@@ -360,7 +361,7 @@ impl Sessions {
                 }
             };
             if let Some(job) = job {
-                self.record_removed(&job.id, before);
+                self.record_removed(&job.id, before).await;
             }
             // Kept under the name that says so, when something was made in
             // its place: the next daemon tries again to put it back.

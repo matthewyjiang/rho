@@ -8,7 +8,11 @@
 //! under a session ([`Sessions::forget_deleted_sessions`]) drops only what is
 //! watched for it and hides its job.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    io,
+};
 
 use rho_sdk::SessionId;
 
@@ -27,16 +31,27 @@ use crate::{
 impl Sessions {
     /// Drops everything the daemon keeps of session `id`, which is gone:
     /// its job and the ended subagent runs under it, which tells the clients
-    /// that follow the jobs, and what [`Self::forget_watched`] does.
-    pub(super) fn forget_session(&self, id: &SessionId) {
-        if let Err(error) = self.try_forget_session(id) {
-            tracing::error!(session = %id, %error, "could not clear the job of a deleted session");
+    /// that follow the jobs, and what [`Self::forget_watched`] does. Resolves
+    /// once a later daemon finds no text of it in a job.
+    pub(super) fn forget_session(
+        &self,
+        id: &SessionId,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let id = id.clone();
+        let forgotten = self.try_forget_session(&id);
+        async move {
+            if let Err(error) = forgotten.await {
+                tracing::error!(session = %id, %error, "could not clear the job of a deleted session");
+            }
         }
     }
 
     /// [`Self::forget_session`], for a caller that tries again when the
     /// job's file could not be cleared.
-    pub(super) fn try_forget_session(&self, id: &SessionId) -> std::io::Result<()> {
+    pub(super) fn try_forget_session(
+        &self,
+        id: &SessionId,
+    ) -> impl Future<Output = io::Result<()>> + Send + 'static {
         self.forget_watched(id);
         self.jobs.forget_session(id)
     }

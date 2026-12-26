@@ -37,6 +37,17 @@ pub(in crate::app::daemon_host) struct UntoldReport {
     pub(in crate::app::daemon_host) report: Report,
 }
 
+impl KeptReport {
+    /// `reports`, each to be told to `starter`.
+    pub(in crate::app::daemon_host) fn to(starter: &Addressed, reports: Vec<Report>) -> Vec<Self> {
+        let kept = reports.into_iter().map(|report| Self {
+            starter: starter.clone(),
+            report,
+        });
+        kept.collect()
+    }
+}
+
 impl JobRegistry {
     /// Keeps `reports`, which job `id`'s session just made to `starter`,
     /// oldest first, after those it still keeps, each until its notice is
@@ -54,12 +65,7 @@ impl JobRegistry {
         let Some(record) = jobs.get_mut(id) else {
             return;
         };
-        record
-            .reports
-            .extend(reports.into_iter().map(|report| KeptReport {
-                starter: starter.clone(),
-                report,
-            }));
+        keep(record, KeptReport::to(starter, reports));
         persist(&self.store, record);
     }
 
@@ -109,6 +115,16 @@ fn untold(record: &JobRecord) -> impl Iterator<Item = UntoldReport> + '_ {
             report: kept.report.clone(),
         })
     })
+}
+
+/// Keeps `reports` on `record`, but for those it keeps already, as from a turn
+/// whose end the daemon's stop recorded first ([`JobRecord::end_ahead`]).
+pub(super) fn keep(record: &mut JobRecord, reports: Vec<KeptReport>) {
+    for new in reports {
+        if !(record.reports.iter()).any(|kept| kept.report.id == new.report.id) {
+            record.reports.push(new);
+        }
+    }
 }
 
 /// The report `id`'s notice was delivered: `record` keeps it no more;

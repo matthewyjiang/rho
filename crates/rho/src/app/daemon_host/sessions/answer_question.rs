@@ -100,6 +100,7 @@ impl Sessions {
             self.jobs
                 .session_wrote(&asking.job, &asking.address(), &from);
         }
+        self.jobs.saved(&asking.job).await;
         Ok(SessionAnswerQuestionResponse {})
     }
 
@@ -174,6 +175,7 @@ impl Sessions {
         asking.change_inputs(|inputs| {
             inputs.answer_question(request, answer, AgentAnswerer::Outside)
         })?;
+        self.jobs.saved(&asking.job).await;
         Ok(SessionAnswerQuestionByAgentResponse::default())
     }
 }

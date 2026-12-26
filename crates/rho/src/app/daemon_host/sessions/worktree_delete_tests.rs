@@ -69,6 +69,7 @@ impl Fixture {
 
     /// The daemon that starts after this one ended.
     async fn restarted(&self) -> Arc<Sessions> {
+        self.sessions.jobs.flush().await;
         let sessions = daemon(&self.home);
         sessions.recover_worktree_deletes().await;
         sessions.sweep_deleted_worktrees().await;
@@ -705,7 +706,7 @@ async fn what_an_older_daemon_left_of_a_worktree_is_not_taken_for_a_folder_of_th
         .sessions
         .jobs
         .set_worktree_removed(&job.id, removed.clone());
-    recorded.unwrap();
+    recorded.await.unwrap();
     let deleted = Aside::deleted(path.parent().unwrap(), &name);
     std::fs::rename(&path, &deleted).unwrap();
     let forget = ["worktree", "remove", "--force", path.to_str().unwrap()];

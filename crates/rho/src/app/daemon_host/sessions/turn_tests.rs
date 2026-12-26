@@ -23,17 +23,23 @@ use crate::app::prompt_content::Prompt;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
+            jobs::{
+                JobId, JobRecord, JobRegistry, JobState, JobStore, PersonWaits, Pushes, StoreGate,
+                TurnEnd, TurnRecord, Word,
+            },
             sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
         },
+        mesh::addressed::Addressed,
         pull_requests::{PullRequests, ScriptedForge},
         session_runtime::{
-            host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
-            QuestionSupport, SessionEvent, TurnKeys,
+            host_woken_runtime_on, reporting_runtime_on, unattended_runtime_on, HangUntilCancel,
+            InsertedMessage, QuestionSupport, SessionEvent, TurnKeys,
         },
+        starter_report::ReportKind,
     },
     config::Config,
     session_environment::SessionEnvironment,
+    tools::ui::{Found, SurfaceRequest},
 };
 
 /// A prompt of `text` alone.
@@ -140,6 +146,8 @@ enum Host {
     /// It runs the session's children and wakes the idle session, as T3
     /// Code does, so `/rho-wake` prompts wait for its signal.
     Waking,
+    /// The daemon wakes it, and it reports to the session that started it.
+    Reporting,
 }
 
 /// Session `job`, loaded in `root` with a provider that never answers, so
@@ -166,6 +174,7 @@ async fn loaded_session_under(
             unattended_runtime_on(root, &config, QuestionSupport::Unavailable, sdk, provider).await
         }
         Host::Waking => host_woken_runtime_on(root, &config, sdk, provider).await,
+        Host::Reporting => reporting_runtime_on(root, &config, sdk, provider).await,
     };
     Arc::new(LoadedSession::new(
         &jobs.get(&job).unwrap(),
@@ -456,7 +465,7 @@ async fn the_turn_end_is_recorded_once_and_reaches_a_waiting_prompt() {
         let expected_end = case.release.recorded_end();
 
         match case.release {
-            Release::End((outcome, end)) => view.end(outcome, end),
+            Release::End((outcome, end)) => view.end(outcome, end).await,
             Release::Drop => drop(view),
         }
 
@@ -466,6 +475,252 @@ async fn the_turn_end_is_recorded_once_and_reaches_a_waiting_prompt() {
             "{}",
             case.name
         );
+    }
+}
+
+// Covers: a turn does nothing, not even end for a stop, until its start is
+// on disk, so a daemon killed meanwhile left no work it does not know of.
+// Owner: daemon session turn task.
+#[tokio::test]
+async fn a_turn_runs_once_its_start_is_on_disk() {
+    let root = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let jobs = Arc::new(JobRegistry::open(store));
+    let record =
+        JobRecord::new_session(JobId::generate(), "/work".into(), rho_sdk::SessionId::new());
+    let job = record.id.clone();
+    jobs.register(record).unwrap();
+    let hanging = gate.hang(None);
+    let start = TurnRecord::starting(/*key*/ None);
+    let grant = crate::caller_context::CallerContext::ROOT;
+    jobs.start_turn(&job, start, grant).unwrap();
+    let session = loaded_session(root.path(), &jobs, job.clone()).await;
+    let stopping = rho_sdk::CancellationToken::new();
+    stopping.cancel();
+    let (turn, _start) = started_turn(&session, rho_sdk::CancellationToken::new());
+    let task = TurnTask {
+        session,
+        turn,
+        stopping,
+        pull_requests: test_pull_requests(home.path()),
+    };
+    let state = || jobs.get(&job).unwrap().state;
+
+    let run = task.run(super::TurnInput::Prompt {
+        admitted: super::PersistentReasoningTurn::start(),
+        input: text_prompt("hello"),
+        author: rho_protocol::PromptAuthor::Person,
+        sender: super::marks::Sender::Person,
+        written_by: None,
+        asker: crate::app::bot::Asker::Other,
+        user_key: None,
+    });
+    tokio::pin!(run);
+    let while_stuck = (futures_util::poll!(run.as_mut()).is_pending(), state());
+    drop(hanging);
+    tokio::time::timeout(TEST_BUDGET, run)
+        .await
+        .expect("the disk works again");
+
+    assert_eq!(
+        (while_stuck, state()),
+        (
+            (true, JobState::Running),
+            JobState::Ended(TurnEnd::Interrupted)
+        )
+    );
+}
+
+// Covers: clients hear a turn end, and the job moves on, only once a later
+// daemon would find that end on disk.
+// Owner: daemon session turn task.
+#[tokio::test]
+async fn a_turns_end_is_told_once_it_is_on_disk() {
+    let root = TempDir::new().unwrap();
+    let home = TempDir::new().unwrap();
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let jobs = Arc::new(JobRegistry::open(store));
+    let job = started_job(&jobs);
+    let session = loaded_session(root.path(), &jobs, job.clone()).await;
+    let (view, _start) = view_of(Arc::clone(&session), rho_sdk::CancellationToken::new());
+    let seen = || {
+        let ends = session
+            .feed
+            .buffered_for_tests()
+            .into_iter()
+            .filter(|event| matches!(event, rho_protocol::SessionEvent::TurnEnded { .. }))
+            .count();
+        (ends, jobs.get(&job).unwrap().state)
+    };
+
+    let hanging = gate.hang(None);
+    let outcome = Some(rho_protocol::TurnOutcome::Cancelled);
+    let ending = view.end(outcome, TurnEnd::Cancelled);
+    tokio::pin!(ending);
+    let while_stuck = (futures_util::poll!(ending.as_mut()).is_pending(), seen());
+    drop(hanging);
+    tokio::time::timeout(TEST_BUDGET, ending)
+        .await
+        .expect("the disk works again");
+
+    assert_eq!(
+        (while_stuck, seen()),
+        (
+            (true, (0, JobState::Running)),
+            (1, JobState::Ended(TurnEnd::Cancelled))
+        )
+    );
+}
+
+/// Shows a question on a surface of `session` and answers it there, in an
+/// action the turn takes.
+fn answer_on_surface(session: &LoadedSession) {
+    let surfaces = session.background.surfaces().unwrap();
+    let (jobs, job) = (Arc::clone(&session.jobs), session.job.clone());
+    surfaces.follow(move |waiting, found| {
+        let _ = jobs.set_waiting(&job, waiting, found, Pushes::Off);
+    });
+    let request = SurfaceRequest {
+        express: r#"root = Collapsible("Which store?", ok, waits=true)
+ok = Button(Text("File"), action=Event("file"))"#
+            .into(),
+        surface: Some("board".into()),
+    };
+    surfaces.show("call-1", &request).unwrap();
+    surfaces.tell_waiting(Found::New);
+    let action = serde_json::json!({"version": "1.0", "action": {
+        "name": "file",
+        "surfaceId": "board",
+        "sourceComponentId": "ok",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "context": {},
+    }});
+    surfaces.act("board", &action, /*data_model*/ None).unwrap();
+    surfaces.take_actions();
+}
+
+/// How a turn of a session that reports to its starter goes before it ends.
+#[derive(Clone, Copy, Debug)]
+enum Went {
+    /// Its answer is the report.
+    Reports,
+    /// It wrote a report, and went on.
+    Reported,
+    Silent,
+    /// Its question is open still.
+    Asks,
+    /// It leaves a question on a surface that the person answered there.
+    LeavesAnswered,
+    NeverBegan,
+}
+
+// Covers: a daemon killed once a turn's end is on disk, before the turn
+// recorded it, finds all that the turn records: the reports it made, which
+// their starter is told as it loads, what it owes its starter and the session
+// that prompted it, its outcome, who waits on it and what waits on its
+// surfaces. Kills: a first write of
+// the end alone, which loses a child's report for good, and a question
+// withdrawn only after it, which writes the turn as running again.
+// Owner: daemon session turn task.
+#[tokio::test]
+async fn an_end_written_first_holds_all_the_turn_records() {
+    let answered = || {
+        let outcome = rho_protocol::TurnOutcome::Answered {
+            text: "all done".into(),
+            stop: rho_protocol::AnswerStop::EndTurn,
+        };
+        (outcome, TurnEnd::Completed)
+    };
+    let cancelled = || (rho_protocol::TurnOutcome::Cancelled, TurnEnd::Cancelled);
+    // How the turn went and ended, and how many reports the job keeps.
+    let cases = [
+        (Went::Reports, answered(), 1),
+        (Went::Reported, cancelled(), 1),
+        (Went::Silent, answered(), 0),
+        (Went::Silent, cancelled(), 0),
+        (Went::Asks, cancelled(), 0),
+        (Went::LeavesAnswered, answered(), 0),
+        (Went::NeverBegan, cancelled(), 0),
+    ];
+    for (went, (outcome, end), reports) in cases {
+        let root = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let store = JobStore::open(home.path()).unwrap();
+        let (gate, gated) = StoreGate::before(store.clone());
+        let jobs = Arc::new(JobRegistry::open(gated));
+        let job = started_job(&jobs);
+        let session = loaded_session_under(Host::Reporting, root.path(), &jobs, job.clone()).await;
+        let starter = session.peer_wake.reports_to().unwrap().clone();
+        let turn = turn_of(&jobs, &job);
+        let prompter = Addressed::Here(rho_sdk::SessionId::new());
+        jobs.owe_word(&job, &starter);
+        jobs.owe_starter(&job, &turn, &starter);
+        jobs.owe_prompter(&job, &turn, &prompter);
+        jobs.person_joined(&job, PersonWaits::NextTurn);
+        let report = {
+            let engine = session.engine.lock().await;
+            let runtime = engine.as_ref().unwrap().as_rho().unwrap();
+            runtime.starter_report().unwrap().clone()
+        };
+        let (mut view, _start) = view_of(Arc::clone(&session), rho_sdk::CancellationToken::new());
+        if !matches!(went, Went::NeverBegan) {
+            view.began();
+        }
+        match went {
+            Went::Reports => report.mark(ReportKind::Done),
+            Went::Reported => {
+                report.mark(ReportKind::Blocked);
+                report.replied("stuck");
+            }
+            Went::Asks => show(&mut view, vec![question("color")]).await,
+            Went::LeavesAnswered => answer_on_surface(&session),
+            Went::Silent | Went::NeverBegan => {}
+        }
+        jobs.flush().await;
+        // As a later daemon finds it, but for what tells two writes apart.
+        let on_disk = || {
+            let mut record = store.load().unwrap().remove(0);
+            record.updated_at = 0;
+            // A session that settles stops owing word in a change after its
+            // turn's end, which a later daemon makes as the starter loads.
+            if let Some(owed) = &mut record.word {
+                if let Word::Stopped {
+                    answer: Some(answer),
+                } = &owed.word
+                {
+                    owed.word = Word::Unreported {
+                        answer: answer.clone(),
+                    };
+                }
+            }
+            let mut record = serde_json::to_value(record).unwrap();
+            // Each write reads the clock.
+            let ended_at = &mut record["seen"]["turn_ended_at_ms"];
+            *ended_at = ended_at.is_number().into();
+            let kept = record.get("reports").and_then(|kept| kept.as_array());
+            let kept = kept.map_or(0, |kept| kept.len());
+            (kept, record)
+        };
+
+        let hanging = gate.hang(None);
+        let ending = view.end(Some(outcome), end);
+        tokio::pin!(ending);
+        let first = futures_util::poll!(ending.as_mut()).is_pending();
+        drop(hanging);
+        // Not polled meanwhile, so the turn has not recorded its end.
+        jobs.saved(&job).await;
+        let ahead = on_disk();
+        let running = jobs.get(&job).unwrap().state;
+        tokio::time::timeout(TEST_BUDGET, ending)
+            .await
+            .expect("the disk works again");
+        jobs.flush().await;
+        let recorded = on_disk();
+
+        assert_eq!((first, running), (true, JobState::Running), "{went:?}");
+        assert_eq!(ahead.0, reports, "{went:?}");
+        assert_eq!(ahead, recorded, "{went:?}");
     }
 }
 

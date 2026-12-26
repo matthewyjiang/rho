@@ -26,6 +26,14 @@ use serde_json::json;
 
 use super::*;
 
+impl AppToolSet {
+    /// Gives a tool set built without a config the surfaces of a session
+    /// that offers the `ui` tool.
+    pub(crate) fn set_surfaces_for_tests(&mut self, surfaces: crate::tools::ui::SurfaceHost) {
+        self.surfaces = Some(surfaces);
+    }
+}
+
 fn capabilities(names: &[&str]) -> AgentCapabilities {
     AgentCapabilities::new(
         names

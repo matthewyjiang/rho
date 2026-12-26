@@ -256,7 +256,7 @@ impl Sessions {
         make_workspace()?;
         tracing::info!(folder = %folder.display(), ?back, "restored a session's worktrees");
         record.set_removed_worktree(None);
-        self.record_removed(&record.id, None);
+        self.record_removed(&record.id, None).await;
         Ok(Restored::OnBranch)
     }
 

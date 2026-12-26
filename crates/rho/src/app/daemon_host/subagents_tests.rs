@@ -6,12 +6,14 @@ use rho_tools::cancellation::RunCancellation;
 use tempfile::TempDir;
 use tokio::sync::watch;
 
-use super::{next_event, workflow_end, Subagents};
+use super::{next_event, record_and_tell, workflow_end, Subagents};
 use crate::{
     app::{
         agent_binding::CapacityClass,
         agent_concurrency::{Budget, QueuePlace, QueueWatch},
-        daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
+        daemon_host::jobs::{
+            JobEvent, JobId, JobRecord, JobRegistry, JobState, JobStore, StoreGate, TurnEnd,
+        },
         subagent_pool::{RunSession, RunStarter, StartedSubagent, SubagentPool},
     },
     subagent::{RunState, RunStatus},
@@ -115,15 +117,67 @@ fn a_workflow_drive_without_an_end_is_interrupted_only_by_a_stop() {
     );
 }
 
-/// Yields until job `id` is in `state`.
+/// Bounds each wait on an explicit signal; never the way a test syncs.
+const TEST_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Waits until job `id` is in `state`.
 async fn wait_for_state(registry: &JobRegistry, id: &JobId, state: JobState) {
-    for _ in 0..10_000 {
-        if registry.get(id).is_some_and(|record| record.state == state) {
-            return;
+    let reached = async {
+        loop {
+            let changed = registry.changed();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if registry.get(id).is_some_and(|record| record.state == state) {
+                return;
+            }
+            changed.await;
         }
-        tokio::task::yield_now().await;
+    };
+    if tokio::time::timeout(TEST_BUDGET, reached).await.is_err() {
+        panic!("job {id} never reached {state}: {:?}", registry.get(id));
     }
-    panic!("job {id} never reached {state}: {:?}", registry.get(id));
+}
+
+// Covers: a run no client follows ends in the job list only once a later
+// daemon would find that end on disk.
+// Owner: daemon subagent jobs.
+#[tokio::test]
+async fn an_unfollowed_run_ends_once_its_end_is_on_disk() {
+    let home = TempDir::new().unwrap();
+    let (gate, store) = StoreGate::before(JobStore::open(home.path()).unwrap());
+    let registry = JobRegistry::open(store);
+    let job = JobRecord {
+        state: JobState::Running,
+        ..JobRecord::new_subagent(
+            JobId::generate(),
+            PathBuf::from("/work"),
+            /*session*/ None,
+            "run-1".into(),
+            /*worktree*/ None,
+        )
+    };
+    let id = job.id.clone();
+    registry.register(job).unwrap();
+    let state = || registry.get(&id).unwrap().state;
+    let (run, mut followed) = (status(RunState::Ok), None);
+
+    let hanging = gate.hang(None);
+    let ended = JobEvent::TurnEnded(TurnEnd::Completed);
+    let mut ending = Box::pin(record_and_tell(&registry, &id, ended, &mut followed, &run));
+    let while_stuck = (futures_util::poll!(ending.as_mut()).is_pending(), state());
+    drop(hanging);
+    tokio::time::timeout(TEST_BUDGET, ending)
+        .await
+        .expect("the disk works again")
+        .unwrap();
+
+    assert_eq!(
+        (while_stuck, state()),
+        (
+            (true, JobState::Running),
+            JobState::Ended(TurnEnd::Completed)
+        )
+    );
 }
 
 // Covers: a run's job shows as its task from the moment it registers,

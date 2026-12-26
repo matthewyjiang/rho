@@ -92,8 +92,8 @@ impl JobRegistry {
     }
 
     /// Records that job `id`'s turn under way took `steer` under its
-    /// idempotency key, and writes the record before the steer is answered,
-    /// so a later load knows the key. Does nothing for a job with no turn.
+    /// idempotency key, so a later load knows the key: the steer is answered
+    /// once that is [`Self::saved`]. Does nothing for a job with no turn.
     pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {

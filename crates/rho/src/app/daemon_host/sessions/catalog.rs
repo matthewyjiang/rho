@@ -161,6 +161,7 @@ impl Sessions {
     ) -> Result<SessionSeenResponse, RpcError> {
         let id = parse_session(&params.session)?;
         if let Some(seen) = self.jobs.see(&id) {
+            self.jobs.session_saved(&id).await;
             return Ok(SessionSeenResponse::new(seen));
         }
         let saved = {
@@ -210,6 +211,7 @@ impl Sessions {
                 }
             }
         }
+        self.jobs.session_saved(&id).await;
         Ok(SessionRenameResponse {})
     }
 
@@ -379,12 +381,18 @@ impl Sessions {
         gone.push(id.clone());
         gone.sort();
         gone.dedup();
-        for gone in &gone {
-            self.forget_session(gone);
-            for bot in self.bots.all() {
-                bot.forget_session(gone);
-            }
-        }
+        // All dropped before the first wait, so clients lose them together.
+        let forgotten: Vec<_> = gone
+            .iter()
+            .map(|gone| {
+                let forgotten = self.forget_session(gone);
+                for bot in self.bots.all() {
+                    bot.forget_session(gone);
+                }
+                forgotten
+            })
+            .collect();
+        futures_util::future::join_all(forgotten).await;
         self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
         Ok(SessionDeleteResponse {})

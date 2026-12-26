@@ -134,6 +134,7 @@ impl Shop {
 
     /// The daemon that starts after this one ended.
     async fn restarted(&self) -> Arc<Sessions> {
+        self.sessions.jobs.flush().await;
         let sessions = daemon(&self.home);
         sessions.recover_worktree_deletes().await;
         sessions.sweep_deleted_worktrees().await;
@@ -1337,8 +1338,10 @@ async fn work_in_a_refused_sessions_new_worktrees_keeps_them() {
 }
 
 /// Deletes the session the folder was added for, as the daemon does.
-fn delete_session(sessions: &Sessions) {
-    sessions.forget_session(job(sessions).subject.session().unwrap());
+async fn delete_session(sessions: &Sessions) {
+    sessions
+        .forget_session(job(sessions).subject.session().unwrap())
+        .await;
 }
 
 /// What the daemon keeps of the one session.
@@ -1364,7 +1367,7 @@ async fn clean_up(sessions: &Sessions) {
 async fn a_deleted_sessions_job_goes_with_its_folder_of_worktrees() {
     let shop = Shop::new();
     std::fs::write(shop.at("web/one.txt"), "edit").unwrap();
-    delete_session(&shop.sessions);
+    delete_session(&shop.sessions).await;
     clean_up(&shop.sessions).await;
     assert_eq!(kept(&shop.sessions), Some(Presence::Deleted));
     git(&shop.at("web"), &["checkout", "--quiet", "one.txt"]);
@@ -1380,7 +1383,7 @@ async fn a_deleted_sessions_job_goes_with_its_folder_of_worktrees() {
         })
         .await;
     let sessions = half_back.restarted().await;
-    delete_session(&sessions);
+    delete_session(&sessions).await;
     // Nothing brings the rest back now, so other sessions may work there.
     let others = sessions.refuse_half_back(&half_back.folder);
     assert_eq!((kept(&sessions), others), (Some(Presence::Deleted), Ok(())));
@@ -1393,7 +1396,7 @@ async fn a_deleted_sessions_job_goes_with_its_folder_of_worktrees() {
 
     // As Windows leaves it when something opens a file in it meanwhile.
     let waiting = Shop::new();
-    delete_session(&waiting.sessions);
+    delete_session(&waiting.sessions).await;
     let aside = Aside::checking(&waiting.root.join("worktrees"), NAME);
     std::fs::rename(&waiting.folder, aside).unwrap();
     clean_up(&waiting.sessions).await;
@@ -1402,7 +1405,7 @@ async fn a_deleted_sessions_job_goes_with_its_folder_of_worktrees() {
     assert_eq!(waiting.folders(), [NAME]);
 
     let cut_short = Shop::new();
-    delete_session(&cut_short.sessions);
+    delete_session(&cut_short.sessions).await;
     let (_, seen) = allowed(&cut_short.sessions).await;
     cut_short
         .dies_at(Step::Forgotten, 1, |sessions| async move {
@@ -1432,7 +1435,7 @@ async fn a_deleted_session_does_not_come_back_with_its_worktrees() {
     .await;
     let sessions = shop.restarted().await;
     let id = job(&sessions).subject.session().unwrap().clone();
-    delete_session(&sessions);
+    delete_session(&sessions).await;
     let with = OpenWith::under(CallerContext::ROOT, &Default::default(), Default::default());
 
     let open = sessions.begin_open();

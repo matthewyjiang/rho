@@ -104,6 +104,8 @@ impl Sessions {
             }
             .spawn_daemon(restart_resume::resume_turn());
         }
+        // What a reopen recorded of how the session opened.
+        self.jobs.saved(&session.job).await;
         Ok(session.attach_response(attached))
     }
 }

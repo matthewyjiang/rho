@@ -103,7 +103,7 @@ impl Sessions {
             };
             let _reopening = self.reopening.lock(&id).await;
             if !saved.contains(id.as_str()) && !self.loaded().contains_key(&id) {
-                self.jobs.clear_text_of(&id)?;
+                self.jobs.clear_text_of(&id).await?;
             }
         }
         // Last, so that a job that can't be saved doesn't have the databases
@@ -164,7 +164,7 @@ impl Sessions {
                     let _reopening = self.reopening.lock(&id).await;
                     let is_back = !gone.is_gone() || self.loaded().contains_key(&id);
                     if !saved.contains(id.as_str()) && !is_back {
-                        self.try_forget_session(&id)?;
+                        self.try_forget_session(&id).await?;
                         self.on_store(move |root| clearing::clear_drafts(root, id.as_str()))
                             .await?;
                     }

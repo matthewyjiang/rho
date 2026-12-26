@@ -59,6 +59,12 @@ impl ReportKind {
 #[serde(transparent)]
 pub(crate) struct ReportId(String);
 
+impl ReportId {
+    fn new() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+}
+
 impl std::fmt::Display for ReportId {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
@@ -81,7 +87,7 @@ impl Report {
     /// there as `stop` says.
     pub(crate) fn new(kind: ReportKind, text: String, stop: AnswerStop) -> Self {
         Self {
-            id: ReportId(uuid::Uuid::new_v4().simple().to_string()),
+            id: ReportId::new(),
             kind,
             text,
             stop,
@@ -101,10 +107,10 @@ pub(crate) struct StarterReport {
 }
 
 /// The reports of the turn under way, or of the one that just ended.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct TurnReports {
     /// The report marked whose text the model has yet to write.
-    marked: Option<ReportKind>,
+    marked: Option<(ReportId, ReportKind)>,
     /// Those written, oldest first.
     written: Vec<Report>,
     /// How many of them, the one marked included, came before the starter
@@ -139,7 +145,7 @@ impl StarterReport {
         // A mark it replaces makes no report, so the starter's message came
         // before this one (see `asked_more`).
         turn.before_ask = turn.before_ask.min(turn.written.len());
-        turn.marked = Some(kind);
+        turn.marked = Some((ReportId::new(), kind));
     }
 
     /// The model ended on the message `text`, with no tool call, though its
@@ -150,9 +156,11 @@ impl StarterReport {
         if text.trim().is_empty() {
             return;
         }
-        if let Some(kind) = turn.marked.take() {
-            turn.written
-                .push(Report::new(kind, text.to_owned(), AnswerStop::EndTurn));
+        if let Some((id, kind)) = turn.marked.take() {
+            turn.written.push(Report {
+                id,
+                ..Report::new(kind, text.to_owned(), AnswerStop::EndTurn)
+            });
         }
     }
 
@@ -191,7 +199,7 @@ impl StarterReport {
     /// ended, says, written or not; it stays until [`Self::take`].
     pub(crate) fn last(&self) -> Option<ReportKind> {
         let turn = self.turn();
-        turn.marked
+        (turn.marked.as_ref().map(|(_, kind)| *kind))
             .or_else(|| turn.written.last().map(|report| report.kind))
     }
 
@@ -201,16 +209,36 @@ impl StarterReport {
     /// says that the report is missing. One marked by a turn that did not
     /// answer was never written. The next turn starts with none.
     pub(crate) fn take(&self, answer: Option<(&str, AnswerStop)>) -> Vec<Report> {
-        let TurnReports {
+        std::mem::take(&mut *self.turn()).ended(answer)
+    }
+
+    /// What [`Self::take`] would return, leaving it to take.
+    pub(crate) fn peek(&self, answer: Option<(&str, AnswerStop)>) -> Vec<Report> {
+        self.turn().clone().ended(answer)
+    }
+
+    fn turn(&self) -> MutexGuard<'_, TurnReports> {
+        // Each change is whole once its line runs.
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl TurnReports {
+    /// The turn's reports, as [`StarterReport::take`] says.
+    fn ended(self, answer: Option<(&str, AnswerStop)>) -> Vec<Report> {
+        let Self {
             marked,
             mut written,
             before_ask: _,
-        } = std::mem::take(&mut *self.turn());
+        } = self;
         let Some((text, stop)) = answer else {
             return written;
         };
-        if let Some(kind) = marked {
-            written.push(Report::new(kind, text.to_owned(), stop));
+        if let Some((id, kind)) = marked {
+            written.push(Report {
+                id,
+                ..Report::new(kind, text.to_owned(), stop)
+            });
         } else if let Some(last) = written.last_mut().filter(|last| last.text == text) {
             // The answer is this report, taken before the run said why the
             // model stopped. One a steer went on from is not, and reads as
@@ -218,11 +246,6 @@ impl StarterReport {
             last.stop = stop;
         }
         written
-    }
-
-    fn turn(&self) -> MutexGuard<'_, TurnReports> {
-        // Each change is whole once its line runs.
-        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -61,6 +61,20 @@ impl TerminalSession {
             .await
     }
 
+    /// Runs `work`, holding the input that comes meanwhile for
+    /// [`Self::next_event`] (see [`TerminalEvents::hold_during`]).
+    pub(super) async fn hold_input_during<T>(&mut self, work: impl Future<Output = T>) -> T {
+        match &mut self.events {
+            Some(events) => events.hold_during(work).await,
+            None => work.await,
+        }
+    }
+
+    /// Whether input held then is still to be handled.
+    pub(super) fn has_held_input(&self) -> bool {
+        self.events.as_ref().is_some_and(TerminalEvents::has_held)
+    }
+
     /// Run work with exclusive ownership of the user's terminal.
     ///
     /// Callers return to the event loop without waiting on anything slow:

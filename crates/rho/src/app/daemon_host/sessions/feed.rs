@@ -357,8 +357,8 @@ impl Feed {
     /// elsewhere first, as the job list tells a job's state, never attaches
     /// to a feed that has yet to tell it. `change` must not touch this feed,
     /// whose lock is not reentrant, and takes its own locks after the
-    /// feed's: the job registry's, which takes no other, holds it through
-    /// the record's write.
+    /// feed's, as the job registry's. It must not wait for the disk, which
+    /// would hold up every job list.
     pub(super) fn publish_change<T, E, I>(&self, change: impl FnOnce() -> (T, I)) -> T
     where
         E: Into<FeedEvent>,
