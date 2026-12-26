@@ -51,6 +51,11 @@ impl ListenRecord {
     pub(in crate::app) fn serves(&self, service: fn(Serves) -> bool) -> bool {
         self.addresses.iter().any(|entry| service(entry.serves))
     }
+
+    /// Whether the daemon is to listen on `address`.
+    pub(in crate::app) fn names(&self, address: SocketAddr) -> bool {
+        self.addresses.iter().any(|entry| entry.address == address)
+    }
 }
 
 /// One address, and what is served there.

@@ -34,13 +34,19 @@ use crate::{
     daemon::{
         self,
         own_service::{OwnService, ServiceState},
+        replaced_services::Held,
         ConnectAs, ConnectError, DaemonPaths, ServiceManager,
     },
     daemon_service,
 };
 
-/// `rho daemon bridge setup`.
-pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
+/// `rho daemon bridge setup`, which `held` keeps older services from moving
+/// for.
+pub(super) async fn setup(
+    args: &BridgeSetupArgs,
+    cli: &Cli,
+    held: Option<Held>,
+) -> anyhow::Result<()> {
     let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
     let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if cfg!(target_os = "linux") {
@@ -58,6 +64,11 @@ pub(super) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let chosen =
         (cli.config.is_some() || credential_store::environment_backend()?.is_some()).then_some(own);
     let serving = listen(&client, &paths, &plan, chosen).await?;
+    if held.is_some() {
+        setup::forget_moves(Some(plan.listen))?;
+    }
+    // The daemon may wait for it in a call that the next one waits for.
+    drop(held);
     // Only now, as the daemon may make way for the service at any moment
     // from here on; the service's then listens by the same record.
     let kept_by = keep_running(&client, &paths).await;

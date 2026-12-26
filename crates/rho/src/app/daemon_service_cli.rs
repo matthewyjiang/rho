@@ -8,13 +8,17 @@ use rho_protocol::{
 };
 
 use crate::{
-    app::daemon_listen::{
-        changes::{self, NOT_CHANGED},
-        record,
+    app::{
+        daemon_listen::{
+            changes::{self, NOT_CHANGED},
+            record,
+        },
+        old_servers,
     },
     cli::DaemonServiceCommand,
     daemon::{
-        self, own_service::Daemon, ConnectAs, ConnectError, DaemonPaths, LockHolder, SpawnError,
+        self, own_service::Daemon, replaced_services, ConnectAs, ConnectError, DaemonPaths,
+        LockHolder, SpawnError,
     },
     daemon_service,
 };
@@ -71,9 +75,11 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                     if client.is_none() {
                         listens_here(paths)?;
                     }
+                    // From before the record changes, as in the daemon.
+                    let _held = here(paths, |paths, _| replaced_services::hold(paths)).await;
                     // Tries both, as the daemon does.
                     let stopped = here(paths, |paths, _| stop_listening(paths)).await;
-                    here(paths, daemon_service::decline).await?;
+                    here(paths, old_servers::decline).await?;
                     let stopped = stopped?;
                     if stopped && daemon::lock_holder(paths) != LockHolder::Nobody {
                         anyhow::bail!(

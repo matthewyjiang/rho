@@ -89,3 +89,30 @@ fn a_failure_counts_only_for_the_rho_that_tried() {
     replaced.set("bridge", address, stage);
     assert_eq!(replaced.failure("bridge"), None);
 }
+
+// Covers: setting the bridge up anew must not lose the way back to an older
+// rho where the address stayed, nor bring an old address back where it did
+// not. Of a move that failed, only a changed service gets another try.
+// Owner: how far each move is (pure).
+#[test]
+fn a_changed_service_is_forgotten_unless_rho_serves_its_address() {
+    let (here, elsewhere) = (([127, 0, 0, 1], 8766).into(), ([127, 0, 0, 1], 8767).into());
+    let failed = || Stage::failed("taken".to_owned());
+    for (stage, still_at, stays) in [
+        (Stage::Moved, Some(here), true),
+        (Stage::Moved, Some(elsewhere), false),
+        (Stage::Moved, None, false),
+        (failed(), Some(here), false),
+    ] {
+        let case = format!("{stage:?} {still_at:?}");
+        let mut replaced = ReplacedServices::default();
+        replaced.set("bridge", here, stage);
+        replaced.set("mcp", here, failed());
+
+        replaced.forget_unless_moved_to("bridge", still_at);
+
+        let left = replaced.moves.iter().map(|there| there.service.as_str());
+        let expected: &[&str] = if stays { &["bridge", "mcp"] } else { &["mcp"] };
+        assert_eq!(left.collect::<Vec<_>>(), expected, "{case}");
+    }
+}

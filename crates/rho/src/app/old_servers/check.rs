@@ -174,13 +174,8 @@ fn check_one(server: &OldServer, machine: &Machine, shared: &mut Shared) -> Resu
         return Err(Reason::OtherUnit(unit.clone()));
     }
     let address = server.address;
-    let names = |record: &ListenRecord| {
-        record
-            .addresses
-            .iter()
-            .any(|there| there.address == address)
-    };
-    if machine.record.as_ref().is_some_and(names) {
+    let record = machine.record.as_ref();
+    if record.is_some_and(|record| record.names(address)) {
         let why = "rho was to listen there already".to_owned();
         return Err(Reason::NotListening(address, why));
     }

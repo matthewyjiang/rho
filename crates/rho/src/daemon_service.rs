@@ -220,23 +220,15 @@ pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
 }
 
 /// Turns the service off as a person asked, leaving `daemon` running: rho
-/// moves no older service into it from then on. One whose move is unfinished
-/// runs on its own again, and one that moved stays gone. Its caller had the
-/// listen record name no address. Blocking.
+/// moves no older service into it from then on, and forgets those it did
+/// (`app::old_servers::decline`). Blocking.
 pub(crate) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
-    let note = |service: OwnService| {
-        let _held = replaced_services::hold(paths)?;
-        for there in replaced_services::read(paths)?.unfinished() {
-            let files = service.old_service(&there.service);
-            replaced_services::restore(paths, &files)?;
-            files.start()?;
-        }
+    let noted = OwnService::of(paths).map_or(Ok(()), |service| {
         service.note_replaced(|replaced| {
             replaced.declined = true;
             replaced.moves.clear();
         })
-    };
-    let noted = OwnService::of(paths).map_or(Ok(()), note);
+    });
     // Also where that failed: it is what the person asked for.
     turn_off(paths, daemon)?;
     noted.context("the service is off, but rho could not note that you turned it off")

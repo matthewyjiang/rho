@@ -45,7 +45,10 @@ use crate::{
         mcp_server::mcp_served_apart,
     },
     credential_store,
-    daemon::{replaced_services, DaemonPaths},
+    daemon::{
+        replaced_services::{self, Held},
+        DaemonPaths,
+    },
     daemon_service::{self, KeptRunning},
 };
 
@@ -116,6 +119,15 @@ impl Listening {
         self.service.turn_on(caller, params).await
     }
 
+    /// Keeps older services from moving into this one, and waits for one that
+    /// does.
+    async fn hold_moves(&self) -> anyhow::Result<Held> {
+        let paths = self.paths.clone();
+        off_workers(move || replaced_services::hold(&paths))
+            .await
+            .map_err(|error| anyhow::anyhow!(error.message))?
+    }
+
     /// Answers `rho/daemon/service/off`: stops listening for good and turns
     /// the service off. Tries both, as either alone leaves what a person
     /// wants gone, and no call turns one on meanwhile.
@@ -125,6 +137,8 @@ impl Listening {
         params: DaemonServiceOffParams,
     ) -> Result<DaemonServiceOffResponse, RpcError> {
         let _one = self.turning.lock().await;
+        // From before the record changes, or a move could add an address to it.
+        let _held = self.hold_moves().await.inspect_err(warn_unheld);
         let stopped = self
             .network
             .change(|record| Ok(changes::clear(record)))
@@ -149,10 +163,7 @@ impl Listening {
         let _one = self.turning.lock().await;
         // A bridge whose service rho is about to replace is stopped meanwhile,
         // which would read as one to start.
-        let paths = self.paths.clone();
-        let _held = off_workers(move || replaced_services::hold(&paths))
-            .await
-            .map_err(failed)??;
+        let _held = self.hold_moves().await?;
         if let Some(listening) = listen::existing(&self.paths.home).await? {
             return Ok(listening);
         }
@@ -335,6 +346,11 @@ fn notes(kept: &KeptRunning, keyring_after_reboot: bool) -> Vec<String> {
 
 fn refused(refusal: ListenRefusal) -> ListenFailed {
     ListenFailed::Refused(refusal)
+}
+
+fn warn_unheld(error: &anyhow::Error) {
+    let error = format!("{error:#}");
+    tracing::warn!(%error, "an older rho service may move while the rho service is turned off");
 }
 
 fn failed(error: RpcError) -> ListenFailed {

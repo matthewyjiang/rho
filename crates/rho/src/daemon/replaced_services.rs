@@ -89,6 +89,15 @@ impl ReplacedServices {
         self.moves.retain(|there| there.service != service);
     }
 
+    /// [`Self::forget`], unless `service` moved and rho still serves its
+    /// address, `still_at`.
+    pub(crate) fn forget_unless_moved_to(&mut self, service: &str, still_at: Option<SocketAddr>) {
+        self.moves.retain(|there| {
+            there.service != service
+                || (there.stage == Stage::Moved && still_at == Some(there.address))
+        });
+    }
+
     /// The moves begun and not finished.
     pub(crate) fn unfinished(&self) -> impl Iterator<Item = &Move> {
         self.moves

@@ -25,7 +25,10 @@ use super::{
     DaemonHost,
 };
 use crate::{
-    app::{daemon_listen::NetworkHandle, old_servers::OldServers},
+    app::{
+        daemon_listen::NetworkHandle,
+        old_servers::{self, OldServers},
+    },
     daemon::{
         own_service::{self, Daemon},
         DaemonPaths,
@@ -106,7 +109,7 @@ impl HostedService {
         _: DaemonServiceOffParams,
     ) -> Result<(), RpcError> {
         log_call(caller, DAEMON_SERVICE_OFF, []);
-        self.change(daemon_service::decline).await
+        self.change(old_servers::decline).await
     }
 
     /// Has the service keep rho running, as `daemon_service::keep_running`
