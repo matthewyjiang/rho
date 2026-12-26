@@ -202,11 +202,7 @@ pub(crate) async fn resolve(
         let (model_override, task) = agent_task(task)?;
         return run_as_agent(input, &agent_id, model_override, task, scope, commands);
     }
-    let parsed = match crate::commands::parse_command(text) {
-        Ok(None) => first_line_command(text, commands),
-        parsed => parsed,
-    };
-    match parsed {
+    match leading_command(text, commands) {
         Ok(None) => Ok(turn(input, &[], scope)),
         Ok(Some(invocation)) => built_in(input, invocation, scope, commands),
         Err(CommandParseError::Unknown(name)) => dynamic(input, &name, scope, commands).await,
@@ -222,6 +218,35 @@ pub(crate) fn may_be_command(text: &str) -> bool {
     match crate::commands::parse_command(first_line) {
         Ok(command) => command.is_some(),
         Err(CommandParseError::Unknown(name)) => name.contains(':') || !name.contains('/'),
+    }
+}
+
+/// Whether a model reads `input`, though it may start with a command, as
+/// `/agent:<name>` or a prompt template does. `/compact`, `/handoff`, a
+/// workflow's start and a command `commands` refuses only ask the host for
+/// something.
+pub(crate) fn is_message(input: &UserInput, commands: CommandSet) -> bool {
+    let Some(text) = leading_text(input).filter(|text| !text.starts_with("/agent:")) else {
+        return true;
+    };
+    match leading_command(text, commands) {
+        Ok(None) => true,
+        Ok(Some(invocation)) => match commands.built_in(invocation.id) {
+            Some(BuiltInCommand::Init | BuiltInCommand::CreateAgent) => true,
+            Some(BuiltInCommand::Compact | BuiltInCommand::Handoff) | None => false,
+        },
+        Err(CommandParseError::Unknown(name)) => !workflows::is_launch(&name),
+    }
+}
+
+/// The command `text` starts with, if any.
+fn leading_command(
+    text: &str,
+    commands: CommandSet,
+) -> Result<Option<CommandInvocation>, CommandParseError> {
+    match crate::commands::parse_command(text) {
+        Ok(None) => first_line_command(text, commands),
+        parsed => parsed,
     }
 }
 

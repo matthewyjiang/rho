@@ -129,7 +129,7 @@ pub(super) fn native_answer(text: &str) -> ScriptedTurn {
 
 /// Moves `session` onto `provider`'s model without a handoff, as a reopen on
 /// another model, or onto a node another model wrote, leaves it.
-pub(super) async fn run_on(session: &LoadedSession, provider: ScriptedProvider) {
+pub(super) async fn run_on(session: &LoadedSession, provider: impl ModelProvider + 'static) {
     let mut runtime = session.engine.lock().await;
     let runtime = runtime.as_mut().unwrap().as_rho_mut().unwrap();
     let provider: Arc<dyn ModelProvider> = Arc::new(provider);

@@ -17,6 +17,8 @@ pub(in crate::app::daemon_host) struct StoreGate {
     changed: Condvar,
     /// The jobs whose change reached the gate, in order.
     arrived: watch::Sender<Vec<JobId>>,
+    /// How many removals reached the gate.
+    removals: watch::Sender<usize>,
 }
 
 enum Disk {
@@ -24,6 +26,8 @@ enum Disk {
     /// Changes of this job wait, or of every job with `None`.
     Hangs(Option<JobId>),
     Fails,
+    /// Removals wait; writes go through.
+    HangsRemovals,
     /// The next change fails, those after it don't.
     FailsOnce,
 }
@@ -48,6 +52,7 @@ impl StoreGate {
             disk: Mutex::new(Disk::Works),
             changed: Condvar::new(),
             arrived: watch::Sender::default(),
+            removals: watch::Sender::default(),
         });
         let store = store.behind(Arc::clone(&gate));
         (gate, store)
@@ -63,6 +68,19 @@ impl StoreGate {
         self.arrived.send_replace(Vec::new());
         self.set(Disk::Hangs(id.cloned()));
         Hanging(Arc::clone(self))
+    }
+
+    pub(in crate::app::daemon_host) fn hang_removals(&self) {
+        self.set(Disk::HangsRemovals);
+    }
+
+    /// Resolves once a removal is at the gate.
+    pub(in crate::app::daemon_host) async fn reached_by_a_removal(&self) {
+        let mut removals = self.removals.subscribe();
+        tokio::time::timeout(TEST_BUDGET, removals.wait_for(|removals| *removals > 0))
+            .await
+            .expect("the removal goes to disk")
+            .unwrap();
     }
 
     pub(in crate::app::daemon_host) fn fail(&self) {
@@ -91,12 +109,21 @@ impl StoreGate {
             .unwrap();
     }
 
+    pub(super) fn pass_removal(&self, id: &JobId) -> io::Result<()> {
+        self.removals.send_modify(|removals| *removals += 1);
+        let disk = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
+        let hangs = |disk: &mut Disk| matches!(disk, Disk::HangsRemovals);
+        let waited = self.changed.wait_while(disk, hangs);
+        drop(waited.unwrap_or_else(PoisonError::into_inner));
+        self.pass(id)
+    }
+
     pub(super) fn pass(&self, id: &JobId) -> io::Result<()> {
         self.arrived.send_modify(|arrived| arrived.push(id.clone()));
         let mut disk = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match &*disk {
-                Disk::Works => return Ok(()),
+                Disk::Works | Disk::HangsRemovals => return Ok(()),
                 Disk::Fails => return Err(io::Error::other("the disk is broken")),
                 Disk::FailsOnce => {
                     *disk = Disk::Works;

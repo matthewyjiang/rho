@@ -76,7 +76,7 @@ impl JobStore {
     pub(in crate::app::daemon_host) fn remove(&self, id: &JobId) -> io::Result<()> {
         #[cfg(test)]
         if let Some(gate) = &self.gate {
-            gate.pass(id)?;
+            gate.pass_removal(id)?;
         }
         match fs::remove_file(self.path_of(id)) {
             Ok(()) => crate::daemon::sync_dir(&self.dir),

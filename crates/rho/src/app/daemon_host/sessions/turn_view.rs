@@ -224,7 +224,7 @@ impl DaemonView {
 
     /// Whether the turn's prompt was accepted ([`Self::accept`]) and the
     /// turn has yet to begin it ([`Self::began`]), so nothing of it is saved.
-    pub(super) fn owes_prompt(&self) -> bool {
+    pub(in crate::app::daemon_host::sessions) fn owes_prompt(&self) -> bool {
         *self.start.borrow() == PromptStart::Began && self.message.is_pending()
     }
 

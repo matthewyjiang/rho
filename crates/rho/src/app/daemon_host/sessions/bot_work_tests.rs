@@ -7,6 +7,7 @@ use rho_protocol::{
 use super::*;
 use crate::{
     app::{
+        agent_binding::CapacityClass,
         bot::test_support::{Fake, CHANNEL, JOHN},
         daemon_host::{
             jobs::{JobRegistry, JobStore},
@@ -14,7 +15,10 @@ use crate::{
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
-                test_sessions::{isolated_delete_home, load, prompts_shown, until, Load},
+                test_sessions::{
+                    agent_session, isolated_delete_home, load, load_budgeted, prompts_shown, saved,
+                    until, Load, TEST_BUDGET,
+                },
             },
         },
         pull_requests::ScriptedForge,
@@ -156,6 +160,81 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
         turn.await.unwrap();
         assert_eq!(prompts_shown(&session), told);
     }
+}
+
+// Covers: work whose level was taken away while its turn, its prompt accepted,
+// waited for a slot, saved for a later turn's model to read, also when a
+// cancel ended that wait; or work that may still begin dropped by the cancel
+// Owner: daemon bot work
+#[tokio::test]
+async fn accepted_work_that_may_no_longer_begin_leaves_no_message() {
+    #[derive(Clone, Copy, Debug)]
+    enum RunsOn {
+        Rho,
+        Agent,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum WaitEnds {
+        WithSlot,
+        Cancelled,
+    }
+    let Some(_home) = isolated_delete_home() else {
+        return;
+    };
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
+    for (runs_on, level, wait_ends, kept) in [
+        (RunsOn::Rho, BotLevel::Ask, WaitEnds::WithSlot, 0),
+        (RunsOn::Rho, BotLevel::Ask, WaitEnds::Cancelled, 0),
+        (RunsOn::Rho, BotLevel::Work, WaitEnds::Cancelled, 1),
+        (RunsOn::Agent, BotLevel::Ask, WaitEnds::WithSlot, 0),
+        (RunsOn::Agent, BotLevel::Ask, WaitEnds::Cancelled, 0),
+        (RunsOn::Agent, BotLevel::Work, WaitEnds::Cancelled, 1),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let sessions = sessions_with(&fake, &bots);
+        let budget = sessions.subagents.concurrency();
+        budget.set_total(Some(std::num::NonZeroUsize::MIN));
+        let never = rho_sdk::CancellationToken::new();
+        let only_slot = budget.join(CapacityClass::Rho).acquire(&never).await;
+        let session = match runs_on {
+            RunsOn::Rho => load_budgeted(&sessions, &root).await,
+            RunsOn::Agent => agent_session(&sessions, &root).await,
+        };
+        let _code = approved_work(&fake, &bots, session.id.as_str()).await;
+        *session.works_for() = Some(bots.clone());
+        // Answered while its turn waits for the slot.
+        let accepted = sessions.prompt(SessionPromptParams {
+            author: PromptAuthor::Person,
+            session: session_to_wire(session.id.clone()),
+            content: vec![ContentBlock::Text {
+                text: "Fix the door".into(),
+            }],
+            timeout_ms: None,
+            environment: ClientEnvironment::default(),
+            idempotency_key: None,
+            grant: None,
+        });
+        let accepted = tokio::time::timeout(TEST_BUDGET, accepted).await.unwrap();
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        match wait_ends {
+            WaitEnds::WithSlot => drop(only_slot),
+            WaitEnds::Cancelled => session.cancel_turn(),
+        }
+        // Reads the file once the turn recorded its end.
+        let saved = tokio::time::timeout(TEST_BUDGET, saved(&session, "Fix the door")).await;
+        let case = format!("{:?}", (runs_on, level, wait_ends));
+        found.push((
+            case.clone(),
+            accepted.is_ok(),
+            prompts_shown(&session),
+            saved.unwrap(),
+        ));
+        expected.push((case, true, kept, kept));
+    }
+    assert_eq!(found, expected);
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and

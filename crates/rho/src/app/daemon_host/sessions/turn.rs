@@ -236,9 +236,23 @@ impl TurnTask {
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
-                    let Ok(slot) = budget::admit(&mut view, budget, &cancel, &stopping).await
-                    else {
-                        return Ok(Ran::Cancelled);
+                    let slot = match budget::admit(&mut view, budget, &cancel, &stopping).await {
+                        Ok(slot) => slot,
+                        // Its accepted prompt is saved, and starts no agent.
+                        Err(budget::Withdrawn)
+                            if !stopping.is_cancelled()
+                                && view.owes_prompt()
+                                && matches!(
+                                    input,
+                                    TurnInput::Prompt {
+                                        author: wire::PromptAuthor::Person,
+                                        ..
+                                    }
+                                ) =>
+                        {
+                            budget::Slot::Unbudgeted
+                        }
+                        Err(budget::Withdrawn) => return Ok(Ran::Cancelled),
                     };
                     if !session.may_begin_work() {
                         return Ok(Ran::Cancelled);
@@ -378,11 +392,8 @@ impl TurnTask {
                 if blocked {
                     session.hold_wake();
                 }
-                // Ended by the stop alone.
-                let stopped = stopping.is_cancelled() && !cancel.is_cancelled();
-                let keeps = stopped && view.owes_prompt();
-                if let (Ok(Ran::Cancelled), true, Some(accepted)) = (&ended, keeps, accepted) {
-                    accepted.keep(&mut view, runtime);
+                if let Some(accepted) = accepted {
+                    accepted.keep_if_owed(&mut view, runtime, &cancel, &stopping);
                 }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset

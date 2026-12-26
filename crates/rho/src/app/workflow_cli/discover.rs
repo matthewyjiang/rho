@@ -132,6 +132,19 @@ pub(crate) fn command_workflows(workspace: &Path) -> Vec<DiscoveredWorkflow> {
     workflows
 }
 
+/// Whether the slash token `name` (without `/`) starts a workflow, whatever
+/// [`resolve_launch`] then says of it.
+pub(crate) fn is_launch(name: &str) -> bool {
+    launch_target(name).is_some()
+}
+
+/// What follows the prefix of the workflow command `name`.
+fn launch_target(name: &str) -> Option<&str> {
+    name.get(..COMMAND_PREFIX.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(COMMAND_PREFIX))
+        .map(|_| &name[COMMAND_PREFIX.len()..])
+}
+
 /// Resolves the slash token `name` (without `/`) and its trailing `args` to
 /// what it starts: a workspace workflow by name, or `plan/<plan id>` and
 /// `run/<run id> [recover]`, the hub's rows for saved plans and stopped
@@ -146,10 +159,7 @@ pub(crate) fn resolve_launch(
     name: &str,
     args: &str,
 ) -> Option<Result<WorkflowLaunch, String>> {
-    let target = name
-        .get(..COMMAND_PREFIX.len())
-        .filter(|prefix| prefix.eq_ignore_ascii_case(COMMAND_PREFIX))
-        .map(|_| &name[COMMAND_PREFIX.len()..])?;
+    let target = launch_target(name)?;
     let args = args.trim();
     Some(if let Some(plan) = target.strip_prefix(PLAN_PREFIX) {
         match (PlanId::from_str(plan), args) {
