@@ -99,7 +99,15 @@ Whenever only an older `brief.md` is there, first rename it:
   orchestrator and identify any work the worker still owns. Prompt the
   orchestrator when a merge, failure or ownership change affects its work.
 - Before you drop or replace a session, have it end what it started.
-- Work only through sessions you started, never another lead's.
+- Assign and direct work only in sessions you started yourself. Leave
+  other leads' and orchestrators' workers to them.
+- Where permitted, use `sessions` `prompt` to exchange context with
+  another lead or to send status or ask for the user's decision in the
+  private bot session that sent you the request. Share only what belongs
+  there. Never guess the destination or forward to a channel.
+- An accepted `prompt` doesn't confirm delivery. If you need an answer
+  and `sessions` doesn't say you'll be notified, ask for a `prompt` back.
+  Answer in your turn unless asked to prompt back. Don't echo replies.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
   and carry on, with the decision it waits for, if any. A crash can leave
