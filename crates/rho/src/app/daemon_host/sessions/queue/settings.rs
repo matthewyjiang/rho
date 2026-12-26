@@ -263,13 +263,16 @@ impl Sessions {
         setting: &Arc<SessionChange>,
         error: Option<&RpcError>,
     ) {
-        // SessionNotLoaded is returned before the change joins the queue.
-        // A client racing reopen must not hold messages saved for restart.
-        if matches!(
-            error.and_then(RpcError::error_code),
-            Some(ErrorCode::DaemonStopping | ErrorCode::SessionNotLoaded)
-        ) {
-            return;
+        match error.and_then(RpcError::error_code) {
+            Some(ErrorCode::DaemonStopping) => return,
+            // Nothing joined the queue before reopen. A refused mode still
+            // holds it so saved work cannot start under wider permissions.
+            Some(ErrorCode::SessionNotLoaded)
+                if !matches!(**setting, SessionChange::PermissionMode { .. }) =>
+            {
+                return;
+            }
+            _ => {}
         }
         let problem = error.map(|error| format!("a setting did not apply: {}", error.message));
         if let Some(queue) = self.queues.existing(id) {
