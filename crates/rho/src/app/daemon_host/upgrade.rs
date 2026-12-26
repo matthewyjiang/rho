@@ -26,14 +26,17 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rho_protocol::ClientInfo;
 use tokio::sync::Notify;
 
 use super::{machine_update::Follow, service::MovingIn, DaemonHost, NetworkHandle};
-use crate::daemon::{own_service, Executable, FileIdentity, ProbeError};
+use crate::{
+    app::old_servers::LOOK_EVERY,
+    daemon::{own_service, Executable, FileIdentity, ProbeError},
+};
 
 /// How often the daemon checks whether its executable was replaced and,
 /// once it was, whether it is idle.
@@ -70,6 +73,8 @@ pub(super) struct Watch {
     /// The replacement the old services were last made ready for
     /// ([`DaemonHost::prepare_older`]).
     prepared: Option<FileIdentity>,
+    /// When to try that again, once it failed.
+    prepare_at: Option<Instant>,
     /// The newer client version last warned about.
     warned: Option<String>,
 }
@@ -319,8 +324,13 @@ impl Watched for Watching<'_> {
             return false;
         }
         // Before the wait for the daemon to be idle, which can take days.
-        if self.watch.prepared != self.watch.probed && self.host.prepare_older().await {
-            self.watch.prepared = self.watch.probed;
+        let due = self.watch.prepare_at.is_none_or(|at| at <= Instant::now());
+        if self.watch.prepared != self.watch.probed && due {
+            if self.host.prepare_older().await {
+                self.watch.prepared = self.watch.probed;
+            } else {
+                self.watch.prepare_at = Some(Instant::now() + LOOK_EVERY);
+            }
         }
         true
     }

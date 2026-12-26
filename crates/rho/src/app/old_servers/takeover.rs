@@ -9,6 +9,7 @@
 use std::{
     io,
     net::{SocketAddr, TcpListener},
+    sync::Arc,
     time::Duration,
 };
 
@@ -71,6 +72,9 @@ pub(super) struct Mover {
     paths: DaemonPaths,
     service: OwnService,
     network: NetworkHandle,
+    /// Shared with the blocking work, which goes on after a restart drops the
+    /// rest, so that whoever holds the moves next finds it done.
+    _held: Option<Arc<Held>>,
 }
 
 impl Mover {
@@ -79,7 +83,15 @@ impl Mover {
             paths: paths.clone(),
             service: OwnService::of(paths)?,
             network: network.clone(),
+            _held: None,
         })
+    }
+
+    fn holding(&self, held: Held) -> Self {
+        Self {
+            _held: Some(Arc::new(held)),
+            ..self.clone()
+        }
     }
 
     /// Serves the address of `ready` in its place, or leaves it as it was.
@@ -88,29 +100,34 @@ impl Mover {
         let address = ready.listen.address;
         let service = ready.service.clone();
         let begun = self.blocking(move |mover| mover.begin(&ready, &own_store));
-        let Some(_held) = begun.await? else {
+        let Some(held) = begun.await? else {
             return Ok(());
         };
-        self.hand_over(&service, address).await
+        self.holding(held).hand_over(&service, address).await
     }
 
     /// Finishes the moves an earlier daemon left unfinished, but for those
     /// whose address this machine does not have now, as before a VPN is up.
     pub(super) async fn resume(&self) -> anyhow::Result<()> {
-        let (_held, unfinished) = self
+        let (held, unfinished) = self
             .blocking(|mover| {
                 let held = replaced_services::hold(&mover.paths)?;
                 Ok((held, mover.unfinished()?))
             })
             .await?;
+        let mover = self.holding(held);
+        let mut failed = Vec::new();
         for Move {
             service, address, ..
         } in unfinished
         {
             if crate::app::daemon_http::reached::has_address(address.ip()) {
-                self.hand_over(&service, address).await?;
+                // Another may be the only way to this machine.
+                let done = mover.hand_over(&service, address).await;
+                failed.extend(done.err().map(|error| format!("{error:#}")));
             }
         }
+        anyhow::ensure!(failed.is_empty(), failed.join("; "));
         Ok(())
     }
 
@@ -123,10 +140,14 @@ impl Mover {
             .unfinished()
             .cloned()
             .partition(|there| record.names(there.address));
-        for there in unnamed {
+        let given_back = each(unnamed, |there| {
             self.start(&self.service.old_service(&there.service))?;
             self.service
-                .note_replaced(|replaced| replaced.forget(&there.service))?;
+                .note_replaced(|replaced| replaced.forget(&there.service))
+        });
+        if let Err(error) = given_back {
+            let error = format!("{error:#}");
+            tracing::warn!(%error, "could not have an older rho service serve again yet");
         }
         Ok(named)
     }
@@ -142,7 +163,11 @@ impl Mover {
         let files = self.service.old_service(&ready.service);
         replaced_services::keep_copy(&self.paths, &files)?;
         let address = ready.listen.address;
-        self.note(&ready.service, address, Stage::Both { starts: 0 })?;
+        let stage = Stage::Both {
+            starts: 0,
+            had_moved: false,
+        };
+        self.note(&ready.service, address, stage)?;
         end_after(&self.paths, Step::Noted);
         let added = record::change(&self.paths.state_dir, |record| {
             add(record, ready, own_store())
@@ -271,15 +296,19 @@ impl Mover {
         address: SocketAddr,
         reason: String,
     ) -> anyhow::Result<()> {
-        let (before, after) = self
-            .network
-            .change(move |record| {
-                let before = record.clone();
-                remove(record, address);
-                Ok((before, record.clone()))
-            })
-            .await?
-            .0;
+        let changed = self.network.change(move |record| {
+            let before = record.clone();
+            remove(record, address);
+            Ok((before, record.clone()))
+        });
+        let ((before, after), _) = match changed.await {
+            Ok(changed) => changed,
+            Err(error) => {
+                // Rho does not listen there, whatever the record says.
+                self.blocking(move |mover| mover.start(&files)).await?;
+                return Err(error);
+            }
+        };
         let started = self.blocking(move |mover| {
             mover.start(&files)?;
             mover.note(&files.unit, address, Stage::failed(reason))
@@ -427,7 +456,10 @@ pub(super) fn prepare_older(paths: &DaemonPaths) -> anyhow::Result<()> {
     each(served, |there| {
         if there.stage == Stage::Moved {
             // Before the rest, so that a rho that stays after all finishes it.
-            let stage = Stage::Both { starts: 0 };
+            let stage = Stage::Both {
+                starts: 0,
+                had_moved: true,
+            };
             service.note_replaced(|replaced| replaced.set(&there.service, there.address, stage))?;
         }
         let files = service.old_service(&there.service);
@@ -466,10 +498,12 @@ pub(super) fn leave_to_older(paths: &DaemonPaths) -> anyhow::Result<()> {
 
 /// Turns rho's service off as a person asked ([`daemon_service::decline`]). An
 /// old service whose move is unfinished runs on its own again, and one that
-/// moved stays gone. Its caller holds [`replaced_services::hold`]'s lock, and
-/// had the listen record name no address meanwhile. Blocking.
+/// moved stays gone, also where it was back for an older rho. One for which
+/// that fails is tried again as the person asks again. Its caller holds
+/// [`replaced_services::hold`]'s lock, and had the listen record name no
+/// address meanwhile. Blocking.
 pub(in crate::app) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
-    let give_back = || {
+    let settle = || {
         let unfinished: Vec<_> = replaced_services::read(paths)?
             .unfinished()
             .cloned()
@@ -478,12 +512,28 @@ pub(in crate::app) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Re
             return Ok(());
         }
         let service = OwnService::of(paths)?;
-        each(unfinished, |there| return_address(paths, &service, there))
+        each(unfinished, |there| {
+            if matches!(
+                there.stage,
+                Stage::Both {
+                    had_moved: true,
+                    ..
+                }
+            ) {
+                let files = service.old_service(&there.service);
+                files
+                    .retire()
+                    .with_context(|| format!("could not remove {}", files.unit))?;
+            } else {
+                return_address(paths, &service, there)?;
+            }
+            service.note_replaced(|replaced| replaced.forget(&there.service))
+        })
     };
-    let given_back = give_back();
+    let settled = settle();
     // Also where that failed: it is what the person asked for.
     daemon_service::decline(paths, daemon)?;
-    given_back
+    settled
 }
 
 /// Breaks off an unfinished move of the old service `unit`, which its caller
@@ -501,9 +551,23 @@ pub(super) fn break_off(
         return Ok((held, None));
     };
     let service = OwnService::of(paths)?;
-    return_address(paths, &service, there)?;
+    let files = service.old_service(unit);
+    if let Err(error) = replaced_services::restore(paths, &files) {
+        // Rho serves the address until its caller changed the record.
+        let error = format!("{error:#}");
+        tracing::warn!(service = unit, %error, "could not bring an older rho service back");
+        return Ok((held, None));
+    }
+    // One that does not start is what its caller may be about to repair.
+    if let Err(error) = files.start() {
+        tracing::warn!(service = unit, %error, "could not start an older rho service again");
+    }
+    record::change(&paths.state_dir, |record| {
+        remove(record, there.address);
+        Ok(())
+    })?;
     service.note_replaced(|replaced| replaced.forget(unit))?;
-    Ok((held, Some(service.old_service(unit))))
+    Ok((held, Some(files)))
 }
 
 /// Ends this process as if it was killed, where the first line of the file

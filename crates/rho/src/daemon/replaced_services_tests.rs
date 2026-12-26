@@ -41,7 +41,13 @@ fn a_persons_no_is_read_again_and_a_later_file_is_refused() {
     };
     for (service, stage) in [
         ("moved", Stage::Moved),
-        ("both", Stage::Both { starts: 1 }),
+        (
+            "both",
+            Stage::Both {
+                starts: 1,
+                had_moved: true,
+            },
+        ),
         ("failed", Stage::failed("the port was taken".to_owned())),
     ] {
         declined.set(service, ([127, 0, 0, 1], 1).into(), stage);
@@ -62,7 +68,14 @@ fn a_persons_no_is_read_again_and_a_later_file_is_refused() {
 fn a_second_start_gives_an_unfinished_move_up() {
     let address = ([127, 0, 0, 1], 8766).into();
     let mut replaced = ReplacedServices::default();
-    replaced.set("bridge", address, Stage::Both { starts: 0 });
+    replaced.set(
+        "bridge",
+        address,
+        Stage::Both {
+            starts: 0,
+            had_moved: false,
+        },
+    );
     replaced.set("mcp", address, Stage::Moved);
 
     assert_eq!(replaced.count_start(), []);

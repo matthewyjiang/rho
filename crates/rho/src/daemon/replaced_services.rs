@@ -52,6 +52,10 @@ pub(crate) enum Stage {
     Both {
         /// How often rho started since without finishing the move.
         starts: u32,
+        /// It had moved already, and its service is back only as an older rho
+        /// is to run.
+        #[serde(default)]
+        had_moved: bool,
     },
     /// Rho serves the address, and the service's file is gone.
     Moved,
@@ -123,7 +127,7 @@ impl ReplacedServices {
     pub(crate) fn count_start(&mut self) -> Vec<Move> {
         let mut given_up = Vec::new();
         for there in &mut self.moves {
-            if let Stage::Both { starts } = &mut there.stage {
+            if let Stage::Both { starts, .. } = &mut there.stage {
                 *starts += 1;
                 if *starts > 1 {
                     given_up.push(there.clone());

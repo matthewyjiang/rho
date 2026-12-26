@@ -15,7 +15,8 @@ use crate::{
     daemon::{
         self,
         own_service::{self, Daemon, NoService, OwnService, ServiceState},
-        replaced_services, DaemonPaths, Executable, LockHolder,
+        replaced_services::{self, Stage},
+        DaemonPaths, Executable, LockHolder,
     },
     installation,
 };
@@ -226,7 +227,10 @@ pub(crate) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()>
     let noted = OwnService::of(paths).map_or(Ok(()), |service| {
         service.note_replaced(|replaced| {
             replaced.declined = true;
-            replaced.moves.clear();
+            // An unfinished one is left where it could not be settled.
+            replaced
+                .moves
+                .retain(|there| matches!(there.stage, Stage::Both { .. }));
         })
     });
     // Also where that failed: it is what the person asked for.

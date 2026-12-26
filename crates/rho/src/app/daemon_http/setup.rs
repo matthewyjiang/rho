@@ -46,12 +46,12 @@ use crate::{
         config_repository::ConfigRepository,
         http_guard::{is_private, validate_name, AllowedHost},
         mcp_server::token_store,
-        old_servers,
+        old_servers::Unmoved,
         token_stores::TokenStores,
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store::UntrackedCredentialStore,
-    daemon::{replaced_services::Held, ServiceFiles, ServiceManager},
+    daemon::{ServiceFiles, ServiceManager},
 };
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
@@ -271,25 +271,14 @@ pub(crate) struct SetUp {
 }
 
 /// Has rho take the place of the bridge's service only once what this returns
-/// drops ([`old_servers::break_off`]).
-async fn keep_from_moving() -> anyhow::Result<Option<Held>> {
+/// drops. `None` where there can be none.
+async fn keep_from_moving() -> anyhow::Result<Option<Unmoved>> {
     if this_manager().is_err() {
         return Ok(None);
     }
     let paths = crate::daemon::DaemonPaths::of_this_process()?;
     let (service, _) = bridge_service()?;
-    old_servers::break_off(&paths, &service.unit)
-        .await
-        .map(Some)
-}
-
-/// Has rho take the place of the bridge's service, which changed, as if it
-/// never had before ([`old_servers::forget`]). Its caller holds what
-/// [`keep_from_moving`] returned.
-pub(super) fn forget_moves(still_at: Option<SocketAddr>) -> anyhow::Result<()> {
-    let paths = crate::daemon::DaemonPaths::of_this_process()?;
-    let (service, _) = bridge_service()?;
-    old_servers::forget(&paths, &service.unit, still_at)
+    Unmoved::of(&paths, &service.unit).await.map(Some)
 }
 
 /// The bridge with a service of its own; `None` where there is none, as on
@@ -388,9 +377,9 @@ pub(super) fn keyring_warning(manager: ServiceManager) -> anyhow::Result<Option<
 // the bridge's own service; rho machines pair replaces them.
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
     validate_name("token", &args.token)?;
-    let held = keep_from_moving().await?;
+    let unmoved = keep_from_moving().await?;
     let Some(SetUp { service, home, .. }) = set_up()? else {
-        return setup_daemon::setup(args, cli, held).await;
+        return setup_daemon::setup(args, cli, unmoved).await;
     };
     let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
     let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
@@ -401,8 +390,9 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let spec = service_spec(&plan, cli.config.as_deref())?;
     let text = setup_service::render(&service, &spec, &home)?;
     install(&service, &text, plan.listen)?;
-    forget_moves(/*still_at*/ None)?;
-    drop(held);
+    if let Some(unmoved) = unmoved {
+        unmoved.changed(/*still_at*/ None)?;
+    }
     if let Some(note) = keep_running_after_logout(&service).note() {
         eprintln!("{note}");
     }
@@ -700,17 +690,19 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     // While what reads them still says so.
     let stores = TokenStores::of_devices(own)?;
-    let held = keep_from_moving().await?;
+    // Its error waits until the token is gone, as any other.
+    let unmoved = keep_from_moving().await;
     let mut removed = false;
     if let Some(set_up) = set_up()? {
         removed = remove_service(&set_up)?;
     }
     // The token goes whether or not that could be done.
     let stopped = setup_daemon::remove().await;
-    if held.is_some() && stopped.is_ok() {
-        forget_moves(/*still_at*/ None)?;
-    }
-    drop(held);
+    let forgotten = match unmoved {
+        Ok(Some(unmoved)) if stopped.is_ok() => unmoved.changed(/*still_at*/ None),
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    };
     for bridge in stopped.iter().flatten() {
         let mcp = if bridge.mcp_stays {
             "; MCP clients can still connect there"
@@ -739,7 +731,8 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
             left.join(", ")
         );
     }
-    stopped.map(drop)
+    stopped?;
+    forgotten
 }
 
 /// Stops and deletes the service setup gave the bridge; whether it did. One

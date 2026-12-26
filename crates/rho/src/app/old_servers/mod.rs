@@ -258,38 +258,63 @@ pub(super) async fn leave_to_older(paths: &DaemonPaths, next: &Executable) {
     }
 }
 
-/// Breaks off an unfinished move of the old service `unit`, which its caller
-/// is about to change or remove. Nobody moves it until what this returns
-/// drops, which must be before the caller asks the daemon to pair or to turn
-/// its service on or off: those wait for the same lock.
-pub(super) async fn break_off(paths: &DaemonPaths, unit: &str) -> anyhow::Result<Held> {
-    let (state, unit) = (paths.clone(), unit.to_owned());
-    let (held, serves_again) =
-        tokio::task::spawn_blocking(move || takeover::break_off(&state, &unit)).await??;
-    if let Some(service) = serves_again {
-        // A daemon may still listen there, or try to.
-        if let Ok(connection) = daemon::connect(paths, ConnectAs::Frontend.hello()).await {
-            crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
-        }
-        tokio::task::spawn_blocking(move || service.start()).await??;
-    }
-    Ok(held)
+/// An old service that nobody moves while a command changes or removes it. It
+/// must drop before that command asks the daemon to pair or to turn its
+/// service on or off: those wait for the same lock.
+pub(super) struct Unmoved {
+    paths: DaemonPaths,
+    unit: String,
+    _held: Held,
 }
 
-/// Forgets what rho did about the old service `unit`, now that its caller,
-/// which holds the moves, changed or removed it. One whose address rho serves
-/// at `still_at` stays, for the way back to an older rho. Blocking.
-pub(super) fn forget(
-    paths: &DaemonPaths,
-    unit: &str,
-    still_at: Option<SocketAddr>,
-) -> anyhow::Result<()> {
-    let known = |there: &replaced_services::Move| there.service == unit;
-    if replaced_services::read(paths)?.moves.iter().any(known) {
-        OwnService::of(paths)?
-            .note_replaced(|replaced| replaced.forget_unless_moved_to(unit, still_at))?;
+impl Unmoved {
+    /// Breaks off an unfinished move of the service `unit`.
+    pub(super) async fn of(paths: &DaemonPaths, unit: &str) -> anyhow::Result<Self> {
+        let unmoved = {
+            let (paths, unit) = (paths.clone(), unit.to_owned());
+            move || {
+                let (held, serves_again) = takeover::break_off(&paths, &unit)?;
+                let unmoved = Self {
+                    paths,
+                    unit,
+                    _held: held,
+                };
+                anyhow::Ok((unmoved, serves_again))
+            }
+        };
+        let (unmoved, serves_again) = tokio::task::spawn_blocking(unmoved).await??;
+        if let Some(service) = serves_again {
+            let started = async {
+                // A daemon may still listen there, or try to.
+                if let Ok(connection) = daemon::connect(paths, ConnectAs::Frontend.hello()).await {
+                    crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
+                }
+                tokio::task::spawn_blocking(move || service.start()).await??;
+                anyhow::Ok(())
+            };
+            if let Err(error) = started.await {
+                let error = format!("{error:#}");
+                tracing::warn!(service = unit, %error, "could not have an older rho service serve again");
+            }
+        }
+        Ok(unmoved)
     }
-    Ok(())
+
+    /// Forgets what rho did about the service, which its caller changed or
+    /// removed. One that moved stays known where rho serves its address,
+    /// `still_at`, for the way back to an older rho. Blocking.
+    pub(super) fn changed(self, still_at: Option<SocketAddr>) -> anyhow::Result<()> {
+        let known = |there: &replaced_services::Move| there.service == self.unit;
+        if replaced_services::read(&self.paths)?
+            .moves
+            .iter()
+            .any(known)
+        {
+            OwnService::of(&self.paths)?
+                .note_replaced(|replaced| replaced.forget_unless_moved_to(&self.unit, still_at))?;
+        }
+        Ok(())
+    }
 }
 
 /// What the looks know between them.
