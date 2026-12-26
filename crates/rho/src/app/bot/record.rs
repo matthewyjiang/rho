@@ -38,6 +38,7 @@ impl Channel {
             to_say: Vec::new(),
             limits: Limits::default(),
             lead: None,
+            last_handoff: None,
             handoffs: Vec::new(),
             approvals: Vec::new(),
             works: Vec::new(),
@@ -192,6 +193,10 @@ pub(super) struct Channel {
     pub(super) limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lead: Option<rho_protocol::SessionId>,
+    /// Live handoffs can arrive before the catch-up read. Advancing `noticed`
+    /// for one would skip ordinary questions still in that history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_handoff: Option<MessageId>,
     /// Never restore authority or store the Discord text across restarts.
     #[serde(skip)]
     pub(super) handoffs: Vec<super::handoff::Handoff>,

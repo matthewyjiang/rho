@@ -23,7 +23,10 @@ pub(super) struct Handoff {
 }
 
 pub(super) fn command(message: &Message, me: AccountId) -> Option<&str> {
-    message.content.strip_prefix(&format!("<@{me}> handoff:"))
+    message
+        .content
+        .strip_prefix(&format!("<@{me}> handoff:"))
+        .or_else(|| message.content.strip_prefix(&format!("<@!{me}> handoff:")))
 }
 
 fn direct(message: &Message, me: AccountId) -> bool {
@@ -52,7 +55,11 @@ impl Discord {
         let Some(channel) = self.channels.get(&id) else {
             return false;
         };
-        if message.id <= channel.noticed || level != Level::Work || !direct(message, self.account) {
+        if message.id <= channel.noticed
+            || channel.last_handoff.is_some_and(|last| last >= message.id)
+            || level != Level::Work
+            || !direct(message, self.account)
+        {
             return false;
         }
         let mut who = self.asker(id, channel, asker);
@@ -61,7 +68,7 @@ impl Discord {
         let Some(channel) = self.channels.get_mut(&id) else {
             return false;
         };
-        channel.noticed = message.id;
+        channel.last_handoff = Some(message.id);
         let ask = Ask {
             message: message.id,
             thread: None,

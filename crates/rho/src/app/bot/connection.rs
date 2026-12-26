@@ -376,17 +376,16 @@ impl State {
             }
         }
         let changed = by_person(&message) && discord.person_wrote(channel);
+        if super::handoff::command(&message, discord.account).is_some() {
+            return thread.is_none()
+                && live.can_read(channel)
+                && discord.request_handoff(channel, &message)
+                || changed;
+        }
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
         };
-        if super::handoff::command(&message, discord.account).is_some() {
-            return thread.is_none()
-                && reading.heard.is_none()
-                && !reading.read.contains(&message.id)
-                && discord.request_handoff(channel, &message)
-                || changed;
-        }
         match (&mut reading.heard, at) {
             (Some(heard), Some(at)) => {
                 match heard.iter_mut().find(|earlier| at.replaces(earlier)) {
