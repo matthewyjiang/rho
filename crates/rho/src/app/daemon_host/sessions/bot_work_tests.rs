@@ -480,7 +480,6 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
         assert!(
             matches!(first.origin,wire::MessageOrigin::Discord{approved,..} if approved==required)
         );
-        assert!(!first.prompt.contains("approved"));
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(

@@ -275,7 +275,14 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
         },
     ) = (&approval.asker, &approval.action)
     {
-        reason = format!("Send the proposed task to existing local lead {lead}?\nBot {bot_id}. Account {} in channel {}, message {}.\nThe lead keeps its permissions. No result goes back.\nOriginal message (escaped): {request}\nProposed task (escaped): {task}", asker.id, asker.channel.id, message);
+        let (account, channel) = (&asker.id, &asker.channel.id);
+        reason = format!(
+            "Send the proposed task to existing local lead {lead}?\n\
+             Bot {bot_id}. Account {account} in channel {channel}, message {message}.\n\
+             The lead keeps its permissions. No result goes back.\n\
+             Original message (escaped): {request}\n\
+             Proposed task (escaped): {task}"
+        );
     }
     ApprovalAsk {
         source: ApprovalSource::Rho,

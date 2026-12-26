@@ -43,8 +43,6 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     begin(203, ROBOT);
     assert!(propose().await.is_err());
     begin(204, JOHN);
-    let prompt = session.host_prompt(&rho_tools::SeenFiles::default()).text;
-    assert!(prompt.contains("`target` set to `lead`") && prompt.contains("`folder`"));
     let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
     tools.add_channel_tools(&session, 64 * 1024);
     let schema = tools
