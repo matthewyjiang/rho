@@ -6,6 +6,8 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum BotCommand {
+    /// List bots and their IDs.
+    List,
     /// Add a bot, which you talk to with `rho bot chat`.
     ///
     /// With `discord`, sign in as the bot there, then choose a channel and who

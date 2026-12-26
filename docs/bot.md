@@ -2,7 +2,7 @@
 title: The bot
 ---
 
-Rho can keep one bot on a machine. You talk to it in a private chat in Rho, and people can @ it in the Discord channels you choose. It is the same bot in all of them, with one memory. It answers while Rho runs.
+Rho can keep several bots on one machine. Each has its own chat, memory and permissions. You talk to a bot in a private chat in Rho, and people can @ it in the Discord channels you choose. It is the same bot in all of them, with one memory. It answers while Rho runs.
 
 With it, a friend can ask about a project you share while you're away, and get an answer from its files. In a channel, it does nothing unless someone with access @s it.
 
@@ -16,6 +16,22 @@ rho bot chat
 ```
 
 The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set` changes the name or the face.
+
+## Choose a bot
+
+Run `rho bot add --name Finch` to create another bot. You don't need Discord. If you already had a bot, you can keep using it without setting it up again.
+
+`rho bot` and `rho bot list` show each bot's name and ID. Names can repeat. Copy the ID from the list and put `--id` before the command:
+
+```bash
+rho bot --id <id> chat
+rho bot --id <id> set --name Sparrow
+rho bot --id <id> add discord
+rho bot --id <id> channel
+rho bot --id <id> rm
+```
+
+With one bot you can omit `--id`, as in the examples below. For scripts, use `rho bot list --json` and keep the ID. Renaming a bot doesn't change its ID, and removing it doesn't transfer the ID to another bot. Each command makes its own selection.
 
 ## Your private chat
 

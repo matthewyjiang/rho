@@ -431,13 +431,16 @@ Run rho model-prompt edit --help for editor setup, saving, and reload behavior."
     /// Talk to your bot, and set it up: people can also @ it in a Discord
     /// channel.
     ///
-    /// Without a subcommand, shows it.
-    #[command(args_conflicts_with_subcommands = true, hide = true)]
+    /// Without a subcommand, lists your bots.
+    #[command(hide = true)]
     Bot {
+        /// Choose a bot by the exact ID from `rho bot list`.
+        #[arg(long)]
+        id: Option<String>,
         #[command(subcommand)]
         command: Option<BotCommand>,
-        /// Print the bot as one JSON document instead of text.
-        #[arg(long)]
+        /// Print the bots as one JSON document instead of text.
+        #[arg(long, global = true)]
         json: bool,
     },
     /// Check programs that connect a source control forge to rho.
