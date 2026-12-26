@@ -978,11 +978,11 @@ fn resolved(path: &Path) -> Result<PathBuf, ControlError> {
     match absolute(path)?.canonicalize() {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Ok(_) => Err(ControlError::Invalid(format!(
-            "workspace {} is not a directory",
+            "folder {} is not a directory",
             path.display()
         ))),
         Err(error) => Err(ControlError::Invalid(format!(
-            "workspace {}: {error}",
+            "folder {}: {error}",
             path.display()
         ))),
     }

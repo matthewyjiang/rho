@@ -233,11 +233,12 @@ pub struct SessionNewParams {
     /// it. The branch starts from the `origin` remote's default branch,
     /// fetched first, or from the repository's `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or the daemon's
-    /// `git.worktree_from_remote` is off. A `cwd` in no git repository that
-    /// holds some, up to two folders below it, gets one of each that
-    /// [`super::SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git
-    /// repository that holds none, or one git cannot add a worktree of, is
-    /// [`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass
+    /// `git.worktree_from_remote` is off. The session gets one of each
+    /// other repository that [`super::SessionNewQuery::worktree_repos`]
+    /// names too, or, for a `cwd` in no git repository, of those alone, or of
+    /// the only one it holds, up to two folders below it. A `cwd` in no git
+    /// repository that holds none, with none named, or one git cannot add a
+    /// worktree of, is [`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass
     /// removes the worktree once it is clean, merged, not locked, and unused
     /// for a day, and [`super::WORKTREE_PRUNE`] does without waiting the
     /// day. Either keeps its branch, and the daemon adds the worktree back
@@ -260,6 +261,64 @@ pub struct SessionNewResponse {
     /// [`SessionNewParams::worktree`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<SessionWorktree>,
+}
+
+/// What a [`SESSION_NEW`] answer carries: [`SessionNewResponse`], flat, and
+/// what that struct cannot take in a protocol minor. A client that reads only
+/// [`SessionNewResponse`] ignores the rest; one that reads this type asks
+/// with [`super::SessionNewAnswered`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add worktrees to SessionNewResponse and remove SessionNewAnswer, SessionNewAnswered and WorktreeService::added_for.
+///
+/// `SessionNewResponse` has only public fields and is not
+/// `#[non_exhaustive]`, so a field is a major change. Until then the schema
+/// publishes [`SESSION_NEW`]'s result as this type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct SessionNewAnswer {
+    #[serde(flatten)]
+    pub response: SessionNewResponse,
+    /// Each git worktree added for the session, of which
+    /// [`SessionNewResponse::worktree`] names the one, or the folder that
+    /// holds them. Empty for a session opened without
+    /// [`SessionNewParams::worktree`], and from a daemon that predates the
+    /// field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<RepositoryWorktree>,
+}
+
+impl SessionNewAnswer {
+    pub fn new(response: SessionNewResponse, worktrees: Vec<RepositoryWorktree>) -> Self {
+        Self {
+            response,
+            worktrees,
+        }
+    }
+}
+
+/// A git worktree added for a session, and the repository it is of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RepositoryWorktree {
+    /// The folder of the repository, or of the checkout of it, that the
+    /// worktree was added from.
+    pub repository: PathBuf,
+    /// The folder of the worktree.
+    pub path: PathBuf,
+    /// The branch it was added on.
+    pub branch: String,
+}
+
+impl RepositoryWorktree {
+    pub fn new(repository: PathBuf, path: PathBuf, branch: String) -> Self {
+        Self {
+            repository,
+            path,
+            branch,
+        }
+    }
 }
 
 /// Params of [`SESSION_FORK`]. The fork starts from the session's

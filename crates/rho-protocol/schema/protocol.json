@@ -6139,6 +6139,11 @@
           "type": "string"
         },
         {
+          "const": "repo_worktrees_by_path",
+          "description": "It takes a repository's absolute path in\n[`super::SessionNewQuery::worktree_repos`], also for a `cwd` in a\nrepository. An earlier daemon that names [`Self::RepoWorktrees`]\nrefuses both with [`crate::ErrorCode::InvalidParams`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.\n\nA daemon of an earlier minor refuses the path, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "guest_pack_install",
           "description": "It serves [`super::GUEST_INSTALL`], so a client reaching it over a\nbridge too can have it download the pack a guest link serves. An\nearlier daemon only reads a pack something else put there.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the GuestPackInstall feature gate; every daemon serves the call.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -20466,6 +20471,29 @@
       ],
       "type": "object"
     },
+    "RepositoryWorktree": {
+      "description": "A git worktree added for a session, and the repository it is of.",
+      "properties": {
+        "branch": {
+          "description": "The branch it was added on.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The folder of the worktree.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The folder of the repository, or of the checkout of it, that the\nworktree was added from.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "path",
+        "branch"
+      ],
+      "type": "object"
+    },
     "Resolution": {
       "anyOf": [
         {
@@ -25245,6 +25273,41 @@
       ],
       "description": "A server's startup outcome in a session."
     },
+    "SessionNewAnswer": {
+      "description": "What a [`SESSION_NEW`] answer carries: [`SessionNewResponse`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads only\n[`SessionNewResponse`] ignores the rest; one that reads this type asks\nwith [`super::SessionNewAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add worktrees to SessionNewResponse and remove SessionNewAnswer, SessionNewAnswered and WorktreeService::added_for.\n\n`SessionNewResponse` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_NEW`]'s result as this type.",
+      "properties": {
+        "options": {
+          "$ref": "#/$defs/SessionOptions",
+          "description": "The session's settings and the choices it offers, which\n[`super::SESSION_CONFIGURE`] changes."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionWorktree"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The worktree the session works in, for one opened with\n[`SessionNewParams::worktree`]."
+        },
+        "worktrees": {
+          "description": "Each git worktree added for the session, of which\n[`SessionNewResponse::worktree`] names the one, or the folder that\nholds them. Empty for a session opened without\n[`SessionNewParams::worktree`], and from a daemon that predates the\nfield.",
+          "items": {
+            "$ref": "#/$defs/RepositoryWorktree"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "session",
+        "options"
+      ],
+      "type": "object"
+    },
     "SessionNewQuery": {
       "description": "What [`super::SESSION_NEW`]'s params carry: [`SessionNewParams`], flat, and\nwhat that struct cannot take in a protocol minor. A client that sends\nonly [`SessionNewParams`] opens a session on the runtime its `agent`\nnames, rho's own loop by default; one that sends this type asks with\n[`super::SessionNewQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add runtime, runtime_options, permission_mode and unattended to SessionNewParams and remove SessionNewQuery, SessionNewQueried and Service::new_session_query.\n\n`SessionNewParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_NEW`]'s params as this type.",
       "properties": {
@@ -25345,11 +25408,11 @@
           "type": "boolean"
         },
         "worktree": {
-          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. A `cwd` in no git repository that\nholds some, up to two folders below it, gets one of each that\n[`super::SessionNewQuery::worktree_repos`] names, or of its only one. A `cwd` in no git\nrepository that holds none, or one git cannot add a worktree of, is\n[`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
+          "description": "Whether the session works in a git worktree of its own (#1673), so\nsessions in one repository cannot overwrite each other's edits. The\ndaemon adds a worktree of the repository `cwd` is in, on a new\nbranch, under its rho home, and opens the session at `cwd`'s place in\nit. The branch starts from the `origin` remote's default branch,\nfetched first, or from the repository's `HEAD` when there is no\n`origin`, the fetch fails or takes over 30 seconds, or the daemon's\n`git.worktree_from_remote` is off. The session gets one of each\nother repository that [`super::SessionNewQuery::worktree_repos`]\nnames too, or, for a `cwd` in no git repository, of those alone, or of\nthe only one it holds, up to two folders below it. A `cwd` in no git\nrepository that holds none, with none named, or one git cannot add a\nworktree of, is [`crate::ErrorCode::SessionOpenFailed`]. The daemon's own pass\nremoves the worktree once it is clean, merged, not locked, and unused\nfor a day, and [`super::WORKTREE_PRUNE`] does without waiting the\nday. Either keeps its branch, and the daemon adds the worktree back\nwhen the session reopens; [`SessionNewResponse::worktree`] and\n[`super::JobSummary::worktree`] name it.",
           "type": "boolean"
         },
         "worktree_repos": {
-          "description": "For a [`SessionNewParams::worktree`] session whose `cwd` is in no git\nrepository: those it holds to add a worktree of, by their folders\nrelative to `cwd` with `/` between parts, up to two below it; empty,\nthe one it holds. All are on one new branch, under one new folder\nthat holds each at its place in `cwd`, which the session works in and\n[`super::SessionNewResponse::worktree`] names. All are added or none.\n\nA name `cwd` does not hold, none for a `cwd` that holds several (the\nmessage names them), two checkouts of one repository, a `cwd` in a\nrepository, or names without `worktree`, is\n[`crate::ErrorCode::InvalidParams`]. A daemon that does not name\n[`super::DaemonFeature::RepoWorktrees`] ignores it.",
+          "description": "The repositories a [`SessionNewParams::worktree`] session gets a\nworktree of beside the one `cwd` is in, each by the absolute path of\nits top, or of a worktree of it. For a `cwd` in no git repository, all\nof them, where one it holds, up to two folders below it, may also be\nnamed by its folder relative to `cwd` with `/` between parts; empty,\nthe one it holds.\n\nAll are on one new branch, under one new folder, which\n[`super::SessionNewResponse::worktree`] names: one named relative to\n`cwd` at its place there, any other under its folder's name. The\nsession works in the folder, or, for a `cwd` in a repository, at its\nplace in that one's worktree, with the others as added directories.\nAll are added or none.\n\nA path that is not the top of a repository or that names another\ncomputer, a name `cwd` does not hold, none for a `cwd` that holds\nseveral (the message names them), two checkouts of one repository, two\nat one place in the folder or one inside the other, or names without\n`worktree`, is [`crate::ErrorCode::InvalidParams`]. A daemon that does\nnot name [`super::DaemonFeature::RepoWorktrees`] ignores it, and one\nthat does not name [`super::DaemonFeature::RepoWorktreesByPath`]\nrefuses a path.",
           "items": {
             "type": "string"
           },
@@ -25359,34 +25422,6 @@
       "required": [
         "cwd",
         "environment"
-      ],
-      "type": "object"
-    },
-    "SessionNewResponse": {
-      "description": "Result of [`SESSION_NEW`]: the session is loaded and its job is\n[`crate::JobState::Idle`]. `rho sessions` lists the session once its\nfirst prompt is saved; [`super::JOB_LIST`] shows its job.",
-      "properties": {
-        "options": {
-          "$ref": "#/$defs/SessionOptions",
-          "description": "The session's settings and the choices it offers, which\n[`super::SESSION_CONFIGURE`] changes."
-        },
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        },
-        "worktree": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SessionWorktree"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The worktree the session works in, for one opened with\n[`SessionNewParams::worktree`]."
-        }
-      },
-      "required": [
-        "session",
-        "options"
       ],
       "type": "object"
     },
@@ -35391,7 +35426,7 @@
         "$ref": "#/$defs/SessionNewQuery"
       },
       "result": {
-        "$ref": "#/$defs/SessionNewResponse"
+        "$ref": "#/$defs/SessionNewAnswer"
       }
     },
     "rho/session/observe": {

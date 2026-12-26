@@ -8,7 +8,9 @@ use serde_json::{json, Value};
 
 use super::LinkedService;
 use crate::methods::*;
-use crate::{server_calls::ServiceCall, DaemonId, DaemonIdentity, ErrorCode, RpcError};
+use crate::{
+    server_calls::ServiceCall, server_host::NoHost, DaemonId, DaemonIdentity, ErrorCode, RpcError,
+};
 
 /// Refuses each call with the name of the method it answers, so a test
 /// tells which one a call reached.
@@ -187,7 +189,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
     for (method, params, expected) in calls {
         let params = (!params.is_null()).then_some(params);
         let call = ServiceCall::decode(method, params).unwrap();
-        let went = match call.run_linked(&Named, &peer) {
+        let went = match call.run_linked(&Named, &NoHost, &peer) {
             ControlFlow::Continue(_) => Went::Read,
             ControlFlow::Break(answer) => match answer.await {
                 Ok(_) => panic!("{method}: answered without a service"),

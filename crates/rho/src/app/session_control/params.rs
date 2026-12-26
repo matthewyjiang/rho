@@ -5,18 +5,18 @@
 use std::{
     collections::{BTreeMap, HashMap},
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 use rho_protocol::{
     Cursor, InputRequest, InputRequestId, JobId, JobState, JobSummary, QuestionAnswer, QueuePlace,
-    Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
+    RepositoryWorktree, Seq, SessionId, SessionWorktree, SteerId, StreamId, TurnId, TurnOutcome,
 };
 use schemars::JsonSchema;
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
-use super::ControlError;
+use super::{router::Target, ControlError};
 use crate::agent::AgentRuntime;
 
 /// How many sessions `list` returns by default.
@@ -347,20 +347,24 @@ pub(crate) struct NewParams {
     pub(crate) options: BTreeMap<String, String>,
     /// Work in a new git worktree on a new branch, so the session's edits
     /// cannot collide with other sessions': `true` for one of the
-    /// workspace's repository, or, for a workspace in no repository that
-    /// holds several, a list of the ones to add a worktree of, by their
-    /// folders relative to it, such as `["api", "src/web"]`. The branch starts from `origin`'s
+    /// workspace's repository, or a list of repositories, each by its
+    /// absolute path or, for a workspace in none, its folder in it, such as
+    /// `["/home/me/site", "src/web"]`; the workspace's own always gets one.
+    /// The branch starts from `origin`'s
     /// default branch, fetched first, or from `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or
     /// `git.worktree_from_remote` is off. The daemon removes the worktree
     /// once it is clean, merged, not locked, and unused for a day, keeps the
     /// branch, and adds the worktree back if the session reopens; one with
-    /// unmerged work stays. The worktrees of repositories listed, each at
-    /// `<workspace>/<repo>` or `<workspace>/src/<repo>`, are all on one
-    /// branch, under one folder the session works in that holds each at the
-    /// same place; there `true` takes the one repository the workspace
-    /// holds, and is refused with their names when it holds several.
-    /// Two checkouts of one repository are refused too: they would make the
+    /// unmerged work stays. Several worktrees are all on one branch, under
+    /// one folder: one named by its folder in the workspace, up to two below
+    /// it, at the same place there, any other under its folder's name. A
+    /// session whose workspace is in a repository always gets a worktree of
+    /// that one and works in it, with the others as added directories; any
+    /// other works in the folder. For a workspace in no repository, `true`
+    /// takes the one it holds, and is refused with their names when it holds
+    /// several. A path must be the top of a repository or of a worktree of
+    /// one. Two checkouts of one repository are refused: they would make the
     /// same branch.
     #[serde(default)]
     pub(crate) worktree: WorktreeAsk,
@@ -369,13 +373,16 @@ pub(crate) struct NewParams {
 impl NewParams {
     /// How the session runs, as an approval says it beside the workspace and
     /// the prompt: `In a new git worktree of each of 2 repositories, as agent
-    /// "lead", with model "m": "api", "src/web"`. `None` when the call leaves
+    /// "lead", with model "m": "/src/api", "/src/web"`. `None` when the call leaves
     /// it all to the defaults. Two calls that differ in any of it read apart.
+    ///
+    /// The session is to open `at` a folder on `target`; one in a repository
+    /// gets a worktree of that too, so it is named among them.
     ///
     /// The caller's words are quoted and escaped, so none passes for rho's.
     /// The repositories come last and their number first, so a long list
     /// that is cut hides neither how many there are nor the rest.
-    pub(super) fn setup(&self) -> Option<String> {
+    pub(super) fn setup(&self, at: &Path, target: &Target) -> Option<String> {
         // Every field, so that a new one is named here too, or left out on
         // purpose: the approval names these three already.
         let Self {
@@ -388,19 +395,31 @@ impl NewParams {
             options,
             worktree,
         } = self;
+        let repos = worktree.repositories(at, target);
+        // Only that machine knows. One in a repository names none by folder.
+        let and_own = match target {
+            Target::Peer(_)
+                if worktree
+                    .repos()
+                    .iter()
+                    .all(|repo| Path::new(repo).is_absolute()) =>
+            {
+                " and of the folder's own, if it is in one"
+            }
+            Target::Peer(_) | Target::Local => "",
+        };
         let worktree_of = match worktree {
             WorktreeAsk::Wanted(false) => None,
             WorktreeAsk::Wanted(true) => Some(
                 "in a new git worktree of the folder's repository, or of the one it holds"
                     .to_owned(),
             ),
-            WorktreeAsk::Repos(repos) if repos.len() == 1 => {
-                Some("in a new git worktree of one repository".to_owned())
-            }
-            WorktreeAsk::Repos(repos) => Some(format!(
-                "in a new git worktree of each of {} repositories",
-                repos.len()
-            )),
+            WorktreeAsk::Repos(_) => Some(match repos.len() {
+                1 => format!("in a new git worktree of one repository{and_own}"),
+                many => {
+                    format!("in a new git worktree of each of {many} repositories{and_own}")
+                }
+            }),
         };
         let parts: Vec<String> = [
             worktree_of,
@@ -417,8 +436,8 @@ impl NewParams {
         }
         let mut setup = parts.join(", ");
         setup[..1].make_ascii_uppercase();
-        if let named @ [_, ..] = worktree.repos() {
-            let named: Vec<String> = named.iter().map(|repo| format!("{repo:?}")).collect();
+        if !repos.is_empty() {
+            let named: Vec<String> = repos.iter().map(|repo| format!("{repo:?}")).collect();
             setup.push_str(&format!(": {}", named.join(", ")));
         }
         Some(setup)
@@ -456,6 +475,35 @@ impl WorktreeAsk {
             Self::Repos(repos) => repos,
         }
     }
+
+    /// [`Self::repos`], to have a checked one replace each.
+    pub(super) fn repos_mut(&mut self) -> &mut [String] {
+        match self {
+            Self::Wanted(_) => &mut [],
+            Self::Repos(repos) => repos,
+        }
+    }
+
+    /// The folders of the repositories it names for a session to open `at` a
+    /// folder on `target`, each once, after that of the one the folder is in,
+    /// which gets a worktree too. Only this machine's folders say which.
+    fn repositories(&self, at: &Path, target: &Target) -> Vec<PathBuf> {
+        let named = self.repos();
+        let own = match target {
+            Target::Local if !named.is_empty() => crate::workspace::git_root(at),
+            Target::Local | Target::Peer(_) => None,
+        };
+        let own = own.map(|own| crate::paths::without_verbatim_prefix(own.to_path_buf()));
+        // Joining an absolute path is that path.
+        let named = named.iter().map(|repo| at.join(repo));
+        let mut each: Vec<PathBuf> = Vec::new();
+        for repo in own.into_iter().chain(named) {
+            if !each.contains(&repo) {
+                each.push(repo);
+            }
+        }
+        each
+    }
 }
 
 /// Result of `new`: the session runs its first turn.
@@ -469,6 +517,10 @@ pub(crate) struct NewResult {
     /// its branch, its directory, and the workspace it was added from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) worktree: Option<SessionWorktree>,
+    /// Each worktree added for it, with the repository it is of and its
+    /// branch; none from a daemon that does not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) worktrees: Vec<RepositoryWorktree>,
 }
 
 /// Params of `prompt`. Its message is `prompt`, as `new`'s and `steer`'s

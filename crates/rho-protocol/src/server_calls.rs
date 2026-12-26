@@ -22,7 +22,7 @@ use crate::{
     server_skills::SkillsCall,
     server_sync::SyncCall,
     server_triggers::TriggerCall,
-    server_worktrees::WorktreeService as _,
+    server_worktrees::{with_worktrees, WorktreeService as _},
     ErrorCode, RpcError,
 };
 
@@ -689,7 +689,10 @@ impl ServiceCall {
             }),
             Self::Replace(params) => answer::<Replace, _>(|| service.replace(params)),
             Self::NewSession(query) => {
-                answer::<SessionNew, _>(|| service.new_session_query(*query))
+                let worktrees = service.host().worktrees();
+                answer::<SessionNewAnswered, _>(|| {
+                    with_worktrees(worktrees, service.new_session_query(*query))
+                })
             }
             Self::ForkSession(params) => answer::<SessionFork, _>(|| service.fork_session(params)),
             Self::PromptSession(mut query) => {

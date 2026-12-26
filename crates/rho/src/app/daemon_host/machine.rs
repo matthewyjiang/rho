@@ -20,13 +20,13 @@ use rho_protocol::{
     Caller, ClientEnvironment, DaemonUpdateCheck, DaemonUpdateCheckParams, DaemonUpdateParams,
     DaemonUpdateResponse, DaemonUpdateResult, DaemonUpdateResultParams, DeviceService, ErrorCode,
     ForgeService, FsService, GitService, HostInfo, HostInfoParams, HostPath, HostService,
-    HostStreamWriter, LoginStream, RpcError, RuntimeInstallParams, RuntimeInstallResponse,
-    RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams, RuntimeLoginResponse,
-    RuntimeSignInStatusParams, RuntimeSignInStatusResponse, ShellService, SlowClose,
-    TriggerRunAnswer, TriggerWatch, TriggersListParams, TriggersPauseParams, TriggersPauseResponse,
-    TriggersRemoveParams, TriggersRemoveResponse, TriggersRunParams, TriggersSaveParams,
-    TriggersSaveResponse, WorktreeDeleteParams, WorktreeDeleteResponse, WorktreeListParams,
-    WorktreeListResponse,
+    HostStreamWriter, LoginStream, RepositoryWorktree, RpcError, RuntimeInstallParams,
+    RuntimeInstallResponse, RuntimeLoginCodeParams, RuntimeLoginCodeResponse, RuntimeLoginParams,
+    RuntimeLoginResponse, RuntimeSignInStatusParams, RuntimeSignInStatusResponse, SessionId,
+    ShellService, SlowClose, TriggerRunAnswer, TriggerWatch, TriggersListParams,
+    TriggersPauseParams, TriggersPauseResponse, TriggersRemoveParams, TriggersRemoveResponse,
+    TriggersRunParams, TriggersSaveParams, TriggersSaveResponse, WorktreeDeleteParams,
+    WorktreeDeleteResponse, WorktreeListParams, WorktreeListResponse,
 };
 
 use super::{
@@ -310,6 +310,13 @@ impl rho_protocol::WorktreeService for Machine {
         let sessions = self.sessions()?;
         let results = sessions.delete_worktree_folders(params.worktrees).await?;
         Ok(WorktreeDeleteResponse::new(results))
+    }
+
+    async fn added_for(&self, session: &SessionId) -> Vec<RepositoryWorktree> {
+        match self.sessions() {
+            Ok(sessions) => sessions.worktrees_added_for(session).await,
+            Err(_) => Vec::new(),
+        }
     }
 }
 

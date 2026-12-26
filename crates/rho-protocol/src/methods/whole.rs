@@ -166,6 +166,27 @@ impl Method for SessionNewQueried {
     type Result = SessionNewResponse;
 }
 
+/// [`SESSION_NEW`] as the daemon reads and answers it, which
+/// [`crate::Client::request`] sends and decodes whole: [`SessionNewQuery`]
+/// and [`SessionNewAnswer`], where [`SessionNewQueried`] reads its
+/// [`SessionNewResponse`] alone. The schema publishes the method once, under
+/// [`SessionNew`].
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): add worktrees to SessionNewResponse and remove SessionNewAnswer, SessionNewAnswered and WorktreeService::added_for.
+///
+/// [`SessionNewQueried`]'s result is [`SessionNewResponse`], which cannot
+/// take a field in a minor, so the worktrees travel under this marker until
+/// the major.
+pub struct SessionNewAnswered;
+
+impl Method for SessionNewAnswered {
+    const NAME: &'static str = SESSION_NEW;
+    type Params = SessionNewQuery;
+    type Result = SessionNewAnswer;
+}
+
 /// [`SESSION_STEER`] as the daemon reads it, which [`crate::Client::request`]
 /// sends whole: [`SessionSteerQuery`], where [`SessionSteer`] sends its
 /// [`SessionSteerParams`] alone. The schema publishes the method once, under

@@ -851,9 +851,10 @@ async fn no_longer_registered(path: &Path, job: &JobRecord) -> Result<(), Worktr
         return Ok(());
     }
     let origin = &worktree.origin;
-    // It was a folder of worktrees, of repositories below its origin: git
-    // keeps none at the folder itself.
-    let was_folder = matches!(job.removed_worktree(), Some(Removed::Folder(_)))
+    // It was a folder of worktrees, as its job says, or one of repositories
+    // below its origin: git keeps none at the folder itself.
+    let was_folder = !job.worktrees_of.is_empty()
+        || matches!(job.removed_worktree(), Some(Removed::Folder(_)))
         || !crate::worktree::in_repository(origin).await
             && crate::worktree::holds_repositories(origin);
     if was_folder {

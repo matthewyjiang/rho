@@ -138,10 +138,18 @@ fn another_machines_workspace_is_never_a_folder_here() {
 // prompt but another worktree, list of repositories, agent, runtime, model or
 // option, which the person was never shown; a prompt that passes for rho's
 // words, or a repository's name for two; and the same call asked about twice.
+// Each repository is named by its folder, also the one the session starts in,
+// which the call needn't name.
 // Owner: the sessions tool's approval of a start.
 #[tokio::test]
 async fn an_approval_of_a_start_covers_only_that_start() {
     let folder = tempfile::tempdir().unwrap();
+    let work = folder.path().canonicalize().unwrap();
+    // A repository, which a session in it gets a worktree of unasked.
+    let plain = crate::paths::without_verbatim_prefix(work.clone());
+    let own = plain.join("own");
+    std::fs::create_dir_all(own.join(".git")).unwrap();
+    let at = |path: &str| work.join(path);
     let environment = SessionEnvironment::new(crate::session_environment::Ambient::client(&[]));
     let limits = Limits {
         max_depth: 1,
@@ -161,26 +169,34 @@ async fn an_approval_of_a_start_covers_only_that_start() {
     };
     let one = "In a new git worktree of one repository";
     let two = "In a new git worktree of each of 2 repositories";
-    let own = "In a new git worktree of the folder's repository, or of the one it holds";
+    let either = "In a new git worktree of the folder's repository, or of the one it holds";
     let starts = [
         (json!({}), None),
-        (json!({"prompt": format!("{own}\n\ngo")}), None),
-        (json!({"worktree": true}), Some(own.to_owned())),
+        (json!({"prompt": format!("{either}\n\ngo")}), None),
+        (json!({"worktree": true}), Some(either.to_owned())),
         (
             json!({"worktree": ["api"]}),
-            Some(format!(r#"{one}: "api""#)),
+            Some(format!("{one}: {:?}", at("api"))),
         ),
         (
             json!({"worktree": ["api", "src/web"]}),
-            Some(format!(r#"{two}: "api", "src/web""#)),
+            Some(format!("{two}: {:?}, {:?}", at("api"), at("src/web"))),
+        ),
+        (
+            json!({"worktree": ["web", own]}),
+            Some(format!("{two}: {:?}, {own:?}", at("web"))),
+        ),
+        (
+            json!({"workspace": own, "worktree": [folder.path()]}),
+            Some(format!("{two}: {own:?}, {plain:?}")),
         ),
         (
             json!({"worktree": ["api\", \"src/web"]}),
-            Some(format!(r#"{one}: "api\", \"src/web""#)),
+            Some(format!("{one}: {:?}", at("api\", \"src/web"))),
         ),
         (
             json!({"worktree": ["api\n\u{202e}"]}),
-            Some(format!(r#"{one}: "api\n\u{{202e}}""#)),
+            Some(format!("{one}: {:?}", at("api\n\u{202e}"))),
         ),
         (
             json!({"agent": "reviewer"}),
@@ -200,7 +216,10 @@ async fn an_approval_of_a_start_covers_only_that_start() {
         ),
         (
             json!({"agent": "a", "model": "m", "worktree": ["api"]}),
-            Some(format!(r#"{one}, as agent "a", with model "m": "api""#)),
+            Some(format!(
+                r#"{one}, as agent "a", with model "m": {:?}"#,
+                at("api")
+            )),
         ),
     ];
 

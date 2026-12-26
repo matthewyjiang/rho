@@ -72,7 +72,7 @@ use super::{
     acp_tools::ServedTools,
     engine::Engine,
     pull_request_wake::AtTurnEnd,
-    pull_requests::worktree_of,
+    pull_requests::branches_of,
     reopen::{not_found, parse_session},
     store::store_blocking,
     LoadedSession, Sessions, TurnSlot,
@@ -594,11 +594,11 @@ async fn work_over(session: &LoadedSession, pull_requests: &AtTurnEnd, over: Wor
         .session_worktrees(std::slice::from_ref(&session.id))
         .pop()
         .flatten();
-    let worktree = worktree_of(&session.workspace, own.as_ref());
+    let (workspace, worktree) = branches_of(&session.workspace, own.as_ref());
     if let Worktree::Own { .. } = worktree {
-        let (forges, workspace) = (service.forges(), &session.workspace);
-        let found = pull_requests.folder_repos.look(forges, workspace).await;
-        let looked = found.checkout(forges, workspace, worktree).await;
+        let forges = service.forges();
+        let found = pull_requests.folder_repos.look(forges, &workspace).await;
+        let looked = found.checkout(forges, &workspace, worktree).await;
         let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
         let now = unix_ms();
         let answered = inbox.look_up_own_branches(looked.checkout, now).await;

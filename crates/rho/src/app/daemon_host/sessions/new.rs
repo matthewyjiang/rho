@@ -532,12 +532,31 @@ impl Sessions {
                     .folder_repos()
                     .look(self.forges(), workspace.path())
                     .await;
-                let (root, named) = (&self.worktrees.root, &repos);
-                let stopping = &self.stopping;
-                let added = worktree_repos::add_for_session(
-                    root, &workspace, &found, named, start, allowed, stopping,
+                let chosen = worktree_repos::choose(
+                    workspace.path(),
+                    &found,
+                    &repos,
+                    &with.grant.scope.workspaces,
                 )
                 .await?;
+                // Claude Code would take the settings, plugins and skills of
+                // those beside it for its own; the others take no such folders.
+                if chosen.leaves_some_beside(workspace.path()) && engine != AgentRuntime::Rho {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        format!(
+                            "a session on {} can't work in worktrees beside its own; start it in \
+                             a folder that is in no repository",
+                            engine.display_name()
+                        ),
+                    )
+                    .into());
+                }
+                let (root, stopping) = (&self.worktrees.root, &self.stopping);
+                let added =
+                    worktree_repos::add(root, &workspace, chosen, start, allowed, stopping).await?;
+                let dirs = &mut with.setup.additional_directories;
+                *dirs = added.added_dirs(std::mem::take(dirs));
                 (added.workspace, Some(added.made), Some(added.opening))
             }
         };
@@ -667,7 +686,7 @@ impl Sessions {
             grant_limit: (!with.grant.is_root()).then(|| with.grant.clone()),
             grant: with.grant,
             worktree: made.as_ref().map(|made| made.worktree.clone()),
-            worktree_repos: made
+            worktrees_of: made
                 .as_ref()
                 .map(|made| made.repos().to_vec())
                 .unwrap_or_default(),

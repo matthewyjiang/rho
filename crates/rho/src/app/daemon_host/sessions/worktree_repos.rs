@@ -1,9 +1,13 @@
 //! The worktree a session opens in: one of the repository its workspace is
-//! in, or, for a workspace in none, a folder with one of each of those it
-//! holds that its client names, or of the one it holds when none is named (see
-//! `crate::worktree::add_repos`). A workspace that holds several needs them
-//! named, since a worktree of each of 30 repositories is gigabytes and rarely
-//! what was meant.
+//! in, or a folder with one of each of several (see
+//! `crate::worktree::add_repos`): the one the workspace is in and those its
+//! client names by their absolute paths, or, for a workspace in none, those
+//! named so or by their folders in it, or the one it holds when none is
+//! named. A workspace that holds several needs them named, since a worktree
+//! of each of 30 repositories is gigabytes and rarely what was meant.
+//!
+//! Which ones is settled first ([`choose`]), with every refusal of a
+//! request, then they are added ([`add`]).
 //!
 //! The refusals reach a client and an agent alike, whose ways to name the
 //! repositories differ, so they name no field.
@@ -12,10 +16,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rho_protocol::{ErrorCode, RpcError, SessionId, SessionWorktree};
+use rho_protocol::{ErrorCode, RepositoryWorktree, RpcError, SessionId, SessionWorktree};
 use rho_sdk::CancellationToken;
 
-use super::{open::Workspace, worktree_used::why_kept, Sessions};
+use super::{open::Workspace, reopen::parse_session, worktree_used::why_kept, Sessions};
 use crate::{
     app::{
         daemon_host::{
@@ -25,9 +29,13 @@ use crate::{
         machines_cli::shown_folder,
         pull_requests::checkout::CutShort,
     },
+    caller_context::Workspaces,
     control_chars::{escape_controls, LineBreaks},
     paths::home_dir,
-    worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError},
+    worktree::{
+        own_of, toplevel, Allowed, Kind, Made, NeedsPrograms, Opening, Placed, Start, Started,
+        WorktreeError,
+    },
 };
 
 /// A worktree added for a session, and the workspace in it the session
@@ -58,6 +66,27 @@ impl From<NotOpened> for RpcError {
         match why {
             NotOpened::NeedsPrograms(needs) => not_added_for(&WorktreeError::NeedsPrograms(needs)),
             NotOpened::Refused(error) => error,
+        }
+    }
+}
+
+/// The repositories a session gets worktrees of.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Chosen {
+    /// The one its workspace is in, alone.
+    Own,
+    /// Each of these, in one folder.
+    Folder(Vec<Placed>),
+}
+
+impl Chosen {
+    /// Whether a session asked to work in `workspace` works beside some of
+    /// its worktrees, as in that of the repository `workspace` is in, rather
+    /// than in the folder that holds them all.
+    pub(super) fn leaves_some_beside(&self, workspace: &Path) -> bool {
+        match self {
+            Self::Own => false,
+            Self::Folder(repos) => own_of(workspace, repos).is_some(),
         }
     }
 }
@@ -107,71 +136,127 @@ pub(super) fn needs_programs(needs: &NeedsPrograms, read_on: &ReadOn) -> String 
     )
 }
 
-/// Adds a worktree under `root` for a session asked to open in
-/// `workspace`, from where `start` says: of the repository `workspace` is
-/// in, or, for a workspace in none, as `found` found it, of the one
-/// repository it holds or of those `named` names (see
-/// [`crate::worktree::add_repos`], which takes `stopping`).
-pub(super) async fn add_for_session(
-    root: &Path,
-    workspace: &Workspace,
+/// The repositories a session asked to open in `workspace` gets worktrees of:
+/// the one it is in, with those `named` names by path, or, for a workspace in
+/// none, as `found` found it, those `named` names, or the one it holds.
+/// Each named by path is held to the folders `allowed`. Nothing is made yet.
+pub(super) async fn choose(
+    workspace: &Path,
     found: &Found,
     named: &[String],
+    allowed: &Workspaces,
+) -> Result<Chosen, RpcError> {
+    let held = held(workspace, found);
+    if named.is_empty() {
+        return match held {
+            Some((held, cut_short)) if !held.is_empty() => {
+                Ok(Chosen::Folder(vec![only(workspace, &held, cut_short)?]))
+            }
+            held => match toplevel(workspace).await {
+                // A search cut short that found none can't say whether the
+                // folder is in a repository or holds some. Git said it is in
+                // none.
+                Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
+                    Err(cut_short_unnamed(workspace))
+                }
+                top => top
+                    .map(|_| Chosen::Own)
+                    .map_err(|error| not_added_for(&error)),
+            },
+        };
+    }
+    let own = match &held {
+        Some((held, _)) if !held.is_empty() => None,
+        _ => match toplevel(workspace).await {
+            Ok(top) if workspace.starts_with(&top) => Some(top),
+            // Git's `core.worktree` can name any folder.
+            Ok(top) => {
+                return Err(refused(format!(
+                    "git keeps the files of the repository at {} in {}, not there; start the \
+                     session in that folder",
+                    workspace.display(),
+                    top.display()
+                )))
+            }
+            Err(WorktreeError::NotARepository(_)) => None,
+            Err(error) => return Err(not_added_for(&error)),
+        },
+    };
+    let (held, cut_short) = held.unwrap_or_default();
+    let mut repos: Vec<Placed> = own.iter().map(|own| by_name(own.clone())).collect();
+    for asked in named {
+        let path = Path::new(asked);
+        let repo = if path.is_absolute() || crate::paths::names_another_computer(path) {
+            let top = top_at(path).await?;
+            if !allowed.allows(&top) {
+                return Err(refused(format!(
+                    "{} is outside the folders this session may work in; name a repository in one \
+                     of them",
+                    top.display()
+                )));
+            }
+            by_name(top)
+        } else if let Some(own) = &own {
+            return Err(refused(format!(
+                "{} is in the repository {}, which gets a worktree anyway; name another one by \
+                 its absolute path, not as `{asked}`",
+                workspace.display(),
+                own.display()
+            )));
+        } else {
+            held_at(workspace, &held, cut_short, asked)?
+        };
+        if !repos.iter().any(|one| one.repository == repo.repository) {
+            repos.push(repo);
+        }
+    }
+    if own.is_some() && repos.len() == 1 {
+        return Ok(Chosen::Own);
+    }
+    refuse_overlap(&repos)?;
+    Ok(Chosen::Folder(repos))
+}
+
+/// Adds, under `root`, the worktrees of `chosen` for a session asked to open
+/// in `workspace`, from where `start` says (see
+/// [`crate::worktree::add_repos`], which takes `stopping`).
+pub(super) async fn add(
+    root: &Path,
+    workspace: &Workspace,
+    chosen: Chosen,
     start: Start,
     allowed: Allowed,
     stopping: &CancellationToken,
 ) -> Result<ForSession, NotOpened> {
     let asked = workspace.path();
-    let held = held(asked, found);
-    let repos = match (&held, named) {
-        (Some((held, cut_short)), named)
-            if !held.is_empty() || (*cut_short && !named.is_empty()) =>
-        {
-            chosen(asked, held, *cut_short, named)?
-        }
-        (_, []) => Vec::new(),
-        (_, _) => {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                format!(
-                    "{} is in a repository, or holds none, so none can be named to add a \
-                     worktree of; ask for a worktree without naming any",
-                    asked.display()
-                ),
+    let (worktree, kind, cwd, started, opening) = match chosen {
+        Chosen::Own => {
+            let added = crate::worktree::add(root, asked, start, allowed);
+            let added = added.await.map_err(not_added)?;
+            let started = vec![(added.worktree.path.clone(), added.started)];
+            (
+                added.worktree,
+                Kind::Single,
+                added.cwd,
+                started,
+                added.opening,
             )
-            .into());
         }
-    };
-    let (worktree, kind, cwd, started, opening) = if repos.is_empty() {
-        let added = match crate::worktree::add(root, asked, start, allowed).await {
-            // A search cut short that found none can't say whether the
-            // folder is in a repository or holds some. Git said it is in none.
-            Err(WorktreeError::NotARepository(_)) if matches!(held, Some((_, true))) => {
-                return Err(cut_short_unnamed(asked).into());
-            }
-            added => added.map_err(not_added)?,
-        };
-        let started = vec![(added.worktree.path.clone(), added.started)];
-        (
-            added.worktree,
-            Kind::Single,
-            added.cwd,
-            started,
-            added.opening,
-        )
-    } else {
-        let added = crate::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
-        let added = added.await.map_err(not_added)?;
-        let folder = added.worktree.path.clone();
-        let started = added.repos.into_iter();
-        let started = started.map(|repo| (folder.join(repo.folder), repo.started));
-        (
-            added.worktree,
-            Kind::Folder(repos),
-            folder.clone(),
-            started.collect(),
-            added.opening,
-        )
+        Chosen::Folder(repos) => {
+            let added = crate::worktree::add_repos(root, asked, &repos, start, allowed, stopping);
+            let added = added.await.map_err(not_added)?;
+            let each = repos
+                .iter()
+                .map(|repo| added.worktree.path.join(&repo.place));
+            let started = each.zip(added.started).collect();
+            (
+                added.worktree,
+                Kind::Folder(repos),
+                added.cwd,
+                started,
+                added.opening,
+            )
+        }
     };
     for (path, started) in &started {
         log_started(&worktree.branch, &path.display().to_string(), started);
@@ -184,6 +269,35 @@ pub(super) async fn add_for_session(
             opening,
         }),
         Err(error) => Err(undo(error, Some(&made)).await.into()),
+    }
+}
+
+impl ForSession {
+    /// The directories to add to the session, whose client asked for `asked`:
+    /// the worktrees beside the one it works in, and those of `asked`, one in
+    /// a repository that got a worktree at its place in that instead, unless
+    /// it isn't there, so no session gets at the original by it.
+    pub(super) fn added_dirs(&self, asked: Vec<PathBuf>) -> Vec<PathBuf> {
+        let Kind::Folder(repos) = &self.made.kind else {
+            return asked;
+        };
+        let (cwd, folder) = (self.workspace.path(), &self.made.worktree.path);
+        let moved = asked.into_iter().filter_map(|dir| {
+            // One that isn't there fails the open, as without worktrees.
+            let Ok(at) = crate::paths::canonicalize(&dir) else {
+                return Some(dir);
+            };
+            let Some(repo) = own_of(&at, repos) else {
+                return Some(dir);
+            };
+            let inside = at.strip_prefix(&repo.repository).unwrap_or(&at);
+            let moved = folder.join(&repo.place).join(inside);
+            moved.is_dir().then_some(moved)
+        });
+        let beside = repos.iter().map(|repo| folder.join(&repo.place));
+        moved
+            .chain(beside.filter(|path| !cwd.starts_with(path)))
+            .collect()
     }
 }
 
@@ -203,6 +317,10 @@ fn not_added_for(error: &WorktreeError) -> RpcError {
         ErrorCode::SessionOpenFailed,
         format!("could not open session in a worktree: {error}"),
     )
+}
+
+fn refused(message: String) -> RpcError {
+    RpcError::new(ErrorCode::InvalidParams, message)
 }
 
 fn log_started(branch: &str, path: &str, started: &Started) {
@@ -235,6 +353,24 @@ pub(super) async fn undo(mut error: RpcError, made: Option<&Made>) -> RpcError {
 }
 
 impl Sessions {
+    /// Each worktree added for `session`, whose job says so; none, logged,
+    /// when git can't say of what repository one is.
+    pub(in crate::app::daemon_host) async fn worktrees_added_for(
+        &self,
+        session: &rho_protocol::SessionId,
+    ) -> Vec<RepositoryWorktree> {
+        let job = parse_session(session).ok();
+        let job = job.and_then(|session| self.job_writing(&session));
+        let made = job.and_then(|job| self.jobs.get(&job)?.made_worktree());
+        let Some(made) = made else {
+            return Vec::new();
+        };
+        made.each().await.unwrap_or_else(|error| {
+            tracing::warn!(%session, %error, "could not say which repository a session's worktree is of");
+            Vec::new()
+        })
+    }
+
     /// Undoes the open of `opened`, a session refused with `error` once it
     /// had opened, whose job is `job`: deletes it, then does as [`undo`].
     /// Its worktree stays, and the error says so, when the session could not
@@ -311,70 +447,152 @@ fn cut(workspace: &Path) -> String {
     )
 }
 
-/// The repositories of `held`, those `workspace` holds, that a session's
-/// worktree is added of: those `named` names with `/` between their parts,
-/// each once, in the order named, or the one it holds when it names none.
-/// Holding several and naming none is refused, with their names. After a
-/// search `cut_short`, those named are taken when it found each, but none
-/// named can't say there is only one.
-pub(super) fn chosen(
+/// The one repository of `held`, those `workspace` holds. Holding several is
+/// refused, with their names; after a search `cut_short`, one can't say there
+/// is only one.
+fn only(workspace: &Path, held: &[PathBuf], cut_short: bool) -> Result<Placed, RpcError> {
+    match held {
+        _ if cut_short => Err(cut_short_unnamed(workspace)),
+        [one] => Ok(placed_in(workspace, one)),
+        _ => Err(refused(format!(
+            "{} holds {} repositories: {}; name the ones to add a worktree of",
+            workspace.display(),
+            held.len(),
+            names(held)
+        ))),
+    }
+}
+
+/// The repository of `held`, those `workspace` holds, that is `asked`, its
+/// folder with `/` between the parts. After a search `cut_short`, one it did
+/// not find may be there.
+fn held_at(
     workspace: &Path,
     held: &[PathBuf],
     cut_short: bool,
-    named: &[String],
-) -> Result<Vec<PathBuf>, RpcError> {
-    let name = |folder: &Path| {
-        folder
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
-    };
-    let names = || {
-        let mut names: Vec<String> = held.iter().map(|folder| name(folder)).collect();
-        names.sort();
-        names.join(", ")
-    };
-    if named.is_empty() {
-        if cut_short {
-            return Err(cut_short_unnamed(workspace));
-        }
-        if let [one] = held {
-            return Ok(vec![one.clone()]);
-        }
+    asked: &str,
+) -> Result<Placed, RpcError> {
+    if let Some(folder) = held.iter().find(|folder| name(folder) == asked) {
+        return Ok(placed_in(workspace, folder));
+    }
+    if cut_short {
         return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            format!(
-                "{} holds {} repositories: {}; name the ones to add a worktree of",
-                workspace.display(),
-                held.len(),
-                names()
-            ),
+            ErrorCode::SessionOpenFailed,
+            format!("{} before it found one at `{asked}`", cut(workspace)),
         ));
     }
-    let mut repos: Vec<PathBuf> = Vec::with_capacity(named.len());
-    for asked in named {
-        let Some(folder) = held.iter().find(|folder| name(folder) == *asked) else {
-            if cut_short {
-                return Err(RpcError::new(
-                    ErrorCode::SessionOpenFailed,
-                    format!("{} before it found one at `{asked}`", cut(workspace)),
-                ));
-            }
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                format!(
-                    "{} holds no repository at `{asked}`; it holds {}",
-                    workspace.display(),
-                    names()
-                ),
-            ));
-        };
-        if !repos.contains(folder) {
-            repos.push(folder.clone());
-        }
+    let lacks = match held.is_empty() {
+        true => "no repositories".to_owned(),
+        false => format!("no repository at `{asked}`, only {}", names(held)),
+    };
+    Err(refused(format!(
+        "{} holds {lacks}; name one elsewhere by its absolute path",
+        workspace.display()
+    )))
+}
+
+/// `folder`, relative to its workspace, as people and agents name it.
+fn name(folder: &Path) -> String {
+    let parts = folder.components();
+    let parts: Vec<_> = parts
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+fn names(held: &[PathBuf]) -> String {
+    let mut names: Vec<String> = held.iter().map(|folder| name(folder)).collect();
+    names.sort();
+    names.join(", ")
+}
+
+/// The repository at `folder` in `workspace`, at the same place in the folder
+/// of worktrees.
+fn placed_in(workspace: &Path, folder: &Path) -> Placed {
+    Placed {
+        repository: workspace.join(folder),
+        place: folder.to_owned(),
     }
-    Ok(repos)
+}
+
+/// `repository`, under its own name in the folder of worktrees.
+fn by_name(repository: PathBuf) -> Placed {
+    let place = repository.file_name().unwrap_or("repository".as_ref());
+    Placed {
+        place: place.into(),
+        repository,
+    }
+}
+
+/// The folder `path` names from the root to add a worktree of, links resolved.
+/// A path to another computer is refused before anything reaches for it.
+fn resolved_folder(path: &Path) -> Result<PathBuf, RpcError> {
+    let shown = path.display();
+    if crate::paths::names_another_computer(path) {
+        return Err(refused(format!(
+            "{shown} names another computer; name a repository on this one"
+        )));
+    }
+    let at = crate::paths::canonicalize(path)
+        .map_err(|error| refused(format!("could not find a repository at {shown}: {error}")))?;
+    if !at.is_dir() {
+        return Err(refused(format!(
+            "{shown} is a file; name a repository's folder"
+        )));
+    }
+    Ok(at)
+}
+
+/// The top of the repository, or of the worktree of one, that `path` names
+/// from the root.
+async fn top_at(path: &Path) -> Result<PathBuf, RpcError> {
+    let at = resolved_folder(path)?;
+    let shown = path.display();
+    match toplevel(&at).await {
+        Ok(top) if top == at => Ok(top),
+        Ok(top) => Err(refused(format!(
+            "{shown} is inside the repository {}; name that",
+            top.display()
+        ))),
+        Err(WorktreeError::NotARepository(_)) => Err(refused(format!(
+            "{shown} is in no git repository; name a repository's folder"
+        ))),
+        Err(error) => Err(refused(format!(
+            "could not read the repository at {shown}: {error}"
+        ))),
+    }
+}
+
+/// Refuses `repos` when the worktrees of two would be at one place in their
+/// folder, or one inside the other.
+fn refuse_overlap(repos: &[Placed]) -> Result<(), RpcError> {
+    // Where most disks take `Api` and `api` for one.
+    let folds = cfg!(any(windows, target_os = "macos"));
+    let place = |repo: &Placed| match folds {
+        true => PathBuf::from(repo.place.to_string_lossy().to_lowercase()),
+        false => repo.place.clone(),
+    };
+    let pairs = repos.iter().enumerate();
+    let pairs = pairs.flat_map(|(ix, one)| repos[ix + 1..].iter().map(move |other| (one, other)));
+    for (one, other) in pairs {
+        let (a, b) = (place(one), place(other));
+        let overlap = if a == b {
+            "at one place"
+        } else if a.starts_with(&b) || b.starts_with(&a) {
+            "one inside the other"
+        } else {
+            continue;
+        };
+        return Err(refused(format!(
+            "the worktrees of {} and {} would be {overlap}, `{}` and `{}`; name them for \
+             separate sessions",
+            one.repository.display(),
+            other.repository.display(),
+            name(&one.place),
+            name(&other.place)
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -776,6 +776,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor refuses the folder, so a client tells
     /// one that takes it by this name until then.
     RepoWorktrees,
+    /// It takes a repository's absolute path in
+    /// [`super::SessionNewQuery::worktree_repos`], also for a `cwd` in a
+    /// repository. An earlier daemon that names [`Self::RepoWorktrees`]
+    /// refuses both with [`crate::ErrorCode::InvalidParams`].
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the RepoWorktreesByPath feature gate; every daemon takes a repository's absolute path.
+    ///
+    /// A daemon of an earlier minor refuses the path, so a client tells one
+    /// that takes it by this name until then.
+    RepoWorktreesByPath,
     /// It serves [`super::GUEST_INSTALL`], so a client reaching it over a
     /// bridge too can have it download the pack a guest link serves. An
     /// earlier daemon only reads a pack something else put there.

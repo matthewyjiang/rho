@@ -193,6 +193,50 @@ async fn an_untrusted_project_hook_does_not_run() {
     assert_eq!(activity, "");
 }
 
+// Covers: a session whose project's hooks don't run is told so in one line,
+// also where its client trusts them but rho can't tell which project's they
+// would be. Otherwise a hook that blocks tools is off and nobody knows.
+// Owner: hook discovery (what it reports).
+#[test]
+fn project_hooks_that_do_not_run_are_said_once() {
+    let project = Fixture::new();
+    let home = TempDir::new().unwrap();
+    let home = crate::paths::canonicalize(home.path()).unwrap();
+    // Made for a folder in one of its repositories: it stands for no project.
+    let unknown = home.join("made");
+    std::fs::create_dir(&unknown).unwrap();
+    let worktree = rho_protocol::SessionWorktree {
+        branch: "rho/made".to_owned(),
+        path: unknown.clone(),
+        origin: home.join("api"),
+    };
+    let api = crate::worktree::Placed {
+        repository: home.join("api"),
+        place: "api".into(),
+    };
+    let made = crate::worktree::Made::recorded(worktree, vec![api]);
+    made.unwrap().remember();
+
+    let [untrusted, trusted] = [ProjectTrust::Untrusted, ProjectTrust::Trusted];
+    let told = [
+        (project.project.path(), untrusted),
+        (project.project.path(), trusted),
+        (&unknown, untrusted),
+        (&unknown, trusted),
+    ]
+    .map(|(cwd, hooks)| {
+        let trust = ProjectTrusts {
+            hooks,
+            ..ProjectTrusts::UNTRUSTED
+        };
+        let mut told = Vec::new();
+        discover_for_cwd(cwd, trust, &mut |line| told.push(line));
+        told.len()
+    });
+
+    assert_eq!(told, [1, 0, 0, 1]);
+}
+
 // Covers: the recursion guard reads the session's environment, not this
 // process's: a session whose client is a hook program's, such as a daemon
 // session a hook's `rho` opened, starts no hooks, while one whose client is

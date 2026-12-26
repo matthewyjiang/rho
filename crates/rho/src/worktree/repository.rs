@@ -27,7 +27,7 @@ fn invalid(path: &Path, detail: &str) -> WorktreeError {
 }
 
 /// The top of the checkout `path` is in, canonical.
-pub(super) async fn toplevel(path: &Path) -> Result<PathBuf, WorktreeError> {
+pub(crate) async fn toplevel(path: &Path) -> Result<PathBuf, WorktreeError> {
     // In English, which the refusal below reads.
     let args = ["rev-parse", "--show-toplevel"];
     match git(path, args, &[("LC_ALL", "C")]).await? {

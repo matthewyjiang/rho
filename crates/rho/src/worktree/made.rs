@@ -14,10 +14,11 @@ use std::{
     sync::{PoisonError, RwLock},
 };
 
-use rho_protocol::SessionWorktree;
+use rho_protocol::{RepositoryWorktree, SessionWorktree};
+use serde::{Deserialize, Serialize};
 
 use super::{
-    canonical, folder::admin_named_by, repository::dot_git_named_by, succeeded, tip_of,
+    canonical, folder::admin_named_by, repository::dot_git_named_by, succeeded, tip_of, toplevel,
     WorktreeError,
 };
 
@@ -31,10 +32,27 @@ pub(crate) struct Made {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Single,
-    /// The repositories it was made of a worktree of each of, by their place
-    /// in it and in its origin; empty when rho recorded none. The folder may
-    /// hold others since.
-    Folder(Vec<PathBuf>),
+    /// The repositories it was made of a worktree of each of; empty when rho
+    /// recorded none. The folder may hold others since.
+    Folder(Vec<Placed>),
+}
+
+/// A repository a folder of worktrees has one of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Placed {
+    /// The canonical top of the repository, or of the worktree of it that
+    /// was named.
+    pub(crate) repository: PathBuf,
+    /// Where its worktree is in the folder.
+    pub(crate) place: PathBuf,
+}
+
+/// The one of `repos` that `workspace` is in, the innermost.
+pub(crate) fn own_of<'a>(workspace: &Path, repos: &'a [Placed]) -> Option<&'a Placed> {
+    repos
+        .iter()
+        .filter(|repo| workspace.starts_with(&repo.repository))
+        .max_by_key(|repo| repo.repository.components().count())
 }
 
 /// Whose project files apply in a directory, as rho recorded it.
@@ -44,9 +62,10 @@ pub(crate) enum ProjectFiles {
     Own,
     /// Those of this one, for which a folder of worktrees stands.
     Of(PathBuf),
-    /// Another folder's, but this process does not know which: another
-    /// process made the folder, as for a `rho run` started in it, or the job
-    /// that named it is gone. An agent may have written those in it.
+    /// Not its own, which an agent may have written, and rho can't say whose:
+    /// another process made the folder of worktrees, as for a `rho run`
+    /// started in it, or the job that named it is gone, or it was made for a
+    /// folder in one of the repositories, whose worktree has those.
     Unknown,
 }
 
@@ -59,7 +78,7 @@ impl Made {
     /// that did not record them yet. Git says which while it is there, else
     /// its origin does: only a folder's is in no repository. `None` when
     /// neither can tell now.
-    pub(crate) fn recorded(worktree: SessionWorktree, repos: Vec<PathBuf>) -> Option<Self> {
+    pub(crate) fn recorded(worktree: SessionWorktree, repos: Vec<Placed>) -> Option<Self> {
         let SessionWorktree { path, origin, .. } = &worktree;
         let single = if !repos.is_empty() {
             false
@@ -78,11 +97,30 @@ impl Made {
     }
 
     /// What a job records of [`Self::kind`], for [`Self::recorded`].
-    pub(crate) fn repos(&self) -> &[PathBuf] {
+    pub(crate) fn repos(&self) -> &[Placed] {
         match &self.kind {
             Kind::Single => &[],
             Kind::Folder(repos) => repos,
         }
+    }
+
+    /// Each worktree rho made in it, or it alone, with the repository it is
+    /// of.
+    pub(crate) async fn each(&self) -> Result<Vec<RepositoryWorktree>, WorktreeError> {
+        let SessionWorktree {
+            path,
+            origin,
+            branch,
+        } = &self.worktree;
+        let of =
+            |repository: PathBuf, path| RepositoryWorktree::new(repository, path, branch.clone());
+        Ok(match &self.kind {
+            Kind::Single => vec![of(toplevel(origin).await?, path.clone())],
+            Kind::Folder(repos) => repos
+                .iter()
+                .map(|repo| of(repo.repository.clone(), path.join(&repo.place)))
+                .collect(),
+        })
     }
 
     /// Has this process know it from now on.
@@ -98,7 +136,7 @@ impl Made {
         let SessionWorktree { origin, branch, .. } = &self.worktree;
         let origins = match &self.kind {
             Kind::Single => vec![origin.clone()],
-            Kind::Folder(repos) => repos.iter().map(|repo| origin.join(repo)).collect(),
+            Kind::Folder(repos) => repos.iter().map(|repo| repo.repository.clone()).collect(),
         };
         let made = format!("refs/heads/{branch}");
         let but = format!("--exclude={made}");
@@ -133,15 +171,19 @@ fn holding(cwd: &Path) -> Option<Made> {
 }
 
 /// Whose project files apply in `cwd`. In a folder of worktrees rho made,
-/// those of the same place in the folder that was asked for; in one of the
-/// worktrees, or another repository in the folder, and anywhere else, its
-/// own. A `.git` in the folder itself changes nothing: rho makes none there.
+/// those of the same place in the folder that was asked for, unless that is in
+/// one of the repositories ([`ProjectFiles::Unknown`]); in one of the
+/// worktrees, or another repository in the folder, and anywhere else, its own.
+/// A `.git` in the folder itself changes nothing: rho makes none there.
 pub(crate) fn project_files_of(cwd: &Path) -> ProjectFiles {
     let Some(Made { worktree, kind }) = holding(cwd) else {
         return unrecorded(cwd).unwrap_or(ProjectFiles::Own);
     };
     if kind == Kind::Single || in_repository_below(&worktree.path, cwd) {
         return ProjectFiles::Own;
+    }
+    if matches!(&kind, Kind::Folder(repos) if own_of(&worktree.origin, repos).is_some()) {
+        return ProjectFiles::Unknown;
     }
     ProjectFiles::Of(match cwd.strip_prefix(&worktree.path) {
         // Joining an empty place would end the path with a separator.
@@ -193,16 +235,25 @@ pub(crate) fn prompt_lines(cwd: &Path) -> Option<String> {
             "{path} is a git worktree rho added for this work, on the new branch `{branch}`. It was added from {origin}: edit nothing there.\n"
         ));
     };
-    let named: Vec<_> = repos
+    let named: Vec<String> = repos
         .iter()
-        .map(|at| crate::paths::prompt_data(at))
+        .map(|repo| {
+            let [place, repository] =
+                [&repo.place, &repo.repository].map(|at| crate::paths::prompt_data(at));
+            format!("{place} from {repository}")
+        })
         .collect();
     let named = match named.is_empty() {
-        true => String::new(),
+        true => format!(". They were added from the same places in {origin}"),
         false => format!(": {}", named.join(", ")),
     };
+    // One that works in one of them would not get at another added beside it.
+    let another = match own_of(&worktree.origin, &repos) {
+        Some(_) => "",
+        None => " To change another one, add a worktree of it here first, with `git worktree add`.",
+    };
     Some(format!(
-        "{path} holds git worktrees rho added for this work, each on the new branch `{branch}`{named}. The original repositories are at the same places in {origin}: edit nothing in those. To change another one, add a worktree of it here first, with `git worktree add`.\n"
+        "{path} holds git worktrees rho added for this work, each on the new branch `{branch}`{named}. Edit nothing in the repositories they were added from.{another}\n"
     ))
 }
 

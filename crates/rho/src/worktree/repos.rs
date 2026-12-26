@@ -1,8 +1,6 @@
-//! A session worktree for a workspace in no repository that holds several
-//! ([`add_repos`]): a git worktree of each repository, all on one new
-//! branch, under one folder of the worktree directory that holds each at
-//! its place in the workspace, so `<workspace>/src/<repo>` is
-//! `<folder>/src/<repo>`. The session works in the folder.
+//! A session worktree of several repositories ([`add_repos`]): a git worktree
+//! of each, wherever it lies, all on one new branch, under one folder of the
+//! worktree directory that holds each at the place its caller chose.
 //!
 //! The folder holds nothing of rho's but the worktrees. Every repository
 //! fetches its `origin` at once, under one [`FETCH_TIMEOUT`] for all, then
@@ -22,9 +20,9 @@ use rho_protocol::SessionWorktree;
 use rho_sdk::CancellationToken;
 
 use super::{
-    canonical, check_out, folder::Linked, git_dir_of, new_name, opening, present, remove_tree,
-    repository::toplevel, start_by, succeeded, tip_of, Allowed, Kind, Made, Opening, Programs,
-    Start, Started, WorktreeError, FETCH_TIMEOUT,
+    canonical, check_out, folder::Linked, git_dir_of, made::own_of, new_name, opening, place_in,
+    present, remove_tree, repository::toplevel, start_by, succeeded, tip_of, Allowed, Kind, Made,
+    Opening, Placed, Programs, Start, Started, WorktreeError, FETCH_TIMEOUT,
 };
 
 /// The most repositories that check out at once.
@@ -38,40 +36,33 @@ const CHECKOUTS_AT_ONCE: usize = 8;
 /// A worktree of each of several repositories, added for a session.
 #[derive(Debug)]
 pub(crate) struct AddedRepos {
-    /// The folder that holds them, which the session works in, their one
-    /// branch, and the workspace they were added from.
+    /// The folder that holds them, their one branch, and the workspace they
+    /// were added for.
     pub(crate) worktree: SessionWorktree,
-    /// Each of them, in the order asked.
-    pub(crate) repos: Vec<AddedRepo>,
+    /// Where the session works: at the workspace's place in the worktree of
+    /// the repository it is in, else the folder.
+    pub(crate) cwd: PathBuf,
+    /// What each started from, in the order asked.
+    pub(crate) started: Vec<Started>,
     /// Keeps the folder from being deleted until its job names it.
     pub(crate) opening: Opening,
 }
 
-/// One repository's worktree in an [`AddedRepos`] folder.
-#[derive(Debug)]
-pub(crate) struct AddedRepo {
-    /// Where it is in the folder, as its repository is in the workspace.
-    pub(crate) folder: PathBuf,
-    pub(crate) started: Started,
-}
-
-/// The worktree of the repository at `folder` in the folder of worktrees
-/// `of`.
-fn in_folder(of: &SessionWorktree, folder: &Path) -> SessionWorktree {
+/// The worktree of `repo` in the folder of worktrees `of`.
+fn in_folder(of: &SessionWorktree, repo: &Placed) -> SessionWorktree {
     SessionWorktree {
         branch: of.branch.clone(),
-        path: of.path.join(folder),
-        origin: of.origin.join(folder),
+        path: of.path.join(&repo.place),
+        origin: repo.repository.clone(),
     }
 }
 
-/// Adds, under a new folder of `root`, a worktree of each of `repos`: the
-/// folders, relative to `workspace`, a canonical directory, of repositories
-/// it holds. Each is on one new branch, from where `start` says for its
-/// repository, at the same place in the folder as its repository in
-/// `workspace`. The folder and the branch share one name, the workspace's
-/// directory name and a random suffix, as a worktree of one repository's
-/// do.
+/// Adds, under a new folder of `root`, a worktree of each of `repos`, whose
+/// places in it are apart, for a session asked to work in `workspace`, a
+/// canonical directory. Each is on one new branch, from where `start` says
+/// for its repository. The folder and the branch share one name, that of the
+/// repository of `repos` the workspace is in, else the workspace's, and a
+/// random suffix, as a worktree of one repository's do.
 ///
 /// Once one can't be added or the daemon is `stopping`, fetches end and no
 /// checkout starts; those that run finish. Then the folder goes with all in
@@ -81,25 +72,21 @@ fn in_folder(of: &SessionWorktree, folder: &Path) -> SessionWorktree {
 pub(crate) async fn add_repos(
     root: &Path,
     workspace: &Path,
-    repos: &[PathBuf],
+    repos: &[Placed],
     start: Start,
     allowed: Allowed,
     stopping: &CancellationToken,
 ) -> Result<AddedRepos, WorktreeError> {
-    let name = new_name(workspace);
-    if let Some((one, other)) = same_repository(workspace, repos).await? {
-        return Err(WorktreeError::SameRepository {
-            workspace: workspace.to_owned(),
-            one,
-            other,
-        });
+    let name = new_name(own_of(workspace, repos).map_or(workspace, |own| &own.repository));
+    if let Some((one, other)) = same_repository(repos).await? {
+        return Err(WorktreeError::SameRepository { one, other });
     }
     let programs = allowed.below_project();
     // Before anything is made, so there is nothing to undo.
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
     let fetches = repos
         .iter()
-        .map(|folder| start_at(workspace.join(folder), start, deadline, programs));
+        .map(|repo| start_at(repo.repository.clone(), start, deadline, programs));
     let starts = tokio::select! {
         biased;
         () = stopping.cancelled() => return Err(WorktreeError::Stopping),
@@ -134,24 +121,23 @@ pub(crate) async fn add_repos(
     })
     .await;
     let each_tried = tried.iter().map(|(ix, _)| *ix).collect::<Vec<_>>();
-    let error = match tried.into_iter().find_map(|(_, added)| added.err()) {
-        Some(error) => error,
-        None if each_tried.len() < repos.len() => WorktreeError::Stopping,
-        None => {
+    let placed = match tried.into_iter().find_map(|(_, added)| added.err()) {
+        Some(error) => Err(error),
+        None if each_tried.len() < repos.len() => Err(WorktreeError::Stopping),
+        None => cwd_in(&worktree, repos),
+    };
+    let error = match placed {
+        Err(error) => error,
+        Ok(cwd) => {
             let made = Made {
                 worktree: worktree.clone(),
                 kind: Kind::Folder(repos.to_vec()),
             };
             made.remember();
-            let repos = repos.iter().zip(starts);
             return Ok(AddedRepos {
-                repos: repos
-                    .map(|(folder, (started, _))| AddedRepo {
-                        folder: folder.clone(),
-                        started,
-                    })
-                    .collect(),
+                started: starts.into_iter().map(|(started, _)| started).collect(),
                 worktree,
+                cwd,
                 opening,
             });
         }
@@ -163,6 +149,19 @@ pub(crate) async fn add_repos(
     )
     .await;
     Err(and_left(error, &left))
+}
+
+/// Where a session asked to work in the origin of `worktree`, a new folder of
+/// worktrees of `repos`, works in it.
+fn cwd_in(worktree: &SessionWorktree, repos: &[Placed]) -> Result<PathBuf, WorktreeError> {
+    let Some(own) = own_of(&worktree.origin, repos) else {
+        return Ok(worktree.path.clone());
+    };
+    let at = SessionWorktree {
+        path: worktree.path.join(&own.place),
+        ..worktree.clone()
+    };
+    Ok(place_in(&at, &own.repository)?.1)
 }
 
 /// `error`, of adding what is gone again but for what `left` names.
@@ -226,7 +225,7 @@ async fn start_at(
 /// error says what is left.
 pub(super) async fn discard_repos(
     worktree: &SessionWorktree,
-    repos: &[PathBuf],
+    repos: &[Placed],
 ) -> Result<(), WorktreeError> {
     let folder = &worktree.path;
     let each: Vec<_> = repos.iter().map(|repo| in_folder(worktree, repo)).collect();
@@ -290,24 +289,21 @@ async fn forget_new(root: &Path, repo: &SessionWorktree) -> Result<(), WorktreeE
     Ok(())
 }
 
-/// The first two of `repos`, folders relative to `workspace` of
-/// repositories it holds, that are checkouts of one repository, as a clone
+/// The first two of `repos` that are checkouts of one repository, as a clone
 /// and a worktree of it are, by the Git directory they share; `None` when
 /// each is of its own. A worktree of each would make the same branch in it.
-async fn same_repository(
-    workspace: &Path,
-    repos: &[PathBuf],
-) -> Result<Option<(PathBuf, PathBuf)>, WorktreeError> {
-    let each: Vec<PathBuf> = repos.iter().map(|folder| workspace.join(folder)).collect();
+async fn same_repository(repos: &[Placed]) -> Result<Option<(PathBuf, PathBuf)>, WorktreeError> {
+    // Collected, since a stream that borrows `repos` is not `Send` enough.
+    let each: Vec<PathBuf> = repos.iter().map(|repo| repo.repository.clone()).collect();
     let dirs: Vec<_> = stream::iter(each)
         .map(|repository| async move { git_dir_of(&repository).await })
         .buffered(CHECKOUTS_AT_ONCE)
         .collect()
         .await;
     let mut seen: HashMap<PathBuf, &PathBuf> = HashMap::new();
-    for (folder, dir) in repos.iter().zip(dirs) {
-        if let Some(first) = seen.insert(dir?, folder) {
-            return Ok(Some((first.clone(), folder.clone())));
+    for (Placed { repository, .. }, dir) in repos.iter().zip(dirs) {
+        if let Some(first) = seen.insert(dir?, repository) {
+            return Ok(Some((first.clone(), repository.clone())));
         }
     }
     Ok(None)

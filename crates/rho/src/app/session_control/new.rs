@@ -14,10 +14,10 @@
 //! token's holder. Its machine resolves its workspace and holds it to what
 //! this machine may do there.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use rho_protocol::{
-    methods::{ModelListMethod, SessionConfigure, SessionNewQueried},
+    methods::{ModelListMethod, SessionConfigure, SessionNewAnswered},
     ClientError, DaemonFeature, DaemonId, DaemonIdentity, ErrorCode, MachineStarter,
     ModelListParams, ModelRef, SessionAddress, SessionChange, SessionConfigureParams,
     SessionNewParams, SessionNewQuery, SessionSetup, SetupModel,
@@ -187,11 +187,11 @@ impl SessionControl {
             }
             None => {}
         }
-        let opened = match reached
-            .request_unbounded::<SessionNewQueried>(&query, "opened the session")
+        let answer = match reached
+            .request_unbounded::<SessionNewAnswered>(&query, "opened the session")
             .await
         {
-            Ok(opened) => opened,
+            Ok(answer) => answer,
             Err(mut error) => {
                 folder.discard_unopened(&error).await;
                 if let Some(mode) = limited_to {
@@ -200,6 +200,7 @@ impl SessionControl {
                 return Err(error);
             }
         };
+        let opened = answer.response;
         // Before the first turn, so nothing runs in a checkout the caller
         // asked to keep out of.
         crate::worktree::require(params.worktree.wanted(), opened.worktree.as_ref())
@@ -230,6 +231,7 @@ impl SessionControl {
             session: at.shown(),
             workspace,
             worktree: opened.worktree,
+            worktrees: answer.worktrees,
         })
     }
 
@@ -361,6 +363,11 @@ fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
     if !params.worktree.repos().is_empty() {
         let opens = "add a worktree of the repositories a folder holds";
         needed.push((DaemonFeature::RepoWorktrees, opens.to_owned()));
+    }
+    let named = params.worktree.repos().iter();
+    if named.map(Path::new).any(Path::is_absolute) {
+        let opens = "add a worktree of a repository named by its path";
+        needed.push((DaemonFeature::RepoWorktreesByPath, opens.to_owned()));
     }
     if let Some(agent) = rhos_agent_on_claude_code(params) {
         let opens = format!("run agent {agent:?} on Claude Code");
