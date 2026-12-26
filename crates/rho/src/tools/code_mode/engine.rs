@@ -369,7 +369,7 @@ fn format_script_output(output: &EngineOutput, failures: Option<&str>, limit: us
         parts.push(output.prints.join("\n"));
     }
     if !output.return_value.is_null() {
-        parts.push(serde_json::to_string_pretty(&output.return_value).expect("JSON value"));
+        parts.push(serde_json::to_string(&output.return_value).expect("JSON value"));
     }
     if let Some(error) = &output.error {
         parts.push(format!("script failed: {error}"));
