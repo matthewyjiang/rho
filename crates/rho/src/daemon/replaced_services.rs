@@ -59,6 +59,9 @@ pub(crate) enum Stage {
     },
     /// Rho serves the address, and the service's file is gone.
     Moved,
+    /// It had moved, and a person turned rho's service off since. Its service,
+    /// back for an older rho, is still to be removed, and never to start.
+    Closed,
     /// Rho could not, and the service serves the address as it did.
     Failed {
         /// Why, as a person reads it.
@@ -107,6 +110,25 @@ impl ReplacedServices {
         self.moves
             .iter()
             .filter(|there| matches!(there.stage, Stage::Both { .. }))
+    }
+
+    /// Has the services that are back though they had moved be removed.
+    pub(crate) fn close_moved(&mut self) {
+        for there in &mut self.moves {
+            if let Stage::Both {
+                had_moved: true, ..
+            } = there.stage
+            {
+                there.stage = Stage::Closed;
+            }
+        }
+    }
+
+    /// The moves that rho has something left to do about.
+    pub(crate) fn unsettled(&self) -> impl Iterator<Item = &Move> {
+        self.moves
+            .iter()
+            .filter(|there| matches!(there.stage, Stage::Both { .. } | Stage::Closed))
     }
 
     /// Why this rho could not take `service`'s place, if it tried.

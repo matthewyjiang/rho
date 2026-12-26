@@ -17,18 +17,17 @@ use super::{
     reached::{self, Reached},
     self_check::{self, Check, Serving},
     server::ws_url,
-    setup::{self, address_gone, issue_pairing, keyring_warning, listen_port, plan, Listen, Plan},
+    setup::{self, address_gone, issue_pairing, keyring_warning, Plan},
 };
 use crate::{
     app::{
-        config_repository::ConfigRepository,
         daemon_cli::{self, Reach},
         daemon_listen::{
             changes::{self, opened, DroppedBridge, Undo, NOT_CHANGED},
             record::{self, ListenRecord},
         },
         daemon_service_cli::listens_here,
-        old_servers::Unmoved,
+        old_servers::{while_unmoved, Unmoved},
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store,
@@ -44,25 +43,28 @@ use crate::{
 pub(super) async fn setup(
     args: &BridgeSetupArgs,
     cli: &Cli,
+    plan: &Plan,
+    own: CredentialStoreBackend,
     unmoved: Option<Unmoved>,
 ) -> anyhow::Result<()> {
-    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
-    let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if cfg!(target_os = "linux") {
         if let Some(warning) = keyring_warning(ServiceManager::Systemd)? {
             eprintln!("{warning}");
         }
     }
     let paths = DaemonPaths::of_this_process()?;
-    let client = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend)
-        .await?
-        .client;
-    // Before anything changes: a daemon too old to listen says so.
-    apply(&client).await?;
+    let client = while_unmoved(async {
+        let connected = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend);
+        let client = connected.await?.client;
+        // Before anything changes: a daemon too old to listen says so.
+        apply(&client).await?;
+        Ok(client)
+    })
+    .await?;
     // The store this shell chose, which the daemon would not know.
     let chosen =
         (cli.config.is_some() || credential_store::environment_backend()?.is_some()).then_some(own);
-    let serving = listen(&client, &paths, &plan, chosen).await?;
+    let serving = listen(&client, &paths, plan, chosen).await?;
     // Before the daemon is asked for more.
     if let Some(unmoved) = unmoved {
         unmoved.changed(Some(plan.listen))?;

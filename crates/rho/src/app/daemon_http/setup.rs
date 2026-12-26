@@ -46,7 +46,7 @@ use crate::{
         config_repository::ConfigRepository,
         http_guard::{is_private, validate_name, AllowedHost},
         mcp_server::token_store,
-        old_servers::Unmoved,
+        old_servers::{while_unmoved, Unmoved},
         token_stores::TokenStores,
     },
     cli::{BridgeSetupArgs, Cli},
@@ -377,10 +377,13 @@ pub(super) fn keyring_warning(manager: ServiceManager) -> anyhow::Result<Option<
 // the bridge's own service; rho machines pair replaces them.
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
     validate_name("token", &args.token)?;
+    // First, as an unfinished move ends for the rest.
+    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
+    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     let unmoved = keep_from_moving().await?;
-    let reinstalled = match reinstall(args, cli).await {
+    let reinstalled = match reinstall(&plan, cli) {
         Ok(Some(reinstalled)) => reinstalled,
-        Ok(None) => return setup_daemon::setup(args, cli, unmoved).await,
+        Ok(None) => return setup_daemon::setup(args, cli, &plan, store, unmoved).await,
         Err(error) => {
             if let Some(unmoved) = unmoved {
                 unmoved.put_back().await;
@@ -391,8 +394,6 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     let Reinstalled {
         service,
         home,
-        plan,
-        store,
         spec,
     } = reinstalled;
     if let Some(unmoved) = unmoved {
@@ -434,31 +435,25 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
 struct Reinstalled {
     service: ServiceFiles,
     home: PathBuf,
-    plan: Plan,
-    store: CredentialStoreBackend,
     spec: ServiceSpec,
 }
 
-/// Has the service the bridge has of its own run it as `args` say; `None`
+/// Has the service the bridge has of its own run it as `plan` says; `None`
 /// where it has none.
-async fn reinstall(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<Option<Reinstalled>> {
+fn reinstall(plan: &Plan, cli: &Cli) -> anyhow::Result<Option<Reinstalled>> {
     let Some(SetUp { service, home, .. }) = set_up()? else {
         return Ok(None);
     };
-    let plan = plan(Listen::of(args, listen_port)?, &args.allow_host).await?;
-    let store = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     if let Some(warning) = keyring_warning(service.manager)? {
         eprintln!("{warning}");
     }
     // The service reads the config this command did, for the same store.
-    let spec = service_spec(&plan, cli.config.as_deref())?;
+    let spec = service_spec(plan, cli.config.as_deref())?;
     let text = setup_service::render(&service, &spec, &home)?;
     install(&service, &text, plan.listen)?;
     Ok(Some(Reinstalled {
         service,
         home,
-        plan,
-        store,
         spec,
     }))
 }
@@ -735,7 +730,7 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
         removed = remove_service(&set_up)?;
     }
     // The token goes whether or not that could be done.
-    let stopped = setup_daemon::remove().await;
+    let stopped = while_unmoved(setup_daemon::remove()).await;
     let forgotten = match unmoved {
         Ok(Some(unmoved)) if stopped.is_ok() => unmoved.changed(/*still_at*/ None),
         Ok(_) => Ok(()),

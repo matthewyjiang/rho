@@ -129,3 +129,27 @@ fn a_changed_service_is_forgotten_unless_rho_serves_its_address() {
         assert_eq!(left.collect::<Vec<_>>(), expected, "{case}");
     }
 }
+
+// Covers: a bridge that a person closed with `service off` must not start
+// again, though its service was back for an older rho; one whose move never
+// finished is still theirs to get back.
+// Owner: how far each move is (pure).
+#[test]
+fn a_move_that_was_done_closes_and_an_unfinished_one_does_not() {
+    let address = ([127, 0, 0, 1], 8766).into();
+    let both = |had_moved| Stage::Both {
+        starts: 0,
+        had_moved,
+    };
+    let mut replaced = ReplacedServices::default();
+    replaced.set("bridge", address, both(true));
+    replaced.set("mcp", address, both(false));
+
+    replaced.close_moved();
+
+    let names = |moves: Vec<&Move>| -> Vec<String> {
+        moves.iter().map(|there| there.service.clone()).collect()
+    };
+    assert_eq!(names(replaced.unfinished().collect()), ["mcp"]);
+    assert_eq!(names(replaced.unsettled().collect()), ["bridge", "mcp"]);
+}

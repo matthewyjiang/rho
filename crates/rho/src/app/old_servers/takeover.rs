@@ -30,7 +30,7 @@ use crate::{
     },
     daemon::{
         own_service::{Daemon, OwnService},
-        replaced_services::{self, Held, Move, ReplacedServices, Stage},
+        replaced_services::{self, Held, Move, Stage},
         DaemonPaths, ServiceFiles,
     },
     daemon_service,
@@ -112,7 +112,7 @@ impl Mover {
         // Most times there is none, and only this daemon begins one.
         let any = |mover: &Self| {
             let replaced = replaced_services::read(&mover.paths)?;
-            let any = replaced.unfinished().next().is_some();
+            let any = replaced.unsettled().next().is_some();
             Ok(any)
         };
         if !self.blocking(any).await? {
@@ -143,6 +143,10 @@ impl Mover {
     /// The moves to finish. One that ended before the record named its address
     /// is none: its service serves on. Its caller holds the moves.
     fn unfinished(&self) -> anyhow::Result<Vec<Move>> {
+        if let Err(error) = remove_closed(&self.paths, &self.service) {
+            let error = format!("{error:#}");
+            tracing::warn!(%error, "could not remove an older rho service yet");
+        }
         let replaced = replaced_services::read(&self.paths)?;
         let record = record::read(&self.paths.state_dir)?.unwrap_or_default();
         let (named, unnamed): (Vec<_>, Vec<_>) = replaced
@@ -150,9 +154,6 @@ impl Mover {
             .cloned()
             .partition(|there| record.names(there.address));
         let given_back = each(unnamed, |there| {
-            if closed_for_good(&self.service, there, replaced.declined)? {
-                return Ok(());
-            }
             self.start(&self.service.old_service(&there.service))?;
             self.service
                 .note_replaced(|replaced| replaced.forget(&there.service))
@@ -402,11 +403,7 @@ fn remove(record: &mut Option<ListenRecord>, address: SocketAddr) {
 /// Before a starting daemon listens: gives back what it must no longer try
 /// ([`replaced_services::ReplacedServices::count_start`]). Blocking.
 pub(in crate::app) fn count_start(paths: &DaemonPaths) -> anyhow::Result<()> {
-    if replaced_services::read(paths)?
-        .unfinished()
-        .next()
-        .is_none()
-    {
+    if replaced_services::read(paths)?.unsettled().next().is_none() {
         return Ok(());
     }
     let service = OwnService::of(paths)?;
@@ -415,15 +412,10 @@ pub(in crate::app) fn count_start(paths: &DaemonPaths) -> anyhow::Result<()> {
     let Some(_held) = replaced_services::try_hold(paths)? else {
         return Ok(());
     };
-    let (mut given_up, mut declined) = (Vec::new(), false);
-    service.note_replaced(|replaced| {
-        given_up = replaced.count_start();
-        declined = replaced.declined;
-    })?;
+    let closed = remove_closed(paths, &service);
+    let mut given_up = Vec::new();
+    service.note_replaced(|replaced| given_up = replaced.count_start())?;
     each(given_up, |there| {
-        if closed_for_good(&service, there, declined)? {
-            return Ok(());
-        }
         let reason = Reason::NotListening(
             there.address,
             "it ended twice before it was done".to_owned(),
@@ -432,7 +424,8 @@ pub(in crate::app) fn count_start(paths: &DaemonPaths) -> anyhow::Result<()> {
         return_address(paths, &service, there)?;
         let stage = Stage::failed(reason.to_string());
         service.note_replaced(|replaced| replaced.set(&there.service, there.address, stage))
-    })
+    })?;
+    closed
 }
 
 /// Does `act` for each of `moves`, also after one failed, as another may be
@@ -465,16 +458,7 @@ fn return_address(paths: &DaemonPaths, service: &OwnService, there: &Move) -> an
 pub(super) fn prepare_older(paths: &DaemonPaths) -> anyhow::Result<()> {
     // First, as a move may be about to finish.
     let _held = replaced_services::hold(paths)?;
-    let (served, declined) = served_here(paths)?;
-    if served.is_empty() {
-        return Ok(());
-    }
-    let service = OwnService::of(paths)?;
-    // Also those an earlier try got no further with.
-    each(served, |there| {
-        if closed_for_good(&service, there, declined)? {
-            return Ok(());
-        }
+    for_older(paths, |service, there| {
         if there.stage == Stage::Moved {
             // Before the rest, so that a rho that stays after all finishes it.
             let stage = Stage::Both {
@@ -493,64 +477,51 @@ pub(super) fn prepare_older(paths: &DaemonPaths) -> anyhow::Result<()> {
     })
 }
 
-/// The moves of which rho may serve the address, and whether a person turned
-/// rho's service off.
-fn served_here(paths: &DaemonPaths) -> anyhow::Result<(Vec<Move>, bool)> {
-    let ReplacedServices {
-        mut moves,
-        declined,
-        ..
-    } = replaced_services::read(paths)?;
-    moves.retain(|there| matches!(there.stage, Stage::Moved | Stage::Both { .. }));
-    Ok((moves, declined))
-}
-
-/// Removes the old service of `there` and forgets it, if it had moved and a
-/// person `declined` rho's service since: it must not serve again. Whether it
-/// is so.
-fn closed_for_good(service: &OwnService, there: &Move, declined: bool) -> anyhow::Result<bool> {
-    if !(declined
-        && matches!(
-            there.stage,
-            Stage::Both {
-                had_moved: true,
-                ..
-            }
-        ))
-    {
-        return Ok(false);
-    }
-    let files = service.old_service(&there.service);
-    // Gone where an earlier try got that far.
-    if files.definition.exists() {
-        // Task Scheduler may have started it meanwhile.
-        files.pause()?;
-        end_set_up_bridge(&files)?;
-    }
-    files
-        .retire()
-        .with_context(|| format!("could not remove {}", files.unit))?;
-    service.note_replaced(|replaced| replaced.forget(&there.service))?;
-    Ok(true)
-}
-
 /// Has the services rho took the place of serve their addresses again, which
 /// the daemon just gave up for an older rho to run. Blocking.
 pub(super) fn leave_to_older(paths: &DaemonPaths) -> anyhow::Result<()> {
     let _held = replaced_services::hold(paths)?;
-    let (served, declined) = served_here(paths)?;
-    if served.is_empty() {
-        return Ok(());
-    }
-    let service = OwnService::of(paths)?;
-    each(served, |there| {
-        if closed_for_good(&service, there, declined)? {
-            return Ok(());
-        }
-        return_address(paths, &service, there)?;
+    for_older(paths, |service, there| {
+        return_address(paths, service, there)?;
         service.note_replaced(|replaced| replaced.forget(&there.service))?;
         tracing::info!(service = %there.service, "an older rho runs next, so its service serves again");
         Ok(())
+    })
+}
+
+/// Has `bring_back` bring back each service whose address rho may serve, also
+/// one that an earlier try got no further with. Those closed since go.
+fn for_older(
+    paths: &DaemonPaths,
+    bring_back: impl Fn(&OwnService, &Move) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut moves = replaced_services::read(paths)?.moves;
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let service = OwnService::of(paths)?;
+    let closed = remove_closed(paths, &service);
+    moves.retain(|there| matches!(there.stage, Stage::Moved | Stage::Both { .. }));
+    each(moves, |there| bring_back(&service, there))?;
+    closed
+}
+
+/// Removes the services that are [`Stage::Closed`], and forgets them.
+fn remove_closed(paths: &DaemonPaths, service: &OwnService) -> anyhow::Result<()> {
+    let mut closed = replaced_services::read(paths)?.moves;
+    closed.retain(|there| there.stage == Stage::Closed);
+    each(closed, |there| {
+        let files = service.old_service(&there.service);
+        // Gone where an earlier try got that far.
+        if files.definition.exists() {
+            // Task Scheduler may have started it meanwhile.
+            files.pause()?;
+            end_set_up_bridge(&files)?;
+        }
+        files
+            .retire()
+            .with_context(|| format!("could not remove {}", files.unit))?;
+        service.note_replaced(|replaced| replaced.forget(&there.service))
     })
 }
 
@@ -562,21 +533,21 @@ pub(super) fn leave_to_older(paths: &DaemonPaths) -> anyhow::Result<()> {
 /// address meanwhile. Blocking.
 pub(in crate::app) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
     let settle = || {
-        let unfinished: Vec<_> = replaced_services::read(paths)?
-            .unfinished()
-            .cloned()
-            .collect();
-        if unfinished.is_empty() {
+        if replaced_services::read(paths)?.unsettled().next().is_none() {
             return Ok(());
         }
         let service = OwnService::of(paths)?;
+        let mut unfinished = Vec::new();
+        service.note_replaced(|replaced| {
+            replaced.close_moved();
+            unfinished = replaced.unfinished().cloned().collect();
+        })?;
+        let closed = remove_closed(paths, &service);
         each(unfinished, |there| {
-            if closed_for_good(&service, there, /*declined*/ true)? {
-                return Ok(());
-            }
             return_address(paths, &service, there)?;
             service.note_replaced(|replaced| replaced.forget(&there.service))
-        })
+        })?;
+        closed
     };
     let settled = settle();
     // Also where that failed: it is what the person asked for.

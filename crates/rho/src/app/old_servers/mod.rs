@@ -19,6 +19,7 @@ pub(crate) mod status_text;
 mod takeover;
 
 use std::{
+    future::Future,
     net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -48,7 +49,7 @@ use crate::{
         self,
         own_service::OwnService,
         replaced_services::{self, Held, ReplacedServices, Stage},
-        ConnectAs, DaemonPaths, Executable,
+        ConnectAs, DaemonPaths, Executable, DAEMON_RESTART_TIMEOUT,
     },
     daemon_service,
 };
@@ -303,10 +304,14 @@ impl Unmoved {
 
     /// Has a daemon that runs follow its listen record.
     async fn apply(&self) -> anyhow::Result<()> {
-        if let Ok(connection) = daemon::connect(&self.paths, ConnectAs::Frontend.hello()).await {
-            crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
-        }
-        Ok(())
+        while_unmoved(async {
+            if let Ok(connection) = daemon::connect(&self.paths, ConnectAs::Frontend.hello()).await
+            {
+                crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// Leaves the address served as it was, as the caller could not change the
@@ -344,6 +349,20 @@ impl Unmoved {
         }
         Ok(())
     }
+}
+
+/// What `asks` a daemon while an [`Unmoved`] is there. A daemon that restarts
+/// onto an older rho waits for that to drop, so this gives up on one.
+pub(super) async fn while_unmoved<T>(
+    asks: impl Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::time::timeout(DAEMON_RESTART_TIMEOUT, asks)
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "the rho daemon did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}); try again"
+            ))
+        })
 }
 
 /// What the looks know between them.
@@ -423,8 +442,8 @@ fn checked_now(
     let replaced = replaced_services::read(paths)?;
     // One whose move goes on is settled once that is.
     servers.retain(|server| {
-        let mut unfinished = replaced.unfinished();
-        !unfinished.any(|there| there.service == server.name)
+        let mut unsettled = replaced.unsettled();
+        !unsettled.any(|there| there.service == server.name)
     });
     if servers.is_empty() {
         return Ok((Vec::new(), replaced));
