@@ -475,6 +475,10 @@ Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
 The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
 
+For git.cafe, rho reads the GitCafe API directly without a CLI or a `[forges]` entry. Public repositories need no token. For private repositories, set `GITCAFE_TOKEN` in the daemon's login environment and restart the daemon. An explicit `[forges."git.cafe"]` entry takes precedence.
+
+Rho finds pull requests from branches in the same repository. For a fork, link the pull request by its `https://git.cafe/owner/repo/pull/42` URL. Rho reads PR state, description, branches and change counts. It doesn't fetch GitCafe checks, comments or diffs, or make changes.
+
 For GitLab.com, run `glab auth login --hostname gitlab.com`. Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 
 Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. An explicit gitlab.com entry overrides the built-in integration. For self-managed GitLab, use an adapter.

@@ -234,6 +234,8 @@ A session's agent can watch pull requests with the [pull request tools](/tools-w
 
 The daemon reads the watched pull requests with `gh` on its own machine every 60 seconds: a short summary of each, batched per host, then a full read of each one that changed or went 10 minutes without one. On a host with a [forge adapter](/integrations/forge-adapters) it reads through that instead.
 
+For git.cafe, the daemon reads pull requests directly over HTTPS. Public repositories need no setup. For private repositories, set `GITCAFE_TOKEN` in the daemon’s login environment and restart the daemon. An explicit [forge entry](/configuration#source-control-forges) overrides the built-in provider.
+
 For gitlab.com, the daemon looks for `glab` on the login `PATH`. Sign in there with `glab auth login --hostname gitlab.com`. An explicit [forge entry](/configuration#source-control-forges) takes precedence.
 
 The daemon looks for `gh` on its own `PATH`, then through your login shell (`SHELL`, else the one your account names), then among [mise](https://mise.jdx.dev)'s shims (`MISE_SHIMS_DIR`, else `shims` in mise's data folder: `MISE_DATA_DIR`, else `mise` in `XDG_DATA_HOME`, `~/.local/share/mise` by default, or `%LOCALAPPDATA%\mise` on Windows). That way a daemon started from a desktop app or a non-interactive ssh session still finds a `gh` that only your interactive shell's rc file puts on `PATH`. A `shims_dir` set in mise's config file is not read, and a shim runs only when mise has a `gh` version to run, as from its global config. Rho UI looks for its own `gh` the same way. To run another `gh`, or to read pull requests on GitHub Enterprise, set [`[forges]`](/configuration#source-control-forges).
