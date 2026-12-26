@@ -154,7 +154,7 @@ impl State {
     /// `origin`. Answers, and returns, the innermost marked part around each
     /// control that gave one, unless it could have come from elsewhere too.
     /// The part around the button is answered where pressing it was an
-    /// answer, or no such control stands in a marked part.
+    /// answer, or no control's part was.
     ///
     /// When the action does not say which item of a template its button
     /// stands in, the first that still waits is taken for it: the count is
@@ -167,20 +167,18 @@ impl State {
     ) -> Vec<WaitingItemId> {
         let parts = self.parts(surface);
         let mut settles = Vec::new();
-        let mut in_a_part = false;
         for places in &origin.controls {
             let holds = |part: &&Part| places.iter().any(|place| part.holds.contains(place));
             let mut holders = parts.iter().filter(holds);
             let Some(part) = holders.next() else {
                 continue;
             };
-            in_a_part = true;
             let only = holders.next().is_none();
             if only && places.iter().all(|place| part.holds.contains(place)) {
                 settles.push(part.item.id.clone());
             }
         }
-        if origin.pressed || !in_a_part {
+        if origin.pressed || settles.is_empty() {
             let around = |part: &&Part| match &origin.button {
                 Some(button) => part.holds.contains(button),
                 None => source_of(action)

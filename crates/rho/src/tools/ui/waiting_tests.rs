@@ -144,12 +144,12 @@ send = Button(Text("Send"), action=Event("send", {rows: $/rows, which: $/which})
     assert_eq!(titles(&told), ["Store", "Log", "Deploy", "Left", "Right"]);
 }
 
-// Covers: a button that is an answer itself, or sends only what no marked
-// part holds, must answer the part it stands in, and in a list that of its
-// own row; a text of two fields must not answer a part that may be empty
+// Covers: a button that is an answer itself, or whose controls settle no
+// part, must answer the part it stands in, and in a list that of its own
+// row; a text of two fields must not answer a part that may be empty
 // Owner: surface host
 #[test]
-fn a_button_answers_its_own_part_and_a_text_of_two_fields_none() {
+fn a_button_answers_its_own_part_and_an_ambiguous_text_none() {
     let express = r#"$/rows = [{id: "a", title: "A"}, {id: "b", title: "B"}]
 root = Column([list, plan, note, x, y, both])
 list = List(_template($/rows, row))
@@ -160,7 +160,8 @@ no = Button(Text("No"), action=Event("no", {id: $id, note: $note}))
 plan = Collapsible("Plan", Text("Go on?"), actions=[ok], waits=true)
 ok = Button(Text("OK"), action=Event("ok", {note: $/note}))
 note = TextField("Note", $/note)
-x = Collapsible("X", x_field, waits=true)
+x = Collapsible("X", x_field, actions=[mix], waits=true)
+mix = Button(Text("Mix"), action=Event("mix", {said: formatString("${/x} ${/note}")}))
 x_field = TextField("X", $/x)
 y = Collapsible("Y", y_field, waits=true)
 y_field = TextField("Y", $/y)
@@ -169,6 +170,7 @@ both = Button(Text("Both"), action=Event("both", {said: formatString("${/x} ${/y
         ("yes", json!({"id": "b", "note": "fine"}), "A Plan X Y"),
         ("no", json!({"id": "b", "note": ""}), "A Plan X Y"),
         ("ok", json!({"note": "soon"}), "A B X Y"),
+        ("mix", json!({"said": "one two"}), "A B Plan Y"),
         ("both", json!({"said": "one "}), "A B Plan X Y"),
     ];
     for (button, context, left) in cases {
