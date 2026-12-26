@@ -511,7 +511,7 @@ impl HostService for Machine {
         caller: Caller,
         params: DaemonServiceSeenParams,
     ) -> Result<DaemonServiceSeenResponse, RpcError> {
-        self.service()?.seen(&caller, params).await
+        self.listening()?.service().seen(&caller, params).await
     }
 
     async fn update_result(
