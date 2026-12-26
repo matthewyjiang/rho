@@ -66,6 +66,12 @@ pub mod read_file;
 pub use file_limit::FileLimit;
 mod rendered;
 mod rtk;
+/// Commands that can read only what they are given, offline.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub mod sandbox;
 pub use rendered::{json_len, output_schema, Rendered};
 pub mod sdk_adapter;
 mod sdk_search;
