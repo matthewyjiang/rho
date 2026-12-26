@@ -5,8 +5,9 @@ use rho_providers::model::Message;
 use rho_sdk::CancellationToken;
 
 use super::{
-    clear_leftovers, clear_text, clear_words, empty_logs, leftovers_are_cleared, pending,
-    record_delete, text_is_cleared, words_are_due, MERGE_PERIOD, QUIET,
+    clear_leftovers, clear_leftovers_with, clear_text, clear_words, clear_words_in_steps,
+    databases, empty_logs, leftovers_are_cleared, pending, record_delete, text_is_cleared,
+    with_index, words_are_due, MERGE_PERIOD, QUIET,
 };
 use crate::{
     app::row_locations,
@@ -14,8 +15,9 @@ use crate::{
     paths::drafts_database_path,
     session::{
         delete::delete_target_in_roots, index, persistence::ResolvedSession, search_index,
-        session_root_in, DeleteOptions, Session, SessionOrigin, SessionTarget,
+        search_merge, session_root_in, DeleteOptions, Session, SessionOrigin, SessionTarget,
     },
+    sqlite_support,
 };
 
 /// A Rho home with the session index, the search index and the drafts.
@@ -208,7 +210,7 @@ fn a_merge_ends_though_others_write() {
 
     let search = search_index::open(&home.sessions).unwrap();
     let mut others = ["one", "two"].into_iter();
-    search_index::merge_words(&search, /*pages*/ 1, || {
+    search_merge::merge_words(&search, /*pages*/ 1, || {
         for id in others.by_ref() {
             home.save(id);
         }
@@ -224,7 +226,8 @@ fn a_merge_ends_though_others_write() {
 /// Merges the words of `home` in steps of `pages`.
 fn merge(home: &Home, pages: i64) {
     let search = search_index::open(&home.sessions).unwrap();
-    search_index::merge_words(&search, pages, || Ok(())).unwrap();
+    search_merge::merge_words(&search, pages, || Ok(())).unwrap();
+    search_merge::end_merge(&search).unwrap();
 }
 
 /// Deletes session `id` and merges in steps of `pages`: none of it is left.
@@ -234,6 +237,144 @@ fn assert_merge_clears(home: &Home, id: &str, pages: i64) {
     merge(home, pages);
     empty_logs(&home.sessions).unwrap();
     assert_eq!(home.holding(&needle(id)), Vec::<String>::new(), "{id}");
+}
+
+// Covers: a merge that a stop cut short begins anew at the next start, or takes
+// a session deleted since the stop for one whose words it clears.
+// Owner: clearing deleted sessions.
+#[test]
+fn a_merge_cut_short_goes_on_where_it_stopped() {
+    let with_one_deleted = || {
+        let home = Home::new();
+        home.save_saying("kept", &[words(20_000)]);
+        home.save("first");
+        home.save("second");
+        home.delete("first");
+        home.clear_texts();
+        home
+    };
+    // Clears words until `stop_after` steps are done; how many were.
+    let clear = |home: &Home, stop_after: usize| {
+        let mut steps = 0;
+        let cleared = clear_words_in_steps(&home.sessions, /*pages*/ 1, || {
+            anyhow::ensure!(steps < stop_after, "stopped");
+            steps += 1;
+            Ok(())
+        });
+        (steps, cleared.is_ok())
+    };
+    let (all_steps, _) = clear(&with_one_deleted(), usize::MAX);
+    assert!(all_steps > 4, "{all_steps}");
+
+    let home = with_one_deleted();
+    let before = all_steps / 2;
+    assert_eq!(clear(&home, before), (before, false));
+    home.delete("second");
+    home.clear_texts();
+    let (after, is_cleared) = clear(&home, usize::MAX);
+    assert!(is_cleared);
+    // The delete's own words take a step or two.
+    assert!(before + after <= all_steps + 2, "{before} + {after} steps");
+    empty_logs(&home.sessions).unwrap();
+    assert_eq!(home.holding(&needle("first")), Vec::<String>::new());
+    assert_eq!(home.entries(), 1);
+
+    clear(&home, usize::MAX);
+    empty_logs(&home.sessions).unwrap();
+    assert_eq!(home.holding(&needle("second")), Vec::<String>::new());
+    assert_eq!(home.entries(), 0);
+}
+
+// Covers: a start after a stop does what was done again, which on a large
+// store takes long: the merge of all words or a database's rewrite.
+// Owner: clearing deleted sessions.
+#[test]
+fn a_rewrite_cut_short_repeats_no_step() {
+    let home = Home::new();
+    let stopping = CancellationToken::new();
+    home.save("kept");
+    // As in an index from before deletes cleared anything.
+    with_index(&home.sessions, |connection| {
+        Ok(connection.execute("update clearing set is_rewritten=0", [])?)
+    })
+    .unwrap();
+    let databases = databases(&home.sessions);
+    // Every `VACUUM` raises a database's schema version. A merge changes the
+    // record of the full-text index's segments.
+    let state = || {
+        let versions: Vec<i64> = databases
+            .iter()
+            .map(|path| {
+                let connection = rusqlite::Connection::open(path).unwrap();
+                connection
+                    .query_row("pragma schema_version", [], |row| row.get(0))
+                    .unwrap()
+            })
+            .collect();
+        let segments: Vec<u8> = search_index::open(&home.sessions)
+            .unwrap()
+            .query_row(
+                "select block from evidence_fts_data where id=10",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        (versions, segments)
+    };
+    let stop_at = |last: &Path| {
+        let cleared = clear_leftovers_with(&home.sessions, &stopping, |database| {
+            anyhow::ensure!(database != last, "stopped");
+            Ok(sqlite_support::vacuum(database, &stopping)?)
+        });
+        assert!(cleared.is_err());
+    };
+    let [drafts, _, search] = &databases[..] else {
+        panic!("{databases:?}");
+    };
+
+    empty_logs(&home.sessions).unwrap();
+    let (before, _) = state();
+    stop_at(drafts);
+    let (versions, merged) = state();
+    assert_eq!(versions[2], before[2]);
+    empty_logs(&home.sessions).unwrap();
+    stop_at(search);
+    let (versions, segments) = state();
+    assert_eq!((versions[0], &segments), (before[0] + 1, &merged));
+    clear_leftovers(&home.sessions, &stopping).unwrap();
+    let (after, segments) = state();
+    assert_eq!((after[0], after[2]), (before[0] + 1, before[2] + 1));
+    assert_eq!(after[1], versions[1]);
+    assert_eq!(segments, merged);
+
+    assert!(pending(&home.sessions).unwrap().leftovers);
+    leftovers_are_cleared(&home.sessions).unwrap();
+    assert!(!pending(&home.sessions).unwrap().leftovers);
+}
+
+// Covers: a stop after the words are recorded as cleared and before the merge
+// is ended leaves FTS5 merging nothing by itself, and searches get slower.
+// Owner: clearing deleted sessions.
+#[test]
+fn a_rewrite_ends_a_merge_recorded_as_done() {
+    let home = Home::new();
+    home.save("kept");
+    let search = search_index::open(&home.sessions).unwrap();
+    search
+        .execute(
+            "insert into evidence_fts(evidence_fts,rank) values('automerge',0)",
+            [],
+        )
+        .unwrap();
+    with_index(&home.sessions, |connection| {
+        Ok(connection.execute("update clearing set is_rewritten=0,words_cleared_at=1", [])?)
+    })
+    .unwrap();
+    assert!(search_merge::merge_is_begun(&search).unwrap());
+
+    clear_leftovers(&home.sessions, &CancellationToken::new()).unwrap();
+    let search = search_index::open(&home.sessions).unwrap();
+    assert!(!search_merge::merge_is_begun(&search).unwrap());
 }
 
 // Covers: the mark that a word was deleted, which holds the word, left in a
@@ -246,8 +387,8 @@ fn a_merge_of_a_small_index_keeps_no_mark_of_a_deleted_word() {
     for (id, count) in [("long", 1_500), ("short", 0)] {
         home.save_saying(id, &[format!("{}{}", needle(id), words(count))]);
         // So that the mark comes to a segment of its own.
-        merge(&home, search_index::MERGE_PAGES);
-        assert_merge_clears(&home, id, search_index::MERGE_PAGES);
+        merge(&home, search_merge::MERGE_PAGES);
+        assert_merge_clears(&home, id, search_merge::MERGE_PAGES);
     }
 }
 

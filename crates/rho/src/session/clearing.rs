@@ -15,6 +15,7 @@
 //! merged.
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -25,6 +26,7 @@ use rusqlite::{params, Connection, Transaction};
 
 use super::{
     delete, index, layout::SessionUnit, lease, persistence::ResolvedSession, search_index,
+    search_merge,
 };
 use crate::{
     git::is_missing, paths::drafts_database_path, sqlite_support, subagent::unix_now_secs,
@@ -245,36 +247,50 @@ pub(crate) fn words_are_wanted(root: &Path) -> anyhow::Result<()> {
 }
 
 /// Clears the words of sessions whose text is cleared from the full-text
-/// index, in small steps, between which others write. At once: a caller that
-/// can wait asks [`Pending::words_are_due`]. Then call [`empty_logs`].
+/// index, in small steps, between which others write. Goes on with a merge
+/// that a stop cut short. At once: a caller that can wait asks
+/// [`Pending::words_are_due`]. Then call [`empty_logs`].
 pub(crate) fn clear_words(root: &Path, stopping: &CancellationToken) -> anyhow::Result<()> {
-    // Not those whose text is cleared while the merge runs.
-    let cleared: Vec<String> = with_index(root, |connection| {
-        Ok(connection
-            .prepare("select path from to_clear where text_cleared")?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
-    })?;
-    if let Some(search) = search_index::open_existing(root)? {
-        search_index::merge_words(&search, search_index::MERGE_PAGES, || {
-            anyhow::ensure!(!stopping.is_cancelled(), "Rho is stopping");
-            std::thread::sleep(MERGE_PAUSE);
-            Ok(())
+    clear_words_in_steps(root, search_merge::MERGE_PAGES, || {
+        anyhow::ensure!(!stopping.is_cancelled(), "Rho is stopping");
+        std::thread::sleep(MERGE_PAUSE);
+        Ok(())
+    })
+}
+
+/// [`clear_words`] in steps of `pages`; it stops when `between_steps` fails.
+fn clear_words_in_steps(
+    root: &Path,
+    pages: i64,
+    between_steps: impl FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let search = search_index::open_existing(root)?;
+    let goes_on = match &search {
+        Some(search) => search_merge::merge_is_begun(search)?,
+        None => false,
+    };
+    if !goes_on {
+        // Not those whose text is cleared while the merge runs, before or
+        // after a restart. An older Rho takes any number but 0 for cleared.
+        with_index(root, |connection| {
+            Ok(connection.execute("update to_clear set text_cleared=2 where text_cleared", [])?)
         })?;
+    }
+    if let Some(search) = &search {
+        search_merge::merge_words(search, pages, between_steps)?;
     }
     sync_logs(root)?;
     with_index(root, |connection| {
         let transaction = connection.transaction()?;
-        for path in cleared {
-            // One deleted again meanwhile has text to clear again.
-            transaction.execute(
-                "delete from to_clear where path=?1 and text_cleared",
-                [path],
-            )?;
-        }
+        transaction.execute("delete from to_clear where text_cleared=2", [])?;
         transaction.execute("update clearing set words_cleared_at=?1", [unix_now_secs()])?;
         Ok(transaction.commit()?)
-    })
+    })?;
+    // Last, or a stop in between would have it all merged again.
+    if let Some(search) = &search {
+        search_merge::end_merge(search)?;
+    }
+    Ok(())
 }
 
 /// How long the merge lets others write after each step: the longest SQLite
@@ -282,19 +298,64 @@ pub(crate) fn clear_words(root: &Path, stopping: &CancellationToken) -> anyhow::
 const MERGE_PAUSE: Duration = Duration::from_millis(100);
 
 /// Clears all words, then rewrites the databases without what deletes left in
-/// them before Rho overwrote it. Then call [`leftovers_are_cleared`].
+/// them before Rho overwrote it. Each step is recorded, so the next call after
+/// a stop goes on from there. Then call [`leftovers_are_cleared`].
 ///
 /// # Errors
 ///
 /// When the disk lacks the space, before anything is written.
 pub(crate) fn clear_leftovers(root: &Path, stopping: &CancellationToken) -> anyhow::Result<()> {
-    let databases = databases(root);
+    clear_leftovers_with(root, stopping, |database| {
+        Ok(sqlite_support::vacuum(database, stopping)?)
+    })
+}
+
+/// [`clear_leftovers`], which has `rewrite` rewrite each database.
+fn clear_leftovers_with(
+    root: &Path,
+    stopping: &CancellationToken,
+    mut rewrite: impl FnMut(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let (words_are_cleared, rewritten) = with_index(root, |connection| {
+        // Only while it is needed: a part of the schema would have every
+        // process migrate the index as it opens it.
+        connection.execute_batch("create table if not exists rewritten (path text primary key)")?;
+        let rewritten: HashSet<String> = connection
+            .prepare("select path from rewritten")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Set by any merge of all words, which leaves none of before it.
+        let words_are_cleared: bool = connection.query_row(
+            "select words_cleared_at is not null from clearing",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((words_are_cleared, rewritten))
+    })?;
+    let mut databases = databases(root);
+    databases.retain(|database| !rewritten.contains(&*database.to_string_lossy()));
     for database in &databases {
         sqlite_support::check_room_to_vacuum(database)?;
     }
-    clear_words(root, stopping)?;
+    // A stop between the record and the end of the merge left FTS5 merging
+    // nothing by itself.
+    let merge_is_open = match search_index::open_existing(root)? {
+        Some(search) => search_merge::merge_is_begun(&search)?,
+        None => false,
+    };
+    if !words_are_cleared || merge_is_open {
+        clear_words(root, stopping)?;
+    }
     for database in &databases {
-        sqlite_support::vacuum(database, stopping)?;
+        rewrite(database)?;
+        sqlite_support::sync_log(database)?;
+        with_index(root, |connection| {
+            connection.execute(
+                "insert or ignore into rewritten values(?1)",
+                [database.to_string_lossy()],
+            )?;
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -303,7 +364,12 @@ pub(crate) fn clear_leftovers(root: &Path, stopping: &CancellationToken) -> anyh
 pub(crate) fn leftovers_are_cleared(root: &Path) -> anyhow::Result<()> {
     sync_logs(root)?;
     with_index(root, |connection| {
-        connection.execute("update clearing set is_rewritten=1", [])?;
+        connection.execute_batch(
+            "begin immediate;
+             update clearing set is_rewritten=1;
+             drop table if exists rewritten;
+             commit;",
+        )?;
         Ok(())
     })
 }
