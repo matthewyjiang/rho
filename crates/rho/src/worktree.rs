@@ -535,25 +535,14 @@ async fn fetch_branch(
     programs: Programs,
 ) -> Result<(), WorktreeError> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
-    let fetch = async |more: &[&str]| {
-        let fetch = ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
-        let fetch = [&fetch[..], more, &[REMOTE, refspec.as_str()]].concat();
-        supervised(repository, "fetch", fetch, programs)
-            .await
-            .map(drop)
-    };
-    match fetch(&["--no-write-fetch-head"]).await {
-        // Git before 2.29 rejects the option before contacting the remote.
-        Err(WorktreeError::Git { detail, .. })
-            if detail
-                .lines()
-                .next()
-                .is_some_and(|line| line.contains("`no-write-fetch-head'")) =>
-        {
-            fetch(&[]).await
-        }
-        fetched => fetched,
+    let mut fetch = vec!["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"];
+    if !repository::git_before(repository, (2, 29)).await? {
+        fetch.push("--no-write-fetch-head");
     }
+    fetch.extend([REMOTE, refspec.as_str()]);
+    supervised(repository, "fetch", fetch, programs)
+        .await
+        .map(drop)
 }
 
 fn no_default(repository: &Path) -> WorktreeError {

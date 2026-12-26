@@ -75,6 +75,9 @@ impl ToBringBack<'_> {
         if !adding && kept.as_ref().is_some_and(whole) {
             return Ok(());
         }
+        if adding && super::repository::git_before(self.git_dir, (2, 33)).await? {
+            return Err(self.failed("adding back a folder of worktrees needs git 2.33 or later"));
+        }
         let checkout = match self.branch {
             Some(_) => Checkout::Branch,
             None => Checkout::Detached,
@@ -176,20 +179,7 @@ impl ToBringBack<'_> {
             target: add.target.clone(),
             locked: Some(ADDING),
         };
-        adding
-            .add(self.allowed.below_project())
-            .await
-            .map_err(|error| match error {
-                WorktreeError::Git { detail, .. }
-                    if detail
-                        .lines()
-                        .next()
-                        .is_some_and(|line| line.contains("`reason'")) =>
-                {
-                    self.failed("adding back a folder of worktrees needs git 2.33 or later")
-                }
-                error => error,
-            })?;
+        adding.add(self.allowed.below_project()).await?;
         let unlock = ["worktree".as_ref(), "unlock".as_ref(), at.as_os_str()];
         self.git("worktree unlock", unlock).await
     }
