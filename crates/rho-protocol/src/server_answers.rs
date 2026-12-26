@@ -200,7 +200,9 @@ impl BotCall {
             Self::ChannelRemove(_) => Answers::Eventually,
             // A linked machine asks them, as it does `SessionEvidence`.
             Self::LinkedFolder(_) | Self::LinkedRead(_) => Answers::Eventually,
-            Self::Add(_) | Self::Removal(_) | Self::ChannelCanRead(_) => Answers::Promptly,
+            Self::Add(_) | Self::Removal(_) | Self::ChannelLead(_) | Self::ChannelCanRead(_) => {
+                Answers::Promptly
+            }
         }
     }
 }
