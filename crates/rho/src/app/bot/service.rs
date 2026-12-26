@@ -104,6 +104,10 @@ pub(crate) enum Refused {
     TooManyOpen,
     #[error("that session does other work of the bot's already")]
     OtherWork,
+    #[error("no work with that id goes on here: it ended, the owner took it over, or it isn't this channel's")]
+    NoOpenWork,
+    #[error("someone in the channel had it stopped")]
+    HadStopped,
     #[error("this question is not open any more")]
     NotAsked,
     #[error("this is being started already")]

@@ -456,7 +456,17 @@ impl Sessions {
                 Ok(Some(first.into()))
             })?;
         }
-        let settled = loaded.feed.until_settled().await;
+        let settled = tokio::select! {
+            biased;
+            settled = loaded.feed.until_settled() => settled,
+            () = bot.stop_wanted(session) => {
+                // What it waits on may start no other turn.
+                loaded.hold_wake();
+                loaded.cancel_turn();
+                loaded.feed.until_settled().await;
+                return Ok(WorkEnd::Stopped(WorkStop::Cancelled));
+            }
+        };
         // A client can have it settle though something of it still runs.
         let is_left = || {
             let work = loaded.background.awaited();

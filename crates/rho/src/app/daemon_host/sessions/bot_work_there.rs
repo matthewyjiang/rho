@@ -385,6 +385,10 @@ impl Sessions {
         if look.person_wrote {
             return Ok(taken_over(bot, session));
         }
+        // Each turn, as that machine may start another for what it waits on.
+        if on.stop && look.at.state.in_progress() {
+            cancel_there(&link, session).await?;
+        }
         if let (JobState::Queued, Err(why)) = (look.at.state, bot.still_allowed(session)) {
             // Work that began goes on, so this one looks at all of it.
             let whole = look_from(/*cursor*/ None)
@@ -461,7 +465,7 @@ async fn cancel_there(link: &PeerLink, session: &str) -> Result<(), String> {
 }
 
 /// Resolves once whoever asked for the work of `session` may start none any
-/// more; never if that was so before.
+/// more, or it is to stop; never if that was so before.
 async fn access_lost(bot: &Bots, session: &str) {
     if bot.still_allowed(session).is_err() {
         return std::future::pending().await;

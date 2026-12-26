@@ -673,6 +673,7 @@ impl AppToolSet {
             self.seen_files.clone(),
         ));
         self.add_bundle(super::sessions::own_bundle(
+            channel.clone(),
             self.session_search.clone(),
             recall,
             max_output_bytes,

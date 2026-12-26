@@ -11,20 +11,25 @@ use crate::{
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
+                background::SessionBackground,
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
                 test_connection::connect_person,
-                test_sessions::{isolated_delete_home, load, load_on, prompts_shown, until, Load},
+                test_sessions::{
+                    isolated_delete_home, load, load_on, load_waiting_on, prompts_shown, until,
+                    Load, TEST_BUDGET,
+                },
             },
         },
         pull_requests::ScriptedForge,
-        session_runtime::HangUntilCancel,
+        session_runtime::{BackgroundWait, HangUntilCancel},
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
+    tools::process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
 };
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
@@ -192,6 +197,51 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
         turn.await.unwrap();
         assert_eq!(prompts_shown(&session), told);
     }
+}
+
+// Covers: a stop from the channel that leaves the work's turn running, or that
+// waits for a process the worker started; or work told as done though stopped
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_stop_from_the_channel_ends_the_work_whatever_it_left_running() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let processes = ProcessManager::new(ProcessLimits::default());
+    let task = ProcessRole::Task {
+        keep_warm: KeepWarm::Off,
+    };
+    let left = processes.start_as("sleep 300".into(), root.path(), None, task);
+    left.await.unwrap();
+    let session = load_waiting_on(&sessions, &root, |id| {
+        let (wait, processes) = (BackgroundWait::HostTurns, Some(processes.clone()));
+        SessionBackground::for_tests(id, wait, processes, /*subagents*/ None)
+    })
+    .await;
+    let id = session.id.as_str();
+    sessions
+        .configure(wire::SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: wire::SessionChange::PermissionMode {
+                mode: wire::PermissionMode::Supervised,
+            },
+        })
+        .await
+        .unwrap();
+    let _code = approved_work(&fake, &bots, id).await;
+    let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
+    tokio::select! {
+        _ = &mut end => panic!("it ended by itself"),
+        () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+    }
+
+    fake.answering(&bots, 202).stop_work(id).unwrap();
+
+    let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+    let ended = ended.expect("it goes on").unwrap();
+    assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled));
+    processes.shutdown().await;
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and

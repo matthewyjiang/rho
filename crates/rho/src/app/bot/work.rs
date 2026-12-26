@@ -100,14 +100,18 @@ pub(super) struct Started {
     pub(super) session: String,
     /// Whether its session has its first message.
     #[serde(default, skip_serializing_if = "Told::is_not")]
-    told: Told,
+    pub(super) told: Told,
+    /// Whether someone in the channel wants it stopped. An older Rho doesn't
+    /// read this, and lets it go on.
+    #[serde(default)]
+    pub(super) stop: bool,
     /// On a linked machine: a turn that ended while more of it ran, so what
     /// it said isn't the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     went_on_after: Option<String>,
     /// Set once nothing of it runs any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    over: Option<Over>,
+    pub(super) over: Option<Over>,
 }
 
 /// Whether a session that does work has its first message.
@@ -180,6 +184,7 @@ pub(crate) struct OnWork {
     pub(crate) work: Work,
     /// As [`Started`] has them.
     pub(crate) told: Told,
+    pub(crate) stop: bool,
     pub(crate) went_on_after: Option<String>,
 }
 
@@ -397,6 +402,9 @@ impl Discord {
     /// The work of `session`, as [`Bots::still_allowed`] has it.
     fn allowed(&self, session: &str) -> Result<(ChannelId, &Started), Refused> {
         let (id, channel, started) = self.started(session)?;
+        if started.stop {
+            return Err(Refused::HadStopped);
+        }
         if started.ask.level == Level::None {
             return Err(Refused::MayNotStart);
         }
@@ -630,6 +638,7 @@ impl Bots {
         Ok(OnWork {
             work: started.work.clone(),
             told: started.told,
+            stop: started.stop,
             went_on_after: started.went_on_after.clone(),
         })
     }
@@ -922,6 +931,7 @@ impl Started {
             work,
             session,
             told: Told::Not,
+            stop: false,
             went_on_after: None,
             over: None,
         }

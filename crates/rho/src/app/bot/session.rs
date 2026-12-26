@@ -469,6 +469,26 @@ impl ChannelSession {
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
 
+    /// The work it had started whose end it wasn't told yet, for the model.
+    pub(crate) fn open_work(&self) -> Result<String, String> {
+        if !self.is_current() {
+            return Err("This session no longer answers in the channel.".to_owned());
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        bots.open_work(*channel).map_err(not_asked_for)
+    }
+
+    /// Has the work of `session` stopped, for the @ it answers.
+    pub(crate) fn stop_work(&self, session: &str) -> Result<String, String> {
+        let asker = self.turn().asker.clone();
+        self.may_post(&asker)?;
+        let ask = asker.ask().ok_or("Nobody asked for this in this turn.")?;
+        let Inner { bots, channel, .. } = &*self.0;
+        let stopped = bots.stop_work(*channel, ask, session.trim());
+        stopped.map_err(not_asked_for)?;
+        Ok("It is being stopped. You are told once it has.".to_owned())
+    }
+
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
     /// Says what came of it, for the model.
     pub(crate) async fn react(&self, emoji: &str) -> Result<String, String> {
@@ -621,6 +641,7 @@ fn not_asked_for(why: Refused) -> String {
         Refused::MayNotStart
         | Refused::NoLead
         | Refused::NotDirect
+        | Refused::NoOpenWork
         | Refused::AlreadyRequested
         | Refused::TooManyOpen
         | Refused::NotAdded
@@ -650,6 +671,7 @@ fn not_asked_for(why: Refused) -> String {
         | Refused::NoAccount
         | Refused::LevelChanged
         | Refused::OtherWork
+        | Refused::HadStopped
         | Refused::NotAsked
         | Refused::Deciding
         | Refused::NotReadable

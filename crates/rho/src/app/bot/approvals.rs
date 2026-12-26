@@ -4,7 +4,7 @@
 use std::{
     collections::HashSet,
     path::PathBuf,
-    sync::{MutexGuard, PoisonError},
+    sync::{Arc, MutexGuard, PoisonError},
 };
 
 use rho_protocol::{
@@ -14,6 +14,7 @@ use rho_protocol::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    discord::wire::Message,
     handoff::{quoted, Handed},
     ids::{AccountId, ChannelId},
     owed::Sentence,
@@ -167,7 +168,9 @@ impl Channel {
             }
     }
 
-    pub(super) fn admit(&mut self, ask: &AtAsk, target: Target) -> Result<bool, Refused> {
+    /// The message of `ask`, if the turn under way is for it, it was written to
+    /// the bot itself, and the setting it was written under holds.
+    pub(super) fn live_request(&self, ask: &AtAsk) -> Result<Arc<Message>, Refused> {
         let live = self
             .answering
             .as_ref()
@@ -177,6 +180,11 @@ impl Channel {
         if live.revision != self.work_approval.revision {
             return Err(Refused::ApprovalChanged);
         }
+        Ok(Arc::clone(&live.message))
+    }
+
+    pub(super) fn admit(&mut self, ask: &AtAsk, target: Target) -> Result<bool, Refused> {
+        let message = self.live_request(ask)?;
         if self
             .pending
             .iter()
@@ -208,8 +216,8 @@ impl Channel {
                 live: None,
                 ..ask.clone()
             },
-            author: shown(&live.message.author.username),
-            original: live.message.content.clone(),
+            author: shown(&message.author.username),
+            original: message.content.clone(),
             target,
             state,
             returns: true,

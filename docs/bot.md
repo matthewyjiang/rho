@@ -92,7 +92,7 @@ Each bot needs its own Discord app. The app must belong to you, not to a team. T
 | `Can ask` | It gets answers. |
 | `Can start work` | It gets answers and can request [work](#work). By default you approve each request. |
 
-You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session.
+You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session, or @ the bot from an account that can still start work there.
 
 An account you give access can learn what was said in the channel before.
 
@@ -209,6 +209,8 @@ Work runs in **Supervised** instead, where writes and commands wait for your app
 Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
 
 Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
+
+Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there, on this machine or a linked one. The bot still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Commands it left running in the background end when Rho unloads its session.
 
 ## What it remembers
 

@@ -205,7 +205,8 @@ async fn an_own_reach_gives_nothing_of_another_session() {
     let (handle, anchor) = (&theirs["session"], &theirs["excerpts"][0]["anchor"]);
     assert!(handle.is_string() && anchor.is_string(), "{found}");
 
-    let limited = host(Reach::Own);
+    let channel = crate::app::bot::test_support::channel_session().await;
+    let limited = host(Reach::Own(channel));
     let schema = input_schema(Some(&RecallStore::default()));
     let names = |argument: &str| {
         let names = schema["properties"][argument]["enum"].as_array().unwrap();
@@ -246,6 +247,8 @@ async fn an_own_reach_gives_nothing_of_another_session() {
         let refused = format!("tool failed: {OWN_ONLY}");
         assert_eq!(call(&limited, elsewhere).await, Err(refused));
     }
-    // It does find its own word, and nothing else worked at all.
-    assert_eq!(worked.into_iter().collect::<Vec<_>>(), ["\"search\""]);
+    // It does find its own word and list its channel's work, and nothing else
+    // worked at all.
+    let worked: Vec<_> = worked.into_iter().collect();
+    assert_eq!(worked, ["\"list\"", "\"search\""]);
 }

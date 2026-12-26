@@ -95,6 +95,13 @@ pub(super) fn thread(id: u64, last: u64, archived_at: &str) -> Value {
     })
 }
 
+/// A session that answers in a channel, which had no work started.
+pub(crate) async fn channel_session() -> super::ChannelSession {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    fake.answering(&bots, 201)
+}
+
 impl Fake {
     pub(in crate::app) async fn start() -> Self {
         let folder = tempfile::tempdir().unwrap();
@@ -414,6 +421,15 @@ impl Fake {
         let ask = bots.next_ask(CHANNEL).unwrap().expect("an @ waits");
         assert!(bots.take_ask(CHANNEL, &ask, session).unwrap());
         ask
+    }
+
+    /// A session of the channel in a turn that answers John's @ `id`.
+    pub(in crate::app) fn answering(&self, bots: &Bots, id: u64) -> super::ChannelSession {
+        let ask = self.turn_on(bots, self.at(id, JOHN, CHANNEL), "channel");
+        let session = rho_sdk::SessionId::from_string("channel").unwrap();
+        let session = bots.channel_session(CHANNEL, &session);
+        session.turn_began(super::Asker::At(ask));
+        session
     }
 
     /// What the bot posted, by its text.
