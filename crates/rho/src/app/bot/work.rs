@@ -763,7 +763,7 @@ impl Bots {
 
     /// The first work in `channel` that is over and whose asker may still
     /// hear of it. It waits on; those before it whose asker may not, don't.
-    pub(super) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
+    pub(crate) fn next_over(&self, channel: ChannelId) -> Result<Option<OverWork>, Refused> {
         self.change(|record, live| {
             let discord = record.discord_mut().ok().filter(|_| live.can_read(channel));
             let Some(discord) = discord else {
