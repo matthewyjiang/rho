@@ -60,6 +60,21 @@ fn a_message_shows_once_it_is_sent() {
     assert_eq!(calls("2", Some("no"), ToolStatus::Pending), Some(vec![]));
     assert_eq!(calls("2", None, ToolStatus::Failed), None);
     assert_eq!(calls("3", None, ToolStatus::Completed), None);
+
+    let mut replay = talk.again();
+    let mut opened = call("4", Some("done"), ToolStatus::Pending);
+    opened.raw_input = Some(json!({"destination":"100", "text":"done"}));
+    let mut completed = call("4", None, ToolStatus::Completed);
+    let link = "https://discord.com/channels/50/100/1";
+    completed.content = Some(vec![ToolContent::Text { text: link.into() }]);
+    assert_eq!(replay.call(&opened), Some(vec![]));
+    assert_eq!(
+        replay.call(&completed),
+        Some(vec![message(
+            &format!("sent to {link}\ndone"),
+            Speaker::Bot
+        )])
+    );
 }
 
 // Covers: a turn that sent nothing and says nothing of it, or shows an earlier

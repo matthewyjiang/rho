@@ -87,7 +87,11 @@ impl Sessions {
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(prompt, message.clone(), message.asker());
+                    .spawn(
+                        prompt,
+                        message.clone(),
+                        message.asker(session, limit.as_ref()),
+                    );
                     return;
                 }
                 // It is in the conversation already.

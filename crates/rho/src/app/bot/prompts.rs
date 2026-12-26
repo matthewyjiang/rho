@@ -92,14 +92,14 @@ Older conversations are in `sessions`.
     );
     let channels = discord.into_iter().flat_map(|discord| &discord.channels);
     let mut channels: Vec<_> = channels
-        .map(|(_, channel)| {
+        .map(|(id, channel)| {
             let session = match &channel.talk {
                 Some(talk) => format!("session {}", talk.session),
                 None => "no session yet".to_owned(),
             };
             // Whoever runs the server names them.
             let (name, server) = (json!(channel.name), json!(channel.server.name));
-            format!("- {name} on {server}: {session}\n")
+            format!("- {name} on {server} (channel {id}): {session}\n")
         })
         .collect();
     channels.sort();

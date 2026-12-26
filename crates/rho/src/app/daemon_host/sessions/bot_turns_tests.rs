@@ -112,7 +112,11 @@ fn text(said: &str) -> ScriptedTurn {
 // Owner: daemon bot turn
 #[tokio::test]
 async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
-    use super::super::test_sessions::{insert, opened};
+    use super::super::{
+        held_context::UnsentContext,
+        test_sessions::{insert, opened},
+    };
+    use crate::app::prompt_content::PromptContext;
 
     let provider = scripted([text("ok"), text("ok"), text("ok")]);
     let root = TempDir::new().unwrap();
@@ -146,6 +150,13 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
         (Asker::Owner, "what about the second one?"),
         (Asker::Owner, "thanks"),
     ] {
+        if matches!(asker, Asker::Owner) {
+            // A queued follow-up was cancelled before its model request.
+            drop(UnsentContext::take(
+                &session,
+                PromptContext::of("queued-only"),
+            ));
+        }
         let with = OpenWith::of_open(&session, CallerContext::ROOT);
         let by = Some(PromptedBy::Person);
         let message = message(question, Owner::Person);
@@ -174,6 +185,11 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
     }
     let requests = provider.recorded_requests();
     assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        assert!(!serde_json::to_string(&request.messages)
+            .unwrap()
+            .contains("queued-only"));
+    }
     let messages = &requests[1].messages;
     let Some(Message::ModelContext(context)) = messages.last() else {
         panic!("missing Discord context")

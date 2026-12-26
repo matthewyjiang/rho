@@ -889,9 +889,10 @@ fn kill(pid: u32) {
         libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output();
+    if let Err(error) = rho_tui_pty::end_process(pid) {
+        // Not a panic: a test that failed calls this before it says why.
+        eprintln!("could not end process {pid}: {error}");
+    }
 }
 
 #[path = "support/daemon_uploads.rs"]
