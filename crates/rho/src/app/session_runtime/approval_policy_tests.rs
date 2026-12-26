@@ -113,7 +113,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
     let cases = [
         (
             "host",
-            ApprovalPolicy::Host,
+            ApprovalPolicy::Host(Default::default()),
             Outcome {
                 host_asked: true,
                 allowed: Some(true),

@@ -12,7 +12,7 @@ use rho_sdk::{
 
 use crate::{
     config::Config,
-    permission::{SessionWriteLog, WriteAuthority},
+    permission::{Away, SessionWriteLog, WriteAuthority},
     permission_classifier::{classify_capability_request, ClassifierVerdict, ClassifyRequest},
 };
 
@@ -25,6 +25,9 @@ pub(crate) const CONSECUTIVE_DENY_ESCALATION: u32 = 3;
 /// agent that keeps probing around denials never grinds on forever, even when
 /// occasional allows break the streak.
 pub(crate) const TOTAL_DENY_ESCALATION: u32 = 20;
+
+/// What the model reads when a step would need a human who is away.
+const NOBODY_THERE: &str = "nobody is there to approve this; do without it, or say in your last message what you could not do";
 
 type ClassifyFuture = Pin<Box<dyn Future<Output = ClassifierVerdict> + Send>>;
 pub(crate) type ClassifyFn =
@@ -64,6 +67,8 @@ pub(crate) struct ClassifierApprovalHandler {
     secrets: crate::session_environment::SecretsView,
     classifier: ClassifyFn,
     inner: Option<Arc<dyn ApprovalHandler>>,
+    /// Whether the human behind `inner` is away, so none is asked.
+    away: Away,
     session_writes: Option<SessionWriteLog>,
     budget: Mutex<DenyBudget>,
     /// Held while a request is escalated, so the human sees one prompt at a
@@ -102,6 +107,18 @@ impl DenyBudget {
         }
         true
     }
+
+    /// Records a denial given because the human is away, or returns false
+    /// when the run must end. A streak starts anew, so other steps can go on.
+    /// The total never does: once it is spent all is denied, and the run gets
+    /// a streak's length of such denials to finish by itself.
+    fn deny_away(&mut self) -> bool {
+        self.total += 1;
+        if self.total < TOTAL_DENY_ESCALATION {
+            self.consecutive = 0;
+        }
+        self.total < TOTAL_DENY_ESCALATION + CONSECUTIVE_DENY_ESCALATION
+    }
 }
 
 impl ClassifierApprovalHandler {
@@ -122,10 +139,17 @@ impl ClassifierApprovalHandler {
             secrets,
             classifier: default_classifier(),
             inner,
+            away: Away::default(),
             session_writes,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// This, asking its human nothing while they are `away`.
+    pub(crate) fn unless_away(mut self, away: Away) -> Self {
+        self.away = away;
+        self
     }
 
     /// Shared Auto classifier over an optional human escalator. `secrets`
@@ -163,6 +187,7 @@ impl ClassifierApprovalHandler {
             secrets: Default::default(),
             classifier,
             inner,
+            away: Away::default(),
             session_writes: None,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
@@ -224,6 +249,7 @@ impl ClassifierApprovalHandler {
             secrets,
             classifier: Arc::clone(&self.classifier),
             inner: self.inner.clone(),
+            away: self.away.clone(),
             session_writes,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
@@ -258,6 +284,14 @@ impl ClassifierApprovalHandler {
         let _escalation = self.escalation.lock().await;
         if !self.budget().is_spent() {
             return Escalation::BudgetReset(Box::new(request));
+        }
+        if self.away.is_now() {
+            if !self.budget().deny_away() {
+                request.context().cancellation().cancel();
+            }
+            return Escalation::Decided(ApprovalDecision::Deny {
+                reason: NOBODY_THERE.to_owned(),
+            });
         }
         let decision = self.escalate_or_deny_headless(request).await;
         if self.inner.is_some() {

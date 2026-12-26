@@ -320,7 +320,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
             environment: Default::default(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host,
+            approvals: ApprovalPolicy::Host(Default::default()),
             parent_notices: None,
             session_use: super::SessionUse::Run(crate::app::session_assembly::SignIn::Required),
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,

@@ -602,5 +602,27 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
             panic!("the work could start no session");
         };
         assert_eq!(child.options.permission_mode.current, mode.into());
+        if mode == auto {
+            // Its person takes it over, so the same denials wait for them.
+            let turns = (0..4).map(write);
+            let turns =
+                turns.map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
+            let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
+            run_on(&worker, provider).await;
+            let again = SessionPromptParams {
+                author: PromptAuthor::Person,
+                session: session_to_wire(worker.id.clone()),
+                content: vec![ContentBlock::Text {
+                    text: "Try again".into(),
+                }],
+                timeout_ms: None,
+                environment: Default::default(),
+                idempotency_key: None,
+                grant: None,
+            };
+            Box::pin(sessions.prompt(again)).await.unwrap();
+            until(|| !open().is_empty(), "the work didn't wait for its person").await;
+            assert!(matches!(&open()[0].ask, wire::Ask::Approval(_)));
+        }
     }
 }

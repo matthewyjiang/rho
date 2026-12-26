@@ -763,7 +763,11 @@ async fn open_runtime(
             subagent_pool,
             environment: environment.clone(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host,
+            approvals: ApprovalPolicy::Host(
+                services
+                    .map(|services| services.away(&id))
+                    .unwrap_or_default(),
+            ),
             parent_notices: None,
             session_use,
             // Opening never waits for a slow MCP server, as the in-process

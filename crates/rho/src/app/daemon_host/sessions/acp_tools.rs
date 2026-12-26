@@ -618,14 +618,15 @@ impl ServedTools {
         let Some(moved) = moved else {
             return Ok(());
         };
-        let SessionApproval { session, receiver } = ApprovalPolicy::Host.wire(ApprovalInputs {
-            config: moved.config.clone(),
-            workspace_root: self.cwd.clone(),
-            usage_recording: crate::usage::default_recording().await,
-            session_writes: moved.writes.clone(),
-            credentials,
-            secrets: self.environment.secrets_view(),
-        });
+        let SessionApproval { session, receiver } =
+            ApprovalPolicy::Host(Default::default()).wire(ApprovalInputs {
+                config: moved.config.clone(),
+                workspace_root: self.cwd.clone(),
+                usage_recording: crate::usage::default_recording().await,
+                session_writes: moved.writes.clone(),
+                credentials,
+                secrets: self.environment.secrets_view(),
+            });
         // Children the session starts from here on run in its mode, as a
         // Rho session's do.
         if let Some(manager) = self.set.subagents() {
