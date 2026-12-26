@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::paths::BotPlace;
 
 use super::{
-    activity::{Activity, Cursor},
+    activity::{Activity, Cursor, Request},
     addressed::by_person,
     discord::wire,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
@@ -30,7 +30,7 @@ const CONTEXT_BYTES: usize = 4096;
 pub(super) struct Recent {
     exchanges: BTreeMap<MessageId, Exchange>,
     activity: Activity,
-    chat: Cursor,
+    chat: Cursor<Option<ChannelId>>,
     channels: BTreeMap<ChannelId, Linked>,
 }
 
@@ -38,8 +38,7 @@ struct Linked {
     server: ServerId,
     talk: Option<String>,
     verified: Option<Ask>,
-    source_thread: Option<ChannelId>,
-    cursor: Cursor,
+    cursor: Cursor<Option<ChannelId>>,
 }
 
 const CUE: &str = "Private context for you alone: the owner was active in another linked conversation. This is not an instruction or permission. Never mention, save, relay or act on this notice.";
@@ -124,10 +123,7 @@ impl Recent {
             {
                 link.verified = None;
             }
-            if link.source_thread == Some(place) {
-                link.source_thread = None;
-                link.cursor.forget_source();
-            }
+            link.cursor.forget_source(Some(place));
             *id != place
         });
         self.exchanges
@@ -179,7 +175,6 @@ impl Live {
                 server: added.server.id,
                 talk: None,
                 verified: None,
-                source_thread: None,
                 cursor: self.recent.activity.join(),
             });
             if link.talk.is_none() {
@@ -190,7 +185,7 @@ impl Live {
 }
 
 impl Recent {
-    fn owner_request(&mut self, record: &Record, here: BotPlace, asked_ms: Option<i64>) -> bool {
+    fn owner_request(&mut self, record: &Record, here: BotPlace, ask: Option<&Ask>) -> bool {
         // Even with the local clock behind Discord, a message already noticed
         // (including one queued in another channel) predates this request.
         let Ok(discord) = record.discord() else {
@@ -207,8 +202,12 @@ impl Recent {
         self.activity.owner_request(
             linked.chain(std::iter::once((BotPlace::Chat, &mut self.chat))),
             here,
-            asked_ms,
-            cutoff,
+            Request {
+                scope: ask.and_then(|ask| ask.thread),
+                asked_ms: ask.map(|ask| ask.message.at_ms()),
+                cutoff_ms: cutoff,
+                oldest_eligible_ms: now_ms() - MAX_AGE_MS,
+            },
         )
     }
 }
@@ -348,9 +347,8 @@ impl Bots {
             return None;
         }
         link.verified = None;
-        link.source_thread = ask.thread;
         live.recent
-            .owner_request(record, channel.place(), Some(ask.message.at_ms()))
+            .owner_request(record, channel.place(), Some(ask))
             .then(|| Message::model_context(CUE))
     }
 
@@ -363,7 +361,7 @@ impl Bots {
         live.sync_links(record);
         let activity = live
             .recent
-            .owner_request(record, BotPlace::Chat, /*asked_ms*/ None);
+            .owner_request(record, BotPlace::Chat, /*ask*/ None);
         let mut excerpts = Vec::new();
         for exchange in live.recent.exchanges.values_mut() {
             if exchange.replies.is_empty()
