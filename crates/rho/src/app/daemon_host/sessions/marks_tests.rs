@@ -23,9 +23,12 @@ use crate::{
             jobs::{JobEvent, JobRecord, JobRegistry, JobStore, TurnEnd},
             wire::session_to_wire,
         },
+        lost_processes::{LostEnd, LostKind, LostProcess},
+        lost_work::LostWork,
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge},
     },
     session::{Session as StoredSession, SessionMark, SessionSummary},
+    tools::process::{KeepWarm, ProcessRole},
 };
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.
@@ -394,6 +397,12 @@ impl Fixture {
     /// starts on the idle session runs to its end.
     async fn merge_and_deliver(&self) {
         self.merge().await;
+        self.turn_ended(/*turn*/ 1).await;
+    }
+
+    /// The daemon starts the session's `turn`th turn since it began to
+    /// watch, and it runs to its end.
+    async fn turn_ended(&self, turn: usize) {
         let jobs = &self.sessions.jobs;
         let started = async {
             loop {
@@ -401,7 +410,9 @@ impl Fixture {
                 let changed = jobs.changed();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                if self.heard().contains(&Heard::TurnRunning) {
+                let heard = self.heard();
+                let running = heard.iter().filter(|heard| **heard == Heard::TurnRunning);
+                if running.count() >= turn {
                     return;
                 }
                 changed.await;
@@ -437,6 +448,33 @@ impl Fixture {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Gives the session `process`, and returns its id.
+    async fn has(&self, process: Process) -> String {
+        match process {
+            Process::Runs(role) => {
+                let processes = self.session.background.processes().unwrap();
+                let started = processes.start_as("sleep 300".into(), self.root.path(), None, role);
+                started.await.unwrap().process_id
+            }
+            Process::Lost => {
+                let lost = LostProcess {
+                    id: "p1".into(),
+                    command: "build".into(),
+                    kind: LostKind::Task,
+                    held: false,
+                    end: LostEnd::ByDaemon { at: None },
+                };
+                let inbox = self.sessions.background_history.lost(&self.session.id);
+                inbox.add(vec![LostWork::Process(lost)]);
+                "p1".into()
+            }
+        }
+    }
+
+    fn is_done(&self) -> bool {
+        matches!(self.listed().mark, Some(SessionMark::Done { .. }))
     }
 
     /// The session as a list reports it.
@@ -581,6 +619,75 @@ async fn a_merge_marks_nothing_while_a_job_the_session_started_is_in_progress() 
         expected.push((done, done));
     }
     assert_eq!(marked, expected);
+}
+
+/// The background process a session has when its pull request merges.
+#[derive(Clone, Copy, Debug)]
+enum Process {
+    Runs(ProcessRole),
+    /// A task an earlier daemon's end took, which is to wake the session.
+    Lost,
+}
+
+// Covers: a merge marks nothing while a background task of the session's own
+// runs or is to wake it after a restart, neither as the daemon reads the
+// merge nor as the turn that tells the agent of it ends; the turn that takes
+// the task's result marks it, unless the person prompted since the merge. A
+// service, as a dev server, holds nothing back. Owner: daemon session marks.
+#[tokio::test]
+async fn a_merge_marks_a_session_only_once_its_background_task_is_told() {
+    const TASK: ProcessRole = ProcessRole::Task {
+        keep_warm: KeepWarm::Off,
+    };
+    // As the daemon reads the merge: whether it is marked, or the merge held.
+    let read = [
+        (Process::Runs(TASK), (false, true)),
+        (Process::Lost, (false, true)),
+        (Process::Runs(ProcessRole::Service), (true, false)),
+    ];
+    for (process, expected) in read {
+        let fixture = Fixture::watching(Told::AtTheNextPrompt).await;
+        fixture.has(process).await;
+        fixture.merge().await;
+        fixture.sessions.stopping.cancel();
+        timeout(TEST_BUDGET, fixture.sessions.mark_merged_done())
+            .await
+            .expect("the daemon marks what it read, then stops");
+        let held = fixture.inbox().take_merge_told().is_some();
+        assert_eq!((fixture.is_done(), held), expected, "{process:?}");
+    }
+
+    // As turns end: whether it is marked once the agent heard of the merge,
+    // and once the process ended and any turn that takes its result did.
+    let turns = [
+        (TASK, /*prompted*/ false, (false, true)),
+        (TASK, /*prompted*/ true, (false, false)),
+        (ProcessRole::Service, /*prompted*/ false, (true, true)),
+    ];
+    for (role, prompted, expected) in turns {
+        let answers = [NOTED; 3].map(answer);
+        let mut fixture = Fixture::answering(Told::ByTheDaemon, Load::Waking, answers).await;
+        watch_for_tests(&fixture.forge, &fixture.inbox()).await;
+        fixture.told_before = fixture.session.feed.buffered_for_tests().len();
+        let id = fixture.has(Process::Runs(role)).await;
+        fixture.merge_and_deliver().await;
+        let told = fixture.is_done();
+        if prompted {
+            fixture.prompt().await;
+        }
+        let processes = fixture.session.background.processes().unwrap();
+        let exited = processes.notified_owned();
+        processes.stop(&id, Duration::ZERO).await.unwrap();
+        timeout(TEST_BUDGET, exited).await.expect("it exits");
+        if role.is_task() {
+            fixture.turn_ended(2 + usize::from(prompted)).await;
+        }
+        assert_eq!(
+            (told, fixture.is_done()),
+            expected,
+            "{role:?}, prompted: {prompted}"
+        );
+    }
 }
 
 // Covers: a merge whose news waited for the person's next prompt, as after

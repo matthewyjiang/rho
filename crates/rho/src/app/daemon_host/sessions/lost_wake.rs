@@ -106,11 +106,7 @@ impl Sessions {
     /// tells it. Whether it tried.
     async fn open_for_lost_task(&self, id: &SessionId) -> bool {
         // One a client opened meanwhile hears of it itself.
-        if self.loaded().contains_key(id)
-            || !self.background_history.lost(id).has_waking()
-            || self.takes_no_daemon_turns(id)
-            || self.is_through_with(id).await
-        {
+        if self.loaded().contains_key(id) || !self.wakes_for_lost_task(id).await {
             return false;
         }
         match self.session_unattended(id).await {
@@ -126,6 +122,13 @@ impl Sessions {
             }
         }
         true
+    }
+
+    /// Whether session `id` lost a task it is to be woken for.
+    pub(super) async fn wakes_for_lost_task(&self, id: &SessionId) -> bool {
+        self.background_history.lost(id).has_waking()
+            && !self.takes_no_daemon_turns(id)
+            && !self.is_through_with(id).await
     }
 
     /// Whether the person is through with session `id` for now: they

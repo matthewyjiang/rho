@@ -28,7 +28,11 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     session::Session as StoredSession,
-    tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
+    tools::{
+        mcp::McpAuthorizationMode,
+        process::{ProcessLimits, ProcessManager},
+        sdk_registry::AppToolSet,
+    },
 };
 
 /// A plain root agent, `rho`, with every host tool, bound on `config`.
@@ -197,7 +201,8 @@ pub(in crate::app) async fn host_woken_runtime_on(
 /// [`unattended_runtime_on`] for a client that asked the daemon to start a
 /// turn when the idle session's background work finishes, as
 /// `idle_wake: turn` does. Its tools hold the pull request inbox
-/// `pull_requests` gives for its id, and its host an inbox for notices of
+/// `pull_requests` gives for its id and a process manager, and its host an
+/// inbox for notices of
 /// the sessions it starts, as a daemon session's do.
 pub(in crate::app) async fn idle_woken_runtime_on(
     root: &Path,
@@ -264,6 +269,8 @@ async fn saved_runtime_on(
     let mut built = built_with(config, id, runtime, provider).await;
     if let Some(inbox) = inbox {
         built.tools.set_pull_requests_for_tests(inbox);
+        let processes = ProcessManager::new(ProcessLimits::default());
+        built.tools.set_processes_for_tests(processes);
     }
     let mut build = test_build(config, root);
     build.host = host;

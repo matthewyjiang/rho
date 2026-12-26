@@ -40,8 +40,11 @@
 //! it started for a pull request not yet opened, or one it starts in the
 //! turn that tells it of the merge: that work is the session's too.
 //! Nothing marks the session when that job ends; it stays listed until
-//! the person or a later merge settles it. Past that, [`finished`] is
-//! the whole rule.
+//! the person or a later merge settles it. A background task of its own,
+//! as a build its agent waits for, holds the mark back only until the turn
+//! that takes the task's result ends
+//! ([`LoadedSession::waits_for_own_work`]); a service, as a dev server,
+//! holds nothing. Past that, [`finished`] is the whole rule.
 //!
 //! A session that reports to the session that started it (see
 //! `app::starter_report`), as an orchestrator does, settles on what it
@@ -79,7 +82,7 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_host::jobs::TurnEnd,
+        daemon_host::jobs::{TurnEnd, WorkLeft},
         peer_sessions::PeerTurnEnd,
         pull_requests::{
             checkout::{Checkout, Worktree},
@@ -117,7 +120,9 @@ impl Sessions {
     /// Marks done each session whose linked pull requests have all merged,
     /// as [`finished`] says, until the daemon starts stopping: a merge
     /// it read before that is marked first. Not a session that started a
-    /// job still in progress, which nothing marks once that job ends.
+    /// job still in progress, which nothing marks once that job ends. One
+    /// that a background task of its own will wake is marked as the turn
+    /// that takes the task's result ends ([`turn_ended`]).
     pub(super) async fn mark_merged_done(&self) {
         let Some(mut merged) = self.pull_requests.service().take_all_merged() else {
             return;
@@ -136,6 +141,10 @@ impl Sessions {
             {
                 continue;
             }
+            if self.own_work_will_wake(&session).await {
+                self.pull_requests.service().hold_merge(&session, at);
+                continue;
+            }
             let merged_at = at / 1000;
             let change =
                 self.change_saved_mark(&session, move |mark, now| finished(mark, merged_at, now));
@@ -150,6 +159,14 @@ impl Sessions {
                 ),
             }
         }
+    }
+
+    /// Whether a turn is still to come that takes the result of session
+    /// `id`'s own background work, also of a task an earlier daemon lost.
+    async fn own_work_will_wake(&self, id: &SessionId) -> bool {
+        let loaded = self.loaded().get(id).cloned();
+        loaded.is_some_and(|session| session.waits_for_own_work())
+            || self.wakes_for_lost_task(id).await
     }
 
     /// Replaces the mark of the session saved under `id`, loaded or not,
@@ -173,6 +190,18 @@ impl Sessions {
         let loaded = self.loaded().get(id).cloned();
         if let Some(session) = loaded {
             tell_mark(&session, change);
+        }
+    }
+}
+
+impl LoadedSession {
+    /// Whether the session's own background work still runs, or its result
+    /// waits for a turn that is due.
+    fn waits_for_own_work(&self) -> bool {
+        match self.background.left() {
+            WorkLeft::Running => true,
+            WorkLeft::Untaken => !self.wake_given_up(),
+            WorkLeft::Nothing => false,
         }
     }
 }
@@ -383,7 +412,9 @@ impl Said {
 /// alone, as its mark says now, this returns a [`Settle`] to settle once
 /// the turn's end is told. Neither marks a session that leaves a job it
 /// started still in progress, as one the turn started on hearing of the
-/// merge; nothing marks the session once that job ends.
+/// merge; nothing marks the session once that job ends. A turn that told of
+/// the merge while a background task of the session's own runs leaves the
+/// marking to the turn that takes the task's result.
 ///
 /// Nothing settles a session of the machine's bot, which lasts.
 ///
@@ -444,7 +475,12 @@ pub(super) fn turn_ended(
             None
         }
         remark @ Remark::AfterMerge { .. } => {
-            remark_saved(session, marked, remark);
+            match (marked.pull_requests, told) {
+                (Some(inbox), Some(merged_at)) if session.waits_for_own_work() => {
+                    inbox.hold_merge(merged_at);
+                }
+                _ => remark_saved(session, marked, remark),
+            }
             None
         }
         Remark::StillDone { done_since } => {

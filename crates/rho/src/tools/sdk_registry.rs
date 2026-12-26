@@ -941,40 +941,12 @@ impl AppToolSet {
         self.advertised_agents.as_ref()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_advertised_agents_for_tests(
-        &mut self,
-        advertised: crate::agent::AdvertisedAgents,
-    ) {
-        self.advertised_agents = Some(advertised);
-    }
-
-    /// Gives a tool set built without a config a session's pull request
-    /// inbox, as a daemon session whose turns the daemon starts has.
-    #[cfg(test)]
-    pub(crate) fn set_pull_requests_for_tests(
-        &mut self,
-        inbox: crate::app::pull_requests::PullRequestInbox,
-    ) {
-        self.pull_requests = Some(inbox);
-    }
-
     pub fn processes(&self) -> Option<&super::process::ProcessManager> {
         self.processes.as_ref()
     }
 
     pub fn workflow_tracker(&self) -> &super::workflow_tracker::WorkflowRunTracker {
         &self.workflow_tracker
-    }
-
-    /// Makes a tool set built without a config take workspace checkpoints.
-    #[cfg(test)]
-    pub(crate) fn take_checkpoints_for_tests(&mut self) {
-        self.checkpoint_tracker = Arc::new(
-            crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(
-                /*enabled*/ true,
-            ),
-        );
     }
 
     pub fn checkpoint_tracker(
@@ -991,6 +963,9 @@ impl AppToolSet {
     }
 }
 
+#[cfg(test)]
+#[path = "sdk_registry_test_support.rs"]
+mod test_support;
 #[cfg(test)]
 #[path = "sdk_registry_tests.rs"]
 mod tests;

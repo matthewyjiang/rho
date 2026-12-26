@@ -242,7 +242,7 @@ pub(super) struct Entry {
     /// Told when news arrives or is put back.
     pub(super) notify: Arc<Notify>,
     /// When rho found the newest merge a turn has told the session's agent
-    /// of, in unix milliseconds, until
+    /// of, or that waits for its next turn's end, in unix milliseconds, until
     /// [`PullRequestInbox::take_merge_told`] takes it. In memory only: a
     /// daemon that stops first forgets it.
     pub(super) merge_told: Option<u64>,
@@ -445,6 +445,13 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// See [`PullRequests::hold_merge`].
+    pub(super) fn hold_merge(&self, session: &SessionId, at: u64) {
+        if let Some(entry) = self.state().sessions.get_mut(session) {
+            entry.merge_told = entry.merge_told.max(Some(at));
+        }
+    }
+
     /// Runs `change` on the state, then tells the daemon's reporter, once
     /// the state is released, that a session's view may differ. The one
     /// way to change what a view shows. Telling when nothing changed is
@@ -557,6 +564,13 @@ impl PullRequests {
     /// Which forge serves a host.
     pub(crate) fn forges(&self) -> &Arc<ForgeRegistry> {
         &self.0.forges
+    }
+
+    /// Leaves the merge rho found at `at` (unix milliseconds) for the end of
+    /// `session`'s next turn to take, as one that turn tells of
+    /// ([`PullRequestInbox::take_merge_told`]).
+    pub(crate) fn hold_merge(&self, session: &SessionId, at: u64) {
+        self.0.hold_merge(session, at);
     }
 
     /// `session`'s handle. `cwd` resolves `#N` against its `origin`. The

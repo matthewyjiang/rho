@@ -292,6 +292,11 @@ impl PullRequestInbox {
         entry.record.all_merged().then_some(told)
     }
 
+    /// See [`PullRequests::hold_merge`](super::PullRequests::hold_merge).
+    pub(crate) fn hold_merge(&self, at: u64) {
+        self.shared.hold_merge(&self.session, at);
+    }
+
     /// Whether every linked pull request the session's work waits on has
     /// merged, and one has, as the daemon marks a session done when they
     /// have ([`super::record::SessionRecord::all_merged`]).
