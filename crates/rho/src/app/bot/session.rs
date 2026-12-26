@@ -606,18 +606,57 @@ fn not_sent(error: impl std::fmt::Display) -> String {
     format!("Not sent: {error}.")
 }
 
-/// Why nothing was asked for, for the channel's model, which may post it: no
-/// path of this machine, and no advice for its owner's settings.
+/// Why nothing was asked for, for the channel's model, which may post it: only
+/// what is worded for a channel. The log has the rest, which can name a path
+/// of this machine.
 fn not_asked_for(why: Refused) -> String {
     let why = match why {
-        Refused::NotSaved(_) | Refused::Unreadable(_) => {
-            tracing::warn!(%why, "could not ask for work a channel wants");
-            "Rho could not save it, and its log says why".to_owned()
-        }
+        Refused::MayNotStart
+        | Refused::NoLead
+        | Refused::NotDirect
+        | Refused::AlreadyRequested
+        | Refused::TooManyOpen
+        | Refused::NotAdded
+        | Refused::Folder(_) => why.to_string(),
         Refused::WorkApprovalChanged => {
             "the owner changed this channel's settings meanwhile; it takes a new message".to_owned()
         }
-        why => why.to_string(),
+        Refused::NoBot
+        | Refused::ChooseBot
+        | Refused::Creating
+        | Refused::UnknownBot
+        | Refused::ApplicationInUse
+        | Refused::NoName
+        | Refused::LongName(_)
+        | Refused::UnknownFace
+        | Refused::NotOnDiscord
+        | Refused::NotAToken
+        | Refused::BadToken
+        | Refused::Team
+        | Refused::AnotherBot(_)
+        | Refused::NotConnected
+        | Refused::Id(_)
+        | Refused::NotAChannel
+        | Refused::NoHistory
+        | Refused::Owner
+        | Refused::NoAccount
+        | Refused::LevelChanged
+        | Refused::OtherWork
+        | Refused::NotAsked
+        | Refused::Deciding
+        | Refused::NotReadable
+        | Refused::UnknownLevel
+        | Refused::UnknownPart
+        | Refused::Removing(_)
+        | Refused::NotRemoved(_)
+        | Refused::FolderAway(_)
+        | Refused::Discord(_)
+        | Refused::TokenNotRead(_)
+        | Refused::NotSaved(_)
+        | Refused::Unreadable(_) => {
+            tracing::warn!(%why, "could not ask for work a channel wants");
+            "Rho could not do that now, and its log says why".to_owned()
+        }
     };
     format!("Not asked for: {why}.")
 }
