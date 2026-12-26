@@ -92,7 +92,7 @@ cycle_permission_mode = "alt+m"
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
 
-If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux, macOS and Windows can swap the two files in one step; on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
+If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux and macOS can swap the two files in one step. On Windows, and on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
 
 If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
 
@@ -194,6 +194,8 @@ Run `/init` in the [interactive TUI](/interactive-tui#commands) to survey the re
 `/init` starts a model turn using a built-in skill and the active agent's file tools. It is unavailable during a running turn, in Plan permission mode, or when the active agent lacks the required skill, write, or file-edit tools. Normal write permissions still apply.
 
 Instructions are cached for the current session and re-read from disk whenever you start or switch to a different session: `/new` (or `/clear`), `/resume` of another session, or cross-session tree selection. After `/init` or a manual instruction edit, start or switch sessions to load the updated global and project files, or restart Rho. Model switches and same-session tree navigation do not reload `AGENTS.md`. [Added workspace directories](/tools-workspace#additional-workspace-directories) load their own `AGENTS.md` files too. `--no-system-prompt` omits instruction files entirely.
+
+If an `AGENTS.md` file exists but Rho cannot read it, for example because of its permissions or because it is not UTF-8 text, the session runs without it and shows a notice with the path and the reason. A missing file is normal and shows nothing. A session on another runtime, such as Claude Code, repeats the notice each turn that runs without the file; Rho does not check the files that runtime reads itself.
 
 Use `/remember <text>` in the [interactive TUI](/interactive-tui#commands) to append one bullet to the Git-root `AGENTS.md` (or the current directory's file outside a repository). Use `/remember global <text>` for an instruction that applies across projects:
 
