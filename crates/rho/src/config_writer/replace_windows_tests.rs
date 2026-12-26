@@ -105,6 +105,22 @@ fn a_replaced_file_keeps_its_access_control_list() {
     }
 }
 
+// Covers: replacing a file discards metadata held in a named stream.
+// Owner: config writer on Windows
+#[test]
+fn a_save_preserves_named_streams() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let stream = folder.path().join("config.toml:origin");
+    fs::write(&path, "old").unwrap();
+    fs::write(&stream, "source").unwrap();
+
+    let saved = replace_if_unchanged(&path, Some(b"old"), b"new", ReplacedAccess::Private).unwrap();
+
+    assert_eq!(saved, Replacement::Done);
+    assert_eq!(fs::read_to_string(stream).unwrap(), "source");
+}
+
 // Covers: a save fails where the file system makes no second name, as FAT.
 // Owner: config writer on Windows
 #[test]

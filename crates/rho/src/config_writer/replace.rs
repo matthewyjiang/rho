@@ -241,9 +241,9 @@ fn stage(
         ReplacedAccess::KeptOrUmask => StagedAccess::Umask,
     };
     #[cfg(windows)]
-    if let Some(temp) = replaces.then(|| windows::stage(path, contents)).flatten() {
-        return Ok(temp);
-    }
+    let list = replaces.then(|| windows::access_list(path)).transpose()?;
+    #[cfg(windows)]
+    let access = list.as_ref().map_or(access, StagedAccess::Listed);
     StagedFile::beside(path, contents, access, WriteDurability::Durable)?.into_path()
 }
 

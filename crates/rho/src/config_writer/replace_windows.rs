@@ -3,40 +3,25 @@
 use std::{
     fs::{self, File, FileTimes, OpenOptions},
     io,
-    os::windows::fs::{FileTimesExt as _, MetadataExt as _, OpenOptionsExt as _},
+    os::windows::{
+        fs::{FileTimesExt as _, MetadataExt as _, OpenOptionsExt as _},
+        io::AsRawHandle as _,
+    },
     path::{Path, PathBuf},
 };
 
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, READ_CONTROL, WRITE_DAC,
+    FileStreamInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_STREAM_INFO, FILE_WRITE_ATTRIBUTES, READ_CONTROL, WRITE_DAC,
 };
 
 use super::{
     super::access::AccessList, discard, move_to_free_path, unique_temp_path, ReplaceError,
-    StagedAccess, StagedFile, WriteDurability,
 };
 
-/// Writes `contents` to a new file beside the one at `path`, which from its
-/// first byte is for whom that one lets. `None` where that is not possible:
-/// the swap then gives it the list.
-pub(super) fn stage(path: &Path, contents: &[u8]) -> Option<PathBuf> {
-    let staged = || {
-        let file = open_to_describe(path, READ_CONTROL)?;
-        let list = AccessList::of(&file)?;
-        StagedFile::beside(
-            path,
-            contents,
-            StagedAccess::Listed(&list),
-            WriteDurability::Durable,
-        )?
-        .into_path()
-    };
-    staged()
-        .inspect_err(|error: &io::Error| {
-            tracing::debug!(path = %path.display(), "could not stage a file under the old one's list: {error}");
-        })
-        .ok()
+pub(super) fn access_list(path: &Path) -> io::Result<AccessList> {
+    AccessList::of(&open_to_describe(path, READ_CONTROL)?)
 }
 
 /// Puts the file at `new` at `path`, keeping the one that was there, and
@@ -80,6 +65,7 @@ fn rename_over(
     if before.file_attributes() & not_renamed != 0 {
         return Err(unsupported("it is read-only or a link"));
     }
+    require_single_stream(&replaced)?;
     AccessList::of(&replaced)?.give_to(&file)?;
     // All its attributes, such as hidden. One that cannot be set this way, such
     // as encrypted, is for `ReplaceFileW` to keep.
@@ -93,6 +79,29 @@ fn rename_over(
     link(path, &old)?;
     fs::rename(new, path).inspect_err(|_| discard(&old))?;
     Ok(old)
+}
+
+/// Only `ReplaceFileW` carries named streams over. Leave it any list that
+/// doesn't fit the header and the unnamed stream's `::$DATA` name.
+fn require_single_stream(file: &File) -> io::Result<()> {
+    let mut streams = [FILE_STREAM_INFO::default(); 2];
+    // SAFETY: the handle is live and the aligned buffer writable for its full size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileStreamInfo,
+            streams.as_mut_ptr().cast(),
+            std::mem::size_of_val(&streams) as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let unnamed_bytes = 2 * b"::$DATA".len() as u32;
+    if streams[0].NextEntryOffset != 0 || streams[0].StreamNameLength != unnamed_bytes {
+        return Err(unsupported("the file has named streams"));
+    }
+    Ok(())
 }
 
 /// Opens the file at `path` itself, also where it is a link, for its
