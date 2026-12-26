@@ -138,7 +138,7 @@ pub(super) async fn next_line(lines: &mut Lines) -> String {
 
 /// The pid of the process `line` says a server started in its place, if
 /// it says so. Panics on a line that says so without a pid, so a changed
-/// line fails here rather than leaving a stale pid to stop.
+/// line fails here rather than reading as no move.
 pub(super) fn took_over(line: &str) -> Option<u32> {
     let (_, rest) = line.split_once(TOOK_OVER)?;
     let pid = rest.split(' ').next().and_then(|pid| pid.parse().ok());
@@ -160,12 +160,35 @@ pub(super) fn write_newer_rho(path: &Path) {
         .unwrap();
 }
 
-/// Puts the rho at `staged` in the place of the one at `exe`, which moves to
-/// `aside`, as `rho update` does on Windows while it runs.
+/// `rho.exe` copied into a sandbox's folder, where the test can replace it,
+/// as an install is, and the sandbox ends whatever runs from it.
 #[cfg(windows)]
-pub(super) fn swap_running_rho(exe: &Path, staged: &Path, aside: &Path) {
-    rename_once_free(exe, aside);
-    rename_once_free(staged, exe);
+pub(super) struct Install {
+    dir: std::path::PathBuf,
+}
+
+#[cfg(windows)]
+impl Install {
+    pub(super) fn new(sandbox: &Sandbox) -> Self {
+        let dir = sandbox.isolated.path().join("install");
+        std::fs::create_dir(&dir).unwrap();
+        let install = Self { dir };
+        rho_tui_pty::copy_program(env!("CARGO_BIN_EXE_rho").as_ref(), &install.rho());
+        install
+    }
+
+    pub(super) fn rho(&self) -> std::path::PathBuf {
+        self.dir.join("rho.exe")
+    }
+
+    /// Replaces the running `rho.exe` as `rho update` does on Windows: the
+    /// running file moves aside, and a newer one takes its name.
+    pub(super) fn replace(&self) {
+        let staged = self.dir.join("rho.new.exe");
+        write_newer_rho(&staged);
+        rename_once_free(&self.rho(), &self.dir.join("rho.old.exe"));
+        rename_once_free(&staged, &self.rho());
+    }
 }
 
 /// Renames an executable written or started a moment ago. Another process,
