@@ -138,20 +138,15 @@ pub(super) async fn refresh(
                 ));
             }
             ModelRefreshResponse {
-                lists: model_refresh::refresh_provider(
-                    &provider,
-                    &auth,
-                    credentials.as_ref(),
-                    &config,
-                )
-                .await,
+                lists: model_refresh::refresh_provider(&provider, &auth, credentials, &config)
+                    .await,
                 catalog: None,
             }
         }
         None => {
             let ambient = session_environment(&environment)?;
             let (response, ()) = tokio::join!(
-                model_refresh::refresh_all(credentials.as_ref(), &config, &auths),
+                model_refresh::refresh_all(credentials, &config, &auths),
                 super::runtimes::refresh_models(&ambient),
             );
             response
@@ -183,5 +178,5 @@ pub(super) async fn refresh_after_sign_in(
     .await
     .unwrap_or_default();
     let auth = model_refresh::list_auth(descriptor, config, &available);
-    model_refresh::refresh_provider(descriptor.name, auth, credentials.as_ref(), config).await
+    model_refresh::refresh_provider(descriptor.name, auth, credentials, config).await
 }

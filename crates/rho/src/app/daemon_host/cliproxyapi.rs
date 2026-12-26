@@ -185,8 +185,7 @@ pub(super) async fn set(
         AppCredentialStore::reread_external_logins();
         let auth = if keyless { KEYLESS_AUTH } else { &target.auth };
         let refreshed =
-            model_refresh::refresh_provider(CliProxyApi::NAME, auth, credentials.as_ref(), &config)
-                .await;
+            model_refresh::refresh_provider(CliProxyApi::NAME, auth, credentials, &config).await;
         sessions.models_changed().await;
         Ok(CliProxyApiSetResponse::new(unchecked, refreshed))
     })

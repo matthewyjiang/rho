@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use rho_providers::credentials::{CredentialResult, CredentialStore};
 
-use super::{selected_store, selection, tracked_delete, tracked_set, under_way, ENV_BACKEND};
+use super::{
+    selected_store, selection, tracked_delete, tracked_set, under_way, RenewalGate, ENV_BACKEND,
+};
 use crate::client_variables::ClientVariables;
 
 /// Whether a write through a store moves the credential generation (see
@@ -35,6 +37,7 @@ enum Writes {
 pub(crate) struct ClientCredentialStore {
     environment: Arc<ClientVariables>,
     writes: Writes,
+    pinned: Option<Arc<dyn CredentialStore>>,
 }
 
 impl ClientCredentialStore {
@@ -43,6 +46,7 @@ impl ClientCredentialStore {
         Self {
             environment,
             writes: Writes::Tracked,
+            pinned: None,
         }
     }
 
@@ -51,12 +55,15 @@ impl ClientCredentialStore {
     /// writes feeds no provider.
     pub(crate) fn untracked(&self) -> Self {
         Self {
-            environment: Arc::clone(&self.environment),
             writes: Writes::Untracked,
+            ..self.clone()
         }
     }
 
     fn store(&self) -> CredentialResult<Arc<dyn CredentialStore>> {
+        if let Some(store) = &self.pinned {
+            return Ok(Arc::clone(store));
+        }
         let chosen = self.environment.get(ENV_BACKEND);
         match selection::parse_environment(chosen)? {
             Some(backend) => under_way::open(backend),
@@ -66,6 +73,17 @@ impl ClientCredentialStore {
 }
 
 impl CredentialStore for ClientCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        let (gate, pinned) = super::pin_store(self.store()?, account)?;
+        Ok((
+            gate,
+            Some(Arc::new(Self {
+                pinned,
+                ..self.clone()
+            })),
+        ))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.store()?.get_secret(account)
     }

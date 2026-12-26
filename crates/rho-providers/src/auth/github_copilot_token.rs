@@ -125,9 +125,27 @@ impl GitHubCopilotAuthManager {
                 if let Some(token) = fresh_cached_copilot_token(&tokens, now_unix_seconds()) {
                     return Ok(material_from_stored_token(token, &tokens));
                 }
-                refresh_copilot_token_with_store(client, self.store.as_ref(), &mut tokens).await
+                self.renew(client, &mut tokens).await
             }
         }
+    }
+
+    async fn renew(
+        &self,
+        client: &reqwest::Client,
+        tokens: &mut GitHubCopilotTokens,
+    ) -> Result<GitHubCopilotAuthMaterial, ModelError> {
+        let client = client.clone();
+        let store = self.store.clone();
+        let mut current = tokens.clone();
+        let (fresh, material) = super::renewal::run(async move {
+            let material =
+                refresh_copilot_token_with_store(&client, store.as_ref(), &mut current).await?;
+            Ok((current, material))
+        })
+        .await?;
+        *tokens = fresh;
+        Ok(material)
     }
 
     pub(crate) async fn force_refresh(
@@ -138,9 +156,7 @@ impl GitHubCopilotAuthManager {
             GitHubCopilotCredential::Env(_) => Ok(None),
             GitHubCopilotCredential::Store(tokens) => {
                 let mut tokens = tokens.lock().await;
-                refresh_copilot_token_with_store(client, self.store.as_ref(), &mut tokens)
-                    .await
-                    .map(Some)
+                self.renew(client, &mut tokens).await.map(Some)
             }
         }
     }
@@ -202,6 +218,22 @@ async fn force_refresh_auth_material_with_env_token(
 }
 
 async fn refresh_copilot_token_with_store(
+    client: &reqwest::Client,
+    store: &dyn CredentialStore,
+    tokens: &mut GitHubCopilotTokens,
+) -> Result<GitHubCopilotAuthMaterial, ModelError> {
+    let renewal =
+        super::renewal::Renewal::begin(store, provider::GITHUB_COPILOT_TOKENS_ACCOUNT).await?;
+    if let Some(current) = renewal.newer(tokens, "github-copilot")? {
+        *tokens = current;
+        if let Some(token) = fresh_cached_copilot_token(tokens, now_unix_seconds()) {
+            return Ok(material_from_stored_token(token, tokens));
+        }
+    }
+    super::renewal::exchange(request_and_save(client, renewal.store(), tokens)).await
+}
+
+async fn request_and_save(
     client: &reqwest::Client,
     store: &dyn CredentialStore,
     tokens: &mut GitHubCopilotTokens,
@@ -549,6 +581,7 @@ mod tests {
         let store = MemoryCredentialStore::default();
         let mut tokens = tokens(None, None, None);
         tokens.copilot_token_endpoint = Some(url);
+        crate::credentials::save_github_copilot_tokens(&store, &tokens).unwrap();
 
         let err = refresh_copilot_token_with_store(&crate::reqwest_client(), &store, &mut tokens)
             .await

@@ -1,4 +1,5 @@
 use clap::Parser;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use {
@@ -465,9 +466,10 @@ async fn cli_github_copilot_provider_override_refreshes_empty_cache() {
         ..test_cli()
     };
 
-    let refresh = refresh_model_cache(&cli, &cfg, &store).await;
+    let store = Arc::new(store);
+    let refresh = refresh_model_cache(&cli, &cfg, store.clone()).await;
     refresh.unwrap();
-    apply_overrides(&mut cfg, &cli, &store).unwrap();
+    apply_overrides(&mut cfg, &cli, store.as_ref()).unwrap();
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);
 
@@ -890,7 +892,7 @@ async fn cli_custom_host_refresh_uses_stored_key_for_configured_keyless_host() {
         .unwrap();
     let cli = Cli::try_parse_from(["rho", "--provider", "keyedhost"]).unwrap();
 
-    let refresh = refresh_model_cache(&cli, &cfg, &store).await;
+    let refresh = refresh_model_cache(&cli, &cfg, Arc::new(store)).await;
     let sent_key = server.await.unwrap();
     set_provider_models_cache_dir_for_tests(None);
     let _ = std::fs::remove_dir_all(cache_dir);

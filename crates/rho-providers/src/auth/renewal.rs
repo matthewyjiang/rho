@@ -1,0 +1,81 @@
+//! The task owns the exchange and save. Dropping a turn only drops its wait.
+use std::{future::Future, sync::Arc, time::Duration};
+
+use crate::{
+    credentials::{CredentialError, CredentialStore},
+    model::{ModelError, ProviderReportedErrorKind},
+};
+
+// Codex CLI allows 45 seconds for the refresh request. This is a policy
+// limit, not a measurement; it excludes waiting for a store or another task.
+pub(super) const NETWORK_LIMIT: Duration = Duration::from_secs(45);
+
+pub(crate) async fn exchange<T>(
+    request: impl Future<Output = Result<T, ModelError>>,
+) -> Result<T, ModelError> {
+    tokio::time::timeout(NETWORK_LIMIT, request)
+        .await
+        .map_err(|_| timed_out())?
+}
+
+pub(super) fn timed_out() -> ModelError {
+    ModelError::ProviderReported {
+        kind: ProviderReportedErrorKind::Timeout,
+        error_type: "renewal_timeout".into(),
+        message: format!(
+            "renewing the sign-in took longer than {} seconds; try again",
+            NETWORK_LIMIT.as_secs()
+        ),
+    }
+}
+
+pub(crate) async fn run<T: Send + 'static>(
+    work: impl Future<Output = Result<T, ModelError>> + Send + 'static,
+) -> Result<T, ModelError> {
+    tokio::spawn(work)
+        .await
+        .map_err(|_| ModelError::Interrupted)?
+}
+
+pub(crate) struct Renewal<'a> {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+    original: &'a dyn CredentialStore,
+    pinned: Option<Arc<dyn CredentialStore>>,
+    account: &'static str,
+}
+
+impl<'a> Renewal<'a> {
+    pub(crate) async fn begin(
+        store: &'a dyn CredentialStore,
+        account: &'static str,
+    ) -> Result<Self, ModelError> {
+        let (gate, pinned) = store.renewal_gate(account)?;
+        Ok(Self {
+            _guard: gate.lock_owned().await,
+            original: store,
+            pinned,
+            account,
+        })
+    }
+
+    pub(crate) fn store(&self) -> &dyn CredentialStore {
+        self.pinned.as_deref().unwrap_or(self.original)
+    }
+
+    pub(crate) fn newer<T: serde::de::DeserializeOwned + PartialEq>(
+        &self,
+        previous: &T,
+        login: &'static str,
+    ) -> Result<Option<T>, ModelError> {
+        let secret = self
+            .store()
+            .get_secret_fresh(self.account)?
+            .ok_or_else(|| crate::model::registry::missing_credentials_error(login))?;
+        let current = serde_json::from_str(&secret).map_err(|_| {
+            CredentialError::InvalidData(format!(
+                "the saved sign-in is damaged; run /login {login} to sign in again"
+            ))
+        })?;
+        Ok((&current != previous).then_some(current))
+    }
+}

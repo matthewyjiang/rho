@@ -157,7 +157,7 @@ fn given<const N: usize>(flags: [(&'static str, bool); N]) -> Vec<&'static str> 
 pub(super) async fn refresh_model_cache(
     cli: &Cli,
     config: &Config,
-    store: &dyn CredentialStore,
+    store: Arc<dyn CredentialStore>,
 ) -> anyhow::Result<ProviderRefreshStatus> {
     forget_models_awaiting_endpoint_login(config);
     let CliTarget {
@@ -187,8 +187,6 @@ pub(super) async fn refresh_model_cache(
     {
         return Ok(ProviderRefreshStatus::NotAttempted);
     }
-    let endpoint = config.resolved_provider_endpoint(provider);
-    let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
     let auth = match cli.auth.as_deref() {
         Some(auth) => auth.to_string(),
         // Probe with the auth the overrides will select, so a keyed host is
@@ -202,7 +200,7 @@ pub(super) async fn refresh_model_cache(
                 provider,
                 /*model*/ None,
                 config.named_auth(provider),
-                store,
+                store.as_ref(),
             )
             .map_or_else(
                 || configured.cloned().unwrap_or_default(),
@@ -216,7 +214,7 @@ pub(super) async fn refresh_model_cache(
         selected_model.as_deref(),
         explicit_selection,
         store,
-        model_endpoint,
+        config,
     )
     .await?;
     Ok(if attempted {
@@ -824,8 +822,8 @@ async fn refresh_model_list_for_provider(
     auth: &str,
     selected_model: Option<&str>,
     explicit_selection: bool,
-    store: &dyn credentials::CredentialStore,
-    endpoint: ProviderModelEndpoint<'_>,
+    store: Arc<dyn CredentialStore>,
+    config: &Config,
 ) -> anyhow::Result<bool> {
     let Some(descriptor) = provider::provider_descriptor(provider) else {
         return Ok(false);
@@ -836,7 +834,7 @@ async fn refresh_model_list_for_provider(
     if !descriptor.supports_model_refresh() || (!needs_model_discovery && !needs_capabilities) {
         return Ok(false);
     }
-    match refresh_provider_models_with_store(provider, auth, store, endpoint).await {
+    match super::model_refresh::refresh_chat_models(provider, auth, store, config).await {
         Ok(_) => Ok(true),
         Err(error)
             if explicit_selection

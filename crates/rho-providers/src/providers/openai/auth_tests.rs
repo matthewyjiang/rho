@@ -1,9 +1,6 @@
 use super::*;
-use crate::credentials::MemoryCredentialStore;
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::TcpListener,
-};
+use crate::credentials::{save_codex_tokens, FileCredentialStore, MemoryCredentialStore};
+use tokio::{io::AsyncWriteExt, net::TcpListener};
 
 /// Answers every request to `/<status>/<code>` with that status and OAuth
 /// error code.
@@ -13,31 +10,17 @@ async fn token_endpoint() -> String {
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             tokio::spawn(async move {
-                let mut reader = BufReader::new(stream);
-                let mut line = String::new();
-                reader.read_line(&mut line).await.unwrap();
-                let route = line.split_whitespace().nth(1).unwrap().to_owned();
+                let mut stream = stream;
+                let raw = super::super::http_test_support::read_http_request(&mut stream).await;
+                let request = String::from_utf8_lossy(&raw);
+                let route = request.split_whitespace().nth(1).unwrap();
                 let (status, code) = route[1..].split_once('/').unwrap();
-                let (status, code) = (status.to_owned(), code.to_owned());
-                let mut length = 0;
-                loop {
-                    line.clear();
-                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some((name, value)) = line.split_once(':') {
-                        if name.eq_ignore_ascii_case("content-length") {
-                            length = value.trim().parse().unwrap();
-                        }
-                    }
-                }
-                reader.read_exact(&mut vec![0; length]).await.unwrap();
                 let body = serde_json::json!({ "error": code }).to_string();
                 let reply = format!(
                     "HTTP/1.1 {status} Test\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                let _ = reader.get_mut().write_all(reply.as_bytes()).await;
+                let _ = stream.write_all(reply.as_bytes()).await;
             });
         }
     });
@@ -59,6 +42,8 @@ async fn refused_refresh_grants_report_missing_credentials() {
         id_token: None,
         account_id: None,
     };
+    let store = MemoryCredentialStore::default();
+    save_codex_tokens(&store, &previous).unwrap();
     let missing = crate::model::registry::missing_credentials_error("codex").to_string();
     for (status, code, refused) in [
         (400, "invalid_grant", true),
@@ -69,7 +54,7 @@ async fn refused_refresh_grants_report_missing_credentials() {
     ] {
         let error = refresh_codex_token_at(
             &client,
-            &MemoryCredentialStore::default(),
+            &store,
             "refresh",
             CodexAuthSource::Store,
             &previous,
@@ -83,6 +68,110 @@ async fn refused_refresh_grants_report_missing_credentials() {
             reported,
             refused.then(|| missing.clone()),
             "HTTP {status} {code}"
+        );
+    }
+}
+
+fn old() -> CodexTokens {
+    CodexTokens {
+        access_token: "old".into(),
+        refresh_token: Some("once".into()),
+        account_id: None,
+        id_token: None,
+    }
+}
+
+fn session(home: &tempfile::TempDir) -> Arc<dyn CredentialStore> {
+    Arc::new(FileCredentialStore::with_rho_home(home.path()).unwrap())
+}
+
+async fn renew(store: Arc<dyn CredentialStore>, url: String) -> String {
+    renew_codex(
+        crate::reqwest_client(),
+        store,
+        "once".into(),
+        CodexAuthSource::Store,
+        old(),
+        url,
+    )
+    .await
+    .unwrap()
+    .access_token
+}
+
+// The first request spends the grant. Hold its reply until the test releases it.
+async fn one_use(
+    access: &'static str,
+) -> (
+    String,
+    tokio::sync::oneshot::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (accepted, waiting) = tokio::sync::oneshot::channel();
+    let (release, reply) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let mut first = Some((accepted, reply));
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let raw = super::super::http_test_support::read_http_request(&mut stream).await;
+            assert!(String::from_utf8_lossy(&raw).contains("refresh_token=once"));
+            let (status, body) = if let Some((accepted, reply)) = first.take() {
+                accepted.send(()).unwrap();
+                reply.await.unwrap();
+                (
+                    200,
+                    serde_json::json!({"access_token":access,"refresh_token":"next"}),
+                )
+            } else {
+                (400, serde_json::json!({"error":"invalid_grant"}))
+            };
+            let response = format!(
+                "HTTP/1.1 {status} Test\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.to_string().len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+        }
+    });
+    (url, waiting, release)
+}
+
+// Covers: two sessions must not spend a rotating grant twice, even if the first
+// stops waiting. A separate store with identical contents must proceed alone.
+// Owner: Codex renewal across independently opened credential stores.
+#[tokio::test]
+async fn overlapping_codex_renewals_keep_the_next_grant() {
+    for cancel in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        save_codex_tokens(session(&home).as_ref(), &old()).unwrap();
+        let (url, accepted, release) = one_use("fresh").await;
+        let mut first = Box::pin(renew(session(&home), url.clone()));
+        tokio::select! { _ = &mut first => panic!("missing renewal"), r = accepted => r.unwrap() }
+        let mut other = Box::pin(renew(session(&home), url));
+        assert!(futures_util::poll!(&mut other).is_pending());
+        let independent = tempfile::tempdir().unwrap();
+        save_codex_tokens(session(&independent).as_ref(), &old()).unwrap();
+        let (url, accepted, allow) = one_use("independent").await;
+        allow.send(()).unwrap();
+        let independent = renew(session(&independent), url);
+        let (result, started) = tokio::join!(independent, accepted);
+        started.unwrap();
+        assert_eq!(result, "independent");
+        if cancel {
+            drop(first);
+            release.send(()).unwrap();
+        } else {
+            release.send(()).unwrap();
+            assert_eq!(first.await, "fresh");
+        }
+        assert_eq!(other.await, "fresh");
+        assert_eq!(
+            load_codex_tokens(session(&home).as_ref())
+                .unwrap()
+                .unwrap()
+                .refresh_token
+                .as_deref(),
+            Some("next")
         );
     }
 }

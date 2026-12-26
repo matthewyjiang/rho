@@ -4,6 +4,8 @@
 //! (`daemon_host/models.rs`). Each fetch reports how it went, for the
 //! client to show.
 
+use std::sync::Arc;
+
 use rho_protocol as wire;
 use rho_providers::{
     credentials::CredentialStore,
@@ -13,7 +15,7 @@ use rho_providers::{
         provider_models::refresh_provider_models_with_store,
         ModelError,
     },
-    provider::{self, ProviderDescriptor},
+    provider::{self, ProviderAuthKind, ProviderDescriptor},
 };
 
 use crate::config::{provider_auth_with_credentials, Config, ProviderConfigs};
@@ -57,14 +59,14 @@ pub(crate) fn list_auth(
 /// Fetches every list of every provider `available_auths` reach, each on
 /// its [`list_auth`], then the models.dev catalog.
 pub(crate) async fn refresh_all(
-    store: &dyn CredentialStore,
+    store: Arc<dyn CredentialStore>,
     config: &Config,
     available_auths: &[String],
 ) -> wire::ModelRefreshResponse {
     let mut lists = Vec::new();
     for descriptor in refreshable_providers(available_auths, &config.providers) {
         let auth = list_auth(descriptor, config, available_auths);
-        lists.extend(refresh_provider(descriptor.name, auth, store, config).await);
+        lists.extend(refresh_provider(descriptor.name, auth, Arc::clone(&store), config).await);
     }
     let catalog = match force_refresh_models_dev_catalog().await {
         0 => wire::ModelRefreshOutcome::Failed {
@@ -87,7 +89,7 @@ pub(crate) async fn refresh_all(
 pub(crate) async fn refresh_provider(
     provider: &str,
     auth: &str,
-    store: &dyn CredentialStore,
+    store: Arc<dyn CredentialStore>,
     config: &Config,
 ) -> Vec<wire::ModelListRefresh> {
     let Some(descriptor) = provider::provider_descriptor(provider) else {
@@ -97,7 +99,8 @@ pub(crate) async fn refresh_provider(
     let mut lists = Vec::new();
     if lists_decision_models(provider) {
         if let Some(api_base) = &endpoint {
-            let fetched = refresh_decision_models_with_store(provider, auth, store, api_base).await;
+            let fetched =
+                refresh_decision_models_with_store(provider, auth, store.as_ref(), api_base).await;
             // A chat host that lists no decision models, as most Ollama
             // servers do, has nothing to report.
             let quiet =
@@ -112,17 +115,49 @@ pub(crate) async fn refresh_provider(
         }
     }
     if descriptor.supports_model_refresh() {
-        let model_endpoint = config.provider_model_endpoint(provider, endpoint.as_ref());
-        let fetched =
-            refresh_provider_models_with_store(provider, auth, store, model_endpoint).await;
         lists.push(list_refresh(
             provider,
             wire::ModelListKind::Chat,
-            fetched.map(|refresh| refresh.models.len()),
+            refresh_chat_models(provider, auth, store, config).await,
         ));
     }
     rho_providers::model::forget_model_display_names();
     lists
+}
+
+/// Listing models can rotate a sign-in. Dropping the caller must not drop
+/// the save that follows the provider accepting the old token.
+pub(super) async fn refresh_chat_models(
+    provider: &str,
+    auth: &str,
+    store: Arc<dyn CredentialStore>,
+    config: &Config,
+) -> Result<usize, ModelError> {
+    let may_renew = provider::resolve_profile(provider, auth).is_ok_and(|profile| {
+        matches!(
+            profile.auth.auth_kind,
+            ProviderAuthKind::GithubCopilotDevice { .. }
+                | ProviderAuthKind::KimiOAuth { .. }
+                | ProviderAuthKind::MetaOAuth { .. }
+        )
+    });
+    let provider = provider.to_owned();
+    let auth = auth.to_owned();
+    let config = config.clone();
+    let fetch = async move {
+        let endpoint = config.resolved_provider_endpoint(&provider);
+        let endpoint = config.provider_model_endpoint(&provider, endpoint.as_ref());
+        refresh_provider_models_with_store(&provider, &auth, store.as_ref(), endpoint)
+            .await
+            .map(|refresh| refresh.models.len())
+    };
+    if may_renew {
+        tokio::spawn(fetch)
+            .await
+            .map_err(|_| ModelError::Interrupted)?
+    } else {
+        fetch.await
+    }
 }
 
 /// One fetch's report: how many entries it saved, or why it failed.

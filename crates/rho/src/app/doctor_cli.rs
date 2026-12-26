@@ -44,7 +44,9 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     let store: Arc<dyn CredentialStore> = Arc::new(AppCredentialStore);
     // Best-effort, matching `prepare_startup`. A down host must not abort the
     // report; `selected_model_check` already surfaces an empty cache as Fail.
-    if let Err(error) = super::cli_config::refresh_model_cache(cli, &config, store.as_ref()).await {
+    if let Err(error) =
+        super::cli_config::refresh_model_cache(cli, &config, Arc::clone(&store)).await
+    {
         eprintln!("warning: could not refresh model list: {error:#}");
     }
     let without_model = apply_doctor_overrides(&mut config, cli, store.as_ref())?;

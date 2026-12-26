@@ -15,6 +15,7 @@ use {
         save_refreshed_kimi_tokens, save_refreshed_xai_tokens, CodexTokens, CredentialStore,
         KimiTokens, XaiTokens,
     },
+    rho_providers::provider::{KIMI_TOKENS_ACCOUNT, XAI_TOKENS_ACCOUNT},
     rho_providers::providers::openai::auth::{refresh_codex_token, CodexAuthSource},
 };
 
@@ -478,6 +479,13 @@ impl UsageProvider for KimiUsage {
             else {
                 return Ok(None);
             };
+            let (gate, pinned) = store.renewal_gate(KIMI_TOKENS_ACCOUNT)?;
+            let _guard = gate.lock().await;
+            let store = pinned.as_deref().unwrap_or(store);
+            let current = fresh_tokens::<KimiTokens>(store, KIMI_TOKENS_ACCOUNT)?;
+            if current.as_ref() != Some(tokens) {
+                return Ok(current);
+            }
             let refreshed = refresh_kimi_tokens(client, &refresh_token)
                 .await
                 .map_err(|error| UsageLimitsError::Refresh {
@@ -561,13 +569,21 @@ impl UsageProvider for XaiUsage {
             else {
                 return Ok(None);
             };
-            refresh_xai_token(client, store, &refresh_token, tokens)
+            let (gate, pinned) = store.renewal_gate(XAI_TOKENS_ACCOUNT)?;
+            let _guard = gate.lock().await;
+            let store = pinned.as_deref().unwrap_or(store);
+            let current = fresh_tokens::<XaiTokens>(store, XAI_TOKENS_ACCOUNT)?;
+            if current.as_ref() != Some(tokens) {
+                return Ok(current);
+            }
+            let refreshed = refresh_xai_tokens(client, &refresh_token, tokens)
                 .await
-                .map(Some)
-                .map_err(|detail| UsageLimitsError::Refresh {
+                .map_err(|error| UsageLimitsError::Refresh {
                     provider: Self::PROVIDER,
-                    detail,
-                })
+                    detail: error.to_string(),
+                })?;
+            save_refreshed_xai_tokens(store, tokens, &refreshed)?;
+            Ok(Some(refreshed))
         })
     }
 
@@ -904,17 +920,13 @@ fn xai_period_label(kind: &str) -> &'static str {
     }
 }
 
-async fn refresh_xai_token(
-    client: &reqwest::Client,
+fn fresh_tokens<T: serde::de::DeserializeOwned>(
     store: &dyn CredentialStore,
-    refresh_token: &str,
-    previous: &XaiTokens,
-) -> Result<XaiTokens, String> {
-    let refreshed = refresh_xai_tokens(client, refresh_token, previous)
-        .await
-        .map_err(|err| err.to_string())?;
-    save_refreshed_xai_tokens(store, previous, &refreshed).map_err(|err| err.to_string())?;
-    Ok(refreshed)
+    account: &str,
+) -> Result<Option<T>, UsageLimitsError> {
+    Ok(store
+        .get_secret_fresh(account)?
+        .and_then(|raw| serde_json::from_str(&raw).ok()))
 }
 
 fn parse_unix_timestamp(value: &str) -> Option<i64> {

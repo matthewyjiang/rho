@@ -130,17 +130,29 @@ pub(crate) async fn refresh_codex_token_at(
     previous: &CodexTokens,
     token_url: &str,
 ) -> Result<CodexTokens, ModelError> {
-    let response = client
-        .post(token_url)
-        .form(&[
-            ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-        ])
-        .send()
-        .await?;
-    let response = crate::auth::reject_refused_refresh(response, "codex").await?;
-    let response: RefreshResponse = response.error_for_status()?.json().await?;
+    let renewal = if source == CodexAuthSource::Store {
+        let renewal = crate::auth::renewal::Renewal::begin(store, CODEX_TOKENS_ACCOUNT).await?;
+        if let Some(current) = renewal.newer(previous, "codex")? {
+            return Ok(current);
+        }
+        Some(renewal)
+    } else {
+        None
+    };
+    let response: RefreshResponse = crate::auth::renewal::exchange(async {
+        let response = client
+            .post(token_url)
+            .form(&[
+                ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ])
+            .send()
+            .await?;
+        let response = crate::auth::reject_refused_refresh(response, "codex").await?;
+        Ok(response.error_for_status()?.json().await?)
+    })
+    .await?;
 
     let access_token = response.access_token.ok_or_else(|| {
         ModelError::InvalidResponse("refresh response missing access_token".into())
@@ -156,11 +168,33 @@ pub(crate) async fn refresh_codex_token_at(
         account_id: response.account_id.or_else(|| previous.account_id.clone()),
     };
 
-    if source == CodexAuthSource::Store {
-        save_refreshed_tokens(store, CODEX_TOKENS_ACCOUNT, previous, &refreshed)?;
+    if let Some(renewal) = renewal {
+        save_refreshed_tokens(renewal.store(), CODEX_TOKENS_ACCOUNT, previous, &refreshed)?;
     }
 
     Ok(refreshed)
+}
+
+pub(crate) async fn renew_codex(
+    client: reqwest::Client,
+    store: Arc<dyn CredentialStore>,
+    refresh_token: String,
+    source: CodexAuthSource,
+    previous: CodexTokens,
+    url: String,
+) -> Result<CodexTokens, ModelError> {
+    crate::auth::renewal::run(async move {
+        refresh_codex_token_at(
+            &client,
+            store.as_ref(),
+            &refresh_token,
+            source,
+            &previous,
+            &url,
+        )
+        .await
+    })
+    .await
 }
 
 #[cfg(test)]
