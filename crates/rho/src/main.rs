@@ -4,15 +4,16 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use rho_coding_agent::{run, AutomationExit, AutomationInterrupted, Cli};
+use rho_coding_agent::{run, runtime, AutomationExit, AutomationInterrupted, Cli};
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     rho_providers::set_rho_version(env!("CARGO_PKG_VERSION"))
         .expect("provider version must be configured before provider initialization");
     rho_providers::ensure_rustls_ring_provider();
 
-    match run(Cli::parse()).await {
+    let cli = Cli::parse();
+    let runtime = runtime(&cli).expect("the async runtime starts");
+    match runtime.block_on(run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let exit_code = error
