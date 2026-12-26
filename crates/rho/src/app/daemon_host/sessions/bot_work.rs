@@ -478,18 +478,24 @@ impl Sessions {
             }
         }
         let stopped = bot.work_of(session).is_ok_and(|on| on.stop);
-        Ok(match self.end_of_work(&id, earlier) {
+        let end = match self.end_of_work(&id, earlier) {
             // More of it was still to come.
             WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
                 if !settled || is_left() =>
             {
-                WorkEnd::Stopped(match stopped {
-                    true => WorkStop::Cancelled,
-                    false => WorkStop::Unknown,
-                })
+                WorkEnd::Stopped(WorkStop::Unknown)
             }
+            end => end,
+        };
+        if !stopped {
+            return Ok(end);
+        }
+        // Nobody follows what any of it would wake the session for.
+        self.triggers.forget(&session_to_wire(id));
+        loaded.background.end_all().await;
+        Ok(match end {
             // Also if a restart, or an error of its own, came first.
-            WorkEnd::Stopped(_) if stopped => WorkEnd::Stopped(WorkStop::Cancelled),
+            WorkEnd::Stopped(_) => WorkEnd::Stopped(WorkStop::Cancelled),
             end => end,
         })
     }

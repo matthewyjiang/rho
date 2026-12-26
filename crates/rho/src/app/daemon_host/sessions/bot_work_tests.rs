@@ -11,25 +11,24 @@ use crate::{
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
-                background::SessionBackground,
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
+                pull_request_wake::watch_for_tests,
                 test_connection::connect_person,
                 test_sessions::{
-                    isolated_delete_home, load, load_on, load_waiting_on, prompts_shown, until,
-                    Load, TEST_BUDGET,
+                    isolated_delete_home, load, load_on, prompts_shown, until, Load, TEST_BUDGET,
                 },
             },
         },
         pull_requests::ScriptedForge,
-        session_runtime::{BackgroundWait, HangUntilCancel},
+        session_runtime::HangUntilCancel,
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
-    tools::process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
+    tools::process::{KeepWarm, ProcessRole},
 };
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
@@ -199,28 +198,26 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
     }
 }
 
-// Covers: a stop from the channel that leaves the work's turn running, or that
-// waits for a process the worker started; or work that never began told as
-// cancelled part way
+// Covers: a stop from the channel that leaves the work's turn, a process or a
+// pull request watch of it going; that waits for that process to end; or that
+// tells work that never began as cancelled part way
 // Owner: daemon bot work
 #[tokio::test]
-async fn a_stop_from_the_channel_ends_the_work_whatever_it_left_running() {
-    for has_begun in [true, false] {
+async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Work {
+        WaitsToBegin,
+        Runs,
+        IsBetweenTurns,
+    }
+    for work in [Work::WaitsToBegin, Work::Runs, Work::IsBetweenTurns] {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
-        let sessions = sessions_with(&fake, &bots);
-        let processes = ProcessManager::new(ProcessLimits::default());
-        let task = ProcessRole::Task {
-            keep_warm: KeepWarm::Off,
-        };
-        let left = processes.start_as("sleep 300".into(), root.path(), None, task);
-        left.await.unwrap();
-        let session = load_waiting_on(&sessions, &root, |id| {
-            let (wait, processes) = (BackgroundWait::HostTurns, Some(processes.clone()));
-            SessionBackground::for_tests(id, wait, processes, /*subagents*/ None)
-        })
-        .await;
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+        let forge = ScriptedForge::new();
+        let sessions = Sessions::with_bot(jobs, fake.home(), forge.clone(), bots.clone());
+        let session = load(&sessions, &root, Load::Waking).await;
         let id = session.id.as_str();
         sessions
             .configure(wire::SessionConfigureParams {
@@ -233,18 +230,37 @@ async fn a_stop_from_the_channel_ends_the_work_whatever_it_left_running() {
             .unwrap();
         let _code = approved_work(&fake, &bots, id).await;
         // A turn begins once it has the engine.
-        let held = match has_begun {
-            true => None,
-            false => Some(session.engine.lock().await),
+        let held = match work {
+            Work::WaitsToBegin => Some(session.engine.lock().await),
+            Work::Runs | Work::IsBetweenTurns => None,
         };
+        let watches = || sessions.pull_requests.service().watches(&session.id);
+        let is_left = || session.background.awaited().unwrap().outstanding();
         let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
-        let reached = || match has_begun {
-            true => prompts_shown(&session) == 1,
-            false => bots.work_of(id).unwrap().told == Told::Sending,
+        let ready = async {
+            if work == Work::WaitsToBegin {
+                let sent = || bots.work_of(id).unwrap().told == Told::Sending;
+                return until(sent, "it was sent nothing").await;
+            }
+            until(|| prompts_shown(&session) == 1, "it was told nothing").await;
+            let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+            watch_for_tests(&forge, &inbox).await;
+            let task = ProcessRole::Task {
+                keep_warm: KeepWarm::Off,
+            };
+            let processes = session.background.processes().unwrap();
+            let left = processes.start_as("sleep 300".into(), root.path(), None, task);
+            left.await.unwrap();
+            assert!(watches() && is_left());
+            if work == Work::IsBetweenTurns {
+                session.cancel_turn();
+                let ended = || !sessions.jobs.get(&session.job).unwrap().state.in_progress();
+                until(ended, "its turn went on").await;
+            }
         };
         tokio::select! {
-            _ = &mut end => panic!("it ended by itself"),
-            () = until(reached, "it was told nothing") => {}
+            _ = &mut end => panic!("{work:?}: it ended by itself"),
+            () = ready => {}
         }
 
         fake.answering(&bots, 202).stop_work(id).unwrap();
@@ -252,12 +268,15 @@ async fn a_stop_from_the_channel_ends_the_work_whatever_it_left_running() {
 
         let ended = tokio::time::timeout(TEST_BUDGET, end).await;
         let ended = ended.expect("it goes on").unwrap();
-        match has_begun {
-            true => assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled)),
-            false => assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}"),
+        if work == Work::WaitsToBegin {
+            assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
+            assert_eq!(prompts_shown(&session), 0);
+            continue;
         }
-        assert_eq!(prompts_shown(&session), usize::from(has_begun));
-        processes.shutdown().await;
+        assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled), "{work:?}");
+        assert_eq!(prompts_shown(&session), 1);
+        let live = session.background.processes().unwrap().has_live_task();
+        assert_eq!((live, watches()), (false, false), "{work:?}");
     }
 }
 

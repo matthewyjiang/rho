@@ -106,6 +106,8 @@ pub(crate) enum Refused {
     OtherWork,
     #[error("no work with that id goes on here: it ended, the owner took it over, or it isn't this channel's")]
     NoOpenWork,
+    #[error("it runs on a linked machine, where only the owner can stop it, in its session")]
+    OnLinkedMachine,
     #[error("someone in the channel had it stopped")]
     HadStopped,
     #[error("this question is not open any more")]

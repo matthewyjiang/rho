@@ -210,7 +210,7 @@ Project safeguards and linked machine restrictions still apply. Rho won't start 
 
 Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
-Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there, on this machine or a linked one. The bot still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Commands it left running in the background end when Rho unloads its session.
+Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there. The bot can't stop work on a linked machine: stop it in its session. It still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Its background commands, agents, triggers and pull request watches end too. Workflows and other sessions it started go on: stop those yourself.
 
 ## What it remembers
 

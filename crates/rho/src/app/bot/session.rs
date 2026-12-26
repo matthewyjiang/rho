@@ -647,6 +647,7 @@ fn why_not(why: Refused) -> String {
         | Refused::NoLead
         | Refused::NotDirect
         | Refused::NoOpenWork
+        | Refused::OnLinkedMachine
         | Refused::AlreadyRequested
         | Refused::TooManyOpen
         | Refused::NotAdded

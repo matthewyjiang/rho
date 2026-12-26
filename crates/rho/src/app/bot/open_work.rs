@@ -46,7 +46,12 @@ impl Bots {
             added.live_request(ask)?;
             let mut works = added.works.iter_mut();
             let started = works.find(|it| it.session == session && !it.is_over());
-            started.ok_or(Refused::NoOpenWork)?.stop = true;
+            let started = started.ok_or(Refused::NoOpenWork)?;
+            // Rho can end a turn there, but not keep the next from starting.
+            if started.work.there.is_some() {
+                return Err(Refused::OnLinkedMachine);
+            }
+            started.stop = true;
             Ok(())
         })
     }

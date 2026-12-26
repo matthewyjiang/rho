@@ -226,6 +226,21 @@ impl SessionBackground {
             .map_or(WorkLeft::Nothing, |awaited| awaited.left())
     }
 
+    /// Ends what could have the session's work go on: its processes, its
+    /// subagents and its pull request watches.
+    pub(super) async fn end_all(&self) {
+        let sources = self.sources();
+        if let Some(pull_requests) = sources.pull_requests {
+            pull_requests.unwatch_all();
+        }
+        if let Some(subagents) = sources.subagents {
+            subagents.shutdown().await;
+        }
+        if let Some(processes) = sources.processes {
+            processes.shutdown().await;
+        }
+    }
+
     fn sources(&self) -> Sources {
         self.sources
             .lock()

@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::BotLevel;
+use rho_protocol::{BotLevel, DaemonId, DaemonIdentity};
 use serde_json::json;
 
 use super::{
     super::{
+        approvals::There,
         session::tests::{call, tools_of},
         test_support::{Fake, CHANNEL, JOHN, OTHER},
         Asker, ChannelSession,
@@ -51,7 +52,8 @@ async fn a_stop_outlives_a_restart_and_keeps_work_from_beginning() {
 
 // Covers: work stopped by a turn nobody in the channel asked for, by an account
 // that may start none, or once the owner took it over or it ended; or another
-// channel's work listed or stopped
+// channel's work listed or stopped; or a stop promised that Rho can't keep on
+// a linked machine
 // Owner: the channel session's tool and the bot's record
 #[tokio::test]
 async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some() {
@@ -61,6 +63,7 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
         TakenOver,
         Ended,
         ElsewhereStarted,
+        OnLinkedMachine,
     }
     for (but, is_listed) in [
         (But::NobodyAsked, true),
@@ -68,6 +71,7 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
         (But::TakenOver, false),
         (But::Ended, true),
         (But::ElsewhereStarted, false),
+        (But::OnLinkedMachine, true),
     ] {
         let fake = Fake::start().await;
         let bots = with_work(&fake).await;
@@ -83,6 +87,12 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
                 bots.change_channel(CHANNEL, |channel| moved.append(&mut channel.works));
                 bots.change_channel(OTHER, |channel| channel.works.append(&mut moved));
             }
+            But::OnLinkedMachine => bots.change_channel(CHANNEL, |channel| {
+                channel.works[0].work.there = Some(There {
+                    machine: DaemonIdentity::new(DaemonId::new("linked"), "mac"),
+                    shown: "~/shop".to_owned(),
+                });
+            }),
         }
 
         let listed = on_work(&channel, json!({"action": "list"})).await.unwrap();

@@ -395,10 +395,6 @@ impl Sessions {
                 return Ok(Looked::Over(WorkEnd::no_longer(&why)));
             }
         }
-        // Each turn, as that machine may start another for what it waits on.
-        if on.stop && look.at.state.in_progress() {
-            cancel_there(&link, session).await?;
-        }
         if let Some(reach) = MeshReach::get() {
             let heard = Heard {
                 machine: None,
@@ -465,7 +461,7 @@ async fn cancel_there(link: &PeerLink, session: &str) -> Result<(), String> {
 }
 
 /// Resolves once whoever asked for the work of `session` may start none any
-/// more, or it is to stop; never if that was so before.
+/// more; never if that was so before.
 async fn access_lost(bot: &Bots, session: &str) {
     if bot.still_allowed(session).is_err() {
         return std::future::pending().await;
