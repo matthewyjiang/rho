@@ -109,6 +109,14 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
     )
     .await;
     bots.set_chat(&chat.id).unwrap();
+    chat.engine
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .as_rho_mut()
+        .unwrap()
+        .enable_host_prompt_for_tests(root.path());
     chat.bot = Some(bots.session_in(BotPlace::Chat, &chat.id));
     let session = insert(&sessions, chat);
     fake.owner_exchange(&bots).await;
@@ -144,7 +152,7 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
             )
             .await
             .unwrap();
-        assert!(matches!(end, TurnEnd::Completed));
+        assert_eq!(end, TurnEnd::Completed);
     }
     let requests = provider.recorded_requests();
     assert_eq!(requests.len(), 3);

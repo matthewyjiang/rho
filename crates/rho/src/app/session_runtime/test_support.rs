@@ -407,6 +407,21 @@ impl SessionRuntime {
 
     /// The session's live history, for host tests that compare it with what
     /// was saved.
+    pub(in crate::app) fn enable_host_prompt_for_tests(&mut self, root: &Path) {
+        let running =
+            crate::model_identity::PromptModel::from_sdk_identity(&self.built.provider.identity());
+        self.built.prompt_template =
+            Some(crate::prompt::system_prompt_template_with_home_and_models(
+                &[],
+                root,
+                /*home*/ None,
+                crate::prompt::PromptModels {
+                    running: &running,
+                    advisor: None,
+                },
+            ));
+    }
+
     pub(in crate::app) fn history_for_tests(&self) -> Vec<rho_sdk::model::Message> {
         self.built.session.history()
     }
