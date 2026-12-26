@@ -16,7 +16,7 @@ use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
 use crate::{
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
-    permission::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog},
+    permission::{remember_allowed_workspace_writes, Away, PermissionMode, SessionWriteLog},
     permission_classifier_handler::ClassifierApprovalHandler,
 };
 
@@ -25,8 +25,8 @@ use crate::{
 #[derive(Clone)]
 pub(crate) enum ApprovalPolicy {
     /// The host answers every request a person would. Auto's classifier
-    /// escalates to it.
-    Host,
+    /// escalates to it, unless that person is away.
+    Host(Away),
     /// Nobody answers: no request reaches the host.
     Unattended(UnattendedApprovals),
 }
@@ -52,7 +52,7 @@ impl ApprovalPolicy {
     /// (`daemon_host/sessions/acp_tools.rs`).
     pub(in crate::app) fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
         match self {
-            Self::Host => {
+            Self::Host(away) => {
                 let ApprovalChannel {
                     handler, receiver, ..
                 } = approval_channel_for(
@@ -64,6 +64,7 @@ impl ApprovalPolicy {
                         session_writes: inputs.session_writes,
                         credentials: inputs.credentials,
                         secrets: inputs.secrets,
+                        away: away.clone(),
                     },
                 );
                 SessionApproval {
@@ -84,7 +85,7 @@ impl ApprovalPolicy {
     /// a host can answer.
     pub(super) fn offers_plan_exit(&self) -> bool {
         match self {
-            Self::Host => true,
+            Self::Host(_) => true,
             Self::Unattended(_) => false,
         }
     }
@@ -153,6 +154,7 @@ struct ApprovalChannelOptions {
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     /// The session's secrets, whose names Auto's classifier reads.
     secrets: crate::session_environment::SecretsView,
+    away: Away,
 }
 
 struct ApprovalChannel {
@@ -173,7 +175,7 @@ fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -
             // Pass the raw human channel. The classifier records both its own
             // allows and human escalations into `session_writes`, so a later
             // isolate_for_run cannot leak grants into the template's log.
-            let classifier = ClassifierApprovalHandler::shared(
+            let classifier = ClassifierApprovalHandler::new(
                 options.config,
                 options.workspace_path,
                 options.usage_recording,
@@ -182,6 +184,7 @@ fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -
                 Some(Arc::new(human_handler)),
                 Some(options.session_writes.clone()),
             );
+            let classifier = Arc::new(classifier.unless_away(options.away));
             ApprovalChannel {
                 handler: Some(classifier.clone()),
                 receiver: Some(receiver),

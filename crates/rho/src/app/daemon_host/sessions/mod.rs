@@ -879,6 +879,7 @@ impl Sessions {
             {
                 Ok(()) => {
                     let entry = Arc::new(entry);
+                    entry.decline_questions_while_away(self.run_services().bots);
                     self.apply_settings_left(&entry);
                     let _ = entry.push.set(push::SessionPush::new(
                         Arc::clone(&self.push),

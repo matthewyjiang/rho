@@ -209,17 +209,8 @@ async fn work_that_may_have_run_in_a_session_now_gone_isnt_done_again() {
     assert_eq!(bots.works(), [""; 0]);
 }
 
-// Covers: what the owner asks in approved work from a linked machine told to
-// the channel
-// Owner: daemon bot work
-#[tokio::test]
-async fn a_prompt_of_a_linked_machine_that_names_no_session_takes_work_over() {
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    let sessions = sessions_with(&fake, &bots);
-    let session = load(&sessions, &root, Load::Saved).await;
-    let _code = approved_work(&fake, &bots, session.id.as_str()).await;
+/// Prompts `session` with `text` as its owner does from a linked machine.
+async fn owner_prompts(sessions: &Sessions, session: &LoadedSession, text: &str) {
     let linked = SessionLimit {
         peer: wire::DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
         machine: "there".into(),
@@ -231,18 +222,30 @@ async fn a_prompt_of_a_linked_machine_that_names_no_session_takes_work_over() {
     let params = SessionPromptParams {
         author: PromptAuthor::Person,
         session: session_to_wire(session.id.clone()),
-        content: vec![ContentBlock::Text {
-            text: "go on".into(),
-        }],
+        content: vec![ContentBlock::Text { text: text.into() }],
         timeout_ms: None,
         environment: Default::default(),
         idempotency_key: None,
         grant: None,
     };
+    let prompt = sessions.prompt_within(params.into(), Some(&linked));
+    Box::pin(prompt).await.unwrap();
+}
+
+// Covers: what the owner asks in approved work from a linked machine told to
+// the channel
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_prompt_of_a_linked_machine_that_names_no_session_takes_work_over() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let session = load(&sessions, &root, Load::Saved).await;
+    let _code = approved_work(&fake, &bots, session.id.as_str()).await;
     let taken_over = until(|| bots.works().is_empty(), "it still answers the channel");
     tokio::select! {
-        answer = sessions.prompt_within(params.into(), Some(&linked)) => {
-            answer.unwrap();
+        () = owner_prompts(&sessions, &session, "go on") => {
             assert_eq!(bots.works(), [""; 0]);
         }
         () = taken_over => {}
@@ -491,7 +494,9 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
 // Covers: work that waits for its person though Auto's classifier can decide;
 // or that runs with no classifier in Auto, or in the private chat's Bypass, or
 // in another mode than its question named, or reaches a session in Bypass with
-// nobody asked.
+// nobody asked; or work in Auto that waits for someone after denials in a row,
+// or for an answer, or can't finish then, or still goes on alone once its
+// person took it over.
 // Owner: daemon work dispatch and the live worker's approvals
 #[tokio::test]
 async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
@@ -504,7 +509,21 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         return;
     };
     std::fs::create_dir_all(home.join("sessions")).unwrap();
-    // Nothing answers there, so the classifier denies what it is asked.
+    // It refuses all at once, so the classifier denies what it is asked. A
+    // closed port would do too, but Windows takes long to give up on one.
+    let refusing = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = refusing.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut asked, _)) = refusing.accept().await {
+            let _ = asked.read(&mut [0; 4096]).await;
+            let no = b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            let _ = asked.write_all(no).await;
+            let _ = asked.shutdown().await;
+            // Closing with some of the request unread could reset the answer.
+            let _ = tokio::io::copy(&mut asked, &mut tokio::io::sink()).await;
+        }
+    });
     let configure = |classifier: &str| {
         let config = format!(
             r#"
@@ -514,7 +533,7 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
             model = "m"
             auth = "none"
             [providers.custom.fake]
-            base_url = "http://127.0.0.1:9/v1"
+            base_url = "http://127.0.0.1:{port}/v1"
             [behavior]
             permission_mode = "bypass"
             {classifier}
@@ -592,38 +611,55 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
-        let call = ToolCall::new(
-            "change".into(),
-            "write".into(),
-            serde_json::json!({"path":"note.txt","content":"changed"}),
-        );
-        let turns = [Block::ToolCall(call), Block::Text("done".into())]
+        let call = |id: usize, tool: &str, arguments| {
+            Block::ToolCall(ToolCall::new(format!("call-{id}"), tool.into(), arguments))
+        };
+        let write = |id| {
+            let note = serde_json::json!({"path":"note.txt","content":"changed"});
+            call(id, "write", note)
+        };
+        // In Auto, one more than its classifier may deny in a row.
+        let mut blocks: Vec<_> = (0..if mode == auto { 4 } else { 1 }).map(write).collect();
+        let form = serde_json::json!({"questions":[
+            {"question":"Which color?","type":"choice","choices":["red","blue"]}
+        ]});
+        blocks.push(call(9, "questionnaire", form));
+        blocks.push(Block::Text("done".into()));
+        let turns = blocks
+            .into_iter()
             .map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
         let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
         run_on(&worker, provider).await;
         let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
         let open = || worker.feed.attach(ResumeFrom::default()).inputs;
-        let ended = tokio::select! {
-            ended = &mut end => Some(ended),
-            () = until(||!open().is_empty(),"write neither asked nor ended") => None,
-        };
-        assert_eq!(ended.is_some(), mode == auto, "{mode}");
-        let ended = match ended {
-            Some(ended) => ended,
-            None => {
-                let requests = open();
-                assert!(matches!(&requests[0].ask, wire::Ask::Approval(_)));
-                let deny = SessionAnswerParams {
-                    session: session_to_wire(worker.id.clone()),
-                    request: requests[0].id,
-                    answer: InputAnswer::Deny { reason: None },
-                };
-                Box::pin(sessions.answer(SessionAnswerQuery::from(deny)))
-                    .await
-                    .unwrap();
-                end.await
+        let mut waited = Vec::new();
+        let ended = loop {
+            tokio::select! {
+                ended = &mut end => break ended,
+                () = until(|| !open().is_empty(), "the work neither asked nor ended") => {}
             }
+            let request = open().remove(0);
+            let (kind, answer) = match request.ask {
+                wire::Ask::Approval(_) => ("approval", InputAnswer::Deny { reason: None }),
+                wire::Ask::Question(_) => ("question", InputAnswer::Decline),
+                other => panic!("{other:?}"),
+            };
+            waited.push(kind);
+            let answer = SessionAnswerParams {
+                session: session_to_wire(worker.id.clone()),
+                request: request.id,
+                answer,
+            };
+            Box::pin(sessions.answer(SessionAnswerQuery::from(answer)))
+                .await
+                .unwrap();
         };
+        let waits: &[_] = if mode == auto {
+            &[]
+        } else {
+            &["approval", "question"]
+        };
+        assert_eq!(waited, waits, "{mode}");
         assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
         let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
@@ -642,5 +678,16 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
             panic!("the work could start no session");
         };
         assert_eq!(child.options.permission_mode.current, mode.into());
+        if mode == auto {
+            // Its person takes it over, so the same denials wait for them.
+            let turns = (0..4).map(write);
+            let turns =
+                turns.map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
+            let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
+            run_on(&worker, provider).await;
+            owner_prompts(&sessions, &worker, "Try again").await;
+            until(|| !open().is_empty(), "the work didn't wait for its person").await;
+            assert!(matches!(&open()[0].ask, wire::Ask::Approval(_)));
+        }
     }
 }

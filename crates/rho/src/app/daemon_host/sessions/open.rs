@@ -43,6 +43,7 @@ use super::{
     acp_background, acp_tools,
     acp_turns::{self, Opener, StartedAs},
     agent_fit,
+    bot_work::away_from_work,
     budget::ModelSlot,
     engine::Engine,
     grant::OpenWith,
@@ -765,7 +766,11 @@ async fn open_runtime(
             subagent_pool,
             environment: environment.clone(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host,
+            approvals: ApprovalPolicy::Host(
+                services
+                    .map(|services| away_from_work(services.bots, &id))
+                    .unwrap_or_default(),
+            ),
             parent_notices: None,
             session_use,
             // Opening never waits for a slow MCP server, as the in-process

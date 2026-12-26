@@ -94,6 +94,7 @@ impl OpenChildQuestions {
             Error::Interrupted {
                 message: match refusal {
                     HostInputRefusal::Declined => "delegated questionnaire declined by user",
+                    HostInputRefusal::Unattended => "nobody is there to answer the delegated questionnaire; do without the answer, or say what you could not do",
                     // `Dismissed`, or a refusal added later.
                     _ => "delegated questionnaire cancelled by user",
                 }
