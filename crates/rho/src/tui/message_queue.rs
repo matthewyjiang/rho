@@ -93,3 +93,7 @@ impl App {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "message_queue_tests.rs"]
+mod tests;
