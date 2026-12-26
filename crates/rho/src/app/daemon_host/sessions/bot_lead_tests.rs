@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    BotChannelLeadParams as Target, BotId, BotLevel, ContentBlock, InputAnswer,
+    BotChannelLeadParams as Target, BotId, BotLevel, ContentBlock, ErrorCode, InputAnswer,
     SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionNewParams, SessionNewQuery,
 };
 
@@ -243,21 +243,7 @@ async fn overlap(cancelling: bool) {
     let chat = sessions.open_bot_chat(&bots).await.unwrap();
     // Reserve a real turn behind the engine so cancellation cannot settle it early.
     let engine = recipient.engine.try_lock().unwrap();
-    sessions
-        .start_bot_turn(&recipient, super::Asker::Other, /*key*/ None, || {
-            Ok(Some(super::AskedTurn {
-                prompt: "earlier task".to_owned(),
-                origin: rho_protocol::MessageOrigin::discord(
-                    "",
-                    "Discord",
-                    "",
-                    Vec::new(),
-                    /*older_left_out*/ false,
-                ),
-            }))
-        })
-        .unwrap()
-        .expect("earlier turn was not admitted");
+    start_task(&sessions, &recipient);
     if cancelling {
         recipient.cancel_turn();
     }
@@ -305,6 +291,24 @@ async fn overlap(cancelling: bool) {
     Box::pin(sessions.show_bot_approvals_now(&bots)).await;
     assert_eq!(count(), 1);
     recipient.cancel_turn();
+}
+
+fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
+    sessions
+        .start_bot_turn(lead, super::Asker::Other, /*key*/ None, || {
+            Ok(Some(super::AskedTurn {
+                prompt: "earlier task".to_owned(),
+                origin: rho_protocol::MessageOrigin::discord(
+                    "",
+                    "Discord",
+                    "",
+                    Vec::new(),
+                    /*older_left_out*/ false,
+                ),
+            }))
+        })
+        .unwrap()
+        .expect("earlier turn was not admitted");
 }
 
 async fn designate(
@@ -362,6 +366,34 @@ async fn a_settled_lead_waits_for_its_engine_and_a_closed_one_never_dispatches()
         .await
         .is_empty());
     assert_eq!(prompts_shown(&lead), 0);
+}
+
+// Covers: an idle lead refused as busy while what follows its load holds its
+// engine for a moment, or a designation that waits out a running turn.
+// Owner: daemon lead designation
+#[tokio::test]
+async fn designating_a_lead_waits_for_its_engine_but_not_for_its_turn() {
+    use futures_util::FutureExt;
+    let Some((sessions, bots, _fake)) = fixture().await else {
+        return;
+    };
+    let notes = tempfile::tempdir().unwrap();
+    let lead = designate(&sessions, &bots, notes.path()).await;
+    let id = session_to_wire(lead.id.clone());
+    // An open guest link is no turn.
+    lead.turn().guest = Some(rho_sdk::CancellationToken::new());
+    let engine = lead.engine.lock().await;
+    let mut checking = Box::pin(sessions.check_lead(&id));
+    assert!(futures_util::poll!(&mut checking).is_pending());
+    drop(engine);
+    checking.await.unwrap();
+
+    let _engine = lead.engine.lock().await;
+    start_task(&sessions, &lead);
+    let refused = sessions.check_lead(&id).now_or_never();
+    let refused = refused.expect("waited for the turn").unwrap_err();
+    assert_eq!(refused.error_code(), Some(ErrorCode::SessionBusy));
+    lead.cancel_turn();
 }
 
 // Covers: an OFF request waiting indefinitely after the private chat could not open.
