@@ -130,7 +130,11 @@ fn recorded(paths: &DaemonPaths, service: &KnownService) -> Option<SocketAddr> {
     }
     let dir = paths.home.join(mcp_server::watch::DIR);
     let servers = mcp_server::running_http(&dir).ok()?.servers;
-    let url = servers.into_iter().find(|server| server.pid == pid)?.url;
+    served_at(&servers.into_iter().find(|server| server.pid == pid)?.url)
+}
+
+/// The address of the MCP server that recorded `url`.
+pub(super) fn served_at(url: &str) -> Option<SocketAddr> {
     url.strip_prefix("http://")?
         .strip_suffix(mcp_server::ENDPOINT)?
         .parse()

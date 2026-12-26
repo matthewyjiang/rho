@@ -15,6 +15,7 @@ mod check;
 mod find;
 mod looks;
 mod note;
+mod serving;
 pub(crate) mod status_text;
 mod takeover;
 
@@ -38,6 +39,7 @@ use self::{
 };
 pub(super) use self::{
     note::Note,
+    serving::{still_serving, under_way, StillServing},
     takeover::{count_start, decline, settle_closed, Ready},
 };
 use crate::{

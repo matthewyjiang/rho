@@ -13,7 +13,7 @@ use crate::{
             changes::{self, NOT_CHANGED},
             record,
         },
-        old_servers,
+        old_servers::{self, StillServing},
     },
     cli::DaemonServiceCommand,
     daemon::{
@@ -61,12 +61,19 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
             }
         }
         DaemonServiceCommand::Off => {
+            // From before, as `off` gives these services back.
+            let under_way = here(paths, |paths, _| old_servers::under_way(paths)).await;
             let answered = match &client {
                 Some(client) => unless_unknown(
                     client
                         .request::<methods::DaemonServiceOff>(&DaemonServiceOffParams::default())
                         .await,
                 )?,
+                None => None,
+            };
+            // One that answered closed its addresses before it did.
+            let closed = match answered {
+                Some(_) => daemon::lock_holder(paths).record().map(|record| record.pid),
                 None => None,
             };
             let stopped_listening = match answered {
@@ -89,14 +96,35 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
                     stopped
                 }
             };
-            if stopped_listening {
-                println!("service off; paired devices and linked machines can no longer connect");
-            } else {
-                println!("service off");
-            }
+            let still = here(paths, move |paths, _| {
+                Ok(old_servers::still_serving(paths, under_way, closed))
+            })
+            .await?;
+            say_off(stopped_listening, &still);
         }
     }
     Ok(())
+}
+
+/// Says that the service is off, and who can still connect all the same.
+fn say_off(stopped_listening: bool, still: &StillServing) {
+    let bridge = still.servers.iter().any(|server| server.bridge);
+    if stopped_listening && !bridge && still.unsure.is_none() {
+        println!("service off; paired devices and linked machines can no longer connect");
+    } else {
+        println!("service off");
+    }
+    for server in &still.servers {
+        match server.address {
+            Some(address) => {
+                println!("{} still accepts connections on {address}", server.name);
+            }
+            None => println!("{} still accepts connections", server.name),
+        }
+    }
+    if let Some(error) = &still.unsure {
+        println!("could not check for older servers: {error:#}");
+    }
 }
 
 /// Has the next daemon listen nowhere; whether this one was to.
@@ -121,7 +149,7 @@ pub(super) fn listens_here(paths: &DaemonPaths) -> Result<(), SpawnError> {
 /// the service's, as a rho from before the service could be started by it.
 async fn here<T: Send + 'static>(
     paths: &DaemonPaths,
-    change: fn(&DaemonPaths, Daemon) -> anyhow::Result<T>,
+    change: impl FnOnce(&DaemonPaths, Daemon) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
     let paths = paths.clone();
     tokio::task::spawn_blocking(move || {

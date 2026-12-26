@@ -66,9 +66,9 @@ struct Record {
 
 /// A bridge, and where it listens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Listener {
-    pub(super) pid: u32,
-    pub(super) address: SocketAddr,
+pub(crate) struct Listener {
+    pub(crate) pid: u32,
+    pub(crate) address: SocketAddr,
 }
 
 /// What a record says, read.
@@ -104,7 +104,7 @@ impl Recorded {
     /// earlier rho's, which said nothing of where it listens.
     pub(super) fn serving(&self, address: SocketAddr) -> Option<u32> {
         self.listening_on(address)
-            .or_else(|| self.earlier.filter(|pid| process_runs(*pid)))
+            .or_else(|| self.running_earlier())
     }
 
     /// The pid of a bridge that runs and said it listens on `address`.
@@ -131,10 +131,16 @@ impl Recorded {
     }
 
     /// Every bridge that runs and said where it listens.
-    pub(super) fn running(&self) -> impl Iterator<Item = &Listener> + '_ {
+    pub(crate) fn running(&self) -> impl Iterator<Item = &Listener> + '_ {
         self.listening
             .iter()
             .filter(|listener| process_runs(listener.pid))
+    }
+
+    /// The pid of an earlier rho's bridge that runs, which said nothing of
+    /// where it listens.
+    pub(crate) fn running_earlier(&self) -> Option<u32> {
+        self.earlier.filter(|pid| process_runs(*pid))
     }
 }
 

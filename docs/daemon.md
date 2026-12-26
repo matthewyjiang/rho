@@ -14,7 +14,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
 | `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
-| `rho daemon service on` | Keep Rho running, also after a reboot. `rho daemon service off` undoes it, and other machines, devices and MCP clients can no longer connect ([Running as a service](#running-as-a-service)). |
+| `rho daemon service on` | Keep Rho running, also after a reboot. `rho daemon service off` undoes it, and the daemon no longer accepts other machines, devices and MCP clients ([Running as a service](#running-as-a-service)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
@@ -497,7 +497,7 @@ rho daemon service on    # or off
 - `rho daemon service on` interrupts nothing. A daemon that already runs moves into the service once no work would be cut short and no session is loaded that has saved nothing, such as a `--no-save` one, and clients reconnect by themselves.
 - That includes a daemon you run yourself, with `rho daemon run` or from a unit of your own. The service's daemon takes its place and keeps only the variables below, not that daemon's whole environment. Disable your own unit first, or it keeps failing to start. On Linux, `rho daemon service on` names that unit where it can tell.
 - `rho daemon stop` still stops the daemon, and it stays stopped until the next `rho` command, login or reboot. After a crash, the service starts it again: within about a second on Linux, within a minute on Windows. If the daemon fails at every start, for example because a file in its folder is damaged, the service tries once a minute and `~/.rho/logs/daemon.log` says why.
-- `rho daemon service off` leaves the daemon and its sessions running, but the daemon stops listening on the network: paired devices, linked machines and MCP clients can no longer connect. Their tokens stay, so they come back once you pair, link or set the bridge up again.
+- `rho daemon service off` leaves the daemon and its sessions running, but the daemon stops listening on the network: paired devices, linked machines and MCP clients can no longer connect. Their tokens stay, so they come back once you pair, link or set the bridge up again. An [older server](#older-servers) that still runs on its own keeps accepting connections: the command names each one and its address, and you stop it as you started it.
 - A service you disabled in systemd, launchd or Task Scheduler stays disabled when you pair or link, and Rho says that it won't come back after a reboot.
 - Lingering stays on, as something else may need it; `loginctl disable-linger` turns it off.
 - On Linux and macOS, the service keeps [the variables a daemon keeps](#starting-automatically), a proxy setting say, in its file, which only you can read. It holds no API keys. After you change one, run `rho daemon stop`, then `rho daemon service on` from that shell.
@@ -524,7 +524,7 @@ These two servers date from before the daemon could listen itself. After an upda
 
 If it can't listen on the address, or stops twice before it's done, the old service gets the address back and runs as before. Rho tries that one again only after its next update. A reboot in between leaves the address served, by whichever of the two starts first. The next TUI you open says once what became of them.
 
-Rho keeps a copy of each file it removed in `~/.rho/daemon/replaced-services`, readable only by you. When you install an older Rho while the daemon runs, the daemon puts the old services back as it restarts. If no daemon runs then, copy the file back and start it as described below. `rho daemon service off` brings no old service back, and Rho replaces none from then on.
+Rho keeps a copy of each file it removed in `~/.rho/daemon/replaced-services`, readable only by you. When you install an older Rho while the daemon runs, the daemon puts the old services back as it restarts. If no daemon runs then, copy the file back and start it as described below. `rho daemon service off` brings no replaced service back, and Rho replaces none from then on. It leaves the ones Rho didn't replace running, and names each.
 
 While Rho can't replace one, `rho daemon status` lists it as `old service`, and `rho doctor` in a row of its own:
 
