@@ -1472,8 +1472,11 @@
     "BotAction": {
       "anyOf": [
         {
-          "description": "Forward this one message to an existing lead. The request is quoted\nwith non-ASCII and control characters escaped for display.",
+          "description": "Send this task to an existing lead. Both message texts are quoted\nwith non-ASCII and control characters escaped for display.",
           "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
             "kind": {
               "const": "handoff",
               "type": "string"
@@ -1486,13 +1489,18 @@
             },
             "request": {
               "type": "string"
+            },
+            "task": {
+              "type": "string"
             }
           },
           "required": [
             "kind",
+            "bot_id",
             "lead",
             "message",
-            "request"
+            "request",
+            "task"
           ],
           "type": "object"
         },
@@ -1646,6 +1654,17 @@
             }
           ],
           "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
+        },
+        "work_approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent on older daemons: approval is required and cannot be changed."
         }
       },
       "required": [
@@ -1871,6 +1890,31 @@
       },
       "required": [
         "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelWorkApprovalParams": {
+      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`].",
+      "properties": {
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "The current revision from [`BotChannel::work_approval`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "revision",
+        "required"
       ],
       "type": "object"
     },
@@ -2812,6 +2856,13 @@
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."
         },
+        "request": {
+          "description": "The original human message, quoted for display on newer daemons.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task": {
           "description": "All of it, word for word, with its line breaks.",
           "type": "string"
@@ -2821,6 +2872,23 @@
         "folder",
         "task",
         "mode"
+      ],
+      "type": "object"
+    },
+    "BotWorkApproval": {
+      "description": "Whether each new work request needs its own private owner decision.",
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque, valid only for this bot, channel link and preference.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "required",
+        "revision"
       ],
       "type": "object"
     },
@@ -34363,6 +34431,14 @@
     "rho/bot/channel/remove": {
       "params": {
         "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/work_approval": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWorkApprovalParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
