@@ -715,7 +715,11 @@ fn interactive_auth_unavailable(
         Err(error) if is_interactive_startup_unavailable_error(&error) => {
             Ok(Some(error.to_string()))
         }
-        Err(error) => Err(error.into()),
+        Err(error) => Err(cli_config::naming_login(
+            error.into(),
+            &chosen.provider,
+            &chosen.auth,
+        )),
     }
 }
 

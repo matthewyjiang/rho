@@ -15,8 +15,9 @@ use std::{
 use rho_protocol::{
     methods::{JobList, SessionAttachQueried, SessionObserve},
     Client, ClientError, Cursor, DaemonNotification, DetachReason, ErrorCode, JobId, JobKind,
-    JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachQuery,
-    SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams, SessionSetup,
+    JobListParams, JobState, JobSummary, ModelOptions, Replay, SessionAttachParams,
+    SessionAttachQuery, SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams,
+    SessionSetup,
 };
 
 use super::{
@@ -138,6 +139,7 @@ async fn attach(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
         client,
         target,
         ending,
+        model,
     }) = followed
     else {
         return Ok(());
@@ -154,7 +156,7 @@ async fn attach(id: &str, view: &mut View, lines: Lines) -> Result<(), Automatio
             _ = signals.recv() => {}
         }
     }
-    ended(ending)
+    ended(ending).map_err(|exit| exit.naming_login(&model.current.provider, &model.auth))
 }
 
 /// What [`follow`] followed to an end.
@@ -162,6 +164,9 @@ struct Followed {
     client: Client,
     target: Target,
     ending: Ending,
+    /// The model the session was on as it was attached. A turn that ended
+    /// before may have run on another, which its end does not say.
+    model: ModelOptions,
 }
 
 /// Follows what `id` names until its turn ends. `None` for a run that
@@ -210,12 +215,14 @@ async fn follow(
         }
     };
     view.started(&session, &response.workspace)?;
+    let model = response.options.model.clone();
     let (mut follow, ending) = Follow::attached(&response);
     if let Some(ending) = ending {
         return Ok(Some(Followed {
             client,
             target,
             ending,
+            model,
         }));
     }
     let mut terminal = view.terminal(&target, lines)?;
@@ -305,6 +312,7 @@ async fn follow(
                 client,
                 target,
                 ending,
+                model,
             }));
         }
     }

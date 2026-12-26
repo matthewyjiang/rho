@@ -673,8 +673,10 @@ impl App {
         {
             return false;
         }
-        self.info.services.auth_unavailable =
-            Some(registry::missing_credentials_error(&target.provider).to_string());
+        self.info.services.auth_unavailable = Some(super::daemon_failure::with_login_command(
+            registry::missing_credentials_error(&target.provider).to_string(),
+            &target.provider,
+        ));
         true
     }
 

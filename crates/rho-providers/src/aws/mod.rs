@@ -84,7 +84,7 @@ pub(crate) fn resolve_region(
 ) -> Result<String, ModelError> {
     let region = configured.or_else(|| env.region()).ok_or_else(|| {
         ModelError::SignIn(
-            "no AWS region for Bedrock; choose one with /login aws-bedrock or set AWS_REGION"
+            "no AWS region for Bedrock; choose one when you sign in to AWS Bedrock, or set AWS_REGION"
                 .into(),
         )
     })?;

@@ -192,14 +192,18 @@ async fn start(
                     | ErrorCode::ModelRequired
                     | ErrorCode::PermissionModeUnsupported,
                 ) => AutomationExit::configuration(message),
-                // As a turn that failed on its credentials exits.
-                Some(ErrorCode::SignInRequired) => AutomationExit::authentication(message),
+                // As a turn that failed on its credentials exits. The refusal
+                // does not say which provider the session would run on.
+                Some(ErrorCode::SignInRequired) => AutomationExit::authentication(format!(
+                    "{message}. To sign in from a shell, run `rho login <provider>`"
+                )),
                 _ => AutomationExit::other(message),
             }
         })?;
     crate::worktree::require(worktree, opened.worktree.as_ref())
         .map_err(|error| AutomationExit::configuration(error.to_string()))?;
     let session = opened.session;
+    let model = opened.options.model;
     let prompted = client
         .request::<SessionPrompt>(&SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
@@ -227,7 +231,7 @@ async fn start(
             .turn_ended()
             .map(|outcome| automation::outcome_exit(&outcome))
         {
-            Some(Err(exit)) => exit,
+            Some(Err(exit)) => exit.naming_login(&model.current.provider, &model.auth),
             _ => AutomationExit::other(format!("could not start the turn: {error}")),
         }
     })?;

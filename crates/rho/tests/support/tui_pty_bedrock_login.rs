@@ -1,4 +1,5 @@
-//! Leaving rho during Bedrock's AWS login.
+//! Bedrock's AWS login in the TUI: leaving rho during it, and a turn after it
+//! expired.
 
 use std::path::PathBuf;
 
@@ -8,6 +9,15 @@ use rho_tui_pty::{
 };
 
 use super::acp_e2e;
+
+/// Installs an `aws` with `body` and returns its folder.
+fn stand_in_aws(home: &IsolatedHome, body: &str) -> PathBuf {
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let aws = bin.join("aws");
+    write_program(&aws, &format!("#!/bin/sh\n{body}\n"));
+    bin
+}
 
 // Covers: submitting the region starts the AWS login at once, which saves
 // the new profile for the daemon, and quitting rho while the AWS CLI still
@@ -26,10 +36,7 @@ fn quitting_during_an_aws_login_puts_back_the_profile() {
     };
     let before = table();
 
-    let bin = home.path().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let aws = bin.join("aws");
-    write_program(&aws, "#!/bin/sh\nexec sleep 1000\n");
+    let bin = stand_in_aws(&home, "exec sleep 1000");
     let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,
@@ -62,4 +69,59 @@ fn quitting_during_an_aws_login_puts_back_the_profile() {
 
     harness.quit_with_ctrl_c().unwrap();
     assert_eq!(table(), before);
+}
+
+// Covers: a turn that fails because the AWS login expired names the TUI's own
+// command to sign in again, which the daemon's message leaves to its clients.
+// Owner: TUI rows of failed turns
+#[test]
+fn a_turn_after_the_aws_login_expired_names_the_login_command() {
+    let home = IsolatedHome::new().unwrap();
+    std::fs::write(
+        &home.config_path,
+        r#"web_search.mode = "off"
+
+[model]
+provider = "aws-bedrock"
+model = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+auth = "aws-login"
+
+[providers.aws-bedrock]
+region = "us-west-2"
+profile = "work"
+
+[behavior]
+credential_store = "file"
+permission_mode = "bypass"
+"#,
+    )
+    .unwrap();
+    let bin = stand_in_aws(
+        &home,
+        "echo 'Error when retrieving token from sso: Token has expired and refresh failed' >&2; exit 255",
+    );
+    let mut plan = RhoLaunchPlan::matrix(
+        PathBuf::from(env!("CARGO_BIN_EXE_rho")),
+        &home,
+        // Wide enough that the row does not wrap.
+        PtySize {
+            rows: 28,
+            cols: 200,
+        },
+    )
+    .with_env("PATH", acp_e2e::path_with_fake(&bin));
+    // The turn must reach Bedrock's provider, not the fixture one.
+    plan.env.retain(|(name, _)| name != "RHO_TUI_TEST_MODE");
+    let mut harness = PtyHarness::spawn_named(&plan, "bedrock_login_expired").unwrap();
+    harness
+        .wait_for_text("Type a message", WaitTimeout::secs(20, "startup"))
+        .unwrap();
+    harness.submit_text("hello").unwrap();
+    harness
+        .wait_for_text(
+            "expired. Sign in to AWS Bedrock again. To sign in, run /login aws-bedrock",
+            WaitTimeout::secs(20, "the failed turn"),
+        )
+        .unwrap();
+    harness.quit_with_ctrl_c().unwrap();
 }

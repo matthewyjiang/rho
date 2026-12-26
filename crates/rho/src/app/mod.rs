@@ -119,4 +119,4 @@ pub(crate) use session_options::{
     reasoning_to_wire, DraftOptions, LaunchFlag, ModelIds, OfferedModels, SettingOrigin,
     SettingOrigins,
 };
-pub(crate) use session_runtime::SettingChangeError;
+pub(crate) use session_runtime::{client_says_how_to_sign_in, SettingChangeError};

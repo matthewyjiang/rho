@@ -66,7 +66,9 @@ For an AWS login, the command runs without a shell, with the whole environment o
 
 Rho caches the exported credentials until five minutes before their `Expiration`. When Bedrock refuses a request with HTTP 401, Rho forgets them, so the next request exports again. A daemon session runs the CLI with its client's environment, not the daemon's.
 
-If the AWS CLI is missing, the export fails (for example because an IAM Identity Center session expired), or no region is set, the turn fails with a message that says which. For a failed export the message has the command, its exit status, and whether the SSO session expired, but not what the AWS CLI printed, which may hold a secret. Run `aws sts get-caller-identity --profile <profile>` in a terminal to see that. A request Bedrock refuses (HTTP 401 or 403, as for a model the role may not invoke) says so instead. Run `/login aws-bedrock` to sign in again.
+If the AWS CLI is missing, the export fails (for example because an IAM Identity Center session expired), or no region is set, the turn fails with a message that says which. For an expired IAM Identity Center session it says that the AWS login expired. For another failed export it has the command and its exit status, but not what the AWS CLI printed, which may hold a secret. Run `aws sts get-caller-identity --profile <profile>` in a terminal to see that. A request Bedrock refuses (HTTP 401 or 403, as for a model the role may not invoke) says so instead.
+
+The message is the same in every client and says to sign in to AWS Bedrock again. Rho in a terminal adds how: `/login aws-bedrock` in the TUI, `rho login aws-login` (or `rho login aws-bedrock-api-key`) for `rho run` and `rho attach`. Another client has its own sign-in for the provider.
 
 ## Permissions
 

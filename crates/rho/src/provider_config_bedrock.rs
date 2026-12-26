@@ -22,21 +22,37 @@ pub(crate) struct BedrockConfig {
     profile: Option<String>,
 }
 
+/// A setting of the table that cannot be one. Its `Display` is for whoever
+/// filled it in, which a form asks for by `name`; [`ConfigError`]'s is for
+/// whoever wrote `config.toml`, and names the key.
+#[derive(Debug, thiserror::Error)]
+#[error("{name} {problem}")]
+pub(super) struct Misfit {
+    key: &'static str,
+    name: &'static str,
+    problem: &'static str,
+}
+
+impl From<Misfit> for ConfigError {
+    fn from(Misfit { key, problem, .. }: Misfit) -> Self {
+        Self::at(key, problem)
+    }
+}
+
 impl BedrockConfig {
     pub(super) const NAME: &'static str = "aws-bedrock";
 
-    pub(super) fn resolve(partial: PartialBedrockConfig) -> Result<Self, ConfigError> {
+    pub(super) fn resolve(partial: PartialBedrockConfig) -> Result<Self, Misfit> {
         let region = partial
             .region
             .map(|region| {
                 let region = region.trim().to_owned();
                 rho_providers::providers::bedrock_runtime_url(&region)
                     .map(|endpoint| (region, endpoint))
-                    .map_err(|_| {
-                        ConfigError::at(
-                            "providers.aws-bedrock.region",
-                            "must be an AWS region such as us-east-1",
-                        )
+                    .map_err(|_| Misfit {
+                        key: "providers.aws-bedrock.region",
+                        name: "the AWS region",
+                        problem: "must look like us-east-1",
                     })
             })
             .transpose()?;
@@ -47,10 +63,11 @@ impl BedrockConfig {
                 // The name becomes a CLI argument; one that looks like a flag
                 // would change the command.
                 if profile.is_empty() || profile.starts_with('-') {
-                    Err(ConfigError::at(
-                        "providers.aws-bedrock.profile",
-                        "must be the name of an AWS CLI profile",
-                    ))
+                    Err(Misfit {
+                        key: "providers.aws-bedrock.profile",
+                        name: "the AWS profile",
+                        problem: "must be the name of an AWS CLI profile",
+                    })
                 } else {
                     Ok(profile)
                 }
@@ -89,6 +106,16 @@ pub(crate) struct PartialBedrockConfig {
     profile: Option<String>,
 }
 
+impl PartialBedrockConfig {
+    /// Refuses a setting that cannot be one, in the words of whoever filled
+    /// it in.
+    pub(crate) fn check(self) -> Result<(), String> {
+        BedrockConfig::resolve(self)
+            .map(drop)
+            .map_err(|misfit| misfit.to_string())
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct PersistedBedrockConfig<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,11 +148,7 @@ impl ProviderConfigs {
         profile: Option<&str>,
         region: &str,
     ) -> Result<(), ConfigError> {
-        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
-            region: Some(region.to_owned()),
-            profile: profile.map(str::to_owned),
-        })?);
-        Ok(())
+        self.set_bedrock(profile.map(str::to_owned), region)
     }
 
     /// Records the region a Bedrock API key's requests go to, keeping any
@@ -135,10 +158,18 @@ impl ProviderConfigs {
             .aws_bedrock
             .as_ref()
             .and_then(|bedrock| bedrock.profile.clone());
-        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
+        self.set_bedrock(profile, region)
+    }
+
+    /// Records what a sign-in was given, refusing it in the sign-in's words.
+    fn set_bedrock(&mut self, profile: Option<String>, region: &str) -> Result<(), ConfigError> {
+        let given = PartialBedrockConfig {
             region: Some(region.to_owned()),
             profile,
-        })?);
+        };
+        let bedrock = BedrockConfig::resolve(given)
+            .map_err(|misfit| ConfigError::unkeyed(misfit.to_string()))?;
+        self.aws_bedrock = Some(bedrock);
         Ok(())
     }
 

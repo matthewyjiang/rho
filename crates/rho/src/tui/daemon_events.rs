@@ -32,7 +32,7 @@ use rho_protocol::{
     display::{Presentation, ToolCard},
     InputRequest, InputRequestId, JobState, LoginId, LoginOutcome, LoginPrompt, MessageId,
     MessageOrigin, Replay, SessionEvent, SessionId, SteerId, ToolCallUpdate, ToolContent, ToolKind,
-    TurnId, TurnOutcome,
+    TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::{SteeringId, ToolCallId};
 
@@ -308,6 +308,9 @@ pub(super) enum DaemonView {
     /// the card an in-process turn shows for it.
     Card(Box<rho_protocol::display::NotificationCard>),
     Error(String),
+    /// The turn that just ran failed for want of a sign-in, which its row
+    /// says how to do here ([`super::daemon_failure::failed_turn`]).
+    SignInFailed(TurnError),
 }
 
 /// A step of an interactive login the daemon runs for the TUI.
@@ -945,7 +948,12 @@ impl DaemonEvents {
             }
             TurnOutcome::Failed { error } => {
                 self.failure = Some((turn, error.message.clone()));
-                vec![DaemonView::Error(error.message)]
+                // One of history may be of a model the session since left.
+                let history = self.reset && self.replay_end.is_some();
+                vec![match error.kind {
+                    TurnErrorKind::Authentication if !history => DaemonView::SignInFailed(error),
+                    _ => DaemonView::Error(error.message),
+                }]
             }
             // `Unknown`, or an outcome a newer daemon sends.
             _ => Vec::new(),

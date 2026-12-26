@@ -269,7 +269,8 @@ fn a_refused_save_gives_only_places_the_file_has() {
 // Covers: `aws-bedrock` maps to `[providers.aws-bedrock]`, as `ollama` maps
 // to its own table, so a frontend can set Bedrock's profile and region: a
 // put writes and lists it, one the loader would refuse (a profile that reads
-// as a flag, a field it does not know) is refused by entry, and a remove
+// as a flag, a region that is not one, a field it does not know) is refused
+// by entry, in the words of a form, and a remove
 // turns Bedrock off.
 // Owner: config tables.
 #[test]
@@ -295,9 +296,21 @@ fn aws_bedrock_has_a_profile_of_its_own() {
             json!({"profile": "work", "region": "us-west-2"})
         )]
     );
-    for refused in [
-        json!({"profile": "--debug"}),
-        json!({"region": "us-west-2", "access_key": "x"}),
+    let misfit = |message: &str| {
+        Some(ChangeError::Refused(vec![ConfigError::at(
+            "providers.aws-bedrock",
+            message,
+        )]))
+    };
+    for (refused, expected) in [
+        (
+            json!({"profile": "--debug"}),
+            misfit("the AWS profile must be the name of an AWS CLI profile"),
+        ),
+        (
+            json!({"region": "US East"}),
+            misfit("the AWS region must look like us-east-1"),
+        ),
     ] {
         let mut doc = ConfigDocument::parse(&written).unwrap();
         let result = apply_table_changes(
@@ -305,12 +318,18 @@ fn aws_bedrock_has_a_profile_of_its_own() {
             EditableTable::Providers,
             &[put("aws-bedrock", refused.clone())],
         );
-        assert!(
-            format!("{:?}", result.err()).contains("aws-bedrock"),
-            "{refused}"
-        );
+        assert_eq!(result.err(), expected, "{refused}");
         assert_eq!(doc.text(), written, "{refused}");
     }
+    let mut doc = ConfigDocument::parse(&written).unwrap();
+    let unknown = json!({"region": "us-west-2", "access_key": "x"});
+    let result = apply_table_changes(
+        &mut doc,
+        EditableTable::Providers,
+        &[put("aws-bedrock", unknown)],
+    );
+    assert!(format!("{:?}", result.err()).contains("aws-bedrock"));
+    assert_eq!(doc.text(), written);
     assert_eq!(
         applied(&written, EditableTable::Providers, &[remove("aws-bedrock")]),
         ""

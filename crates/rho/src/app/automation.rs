@@ -42,7 +42,7 @@ use crate::{
 
 mod terminal;
 
-pub(super) use terminal::{outcome_exit, CUT_OFF};
+pub(super) use terminal::{outcome_exit, with_shell_login, CUT_OFF};
 
 /// Error returned after an automation run has cleaned up and selected a stable exit code.
 #[derive(Clone, Debug)]
@@ -467,10 +467,12 @@ enum RunTerminal {
     },
     Timeout,
     Interrupted(ShutdownSignal),
-    /// The run failed with `error`, which clients are told as `turn`.
+    /// The run failed with `error`, which clients are told as `turn` and
+    /// whoever ran it as `exit`.
     Failed {
         error: anyhow::Error,
         turn: TurnError,
+        exit: AutomationExit,
     },
 }
 
@@ -488,10 +490,15 @@ impl RunTerminal {
             PromptEnd::Stopped(StopCause::Cancelled) => {
                 unreachable!("rho run's stops have no parent cancel")
             }
-            PromptEnd::Failed(error) => Self::Failed {
-                turn: terminal::turn_error(&error, selection),
-                error,
-            },
+            PromptEnd::Failed(error) => {
+                let turn = terminal::turn_error(&error, selection);
+                let exit = terminal::failure(&error, turn.clone());
+                let exit = match &selection.conversation_model {
+                    Some(chosen) => exit.naming_login(&chosen.provider, &chosen.auth),
+                    None => exit,
+                };
+                Self::Failed { error, turn, exit }
+            }
         }
     }
 
@@ -542,8 +549,7 @@ fn emit_and_exit_terminal(
             };
             (end, Err(interrupted.into()))
         }
-        RunTerminal::Failed { error, turn } => {
-            let exit = terminal::failure(&error, turn);
+        RunTerminal::Failed { error, exit, .. } => {
             if exit.end.reason == TerminalReason::ProviderError {
                 print_provider_diagnostic(&error);
             }

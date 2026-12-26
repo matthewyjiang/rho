@@ -2,7 +2,7 @@ use std::io;
 
 use rho_protocol::{AnswerStop, TurnOutcome};
 
-use super::{outcome_exit, prompt_from_reader};
+use super::{outcome_exit, prompt_from_reader, AutomationExit};
 
 #[test]
 fn prompt_requires_input() {
@@ -29,5 +29,37 @@ fn only_a_filtered_answer_fails_the_run() {
     assert_eq!(
         [AnswerStop::Refusal, AnswerStop::MaxTokens].map(exit),
         [Some(1), None]
+    );
+}
+
+// Covers: a run that failed for want of a sign-in names the shell's command
+// where the shared message leaves it to the client, and only there.
+// Owner: automation exit contract
+#[test]
+fn a_failed_sign_in_names_the_shell_command_the_message_leaves_out() {
+    let told = |exit: AutomationExit, provider, auth| exit.naming_login(provider, auth).to_string();
+    assert_eq!(
+        [
+            told(
+                AutomationExit::authentication("expired"),
+                "aws-bedrock",
+                "aws-login"
+            ),
+            told(
+                AutomationExit::authentication("run /login xai"),
+                "xai",
+                "xai-oauth"
+            ),
+            told(
+                AutomationExit::other("disk full"),
+                "aws-bedrock",
+                "aws-login"
+            ),
+        ],
+        [
+            "expired. To sign in, run `rho login aws-login`",
+            "run /login xai",
+            "disk full",
+        ]
     );
 }

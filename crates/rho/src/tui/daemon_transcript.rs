@@ -10,6 +10,7 @@ use super::{
     activity::ActivityPhase,
     bot_talk::Speaker,
     daemon_events::{DaemonView, Moved, Rest, TurnState},
+    daemon_failure::failed_turn,
     handoff_display,
     notifications::Notification,
     program_status::ProgramStatus,
@@ -387,6 +388,11 @@ impl App {
                 }
                 DaemonView::Error(text) => {
                     self.finish_streams();
+                    self.insert_entry(&Entry::Error(text));
+                }
+                DaemonView::SignInFailed(error) => {
+                    self.finish_streams();
+                    let text = failed_turn(error, &self.info.runtime.provider);
                     self.insert_entry(&Entry::Error(text));
                 }
             }

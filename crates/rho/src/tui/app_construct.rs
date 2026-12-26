@@ -37,6 +37,9 @@ impl App {
         let available_auths = Vec::new();
         let mut info = info;
         info.runtime.max_tool_output_lines = info.runtime.max_tool_output_lines.max(1);
+        info.services.auth_unavailable = info.services.auth_unavailable.map(|message| {
+            super::daemon_failure::with_login_command(message, &info.runtime.provider)
+        });
         let initial_status = info
             .services
             .auth_unavailable
