@@ -355,6 +355,9 @@ pub(super) fn detail_due(snapshot: Option<&Snapshot>, now: u64) -> bool {
         return true;
     };
     let detail = &detailed.detail;
+    if matches!(detail.viewer, super::model::Viewer::Unavailable) {
+        return true;
+    }
     let running = detail.checks_to_come()
         || detail
             .checks

@@ -15,14 +15,14 @@ fn glab_headers_and_failure_bodies_do_not_reach_the_reader() {
         )
     };
     assert_eq!(
-        answer("200 OK", true),
+        answer("200 OK", /*success*/ true),
         Ok(Some(Response {
             body: b"body".to_vec(),
             next: Some(2)
         }))
     );
-    assert_eq!(answer("404 Not Found", false), Ok(None));
-    let Err(ReadError::Failed(message)) = answer("403 Forbidden", false) else {
+    assert_eq!(answer("404 Not Found", /*success*/ false), Ok(None));
+    let Err(ReadError::Failed(message)) = answer("403 Forbidden", /*success*/ false) else {
         panic!("a forbidden project is not a missing merge request");
     };
     assert!(!message.contains("secret") && !message.contains("body"));

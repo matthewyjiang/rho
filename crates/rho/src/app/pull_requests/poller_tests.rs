@@ -378,6 +378,31 @@ async fn reads_stop_at_the_budget_floor_until_it_resets() {
     assert_eq!(fixture.forge.take_asked(), vec![details(&[12])]);
 }
 
+// Covers: a failed account lookup warns the watcher and retries even on a quiet MR.
+// Owner: PR poller
+#[tokio::test]
+async fn a_watched_link_reports_paused_comments_until_the_account_recovers() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    let mut detail = open(12, CheckStatus::Passed);
+    detail.viewer = super::super::model::Viewer::Unavailable;
+    fixture.forge.set(detail);
+    inbox.watch(&target(12), NOW).await.unwrap();
+    let warning = |now| {
+        let linked = fixture.service.view(&session, now).linked.remove(0);
+        (
+            linked.watched,
+            linked.trouble.is_some(),
+            inbox.list(now)[0].trouble.is_some(),
+        )
+    };
+    assert_eq!(warning(NOW), (true, true, true));
+    fixture.forge.set(open(12, CheckStatus::Passed));
+    fixture.service.tick(TICK).await;
+    assert_eq!(warning(TICK), (true, false, false));
+}
+
 // Covers: sessions watching one PR share each read, and each gets the news
 // Owner: PR poller
 #[tokio::test]

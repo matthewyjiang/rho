@@ -558,8 +558,8 @@ impl PullRequestInbox {
                     watched: link.watch.is_some(),
                     last_read,
                     trouble: snapshot
-                        .and_then(|snapshot| snapshot.trouble.as_ref())
-                        .map(ToString::to_string),
+                        .and_then(|snapshot| snapshot.link_trouble(link))
+                        .map(|trouble| trouble.to_string()),
                 }
             })
             .collect()
