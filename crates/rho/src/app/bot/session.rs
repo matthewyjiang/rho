@@ -486,7 +486,7 @@ impl ChannelSession {
         let Inner { bots, channel, .. } = &*self.0;
         let stopped = bots.stop_work(*channel, ask, session.trim());
         stopped.map_err(|why| format!("Not stopped: {}.", why_not(why)))?;
-        Ok("It is being stopped. You are told once it has.".to_owned())
+        Ok("It is being stopped, and you are told once it has. If it had started workflows or other sessions, those go on: say so, and don't say that everything stopped.".to_owned())
     }
 
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
