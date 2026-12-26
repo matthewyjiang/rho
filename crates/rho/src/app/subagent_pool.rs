@@ -133,12 +133,14 @@ pub(crate) trait ChildObserver: Send + Sync {
 /// run's agent starts on its own.
 pub(crate) enum ChildEvent {
     /// The run opened its session, which runs with `options` as the agent
-    /// whose id is `agent`, on `runtime`. Sent once, before any
-    /// [`Self::Session`].
+    /// whose id is `agent`, on `runtime`, told in `hooks` what hooks it
+    /// misses; `None` on an external runtime, which runs none of Rho's. Sent
+    /// once, before any [`Self::Session`].
     Opened {
         options: Box<SessionOptions>,
         agent: String,
         runtime: crate::agent::AgentRuntime,
+        hooks: Option<crate::hooks::Watch>,
     },
     /// One event of the run's session, as the daemon protocol's.
     Session(WireEvent),
@@ -242,6 +244,7 @@ impl ExternalRunFeed {
                 )),
                 agent: identity.agent_id.clone(),
                 runtime: identity.runtime,
+                hooks: None,
             }),
             pending: None,
             mapped: ExternalEvents::default(),

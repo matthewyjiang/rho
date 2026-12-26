@@ -10138,7 +10138,7 @@
       ]
     },
     "HooksConfigSetParams": {
-      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the\nwhole file must still load as a session would load it, and a change the\ndaemon refuses leaves the file as it was.",
+      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does, and a\nrefused one leaves the file as it was. Each hook a change puts must load\nas a session would load it, and no other may stop loading. One that did not\nload before may stay as it is, so a file with several wrong hooks can be\nfixed one at a time; [`super::HOOKS_LIST`] names those left, or only the\nfirst for a project's file the client does not trust. A daemon before rho\n3.36 refuses the changes while any hook does not load.",
       "properties": {
         "changes": {
           "description": "Applied in order.",
@@ -10278,7 +10278,7 @@
           "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
         },
         "text": {
-          "description": "The file's new text, written atomically once it loads as a session\nwould load it, which includes finding each hook's program when it is\nnamed by an absolute path. Text that does not load is refused with\n[`crate::ErrorCode::InvalidParams`] naming the problem. Absent or\n`null` deletes the file.",
+          "description": "The file's new text, written atomically when each hook of it loads as\na session would load it, which includes finding a program named by an\nabsolute path. A hook that did not load before may stay as it is, and\n[`super::HOOKS_LIST`] names it; a daemon before rho 3.36 refuses that\ntoo. Any other that does not load, or text that is no hooks file, is\nrefused with [`crate::ErrorCode::InvalidParams`] naming the problem.\nAbsent or `null` deletes the file.",
           "type": [
             "string",
             "null"
@@ -21963,7 +21963,7 @@
           "type": "array"
         },
         "missing": {
-          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, on an\nobserve of a session that is neither loaded nor written by a run\nunder way of a subagent or a workflow's agent, and for a run on an\nexternal agent runtime, which runs none of Rho's hooks.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },
