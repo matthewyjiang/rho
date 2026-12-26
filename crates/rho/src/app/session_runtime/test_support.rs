@@ -405,8 +405,6 @@ impl SessionRuntime {
             .to_owned()
     }
 
-    /// The session's live history, for host tests that compare it with what
-    /// was saved.
     pub(in crate::app) fn enable_host_prompt_for_tests(&mut self, root: &Path) {
         let running =
             crate::model_identity::PromptModel::from_sdk_identity(&self.built.provider.identity());
@@ -422,6 +420,8 @@ impl SessionRuntime {
             ));
     }
 
+    /// The session's live history, for host tests that compare it with what
+    /// was saved.
     pub(in crate::app) fn history_for_tests(&self) -> Vec<rho_sdk::model::Message> {
         self.built.session.history()
     }
