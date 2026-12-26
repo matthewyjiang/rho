@@ -445,9 +445,9 @@ impl ChannelSession {
                     .map_err(not_asked_for)?;
                 self.turn().wants_work = true;
                 if !required {
-                    return Ok("Message requested. Only delivery status will be posted.".to_owned());
+                    return Ok("Message requested. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
                 }
-                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. The channel gets delivery status, not the lead's reply.".to_owned());
+                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
             }
             WorkTarget::Project(folder) => folder,
         };

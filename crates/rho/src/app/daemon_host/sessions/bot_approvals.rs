@@ -160,9 +160,9 @@ impl Sessions {
             _ if denied => Ended::Refused,
             bot::Target::Lead { lead, .. } => {
                 let result = match self.lead_recipient(lead).await {
-                    Ok(recipient) => self.deliver_to_lead(&recipient, || {
+                    Ok(recipient) => self.deliver_to_lead(&recipient, |has_reply| {
                         session.change_inputs(|inputs| {
-                            let prompt = deciding.sending().map_err(not_counted)?;
+                            let prompt = deciding.sending(has_reply).map_err(not_counted)?;
                             if let Some(input) = id.take() {
                                 inputs.close_bot_approval(input, Resolution::Answered);
                             }

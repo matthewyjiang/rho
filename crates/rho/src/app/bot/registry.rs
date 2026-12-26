@@ -7,7 +7,7 @@ use std::{
     sync::{atomic::Ordering, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{BotFace, SecretValue};
+use rho_protocol::{BotFace, SecretValue, SessionId};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -94,6 +94,27 @@ impl BotRegistry {
             self.register(&self.legacy.named(identity, record))?;
         }
         Ok(())
+    }
+
+    /// `lead` replies to the message `id` that a bot had sent it. The error is
+    /// for its model.
+    pub(crate) fn lead_replied(
+        &self,
+        lead: &SessionId,
+        id: &str,
+        reply: &str,
+    ) -> Result<(), String> {
+        for bot in self.all() {
+            match bot.lead_replied(lead, id, reply) {
+                Ok(true) => return Ok(()),
+                Err(why @ Refused::NotSaved(_)) => {
+                    tracing::warn!(%why, "could not save a lead's reply");
+                    return Err("The reply could not be saved, so nothing was sent.".to_owned());
+                }
+                Ok(false) | Err(_) => {}
+            }
+        }
+        Err("This request is closed: it had its reply, newer ones took its place, or the channel, its people or its lead changed. Nothing was sent.".to_owned())
     }
 
     fn state_dir(&self) -> &Path {
