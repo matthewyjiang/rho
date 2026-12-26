@@ -9,9 +9,17 @@ use std::{
 };
 
 use rho_protocol as wire;
+use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use crate::app::lost_processes::{LostEnd, LostKind, LostProcess};
+use crate::{
+    app::{
+        lost_processes::{LostEnd, LostKind, LostProcess},
+        lost_subagents::{LostSubagent, SubagentEnd},
+        lost_work::LostWork,
+    },
+    subagent::RunState,
+};
 
 /// How many ended pieces of background work the daemon keeps per session.
 ///
@@ -69,9 +77,9 @@ struct Run {
 pub(crate) struct Sighting {
     work: wire::BackgroundWork,
     started: Instant,
-    /// What a process whose end the agent does not have is to its session.
+    /// What work whose end the agent does not have is to its session.
     untold: Option<LostKind>,
-    /// Someone asked for the process's stop.
+    /// Someone asked for the work's stop.
     stop_asked: bool,
 }
 
@@ -85,16 +93,13 @@ impl Sighting {
         }
     }
 
-    /// Someone asked for the stop of this process, so its session's
-    /// shutdown is not what ends it.
-    pub(crate) fn stop_asked(self) -> Self {
-        Self {
-            stop_asked: true,
-            ..self
-        }
+    /// Whether someone asked for the stop of this work, so that its
+    /// session's shutdown is not what ends it.
+    pub(crate) fn stop_asked(self, stop_asked: bool) -> Self {
+        Self { stop_asked, ..self }
     }
 
-    /// The agent does not have the end of this process, a `kind` of its
+    /// The agent does not have the end of this work, a `kind` of its
     /// session's.
     pub(crate) fn untold(self, kind: LostKind) -> Self {
         Self {
@@ -104,15 +109,16 @@ impl Sighting {
     }
 }
 
-/// A process whose agent has yet to be told how it ended, kept so that a
-/// later daemon tells it (see `app::lost_processes`).
+/// Work whose agent has yet to be told how it ended, kept so that a later
+/// daemon tells it (see `app::lost_work`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Untold {
     kind: LostKind,
     /// The daemon ended it, as it stopped or restarted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     by_daemon: bool,
-    /// A client had asked that the session's results wait for its next turn.
+    /// It waits for the session's next turn: a client had asked that its
+    /// results do, or an idle unload left it untold.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
 }
@@ -157,12 +163,47 @@ impl Entry {
     }
 
     /// What its agent has yet to be told of it, for work no live load has.
-    fn untold_process(&self) -> Option<LostProcess> {
-        use wire::BackgroundStatus as Status;
-        let wire::BackgroundItem::Process { id } = &self.work.item else {
-            return None;
-        };
+    fn untold_work(&self) -> Option<LostWork> {
         let untold = self.untold.filter(|_| self.run.is_none())?;
+        match &self.work.item {
+            wire::BackgroundItem::Process { id } => {
+                Some(LostWork::Process(self.untold_process(id, untold)))
+            }
+            wire::BackgroundItem::Subagent { run, session } => Some(LostWork::Subagent(Box::new(
+                self.untold_subagent(run, session.as_ref(), untold),
+            ))),
+            _ => None,
+        }
+    }
+
+    fn untold_subagent(
+        &self,
+        run: &str,
+        session: Option<&wire::SessionId>,
+        untold: Untold,
+    ) -> LostSubagent {
+        use wire::BackgroundStatus as Status;
+        let end = match self.work.status {
+            _ if untold.by_daemon => SubagentEnd::ByDaemon,
+            Status::Completed => SubagentEnd::Finished(RunState::Ok),
+            Status::Failed => SubagentEnd::Finished(RunState::Error),
+            Status::Cancelled => SubagentEnd::Finished(RunState::Stopped),
+            Status::Running | Status::Lost | Status::Unknown => SubagentEnd::OutOfSight,
+            _ => SubagentEnd::OutOfSight,
+        };
+        let session = session.map(|session| SessionId::from_string(session.to_string()));
+        LostSubagent {
+            run: run.to_owned(),
+            task: self.work.title.clone(),
+            session: session.and_then(Result::ok),
+            held: untold.held,
+            end,
+            saved: None,
+        }
+    }
+
+    fn untold_process(&self, id: &str, untold: Untold) -> LostProcess {
+        use wire::BackgroundStatus as Status;
         let end = match self.work.status {
             _ if untold.by_daemon => LostEnd::ByDaemon { at: self.ended_at },
             Status::Completed => LostEnd::Exited(self.work.exit_code),
@@ -173,13 +214,13 @@ impl Entry {
             Status::Running | Status::Lost | Status::Unknown => LostEnd::OutOfSight,
             _ => LostEnd::OutOfSight,
         };
-        Some(LostProcess {
-            id: id.clone(),
+        LostProcess {
+            id: id.to_owned(),
             command: self.work.title.clone(),
             kind: untold.kind,
             held: untold.held,
             end,
-        })
+        }
     }
 
     /// Its agent has its end, or no later daemon is to tell it.
@@ -248,7 +289,10 @@ impl Record {
     /// reconfigure replaced, ended out of sight. Whether that changed the
     /// record.
     ///
-    /// A process it saw end stays untold while its sightings say so, for a
+    /// A subagent that its session's shutdown ended is listed lost, as nobody
+    /// cancelled it.
+    ///
+    /// Work it saw end stays untold while its sightings say so, for a
     /// later daemon to tell. One the tools keep no more is dropped with its
     /// result, as ever.
     pub(super) fn observe(&mut self, load: LoadId, sightings: &[Sighting], now: u64) -> bool {
@@ -261,9 +305,16 @@ impl Record {
             stop_asked,
         } in sightings
         {
+            // Nobody asked for its stop, so its session's shutdown ended it.
+            let by_daemon = work.status == wire::BackgroundStatus::Cancelled && !stop_asked;
+            let mut work = work.clone();
+            if by_daemon && matches!(work.item, wire::BackgroundItem::Subagent { .. }) {
+                work.status = wire::BackgroundStatus::Lost;
+            }
+            let ended_at = (work.status != wire::BackgroundStatus::Lost).then_some(now);
             let untold_end = untold.map(|kind| Untold {
                 kind,
-                by_daemon: work.status == wire::BackgroundStatus::Cancelled && !stop_asked,
+                by_daemon,
                 held: self.held,
             });
             let Some(key) = WorkKey::of(&work.item) else {
@@ -281,15 +332,15 @@ impl Record {
             match (running, work.status.is_running()) {
                 (Some(at), true) => {
                     let entry = &mut self.running[at];
-                    if entry.work != *work {
-                        entry.work = work.clone();
+                    if entry.work != work {
+                        entry.work = work;
                         changed = true;
                     }
                 }
                 (Some(at), false) => {
                     let mut entry = self.running.remove(at);
-                    entry.work = work.clone();
-                    entry.ended_at = Some(now);
+                    entry.work = work;
+                    entry.ended_at = ended_at;
                     entry.untold = untold_end;
                     if entry.untold.is_none() {
                         entry.run = None;
@@ -306,9 +357,9 @@ impl Record {
                         continue;
                     }
                     let entry = Entry {
-                        work: work.clone(),
+                        work,
                         started_at: now,
-                        ended_at: (!running).then_some(now),
+                        ended_at: ended_at.filter(|_| !running),
                         untold: untold_end,
                         run: (running || untold.is_some()).then(|| run.clone()),
                     };
@@ -346,6 +397,22 @@ impl Record {
         self.lose(of_load, phase) || settled
     }
 
+    /// `load` is about to go while the daemon runs on: the ends of its work
+    /// the agent was not told of wait for its next turn, and wake nobody.
+    /// Returns them.
+    pub(super) fn keep_untold(&mut self, load: LoadId) -> Vec<LostWork> {
+        let mut kept = Vec::new();
+        for entry in &mut self.ended {
+            let of_load = entry.run.as_ref().is_some_and(|run| run.load == load);
+            if let Some(untold) = entry.untold.as_mut().filter(|_| of_load) {
+                untold.held = true;
+                entry.run = None;
+                kept.extend(entry.untold_work());
+            }
+        }
+        kept
+    }
+
     /// Whether a client asked that the session's results wait for its next
     /// turn, which a later daemon keeps to for what this one leaves untold,
     /// an earlier one's included. Whether that changed the record.
@@ -369,19 +436,19 @@ impl Record {
         self.woken
     }
 
-    /// The processes the agent has yet to be told of that no live load has.
-    pub(super) fn untold(&self) -> Vec<LostProcess> {
+    /// The work the agent has yet to be told of that no live load has.
+    pub(super) fn untold(&self) -> Vec<LostWork> {
         let entries = self.ended.iter().chain(&self.running);
-        entries.filter_map(Entry::untold_process).collect()
+        entries.filter_map(Entry::untold_work).collect()
     }
 
-    /// The agent was told of `processes`. Whether that changed the record.
-    pub(super) fn tell(&mut self, processes: &[LostProcess]) -> bool {
+    /// The agent was told of `work`. Whether that changed the record.
+    pub(super) fn tell(&mut self, work: &[LostWork]) -> bool {
         let mut changed = false;
         for entry in self.running.iter_mut().chain(&mut self.ended) {
             let is_told = entry
-                .untold_process()
-                .is_some_and(|untold| processes.iter().any(|told| told.id == untold.id));
+                .untold_work()
+                .is_some_and(|untold| work.iter().any(|told| told.is_same(&untold)));
             if is_told {
                 entry.untold = None;
                 changed = true;

@@ -13,7 +13,7 @@ use super::{
         initialize_index, insert_parent_lock_for_test, unix_timestamp_secs, PARENT_LOCK_TTL_SECS,
     },
     is_trusted_directory, list_workspace_runs_in_root, reserve_run_directory_in_root as reserve_at,
-    resolve_run_directory_in_root, RunIndexCleanup, RunPlacement,
+    resolve_run_directory_in, RunIndexCleanup, RunPlacement,
 };
 use crate::session::Session;
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ fn scan_fallback_resolves_one_nested_run() {
     let directory = create_session_subagents(temp.path()).join("123abc");
     fs::create_dir_all(&directory).unwrap();
     assert_eq!(
-        resolve_run_directory_in_root(temp.path(), "123abc").unwrap(),
+        resolve_run_directory_in(temp.path(), "123abc").unwrap(),
         directory
     );
 
@@ -71,13 +71,13 @@ fn scan_fallback_resolves_one_nested_run() {
     for _ in 0..2 {
         fs::create_dir_all(create_session_subagents(ambiguous.path()).join("123abc")).unwrap();
     }
-    assert!(resolve_run_directory_in_root(ambiguous.path(), "123abc").is_err());
+    assert!(resolve_run_directory_in(ambiguous.path(), "123abc").is_err());
 
     let legacy = TempDir::new().unwrap();
     let directory = legacy.path().join("subagents/654321");
     fs::create_dir_all(&directory).unwrap();
     assert_eq!(
-        resolve_run_directory_in_root(legacy.path(), "654321").unwrap(),
+        resolve_run_directory_in(legacy.path(), "654321").unwrap(),
         directory
     );
 }
@@ -101,11 +101,11 @@ fn an_indexed_run_resolves_through_another_spelling_of_the_home() {
 
     assert_eq!(
         (
-            resolve_run_directory_in_root(&linked, &id).unwrap(),
+            resolve_run_directory_in(&linked, &id).unwrap(),
             workspace_ids(&linked, &real),
         ),
         (
-            resolve_run_directory_in_root(&real, &id).unwrap(),
+            resolve_run_directory_in(&real, &id).unwrap(),
             std::collections::BTreeSet::from([id]),
         )
     );
@@ -373,7 +373,7 @@ fn scan_ignores_symlinked_session_ancestors() {
     fs::create_dir_all(&sessions_root).unwrap();
     symlink(outside.path(), sessions_root.join("linked-workspace")).unwrap();
 
-    let error = resolve_run_directory_in_root(temp.path(), "abcdef").unwrap_err();
+    let error = resolve_run_directory_in(temp.path(), "abcdef").unwrap_err();
     assert!(error.to_string().contains("unknown delegated run"));
 }
 
@@ -391,7 +391,7 @@ fn stale_index_row_falls_through_to_legacy_global() {
     fs::create_dir_all(&legacy).unwrap();
 
     assert_eq!(
-        resolve_run_directory_in_root(temp.path(), "abcdef").unwrap(),
+        resolve_run_directory_in(temp.path(), "abcdef").unwrap(),
         legacy
     );
 }
@@ -560,7 +560,7 @@ fn v3_index_upgrades_and_hides_unscoped_rows_from_the_picker() {
 
     assert!(workspace_ids(temp.path(), cwd.path()).is_empty());
     assert_eq!(
-        resolve_run_directory_in_root(temp.path(), "eeeeee").unwrap(),
+        resolve_run_directory_in(temp.path(), "eeeeee").unwrap(),
         directory
     );
 }
@@ -588,7 +588,7 @@ fn reserve_running(
 }
 
 fn write_terminal(rho_root: &Path, id: &str, state: crate::subagent::RunState) {
-    let directory = resolve_run_directory_in_root(rho_root, id).unwrap();
+    let directory = resolve_run_directory_in(rho_root, id).unwrap();
     crate::subagent::write_status(
         &directory.join(crate::subagent::RESULT_FILE_NAME),
         &crate::subagent::RunStatus {

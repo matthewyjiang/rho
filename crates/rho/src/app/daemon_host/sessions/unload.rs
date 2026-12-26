@@ -226,6 +226,9 @@ impl Sessions {
                 Err(_) => tracing::warn!("could not retire discarded session uploads"),
             }
         }
+        if saved {
+            session.background.keep_untold();
+        }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
         }

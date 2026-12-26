@@ -20,25 +20,26 @@
 //! late never writes over a newer one's, and each owns the runs it saw
 //! start, so neither marks the other's lost.
 //!
-//! The record also says which processes the session's agent has yet to be
-//! told of. What a daemon leaves untold as it stops, restarts or dies, the
-//! next one tells the agent ([`BackgroundHistory::lost`]). What goes while
-//! the daemon runs on, as a result nothing would deliver with an idle
-//! session's unload, is told to nobody.
+//! The record also says which processes and subagents the session's agent
+//! has yet to be told of. What a daemon leaves untold as it stops, restarts or
+//! dies, the next one tells the agent ([`BackgroundHistory::lost`]). An end
+//! still untold as an idle session is unloaded waits there too, for the
+//! session's next turn ([`LoadHistory::keep_untold`]). What else goes while
+//! the daemon runs on is told to nobody.
 //!
 //! And it notes, before a daemon wakes the session for a lost task, that it
 //! does ([`BackgroundHistory::try_wake`]). An orderly stop or a person's
 //! prompt takes that back; an agent's does not, as two agents could keep each
-//! other at it with no person there. A daemon that finds it there came after one that crashed since,
-//! maybe for what the woken session did, and does not wake it again: it would
-//! crash and start over without end.
+//! other at it with no person there. A daemon that finds it there came after
+//! one that crashed since, maybe for what the woken session did, and does not
+//! wake it again: it would crash and start over without end.
 
 mod record;
 
 use std::{
     collections::HashMap,
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, Weak,
@@ -52,10 +53,13 @@ pub(crate) use self::record::Sighting;
 use self::record::{DaemonPhase, InFlight, LoadId, Record};
 use crate::{
     app::{
-        lost_processes::{LostInbox, LostProcess},
+        lost_subagents::{LostSubagent, SavedRun},
+        lost_work::{LostInbox, LostWork},
         session_files::SessionFiles,
     },
     config_writer::WriteDurability,
+    session::Session as StoredSession,
+    subagent,
 };
 
 /// The format of a record file. A change to [`Record`]'s shape that an
@@ -68,6 +72,8 @@ const RECORD_VERSION: u32 = 1;
 pub(super) struct BackgroundHistory(Arc<Shared>);
 
 struct Shared {
+    /// Where subagents' runs are kept.
+    rho_home: PathBuf,
     /// `None` when the directory could not be made: records then live only
     /// as long as their session is loaded.
     files: Option<SessionFiles>,
@@ -119,22 +125,25 @@ struct State {
 /// loaded. Dropping it, as the session leaves, marks the runs the load saw
 /// running and never saw end ended out of sight.
 pub(super) struct LoadHistory {
+    shared: Arc<Shared>,
     history: Arc<SessionHistory>,
     load: LoadId,
 }
 
 impl BackgroundHistory {
-    /// The records in the daemon's `state_dir`. A directory that cannot be
-    /// made is logged, and the records are kept in memory only.
-    pub(super) fn open(state_dir: &Path) -> Self {
-        let dir = state_dir.join("background");
+    /// The records in the state dir of the daemon of `rho_home`. A directory
+    /// that cannot be made is logged, and the records are kept in memory
+    /// only.
+    pub(super) fn open(rho_home: &Path) -> Self {
+        let dir = rho_home.join("daemon/background");
         let files = SessionFiles::open(dir, RECORD_VERSION, "ended background work records")
             .inspect_err(|error| {
-                let dir = state_dir.display();
-                tracing::warn!(%dir, %error, "could not open the ended background work records");
+                let home = rho_home.display();
+                tracing::warn!(%home, %error, "could not open the ended background work records");
             })
             .ok();
         Self(Arc::new(Shared {
+            rho_home: rho_home.to_path_buf(),
             files,
             loads: Mutex::default(),
             lost: Mutex::default(),
@@ -167,7 +176,7 @@ impl BackgroundHistory {
         }
         let lost = self.0.lost_of(&mut lost, session);
         // A turn took it, or the session was deleted.
-        if !lost.inbox.has_task() {
+        if !lost.inbox.has_waking() {
             return false;
         }
         match lost.wake {
@@ -225,15 +234,26 @@ impl BackgroundHistory {
         }
     }
 
-    /// The processes an earlier daemon's end took from `session` that its
-    /// agent has yet to be told of; the same ones for every load.
+    /// The work an earlier daemon's end took from `session`, or an idle
+    /// unload left untold, that its agent has yet to be told of; the same
+    /// ones for every load.
     pub(super) fn lost(&self, session: &SessionId) -> LostInbox {
         let mut lost = self.0.lost();
         self.0.lost_of(&mut lost, session).inbox.clone()
     }
 
-    /// The sessions an earlier daemon's end took a task from that no turn
-    /// took yet. Reads every session's file.
+    /// Reads what the runs of `session`'s lost subagents last wrote of
+    /// themselves, for the turn that tells of them. Blocks on the disk.
+    pub(super) fn read_lost_runs(&self, session: &SessionId) {
+        // The files are read with no lock held.
+        let inbox = self.lost(session);
+        let mut subagents = inbox.subagents();
+        self.0.read_runs(&mut subagents);
+        inbox.set_read(subagents);
+    }
+
+    /// The sessions an earlier daemon's end took a task or a subagent from
+    /// that no turn took yet. Reads every session's file.
     pub(super) fn sessions_with_lost_tasks(&self) -> Vec<SessionId> {
         let Some(files) = &self.0.files else {
             return Vec::new();
@@ -241,12 +261,16 @@ impl BackgroundHistory {
         let with_tasks = files
             .load_all::<Record>()
             .into_iter()
-            .filter(|(_, record)| record.untold().iter().any(LostProcess::wakes))
+            .filter(|(_, record)| record.untold().iter().any(LostWork::wakes))
             .map(|(session, _)| session);
         // The file of one opened since may hold tasks of this daemon's own.
         let opened = self.0.lost();
         with_tasks
-            .filter(|session| opened.get(session).is_none_or(|lost| lost.inbox.has_task()))
+            .filter(|session| {
+                opened
+                    .get(session)
+                    .is_none_or(|lost| lost.inbox.has_waking())
+            })
             .collect()
     }
 
@@ -277,7 +301,11 @@ impl BackgroundHistory {
             }
         };
         let load = LoadId(history.next_load.fetch_add(1, Ordering::Relaxed));
-        LoadHistory { history, load }
+        LoadHistory {
+            shared: Arc::clone(&self.0),
+            history,
+            load,
+        }
     }
 
     /// `rho/session/background/ended` for `session`.
@@ -332,6 +360,43 @@ impl Shared {
             };
             Lost { inbox, wake }
         })
+    }
+
+    /// Fills in what the run of each of `subagents` last wrote of itself, and
+    /// drops its session if nothing was saved there: a run cut off before its
+    /// first step has only the id.
+    fn read_runs(&self, subagents: &mut [LostSubagent]) {
+        for subagent in subagents.iter_mut() {
+            let run = &subagent.run;
+            match subagent::resolve_run_directory_in(&self.rho_home, run) {
+                Ok(directory) => {
+                    let file = directory.join(subagent::RESULT_FILE_NAME);
+                    if let Some(status) = subagent::read_status(&file) {
+                        subagent.set_saved(SavedRun { status, file });
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%run, %error, "could not find a lost subagent's run");
+                }
+            }
+        }
+        let sessions = subagents.iter_mut().map(|subagent| &mut subagent.session);
+        let sessions: Vec<_> = sessions.filter(|session| session.is_some()).collect();
+        let ids: Vec<_> = sessions
+            .iter()
+            .filter_map(|session| Some(session.as_ref()?.to_string()))
+            .collect();
+        // Together, as looking for one that isn't there reads every session.
+        let saved = StoredSession::workspaces_of(&self.rho_home, &ids);
+        for (session, saved) in sessions.into_iter().zip(saved) {
+            match saved {
+                Ok(Some(_)) => {}
+                Ok(None) => *session = None,
+                Err(error) => {
+                    tracing::warn!(%error, "could not look for a lost subagent's session");
+                }
+            }
+        }
     }
 
     fn take_wake_back(&self, session: &SessionId, lost: &mut Lost) {
@@ -406,6 +471,27 @@ impl LoadHistory {
         if state.record.set_held(held) {
             state.save(&self.history.session);
         }
+    }
+
+    /// The load is about to go while the daemon runs on, with the ends of
+    /// its work the agent was not told of: its next turn takes them.
+    pub(super) fn keep_untold(&self) {
+        let session = &self.history.session;
+        // Before the record has them: a first read of its file would take
+        // them too.
+        let inbox = {
+            let mut lost = self.shared.lost();
+            self.shared.lost_of(&mut lost, session).inbox.clone()
+        };
+        let kept = {
+            let mut state = self.history.state();
+            let kept = state.record.keep_untold(self.load);
+            if !kept.is_empty() {
+                state.save(session);
+            }
+            kept
+        };
+        inbox.add(kept);
     }
 }
 

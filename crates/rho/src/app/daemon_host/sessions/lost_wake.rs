@@ -1,5 +1,5 @@
 //! Waking a session for a background task an earlier daemon's end took from
-//! it (see `app::lost_processes`), as the task's exit would have.
+//! it (see `app::lost_work`), as the task's exit would have.
 //!
 //! A session a client opens finds the lost task waiting as it loads, and its
 //! idle watcher starts the turn that takes it (see `idle_wake`). A session
@@ -34,13 +34,28 @@ use crate::{
 };
 
 impl Sessions {
-    /// Lets the processes an earlier daemon took from `session` wake it,
-    /// unless the person is through with it. Call before its idle watcher
-    /// starts.
+    /// Reads what the runs of session `id`'s lost subagents wrote, for the
+    /// turn that tells of them.
+    pub(super) async fn read_lost_runs(&self, id: &SessionId) {
+        let (history, session) = (self.background_history.clone(), id.clone());
+        if !history.lost(id).has_any() {
+            return;
+        }
+        let read = store_blocking("read the runs of lost subagents", move || {
+            history.read_lost_runs(&session);
+            Ok(())
+        });
+        if let Err(error) = read.await {
+            tracing::warn!(session = %id, %error, "could not read the runs of lost subagents");
+        }
+    }
+
+    /// Lets the work the session was not told of wake it, unless the person
+    /// is through with it. Call before its idle watcher starts.
     pub(super) async fn let_lost_wake(&self, session: &LoadedSession) {
-        if let Some(lost) = session.background.lost_processes() {
+        if let Some(lost) = session.background.lost_work() {
             // One without a watcher starts no turn for it.
-            if lost.has_task() && session.idle_wake.is_some() {
+            if lost.has_waking() && session.idle_wake.is_some() {
                 let may_wake =
                     !self.is_through_with(&session.id).await && self.try_wake(&session.id).await;
                 lost.set_may_wake(may_wake);
@@ -110,7 +125,7 @@ impl Sessions {
     async fn open_for_lost_task(&self, id: &SessionId) -> bool {
         // One a client opened meanwhile hears of it itself.
         if self.loaded().contains_key(id)
-            || !self.background_history.lost(id).has_task()
+            || !self.background_history.lost(id).has_waking()
             || self.takes_no_daemon_turns(id)
             || self.is_through_with(id).await
         {

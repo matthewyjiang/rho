@@ -10,7 +10,14 @@ use rho_protocol::{
 };
 
 use super::{DaemonPhase, InFlight, LoadId, Record, Sighting, ENDED_PER_SESSION};
-use crate::app::lost_processes::{LostEnd, LostKind, LostProcess};
+use crate::{
+    app::{
+        lost_processes::{LostEnd, LostKind, LostProcess},
+        lost_subagents::{LostSubagent, SubagentEnd},
+        lost_work::LostWork,
+    },
+    subagent::RunState,
+};
 
 const LOAD: LoadId = LoadId(0);
 
@@ -256,15 +263,15 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
     type Until = fn(&mut Record);
     let task = |status, exit_code| first(process("p1", status, exit_code)).untold(LostKind::Task);
     let lost = |held, end| {
-        vec![LostProcess {
+        vec![LostWork::Process(LostProcess {
             id: "p1".into(),
             command: "run p1".into(),
             kind: LostKind::Task,
             held,
             end,
-        }]
+        })]
     };
-    let cases: Vec<(&str, Until, Vec<LostProcess>)> = vec![
+    let cases: Vec<(&str, Until, Vec<LostWork>)> = vec![
         (
             "ended by the stop",
             |record| {
@@ -319,7 +326,7 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             "still ending as asked when the stop came",
             |record| {
                 let ended = first(process("p1", Cancelled, None)).untold(LostKind::Task);
-                record.observe(LOAD, &[ended.stop_asked()], 5);
+                record.observe(LOAD, &[ended.stop_asked(true)], 5);
                 record.unload(LOAD, Ending);
             },
             lost(false, LostEnd::Stopped),
@@ -361,4 +368,109 @@ fn the_next_daemon_has_what_the_agent_was_not_told() {
             "{name}"
         );
     }
+}
+
+// Covers: the next daemon has every subagent whose end its parent does not
+// have, as one the daemon ended, one that ended by itself before, one that
+// was stopped as asked, or one lost in a crash; none the parent was told of.
+// One the daemon ended is listed lost, not cancelled, as nobody stopped it.
+// Owner: daemon ended-work record.
+#[test]
+fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
+    use BackgroundStatus::{Cancelled, Completed, Failed, Lost, Running};
+
+    let sighting = |status| first(subagent(/*session*/ None, "task", status));
+    let untold = |status| Some(sighting(status).untold(LostKind::Task));
+    // (how the daemon last saw it, if it saw it end, and what of it the next
+    // daemon tells and lists)
+    let cases = [
+        (
+            "ended by the stop",
+            untold(Cancelled),
+            Some(SubagentEnd::ByDaemon),
+            Lost,
+        ),
+        ("crashed", None, Some(SubagentEnd::OutOfSight), Lost),
+        (
+            "finished before",
+            untold(Completed),
+            Some(SubagentEnd::Finished(RunState::Ok)),
+            Completed,
+        ),
+        (
+            "failed before",
+            untold(Failed),
+            Some(SubagentEnd::Finished(RunState::Error)),
+            Failed,
+        ),
+        (
+            "stopped as asked",
+            untold(Cancelled).map(|sighting| sighting.stop_asked(true)),
+            Some(SubagentEnd::Finished(RunState::Stopped)),
+            Cancelled,
+        ),
+        ("told", Some(sighting(Completed)), None, Completed),
+    ];
+    for (name, seen, end, listed) in cases {
+        let mut record = Record::default();
+        record.observe(LOAD, &[untold(Running).unwrap()], 1);
+        if let Some(seen) = seen {
+            record.observe(LOAD, &[seen], 5);
+            record.unload(LOAD, DaemonPhase::Ending);
+        }
+        let mut next = next_daemon(&record);
+        let lost = next.untold();
+        next.tell(&lost);
+        let wanted = end.map(|end| {
+            LostWork::Subagent(Box::new(LostSubagent {
+                run: "r1".into(),
+                task: "task".into(),
+                session: None,
+                held: false,
+                end,
+                saved: None,
+            }))
+        });
+        let ended_at = (listed != Lost).then_some(5);
+        assert_eq!(
+            (
+                lost,
+                next_daemon(&next).untold(),
+                next.listing(InFlight::Lost).work,
+            ),
+            (
+                Vec::from_iter(wanted),
+                vec![],
+                vec![ended(subagent(None, "task", listed), 1, ended_at)],
+            ),
+            "{name}"
+        );
+    }
+}
+
+// Covers: an end the agent was not told of as its idle session is unloaded
+// waits for the session's next turn, in this daemon and the next, and wakes
+// nobody; one it was told of goes with the load.
+// Owner: daemon ended-work record.
+#[test]
+fn an_untold_end_outlives_its_load() {
+    let service = |id| first(process(id, BackgroundStatus::Completed, Some(0)));
+    let mut record = Record::default();
+    let untold = service("untold").untold(LostKind::Service);
+    record.observe(LOAD, &[untold, service("told")], 1);
+
+    let kept = record.keep_untold(LOAD);
+    record.unload(LOAD, DaemonPhase::Running);
+
+    let wanted = vec![LostWork::Process(LostProcess {
+        id: "untold".into(),
+        command: "run untold".into(),
+        kind: LostKind::Service,
+        held: true,
+        end: LostEnd::Exited(Some(0)),
+    })];
+    assert_eq!(
+        (kept, next_daemon(&record).untold()),
+        (wanted.clone(), wanted)
+    );
 }

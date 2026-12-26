@@ -10,10 +10,14 @@ use crate::app::lost_processes::LostKind;
 
 /// A session that lost a task with an earlier daemon.
 fn session_with_lost_task(dir: &Path) -> SessionId {
+    session_that_lost(dir, BackgroundItem::Process { id: "p1".into() })
+}
+
+fn session_that_lost(dir: &Path, item: BackgroundItem) -> SessionId {
     let id = SessionId::new();
     let daemon = BackgroundHistory::open(dir);
     let task = BackgroundWork {
-        item: BackgroundItem::Process { id: "p1".into() },
+        item,
         title: "build".into(),
         status: BackgroundStatus::Running,
         exit_code: None,
@@ -107,9 +111,33 @@ fn a_session_with_no_lost_task_left_is_not_woken() {
     let dir = TempDir::new().unwrap();
     let id = session_with_lost_task(dir.path());
     let daemon = BackgroundHistory::open(dir.path());
-    assert!(daemon.lost(&id).has_task());
+    assert!(daemon.lost(&id).has_waking());
     daemon.forget(&id);
     assert!(!daemon.try_wake(&id));
-    let files = std::fs::read_dir(dir.path().join("background")).unwrap();
+    let files = std::fs::read_dir(dir.path().join("daemon/background")).unwrap();
     assert_eq!(files.count(), 0);
+}
+
+// Covers: a subagent the daemon's end cut off before its session was first
+// saved, as one still queued, is told without that session, which its parent
+// could neither read nor continue.
+// Owner: daemon ended-work record.
+#[test]
+fn a_subagents_unsaved_session_is_not_named() {
+    let dir = TempDir::new().unwrap();
+    let session = rho_protocol::SessionId::new(SessionId::new().as_str());
+    let item = BackgroundItem::Subagent {
+        run: "a1b2c3".into(),
+        session: Some(session),
+    };
+    let id = session_that_lost(dir.path(), item);
+    let daemon = BackgroundHistory::open(dir.path());
+    daemon.read_lost_runs(&id);
+    let batch = daemon.lost(&id).take();
+    let told = batch.subagents();
+    let named: Vec<_> = told
+        .iter()
+        .map(|lost| (&*lost.run, &lost.session))
+        .collect();
+    assert_eq!(named, [("a1b2c3", &None)]);
 }
