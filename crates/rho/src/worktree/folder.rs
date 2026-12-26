@@ -554,9 +554,12 @@ impl Linked {
         let refs = self.admin.join("refs/worktree");
         if own.is_empty() && super::present(&refs)? {
             let files = walk(&refs, HashSet::new()).await?;
-            let names = files
-                .iter()
-                .map(|file| format!("refs/worktree/{}", file.display()));
+            let names = files.iter().map(|file| {
+                format!(
+                    "refs/worktree/{}",
+                    file.to_string_lossy().replace('\\', "/")
+                )
+            });
             own = names.collect::<Vec<_>>().join("\n");
         }
         if !own.is_empty() {

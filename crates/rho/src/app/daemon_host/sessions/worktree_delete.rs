@@ -712,7 +712,7 @@ impl Sessions {
             (Some(Folder::Worktrees(worktrees)), _) => {
                 let (verdict, each) = match self.keeps(path, job, &checked) {
                     Err(kept) => (kept, Vec::new()),
-                    Ok((_, survey)) => verdicts(worktrees, &survey.loss).await,
+                    Ok((_, survey)) => verdicts(worktrees, &survey.loss, job).await,
                 };
                 WorktreeContents::Worktrees {
                     worktrees: described(worktrees, each),

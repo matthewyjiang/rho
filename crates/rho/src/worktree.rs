@@ -72,7 +72,7 @@ pub(crate) use programs::Allowed;
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
     for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
-    merge_origin, place_in_repository, present, tip_of,
+    merge_origin, place_in_repository, present, require_folder_restore, tip_of,
 };
 pub(crate) use restore::{added_by_hand, forget_unstarted, restore, Checkout};
 pub(crate) use size::size;

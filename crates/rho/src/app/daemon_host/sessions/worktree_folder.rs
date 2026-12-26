@@ -36,6 +36,7 @@ use crate::{
 pub(super) async fn verdicts(
     worktrees: &[InFolder],
     loss: &WorktreeLoss,
+    owner: Option<&JobRecord>,
 ) -> (WorktreeVerdict, Vec<WorktreeInFolderVerdict>) {
     let WorktreeLoss::Worktrees {
         worktrees: losses, ..
@@ -56,7 +57,15 @@ pub(super) async fn verdicts(
             }
         });
     }
-    (verdict_of(worktrees, &verdicts, loss), verdicts)
+    let verdict = verdict_of(worktrees, &verdicts, loss);
+    if let (Some(_), WorktreeVerdict::Merged { .. }, Some(first)) =
+        (owner, &verdict, worktrees.first())
+    {
+        if let Err(error) = crate::worktree::require_folder_restore(&first.origin).await {
+            return (failed(error), verdicts);
+        }
+    }
+    (verdict, verdicts)
 }
 
 /// What a folder of `worktrees`, whose own `verdicts` are these, is when it

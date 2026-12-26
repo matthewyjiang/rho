@@ -7,14 +7,21 @@ use rho_protocol::SessionWorktree;
 
 use super::{answered, canonical, git, succeeded, unowned, Linked, Ran, WorktreeError};
 
-/// Keep the usual safeguards if git doesn't identify its version.
-pub(super) async fn git_before(path: &Path, release: (u32, u32)) -> Result<bool, WorktreeError> {
+/// Restoring a folder requires `git worktree add --lock --reason`.
+pub(crate) async fn require_folder_restore(path: &Path) -> Result<(), WorktreeError> {
     let version = succeeded(path, "version", ["version"]).await?;
     let parsed: Option<(u32, u32)> = version.strip_prefix("git version ").and_then(|number| {
         let mut parts = number.split('.');
         Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
     });
-    Ok(parsed.is_some_and(|found| found < release))
+    if parsed.is_some_and(|found| found >= (2, 33)) {
+        return Ok(());
+    }
+    Err(WorktreeError::Git {
+        action: "version".to_owned(),
+        repository: path.to_owned(),
+        detail: "adding back a folder of worktrees needs git 2.33 or later".to_owned(),
+    })
 }
 
 pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {

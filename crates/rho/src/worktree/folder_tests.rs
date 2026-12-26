@@ -244,11 +244,15 @@ async fn an_unfinished_operation_keeps_a_worktree() {
 async fn a_ref_only_the_worktree_has_keeps_it() {
     let home = TempDir::new().unwrap();
     let (_, worktree) = repository_with_worktree(&home);
-    git(&worktree, &["update-ref", "refs/worktree/kept", "HEAD"]);
+    let name = "refs/worktree/nested/kept";
+    git(&worktree, &["update-ref", name, "HEAD"]);
 
     let own_ref = loss(&worktree).await;
 
-    assert!(matches!(own_ref, Err(Unfit::Unreadable(_))), "{own_ref:?}");
+    assert!(
+        matches!(&own_ref, Err(Unfit::Unreadable(reason)) if reason.contains(name)),
+        "{own_ref:?}"
+    );
 }
 
 // Covers: a worktree's branch is read, so it can be deleted, in a repository

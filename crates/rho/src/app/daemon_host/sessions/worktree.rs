@@ -691,7 +691,7 @@ impl Sessions {
                 .await
                 .into()
             }
-            Folder::Worktrees(worktrees) => verdicts(worktrees, &survey.loss).await.0,
+            Folder::Worktrees(worktrees) => verdicts(worktrees, &survey.loss, job).await.0,
             Folder::Leftover => failed("it is no longer a git worktree"),
         };
         match verdict {

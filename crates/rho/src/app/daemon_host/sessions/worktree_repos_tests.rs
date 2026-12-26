@@ -409,6 +409,15 @@ async fn a_folder_made_for_a_session_is_removed_deleted_and_brought_back() {
                 measure: false,
             };
             sessions.prune_worktrees(pass).await.unwrap();
+            if crate::worktree::require_folder_restore(&workspace)
+                .await
+                .is_err()
+            {
+                let on =
+                    names.map(|name| git(&folder.join(name), &["symbolic-ref", "--short", "HEAD"]));
+                assert_eq!(on, [branch.clone(), branch]);
+                return;
+            }
         }
         let gone = !folder.exists();
         let mut record = sessions.jobs.list().remove(0);
