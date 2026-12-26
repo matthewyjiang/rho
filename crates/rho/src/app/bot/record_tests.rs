@@ -74,7 +74,11 @@ fn an_ask_is_taken_with_the_lower_of_its_two_levels() {
     ] {
         let mut bot = bot();
         set(&mut bot, JOHN, then);
-        let waits = bot.notice(CHANNEL, &at(101, Option::None, JOHN), /*live*/ None);
+        let waits = bot.notice(
+            CHANNEL,
+            &at(101, Option::None, JOHN),
+            /*live*/ Option::None,
+        );
         assert_eq!(waits, then > None);
         set(&mut bot, JOHN, now);
         let level = bot.next_ask(CHANNEL).map(|ask| ask.level);
