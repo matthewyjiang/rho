@@ -237,7 +237,7 @@ impl DaemonSession {
             self.settings_changes = settings_changes;
             views.push(settings_loaded(settings));
             let status = format!("reconnected to rho daemon {}", link.daemon().version);
-            views.push(DaemonView::Status(if session == attachment.id {
+            views.push(DaemonView::Reconnected(if session == attachment.id {
                 status
             } else {
                 // It had saved nothing the restarted daemon could reopen.

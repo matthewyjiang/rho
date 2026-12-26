@@ -301,6 +301,8 @@ pub(super) enum DaemonView {
     Retrying(Option<ProviderRetryHint>),
     /// Status-line feedback.
     Status(String),
+    /// The session follows its restarted daemon again, as the text says.
+    Reconnected(String),
     Notice(String),
     /// A background result or a child's message the model was given, as
     /// the card an in-process turn shows for it.
