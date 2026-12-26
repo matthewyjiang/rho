@@ -274,8 +274,7 @@ impl Sessions {
                 failed(WorktreeError::Io { path, error })
             })
         };
-        // What a read cut short left.
-        Self::end_directory_read(&record.workspace, &worktree.path);
+        // Also handles an empty directory left by an interrupted read.
         let half = self.take_half_added(worktree, commit, removed.git_dir.as_deref(), allowed);
         // To read, what is there will do.
         if let (Err(error), Restore::Turns) = (half.await, purpose) {

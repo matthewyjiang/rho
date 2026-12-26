@@ -132,8 +132,12 @@ impl ToBringBack<'_> {
     ) -> Result<(), WorktreeError> {
         let Some(linked) = self.kept()? else {
             // Git makes the folder before it notes whose it is.
-            self.refuse_links()?;
-            remove_empty_folders(&self.at());
+            let at = self.at();
+            if present(&at)? {
+                self.refuse_links()?;
+                self.refuse_worked_in().await?;
+                remove_empty_folders(&at);
+            }
             return Ok(());
         };
         let index = present(&linked.admin.join("index"))?;

@@ -533,12 +533,16 @@ async fn a_worktree_that_needs_a_program_comes_back_only_by_hand_or_allowed() {
 
     let worktree = fixture.owner.worktree.as_ref().unwrap();
     let (path, branch) = (worktree.path.to_str().unwrap(), worktree.branch.as_str());
-    for at_work in [false, true] {
-        let mut add = vec!["worktree", "add", "--quiet", "--no-checkout", path, branch];
-        if at_work {
-            add.insert(2, "--lock");
+    for (registered, at_work) in [(false, true), (true, false), (true, true)] {
+        if registered {
+            let mut add = vec!["worktree", "add", "--quiet", "--no-checkout", path, branch];
+            if at_work {
+                add.insert(2, "--lock");
+            }
+            git(&fixture.repository, &add);
+        } else {
+            std::fs::create_dir(&fixture.path).unwrap();
         }
-        git(&fixture.repository, &add);
         let active = at_work.then(|| {
             std::process::Command::new("cat")
                 .current_dir(&fixture.path)
@@ -551,6 +555,9 @@ async fn a_worktree_that_needs_a_program_comes_back_only_by_hand_or_allowed() {
             child.wait().unwrap();
         }
         assert_eq!((turns, fixture.path.exists()), (None, at_work));
+        if !registered {
+            std::fs::remove_dir(&fixture.path).unwrap();
+        }
     }
     git(&fixture.repository, &["worktree", "unlock", path]);
     git(
