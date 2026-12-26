@@ -164,8 +164,8 @@ rho/limits/cliproxyapi/enable tui
 rho/limits/cliproxyapi/get tui
 rho/limits/cliproxyapi/validate tui
 rho/limits/read tui
-rho/mcp/config/get gap: adding, editing and removing MCP servers
-rho/mcp/config/set gap: adding, editing and removing MCP servers
+rho/mcp/config/get tui
+rho/mcp/config/set tui
 rho/mcp/get gap: seeing which rho mcp servers run and who uses them
 rho/mcp/list no: /mcp shows the open session's servers
 rho/mcp/login tui

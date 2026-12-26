@@ -123,7 +123,7 @@ impl McpLaunch {
             McpTransport::StreamableHttp { .. } => None,
         };
         Self {
-            server: server.clone(),
+            server: server.as_started(),
             variables: server
                 .transport
                 .variables_read()
@@ -733,7 +733,9 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
 
     let mut present = std::collections::HashSet::new();
     let mut added = Vec::new();
+    let mut hints = BTreeMap::new();
     for (remote_name, definition) in discovered.definitions {
+        hints.insert(remote_name.clone(), definition.read_only_hint);
         match maintenance.slots.get(&remote_name) {
             Some(slot) => {
                 present.insert(remote_name.clone());
@@ -758,7 +760,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
             name.clone()
         })
         .collect::<Vec<_>>();
-    maintenance.live.record_tool_changes(added, removed);
+    maintenance.live.record_tool_changes(added, removed, hints);
 }
 
 /// Gives a stdio server the base set from `environment`, which says where the

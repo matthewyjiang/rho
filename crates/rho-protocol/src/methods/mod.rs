@@ -296,6 +296,7 @@ mod mcp_login;
 mod mcp_probe;
 mod mcp_secret;
 mod mcp_status;
+mod mcp_tool;
 mod mesh;
 mod mesh_grant_update;
 mod mesh_join;
@@ -391,6 +392,7 @@ pub use mcp_login::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use mcp_status::*;
+pub use mcp_tool::*;
 pub use mesh::*;
 pub use mesh_grant_update::*;
 pub use mesh_join::*;
@@ -599,7 +601,7 @@ protocol! {
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
         SessionStartedInherit = SESSION_STARTED_INHERIT: SessionStartedInheritParams => SessionStartedInheritResponse,
-        // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+        // NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
         SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,

@@ -14,7 +14,7 @@ use rho_protocol::{
 use super::Sessions;
 use crate::{
     app::session_mcp::SessionMcp,
-    tools::mcp::{McpCatalogError, McpResourceContent},
+    tools::mcp::{config::McpConfig, McpCatalogError, McpResourceContent},
 };
 
 /// Room left on a response's line for what wraps its result: the JSON-RPC
@@ -26,7 +26,8 @@ impl Sessions {
         &self,
         params: SessionMcpParams,
     ) -> Result<SessionMcpInventoryAnswer, RpcError> {
-        Ok(self.loaded_mcp(&params.session).await?.snapshot())
+        let mcp = self.loaded_mcp(&params.session).await?;
+        Ok(mcp.snapshot(&self.mcp_config().await))
     }
 
     pub(in crate::app::daemon_host) async fn mcp_catalog(
@@ -110,6 +111,16 @@ impl Sessions {
                 )
                 .await,
         })
+    }
+
+    /// The user's MCP servers as `config.toml` has them now: the last that
+    /// loaded, or none when none ever did, which leaves every tool unmarked.
+    pub(super) async fn mcp_config(&self) -> McpConfig {
+        self.settings
+            .agent_config()
+            .await
+            .map(|config| config.mcp.clone())
+            .unwrap_or_default()
     }
 
     /// The handles to a loaded session's MCP servers, which outlive the

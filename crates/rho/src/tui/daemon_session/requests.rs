@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use crate::{
     app::daemon_client,
     tui::{
-        daemon_requests::{SettingsWords, SyncChange},
+        daemon_requests::{DaemonRequests, SettingsWords, SyncChange},
         missing_hooks::MissingHooksOf,
     },
 };
@@ -71,6 +71,27 @@ impl DaemonSession {
             return;
         };
         tokio::spawn(async move { daemon_client::mark_seen(link.client(), session).await });
+    }
+
+    /// Changes which tools of the MCP server `identity` the user says only
+    /// read.
+    pub(in crate::tui) fn mark_mcp_tools(
+        &self,
+        identity: String,
+        mark: crate::tui::mcp_marks::McpMark,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .mark_mcp_tools(identity, mark)
+    }
+
+    /// How many of those changes the open page shows before they are saved.
+    pub(in crate::tui) fn unsaved_marks(&self) -> usize {
+        self.requests
+            .as_ref()
+            .map_or(0, DaemonRequests::unsaved_marks)
     }
 
     /// Request live inventory without waiting for the active turn.
