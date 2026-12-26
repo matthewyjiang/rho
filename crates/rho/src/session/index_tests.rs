@@ -1,11 +1,14 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 use super::{
     matching_sessions_any_workspace, migrate_index, migrate_index_with_hook, open_index,
-    schema_parts, validate_index_columns, ID_PREFIX_MATCH, INDEX_SCHEMA_VERSION,
+    schema_parts, validate_index_columns, walked, ID_PREFIX_MATCH, INDEX_SCHEMA_VERSION,
 };
 
 /// Commits one minimal session row, to force a WAL write or seed a migration.
@@ -100,6 +103,38 @@ fn every_supported_index_fixture_migrates_transactionally() {
         );
         validate_index_columns(&connection).unwrap();
     }
+}
+
+// Covers: a list of an index no walk has compared with the files must wait for
+// one. That holds for one without the table, which every older Rho leaves,
+// one whose rows a newer schema has made stale, and one moved with its home.
+// Owner: session index (walked)
+#[test]
+fn only_a_walk_of_this_index_as_it_is_counts() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate_index(&mut connection).unwrap();
+    let (home, moved) = (Path::new("/home/sessions"), Path::new("/moved/sessions"));
+    let recorded = |connection: &Connection| {
+        [home, moved].map(|root| walked::is_recorded(connection, root).unwrap())
+    };
+
+    let without_table = recorded(&connection);
+    walked::record(&connection, home).unwrap();
+    walked::record(&connection, home).unwrap();
+    let after_walk = recorded(&connection);
+    migrate_index(&mut connection).unwrap();
+    let after_open = recorded(&connection);
+    connection
+        .execute(
+            "update whole_walks set schema_version = ?1",
+            [INDEX_SCHEMA_VERSION - 1],
+        )
+        .unwrap();
+
+    assert_eq!(
+        [without_table, after_walk, after_open, recorded(&connection)],
+        [[false; 2], [true, false], [true, false], [false; 2]]
+    );
 }
 
 // Covers: an index of the current version that an older build made, without

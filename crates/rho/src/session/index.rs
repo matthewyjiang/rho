@@ -41,6 +41,8 @@ mod walk;
 #[cfg(test)]
 use schema::{migrate_index_with_hook, schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION};
 pub(crate) use walk::Late;
+#[path = "index_walked.rs"]
+mod walked;
 
 /// The binding already known to this daemon, without reconciliation, opening
 /// SQLite, or choosing between two workspaces. The file must still prove it.

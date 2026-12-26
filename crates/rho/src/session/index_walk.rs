@@ -76,8 +76,8 @@ struct State {
     running: Vec<(u64, Arc<Progress>)>,
     /// The latest walk that ended, and why it failed if it did.
     ended: (u64, Option<String>),
-    /// Whether the rows were ever compared with every file. Until then they
-    /// can lack any number of sessions.
+    /// Whether the rows were ever compared with every file, by this process
+    /// or one before it. Until then they can lack any number of sessions.
     compared: bool,
     /// Who answered without its walk, and the walk that covers it.
     owed: Option<(u64, Late)>,
@@ -99,7 +99,7 @@ impl Walks {
     }
 
     /// Waits for a `walk` that began after this call, but no longer than
-    /// `within` once a whole walk has ended in this process.
+    /// `within` once a whole walk has ended for this index.
     pub(super) fn wait(
         self: &Arc<Self>,
         walk: &Walk,
@@ -145,6 +145,10 @@ impl Walks {
         if let Some(late) = owed {
             late();
         }
+    }
+
+    pub(super) fn has_compared(&self) -> bool {
+        self.lock().compared
     }
 
     /// The rows match every file as it was, by a walk or anything else.

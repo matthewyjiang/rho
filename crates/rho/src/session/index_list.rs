@@ -12,12 +12,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
+    connection::OpenIndex,
     open_spelled,
     reconcile::reconcile_all_with_progress,
     reconcile_all_workspaces, still_saved, summary_from_row,
     walk::{Late, Progress, Waited, Walk, ANSWER_WITHIN},
-    workspace_key, RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
-    ID_PREFIX_MATCH, SUMMARY_COLUMNS,
+    walked, workspace_key, RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter,
+    StampedDirs, ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Where a saved session works, and which session it works for.
@@ -143,9 +144,25 @@ pub(in crate::session) fn list_all_sessions_soon(
     late: &Late,
 ) -> anyhow::Result<Vec<SessionSummary>> {
     let index = open_spelled(session_root)?;
-    let root = session_root.to_owned();
-    let walk: Walk =
-        Arc::new(move |progress: &Progress| reconcile_all_with_progress(&root, progress));
+    if !index.walks.has_compared() {
+        let connection = index
+            .reader
+            .lock()
+            .expect("session index connection poisoned");
+        let is_recorded = walked::is_recorded(&connection, index.spelling.stored_root())?;
+        drop(connection);
+        if is_recorded {
+            index.walks.compared_all();
+        }
+    }
+    let (root, walked_index) = (session_root.to_owned(), index.clone());
+    let walk: Walk = Arc::new(move |progress: &Progress| {
+        reconcile_all_with_progress(&root, progress)?;
+        if let Err(error) = record_walked(&walked_index) {
+            tracing::warn!(%error, "could not note in the session index that it was compared with every file");
+        }
+        Ok(())
+    });
     let waited = index.walks.wait(&walk, ANSWER_WITHIN, late)?;
     let connection = index
         .reader
@@ -158,6 +175,24 @@ pub(in crate::session) fn list_all_sessions_soon(
         Waited::InTime => summaries,
     };
     Ok(one_row_per_file(summaries))
+}
+
+/// Notes in `index` that a walk has ended for it, unless that is noted or the
+/// walk found no session root to compare it with.
+fn record_walked(index: &OpenIndex) -> rusqlite::Result<()> {
+    let root = index.spelling.stored_root();
+    let is_recorded = {
+        let connection = index
+            .reader
+            .lock()
+            .expect("session index connection poisoned");
+        walked::is_recorded(&connection, root)?
+    };
+    if is_recorded || !index.walks.has_compared() {
+        return Ok(());
+    }
+    let connection = index.db.lock().expect("session index connection poisoned");
+    walked::record(&connection, root)
 }
 
 /// The saved sessions `parent` owns, oldest first: those whose header names

@@ -694,6 +694,39 @@ async fn a_list_answers_before_a_slow_look_at_the_disk_and_tells_what_it_lacked(
     assert_eq!(after, HashSet::from([session, elsewhere]));
 }
 
+// Covers: a daemon's first list waited for a look at every saved session, so
+// after each restart a cold disk held it up for minutes, though an earlier
+// daemon had compared the same index.
+// Owner: daemon session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_list_after_a_restart_does_not_wait_for_a_slow_disk() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    list(&client, SessionListParams::default()).await;
+    drop(client);
+    let stop = sandbox
+        .rho("fixed")
+        .args(["daemon", "stop"])
+        .status()
+        .unwrap();
+    assert!(stop.success(), "log:\n{}", sandbox.isolated.daemon_log());
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+
+    let root = sandbox.isolated.rho_home().join("sessions");
+    let index = rusqlite::Connection::open(root.join("index.sqlite3")).unwrap();
+    index.execute_batch("begin immediate").unwrap();
+    let elsewhere = SessionId::new("0199aaaa-0000-7000-8000-000000000002");
+    save_copy(&root, &session, &elsewhere);
+    let listed = list(&client, SessionListParams::default()).await;
+
+    assert_eq!(
+        without_time(&listed.sessions),
+        vec![prompted_once(&session, &sandbox.workspace)]
+    );
+}
+
 /// Saves a copy of `session` as `copy`, as another process would.
 fn save_copy(root: &Path, session: &SessionId, copy: &SessionId) {
     let (from, to) = (session.to_string(), copy.to_string());
