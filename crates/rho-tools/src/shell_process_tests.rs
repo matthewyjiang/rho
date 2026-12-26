@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 use tokio::io::AsyncWriteExt;
 
 use super::*;
+use crate::process_stream::read_stream;
 
 // Covers: timeout_seconds 0 must fail at arg validation, not spawn-then-timeout
 // Owner: pure unit (shell process)
@@ -123,6 +124,28 @@ fn finished_result_uses_signal_when_exit_code_is_absent() {
     assert!(result.contains("exit code: signal"));
 }
 
+/// A session whose readers the test plays, through `chunk_rx`.
+fn stream_session(
+    chunk_rx: tokio::sync::mpsc::Receiver<(StreamKind, Vec<u8>)>,
+    max_output_bytes: usize,
+) -> StreamSession {
+    StreamSession {
+        chunk_rx,
+        readers: Vec::new(),
+        last_read: RunCancellation::new(),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        stdout_tail: stream_tail(max_output_bytes),
+        stderr_tail: stream_tail(max_output_bytes),
+        recent: None,
+        retained_bytes: 0,
+        max_output_bytes,
+        truncated: false,
+        output_open: true,
+        dirty: false,
+    }
+}
+
 // Covers: retained stream bytes must stop at the configured budget, except
 // that a late stream keeps its start, and any
 // dropped byte sets `truncated` (scripts read it as structured content). Each
@@ -131,20 +154,9 @@ fn finished_result_uses_signal_when_exit_code_is_absent() {
 #[test]
 fn stream_session_caps_retained_stdout_and_stderr() {
     let (_tx, chunk_rx) = tokio::sync::mpsc::channel(4);
-    let mut streams = StreamSession {
-        chunk_rx,
-        readers: Vec::new(),
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-        stdout_tail: StreamTail::new(4),
-        stderr_tail: StreamTail::new(4),
-        recent: None,
-        retained_bytes: 0,
-        max_output_bytes: 10,
-        truncated: false,
-        output_open: true,
-        dirty: false,
-    };
+    let mut streams = stream_session(chunk_rx, /*max_output_bytes*/ 10);
+    streams.stdout_tail = StreamTail::new(4);
+    streams.stderr_tail = StreamTail::new(4);
 
     streams.apply_chunk(Some((StreamKind::Stdout, b"hello".to_vec())));
     assert!(!streams.truncated, "within budget");
@@ -181,7 +193,12 @@ async fn read_stream_stops_when_consumer_disconnects() {
     drop(rx);
 
     let (mut writer, reader) = tokio::io::duplex(1024);
-    let reader_task = tokio::spawn(read_stream(StreamKind::Stdout, reader, tx));
+    let reader_task = tokio::spawn(read_stream(
+        StreamKind::Stdout,
+        reader,
+        tx,
+        RunCancellation::new(),
+    ));
     // Keep the write side open so the reader only exits because send fails,
     // not because the duplex peer closed. One write is enough to surface the
     // failed channel send; abort if the writer blocks on a full duplex buffer.
@@ -195,6 +212,45 @@ async fn read_stream_stops_when_consumer_disconnects() {
         .expect("read_stream should stop after the consumer disconnects")
         .expect("reader task should finish cleanly");
     writer_task.abort();
+}
+
+// Covers: what a command wrote is in its result though the runtime was too busy
+// to read any of it before the grace for its output ran out.
+// Owner: shell process
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn output_a_busy_runtime_has_not_read_is_not_lost() {
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "echo out; echo err >&2"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(4);
+    let streams = stream_session(chunk_rx, /*max_output_bytes*/ 1000);
+    let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let last_read = streams.last_read.clone();
+    // The readers' first turn comes once the grace is over.
+    tokio::spawn(async move {
+        last_read.cancelled().await;
+        tokio::join!(
+            read_pipe(
+                StreamKind::Stdout,
+                stdout,
+                chunk_tx.clone(),
+                last_read.clone()
+            ),
+            read_pipe(StreamKind::Stderr, stderr, chunk_tx, last_read.clone()),
+        )
+    });
+    child.wait().await.unwrap();
+
+    let output = streams.finish().await;
+
+    assert_eq!(
+        (output.stdout, output.stderr),
+        (b"out\n".to_vec(), b"err\n".to_vec())
+    );
 }
 
 /// Reader that yields one chunk and then fails, standing in for a pipe that
@@ -225,6 +281,7 @@ async fn stream_read_failure_is_reported_on_stderr() {
         StreamKind::Stdout,
         FailingReader { delivered: false },
         chunk_tx,
+        RunCancellation::new(),
     )
     .await;
 
