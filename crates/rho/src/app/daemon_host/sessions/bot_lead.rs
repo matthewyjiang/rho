@@ -2,7 +2,9 @@
 
 use rho_protocol::{AgentRuntime, DiscordMessage, ErrorCode, MessageOrigin, RpcError, SessionId};
 
-use super::{super::jobs::SessionJob, reopen::parse_session, LoadedSession, Sessions};
+use super::{
+    super::jobs::SessionJob, reopen::parse_session, unattended::OpenedFor, LoadedSession, Sessions,
+};
 use crate::{
     agent::LEAD_AGENT_ID,
     app::bot::{AskedTurn, Asker},
@@ -72,7 +74,7 @@ impl Sessions {
         if self.takes_no_daemon_turns(&id) {
             return Err(not_lead());
         }
-        let session = self.session_unattended(&id).await?;
+        let session = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
         session.check_builtin_lead()?;
         Ok(session)
     }
