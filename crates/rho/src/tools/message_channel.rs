@@ -43,7 +43,21 @@ struct MessageChannel {
 struct Arguments {
     text: String,
     #[serde(default)]
-    mention: Option<Vec<String>>,
+    mention: Option<Mentions>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Mentions {
+    Prefix(Vec<String>),
+    Inline(Vec<Part>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub(crate) account: String,
+    pub(crate) text: String,
 }
 
 struct React {
@@ -73,16 +87,21 @@ impl Tool for MessageChannel {
         rho_sdk::model::ToolSpec {
             name: TOOL_NAME.into(),
             description: format!(
-                "Send a message to where you were asked. Nobody there sees anything else you write. One answers most requests; a turn can send {POSTS}. Markdown works, tables don't. Of a text over {LONGEST} characters the beginning is shown, with the whole in a file."
+                "Send a message to where you were asked. Nobody there sees anything else you write. One answers most requests; a turn can send {POSTS}. Markdown works, tables don't. Split inline mentions into messages of at most {LONGEST} UTF-16 units. Other long messages show the beginning with the whole in a file."
             ),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "What to say"},
+                    "text": {"type": "string", "description": "Opening text, empty if the first part starts with a mention"},
                     "mention": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Accounts to @, by id or name. Nothing in the text @s anyone. It starts a turn of a bot, so @ one only when you need something from it, once a turn."
+                        "anyOf": [
+                            {"type": "array", "items": {"type": "object", "properties": {
+                                "account": {"type": "string", "description": "Account ID or unique name"},
+                                "text": {"type": "string", "description": "What to say to this account"}
+                            }, "required": ["account", "text"], "additionalProperties": false}},
+                            {"type": "array", "items": {"type": "string"}}
+                        ],
+                        "description": "Usually omit. Only for clarity or a needed notification, append parts in order, each with the account to @ immediately before its text. Use each account once. Don't type Discord mentions. A list of strings instead puts all accounts first. An @ starts a bot turn: only when needed, once per bot per turn."
                     }
                 },
                 "required": ["text"],
@@ -98,7 +117,7 @@ impl Tool for MessageChannel {
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
             let Arguments { text, mention } = arguments(invocation)?;
-            let mention = mention.unwrap_or_default();
+            let mention = mention.unwrap_or_else(|| Mentions::Prefix(Vec::new()));
             output(TOOL_NAME, self.channel.post(&text, &mention).await)
         })
     }

@@ -272,7 +272,7 @@ impl Fake {
         session
             .post(
                 "First: the ferry is scenic. Second: the train takes 45 minutes.",
-                &[],
+                &crate::tools::message_channel::Mentions::Prefix(vec![]),
             )
             .await
             .unwrap();

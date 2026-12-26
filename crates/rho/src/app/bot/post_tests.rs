@@ -46,7 +46,7 @@ fn a_message_pings_only_whom_it_names() {
     assert_eq!(
         body,
         json!({
-            "content": format!("<@4> {text}"),
+            "content": "<@3> <@4> @everyone @here <＠&9> <＠8> <＠3> look",
             "allowed_mentions": { "parse": [], "users": ["3", "4"], "replied_user": false },
             "nonce": "nonce",
             "enforce_nonce": true,

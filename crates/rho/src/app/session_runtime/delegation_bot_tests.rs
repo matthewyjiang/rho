@@ -76,7 +76,14 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
             (_, Did::Nothing) => {}
             (BotSession::Chat(chat), _) => chat.say("Done.").unwrap(),
             (BotSession::Channel(channel), Did::Posted) => {
-                channel.post("Done.", &[]).await.map(drop).unwrap();
+                channel
+                    .post(
+                        "Done.",
+                        &crate::tools::message_channel::Mentions::Prefix(vec![]),
+                    )
+                    .await
+                    .map(drop)
+                    .unwrap();
             }
             (BotSession::Channel(channel), Did::Reacted) => {
                 channel.react("👍").await.map(drop).unwrap();
