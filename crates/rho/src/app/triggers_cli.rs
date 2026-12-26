@@ -47,12 +47,20 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             prompt,
             every,
             at,
+            once,
             check,
             session,
             daily_limit,
             agent,
             permission_mode,
         } => {
+            if once.is_some() {
+                needs(
+                    client,
+                    &DaemonFeature::TriggerOnce,
+                    "does not support one-time triggers",
+                )?;
+            }
             if daily_limit.is_some() {
                 needs(
                     client,
@@ -75,7 +83,12 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
                 None => TriggerTarget::Workspace { path: folder },
             };
             let mut trigger = Trigger::new(name, prompt.join(" "), target);
-            trigger.when = time_of(every.as_deref(), at.as_deref()).map_err(anyhow::Error::msg)?;
+            trigger.when = time_of(
+                every.as_deref(),
+                at.as_deref(),
+                once.as_ref().map(|at| at.as_deref()),
+            )
+            .map_err(anyhow::Error::msg)?;
             trigger.check = check;
             trigger.daily_limit = daily_limit;
             (trigger.agent, trigger.permission_mode) = (agent, permission_mode);

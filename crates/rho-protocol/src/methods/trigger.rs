@@ -95,6 +95,17 @@ pub enum TriggerTime {
     Every { seconds: u64 },
     /// Once a day at this time of the machine's, as `09:00`.
     Daily { at: String },
+    /// One delivery at a given time or on the first nonempty successful check.
+    /// Requires [`super::DaemonFeature::TriggerOnce`].
+    Once {
+        /// Unix seconds. Without an interval this is the delivery time;
+        /// with one it is the first check. Omit to check at setup.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+        /// Required with a check, absent otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        every_seconds: Option<u64>,
+    },
     /// A kind a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

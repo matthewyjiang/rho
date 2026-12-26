@@ -398,6 +398,7 @@ impl LastRun {
 /// A run a turn takes, as its model reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
+    pub(super) once: Option<String>,
     pub(super) name: String,
     pub(super) prompt: String,
     pub(super) text: String,

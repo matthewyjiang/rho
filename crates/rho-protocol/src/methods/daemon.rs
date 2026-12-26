@@ -801,6 +801,12 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a client tells one
     /// that takes it by this name until then.
     TriggerDailyLimit,
+    /// It accepts [`super::TriggerTime::Once`]. Earlier daemons do not.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerOnce gate when all daemons accept one-time schedules.
+    TriggerOnce,
     /// It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].
     /// An earlier daemon ignores the field and takes the steer whatever the
     /// session's mode, so a client that must hold a steer to a mode sends it

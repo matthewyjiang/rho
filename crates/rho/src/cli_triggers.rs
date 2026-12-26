@@ -32,9 +32,12 @@ pub enum TriggersCommand {
         /// Run it each day at this time of this machine's, such as 09:00.
         #[arg(long, value_name = "HH:MM")]
         at: Option<String>,
+        /// Deliver once at a timestamp with offset, or on the first result of --check with --every.
+        #[arg(long, num_args = 0..=1, value_name = "TIMESTAMP", conflicts_with_all = ["at", "daily_limit"])]
+        once: Option<Option<String>>,
         /// Run this shell command first, for up to 60 seconds. Lines it did
         /// not print before go with the prompt; without any, nothing is
-        /// sent. It runs once now, and what it prints counts as seen.
+        /// sent. Repeating checks count their first output as seen.
         #[arg(long, value_name = "COMMAND")]
         check: Option<String>,
         /// Send to this session each time: its UUID or a unique prefix.

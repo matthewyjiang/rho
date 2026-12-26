@@ -6154,6 +6154,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_once",
+          "description": "It accepts [`super::TriggerTime::Once`]. Earlier daemons do not.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerOnce gate when all daemons accept one-time schedules.",
+          "type": "string"
+        },
+        {
           "const": "steer_mode_caps",
           "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
           "type": "string"
@@ -31167,6 +31172,37 @@
           "required": [
             "kind",
             "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One delivery at a given time or on the first nonempty successful check.\nRequires [`super::DaemonFeature::TriggerOnce`].",
+          "properties": {
+            "at": {
+              "description": "Unix seconds. Without an interval this is the delivery time;\nwith one it is the first check. Omit to check at setup.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "every_seconds": {
+              "description": "Required with a check, absent otherwise.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "once",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },

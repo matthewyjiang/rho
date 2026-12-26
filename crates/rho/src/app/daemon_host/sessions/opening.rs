@@ -94,6 +94,9 @@ pub(super) fn opening_feed(
     feed.seed_persistent_reasoning(runtime.persistent_reasoning());
     let saved = runtime.saved_history();
     let rows = saved.as_ref().and_then(|saved| saved_rows(saved, &job.id));
+    if let (Some(inbox), Some(rows)) = (runtime.tools().triggers(), &rows) {
+        inbox.saved(rows.iter().map(|row| &row.message));
+    }
     let saved_keys = saved.as_ref().map_or_else(Vec::new, |saved| {
         saved.message_keys().unwrap_or_else(|error| {
             tracing::warn!(
