@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use super::{super::reopen::FirstTurn, *};
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN},
+    bot::test_support::{Fake, CHANNEL, JOHN, OWNER},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
         sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
@@ -86,15 +86,35 @@ fn text(said: &str) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(vec![said]))
 }
 
+async fn open_bot(
+    sessions: &Arc<Sessions>,
+    root: &TempDir,
+    bots: &Bots,
+    place: BotPlace,
+    provider: Arc<dyn ModelProvider>,
+) -> Arc<LoadedSession> {
+    use super::super::test_sessions::{insert, opened};
+    let mut loaded = opened(sessions, root, Load::Waking, provider, /*parent*/ None).await;
+    bots.set_talks_in(place, &loaded.id).unwrap();
+    loaded
+        .engine
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .as_rho_mut()
+        .unwrap()
+        .enable_host_prompt_for_tests(root.path());
+    loaded.bot = Some(bots.session_in(place, &loaded.id));
+    insert(sessions, loaded)
+}
+
 // Covers: a private follow-up loses the delivered options, or the next
 // request sees them again through history or a repeated cue.
 // Owner: daemon bot turn
 #[tokio::test]
-async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
-    use super::super::{
-        held_context::UnsentContext,
-        test_sessions::{insert, opened},
-    };
+async fn linked_activity_reaches_only_the_next_owner_request() {
+    use super::super::held_context::UnsentContext;
     use crate::app::prompt_content::PromptContext;
 
     let provider = scripted([text("ok"), text("ok"), text("ok")]);
@@ -104,30 +124,15 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
     let home = fake.home();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
     let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
-    let mut chat = opened(
-        &sessions,
-        &root,
-        Load::Waking,
-        provider.clone(),
-        /*parent*/ None,
-    )
-    .await;
-    bots.set_chat(&chat.id).unwrap();
-    chat.engine
-        .lock()
-        .await
-        .as_mut()
-        .unwrap()
-        .as_rho_mut()
-        .unwrap()
-        .enable_host_prompt_for_tests(root.path());
-    chat.bot = Some(bots.session_in(BotPlace::Chat, &chat.id));
-    let session = insert(&sessions, chat);
-    fake.owner_exchange(&bots).await;
+    let session = open_bot(&sessions, &root, &bots, BotPlace::Chat, provider.clone()).await;
+    let channel = scripted([text("draft"), text("draft"), text("draft")]);
+    let talk = open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
+    fake.owner_exchange(&bots, &talk.id).await;
+    bots.turn_was(CHANNEL, TurnWas::Finished);
     for (asker, question) in [
         (Asker::Other, "background"),
         (Asker::Owner, "what about the second one?"),
-        (Asker::Owner, "thanks"),
+        (Asker::Owner, "private-sentinel"),
     ] {
         if matches!(asker, Asker::Owner) {
             // A queued follow-up was cancelled before its model request.
@@ -191,6 +196,36 @@ async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
             .contains("ferry"));
     }
     assert_eq!(fake.said().len(), 1);
+    let next = fake.later_message();
+    for (offset, who) in [JOHN, OWNER, OWNER].into_iter().enumerate() {
+        fake.asks_by(&bots, who, next + offset as u64);
+        answering(
+            &sessions,
+            &bots,
+            until(|| fake.said().len() == offset + 2, "missing fallback"),
+        )
+        .await;
+    }
+    let turns = channel.recorded_requests();
+    assert_eq!(turns.len(), 3);
+    let Some(Message::ModelContext(cue)) = turns[1].messages.last() else {
+        panic!("missing activity")
+    };
+    for (index, turn) in turns.iter().enumerate() {
+        let payload = serde_json::to_string(&turn.messages).unwrap();
+        assert!(!payload.contains("private-sentinel"));
+        assert_eq!(payload.contains(cue), index == 1);
+    }
+    assert_eq!(fake.said()[1..], ["No answer."; 3]);
+    let engine = talk.engine.lock().await;
+    let history = engine
+        .as_ref()
+        .unwrap()
+        .as_rho()
+        .unwrap()
+        .history_for_tests();
+    let history = serde_json::to_string(&history).unwrap();
+    assert!(!history.contains(cue) && !history.contains("private-sentinel"));
 }
 
 // Covers: an asker who hears nothing when the model posts nothing or fails,

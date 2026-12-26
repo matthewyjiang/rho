@@ -80,7 +80,8 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
         let bots = fake.in_channel().await;
         let chat = SessionId::from_string("chat").unwrap();
         bots.set_chat(&chat).unwrap();
-        fake.owner_exchange(&bots).await;
+        fake.owner_exchange(&bots, &SessionId::from_string("channel").unwrap())
+            .await;
         assert!(bots
             .take_exchanges(&SessionId::from_string("wrong").unwrap())
             .is_none());
