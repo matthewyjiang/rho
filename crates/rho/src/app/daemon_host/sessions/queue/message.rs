@@ -9,7 +9,9 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use super::super::{grant::OpenWith, marks::Sender, prompt_keys::KeyDigest, LoadedSession};
+use super::super::{
+    grant::OpenWith, limit::SessionLimit, marks::Sender, prompt_keys::KeyDigest, LoadedSession,
+};
 use crate::{
     app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
     caller_context::CallerContext,
@@ -148,12 +150,20 @@ impl Message {
         self.unattended || self.brought.is_none()
     }
 
-    /// Who asked for its turn, for a session that answers in a channel; the
-    /// bot says itself whom it answers.
-    pub(in crate::app::daemon_host::sessions) fn asker(&self) -> bot::Asker {
-        match self.prompted_by() {
-            PromptedBy::Person => bot::Asker::Owner,
-            _ => bot::Asker::Other,
+    /// Only a direct prompt from the person can confirm a private chat action.
+    pub(in crate::app::daemon_host::sessions) fn asker(
+        &self,
+        session: &LoadedSession,
+        limit: Option<&SessionLimit>,
+    ) -> bot::Asker {
+        let direct = self.answers
+            && !self.has_nobody_there()
+            && limit.is_none()
+            && self.written_by.is_none();
+        if self.prompted_by() == PromptedBy::Person && (direct || session.channel().is_some()) {
+            bot::Asker::Owner
+        } else {
+            bot::Asker::Other
         }
     }
 

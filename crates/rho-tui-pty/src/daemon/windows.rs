@@ -50,11 +50,18 @@ pub(super) fn ask_to_stop(home: &IsolatedHome, _pid: u32) -> bool {
         .is_ok()
 }
 
-/// Ends `pid` and the processes it started.
+/// Ends `pid` and the processes it started, or `pid` alone where `taskkill`
+/// fails.
 pub(super) fn kill(pid: u32) {
-    let _ = Command::new("taskkill")
+    let ended = Command::new("taskkill")
         .args(["/F", "/T", "/PID", &pid.to_string()])
-        .output();
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !ended {
+        if let Err(error) = super::end_process(pid) {
+            eprintln!("could not end the rho daemon (pid {pid}): {error}");
+        }
+    }
 }
 
 /// Waits for `pid` to exit. Nothing is left to reap on Windows, but the

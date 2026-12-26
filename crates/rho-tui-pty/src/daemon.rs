@@ -36,9 +36,19 @@ mod platform;
 pub(crate) mod relay;
 #[path = "daemon/threads.rs"]
 mod threads;
+#[cfg(windows)]
+#[path = "daemon/windows_programs.rs"]
+mod windows_programs;
+
+#[cfg(windows)]
+pub use windows_programs::end_process;
+#[cfg(windows)]
+pub(crate) use windows_programs::EndProgramsUnder;
 
 /// How long [`stop`] waits for the daemon to release its lock after it was
-/// asked to stop, and again after it was killed.
+/// asked to stop, and again after it was killed. On Windows also how long
+/// it waits for each other program of a sandbox to end, and after how long it
+/// looks for them no more.
 //
 // Same budget as `rho daemon stop` (`DAEMON_STOP_TIMEOUT` in
 // `crates/rho/src/daemon/stop.rs`), which waits for the same release: it

@@ -120,7 +120,7 @@ impl App {
             return Ok(());
         }
 
-        if self.handle_history_key(key, terminal)? {
+        if self.handle_questionnaire_scroll_key(key) || self.handle_history_key(key, terminal)? {
             return Ok(());
         }
 

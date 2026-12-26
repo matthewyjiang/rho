@@ -1416,6 +1416,13 @@ fn surface_search_finds_an_item_and_answers_it() {
     assert_pass("surface_search");
 }
 
+// Covers: a small terminal can review both ends of a long prompt before answering.
+// Owner: interactive TUI
+#[test]
+fn questionnaire_prompt_scroll() {
+    assert_pass("questionnaire_prompt_scroll");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.

@@ -12,7 +12,6 @@ use std::{
     collections::BTreeSet,
     fs,
     net::SocketAddr,
-    path::{Path, PathBuf},
     process::{Output, Stdio},
 };
 
@@ -27,17 +26,13 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM, WAIT_TIMEOUT},
     System::{
         RemoteDesktop::ProcessIdToSessionId,
-        Threading::{
-            OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
-            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            PROCESS_TERMINATE,
-        },
+        Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
     },
     UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW, IsWindowVisible},
 };
 
 use super::{
-    serve_http::{swap_running_rho, write_newer_rho, HeldAddress},
+    serve_http::{HeldAddress, Install},
     sessions::{Sandbox, DEADLINE},
 };
 
@@ -52,11 +47,13 @@ struct Listed {
     machines: Vec<LinkedMachine>,
 }
 
-/// A machine: its sandbox and daemon, and the prefix of its bridge's task's
-/// path. Dropping it deletes the task and ends its bridges, passed or
-/// not, before the sandbox stops the daemon.
+/// A machine: its sandbox and daemon, the rho it sets its bridge up with,
+/// and the prefix of its bridge's task's path. Dropping it deletes the task,
+/// passed or not, before the sandbox ends the bridge, which runs from
+/// `install`.
 struct Machine {
     folder: String,
+    install: Install,
     sandbox: Sandbox,
     _client: Client,
 }
@@ -76,6 +73,7 @@ impl Machine {
         rho_providers::ensure_rustls_ring_provider();
         Self {
             folder,
+            install: Install::new(&sandbox),
             sandbox,
             _client: client,
         }
@@ -86,10 +84,10 @@ impl Machine {
         format!("{}rho-daemon-http", self.folder)
     }
 
-    /// Runs `rho ARGS`, the executable at `program`, in this machine's
-    /// sandbox to its end.
-    async fn run(&self, program: &Path, args: &[&str]) -> Output {
-        let mut command = tokio::process::Command::from(self.sandbox.rho_at(program, "fixed"));
+    /// Runs the installed `rho ARGS` in this machine's sandbox to its end.
+    async fn run(&self, args: &[&str]) -> Output {
+        let mut command =
+            tokio::process::Command::from(self.sandbox.rho_at(&self.install.rho(), "fixed"));
         command
             .env(TASK_FOLDER_VARIABLE, &self.folder)
             .args(args)
@@ -103,8 +101,8 @@ impl Machine {
     }
 
     /// What `rho ARGS` printed on stdout, which it must succeed.
-    async fn said(&self, program: &Path, args: &[&str]) -> String {
-        let output = self.run(program, args).await;
+    async fn said(&self, args: &[&str]) -> String {
+        let output = self.run(args).await;
         assert!(
             output.status.success(),
             "rho {args:?} failed: {}",
@@ -113,16 +111,12 @@ impl Machine {
         String::from_utf8(output.stdout).unwrap()
     }
 
-    /// Sets the bridge up on `address` with the rho at `program`: the
-    /// pairing string it printed.
-    async fn set_up(&self, program: &Path, address: &str) -> Pairing {
+    /// Sets the bridge up on `address`: the pairing string it printed.
+    async fn set_up(&self, address: &str) -> Pairing {
         let printed = self
-            .said(
-                program,
-                &[
-                    "daemon", "bridge", "setup", "--http", address, "--token", "test",
-                ],
-            )
+            .said(&[
+                "daemon", "bridge", "setup", "--http", address, "--token", "test",
+            ])
             .await;
         let Ok(AnyPairing::Token(pairing)) = printed.trim().parse() else {
             panic!("not a version-1 pairing string: {printed:?}");
@@ -131,7 +125,7 @@ impl Machine {
     }
 
     async fn listed(&self) -> Listed {
-        serde_json::from_str(&self.said(rho(), &["machines", "list", "--json"]).await).unwrap()
+        serde_json::from_str(&self.said(&["machines", "list", "--json"]).await).unwrap()
     }
 
     /// The bridges on this machine's rho home, as they recorded
@@ -192,15 +186,7 @@ impl Drop for Machine {
         let task = self.task();
         let _ = schtasks(&["/end", "/tn", &task]);
         let _ = schtasks(&["/delete", "/tn", &task, "/f"]);
-        for (_, pid) in self.bridges() {
-            end_rho(pid);
-        }
     }
-}
-
-/// The rho under test.
-fn rho() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_rho"))
 }
 
 /// Runs `schtasks ARGS`: what it printed, when it succeeded, whether it
@@ -251,42 +237,6 @@ fn runs(pid: u32) -> bool {
         let waited = WaitForSingleObject(process, 0);
         CloseHandle(process);
         waited == WAIT_TIMEOUT
-    }
-}
-
-/// Ends process `pid` if it still runs a `rho` executable, not a process
-/// the OS gave an exited bridge's pid to since.
-fn end_rho(pid: u32) {
-    // SAFETY: the call takes no pointers.
-    let process = unsafe {
-        OpenProcess(
-            PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-            /*bInheritHandle*/ 0,
-            pid,
-        )
-    };
-    if process.is_null() {
-        return;
-    }
-    // The longest path Windows names, in UTF-16 units.
-    let mut name = vec![0_u16; 32_768];
-    let mut length = name.len() as u32;
-    // SAFETY: `name` holds `length` u16s, which the call fills and shortens
-    // `length` to; `process` is open, with the rights each call needs, and
-    // closed once, last.
-    unsafe {
-        let named =
-            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut length)
-                != 0;
-        let image = PathBuf::from(String::from_utf16_lossy(&name[..length as usize]));
-        let rho = named
-            && image
-                .file_stem()
-                .is_some_and(|stem| stem.eq_ignore_ascii_case("rho"));
-        if rho && WaitForSingleObject(process, 0) == WAIT_TIMEOUT {
-            TerminateProcess(process, 1);
-        }
-        CloseHandle(process);
     }
 }
 
@@ -350,32 +300,6 @@ async fn upgrade_status(pairing: &Pairing) -> u16 {
     response.status().as_u16()
 }
 
-/// `rho.exe` copied where the test can replace it, as an install is.
-struct Install {
-    dir: tempfile::TempDir,
-}
-
-impl Install {
-    fn new() -> Self {
-        let dir = tempfile::TempDir::new().unwrap();
-        fs::copy(rho(), dir.path().join("rho.exe")).unwrap();
-        Self { dir }
-    }
-
-    fn rho(&self) -> PathBuf {
-        self.dir.path().join("rho.exe")
-    }
-
-    /// Replaces the running `rho.exe` as `rho update` does on Windows: the
-    /// running file moves aside, and a newer one takes its name.
-    fn replace(&self) {
-        let staged = self.dir.path().join("rho.new.exe");
-        write_newer_rho(&staged);
-        let aside = self.dir.path().join("rho.old.exe");
-        swap_running_rho(&self.rho(), &staged, &aside);
-    }
-}
-
 // Covers: setup registers the bridge as a task of this user's, at login
 // and at its registration, whose one-minute repetition runs from then on
 // rather than from the next login, and `IgnoreNew`, and runs it: the bridge takes the
@@ -388,7 +312,7 @@ async fn setup_runs_the_bridge_as_a_task_without_a_window() {
     let win = Machine::start("win").await;
     let before = console_windows();
 
-    let pairing = win.set_up(rho(), &address).await;
+    let pairing = win.set_up(&address).await;
     let status = upgrade_status(&pairing).await;
     let opened: Vec<String> = console_windows()
         .difference(&before)
@@ -433,14 +357,12 @@ async fn machines_whose_bridges_are_tasks_link() {
     let (on_win, on_other) = (HeldAddress::claim(), HeldAddress::claim());
     let win = Machine::start("win").await;
     let other = Machine::start("box").await;
-    win.set_up(rho(), &on_win).await;
-    other.set_up(rho(), &on_other).await;
+    win.set_up(&on_win).await;
+    other.set_up(&on_other).await;
 
     let offered: MeshLinkCodeResponse =
-        serde_json::from_str(&win.said(rho(), &["machines", "link", "--json"]).await).unwrap();
-    other
-        .said(rho(), &["machines", "link", &offered.pairing])
-        .await;
+        serde_json::from_str(&win.said(&["machines", "link", "--json"]).await).unwrap();
+    other.said(&["machines", "link", &offered.pairing]).await;
 
     let names = |listed: Listed| {
         (
@@ -470,13 +392,12 @@ async fn machines_whose_bridges_are_tasks_link() {
 async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     let (first, second) = (HeldAddress::claim(), HeldAddress::claim());
     let win = Machine::start("win").await;
-    let install = Install::new();
-    let pairing = win.set_up(&install.rho(), &first).await;
+    let pairing = win.set_up(&first).await;
     let started = win
         .bridge_on(&first)
         .expect("the task's bridge recorded itself");
 
-    install.replace();
+    win.install.replace();
     let successor = win
         .sandbox
         .poll_until("the bridge to hand over to the new rho", async || {
@@ -486,17 +407,14 @@ async fn setup_again_and_remove_end_the_bridge_the_task_left() {
     let handed_over = upgrade_status(&pairing).await;
     let task_status = win.task_status();
 
-    let again = win.set_up(&install.rho(), &second).await;
+    let again = win.set_up(&second).await;
     let set_up_again = (runs(successor), upgrade_status(&again).await);
     let last = win
         .bridge_on(&second)
         .expect("the new bridge recorded itself");
 
-    win.said(
-        &install.rho(),
-        &["daemon", "bridge", "remove", "--token", "test"],
-    )
-    .await;
+    win.said(&["daemon", "bridge", "remove", "--token", "test"])
+        .await;
     let removed = (
         schtasks(&["/query", "/tn", &win.task()]).is_some(),
         runs(last),

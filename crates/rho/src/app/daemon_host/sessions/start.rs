@@ -325,13 +325,14 @@ impl Sessions {
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
                     // stops waiting once the daemon stops.
+                    let asker = message.asker(&session, limit);
                     TurnTask {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(prompt, message.clone(), message.asker());
+                    .spawn(prompt, message.clone(), asker);
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {

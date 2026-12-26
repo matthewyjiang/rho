@@ -5,6 +5,121 @@ use pretty_assertions::assert_eq;
 use super::{super::test_support::Fake, *};
 use crate::app::bot::{removal::Part, test_support::CHANNEL};
 
+use crate::tools::{
+    message_channel::{chat_bundle, TOOL_NAME},
+    sdk_registry::ToolBundle,
+};
+use rho_sdk::{HostInputResponse, ToolHost, ToolHostCall, ToolHostEvent};
+use serde_json::json;
+
+async fn refused_without_asking(host: &ToolHost, proposal: ToolHostCall) {
+    let mut run = host.start(proposal).unwrap();
+    while let Some(event) = run.next_event().await {
+        assert!(!matches!(event, ToolHostEvent::HostInputRequested(_)));
+    }
+    assert!(run.outcome().await.is_err());
+}
+
+// Covers: a private reply escaping the chat or a proposal reaching Discord
+// without its own live, explicit owner answer, including on replay.
+// Owner: the private bot tool, through its host and the fake Discord API
+#[tokio::test]
+async fn only_the_confirmed_message_leaves_the_chat() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_chat(&id("chat")).unwrap();
+    let chat = bots.chat_session(&id("chat"));
+    // One host serializes calls. Two can race for the same private turn.
+    let client = || {
+        ToolHost::builder()
+            .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
+            .invocation_source(ToolInvocationSource::Model)
+            .build()
+            .unwrap()
+    };
+    let (host, other) = (client(), client());
+    let call = |args| ToolHostCall::new(TOOL_NAME, args);
+    let proposal = || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3"]}));
+    host.invoke(call(json!({"text":"Example: tell John hi"})))
+        .await
+        .unwrap();
+    for args in [
+        json!({"text":"hi", "destination":null}),
+        json!({"text":"hi", "mentions":["3"]}),
+        json!({"text":"hi", "channel":CHANNEL}),
+    ] {
+        assert!(host.invoke(call(args)).await.is_err());
+    }
+    refused_without_asking(&host, proposal()).await;
+    let mut previous = None;
+    for decision in ["no", "agent", "ended", "steered", "forgotten", "yes"] {
+        bots.set_chat(&id("chat")).unwrap();
+        BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
+        let mut owner = Some(chat.owner_turn(|| true));
+        let mut run = host.start(proposal()).unwrap();
+        while let Some(event) = run.next_event().await {
+            let ToolHostEvent::HostInputRequested(mut pending) = event else {
+                continue;
+            };
+            let request = pending.request();
+            assert!(request.is_user_only() && request.timeout_fallback().is_none());
+            let question = &request.questions()[0];
+            assert!(question.default_value().is_none());
+            assert!(question.prompt().contains("@everyone␠hi"));
+            let yes =
+                HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
+            let no =
+                HostInputResponse::new().answer(question.id(), [question.choices()[0].value()]);
+            if let Some(old) = previous.replace(yes.clone()) {
+                assert!(pending.respond(old).is_err());
+            }
+            refused_without_asking(&other, proposal()).await;
+            let answer = match decision {
+                "no" => no,
+                "agent" => yes.with_source(HostInputSource::Agent),
+                "steered" => {
+                    chat.steered();
+                    yes
+                }
+                "forgotten" => {
+                    bots.forget_session(&id("chat"));
+                    yes
+                }
+                "ended" => {
+                    drop(owner.take());
+                    yes
+                }
+                _ => yes,
+            };
+            pending.respond(answer).unwrap();
+        }
+        let result = run.outcome().await;
+        if decision != "yes" {
+            assert!(result.is_err() && fake.said().is_empty());
+            continue;
+        }
+        let link = result.unwrap();
+        assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
+        refused_without_asking(&host, proposal()).await;
+    }
+    assert_eq!(fake.said(), ["<@3> @everyone hi"]);
+    let (channel, body) = fake.world().posted[0].clone();
+    assert_eq!(channel, CHANNEL);
+    assert_eq!(
+        body["allowed_mentions"],
+        json!({"parse":[], "users":["3"], "replied_user":false})
+    );
+    assert!(body.get("message_reference").is_none());
+    assert_eq!(body["enforce_nonce"], true);
+
+    fake.owner_exchange(&bots).await;
+    let before = fake.said();
+    BotSession::Chat(chat.clone()).turn_began(Asker::Other);
+    assert!(chat.take_exchanges().is_some());
+    refused_without_asking(&host, proposal()).await;
+    assert_eq!(fake.said(), before);
+}
+
 fn id(session: &str) -> SessionId {
     SessionId::from_string(session).unwrap()
 }
