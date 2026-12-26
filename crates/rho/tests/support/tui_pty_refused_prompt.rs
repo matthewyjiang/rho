@@ -87,7 +87,9 @@ args = ["-c", ": > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done"]"#,
         let starts = timeout(Duration::from_secs(30), starts).await;
         assert!(starts.expect("the reload starts the server").unwrap());
 
-        tui.type_text("refused prompt").unwrap();
+        // Pasted: letters typed one by one can arrive together on a busy
+        // machine, and the Enter after such a burst adds a line instead.
+        tui.paste("refused prompt").unwrap();
         tui.wait_for_text("> refused prompt", WAIT).unwrap();
         // In one write, so the terminal has it all as it sends the prompt.
         tui.inject_bytes(format!("\r{typed}").as_bytes()).unwrap();
