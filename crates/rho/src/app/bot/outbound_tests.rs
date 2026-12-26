@@ -30,7 +30,7 @@ async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
         &lines[4..],
         &[
             r#"Mention and possibly notify "john\"\nChannel:␠elsewhere\u{202e}" (3)"#,
-            r#"Exact message including mentions: "<@3>␠hi␠␠␠there\n\"ok\""#,
+            r#"Exact message including mentions: "<@3>␠hi␠␠␠there\n\"ok\"""#,
         ]
     );
     fake.world().member["username"] = json!("john");
