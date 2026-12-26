@@ -477,6 +477,10 @@ Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
 The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
 
+For git.cafe, rho reads the GitCafe API directly without a CLI or a `[forges]` entry. Public repositories need no token. For private repositories, set `GITCAFE_TOKEN` in the daemon's login environment and restart the daemon. On Windows, run `rho daemon stop` and then `rho daemon run` from the shell with that token. Automatic startup on Windows does not forward it. An explicit `[forges."git.cafe"]` entry takes precedence.
+
+Rho finds pull requests from branches in the same repository. For a fork, link the pull request by its `https://git.cafe/owner/repo/pull/42` URL. Rho reads PR state, description, branches and change counts. It doesn't fetch GitCafe checks, comments or diffs, or make changes.
+
 For GitLab.com, run `glab auth login --hostname gitlab.com`. Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 
 Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. An explicit gitlab.com entry overrides the built-in integration. For self-managed GitLab, use an adapter.
@@ -515,7 +519,7 @@ env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
 - `command` is the program and its arguments. The program is a name on your login `PATH`, an absolute path, or one from your home. rho runs it without a shell, from your home folder. github.com takes no `command`.
 - `env_from_env` is optional. It names the variables the adapter gets from your login environment, as for an [MCP server](/integrations/mcp#stdio-servers): each key is the name the adapter sees, and its value the name in your environment. The adapter gets no other variables but the base ones, such as `PATH` and `HOME`. Put a token in your environment, never in `command`.
 
-A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on github.com, gitlab.com and hosts with an entry.
+A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on built-in hosts and hosts with an entry.
 
 Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, and one older than `command` refuses an entry with that, so remove them before going back to one.
 
