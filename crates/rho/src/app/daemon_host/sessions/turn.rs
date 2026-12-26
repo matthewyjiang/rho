@@ -811,6 +811,19 @@ async fn run_daemon_turn(
         .feed
         .publish(notice.map(|text| wire::SessionEvent::Notice { text }));
     if matches!(start, TurnStart::Continue) {
+        // A trigger can be removed or replaced while this delivery waits
+        // for a slot. Other results can still need the same turn.
+        if !view
+            .session
+            .background
+            .awaited()
+            .is_some_and(|work| work.has_result())
+        {
+            return Ok(Ran::Completed(wire::TurnOutcome::Answered {
+                text: String::new(),
+                stop: wire::AnswerStop::Command,
+            }));
+        }
         runtime.begin_delivery();
     }
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, start, config)).await?;
