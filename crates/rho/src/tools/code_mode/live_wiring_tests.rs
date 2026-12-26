@@ -739,6 +739,40 @@ async fn nested_call_reuses_parent_session_approval() {
     );
 }
 
+struct EndsRun;
+impl ApprovalHandler for EndsRun {
+    fn request<'a>(&'a self, request: ApprovalRequest) -> ApprovalFuture<'a> {
+        request.context().cancellation().cancel();
+        Box::pin(std::future::ready(ApprovalDecision::Deny {
+            reason: "fixture limit".into(),
+        }))
+    }
+}
+
+// Covers: a run that goes on after an approver ended it, as Auto's classifier
+// does at its limit, because the gated step came from a script.
+// Owner: codemode ToolHost bridge.
+#[tokio::test]
+async fn an_approver_that_ends_the_run_ends_it_from_a_nested_call() {
+    let probe = StubTool {
+        authorize: true,
+        ..StubTool::output(ToolOutput::text("gated-ok"))
+    };
+    let host = ToolHost::builder()
+        .tool(CodeModeTool::new(surface(vec![Arc::new(probe)])))
+        .workspace_policy(RequireApproval)
+        .approval_handler(EndsRun)
+        .build()
+        .unwrap();
+    let script = json!({"script": "call_tool(\"probe\")"});
+    let mut run = host
+        .start(ToolHostCall::new(CODEMODE_TOOL_NAME, script))
+        .unwrap();
+
+    run.outcome().await.unwrap_err();
+    assert!(run.cancellation_handle().is_cancelled());
+}
+
 // Covers: a real session drains more progress than its bounded channel holds,
 // relays nested questions, and delivers the final restatement before ToolFinished.
 // Owner: codemode script thread + bridge through SDK orchestration.

@@ -546,46 +546,48 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         };
         // In Auto, one more than its classifier may deny in a row.
         let mut blocks: Vec<_> = (0..if mode == auto { 4 } else { 1 }).map(write).collect();
-        if mode == auto {
-            let form = serde_json::json!({"questions":[
-                {"question":"Which color?","type":"choice","choices":["red","blue"]}
-            ]});
-            blocks.push(call(9, "questionnaire", form));
-        }
+        let form = serde_json::json!({"questions":[
+            {"question":"Which color?","type":"choice","choices":["red","blue"]}
+        ]});
+        blocks.push(call(9, "questionnaire", form));
         blocks.push(Block::Text("done".into()));
         let turns = blocks
             .into_iter()
             .map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
         let provider = ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns);
-        run_on(&worker, provider.clone()).await;
+        run_on(&worker, provider).await;
         let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
         let open = || worker.feed.attach(ResumeFrom::default()).inputs;
-        let ended = tokio::select! {
-            ended = &mut end => Some(ended),
-            () = until(||!open().is_empty(),"write neither asked nor ended") => None,
-        };
-        assert_eq!(ended.is_some(), mode == auto, "{mode}");
-        let ended = match ended {
-            Some(ended) => ended,
-            None => {
-                let requests = open();
-                assert!(matches!(&requests[0].ask, wire::Ask::Approval(_)));
-                let deny = SessionAnswerParams {
-                    session: session_to_wire(worker.id.clone()),
-                    request: requests[0].id,
-                    answer: InputAnswer::Deny { reason: None },
-                };
-                Box::pin(sessions.answer(SessionAnswerQuery::from(deny)))
-                    .await
-                    .unwrap();
-                end.await
+        let mut waited = Vec::new();
+        let ended = loop {
+            tokio::select! {
+                ended = &mut end => break ended,
+                () = until(|| !open().is_empty(), "the work neither asked nor ended") => {}
             }
+            let request = open().remove(0);
+            let (kind, answer) = match request.ask {
+                wire::Ask::Approval(_) => ("approval", InputAnswer::Deny { reason: None }),
+                wire::Ask::Question(_) => ("question", InputAnswer::Decline),
+                other => panic!("{other:?}"),
+            };
+            waited.push(kind);
+            let answer = SessionAnswerParams {
+                session: session_to_wire(worker.id.clone()),
+                request: request.id,
+                answer,
+            };
+            Box::pin(sessions.answer(SessionAnswerQuery::from(answer)))
+                .await
+                .unwrap();
         };
+        let waits: &[_] = if mode == auto {
+            &[]
+        } else {
+            &["approval", "question"]
+        };
+        assert_eq!(waited, waits, "{mode}");
         assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
-        let read = format!("{:?}", provider.recorded_requests().last().unwrap());
-        let told = read.matches("nobody is there").count();
-        assert_eq!(told, if mode == auto { 2 } else { 0 }, "{read}");
         let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
         assert_eq!(limit.unwrap().scope.max_mode, Some(ModeCap(mode)));
         let child = SessionNewQuery::from(SessionNewParams {

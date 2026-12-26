@@ -94,7 +94,7 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     hooks::{BlockingHookMissing, HookPipeline},
-    permission::PermissionMode,
+    permission::{Away, PermissionMode},
     prompt::agent_session::{QuestionWait, ServedToolGuide},
     run_artifacts::AttachmentEvent,
     sdk_config::WorkspaceOptions,
@@ -619,7 +619,7 @@ impl ServedTools {
             return Ok(());
         };
         let SessionApproval { session, receiver } =
-            ApprovalPolicy::Host(Default::default()).wire(ApprovalInputs {
+            ApprovalPolicy::Host(Away::default()).wire(ApprovalInputs {
                 config: moved.config.clone(),
                 workspace_root: self.cwd.clone(),
                 usage_recording: crate::usage::default_recording().await,

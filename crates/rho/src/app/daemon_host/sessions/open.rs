@@ -43,6 +43,7 @@ use super::{
     acp_background, acp_tools,
     acp_turns::{self, Opener, StartedAs},
     agent_fit,
+    bot_work::away_from_work,
     budget::ModelSlot,
     engine::Engine,
     grant::OpenWith,
@@ -765,7 +766,7 @@ async fn open_runtime(
             mcp_authorization: McpAuthorizationMode::NonInteractive,
             approvals: ApprovalPolicy::Host(
                 services
-                    .map(|services| services.away(&id))
+                    .map(|services| away_from_work(services.bots, &id))
                     .unwrap_or_default(),
             ),
             parent_notices: None,

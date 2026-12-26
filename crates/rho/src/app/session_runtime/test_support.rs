@@ -27,6 +27,7 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
+    permission::Away,
     session::Session as StoredSession,
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
@@ -320,7 +321,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
             environment: Default::default(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host(Default::default()),
+            approvals: ApprovalPolicy::Host(Away::default()),
             parent_notices: None,
             session_use: super::SessionUse::Run(crate::app::session_assembly::SignIn::Required),
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,

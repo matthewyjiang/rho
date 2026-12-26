@@ -29,7 +29,7 @@ use crate::{
         },
     },
     config::{Config, InternalAgentModelConfig},
-    permission::{PermissionMode, SessionWriteLog},
+    permission::{Away, PermissionMode, SessionWriteLog},
     permission_classifier::ClassifierVerdict,
     permission_classifier_handler::{ClassifierApprovalHandler, CONSECUTIVE_DENY_ESCALATION},
     session::Session as StoredSession,
@@ -113,7 +113,7 @@ async fn approvals_reach_the_host_only_when_it_answers_them() {
     let cases = [
         (
             "host",
-            ApprovalPolicy::Host(Default::default()),
+            ApprovalPolicy::Host(Away::default()),
             Outcome {
                 host_asked: true,
                 allowed: Some(true),

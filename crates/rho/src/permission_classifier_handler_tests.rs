@@ -406,10 +406,8 @@ async fn a_human_who_is_away_is_not_asked_and_endless_denials_end_the_run() {
     let human = Arc::new(ScriptedApprovals::new([ApprovalDecision::AllowOnce]));
     let away = Arc::new(AtomicBool::new(true));
     let is_away = Arc::clone(&away);
-    let template = handler_with(&classifier, Some(human.clone()))
+    let handler = handler_with(&classifier, Some(human.clone()))
         .unless_away(Away::when(move || is_away.load(Ordering::SeqCst)));
-    // As the runtime does for each run.
-    let handler = Arc::new(template).isolate();
     let run = CancellationToken::new();
     let step = || request().with_context(context_with(Vec::new(), run.clone()));
     let nobody_there = ApprovalDecision::Deny {
@@ -426,6 +424,7 @@ async fn a_human_who_is_away_is_not_asked_and_endless_denials_end_the_run() {
     while !run.is_cancelled() {
         let decision = handler.request(step()).await;
         assert!(matches!(decision, ApprovalDecision::Deny { .. }));
+        assert!(denied < TOTAL_DENY_ESCALATION || decision != nobody_there);
         denied += 1;
         assert!(denied <= TOTAL_DENY_ESCALATION + CONSECUTIVE_DENY_ESCALATION);
     }

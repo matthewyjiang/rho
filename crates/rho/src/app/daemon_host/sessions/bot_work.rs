@@ -37,7 +37,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Asker, Bots, Had, Modes, Refused, Told, Work, WorkStop},
+        bot::{Asker, BotRegistry, Bots, Had, Modes, Refused, Told, Work, WorkStop},
         daemon_host::{
             jobs::{JobState, SessionJob, TurnEnd},
             wire::session_to_wire,
@@ -46,6 +46,7 @@ use crate::{
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
+    permission::Away,
     workspace::{ProjectTrust, ProjectTrusts},
 };
 
@@ -522,7 +523,27 @@ impl Sessions {
     }
 }
 
+/// The person of session `id` is away while it does the bot's work, until
+/// [`Sessions::person_wrote_in`] or its channel heard how it ended.
+pub(super) fn away_from_work(bots: &BotRegistry, id: &SessionId) -> Away {
+    let (bots, id) = (bots.clone(), id.clone());
+    Away::when(move || bots.all().iter().any(|bot| bot.has_work_of(id.as_str())))
+}
+
 impl LoadedSession {
+    /// Declines what the session asks while its person is
+    /// [away](away_from_work). Only in Auto: in another mode the work waits
+    /// for them.
+    pub(super) fn decline_questions_while_away(self: &Arc<Self>, bots: &BotRegistry) {
+        let (away, asking) = (away_from_work(bots, &self.id), Arc::downgrade(self));
+        let in_auto = move || {
+            let mode = |session: Arc<Self>| session.feed.options().permission_mode.current;
+            asking.upgrade().map(mode) == Some(wire::PermissionMode::Auto)
+        };
+        let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        inputs.away = Away::when(move || away.is_now() && in_auto());
+    }
+
     fn works_for(&self) -> MutexGuard<'_, Option<Bots>> {
         self.works_for
             .lock()
