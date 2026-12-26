@@ -1472,6 +1472,31 @@
     "BotAction": {
       "anyOf": [
         {
+          "description": "Forward this one message to an existing lead. The request is quoted\nwith non-ASCII and control characters escaped for display.",
+          "properties": {
+            "kind": {
+              "const": "handoff",
+              "type": "string"
+            },
+            "lead": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "message": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "lead",
+            "message",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/BotWork",
           "description": "Start work in a project.",
           "properties": {
@@ -1563,7 +1588,7 @@
       "type": "object"
     },
     "BotChangeResponse": {
-      "description": "Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "description": "Empty result of bot removals, channel additions and access changes.",
       "type": "object"
     },
     "BotChannel": {
@@ -1661,6 +1686,79 @@
         "path",
         "allowed"
       ],
+      "type": "object"
+    },
+    "BotChannelLeadParams": {
+      "description": "Params of [`BOT_CHANNEL_LEAD`]. Only the owner may see the destination.",
+      "oneOf": [
+        {
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "set",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "channel",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BotChannelLeadResponse": {
+      "description": "The designated lead after [`BOT_CHANNEL_LEAD`], if any.",
+      "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "BotChannelLevelParams": {
@@ -33988,6 +34086,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/lead": {
+      "params": {
+        "$ref": "#/$defs/BotChannelLeadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelLeadResponse"
       }
     },
     "rho/bot/channel/level": {
