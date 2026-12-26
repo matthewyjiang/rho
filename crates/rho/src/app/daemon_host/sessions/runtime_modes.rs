@@ -14,13 +14,36 @@
 
 use std::collections::BTreeMap;
 
-use super::{super::settings::ConfigStore, open::config_for_new, open_agent::bind_session_agent};
+use rho_protocol::{ClientEnvironment, ErrorCode, RpcError};
+
+use super::{
+    super::settings::ConfigStore,
+    open::{config_for_new, session_environment},
+    open_agent::bind_session_agent,
+};
 use crate::{
     acp_runtime::person::Attendance,
     agent::AgentRuntime,
+    app::session_runtime::config_in_mode,
+    config::Config,
     permission::PermissionMode,
     session_environment::{Ambient, SessionEnvironment},
 };
+
+/// Whether a new session on Rho's own loop that asks for Auto opens in it,
+/// under `config` and with `environment`'s credentials.
+pub(super) async fn takes_auto(
+    config: &Config,
+    environment: &ClientEnvironment,
+) -> Result<bool, RpcError> {
+    let credentials = session_environment(environment)?.credentials();
+    let config = config.clone();
+    crate::credential_store::read_off_workers(move || {
+        config_in_mode(&config, PermissionMode::Auto, credentials.as_ref()).is_ok()
+    })
+    .await
+    .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))
+}
 
 /// The modes, strictest first, a session a person opens from `ambient`
 /// takes on each runtime the daemon can tell, read with `settings`' config.

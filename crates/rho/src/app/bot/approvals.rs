@@ -82,6 +82,12 @@ pub(crate) struct WorkSession {
 }
 
 impl Work {
+    /// Whether its mode is one that work runs in, now or when an earlier Rho
+    /// asked for it.
+    pub(crate) fn may_run(&self) -> bool {
+        matches!(self.mode, PermissionMode::Auto | PermissionMode::Supervised)
+    }
+
     /// `session`, which does it.
     pub(crate) fn done_in(&self, session: &str) -> WorkSession {
         WorkSession {

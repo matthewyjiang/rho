@@ -455,7 +455,7 @@ impl ChannelSession {
             .map_err(|why| format!("Not asked for: {why}."))?;
         self.turn().wants_work = true;
         if !required {
-            return Ok("Requested supervised work. Tell the channel it is pending.".to_owned());
+            return Ok("Requested work. Tell the channel it is pending.".to_owned());
         }
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }

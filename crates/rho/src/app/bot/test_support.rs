@@ -308,6 +308,7 @@ impl Fake {
             super::Modes {
                 chosen: None,
                 otherwise: PermissionMode::Bypass,
+                runs_auto: true,
             },
         )
         .await;

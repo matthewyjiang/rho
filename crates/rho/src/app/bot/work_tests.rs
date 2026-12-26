@@ -126,6 +126,7 @@ async fn the_question_goes_out_once_the_turn_answered() {
     let bypass = Some(Modes {
         chosen: None,
         otherwise: PermissionMode::Bypass,
+        runs_auto: true,
     });
     for (answers, modes, asked, said) in [
         (true, bypass, 1, vec![]),
@@ -191,6 +192,7 @@ async fn work_that_a_kill_kept_from_being_asked_for_is_owned_up_to() {
             let modes = Modes {
                 chosen: None,
                 otherwise: PermissionMode::Bypass,
+                runs_auto: true,
             };
             bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(modes));
         }
@@ -223,6 +225,7 @@ async fn an_account_has_only_so_many_questions_open() {
     let modes = Modes {
         chosen: None,
         otherwise: PermissionMode::Auto,
+        runs_auto: true,
     };
     bots.answered(CHANNEL, &ask);
     bots.turn_with_work_was(CHANNEL, TurnWas::Finished, Some(modes));
@@ -434,22 +437,32 @@ async fn work_is_its_persons_though_that_cannot_be_saved() {
     assert_eq!(bots.works(), [""; 0]);
 }
 
-// Covers: work on a linked machine that runs with more than its question
-// says, or than the person lets the private chat's sessions do
+// Covers: work in Plan, in more than Auto, in Auto where that can't run, or in
+// Auto on a linked machine that didn't say it can
 // Owner: pure unit
 #[test]
-fn work_there_runs_in_the_lower_of_both_modes() {
-    use PermissionMode::{Auto, Bypass, Plan};
-    for (chosen, on_it, runs_in) in [
-        (None, None, Auto),
-        (Some(Plan), None, Plan),
-        (None, Some(Bypass), Bypass),
-        (Some(Plan), Some(Bypass), Plan),
-        (Some(Bypass), Some(Plan), Plan),
+fn work_runs_in_auto_where_it_can() {
+    use PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
+    for (chosen, runs_auto, there, runs_in) in [
+        (None, true, None, Auto),
+        (None, false, None, Supervised),
+        (Some(Supervised), true, None, Auto),
+        (Some(Plan), true, None, Plan),
+        // Whatever this machine can run.
+        (None, false, Some(Auto), Auto),
+        (None, true, Some(Supervised), Supervised),
+        (None, true, Some(AllowEdits), Supervised),
+        (None, true, Some(Bypass), Supervised),
+        (Some(Auto), true, Some(Bypass), Supervised),
+        (None, true, Some(Plan), Plan),
+        (Some(Plan), true, Some(Auto), Plan),
     ] {
-        let otherwise = Auto;
-        let modes = Modes { chosen, otherwise };
-        assert_eq!(modes.for_machine(on_it), runs_in);
+        let modes = Modes {
+            chosen,
+            otherwise: Bypass,
+            runs_auto,
+        };
+        assert_eq!(modes.of_work(there), runs_in, "{modes:?} {there:?}");
     }
 }
 
@@ -561,6 +574,7 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
         Some(Modes {
             chosen: None,
             otherwise: PermissionMode::Bypass,
+            runs_auto: true,
         }),
     );
     assert_eq!(bots.open_approvals().len(), 1);
