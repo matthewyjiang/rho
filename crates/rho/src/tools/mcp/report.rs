@@ -46,6 +46,14 @@ impl McpLiveServerState {
         self.lock().clone()
     }
 
+    /// Refreshed hints alone leave the registered tools usable.
+    pub(super) fn needs_restart(&self) -> bool {
+        let facts = self.lock();
+        facts.unreachable.is_some()
+            || !facts.added_tools.is_empty()
+            || !facts.removed_tools.is_empty()
+    }
+
     pub(crate) fn record_tool_changes(
         &self,
         added: Vec<String>,

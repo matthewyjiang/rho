@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::{
     mcp_reload::{bash_true, run},
-    sessions::Sandbox,
+    sessions::{Sandbox, DEADLINE},
 };
 
 /// A stdio MCP server whose tools say of themselves that they only read,
@@ -23,6 +23,7 @@ const SERVER: &str = r#"import json, sys
 def tool(name, hint):
     extra = {} if hint is None else {"annotations": {"readOnlyHint": hint}}
     return {"name": name, "inputSchema": {"type": "object"}, **extra}
+refreshed = False
 for line in sys.stdin:
     message = json.loads(line)
     if "id" not in message:
@@ -30,13 +31,16 @@ for line in sys.stdin:
     method = message.get("method")
     if method == "initialize":
         result = {"protocolVersion": message["params"]["protocolVersion"],
-                  "capabilities": {"tools": {}},
+                  "capabilities": {"tools": {"listChanged": True}},
                   "serverInfo": {"name": "tracker", "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": [tool("search", True), tool("write", False), tool("list", None), tool("drop", False)]}
+        result = {"tools": [tool("search", True), tool("write", False), tool("list", True if refreshed else None), tool("drop", False)]}
     else:
         result = {}
     print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    if method == "tools/list" and not refreshed and "refresh" in sys.argv:
+        refreshed = True
+        print(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}), flush=True)
 "#;
 
 async fn tools(client: &Client, session: &SessionId, server: &str) -> Option<Vec<McpToolInfo>> {
@@ -66,13 +70,27 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
     sandbox.set_config(
         "bypass",
         &format!(
-            "[mcp.servers.tracker]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{script:?}]\n\n[mcp.servers.tracker.tools]\ndeny = [\"drop\"]\n"
+            "[mcp.servers.tracker]\ntransport = \"stdio\"\ncommand = \"python3\"\nargs = [{script:?}, \"refresh\"]\n\n[mcp.servers.tracker.tools]\ndeny = [\"drop\"]\n"
         ),
     );
     let client = sandbox.start_daemon("tool-call").await;
     let session = sandbox.new_session(&client).await;
     run(&sandbox, &client, &session, bash_true()).await;
-    let before = tools(&client, &session, "tracker").await;
+    // Only the hint changes. Reload must keep this running server.
+    let before = tokio::time::timeout(DEADLINE, async {
+        loop {
+            let current = tools(&client, &session, "tracker").await;
+            if current
+                .iter()
+                .flatten()
+                .any(|tool| tool.name == "list" && tool.read_only_hint == Some(true))
+            {
+                break current;
+            }
+        }
+    })
+    .await
+    .expect("the session shows the refreshed hint");
 
     let config = client
         .request::<McpConfigGet>(&McpConfigGetParams::default())
@@ -125,15 +143,14 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
     run(&sandbox, &client, &brought, bash_true()).await;
     let brought = tools(&client, &brought, "tracker").await;
 
-    let shown = |search: Option<bool>, others: Option<bool>| {
+    let shown = |search: Option<bool>, others: Option<bool>, list_hint| {
         vec![
             McpToolInfo::new("search", search, Some(true)),
             McpToolInfo::new("write", others, Some(false)),
-            McpToolInfo::new("list", others, None),
+            McpToolInfo::new("list", others, list_hint),
         ]
     };
-    let marked = shown(Some(true), Some(false));
-    let mut unmarkable = shown(None, None);
+    let mut unmarkable = shown(None, None, None);
     unmarkable.push(McpToolInfo::new("drop", None, Some(false)));
     assert_eq!(
         (
@@ -145,9 +162,9 @@ async fn a_mark_shows_at_once_and_only_on_the_users_own_server() {
             brought
         ),
         (
-            Some(shown(Some(false), Some(false))),
-            Some(marked.clone()),
-            Some(marked),
+            Some(shown(Some(false), Some(false), Some(true))),
+            Some(shown(Some(true), Some(false), Some(true))),
+            Some(shown(Some(true), Some(false), None)),
             SessionMcpReloadOutcome::Reloaded {
                 kept: vec!["tracker".to_owned()],
                 started: Vec::new(),
