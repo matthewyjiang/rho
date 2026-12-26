@@ -18,7 +18,10 @@ use rho_protocol::{
 use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{
-    adapter::{run::ANSWER_MAX_BYTES, SLOW_FAILURE},
+    adapter::{
+        run::{AdapterFailed, FailedAs, ANSWER_MAX_BYTES},
+        SLOW_FAILURE,
+    },
     checkout::RESOLVES_AT_ONCE,
     forge::{Forge, ForgeListing, ForgeLogin, MachineForge},
     gh::{ReadError, DEADLINE},
@@ -223,9 +226,10 @@ async fn get<T: DeserializeOwned>(request: RequestBuilder) -> Result<Option<T>, 
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Ok(None),
         StatusCode::UNAUTHORIZED => {
-            return Err(ReadError::Failed(
-                "Check GITCAFE_TOKEN on the daemon machine.".into(),
-            ))
+            return Err(ReadError::Adapter(AdapterFailed {
+                kind: FailedAs::SignedOut,
+                message: "Check GITCAFE_TOKEN on the daemon machine.".into(),
+            }))
         }
         status => {
             return Err(ReadError::Failed(format!(
