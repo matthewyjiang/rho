@@ -505,7 +505,7 @@ async fn a_channel_that_loses_the_web_reads_no_further_page() {
     // Serves one page, and web access is off before it is read.
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
-        stream.read(&mut [0; 4096]).await.unwrap();
+        assert_ne!(stream.read(&mut [0; 4096]).await.unwrap(), 0);
         allowed.store(false, Ordering::SeqCst);
         let page = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
         stream.write_all(page.as_bytes()).await.unwrap();
