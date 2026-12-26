@@ -712,7 +712,7 @@ The first `replay_events` events after the response are the replay; the rest are
 
 A loaded session's replay, tail or reset, ends with an `activity` event carrying the session's current level, counted in `replay_events`; a session observed unloaded is `settled`. A session that has used its browser sends its current `browser` event just before that `activity`, also counted in `replay_events`. `NEXT_MAJOR(rho-protocol): report a session's browser as SessionAttachResponse::browser and stop replaying a trailing synthetic SessionEvent::Browser.` A session with a suggestion to show sends it as a `suggestion` event there too, after the `browser` event and also counted in `replay_events`. `NEXT_MAJOR(rho-protocol): report a session's suggestion as SessionAttachResponse::suggestion and stop replaying a trailing synthetic SessionEvent::Suggestion.` A subagent run's stream sends no `activity`: follow its `state` instead.
 
-The daemon buffers up to 16 MiB of a session's recent events for clients that resume. A turn larger than that still resets correctly once it is saved; a client that resets while it is under way gets a notice that its start is missing.
+The daemon buffers up to 16 MiB of a session's recent events for clients that resume, and once a turn is saved keeps only the newest 1 MiB of them. A client away for longer resumes from its `after_entry` or resets. A turn larger than 16 MiB still resets correctly once it is saved; a client that resets while it is under way gets a notice that its start is missing.
 
 The daemon detaches a client with `rho/session/detached`, after which no event of that session arrives:
 

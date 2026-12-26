@@ -95,6 +95,12 @@ const SUBSCRIBER_BACKLOG: usize = 4096;
 // reset replay says the turn's start is unavailable until the turn saves.
 const REPLAY_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 
+/// How many of those bytes stay once the turns they show are saved. A reset
+/// replays saved turns from the transcript, so these only let a client that
+/// was away briefly resume from its cursor, and fetch what the transcript
+/// does not keep, such as a `diff`'s whole files.
+const SAVED_REPLAY_BUFFER_BYTES: usize = 1024 * 1024;
+
 /// Tells a client reset into a turn whose start the buffer no longer holds.
 const TURN_START_EVICTED: &str =
     "the start of this turn is no longer buffered; it appears once the turn is saved";
@@ -580,14 +586,17 @@ impl Feed {
     }
 
     /// Records that the turns since the last save saved as `saved`: it
-    /// joins the transcript, and resets stop replaying those turns' live
-    /// events.
+    /// joins the transcript, resets stop replaying those turns' live
+    /// events, and the buffer keeps only the newest of them
+    /// ([`SAVED_REPLAY_BUFFER_BYTES`]).
     pub(super) fn end_turn(&self, saved: SavedTurn) {
         let mut state = self.state();
         state.save(saved);
         state.turn_start = state.last;
         state.turn_start_evicted = false;
         state.saved_usage = state.usage;
+        while state.buffered_bytes > SAVED_REPLAY_BUFFER_BYTES && state.evict_oldest().is_some() {}
+        state.buffer.shrink_to_fit();
     }
 
     /// Replaces the conversation the feed holds with `transcript`, the
@@ -815,6 +824,13 @@ fn deferred(mut event: StreamEvent, deferral: Option<wire::ToolOutputDeferral>) 
 }
 
 impl FeedState {
+    /// Drops the oldest event the buffer holds; its seq, if there was one.
+    fn evict_oldest(&mut self) -> Option<Seq> {
+        let evicted = self.buffer.pop_front()?;
+        self.buffered_bytes -= evicted.bytes;
+        Some(evicted.event.seq)
+    }
+
     /// Whether the session leaves out tool output a client asks it to: a
     /// session an agent runtime runs defers none, as no read could find
     /// its items once it unloads.
@@ -946,11 +962,10 @@ impl FeedState {
         });
         self.buffered_bytes += bytes;
         while self.buffered_bytes > REPLAY_BUFFER_BYTES {
-            let Some(evicted) = self.buffer.pop_front() else {
+            let Some(evicted) = self.evict_oldest() else {
                 break;
             };
-            self.buffered_bytes -= evicted.bytes;
-            if evicted.event.seq > self.turn_start && !self.turn_start_evicted {
+            if evicted > self.turn_start && !self.turn_start_evicted {
                 self.turn_start_evicted = true;
                 tracing::warn!(
                     limit = REPLAY_BUFFER_BYTES,
