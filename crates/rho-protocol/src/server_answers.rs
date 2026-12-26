@@ -216,6 +216,7 @@ impl HostCall {
             | Self::UpdateCheck(_)
             | Self::ServiceOn(_)
             | Self::ServiceOff(_)
+            | Self::ServiceSeen(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
             | Self::RuntimeLoginCode(_)

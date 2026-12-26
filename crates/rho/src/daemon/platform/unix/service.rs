@@ -13,7 +13,7 @@ use std::{
 };
 
 use crate::daemon::{
-    manager_request::ask,
+    manager_request::{ask, tell},
     service::{Registration, ServiceManager},
 };
 
@@ -44,6 +44,40 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
             let target = format!("{}/{unit}", launchd_domain());
             bootout(&target, &|args| run_manager_command("launchctl", args))
         }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
+    }
+}
+
+/// Has the manager begin to stop the saved service `unit`, which stays
+/// enabled. One that does not run is no error.
+pub(in crate::daemon) fn pause_service(manager: ServiceManager, unit: &str) -> io::Result<()> {
+    match manager {
+        // Does not wait: the service gives up its address before it ends.
+        ServiceManager::Systemd => {
+            tell(user_manager_request("systemctl").args(["stop", "--no-block", unit]))
+        }
+        // Unloads it; launchd reads its file again at the next login.
+        ServiceManager::Launchd => {
+            let target = format!("{}/{unit}", launchd_domain());
+            if run_manager_command("launchctl", &["print", &target]).is_err() {
+                return Ok(());
+            }
+            bootout(&target, &|args| run_manager_command("launchctl", args))
+        }
+        ServiceManager::TaskScheduler => Err(no_task_scheduler()),
+    }
+}
+
+/// Has the manager start the saved service `unit` at the next login or boot.
+pub(in crate::daemon) fn enable_service(
+    manager: ServiceManager,
+    unit: &str,
+    _definition: &Path,
+) -> io::Result<()> {
+    match manager {
+        ServiceManager::Systemd => tell(user_manager_request("systemctl").args(["enable", unit])),
+        // It loads every agent there is a file of.
+        ServiceManager::Launchd => Ok(()),
         ServiceManager::TaskScheduler => Err(no_task_scheduler()),
     }
 }

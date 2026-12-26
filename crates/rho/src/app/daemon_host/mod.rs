@@ -213,6 +213,7 @@ impl DaemonHost {
             sessions: Arc::clone(&sessions),
             installs: Arc::new(RuntimeInstalls::new(rho_home, &shutdown)),
             guest_installs: Arc::new(sessions.guest_installs(shutdown.token().clone())),
+            moves: work::Moves::default(),
         };
         let daemon = Daemon {
             // What an update that moves once idle waits for.

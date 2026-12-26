@@ -671,9 +671,9 @@ async fn pairing_prints_the_string_when_this_machine_cannot_reach_its_bridge() {
 mod listening {
     use pretty_assertions::assert_eq;
     use rho_protocol::{
-        methods::{MeshListen, StatusAnswered},
-        ListenRefusal, MeshListenParams, MeshListenResponse, NetworkAddress, NetworkService,
-        StatusParams,
+        methods::{DaemonServiceOff, MeshListen, StatusAnswered},
+        DaemonServiceOffParams, ListenRefusal, MeshListenParams, MeshListenResponse,
+        NetworkAddress, NetworkService, ServiceStatus, StatusParams,
     };
 
     use super::{super::auth::rpc_error, Machine};
@@ -830,6 +830,86 @@ mod listening {
                     .to_owned(),
                 true,
                 Vec::<String>::new(),
+            )
+        );
+    }
+
+    // Covers: a pairing turns rho's service on before it opens the port. Where
+    // that then fails, the service is off again, and a person who had turned
+    // it off still has: rho would otherwise move their older services into it
+    // by itself.
+    // Owner: daemon mesh listen, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pairing_that_fails_leaves_a_declined_service_declined() {
+        // Without it rho has no service manager here, so nothing to turn on.
+        if !std::path::Path::new("/run/systemd/system").is_dir() {
+            return;
+        }
+        let port = free_port().to_string();
+        let service = format!("rho-test-{}", std::process::id());
+        // The account's own is where units go otherwise, whatever `HOME` says.
+        let config = tempfile::tempdir().unwrap();
+        let environment = [
+            ("XDG_CONFIG_HOME", config.path().to_str().unwrap()),
+            ("RHO_TEST_LISTEN_PORT", port.as_str()),
+            ("RHO_TEST_SERVICE", service.as_str()),
+        ];
+        let lab = Machine::start("lab", &environment).await;
+        // One that does as it is told.
+        std::fs::write(
+            lab.bin.join("systemctl"),
+            "#!/bin/sh\necho \"systemctl $*\" >>\"$(dirname \"$0\")/calls.log\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lab.bin.join("netbird.json"),
+            format!(r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#),
+        )
+        .unwrap();
+        lab.client
+            .request::<DaemonServiceOff>(&DaemonServiceOffParams::default())
+            .await
+            .unwrap();
+        let moves = lab
+            .sandbox
+            .isolated
+            .rho_home()
+            .join("daemon/replaced-services/moves.json");
+        let declined = || {
+            let moves: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&moves).unwrap()).unwrap();
+            moves["declined"].clone()
+        };
+        assert_eq!(declined(), true);
+
+        let _taken = std::net::TcpListener::bind((OVERLAY_IP, port.parse().unwrap())).unwrap();
+        let refused = lab
+            .client
+            .request::<MeshListen>(&MeshListenParams::default())
+            .await
+            .map_err(rpc_error)
+            .unwrap_err();
+
+        let turned_on = format!("systemctl --user enable {service}.service");
+        let status = lab
+            .client
+            .request::<StatusAnswered>(&StatusParams {})
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                ListenRefusal::of(&refused),
+                lab.calls().contains(&turned_on),
+                status.service,
+                declined(),
+            ),
+            (
+                Some(ListenRefusal::PortTaken {
+                    address: format!("{OVERLAY_IP}:{port}")
+                }),
+                true,
+                Some(ServiceStatus::Off),
+                true.into(),
             )
         );
     }

@@ -55,8 +55,37 @@ mod windows_firewall;
 pub(super) fn setup_listens_on(
     service: &crate::daemon::ServiceFiles,
 ) -> anyhow::Result<Option<std::net::SocketAddr>> {
-    let pair_with = setup_service::Installed::of(service)?.pair_with();
-    Ok(pair_with.ok().map(|pair_with| pair_with.listen))
+    let Some(installed) = setup_service::Installed::of(service)? else {
+        return Ok(None);
+    };
+    Ok(installed.pair_with().ok().map(|pair_with| pair_with.listen))
 }
+
+/// Where devices are told to reach the bridge of `service`, where that is a
+/// TLS proxy's address, if `rho daemon bridge setup` wrote it. Blocking.
+pub(super) fn setup_proxy_url(
+    service: &crate::daemon::ServiceFiles,
+) -> anyhow::Result<Option<rho_protocol::BridgeUrl>> {
+    let Some(installed) = setup_service::Installed::of(service)? else {
+        return Ok(None);
+    };
+    let pair_with = installed.pair_with().ok();
+    Ok(pair_with
+        .map(|pair_with| pair_with.url)
+        .filter(rho_protocol::BridgeUrl::is_secure))
+}
+
+/// Ends the bridge of `service` that its manager's stop leaves running, which
+/// is so only under Task Scheduler. Blocking.
+pub(super) fn end_set_up_bridge(service: &crate::daemon::ServiceFiles) -> anyhow::Result<()> {
+    match (service.manager, setup_service::Installed::of(service)?) {
+        (
+            crate::daemon::ServiceManager::TaskScheduler,
+            Some(setup_service::Installed::BySetup(text)),
+        ) => setup::end_left_running(&text),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(windows)]
 pub(super) use windows_firewall::blocks_this_process as firewall_blocks_this_process;

@@ -7,6 +7,7 @@
 //! of the two.
 
 mod listening;
+mod old_services;
 mod pairing_wait;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};

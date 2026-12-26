@@ -186,6 +186,7 @@ mod mouse;
 mod mouse_capture;
 mod notification_card_render;
 mod notifications;
+mod old_services;
 mod older_rows;
 mod overlay_panel;
 mod palette;

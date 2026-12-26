@@ -647,7 +647,7 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 9] = [
+    const ELSEWHERE: [&str; 10] = [
         DAEMON_NETWORK_APPLY,
         DAEMON_SERVICE_ON,
         DAEMON_SERVICE_OFF,

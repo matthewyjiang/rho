@@ -6,14 +6,14 @@ use std::{net::SocketAddr, path::PathBuf};
 
 use rho_providers::credentials::CredentialStoreBackend;
 
-use super::note::Note;
+use super::{note::Note, takeover::Ready};
 use crate::{
     app::{
         daemon_listen::record::{ListenRecord, Serves},
         mcp_server::Settings,
     },
     client_variables,
-    daemon::{own_service::Standing, RunningService},
+    daemon::{own_service::Standing, replaced_services::ReplacedServices, RunningService},
     workspace::ProjectTrusts,
 };
 
@@ -55,6 +55,8 @@ pub(super) struct Machine {
     pub(super) standing: Standing,
     /// The unit of a person's own that runs the daemon.
     pub(super) other_unit: Option<String>,
+    /// Which services this rho tried to take the place of, and gave up.
+    pub(super) replaced: ReplacedServices,
 }
 
 /// Why an old server is left as it is, as a person reads it.
@@ -92,6 +94,11 @@ pub(super) enum Reason {
     )]
     #[error("Windows Firewall blocks {}", .0.display())]
     Firewall(PathBuf),
+    #[error("rho could not listen on {0}: {1}")]
+    NotListening(SocketAddr, String),
+    /// Why this rho could not take its place when it tried.
+    #[error("{0}")]
+    Tried(String),
 }
 
 /// What every address of the daemon shares, once one is served.
@@ -100,9 +107,9 @@ struct Shared {
     mcp: Option<Settings>,
 }
 
-/// Why each of `servers` is left as it is; `None` for one the daemon can take
-/// over, together with all before it that it can.
-pub(super) fn check(servers: &[OldServer], machine: &Machine) -> Vec<Option<Reason>> {
+/// How the daemon would take the place of each of `servers`, together with all
+/// before it that it can, or why it is left as it is.
+pub(super) fn check(servers: &[OldServer], machine: &Machine) -> Vec<Result<Ready, Reason>> {
     let record = machine
         .record
         .as_ref()
@@ -115,11 +122,11 @@ pub(super) fn check(servers: &[OldServer], machine: &Machine) -> Vec<Option<Reas
     };
     servers
         .iter()
-        .map(|server| check_one(server, machine, &mut shared).err())
+        .map(|server| check_one(server, machine, &mut shared))
         .collect()
 }
 
-fn check_one(server: &OldServer, machine: &Machine, shared: &mut Shared) -> Result<(), Reason> {
+fn check_one(server: &OldServer, machine: &Machine, shared: &mut Shared) -> Result<Ready, Reason> {
     let service = server.service.as_ref().map_err(|none| match none {
         NoService::Unknown => Reason::NoKnownService,
         NoService::Unchecked => Reason::Unchecked,
@@ -164,11 +171,30 @@ fn check_one(server: &OldServer, machine: &Machine, shared: &mut Shared) -> Resu
     if let Some(unit) = &machine.other_unit {
         return Err(Reason::OtherUnit(unit.clone()));
     }
+    let address = server.address;
+    let names = |record: &ListenRecord| {
+        record
+            .addresses
+            .iter()
+            .any(|there| there.address == address)
+    };
+    if machine.record.as_ref().is_some_and(names) {
+        let why = "rho was to listen there already".to_owned();
+        return Err(Reason::NotListening(address, why));
+    }
+    if let Some(reason) = machine.replaced.failure(&server.name) {
+        return Err(Reason::Tried(reason.to_owned()));
+    }
     shared.store = Some(store);
     if serves_mcp {
         shared.mcp = Some(note.mcp.clone());
     }
-    Ok(())
+    Ok(Ready {
+        service: server.name.clone(),
+        listen: note.listen.clone(),
+        store,
+        mcp: note.mcp.clone(),
+    })
 }
 
 #[cfg(test)]

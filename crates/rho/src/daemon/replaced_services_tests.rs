@@ -34,14 +34,58 @@ fn a_persons_no_is_read_again_and_a_later_file_is_refused() {
     let root = tempfile::tempdir().unwrap();
     let paths = DaemonPaths::resolve(root.path(), |_| None).unwrap();
     assert_eq!(read(&paths).unwrap(), ReplacedServices::default());
-    let declined = ReplacedServices {
+    let mut declined = ReplacedServices {
         declined: true,
         seen: vec![service("mcp", "a")],
+        ..ReplacedServices::default()
     };
+    for (service, stage) in [
+        ("moved", Stage::Moved),
+        ("both", Stage::Both { starts: 1 }),
+        ("failed", Stage::failed("the port was taken".to_owned())),
+    ] {
+        declined.set(service, ([127, 0, 0, 1], 1).into(), stage);
+    }
 
     write(&paths, &declined).unwrap();
     assert_eq!(read(&paths).unwrap(), declined);
 
     fs::write(path(&paths), r#"{"version": 2, "declined": "never"}"#).unwrap();
     assert!(read(&paths).is_err());
+}
+
+// Covers: a takeover that brings rho down must not do so for ever: the first
+// start after it tries again, as after a reboot, and the second gives up. A
+// move that is done, or failed, is no start's business.
+// Owner: how far each move is (pure).
+#[test]
+fn a_second_start_gives_an_unfinished_move_up() {
+    let address = ([127, 0, 0, 1], 8766).into();
+    let mut replaced = ReplacedServices::default();
+    replaced.set("bridge", address, Stage::Both { starts: 0 });
+    replaced.set("mcp", address, Stage::Moved);
+
+    assert_eq!(replaced.count_start(), []);
+    let given_up = replaced.count_start();
+    assert_eq!(given_up.len(), 1);
+    assert_eq!(given_up[0].service, "bridge");
+}
+
+// Covers: only another rho tries a failed takeover again, or every look would
+// cut the old server's connections off anew.
+// Owner: how far each move is (pure).
+#[test]
+fn a_failure_counts_only_for_the_rho_that_tried() {
+    let address = ([127, 0, 0, 1], 8766).into();
+    let mut replaced = ReplacedServices::default();
+    replaced.set("bridge", address, Stage::failed("taken".to_owned()));
+    assert_eq!(replaced.failure("bridge"), Some("taken"));
+    assert_eq!(replaced.failure("mcp"), None);
+
+    let stage = Stage::Failed {
+        reason: "taken".to_owned(),
+        version: "0.0.1".to_owned(),
+    };
+    replaced.set("bridge", address, stage);
+    assert_eq!(replaced.failure("bridge"), None);
 }

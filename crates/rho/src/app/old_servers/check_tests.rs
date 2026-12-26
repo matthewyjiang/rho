@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::ClientEnvironment;
 
 use super::*;
-use crate::app::daemon_listen::record::ListenAddress;
+use crate::{app::daemon_listen::record::ListenAddress, daemon::replaced_services::Stage};
 
 fn note(serves: Serves, port: u16) -> Note {
     Note::of_this_process(
@@ -47,6 +47,7 @@ fn machine() -> Machine {
         lingers: true,
         standing: Standing::Open,
         other_unit: None,
+        replaced: ReplacedServices::default(),
     }
 }
 
@@ -66,6 +67,12 @@ fn named(name: &str) -> Settings {
     }
 }
 
+/// Why each is left.
+fn left(servers: &[OldServer], machine: &Machine) -> Vec<Option<Reason>> {
+    let checked = check(servers, machine).into_iter();
+    checked.map(Result::err).collect()
+}
+
 // Covers: an old server is taken over only where nobody could notice:
 // anything the daemon would serve differently, or that would leave the
 // address unserved later, leaves the server alone and says what it is.
@@ -73,7 +80,7 @@ fn named(name: &str) -> Settings {
 #[test]
 fn an_old_server_is_left_for_anything_that_would_differ() {
     type Change = fn(&mut OldServer, &mut Machine);
-    let cases: [(&str, Change, Option<Reason>); 17] = [
+    let cases: [(&str, Change, Option<Reason>); 19] = [
         ("nothing differs", |_, _| {}, None),
         (
             "started by hand",
@@ -91,6 +98,27 @@ fn an_old_server_is_left_for_anything_that_would_differ() {
                 server.service.as_mut().unwrap().foreign_setting = Some("MemoryMax".to_owned());
             },
             Some(Reason::Setting("MemoryMax".to_owned())),
+        ),
+        (
+            "its address is in the record",
+            |server, machine| {
+                let mut record = listens(Serves::Bridge, None, Settings::default());
+                record.addresses[0].address = server.address;
+                machine.record = Some(record);
+            },
+            Some(Reason::NotListening(
+                ([127, 0, 0, 1], 8765).into(),
+                "rho was to listen there already".to_owned(),
+            )),
+        ),
+        (
+            "tried by this rho",
+            |server, machine| {
+                let stage = Stage::failed("the port was taken".to_owned());
+                let address = server.address;
+                machine.replaced.set("rho-mcp.service", address, stage);
+            },
+            Some(Reason::Tried("the port was taken".to_owned())),
         ),
         (
             "a link",
@@ -184,7 +212,7 @@ fn an_old_server_is_left_for_anything_that_would_differ() {
     for (case, change, expected) in cases {
         let (mut server, mut machine) = (server(note(Serves::Mcp, 8765)), machine());
         change(&mut server, &mut machine);
-        assert_eq!(check(&[server], &machine), [expected], "{case}");
+        assert_eq!(left(&[server], &machine), [expected], "{case}");
     }
 }
 
@@ -211,17 +239,17 @@ fn a_second_old_server_must_agree_with_the_first_that_moves() {
     let file = CredentialStoreBackend::File;
     let os = CredentialStoreBackend::Os;
     assert_eq!(
-        check(&[bridge(file), mcp("hub")], &machine()),
+        left(&[bridge(file), mcp("hub")], &machine()),
         [None, Some(Reason::OtherStore)]
     );
     assert_eq!(
-        check(&[bridge(os), mcp("hub"), mcp("lab")], &machine()),
+        left(&[bridge(os), mcp("hub"), mcp("lab")], &machine()),
         [None, None, Some(Reason::OtherTerms)]
     );
-    let mut left = bridge(file);
-    left.service = Err(NoService::Unknown);
+    let mut unknown = bridge(file);
+    unknown.service = Err(NoService::Unknown);
     assert_eq!(
-        check(&[left, mcp("hub")], &machine()),
+        left(&[unknown, mcp("hub")], &machine()),
         [Some(Reason::NoKnownService), None]
     );
 }

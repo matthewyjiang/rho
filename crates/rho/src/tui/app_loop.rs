@@ -92,6 +92,7 @@ impl App {
             self.insert_entry(&super::Entry::Error(problem));
         }
         self.start_catalog_hydrate();
+        self.ask_old_services();
         // A first launch opens the full-screen setup instead of a session.
         // Afterwards the header and statusline carry setup state, so a
         // signed-out session needs no history entry that would scroll away.

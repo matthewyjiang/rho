@@ -67,6 +67,9 @@ pub(super) struct Watch {
     /// rho or not, so each is run once; one that could not run is tried
     /// again at the next check.
     probed: Option<FileIdentity>,
+    /// The replacement the old services were last made ready for
+    /// ([`DaemonHost::prepare_older`]).
+    prepared: Option<FileIdentity>,
     /// The newer client version last warned about.
     warned: Option<String>,
 }
@@ -312,7 +315,14 @@ impl Watched for Watching<'_> {
     }
 
     async fn replaced(&mut self) -> bool {
-        self.host.upgrades.check(self.executable, self.watch).await == Check::Upgrade
+        if self.host.upgrades.check(self.executable, self.watch).await == Check::Wait {
+            return false;
+        }
+        // Before the wait for the daemon to be idle, which can take days.
+        if self.watch.prepared != self.watch.probed && self.host.prepare_older().await {
+            self.watch.prepared = self.watch.probed;
+        }
+        true
     }
 
     fn commit(&mut self, follow: Follow, once_idle: bool) -> bool {

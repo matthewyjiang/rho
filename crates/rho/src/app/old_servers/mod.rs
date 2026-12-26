@@ -5,8 +5,9 @@
 //! Each server leaves a note of what it serves while it runs ([`note`]). The
 //! daemon asks the service manager about the services the docs name
 //! ([`find`]), and tells whether it could serve each one's address in its
-//! place ([`check`]). `rho/daemon/status` lists the ones it could not, and
-//! why.
+//! place ([`check`]). It does so for each it can, one after the other, once
+//! it runs in rho's own service ([`takeover`]). `rho/daemon/status` lists what
+//! became of each, and why the ones it could not are left.
 //!
 //! NEXT_MAJOR(cli): remove this with the commands that serve on their own.
 
@@ -15,8 +16,10 @@ mod find;
 mod looks;
 mod note;
 pub(crate) mod status_text;
+mod takeover;
 
 use std::{
+    net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -26,15 +29,27 @@ use rho_protocol::{OldService, OldServiceState, OldServices};
 use rho_providers::credentials::CredentialStoreBackend;
 use tokio::time::Instant;
 
-pub(super) use self::note::Note;
 use self::{
     check::{check, Machine},
     find::find,
     looks::{Files, Looks},
+    takeover::Mover,
+};
+pub(super) use self::{
+    note::Note,
+    takeover::{count_start, Ready},
 };
 use crate::{
-    app::daemon_listen::record,
-    daemon::{own_service::OwnService, replaced_services, DaemonPaths},
+    app::{
+        daemon_http::setup_proxy_url,
+        daemon_listen::{record, NetworkHandle},
+    },
+    daemon::{
+        self,
+        own_service::OwnService,
+        replaced_services::{self, Held, ReplacedServices, Stage},
+        ConnectAs, DaemonPaths, Executable,
+    },
     daemon_service,
 };
 
@@ -42,7 +57,7 @@ use crate::{
 /// it started: a server an update replaced has moved to the new rho by then.
 //
 // Such a look reads a few files' times.
-const LOOK_EVERY: Duration = Duration::from_secs(60);
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(60);
 
 /// The daemon's own credential store now, read from its config. Blocking.
 type OwnStore = Arc<dyn Fn() -> CredentialStoreBackend + Send + Sync>;
@@ -56,7 +71,8 @@ pub(super) struct OldServers {
 }
 
 struct Found {
-    left: Vec<OldService>,
+    /// What became of each.
+    services: Vec<OldService>,
     /// What a person was shown last.
     seen: Vec<OldService>,
 }
@@ -72,19 +88,19 @@ impl OldServers {
     /// The old servers for `rho/daemon/status`.
     pub(super) fn status(&self) -> Option<OldServices> {
         let found = self.found();
-        let Found { left, seen } = found.as_ref()?;
-        let all_seen = left.iter().all(|service| seen.contains(service));
-        Some(OldServices::new(left.clone(), all_seen))
+        let Found { services, seen } = found.as_ref()?;
+        let all_seen = services.iter().all(|service| seen.contains(service));
+        Some(OldServices::new(services.clone(), all_seen))
     }
 
     /// Notes that a person was shown `shown`. Blocking.
     pub(super) fn mark_seen(&self, shown: &[OldService]) -> anyhow::Result<()> {
-        let Some(left) = self.found().as_ref().map(|found| found.left.clone()) else {
+        let Some(now) = self.found().as_ref().map(|found| found.services.clone()) else {
             return Ok(());
         };
         let mut seen = Vec::new();
         OwnService::of(&self.paths)?.note_replaced(|replaced| {
-            replaced.mark_seen(&left, shown);
+            replaced.mark_seen(&now, shown);
             seen.clone_from(&replaced.seen);
         })?;
         if let Some(found) = self.found().as_mut() {
@@ -97,28 +113,17 @@ impl OldServers {
         self.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps [`Self::status`] true for as long as the daemon runs. `own_store`
-    /// reads the credential store the daemon uses.
-    pub(super) async fn watch(
-        self: Arc<Self>,
-        own_store: impl Fn() -> CredentialStoreBackend + Send + Sync + 'static,
-    ) {
-        let own_store: OwnStore = Arc::new(own_store);
-        let mut looks = Looks::default();
-        loop {
-            tokio::time::sleep(LOOK_EVERY).await;
-            if let Err(error) = self.look(&own_store, &mut looks).await {
-                tracing::warn!(error = %format!("{error:#}"), "could not look for older rho servers");
-            }
-        }
+    /// One look, which asks the service managers only where it has to, and
+    /// keeps [`Self::status`] true. Returns the servers whose place the daemon
+    /// can take, each time it asked.
+    pub(super) async fn look(&self, watch: &mut Watch) -> Vec<Ready> {
+        self.try_look(watch).await.unwrap_or_else(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "could not look for older rho servers");
+            Vec::new()
+        })
     }
 
-    /// One look, which asks the service managers only where it has to.
-    async fn look(
-        &self,
-        own_store: &OwnStore,
-        looks: &mut Looks<Result<Vec<OldService>, String>>,
-    ) -> anyhow::Result<()> {
+    async fn try_look(&self, watch: &mut Watch) -> anyhow::Result<Vec<Ready>> {
         let paths = self.paths.clone();
         let files = tokio::task::spawn_blocking(move || {
             // Also where nothing could take a server's place: each may hold
@@ -129,49 +134,182 @@ impl OldServers {
                 .map(|service| files(&paths, &service))
         })
         .await?;
-        let Some(files) = files else { return Ok(()) };
+        let Some(files) = files else {
+            return Ok(Vec::new());
+        };
         let now = Instant::now();
-        if !looks.must_ask(&files, now) {
-            return Ok(());
+        if !watch.looks.must_ask(&files, now) {
+            return Ok(Vec::new());
         }
-        let (left, seen) = match self.ask(own_store).await {
-            Ok((left, seen)) => (Ok(left), seen),
+        let (asked, seen) = match self.ask(&watch.own_store).await {
+            Ok((asked, seen)) => (Ok(asked), seen),
             Err(error) => (Err(format!("{error:#}")), Vec::new()),
         };
-        match looks.found(files, now, left) {
-            None => {}
-            Some(Ok(left)) => {
-                let left = left.clone();
-                *self.found() = Some(Found { left, seen });
+        Ok(match watch.looks.found(files, now, asked) {
+            None => Vec::new(),
+            Some(Ok(Asked { services, ready })) => {
+                let services = services.clone();
+                *self.found() = Some(Found { services, seen });
+                ready.clone()
             }
             Some(Err(error)) => {
                 tracing::warn!(%error, "could not check the older rho servers");
                 *self.found() = None;
+                Vec::new()
             }
-        }
-        Ok(())
+        })
     }
 
-    /// The old servers the daemon could not take the place of now, and what a
-    /// person saw of them last.
-    async fn ask(
-        &self,
-        own_store: &OwnStore,
-    ) -> anyhow::Result<(Vec<OldService>, Vec<OldService>)> {
+    /// What became of every old service, which of them the daemon can take the
+    /// place of now, and what a person saw of them last.
+    async fn ask(&self, own_store: &OwnStore) -> anyhow::Result<(Asked, Vec<OldService>)> {
         let (paths, own_store) = (self.paths.clone(), Arc::clone(own_store));
-        let (checked, seen) =
+        let (checked, replaced) =
             tokio::task::spawn_blocking(move || checked_now(&paths, &own_store)).await??;
-        #[cfg(windows)]
-        let checked = left_by_firewall(checked).await?;
-        let left = checked.into_iter().filter_map(|(server, reason)| {
-            let state = OldServiceState::left(reason?.to_string());
-            Some(OldService::new(
-                server.name,
-                server.address.to_string(),
-                state,
-            ))
-        });
-        Ok((left.collect(), seen))
+        let mut asked = Asked::default();
+        for (server, reason) in checked {
+            let (reason, ready) = match reason {
+                Ok(ready) => match blocked(ready.listen.address).await? {
+                    None => (None, Some(ready)),
+                    Some(reason) => (Some(reason), None),
+                },
+                Err(reason) => (Some(reason), None),
+            };
+            asked.ready.extend(ready);
+            asked.services.extend(reason.map(|reason| {
+                let state = OldServiceState::left(reason.to_string());
+                OldService::new(server.name, server.address.to_string(), state)
+            }));
+        }
+        add_moved(&mut asked.services, &replaced);
+        Ok((asked, replaced.seen))
+    }
+
+    /// Takes the place of `ready` ([`Mover::take`]). The status says so at
+    /// once where that worked, and why not after the next looks.
+    pub(super) async fn take(&self, ready: Ready, watch: &Watch, network: &NetworkHandle) {
+        let service = ready.service.clone();
+        let taken = async {
+            let mover = Mover::new(&self.paths, network)?;
+            mover.take(ready, Arc::clone(&watch.own_store)).await
+        };
+        if let Err(error) = taken.await {
+            let error = format!("{error:#}");
+            tracing::warn!(%service, %error, "could not take the place of an older rho service yet");
+        }
+        self.show_moved().await;
+    }
+
+    /// Finishes what an earlier daemon began ([`Mover::resume`]).
+    pub(super) async fn resume(&self, network: &NetworkHandle) {
+        let resumed = async { Mover::new(&self.paths, network)?.resume().await };
+        if let Err(error) = resumed.await {
+            let error = format!("{error:#}");
+            tracing::warn!(%error, "could not finish taking the place of an older rho service yet");
+        }
+        self.show_moved().await;
+    }
+
+    async fn show_moved(&self) {
+        let paths = self.paths.clone();
+        let read = tokio::task::spawn_blocking(move || replaced_services::read(&paths)).await;
+        if let (Ok(Ok(replaced)), Some(found)) = (read, self.found().as_mut()) {
+            add_moved(&mut found.services, &replaced);
+        }
+    }
+
+    /// Has the old services start again by themselves, as an older rho waits
+    /// to run in the daemon's place ([`takeover::prepare_older`]). Whether
+    /// that worked.
+    pub(super) async fn prepare_older(&self) -> bool {
+        let paths = self.paths.clone();
+        let prepared = tokio::task::spawn_blocking(move || takeover::prepare_older(&paths)).await;
+        match prepared.map_err(anyhow::Error::from).flatten() {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(error = %format!("{error:#}"), "could not bring the older rho services back");
+                false
+            }
+        }
+    }
+}
+
+/// As the daemon restarts onto `next` and listens no more: has the services it
+/// took the place of serve again where that is an older rho, which may not.
+pub(super) async fn leave_to_older(paths: &DaemonPaths, next: &Executable) {
+    let blocking = |work: fn(&DaemonPaths) -> anyhow::Result<bool>| {
+        let paths = paths.clone();
+        async move { tokio::task::spawn_blocking(move || work(&paths)).await? }
+    };
+    let left = async {
+        // Runs the next rho only where that matters.
+        let any = |paths: &DaemonPaths| Ok(!replaced_services::read(paths)?.moves.is_empty());
+        if !blocking(any).await? {
+            return Ok(());
+        }
+        let version = next.probe().await?;
+        if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &version) {
+            blocking(|paths| takeover::leave_to_older(paths).map(|()| true)).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(error) = left.await {
+        tracing::warn!(error = %format!("{error:#}"), "could not have the older rho services serve again");
+    }
+}
+
+/// Forgets what rho did about the old service `unit`, which its caller is
+/// about to change or remove. Nobody moves it until what this returns drops.
+pub(super) async fn forget(paths: &DaemonPaths, unit: &str) -> anyhow::Result<Held> {
+    let (state, unit) = (paths.clone(), unit.to_owned());
+    let (held, was_unfinished) =
+        tokio::task::spawn_blocking(move || takeover::forget(&state, &unit)).await??;
+    if was_unfinished {
+        // The daemon may still try to listen there.
+        if let Ok(connection) = daemon::connect(paths, ConnectAs::Frontend.hello()).await {
+            crate::app::daemon_http::setup_daemon::apply(&connection.client).await?;
+        }
+    }
+    Ok(held)
+}
+
+/// What the looks know between them.
+pub(super) struct Watch {
+    own_store: OwnStore,
+    looks: Looks<Result<Asked, String>>,
+}
+
+impl Watch {
+    /// `own_store` reads the credential store the daemon uses.
+    pub(super) fn new(
+        own_store: impl Fn() -> CredentialStoreBackend + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            own_store: Arc::new(own_store),
+            looks: Looks::default(),
+        }
+    }
+}
+
+/// What a look that asked found.
+#[derive(Default, PartialEq, Eq)]
+struct Asked {
+    services: Vec<OldService>,
+    ready: Vec<Ready>,
+}
+
+/// Lists the services rho took the place of among `services`, which has those
+/// it left.
+fn add_moved(services: &mut Vec<OldService>, replaced: &ReplacedServices) {
+    for there in &replaced.moves {
+        if there.stage == Stage::Moved {
+            services.retain(|service| service.name != there.service);
+            services.push(OldService::new(
+                there.service.clone(),
+                there.address.to_string(),
+                OldServiceState::Moved,
+            ));
+        }
     }
 }
 
@@ -199,18 +337,24 @@ fn files(paths: &DaemonPaths, service: &OwnService) -> Files {
         .collect()
 }
 
-type Checked = Vec<(check::OldServer, Option<check::Reason>)>;
+type Checked = Vec<(check::OldServer, Result<Ready, check::Reason>)>;
 
-/// Every old server that runs now, with why it is left, and what a person saw
-/// of them last. Blocking.
+/// Every old server that runs now, as the daemon could take its place or with
+/// why it can't, and what rho did about them so far. Blocking.
 fn checked_now(
     paths: &DaemonPaths,
     own_store: &OwnStore,
-) -> anyhow::Result<(Checked, Vec<OldService>)> {
+) -> anyhow::Result<(Checked, ReplacedServices)> {
     let service = OwnService::of(paths)?;
-    let servers = find(paths, &service)?;
+    let mut servers = find(paths, &service)?;
+    let replaced = replaced_services::read(paths)?;
+    // One whose move goes on is settled once that is.
+    servers.retain(|server| {
+        let mut unfinished = replaced.unfinished();
+        !unfinished.any(|there| there.service == server.name)
+    });
     if servers.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), replaced));
     }
     let machine = Machine {
         record: record::read(&paths.state_dir)?,
@@ -218,28 +362,37 @@ fn checked_now(
         lingers: service.runs_on_after_logout()?,
         standing: service.standing()?,
         other_unit: daemon_service::other_unit(paths),
+        replaced,
     };
-    let reasons = check(&servers, &machine);
-    let seen = replaced_services::read(paths)?.seen;
-    Ok((servers.into_iter().zip(reasons).collect(), seen))
+    let mut checked = Vec::new();
+    for (server, ready) in servers.iter().zip(check(&servers, &machine)) {
+        let ready = match ready {
+            Ok(mut ready) => {
+                if ready.listen.serves.bridge() {
+                    ready.listen.url = setup_proxy_url(&service.old_service(&server.name))?;
+                }
+                Ok(ready)
+            }
+            Err(reason) => Err(reason),
+        };
+        checked.push(ready);
+    }
+    Ok((servers.into_iter().zip(checked).collect(), machine.replaced))
 }
 
-/// `checked`, leaving each server whose address other machines would no
-/// longer reach once this process listens there. That is so only where the
-/// daemon runs from a copy of its own, as a firewall rule names one program:
-/// any other runs the file the server runs.
+/// Why other machines would not reach `address` once this process listens
+/// there, though they reach the old server. That is so only where the daemon
+/// runs from a copy of its own, as a firewall rule names one program: any other
+/// runs the file the server runs.
 #[cfg(windows)]
-async fn left_by_firewall(mut checked: Checked) -> anyhow::Result<Checked> {
-    let running = crate::daemon::started_path()?;
-    if crate::update::scoop_rho_of_copy(&running)?.is_none() {
-        return Ok(checked);
-    }
-    for (server, reason) in &mut checked {
-        if reason.is_none()
-            && crate::app::daemon_http::firewall_blocks_this_process(server.address).await
-        {
-            *reason = Some(check::Reason::Firewall(running.clone()));
-        }
-    }
-    Ok(checked)
+async fn blocked(address: SocketAddr) -> anyhow::Result<Option<check::Reason>> {
+    let running = daemon::started_path()?;
+    let from_copy = crate::update::scoop_rho_of_copy(&running)?.is_some();
+    let blocks = from_copy && crate::app::daemon_http::firewall_blocks_this_process(address).await;
+    Ok(blocks.then_some(check::Reason::Firewall(running)))
+}
+
+#[cfg(not(windows))]
+async fn blocked(_: SocketAddr) -> anyhow::Result<Option<check::Reason>> {
+    Ok(None)
 }

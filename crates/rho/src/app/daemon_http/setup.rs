@@ -45,11 +45,12 @@ use crate::{
         config_repository::ConfigRepository,
         http_guard::{is_private, validate_name, AllowedHost},
         mcp_server::token_store,
+        old_servers,
         token_stores::TokenStores,
     },
     cli::{BridgeSetupArgs, Cli},
     credential_store::UntrackedCredentialStore,
-    daemon::{ServiceFiles, ServiceManager},
+    daemon::{replaced_services::Held, ServiceFiles, ServiceManager},
 };
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
@@ -254,6 +255,17 @@ pub(crate) struct SetUp {
     pub(super) installed: Installed,
 }
 
+/// Has rho take the place of the bridge's service only once what this returns
+/// drops, and then as if it never had before.
+async fn keep_from_moving() -> anyhow::Result<Option<Held>> {
+    if this_manager().is_err() {
+        return Ok(None);
+    }
+    let paths = crate::daemon::DaemonPaths::of_this_process()?;
+    let (service, _) = bridge_service()?;
+    old_servers::forget(&paths, &service.unit).await.map(Some)
+}
+
 /// The bridge with a service of its own; `None` where there is none, as on
 /// an OS without a service manager.
 pub(crate) fn set_up() -> anyhow::Result<Option<SetUp>> {
@@ -350,6 +362,7 @@ pub(super) fn keyring_warning(manager: ServiceManager) -> anyhow::Result<Option<
 // the bridge's own service; rho machines pair replaces them.
 pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<()> {
     validate_name("token", &args.token)?;
+    let _held = keep_from_moving().await?;
     let Some(SetUp { service, home, .. }) = set_up()? else {
         return setup_daemon::setup(args, cli).await;
     };
@@ -608,7 +621,7 @@ fn stop_bridge(service: &ServiceFiles, installed: Option<&str>) -> anyhow::Resul
 /// has it listen, if it runs a bridge's executable: `rho`, or the copy a
 /// bridge of a Scoop install runs. A recorded pid the OS gave to another
 /// program since is left alone, as is this process.
-fn end_left_running(installed: &str) -> anyhow::Result<()> {
+pub(super) fn end_left_running(installed: &str) -> anyhow::Result<()> {
     let Some(PairWith { listen, .. }) = PairWith::read(installed)? else {
         return Ok(());
     };
@@ -667,6 +680,7 @@ pub(crate) async fn remove(token: &str, cli: &Cli) -> anyhow::Result<()> {
     let own = ConfigRepository::new(cli.config.clone()).open_credential_store()?;
     // While what reads them still says so.
     let stores = TokenStores::of_devices(own)?;
+    let _held = keep_from_moving().await?;
     let mut removed = false;
     if let Some(set_up) = set_up()? {
         removed = remove_service(&set_up)?;

@@ -52,6 +52,8 @@ pub(super) enum TaskId {
     Changelog,
     /// Which transcript path mentions are workspace files.
     PathCheck,
+    /// What became of older services, asked once at start.
+    OldServices,
     /// Work of the `/machines` pages.
     Machines(super::machines::MachinesTask),
 }
@@ -89,6 +91,7 @@ pub(super) enum SessionOutput {
     SyntaxWarmup,
     InteractiveLogin(Box<super::login_pending::FinishedInteractiveLogin>),
     ExternalLoginCheck(super::external_login::CheckedLogin),
+    OldServices(Vec<rho_protocol::OldService>),
 }
 
 impl From<UiOutput> for TaskOutput {
@@ -369,6 +372,7 @@ impl App {
                 self.apply_external_login_check(checked);
                 Ok(true)
             }
+            SessionOutput::OldServices(services) => Ok(self.show_old_services(services)),
         }
     }
 }

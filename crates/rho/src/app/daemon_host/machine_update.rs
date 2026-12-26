@@ -374,6 +374,13 @@ impl<I: Install> Updates<I> {
         lock(&self.shared.state).landed.clone()
     }
 
+    /// What `begin` returns, unless an update runs, waits to be settled, or
+    /// has the daemon move onto the rho it installed. None starts meanwhile.
+    pub(super) fn unless_held<T>(&self, begin: impl FnOnce() -> T) -> Option<T> {
+        let state = lock(&self.shared.state);
+        (state.follow() == Follow::Watch && !state.committed).then(begin)
+    }
+
     /// Commits the daemon to the move `follow` asks, as the upgrade watch
     /// found it at its check, once `claim` claimed the daemon idle where
     /// the move waits for that: unless an update started or settled since,

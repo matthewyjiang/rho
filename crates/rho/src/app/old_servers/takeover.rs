@@ -1,0 +1,475 @@
+//! Taking the place of an old server's service, and giving it back.
+//!
+//! In between, the service stays enabled while the daemon's listen record
+//! has its address too ([`Stage::Both`]). Whichever starts then serves it, so
+//! a machine that goes down at any point here comes back reachable. The next
+//! start finishes the move; if that one ends early as well, the start after
+//! it gives the address back to the service before the daemon listens.
+
+use std::{
+    io,
+    net::{SocketAddr, TcpListener},
+    time::Duration,
+};
+
+use anyhow::Context as _;
+use rho_providers::credentials::CredentialStoreBackend;
+use tokio::time::Instant;
+
+use super::{blocked, check::Reason, OwnStore};
+use crate::{
+    app::{
+        daemon_http::end_set_up_bridge,
+        daemon_listen::{
+            changes,
+            record::{self, ListenAddress, ListenRecord, Serves},
+            NetworkHandle,
+        },
+        mcp_server::Settings,
+    },
+    daemon::{
+        own_service::OwnService,
+        replaced_services::{self, Held, Move, Stage},
+        DaemonPaths, ServiceFiles,
+    },
+};
+
+/// How long the daemon tries to listen on the address of a service it told to
+/// stop, before the service gets it back.
+//
+// Tripwire: an old MCP server gave its address up 0.03 s after it was told to
+// stop, and the daemon tries one it could not listen on again every second.
+const HANDOVER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Interval between looks whether the address is free, each one bind.
+const HANDOVER_POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// An old server whose place the daemon can take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Ready {
+    /// [`ServiceFiles::unit`].
+    pub(super) service: String,
+    pub(super) listen: ListenAddress,
+    pub(super) store: CredentialStoreBackend,
+    pub(super) mcp: Settings,
+}
+
+/// The points at which the proof of this ends rho (`end_after`).
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Recorded,
+    Stopped,
+    Listening,
+    Removed,
+}
+
+/// What a move works on.
+#[derive(Clone)]
+pub(super) struct Mover {
+    paths: DaemonPaths,
+    service: OwnService,
+    network: NetworkHandle,
+}
+
+impl Mover {
+    pub(super) fn new(paths: &DaemonPaths, network: &NetworkHandle) -> anyhow::Result<Self> {
+        Ok(Self {
+            paths: paths.clone(),
+            service: OwnService::of(paths)?,
+            network: network.clone(),
+        })
+    }
+
+    /// Serves the address of `ready` in its place, or leaves it as it was.
+    /// An error leaves the move unfinished.
+    pub(super) async fn take(&self, ready: Ready, own_store: OwnStore) -> anyhow::Result<()> {
+        let address = ready.listen.address;
+        let service = ready.service.clone();
+        let begun = self.blocking(move |mover| mover.begin(&ready, own_store()));
+        let Some(_held) = begun.await? else {
+            return Ok(());
+        };
+        self.hand_over(&service, address).await
+    }
+
+    /// Finishes the moves an earlier daemon left unfinished, but for those
+    /// whose address this machine does not have now, as before a VPN is up.
+    pub(super) async fn resume(&self) -> anyhow::Result<()> {
+        let (_held, unfinished) = self
+            .blocking(|mover| {
+                let held = replaced_services::hold(&mover.paths)?;
+                let replaced = replaced_services::read(&mover.paths)?;
+                Ok((held, replaced.unfinished().cloned().collect::<Vec<_>>()))
+            })
+            .await?;
+        for Move {
+            service, address, ..
+        } in unfinished
+        {
+            if crate::app::daemon_http::reached::has_address(address.ip()) {
+                self.hand_over(&service, address).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Notes the move, and has the listen record name the address. `None`
+    /// where a person turned rho's service off meanwhile.
+    fn begin(
+        &self,
+        ready: &Ready,
+        own_store: CredentialStoreBackend,
+    ) -> anyhow::Result<Option<Held>> {
+        let held = replaced_services::hold(&self.paths)?;
+        if replaced_services::read(&self.paths)?.declined {
+            return Ok(None);
+        }
+        let files = self.service.old_service(&ready.service);
+        replaced_services::keep_copy(&self.paths, &files)?;
+        let address = ready.listen.address;
+        self.note(&ready.service, address, Stage::Both { starts: 0 })?;
+        let added = record::change(&self.paths.state_dir, |record| {
+            add(record, ready, own_store)
+        });
+        if let Err(error) = added {
+            // Nothing was tried, so a later look may.
+            self.service
+                .note_replaced(|replaced| replaced.forget(&ready.service))?;
+            return Err(error);
+        }
+        end_after(&self.paths, Step::Recorded);
+        Ok(Some(held))
+    }
+
+    /// Has the daemon listen on `address`, which the record names, in place
+    /// of `service`, and removes that; or has the service serve it again.
+    async fn hand_over(&self, service: &str, address: SocketAddr) -> anyhow::Result<()> {
+        let files = self.service.old_service(service);
+        let reason = match self.listen_instead(&files, address).await {
+            Ok(()) => {
+                end_after(&self.paths, Step::Listening);
+                // Again, as Windows can add a rule once a program listens.
+                match blocked(address).await? {
+                    None => return self.finish(files, address).await,
+                    Some(reason) => reason,
+                }
+            }
+            Err(error) => Reason::NotListening(address, format!("{error:#}")),
+        };
+        tracing::warn!(service, %reason, "an older rho service stays as it was");
+        self.give_back(files, address, reason.to_string()).await
+    }
+
+    async fn listen_instead(
+        &self,
+        files: &ServiceFiles,
+        address: SocketAddr,
+    ) -> anyhow::Result<()> {
+        let paused = self.blocking({
+            let files = files.clone();
+            move |mover| {
+                // Gone where an earlier daemon got that far.
+                if files.definition.exists() {
+                    files.pause()?;
+                    end_set_up_bridge(&files)?;
+                }
+                end_after(&mover.paths, Step::Stopped);
+                Ok(())
+            }
+        });
+        let (paused, listening) = tokio::join!(paused, self.listen(address));
+        listening?;
+        paused.with_context(|| format!("could not stop {}", files.unit))
+    }
+
+    /// Resolves once the daemon listens on `address`, which someone else may
+    /// be about to give up.
+    async fn listen(&self, address: SocketAddr) -> anyhow::Result<()> {
+        let deadline = Instant::now() + HANDOVER_TIMEOUT;
+        let mut applied = false;
+        loop {
+            if self.listens_on(address) {
+                return Ok(());
+            }
+            if !applied {
+                match TcpListener::bind(address) {
+                    Ok(free) => {
+                        drop(free);
+                        self.network.apply().await?;
+                        applied = true;
+                        continue;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!(self.problem(address).unwrap_or_else(|| {
+                    format!("still in use after HANDOVER_TIMEOUT ({HANDOVER_TIMEOUT:?})")
+                }));
+            }
+            tokio::time::sleep(HANDOVER_POLL_INTERVAL).await;
+        }
+    }
+
+    fn listens_on(&self, address: SocketAddr) -> bool {
+        self.network.report().is_some_and(|network| {
+            network
+                .addresses
+                .iter()
+                .any(|there| there.listening && there.address.parse() == Ok(address))
+        })
+    }
+
+    fn problem(&self, address: SocketAddr) -> Option<String> {
+        let there = self.network.report()?.addresses.into_iter();
+        there
+            .filter(|there| there.address.parse() == Ok(address))
+            .find_map(|there| there.problem)
+    }
+
+    /// Removes the service, now that the daemon serves its address.
+    async fn finish(&self, files: ServiceFiles, address: SocketAddr) -> anyhow::Result<()> {
+        self.blocking(move |mover| {
+            files
+                .retire()
+                .with_context(|| format!("could not remove {}", files.unit))?;
+            end_after(&mover.paths, Step::Removed);
+            mover.note(&files.unit, address, Stage::Moved)?;
+            tracing::info!(service = %files.unit, %address, "rho took the place of an older service");
+            Ok(())
+        })
+        .await
+    }
+
+    /// Has the service serve `address` again. Where it does not start, the
+    /// record names the address again, so that both keep trying.
+    async fn give_back(
+        &self,
+        files: ServiceFiles,
+        address: SocketAddr,
+        reason: String,
+    ) -> anyhow::Result<()> {
+        let (before, after) = self
+            .network
+            .change(move |record| {
+                let before = record.clone();
+                remove(record, address);
+                Ok((before, record.clone()))
+            })
+            .await?
+            .0;
+        let started = self.blocking(move |mover| {
+            mover.start(&files)?;
+            mover.note(&files.unit, address, Stage::failed(reason))
+        });
+        if let Err(error) = started.await {
+            let put_back = self.network.change(move |record| {
+                if *record == after {
+                    *record = before;
+                }
+                Ok(())
+            });
+            put_back.await?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Has the old service run as it did.
+    fn start(&self, files: &ServiceFiles) -> anyhow::Result<()> {
+        replaced_services::restore(&self.paths, files)?;
+        files
+            .start()
+            .with_context(|| format!("could not start {} again", files.unit))
+    }
+
+    fn note(&self, service: &str, address: SocketAddr, stage: Stage) -> anyhow::Result<()> {
+        self.service
+            .note_replaced(|replaced| replaced.set(service, address, stage))
+    }
+
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let mover = self.clone();
+        tokio::task::spawn_blocking(move || work(&mover)).await?
+    }
+}
+
+/// Has `record` serve the address of `ready` as its server does.
+fn add(
+    record: &mut Option<ListenRecord>,
+    ready: &Ready,
+    own_store: CredentialStoreBackend,
+) -> anyhow::Result<()> {
+    // The daemon's own by name would not follow the daemon to another.
+    let chosen = (ready.store != own_store).then_some(ready.store);
+    let record = changes::begun(record, chosen);
+    let address = ready.listen.address;
+    anyhow::ensure!(
+        record
+            .addresses
+            .iter()
+            .all(|there| there.address != address),
+        "rho was to listen there already"
+    );
+    if ready.listen.serves.mcp() && !record.serves(Serves::mcp) {
+        record.mcp = ready.mcp.clone();
+    }
+    record.addresses.push(ready.listen.clone());
+    Ok(())
+}
+
+/// Has `record` no longer serve `address`.
+fn remove(record: &mut Option<ListenRecord>, address: SocketAddr) {
+    let Some(there) = record else { return };
+    there.addresses.retain(|entry| entry.address != address);
+    if !there.serves(Serves::mcp) {
+        there.mcp = Settings::default();
+    }
+    if there.addresses.is_empty() {
+        *record = None;
+    }
+}
+
+/// Before a starting daemon listens: gives back what it must no longer try
+/// ([`replaced_services::ReplacedServices::count_start`]). Blocking.
+pub(in crate::app) fn count_start(paths: &DaemonPaths) -> anyhow::Result<()> {
+    if replaced_services::read(paths)?
+        .unfinished()
+        .next()
+        .is_none()
+    {
+        return Ok(());
+    }
+    let service = OwnService::of(paths)?;
+    // A command that changes an old service may be what started this daemon,
+    // and wait for it.
+    let Some(_held) = replaced_services::try_hold(paths)? else {
+        return Ok(());
+    };
+    let mut given_up = Vec::new();
+    service.note_replaced(|replaced| given_up = replaced.count_start())?;
+    for there in given_up {
+        let reason = Reason::NotListening(
+            there.address,
+            "it ended twice before it was done".to_owned(),
+        );
+        tracing::warn!(service = %there.service, %reason, "an older rho service gets its address back");
+        return_address(paths, &service, &there)?;
+        let stage = Stage::failed(reason.to_string());
+        service.note_replaced(|replaced| replaced.set(&there.service, there.address, stage))?;
+    }
+    Ok(())
+}
+
+/// Has the old service of `there` serve its address from the next start of
+/// either on, and the record no longer name it.
+fn return_address(paths: &DaemonPaths, service: &OwnService, there: &Move) -> anyhow::Result<()> {
+    let files = service.old_service(&there.service);
+    replaced_services::restore(paths, &files)?;
+    // Before the record changes, which keeps the address served if this fails.
+    files
+        .start()
+        .with_context(|| format!("could not start {} again", files.unit))?;
+    record::change(&paths.state_dir, |record| {
+        remove(record, there.address);
+        Ok(())
+    })
+}
+
+/// Has the services rho took the place of start again with the next login or
+/// boot, as an older rho is about to run, which may not serve their
+/// addresses. The daemon serves them until it ends. Blocking.
+pub(super) fn prepare_older(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let moved = |there: &Move| there.stage == Stage::Moved;
+    if !replaced_services::read(paths)?.moves.iter().any(moved) {
+        return Ok(());
+    }
+    let service = OwnService::of(paths)?;
+    let _held = replaced_services::hold(paths)?;
+    for there in replaced_services::read(paths)?.moves {
+        if !moved(&there) {
+            continue;
+        }
+        // First, so that a rho that stays after all finishes it again.
+        let stage = Stage::Both { starts: 0 };
+        service.note_replaced(|replaced| replaced.set(&there.service, there.address, stage))?;
+        let files = service.old_service(&there.service);
+        replaced_services::restore(paths, &files)?;
+        files
+            .enable()
+            .with_context(|| format!("could not enable {}", files.unit))?;
+        tracing::info!(service = %there.service, "an older rho is to run, so its service is back");
+    }
+    Ok(())
+}
+
+/// Has the services rho took the place of serve their addresses again, which
+/// the daemon just gave up for an older rho to run. Blocking.
+pub(super) fn leave_to_older(paths: &DaemonPaths) -> anyhow::Result<()> {
+    let ours = |there: &Move| matches!(there.stage, Stage::Moved | Stage::Both { .. });
+    if !replaced_services::read(paths)?.moves.iter().any(ours) {
+        return Ok(());
+    }
+    let service = OwnService::of(paths)?;
+    let _held = replaced_services::hold(paths)?;
+    for there in replaced_services::read(paths)?.moves {
+        if ours(&there) {
+            return_address(paths, &service, &there)?;
+            service.note_replaced(|replaced| {
+                replaced.forget(&there.service);
+            })?;
+            tracing::info!(service = %there.service, "an older rho runs next, so its service serves again");
+        }
+    }
+    Ok(())
+}
+
+/// Forgets what rho did about the old service `unit`, which its caller is
+/// about to change or remove: an address rho was to take from it is no longer
+/// in the record. Nobody moves it until what this returns drops. Blocking.
+pub(super) fn forget(paths: &DaemonPaths, unit: &str) -> anyhow::Result<(Held, bool)> {
+    let held = replaced_services::hold(paths)?;
+    let replaced = replaced_services::read(paths)?;
+    let unfinished = replaced
+        .unfinished()
+        .find(|there| there.service == unit)
+        .map(|there| there.address);
+    if let Some(address) = unfinished {
+        record::change(&paths.state_dir, |record| {
+            remove(record, address);
+            Ok(())
+        })?;
+    }
+    if replaced.moves.iter().any(|there| there.service == unit) {
+        OwnService::of(paths)?.note_replaced(|replaced| replaced.forget(unit))?;
+    }
+    Ok((held, unfinished.is_some()))
+}
+
+/// Ends this process as if it was killed, where the first line of the file
+/// `end-after` beside the moves names `step`, and removes that line. Only a
+/// debug build does, for the proof that a move broken off anywhere leaves the
+/// address served.
+fn end_after(paths: &DaemonPaths, step: Step) {
+    #[cfg(debug_assertions)]
+    {
+        let file = replaced_services::path(paths).with_file_name("end-after");
+        let Ok(steps) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        let (first, rest) = steps.split_once('\n').unwrap_or((&steps, ""));
+        if first == format!("{step:?}") && std::fs::write(&file, rest).is_ok() {
+            std::process::exit(1);
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (paths, step);
+}
+
+#[cfg(test)]
+#[path = "takeover_tests.rs"]
+mod tests;

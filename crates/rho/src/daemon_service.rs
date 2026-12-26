@@ -133,6 +133,18 @@ pub(crate) fn turn_on_as_is(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Resu
         .map_err(|error: anyhow::Error| anyhow::anyhow!("could not turn the service on: {error:#}"))
 }
 
+/// [`turn_on_as_is`] unless it is on, or a person turned it off or has one of
+/// their own ([`own_service::Standing`]): what rho does by itself. Blocking.
+pub(crate) fn turn_on_if_open(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
+    let service = OwnService::of(paths)?;
+    let is_open = service.standing()? == own_service::Standing::Open;
+    if is_open && service.state()? == ServiceState::Off {
+        turn_on_as_is(paths, daemon)?;
+        tracing::info!("turned the rho service on, to take the place of older ones");
+    }
+    Ok(())
+}
+
 /// What keeps the daemon running once it accepts connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeptRunning {
@@ -158,7 +170,7 @@ impl KeptRunning {
         match self {
             Self::TurnedOn {
                 had_declined: true, ..
-            } => Some(decline),
+            } => Some(turn_off_again),
             Self::TurnedOn {
                 had_declined: false,
                 ..
@@ -208,15 +220,35 @@ pub(crate) fn other_unit(paths: &DaemonPaths) -> Option<String> {
 }
 
 /// Turns the service off as a person asked, leaving `daemon` running: rho
-/// moves no older service into it from then on. Blocking.
+/// moves no older service into it from then on. One whose move is unfinished
+/// runs on its own again, and one that moved stays gone. Its caller had the
+/// listen record name no address. Blocking.
 pub(crate) fn decline(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
-    let noted = match OwnService::of(paths) {
-        Ok(service) => service.note_replaced(|replaced| replaced.declined = true),
-        Err(_) => Ok(()),
+    let note = |service: OwnService| {
+        let _held = replaced_services::hold(paths)?;
+        for there in replaced_services::read(paths)?.unfinished() {
+            let files = service.old_service(&there.service);
+            replaced_services::restore(paths, &files)?;
+            files.start()?;
+        }
+        service.note_replaced(|replaced| {
+            replaced.declined = true;
+            replaced.moves.clear();
+        })
     };
+    let noted = OwnService::of(paths).map_or(Ok(()), note);
     // Also where that failed: it is what the person asked for.
     turn_off(paths, daemon)?;
     noted.context("the service is off, but rho could not note that you turned it off")
+}
+
+/// Turns the service off, which a person had done before it was turned on
+/// for them. Its caller holds [`replaced_services::hold`]'s lock since then,
+/// so no older service moved meanwhile. Blocking.
+fn turn_off_again(paths: &DaemonPaths, daemon: Daemon) -> anyhow::Result<()> {
+    let noted = OwnService::of(paths)?.note_replaced(|replaced| replaced.declined = true);
+    turn_off(paths, daemon)?;
+    noted
 }
 
 /// Turns the service off, leaving `daemon` running. Blocking.

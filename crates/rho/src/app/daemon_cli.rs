@@ -18,6 +18,7 @@ use {
         daemon_listen::NetworkHandle,
         daemon_restart, daemon_service_cli,
         daemon_start_report::StartReport,
+        old_servers,
     },
     crate::daemon::{
         self,
@@ -564,6 +565,9 @@ async fn run_foreground(
     let shutdown = Shutdown::default();
     let (pipes, pipe_listener) = daemon::pipes();
     let own_store = move || crate::credential_store::current_selection(store_environment).backend;
+    if let Err(error) = old_servers::count_start(paths) {
+        tracing::warn!(error = %format!("{error:#}"), "could not give an older service its address back");
+    }
     let network = NetworkHandle::read(paths, handed_network, pipes, own_store, &shutdown);
     let service = HostedService::new(paths.clone());
     let host = Arc::new(
@@ -623,7 +627,10 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.prune_worktrees_daily().await })
     };
-    let old_servers = tokio::spawn(Arc::clone(service.old_servers()).watch(own_store));
+    let old_services = {
+        let host = Arc::clone(&host);
+        tokio::spawn(async move { host.replace_old_services(own_store).await })
+    };
     let links = host.links().clone();
     crate::app::mesh::power::watch(links.clone());
     let kept_up = {
@@ -726,7 +733,7 @@ async fn run_foreground(
     lost_tasks.abort();
     bot.abort();
     worktree_prunes.abort();
-    old_servers.abort();
+    old_services.abort();
     if let Some(upgrades) = upgrades {
         upgrades.abort();
     }
@@ -739,6 +746,9 @@ async fn run_foreground(
         Some(path) => Some(Arc::new(Executable::at(path))),
         None => executable,
     };
+    if let (Ending::Restart, Some(next)) = (shutdown.ending(), &executable) {
+        old_servers::leave_to_older(paths, next).await;
+    }
     let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
             crate::program_run::stop_all().await;
@@ -954,7 +964,7 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
         _ => String::new(),
     };
     let network = crate::app::daemon_listen::status_text::rows(answer.network.as_ref());
-    let old_services = crate::app::old_servers::status_text::rows(answer.old_services.as_ref());
+    let old_services = old_servers::status_text::rows(answer.old_services.as_ref());
     let (store, chosen) = crate::credential_store::wire::words(credential_store);
     let reach = match &credential_store.unreachable {
         None => String::new(),

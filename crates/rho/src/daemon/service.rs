@@ -292,6 +292,41 @@ impl ServiceFiles {
         platform::stop_service(self.manager, &self.unit)
     }
 
+    /// Has its manager begin to stop it and leaves it enabled, so it starts
+    /// again with the next login or boot. Its address is free once it ended,
+    /// or before. One that does not run is no error. As with [`Self::stop`],
+    /// Task Scheduler leaves a bridge that took over running.
+    pub(crate) fn pause(&self) -> io::Result<()> {
+        platform::pause_service(self.manager, &self.unit)
+    }
+
+    /// Undoes [`Self::retire`]: has the manager start the saved service at
+    /// the next login or boot, and not now, where it can tell the two apart,
+    /// as Task Scheduler can't.
+    pub(crate) fn enable(&self) -> io::Result<()> {
+        platform::reload_services(self.manager)?;
+        platform::enable_service(self.manager, &self.unit, &self.definition)
+    }
+
+    /// Ends the service for good: stops it, has its manager no longer start
+    /// it, and deletes its files. Fails with the files still there where the
+    /// manager refuses.
+    pub(crate) fn retire(&self) -> io::Result<()> {
+        // Gone already, where an earlier try broke off.
+        if self.definition.exists() {
+            match self.manager {
+                // Its stop fails for an agent that is not loaded.
+                ServiceManager::Launchd => self.pause()?,
+                ServiceManager::Systemd | ServiceManager::TaskScheduler => self.stop()?,
+            }
+        }
+        self.delete()?;
+        if let Err(error) = self.forget() {
+            tracing::warn!(service = %self.unit, %error, "the service manager still lists a service that is gone");
+        }
+        Ok(())
+    }
+
     /// Has the manager forget the service once its files are deleted, so it
     /// is not left listed as `not-found`.
     pub(crate) fn forget(&self) -> io::Result<()> {

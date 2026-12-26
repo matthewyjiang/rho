@@ -135,6 +135,10 @@ impl OwnService {
             ServiceManager::Launchd => &self.name.label,
             ServiceManager::TaskScheduler => &self.name.task,
         };
+        self.locate(unit)
+    }
+
+    fn locate(&self, unit: &str) -> ServiceFiles {
         let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
         ServiceFiles::locate(
             self.manager,
@@ -192,6 +196,11 @@ impl OwnService {
         let mut services = find_services(&self.account_home, xdg_config_home);
         services.retain(|service| service.manager == self.manager);
         services
+    }
+
+    /// The files of the old service `unit`, saved or not.
+    pub(crate) fn old_service(&self, unit: &str) -> ServiceFiles {
+        self.locate(unit)
     }
 
     /// Has `edit` change what rho knows of the services this one takes the

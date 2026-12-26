@@ -104,7 +104,7 @@ rho/daemon/replace no: rho update and rho daemon restart use it
 rho/daemon/restart cli: rho daemon restart
 rho/daemon/service/off cli: rho daemon service off
 rho/daemon/service/on cli: rho daemon service on
-rho/daemon/service/seen no: the notice that sends it comes with the move of old services
+rho/daemon/service/seen tui
 rho/daemon/status tui
 rho/daemon/stop cli: rho daemon stop
 rho/daemon/stopping no: the detach that follows says it

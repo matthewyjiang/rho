@@ -505,7 +505,16 @@ The daemon serves devices and MCP clients itself, so you need this only to run [
 
 #### Older servers {#older-servers}
 
-These two servers date from before the daemon could listen itself. While one runs, `rho daemon status` lists it as `old service`, and `rho doctor` in a row of its own, if [Rho's service](#running-as-a-service) can't replace it:
+These two servers date from before the daemon could listen itself. After an update, [Rho's service](#running-as-a-service) takes the place of one that has a service on this page, if nothing would change for whoever connects:
+
+1. The daemon turns Rho's service on, unless you turned it off, and moves into it once nothing would be cut short.
+2. For one old service at a time, it stops the old server, listens on its address, and removes the old service. Open connections drop once and connect again. Addresses, tokens and pairings stay the same.
+
+If it can't listen on the address, or stops twice before it's done, the old service gets the address back and runs as before. Rho tries that one again only after its next update. A reboot in between leaves the address served, by whichever of the two starts first. The next TUI you open says once what became of them.
+
+Rho keeps a copy of each file it removed in `~/.rho/daemon/replaced-services`, readable only by you. When you install an older Rho while the daemon runs, the daemon puts the old services back as it restarts. If no daemon runs then, copy the file back and start it as described below. `rho daemon service off` brings no old service back, and Rho replaces none from then on.
+
+While Rho can't replace one, `rho daemon status` lists it as `old service`, and `rho doctor` in a row of its own:
 
 | It says | What it means |
 | --- | --- |
@@ -523,6 +532,7 @@ These two servers date from before the daemon could listen itself. While one run
 | `rho's service is off` | You turned it off with `rho daemon service off`. |
 | `rho runs from your own <unit>` | A unit of your own runs the daemon. |
 | `Windows Firewall blocks <path>` | Other machines couldn't reach the address through that program. |
+| `rho could not listen on <address>: <why>` | Rho tried to replace it, and gave the address back. |
 
 For this, each server keeps a file in `~/.rho/daemon/old-servers` while it runs, with its address, its options and its environment, which can hold secrets. Only you can read it. The server deletes it when it stops, and the daemon deletes one that a killed server left within a minute.
 

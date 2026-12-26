@@ -47,6 +47,34 @@ pub(in crate::daemon) fn stop_service(manager: ServiceManager, unit: &str) -> io
     schtasks(&["/delete", "/tn", &task, "/f"]).map(drop)
 }
 
+/// Ends the task `unit` and leaves it registered.
+pub(in crate::daemon) fn pause_service(manager: ServiceManager, unit: &str) -> io::Result<()> {
+    not_here(manager)?;
+    // Fails for a task that does not run, which is what it asks for.
+    let _ = schtasks(&["/end", "/tn", &task_path(unit)]);
+    Ok(())
+}
+
+/// Registers the task `unit` from `definition`, which also starts it.
+pub(in crate::daemon) fn enable_service(
+    manager: ServiceManager,
+    unit: &str,
+    definition: &Path,
+) -> io::Result<()> {
+    not_here(manager)?;
+    register(&task_path(unit), definition)
+}
+
+fn register(task: &str, definition: &Path) -> io::Result<()> {
+    let definition = definition.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a task definition's path is not UTF-8",
+        )
+    })?;
+    schtasks(&["/create", "/tn", task, "/xml", definition, "/f"]).map(drop)
+}
+
 /// Registers the task `unit` from `definition`, always for
 /// [`Registration::Replace`] and only when none is registered for
 /// [`Registration::IfAbsent`], and runs it, which its `IgnoreNew` makes a
@@ -59,7 +87,7 @@ pub(in crate::daemon) fn start_service(
 ) -> io::Result<()> {
     not_here(manager)?;
     let task = task_path(unit);
-    let register = match registration {
+    let registers = match registration {
         Registration::Replace => {
             // Re-registering may leave a running instance running, which
             // `IgnoreNew` would let keep the new definition from starting.
@@ -68,14 +96,8 @@ pub(in crate::daemon) fn start_service(
         }
         Registration::IfAbsent => !registered(&task)?,
     };
-    if register {
-        let definition = definition.to_str().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "a task definition's path is not UTF-8",
-            )
-        })?;
-        schtasks(&["/create", "/tn", &task, "/xml", definition, "/f"])?;
+    if registers {
+        register(&task, definition)?;
     }
     schtasks(&["/run", "/tn", &task]).map(drop)
 }
