@@ -232,6 +232,7 @@
 //! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
+//! | [`REMOTE_SESSIONS_CHANGED`] | [`RemoteSessionsChangedParams`] |
 //! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
 //! | [`BOT_CHANGED`] | [`BotState`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
@@ -788,6 +789,7 @@ protocol! {
         SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
+        RemoteSessionsChangedNotification = REMOTE_SESSIONS_CHANGED: RemoteSessionsChangedParams,
         TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
         BotChangedNotification = BOT_CHANGED: BotState,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,

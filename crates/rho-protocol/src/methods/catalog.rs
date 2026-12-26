@@ -27,6 +27,14 @@ pub const SESSION_LIST: &str = "rho/session/list";
 /// change; until then this method sends its rows with those fields beside
 /// them.
 pub const SESSION_LIST_DETAILED: &str = "rho/session/list_detailed";
+/// Notification to local job followers: the linked sessions changed.
+pub const REMOTE_SESSIONS_CHANGED: &str = "rho/session/remote_changed";
+
+/// Reread the first page of [`SESSION_LIST_DETAILED`] for the latest
+/// `remote` and `remote_by_holder` rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct RemoteSessionsChangedParams {}
 /// Find the saved sessions whose conversation holds every word of a
 /// query, newest first, a page at a time. Searches the sessions
 /// [`SESSION_LIST`] lists, in the branch of each that an attach replays. A
@@ -282,6 +290,9 @@ pub struct RemoteSessionSummary {
     /// they are linked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_since: Option<u64>,
+    /// The child's job on its machine, as last heard on a live link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<super::JobSummary>,
 }
 
 impl RemoteSessionSummary {
@@ -304,6 +315,7 @@ impl RemoteSessionSummary {
             state: None,
             updated_at,
             detached_since: None,
+            job: None,
         }
     }
 

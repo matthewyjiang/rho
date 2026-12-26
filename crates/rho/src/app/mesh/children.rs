@@ -23,11 +23,17 @@ use std::{
 };
 
 use rho_protocol::{
-    DaemonId, HolderRemoteSession, JobState, RemoteSessionSummary, SessionAddress, SessionId,
+    DaemonId, HolderRemoteSession, JobState, JobSummary, RemoteSessionSummary, SessionAddress,
+    SessionId,
 };
 use serde::{Deserialize, Serialize};
 
+use tokio::sync::watch;
+
+#[path = "children_follow.rs"]
+mod follow;
 use super::state_file;
+pub(super) use follow::follow;
 
 use crate::app::pull_requests::unix_ms;
 
@@ -41,6 +47,10 @@ pub(crate) struct RemoteChildren(Arc<Inner>);
 struct Inner {
     path: PathBuf,
     children: Mutex<Vec<RemoteChild>>,
+    changed: watch::Sender<()>,
+    started: watch::Sender<()>,
+    writing: Mutex<()>,
+    pending: std::sync::atomic::AtomicBool,
 }
 
 /// One remote child, as its file keeps it.
@@ -59,6 +69,12 @@ pub(crate) struct RemoteChild {
     pub(crate) title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) state: Option<JobState>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "follow::save_job"
+    )]
+    pub(crate) job: Option<JobSummary>,
     /// Unix seconds when this daemon last heard of it.
     pub(crate) updated_at: u64,
     /// Unix seconds since when nothing more is heard of it, as the two
@@ -112,6 +128,10 @@ impl RemoteChildren {
         Self(Arc::new(Inner {
             path,
             children: Mutex::new(children),
+            changed: watch::Sender::new(()),
+            started: watch::Sender::new(()),
+            writing: Mutex::new(()),
+            pending: Default::default(),
         }))
     }
 
@@ -121,7 +141,10 @@ impl RemoteChildren {
         let mut children = self.lock();
         children.retain(|kept| kept.address != child.address);
         children.push(child);
-        self.save(&children);
+        self.0.started.send_replace(());
+        drop(children);
+        self.0.changed.send_replace(());
+        self.save();
     }
 
     /// Whether `parent`, a session here, started the session at `address`.
@@ -145,17 +168,20 @@ impl RemoteChildren {
         if let Some(machine) = heard.machine {
             child.machine = machine;
         }
-        if heard.title.is_some() {
+        // A queued notice can refer to a turn older than the live snapshot.
+        if child.job.is_none() && heard.title.is_some() {
             child.title = heard.title;
         }
-        if heard.state.is_some() {
+        if child.job.is_none() && heard.state.is_some() {
             child.state = heard.state;
         }
         if *child == before {
             return;
         }
         child.updated_at = unix_ms() / 1000;
-        self.save(&children);
+        drop(children);
+        self.0.changed.send_replace(());
+        self.save();
     }
 
     /// Marks each remote child on machine `machine` detached, as the two
@@ -168,11 +194,14 @@ impl RemoteChildren {
             .filter(|child| child.address.machine == *machine && child.detached_since.is_none())
             .map(|child| {
                 child.detached_since = Some(now);
+                child.job = None;
                 child.clone()
             })
             .collect();
         if !detached.is_empty() {
-            self.save(&children);
+            drop(children);
+            self.0.changed.send_replace(());
+            self.save();
         }
         detached
     }
@@ -195,8 +224,8 @@ impl RemoteChildren {
                 ChildStarter::Session {
                     parent,
                     parent_workspace,
-                } if cwd.is_none_or(|cwd| parent_workspace == cwd) => by_session.push(
-                    RemoteSessionSummary::new(
+                } if cwd.is_none_or(|cwd| parent_workspace == cwd) => {
+                    let mut row = RemoteSessionSummary::new(
                         child.address,
                         child.machine,
                         parent,
@@ -204,10 +233,12 @@ impl RemoteChildren {
                         child.updated_at,
                     )
                     .heard(child.title, child.state)
-                    .detached_since(child.detached_since),
-                ),
-                ChildStarter::Holder { holder } if cwd.is_none() => by_holder.push(
-                    HolderRemoteSession::new(
+                    .detached_since(child.detached_since);
+                    row.job = child.job;
+                    by_session.push(row);
+                }
+                ChildStarter::Holder { holder } if cwd.is_none() => {
+                    let mut row = HolderRemoteSession::new(
                         child.address,
                         child.machine,
                         holder,
@@ -215,12 +246,26 @@ impl RemoteChildren {
                         child.updated_at,
                     )
                     .heard(child.title, child.state)
-                    .detached_since(child.detached_since),
-                ),
+                    .detached_since(child.detached_since);
+                    row.job = child.job;
+                    by_holder.push(row);
+                }
                 ChildStarter::Session { .. } | ChildStarter::Holder { .. } => {}
             }
         }
         (by_session, by_holder)
+    }
+
+    pub(crate) fn working_for(&self, parent: &rho_sdk::SessionId) -> bool {
+        self.lock().iter().any(|child| {
+            child.detached_since.is_none()
+                && child.job.as_ref().is_some_and(|job| job.state.in_progress())
+                && matches!(&child.starter, ChildStarter::Session { parent: starter, .. } if starter.as_str() == parent.as_str())
+        })
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.0.changed.subscribe()
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<RemoteChild>> {
@@ -230,9 +275,29 @@ impl RemoteChildren {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes `children` to the file, under their lock, so writes land in
-    /// order; one that fails is logged and holds in memory only.
-    fn save(&self, children: &[RemoteChild]) {
+    /// At most one queued write behind the current one. A change after
+    /// the writer takes its snapshot schedules the next one.
+    fn save_followed(&self) {
+        if !self
+            .0
+            .pending
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let store = self.clone();
+            tokio::task::spawn_blocking(move || store.save());
+        }
+    }
+
+    fn save(&self) {
+        let _writing = self
+            .0
+            .writing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.0
+            .pending
+            .store(false, std::sync::atomic::Ordering::Release);
+        let children = self.lock().clone();
         if let Err(error) = state_file::write(&self.0.path, &children) {
             tracing::warn!(
                 error = %format!("{error:#}"),

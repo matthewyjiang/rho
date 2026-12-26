@@ -5869,6 +5869,11 @@
           "type": "string"
         },
         {
+          "const": "linked_job_changes",
+          "description": "A linked machine may follow the jobs of sessions it started. Local\njob followers hear [`super::REMOTE_SESSIONS_CHANGED`].",
+          "type": "string"
+        },
+        {
           "const": "setup_models",
           "description": "It opens a new session on its [`super::SessionSetup::model`]. An\nearlier daemon ignores the field and opens the session on the\nconversation model, so a client sends the model as a\n[`super::SessionChange::Model`] with `setup` after the open instead.",
           "type": "string"
@@ -9602,6 +9607,17 @@
         "holder": {
           "description": "Whose call started it: the name of the MCP server token its outside\nagent called with.",
           "type": "string"
+        },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
         },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
@@ -20369,6 +20385,17 @@
             "null"
           ]
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -20409,6 +20436,10 @@
         "cwd",
         "updated_at"
       ],
+      "type": "object"
+    },
+    "RemoteSessionsChangedParams": {
+      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows.",
       "type": "object"
     },
     "ReplaceParams": {
@@ -35833,6 +35864,11 @@
     "rho/session/event": {
       "params": {
         "$ref": "#/$defs/SessionEventEnvelope"
+      }
+    },
+    "rho/session/remote_changed": {
+      "params": {
+        "$ref": "#/$defs/RemoteSessionsChangedParams"
       }
     },
     "rho/shared/changed": {

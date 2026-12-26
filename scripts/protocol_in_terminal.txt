@@ -258,6 +258,7 @@ rho/session/pull_request/link tui
 rho/session/pull_request/list tui
 rho/session/pull_request/show tui
 rho/session/pull_request/unlink tui
+rho/session/remote_changed no: the terminal lists local sessions
 rho/session/rename tui
 rho/session/report no: the TUI reads rho/session/inspect
 rho/session/rewind tui

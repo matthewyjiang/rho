@@ -587,6 +587,7 @@ pub use crate::methods::QueuePlace;
 pub use crate::methods::ReasoningLevel;
 pub use crate::methods::ReasoningOptions;
 pub use crate::methods::RemoteSessionSummary;
+pub use crate::methods::RemoteSessionsChangedParams;
 pub use crate::methods::ReplaceParams;
 pub use crate::methods::ReplaceResponse;
 pub use crate::methods::Replay;

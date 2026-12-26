@@ -82,11 +82,42 @@ async fn an_outside_agent_drives_a_session_on_a_linked_machine() {
     })
     .to_string();
 
+    let (viewer, mut notifications) = linked.a.connect_following().await;
+    viewer
+        .request::<rho_protocol::methods::JobListQueried>(&rho_protocol::JobListQuery::following(
+            rho_protocol::FinishedJobs::Include,
+        ))
+        .await
+        .unwrap();
     let worker = started(
         &linked
             .ask(json!({"action": "new", "machine": "b", "workspace": workspace, "prompt": question}))
             .await,
     );
+    // Before a wait or a list of b can refresh a's record.
+    tokio::time::timeout(DEADLINE, async {
+        while let Some(change) = notifications.recv().await {
+            if matches!(
+                change,
+                rho_protocol::DaemonNotification::RemoteSessionsChanged(_)
+            ) && listed(&viewer).await.remote_by_holder.iter().any(|row| {
+                row.address.session == on_b(&worker)
+                    && row.holder == TOKEN
+                    && row.job.as_ref().is_some_and(|job| {
+                        job.state == JobState::WaitingForInput
+                            && job
+                                .live
+                                .as_ref()
+                                .is_some_and(|live| !live.inputs.is_empty())
+                    })
+            }) {
+                return;
+            }
+        }
+        panic!("the viewer disconnected before hearing the question");
+    })
+    .await
+    .expect("the starter's machine hears the question without asking b");
     let asked = linked.done(&worker).await;
     let request = asked["inputs"][0]["id"].clone();
     let answered = linked

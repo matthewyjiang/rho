@@ -156,6 +156,10 @@ The daemon takes what a caller on its own socket says it may do: any process of 
 
 ## Hearing from the other machine
 
+While the machines are connected, the machine that started a session follows its job. Its session list shows the current title, state and job, including a question or approval waiting on the other machine. This gives no additional right to answer it. Only sessions started directly by this machine are followed, not their own children.
+
+If the other machine sleeps, the last row stays. After a restart only the basic details remain until the machines reconnect: the job's identity and times, title, agent, runtime and state. A job that disappears from the other machine's list loses its details here, but the session stays listed with its last title and state. The other machine may have unloaded it or made it private, so even a deleted session can leave a row behind. An older version still updates the row through session control and notices.
+
 A session on the other machine tells a session here how its turn ended, as a session on this machine would ([Sessions other sessions start](/daemon#sessions-other-sessions-start)):
 
 - the session whose `new` or `prompt` started the turn hears how it ended, and a session that reports to its starter tells the session here that started it each report it made, or that it stopped without a report;

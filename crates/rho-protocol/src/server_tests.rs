@@ -3328,10 +3328,29 @@ impl Service for JobService {
         Some(JobWatch::built(self.jobs.subscribe()))
     }
 
+    fn host(&self) -> &impl HostService {
+        self
+    }
+
     nobody_uses_it!();
 }
 
 impl SettingsService for JobService {}
+
+impl HostService for JobService {
+    fn linked(&self) -> &impl crate::LinkedService {
+        self
+    }
+}
+
+impl crate::LinkedService for JobService {
+    fn shows_in(&self, folder: &std::path::Path) -> bool {
+        folder == std::path::Path::new("/work")
+    }
+}
+
+#[path = "linked_jobs_tests.rs"]
+mod linked_jobs;
 
 fn job(id: &str, state: JobState) -> JobSummary {
     JobSummary {

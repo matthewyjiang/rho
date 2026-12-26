@@ -90,6 +90,11 @@ use crate::{
     session::{MarkChange, NewMark, Session as StoredSession, SessionMark},
 };
 
+fn working_elsewhere(parent: &rho_sdk::SessionId) -> bool {
+    crate::app::mesh::reach::MeshReach::get()
+        .is_some_and(|reach| reach.children.working_for(parent))
+}
+
 impl Sessions {
     /// Saves or clears a session's mark, then tells the clients attached
     /// to it, if the daemon has it loaded.
@@ -126,6 +131,7 @@ impl Sessions {
             };
             // The bot's chat lasts, whatever work it did.
             if self.jobs.session_started_in_progress(&session)
+                || working_elsewhere(&session)
                 || self.bots.all().iter().any(|bot| bot.is_chat(&session))
             {
                 continue;
@@ -400,7 +406,9 @@ pub(super) fn turn_ended(
     if !close.began && unsettled.is_some() {
         return unsettled;
     }
-    let unsettled = unsettled.filter(|_| !session.jobs.session_started_in_progress(&session.id));
+    let unsettled = unsettled.filter(|_| {
+        !session.jobs.session_started_in_progress(&session.id) && !working_elsewhere(&session.id)
+    });
     let told = marked
         .pull_requests
         .and_then(PullRequestInbox::take_merge_told);
@@ -430,7 +438,11 @@ pub(super) fn turn_ended(
         }
         // The session's own word that its work is over.
         Remark::ReportedDone { at } => Some(Settle::ReportedDone { at }),
-        _ if session.jobs.session_started_in_progress(&session.id) => None,
+        _ if session.jobs.session_started_in_progress(&session.id)
+            || working_elsewhere(&session.id) =>
+        {
+            None
+        }
         remark @ Remark::AfterMerge { .. } => {
             remark_saved(session, marked, remark);
             None
