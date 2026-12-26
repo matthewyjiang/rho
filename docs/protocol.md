@@ -1648,7 +1648,7 @@ From then on the connection gets `rho/bot/changed`, with what `rho/bot/get` answ
 
 A `level` is `none`, `ask` or `work`. The owner has `work` in every channel, which can't be changed; everyone else has `none` until `rho/bot/channel/level` sets one, and an account with `none` is not listed.
 
-`rho/bot/channel/can_read` takes an absolute path of a folder, and with `machine` also one from `~`, the home there. It refuses a whole home folder or drive, and a folder that holds Rho's own or lies in it, except for an individual `leads/<name>` or `projects/<name>` folder, with symlinks followed. `rho/bot/channels` and each `rho/bot/channel/*` need a bot on Discord. Each refusal is `InvalidParams` with a message for the person, and `HostCallFailed` when Discord could not be asked.
+`rho/bot/channel/can_read` takes an absolute path of a folder, and with `machine` also one from `~`, the home there. It refuses a whole home folder or drive, and a folder that holds Rho's own or lies in it, except for an individual `leads/<name>` or `projects/<name>` folder, with symlinks followed. `rho/bot/channels` and each `rho/bot/channel/*` need a bot on Discord. Invalid settings return `InvalidParams` with a message for the person. Discord lookup failures return `HostCallFailed`. Setting a lead can also return `SessionBusy` when the session is in use.
 
 #### The bot's private chat
 
