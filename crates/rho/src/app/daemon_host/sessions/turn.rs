@@ -30,7 +30,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Asker,
+        bot::{Asker, BotSession},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{
@@ -639,6 +639,7 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    let owner = matches!(asker, Asker::Owner);
     view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
@@ -739,6 +740,28 @@ async fn run_turn(
         return Ok(Ran::Cancelled);
     }
     runtime.begin_reasoning_turn(&scope)?;
+    let _owner_turn = match &view.session.bot {
+        Some(BotSession::Chat(chat))
+            if owner
+                && matches!(origin, super::t3_wake::PromptOrigin::Other)
+                && turn.origin.is_none()
+                && turn.calls.is_empty()
+                && turn.model == turn.display =>
+        {
+            let session = Arc::downgrade(&view.session);
+            let cancel = cancel.clone();
+            let stopping = stopping.clone();
+            Some(chat.owner_turn(
+                move || !cancel.is_cancelled() && !stopping.is_cancelled(),
+                move |text| {
+                    if let Some(session) = session.upgrade() {
+                        session.feed.publish([wire::SessionEvent::Notice { text }]);
+                    }
+                },
+            ))
+        }
+        _ => None,
+    };
     let turn = Turn {
         model: context.send().before(turn.model),
         ..turn

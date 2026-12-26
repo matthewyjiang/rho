@@ -5,6 +5,96 @@ use pretty_assertions::assert_eq;
 use super::{super::test_support::Fake, *};
 use crate::app::bot::{removal::Part, test_support::CHANNEL};
 
+use crate::tools::{
+    message_channel::{chat_bundle, TOOL_NAME},
+    sdk_registry::ToolBundle,
+};
+use rho_sdk::{HostInputResponse, ToolHost, ToolHostCall, ToolHostEvent};
+use serde_json::json;
+
+// Covers: a private reply escaping the chat or a proposal reaching Discord
+// without its own live, explicit owner answer, including on replay.
+// Owner: the private bot tool, through its host and the fake Discord API
+#[tokio::test]
+async fn only_the_confirmed_message_leaves_the_chat() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_chat(&id("chat")).unwrap();
+    let chat = bots.chat_session(&id("chat"));
+    let host = ToolHost::builder()
+        .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
+        .invocation_source(ToolInvocationSource::Model)
+        .build()
+        .unwrap();
+    let call = |args| ToolHostCall::new(TOOL_NAME, args);
+    let proposal = || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3"]}));
+    host.invoke(call(json!({"text":"Example: tell John hi"})))
+        .await
+        .unwrap();
+    for args in [
+        json!({"text":"hi", "destination":null}),
+        json!({"text":"hi", "mentions":["3"]}),
+        json!({"text":"hi", "channel":CHANNEL}),
+    ] {
+        assert!(host.invoke(call(args)).await.is_err());
+    }
+    assert!(host.invoke(proposal()).await.is_err());
+    let (sent, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    let mut previous = None;
+    for decision in ["no", "agent", "ended", "yes"] {
+        let sent = sent.clone();
+        let mut owner = Some(chat.owner_turn(|| true, move |link| sent.send(link).unwrap()));
+        let mut run = host.start(proposal()).unwrap();
+        while let Some(event) = run.next_event().await {
+            let ToolHostEvent::HostInputRequested(mut pending) = event else {
+                continue;
+            };
+            let request = pending.request();
+            assert!(request.is_user_only() && request.timeout_fallback().is_none());
+            let question = &request.questions()[0];
+            assert!(question.default_value().is_none());
+            assert!(question.prompt().contains("@everyone hi"));
+            let yes =
+                HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
+            let no =
+                HostInputResponse::new().answer(question.id(), [question.choices()[0].value()]);
+            if let Some(old) = previous.replace(yes.clone()) {
+                assert!(pending.respond(old).is_err());
+            }
+            assert!(host.invoke(proposal()).await.is_err());
+            let answer = match decision {
+                "no" => no,
+                "agent" => yes.with_source(HostInputSource::Agent),
+                "ended" => {
+                    drop(owner.take());
+                    yes
+                }
+                _ => yes,
+            };
+            pending.respond(answer).unwrap();
+        }
+        let result = run.outcome().await;
+        if decision != "yes" {
+            assert!(result.is_err() && fake.said().is_empty() && receipts.try_recv().is_err());
+            continue;
+        }
+        let link = result.unwrap();
+        assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
+        assert!(receipts.try_recv().unwrap().contains(link.content()));
+        assert!(host.invoke(proposal()).await.is_err());
+    }
+    assert_eq!(fake.said(), ["<@3> @everyone hi"]);
+    let world = fake.world();
+    let (channel, body) = &world.posted[0];
+    assert_eq!(*channel, CHANNEL);
+    assert_eq!(
+        body["allowed_mentions"],
+        json!({"parse":[], "users":["3"], "replied_user":false})
+    );
+    assert!(body.get("message_reference").is_none());
+    assert_eq!(body["enforce_nonce"], true);
+}
+
 fn id(session: &str) -> SessionId {
     SessionId::from_string(session).unwrap()
 }

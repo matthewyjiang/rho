@@ -25,6 +25,12 @@ You see what the bot sent you. In the terminal, `Ctrl+O` shows and hides the res
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
 
+A reply stays here unless you ask the bot to send a message to a linked channel. Give it the channel ID and, to notify someone, their member ID. If a name could mean more than one person or channel, provide the IDs rather than guessing. In `message_channel`, `text` alone replies here. `destination` is the channel ID and `mentions` is an optional list of member IDs. People in a channel can't redirect a reply.
+
+Check the external message before you choose **Send this message now**. Review the bot, server, channel, people and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the people listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. The bot can propose only once per direct prompt.
+
+As with [other approvals](protocol.md), Rho trusts your frontend and operating system account. It blocks agent answers, not a program controlling your frontend or daemon socket.
+
 The bot uses the environment of your login shell. A provider key that is set only in `~/.zshrc` or `~/.bashrc` isn't there: sign in with `/login`, or set the key in `~/.zprofile` or `~/.profile`.
 
 ## Discord
