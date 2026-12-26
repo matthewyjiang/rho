@@ -12,6 +12,14 @@ use crate::tools::{
 use rho_sdk::{HostInputResponse, ToolHost, ToolHostCall, ToolHostEvent};
 use serde_json::json;
 
+async fn refused_without_asking(host: &ToolHost, proposal: ToolHostCall) {
+    let mut run = host.start(proposal).unwrap();
+    while let Some(event) = run.next_event().await {
+        assert!(!matches!(event, ToolHostEvent::HostInputRequested(_)));
+    }
+    assert!(run.outcome().await.is_err());
+}
+
 // Covers: a private reply escaping the chat or a proposal reaching Discord
 // without its own live, explicit owner answer, including on replay.
 // Owner: the private bot tool, through its host and the fake Discord API
@@ -42,7 +50,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     ] {
         assert!(host.invoke(call(args)).await.is_err());
     }
-    assert!(host.invoke(proposal()).await.is_err());
+    refused_without_asking(&host, proposal()).await;
     let mut previous = None;
     for decision in ["no", "agent", "ended", "steered", "forgotten", "yes"] {
         bots.set_chat(&id("chat")).unwrap();
@@ -65,7 +73,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
             if let Some(old) = previous.replace(yes.clone()) {
                 assert!(pending.respond(old).is_err());
             }
-            assert!(other.invoke(proposal()).await.is_err());
+            refused_without_asking(&other, proposal()).await;
             let answer = match decision {
                 "no" => no,
                 "agent" => yes.with_source(HostInputSource::Agent),
@@ -92,7 +100,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         }
         let link = result.unwrap();
         assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
-        assert!(host.invoke(proposal()).await.is_err());
+        refused_without_asking(&host, proposal()).await;
     }
     assert_eq!(fake.said(), ["<@3> @everyone hi"]);
     let (channel, body) = fake.world().posted[0].clone();
@@ -108,7 +116,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     let before = fake.said();
     BotSession::Chat(chat.clone()).turn_began(Asker::Other);
     assert!(chat.take_exchanges().is_some());
-    assert!(host.invoke(proposal()).await.is_err());
+    refused_without_asking(&host, proposal()).await;
     assert_eq!(fake.said(), before);
 }
 
