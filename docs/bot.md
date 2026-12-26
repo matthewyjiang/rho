@@ -181,14 +181,20 @@ With `work` access, mention the bot directly in a new text message: “@Pip, ple
 
 Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. Private approval blocks agent answers, but it does not verify a human at the keyboard.
 
-When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination or withdrawing work access cancels pending requests. If Rho stops during delivery, it won't resend an uncertain message. Check with the lead before asking again.
+When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions.
+
+**The lead can send one reply to each message.** It does so on purpose, with a `reply` action that only the lead has, and the bot then posts about it in the channel in its own words. Nothing else the lead writes goes there, whoever it writes to. It can reply after work it handed to other sessions is done, and after Rho restarted. Rho tells the lead that other people read it, so that it leaves out anything private, but nothing checks that: designate only a lead you trust with this.
+
+If the lead never replies, the channel hears nothing more, also when the lead failed. Rho doesn't remind it. A channel keeps its newest 20 messages to the lead that have no reply yet; a reply to an older one is refused. So is one after you change or remove the lead. Messages approved before this version are only delivered.
+
+Changing or removing the destination or withdrawing work access cancels pending requests. If Rho stops during delivery, it won't resend an uncertain message. Check with the lead before asking again.
 
 ## Work
 
 A person with **Can start work** can mention the bot directly in a new message. The bot uses one tool, `start_work`, with a task and exactly one destination:
 
 - A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
-- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The channel gets no result from the lead.
+- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The bot is told if the lead replies, and posts about it.
 
 **Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. `rho bot approval agents work off` turns that off, and `rho bot approval agents` shows it. In the terminal, press `Tab` in `rho bot chat` to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 

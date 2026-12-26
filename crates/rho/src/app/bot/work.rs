@@ -25,7 +25,10 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::{machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms},
+    app::{
+        machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms,
+        self_questions::QuestionId,
+    },
     control_chars::{escape_controls, LineBreaks},
     paths::{home_dir, is_within},
     permission::PermissionMode,
@@ -162,9 +165,11 @@ pub(crate) struct OverWork {
     /// The linked machine `session` is on.
     pub(crate) machine: Option<DaemonIdentity>,
     pub(crate) session: String,
+    /// The message to the lead it is the reply to, unless it is of work.
+    handed: Option<QuestionId>,
     task: String,
     end: Result<String, WorkStop>,
-    /// See [`Over::at_ms`].
+    /// When it ended, or the lead replied, in unix milliseconds.
     pub(super) at_ms: u64,
     /// As [`Say::after`], once [`Bots::read_over`] found it.
     after: Option<MessageId>,
@@ -244,9 +249,11 @@ impl From<FirstMessage> for AskedTurn {
 impl OverWork {
     /// What Rho says when no turn tells of it.
     fn sentence(&self) -> Sentence {
-        match self.end {
-            Ok(_) => Sentence::WorkOver,
-            Err(_) => Sentence::WorkStopped,
+        match (&self.end, &self.handed) {
+            // The task may not be over.
+            (Ok(_), Some(_)) => Sentence::NotAnswered,
+            (Ok(_), None) => Sentence::WorkOver,
+            (Err(_), _) => Sentence::WorkStopped,
         }
     }
 
@@ -281,7 +288,14 @@ impl OverWork {
                 ),
             ),
         };
-        format!("[Rho] The work you were asked for here {how}. Tell them how it went, in a few words, and leave out anything private, secrets and paths. The task was:\n\n{task}\n\n{answer}")
+        let (what, how) = match self.handed {
+            Some(_) => (
+                "The lead you messaged from here",
+                "replied. Call the task finished only if the reply does",
+            ),
+            None => ("The work you were asked for here", how),
+        };
+        format!("[Rho] {what} {how}. Tell them how it went, in a few words, and leave out anything private, secrets and paths. The task was:\n\n{task}\n\n{answer}")
     }
 }
 
@@ -309,15 +323,29 @@ impl Channel {
 
     pub(super) fn has_work_to_tell(&self) -> bool {
         self.works.iter().any(|started| started.over.is_some())
+            || self.handed.iter().any(|handed| handed.reply.is_some())
     }
 
-    /// When each work that is still to be told of ended.
+    /// Takes what `over` tells of off the channel. `false` if it is gone.
+    fn take_over(&mut self, over: &OverWork) -> bool {
+        if let Some(id) = &over.handed {
+            return self.take_handed(id);
+        }
+        let of = |started: &Started| started.session == over.session;
+        let found = self.works.iter().position(of);
+        found.map(|at| self.works.remove(at)).is_some()
+    }
+
+    /// When each work or reply of the lead that is still to be told of came.
     pub(super) fn work_over_since(&self) -> impl Iterator<Item = u64> + '_ {
-        let over = self
+        let works = self
             .works
             .iter()
             .filter_map(|started| started.over.as_ref());
-        over.map(|over| over.at_ms)
+        let replies = self.handed.iter().filter(|handed| handed.reply.is_some());
+        works
+            .map(|over| over.at_ms)
+            .chain(replies.map(|handed| handed.replied_ms))
     }
 
     pub(super) fn finish_requests(&mut self, ask: &Ask, answered: bool, modes: Option<Modes>) {
@@ -754,19 +782,33 @@ impl Bots {
             };
             let works = &mut added.works;
             works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
-            let next = works.iter().filter_map(|started| {
+            let works = works.iter().filter_map(|started| {
                 let over = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
                     machine: started.work.there.clone().map(|there| there.machine),
                     session: started.session.clone(),
+                    handed: None,
                     task: started.work.task.clone(),
                     at_ms: over.at_ms,
                     end: over.end(),
                     after: None,
                 })
             });
-            Ok(next.min_by_key(|over| over.at_ms))
+            let lead = added.lead.as_ref();
+            let replies = added.handed.iter().filter_map(|handed| {
+                Some(OverWork {
+                    ask: handed.ask.clone(),
+                    machine: None,
+                    session: lead?.to_string(),
+                    handed: Some(handed.id.clone()),
+                    task: handed.task.clone(),
+                    at_ms: handed.replied_ms,
+                    end: Ok(handed.reply.clone()?),
+                    after: None,
+                })
+            });
+            Ok(works.chain(replies).min_by_key(|over| over.at_ms))
         })
     }
 
@@ -807,15 +849,13 @@ impl Bots {
             let Some(added) = discord.channels.get_mut(&channel) else {
                 return Ok(false);
             };
-            let of = |started: &Started| started.session == over.session;
             let answers = added
                 .talk
                 .as_ref()
                 .is_some_and(|talk| talk.session == session);
-            let Some(at) = added.works.iter().position(of).filter(|_| answers) else {
+            if !answers || !added.take_over(over) {
                 return Ok(false);
-            };
-            added.works.remove(at);
+            }
             added.answering = Some(Answering {
                 legacy: Vec::new(),
                 ask: over.ask.clone(),
@@ -831,8 +871,11 @@ impl Bots {
     /// No turn can tell of `over`.
     pub(crate) fn cannot_tell(&self, over: &OverWork) {
         let told = self.change(|record, _| {
-            if let Some((ask, channel)) = record.discord_mut()?.take_work(&over.session) {
-                channel.say(ask, over.sentence());
+            let mut channels = record.discord_mut()?.channels.values_mut();
+            if let Some(channel) = channels.find_map(|it| it.take_over(over).then_some(it)) {
+                let say =
+                    Say::instead_of_telling(over.ask.clone(), over.sentence(), /*after*/ None);
+                channel.to_say.push(say);
             }
             Ok(())
         });
@@ -842,7 +885,7 @@ impl Bots {
 
 /// `answer` as a channel's turn reads it: no longer than any end of work
 /// beside a session, and saying so if it was.
-fn shortened(mut answer: String) -> String {
+pub(super) fn shortened(mut answer: String) -> String {
     let bytes = answer.len();
     if bytes > MODEL_NOTIFICATION_BYTES {
         answer.truncate(answer.floor_char_boundary(MODEL_NOTIFICATION_BYTES));
@@ -874,13 +917,8 @@ fn warn_unsaved<T>(session: &str, told: Result<T, Refused>) {
 impl Started {
     /// `work`, approved for `ask`, which `session` does.
     pub(super) fn new(ask: Ask, work: Work, session: String) -> Self {
-        let ask = Ask {
-            live: None,
-            level: Level::Ask,
-            ..ask
-        };
         Self {
-            ask,
+            ask: ask.for_its_end(),
             work,
             session,
             told: Told::Not,

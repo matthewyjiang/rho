@@ -6,6 +6,11 @@ use rho_protocol::{
     SessionAnswerParams, SessionAnswerQuery, SessionEvent, SessionNewParams, SessionNewQuery,
 };
 
+use rho_sdk::{
+    model::{ContentBlock as Block, ModelIdentity, ModelResponse, ToolCall},
+    provider::{ScriptedProvider, ScriptedTurn},
+};
+
 use super::{parse_session, Sessions, LEAD_AGENT_ID};
 use crate::app::{
     bot::test_support::{Fake, CHANNEL, JOHN},
@@ -13,7 +18,8 @@ use crate::app::{
         jobs::{JobRegistry, JobStore},
         sessions::{
             feed::ResumeFrom,
-            test_sessions::{isolated_delete_home, prompts_shown, until},
+            handoff_test_support::run_on,
+            test_sessions::{isolated_delete_home, load, prompt_from, prompts_shown, until, Load},
         },
         wire::session_to_wire,
     },
@@ -426,4 +432,74 @@ async fn a_ready_request_survives_chat_open_failure() {
         } => {}
     }
     lead.cancel_turn();
+}
+
+// Covers: anything a lead writes reaching the channel but the one reply it
+// sends on purpose: what it ends the channel's own turn with, what it writes to
+// another session, and what follows the reply
+// Owner: daemon delivery to the existing lead
+#[tokio::test]
+async fn only_the_reply_a_lead_sends_reaches_the_channel_and_only_once() {
+    let Some((sessions, bots, fake)) = fixture().await else {
+        return;
+    };
+    let notes = tempfile::tempdir().unwrap();
+    let lead = designate(&sessions, &bots, notes.path()).await;
+    fake.require_work_approval(&bots, /*required*/ false);
+    sessions.open_bot_chat(&bots).await.unwrap();
+    Box::pin(fake.propose(&bots, 201, "check the shipment")).await;
+    let request = bots.requests(/*waiting*/ false).remove(0).0;
+    let says = |text: &str| vec![Block::Text(text.to_owned())];
+    let replies = |call: &str, text: &str| {
+        let arguments = serde_json::json!({
+            "action": "reply", "reply_to": request.as_str(), "text": text,
+        });
+        let call = ToolCall::new(call.into(), "sessions".into(), arguments);
+        vec![Block::ToolCall(call)]
+    };
+    let turns = [
+        says("ordinary words to the channel's message"),
+        says("ordinary words to another session"),
+        replies("first", "It ships on Monday."),
+        replies("second", "a second reply"),
+        says("ordinary words after the reply"),
+    ]
+    .map(|blocks| ScriptedTurn::completed(ModelResponse::Assistant(blocks)));
+    let model = ModelIdentity::new("scripted", "test", "model");
+    run_on(&lead, ScriptedProvider::new(model, turns)).await;
+    let root = tempfile::tempdir().unwrap();
+    let other = load(&sessions, &root, Load::Saved).await;
+    let shows = |text: &str| {
+        let events = lead.feed.buffered_for_tests();
+        serde_json::to_string(&events).unwrap().contains(text)
+    };
+
+    Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+    let first = || shows("ordinary words to the channel's message");
+    until(first, "the lead didn't run").await;
+    assert!(lead.feed.until_settled().await);
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
+    prompt_from(&sessions, &other, &lead).await;
+    let second = || shows("ordinary words to another session");
+    until(second, "the lead didn't run").await;
+    assert!(lead.feed.until_settled().await);
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
+
+    prompt_from(&sessions, &other, &lead).await;
+    let third = || shows("ordinary words after the reply");
+    until(third, "the lead didn't run").await;
+    assert!(lead.feed.until_settled().await);
+
+    let mut over = bots.next_over(CHANNEL).unwrap().unwrap();
+    let told = bots.read_over(CHANNEL, &mut over).await.unwrap().prompt;
+    assert!(told.contains("It ships on Monday."), "{told}");
+    for kept in ["ordinary words", "a second reply"] {
+        assert!(!told.contains(kept), "{told}");
+    }
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["Message delivered."]);
+    assert!(bots
+        .take_over_work(CHANNEL, &over, &bots.session_of(CHANNEL).unwrap().unwrap())
+        .unwrap());
+    assert!(bots.next_over(CHANNEL).unwrap().is_none());
 }

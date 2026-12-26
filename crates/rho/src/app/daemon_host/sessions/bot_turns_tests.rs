@@ -161,11 +161,14 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
         hooks: with.hooks,
     });
     assert!(!live.has_nobody_there());
-    let direct = live.asker(&session, None);
+    let direct = live.asker(&session, /*limit*/ None);
     assert!(matches!(direct, Asker::Owner));
     let bytes = serde_json::to_vec(live).unwrap();
     let recovered: super::super::queue::Message = serde_json::from_slice(&bytes).unwrap();
-    assert!(matches!(recovered.asker(&session, None), Asker::Other));
+    assert!(matches!(
+        recovered.asker(&session, /*limit*/ None),
+        Asker::Other
+    ));
     session.queue_message(&queued).unwrap();
     session.run_what_waits();
     until(

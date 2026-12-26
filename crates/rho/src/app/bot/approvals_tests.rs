@@ -140,6 +140,7 @@ impl Channel {
             original,
             target: Target::Project(work),
             state: State::Waiting,
+            returns: true,
         });
     }
 }

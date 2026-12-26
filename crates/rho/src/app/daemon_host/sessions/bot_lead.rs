@@ -32,9 +32,10 @@ impl LoadedSession {
         }
     }
 
+    /// Whether it can reply to what a bot sends it.
     // A project can define its own agent named `lead`. Only the binding
     // knows its origin; the job saves just the agent id and runtime.
-    fn check_builtin_lead(&self, engine: &Option<Engine>) -> Result<(), RpcError> {
+    fn check_builtin_lead(&self, engine: &Option<Engine>) -> Result<bool, RpcError> {
         if self.feed.is_closed() {
             return Err(not_lead());
         }
@@ -42,7 +43,10 @@ impl LoadedSession {
         if self.bot.is_some() || !runtime.is_some_and(|runtime| runtime.builtin_lead()) {
             return Err(not_lead());
         }
-        Ok(())
+        Ok(runtime.is_some_and(|runtime| {
+            let replies = runtime.peer_sessions().and_then(|it| it.bots.as_ref());
+            replies.is_some() && runtime.tools().contains(crate::session::search::TOOL_NAME)
+        }))
     }
 }
 
@@ -58,7 +62,7 @@ impl Sessions {
             return Err(busy());
         }
         let engine = session.engine.lock().await;
-        session.check_builtin_lead(&engine)
+        session.check_builtin_lead(&engine).map(drop)
     }
 
     pub(super) async fn lead_recipient(
@@ -88,15 +92,16 @@ impl Sessions {
     pub(super) fn deliver_to_lead(
         &self,
         session: &std::sync::Arc<LoadedSession>,
-        claim: impl FnOnce() -> Result<String, RpcError>,
+        claim: impl FnOnce(/*has_reply*/ bool) -> Result<String, RpcError>,
     ) -> Result<(), RpcError> {
         let started = self.start_bot_turn(session, Asker::Other, /*key*/ None, || {
             // Under the turn lock, after any reopen or agent change.
             if self.takes_no_daemon_turns(&session.id) {
                 return Err(not_lead());
             }
-            session.check_builtin_lead(&*session.engine.try_lock().map_err(|_| busy())?)?;
-            let request = claim()?;
+            let has_reply =
+                session.check_builtin_lead(&*session.engine.try_lock().map_err(|_| busy())?)?;
+            let request = claim(has_reply)?;
             // Discord origin keeps the prompt out of slash command resolution.
             // The framed request itself carries the attribution.
             let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
