@@ -4,13 +4,14 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{SessionSteerQueried, SessionUnsteer},
-    ContentBlock, ErrorCode, SessionCapability, SessionEvent, SessionId, SessionSteerParams,
-    SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
+    ContentBlock, ErrorCode, InputAnswer, PermissionMode, SessionCapability, SessionEvent,
+    SessionId, SessionSteerParams, SessionSteerQuery, SessionUnsteerParams, SteerId, TurnId,
 };
 
 use super::{
     acp_sessions::{
-        fake_claude_journal, fake_claude_playing, journaled, new_claude_session, prompt, Part,
+        answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
+        next_input, prompt, Part,
     },
     sessions::{settled_job, Follower, Sandbox},
 };
@@ -129,6 +130,153 @@ async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+}
+
+// Covers: a person approves the plan of a Claude Code session in Plan, whose
+// turn goes on in Supervised: clients see that mode before the turn's next
+// ask, and a steer whose sender may reach no mode above Plan is refused and
+// never sent to the agent. Kills: a session that shows Plan until the turn
+// ends, so that sender's message joins a turn that may act.
+// Owner: daemon ACP turns (a plan exit's mode), the steer's mode cap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_steer_held_to_plan_joins_no_claude_turn_that_left_plan_mode() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_v2_plan.json");
+    sandbox.set_permission_mode("plan");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
+    prompt(&client, &session, "Plan it, then go.", &environment).await;
+    let plan = next_input(&mut live).await;
+    let approved = InputAnswer::ApprovePlan {
+        mode: PermissionMode::Supervised,
+        feedback: None,
+    };
+    answer(&client, &session, &plan, approved).await;
+    // Only a turn that left plan mode asks a person for a command.
+    let command = next_input(&mut live).await;
+    let shown = live.events.iter().rev().find_map(|(_, event)| match event {
+        SessionEvent::OptionsChanged { options } => Some(options.permission_mode.current),
+        _ => None,
+    });
+    let steer = SessionSteerQuery::from(SessionSteerParams {
+        session: session.clone(),
+        text: "Look at this.".to_owned(),
+    })
+    .with_max_permission_mode(PermissionMode::Plan);
+    let steered = client
+        .request::<SessionSteerQueried>(&steer)
+        .await
+        .map_err(|error| error.error_code());
+    answer(&client, &session, &command, InputAnswer::AllowOnce).await;
+    let state = settled_job(&sandbox, &client, &session).await.state;
+    let prompted = journaled(
+        &fake_claude_journal(&sandbox),
+        "session/prompt",
+        Part::Param("prompt"),
+    );
+
+    assert_eq!(
+        (steered, shown, prompted.len(), state),
+        (
+            Err(Some(ErrorCode::InvalidParams)),
+            Some(PermissionMode::Supervised),
+            1,
+            rho_protocol::JobState::Completed,
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// How a Claude turn that fails got there.
+#[derive(Clone, Copy, Debug)]
+enum FailsAfter {
+    /// The agent asked to leave plan mode and took the ask back.
+    AskingToLeavePlan,
+    /// The person approved its plan.
+    LeavingPlan,
+}
+
+// Covers: a Claude Code session in Plan whose turn fails once the person
+// approved its plan runs in the approved mode from then on, as a client that
+// attaches after the turn sees, and still once a restart reopened the session
+// from what it kept; one whose turn failed with no plan approved stays in
+// Plan. Kills: a failed turn that forgets the approval, so the session shows
+// one mode and runs its next turn in another.
+// Owner: daemon ACP turns (a plan exit's mode).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_turn_that_fails_keeps_the_mode_an_approved_plan_moved_it_to() {
+    for (fails, mode) in [
+        (FailsAfter::AskingToLeavePlan, PermissionMode::Plan),
+        (FailsAfter::LeavingPlan, PermissionMode::Supervised),
+    ] {
+        let sandbox = Sandbox::new();
+        let script = sandbox.workspace.parent().unwrap().join("fails.json");
+        std::fs::write(&script, failing_script(fails).to_string()).unwrap();
+        let environment = fake_claude_playing(&sandbox, script.to_str().unwrap());
+        sandbox.set_permission_mode("plan");
+        let client = sandbox.start_daemon("tool-call").await;
+        let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+        let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
+        prompt(&client, &session, "Plan it, then go.", &environment).await;
+        if let FailsAfter::LeavingPlan = fails {
+            let plan = next_input(&mut live).await;
+            let approved = InputAnswer::ApprovePlan {
+                mode: PermissionMode::Supervised,
+                feedback: None,
+            };
+            answer(&client, &session, &plan, approved).await;
+        }
+        let state = settled_job(&sandbox, &client, &session).await.state;
+        let (_, ended) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
+        let restarted = sandbox
+            .rho("tool-call")
+            .args(["daemon", "restart"])
+            .status()
+            .unwrap();
+        assert!(restarted.success(), "rho daemon restart");
+        let (_, reopened) = Follower::attach(&sandbox, &session, Vec::new(), /*after*/ None).await;
+
+        assert_eq!(
+            (
+                state,
+                ended.options.permission_mode.current,
+                reopened.options.permission_mode.current,
+            ),
+            (rho_protocol::JobState::Failed, mode, mode),
+            "{fails:?}, log:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+    }
+}
+
+/// What a `claude-agent-acp` plays whose one turn asks to leave plan mode
+/// and fails, as `fails` says, as `session_v2_plan.json`'s asks.
+fn failing_script(fails: FailsAfter) -> serde_json::Value {
+    let mode = |value: &str| serde_json::json!({"value": value, "name": value});
+    let ask = match fails {
+        FailsAfter::AskingToLeavePlan => "withdrawn_permission",
+        FailsAfter::LeavingPlan => "permission",
+    };
+    serde_json::json!({"turns": [], "v2": {
+        "config_options": [{
+            "configId": "mode", "name": "mode", "category": "mode", "type": "select",
+            "currentValue": "default",
+            "options": [mode("default"), mode("plan"), mode("bypassPermissions")],
+        }],
+        "turns": [[
+            {"step": "running"},
+            {"step": ask, "title": "Ready to code?", "call": {
+                "toolCallId": "toolu_plan", "title": "Ready to code?", "kind": "switch_mode",
+                "rawInput": {"plan": "Run the command"},
+            }},
+            {"step": "idle", "stop_reason": {
+                "stopReason": "error",
+                "error": {"code": -32603, "message": "stopped here"},
+            }},
+        ]],
+    }})
 }
 
 /// Each message `session`'s file saved, in order, as its role, then its

@@ -372,7 +372,7 @@ fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
 /// Refuses what `opens` says unless `reached`'s daemon names `feature`: an
 /// earlier one would refuse it in other words, or open the session without
 /// it.
-async fn requires(
+pub(super) async fn requires(
     reached: &Reached<'_>,
     feature: DaemonFeature,
     opens: &str,
@@ -391,7 +391,7 @@ async fn requires(
 }
 
 /// The refusal of what `opens` says, which the rho on `machine` predates.
-fn update_first(machine: &str, opens: &str) -> ControlError {
+pub(super) fn update_first(machine: &str, opens: &str) -> ControlError {
     ControlError::Invalid(format!("update rho on {machine} to {opens}"))
 }
 
