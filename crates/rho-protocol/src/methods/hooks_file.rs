@@ -83,11 +83,13 @@ pub struct HooksFileSetParams {
     /// The revision the text replaces. A stale one is refused with
     /// [`crate::ErrorCode::ConfigConflict`].
     pub revision: ConfigRevision,
-    /// The file's new text, written atomically once it loads as a session
-    /// would load it, which includes finding each hook's program when it is
-    /// named by an absolute path. Text that does not load is refused with
-    /// [`crate::ErrorCode::InvalidParams`] naming the problem. Absent or
-    /// `null` deletes the file.
+    /// The file's new text, written atomically when each hook of it loads as
+    /// a session would load it, which includes finding a program named by an
+    /// absolute path. A hook that did not load before may stay as it is, and
+    /// [`super::HOOKS_LIST`] names it; a daemon before rho 3.36 refuses that
+    /// too. Any other that does not load, or text that is no hooks file, is
+    /// refused with [`crate::ErrorCode::InvalidParams`] naming the problem.
+    /// Absent or `null` deletes the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

@@ -10,6 +10,30 @@ use crate::{
 // limit, not a measurement; it excludes waiting for a store or another task.
 pub(super) const NETWORK_LIMIT: Duration = Duration::from_secs(45);
 
+// Match the sign-in request budget (auth/codex_oauth.rs REQUEST_TIMEOUT),
+// not measured latency. Include waiting for the provider's local token lock.
+const TURN_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const WAIT_TIMEOUT: &str = "renewal_wait_timeout";
+
+pub(crate) fn wait_timeout_message() -> String {
+    format!(
+        "still renewing your sign-in after {} seconds; try again",
+        TURN_WAIT.as_secs()
+    )
+}
+
+pub(crate) async fn wait_for_turn<T>(
+    auth: impl Future<Output = Result<T, ModelError>>,
+) -> Result<T, ModelError> {
+    tokio::time::timeout(TURN_WAIT, auth)
+        .await
+        .map_err(|_| ModelError::ProviderReported {
+            kind: ProviderReportedErrorKind::Timeout,
+            error_type: WAIT_TIMEOUT.into(),
+            message: wait_timeout_message(),
+        })?
+}
+
 pub(crate) async fn exchange<T>(
     request: impl Future<Output = Result<T, ModelError>>,
 ) -> Result<T, ModelError> {

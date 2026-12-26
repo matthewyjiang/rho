@@ -552,7 +552,7 @@ impl Linked {
         let own = succeeded(&self.admin, "for-each-ref", own).await?;
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
-                "only this worktree has {}, which would go with it; keep what you need with `git --git-dir {admin} branch <name> <ref>`, then delete each with `git --git-dir {admin} update-ref -d <ref>`",
+                "only this worktree has {}, which would go with it; keep what you need with `git --git-dir \"{admin}\" branch <name> <ref>`, then delete each with `git --git-dir \"{admin}\" update-ref -d <ref>`",
                 own.replace('\n', ", "),
                 admin = self.admin.display()
             )));

@@ -254,11 +254,13 @@ pub(super) struct Attached {
     pub(super) subscription: Subscription,
 }
 
-/// The answer to an attach or observe of the session in `workspace`, and
-/// the subscription its events then arrive on.
+/// The answer to an attach or observe of the session in `workspace`, which
+/// runs without the hooks `missing`, and the subscription its events then
+/// arrive on.
 pub(super) fn attach_response(
     workspace: &Path,
     attached: Attached,
+    missing: Vec<wire::MissingHook>,
 ) -> (wire::SessionAttachAnswer, Subscription) {
     let Attached {
         stream,
@@ -294,7 +296,7 @@ pub(super) fn attach_response(
     if !queue.messages.is_empty() {
         answer = answer.with_queue(queue);
     }
-    (answer, subscription)
+    (answer.with_missing(missing), subscription)
 }
 
 impl Feed {

@@ -127,9 +127,13 @@ impl HooksConfigGetResponse {
     }
 }
 
-/// Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the
-/// whole file must still load as a session would load it, and a change the
-/// daemon refuses leaves the file as it was.
+/// Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does, and a
+/// refused one leaves the file as it was. Each hook a change puts must load
+/// as a session would load it, and no other may stop loading. One that did not
+/// load before may stay as it is, so a file with several wrong hooks can be
+/// fixed one at a time; [`super::HOOKS_LIST`] names those left, or only the
+/// first for a project's file the client does not trust. A daemon before rho
+/// 3.36 refuses the changes while any hook does not load.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HooksConfigSetParams {

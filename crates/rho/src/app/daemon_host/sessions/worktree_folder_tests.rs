@@ -842,7 +842,8 @@ async fn a_half_added_checkout_whose_branch_moved_loses_nothing() {
 
     let record = kept.to_str().unwrap();
     let said = refused.replace('\\', "/");
-    assert!(said.contains(&format!("--git-dir {record}")), "{refused}");
+    let reset = format!("--git-dir \"{record}\" reset`");
+    assert!(said.contains(&reset), "{refused}");
     git(&repository, &["--git-dir", record, "reset", "--quiet"]);
     assert_eq!(reopen(&shop.sessions).await, Ok(Restored::OnBranch));
     let at_newer = git(&at, &["rev-parse", "HEAD"]);

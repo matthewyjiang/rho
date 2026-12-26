@@ -378,8 +378,9 @@ impl Followed {
                 options,
                 agent,
                 runtime,
+                hooks,
             } => {
-                self.stream.open(*options, agent, runtime);
+                self.stream.open(*options, agent, runtime, hooks);
                 self.show_status(status);
             }
             ChildEvent::Session(event) => self.stream.publish([event]),

@@ -79,7 +79,7 @@ impl SessionControl {
                     .await
             };
             let refused = match started.await {
-                Ok(()) => return Ok((PromptedTurn::Started, News::started(caller, &at.target))),
+                Ok(()) => return Ok((PromptedTurn::Started, News::started(caller))),
                 Err(error) if own => return Err(error),
                 Err(error) => error,
             };
