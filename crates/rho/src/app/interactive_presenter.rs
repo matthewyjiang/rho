@@ -270,6 +270,18 @@ impl InteractiveToolPresenter {
         self.streamed.clear();
     }
 
+    /// Unlike a card, typing starts on the first character, even between
+    /// the progressively spaced card refreshes.
+    pub(crate) fn post_has_text(&self, index: usize) -> bool {
+        self.streamed.get(&index).is_some_and(|preview| {
+            parse_incomplete_json(&preview.arguments).is_some_and(|args| {
+                args.get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            })
+        })
+    }
+
     pub(crate) fn preview(
         &mut self,
         index: usize,
@@ -298,6 +310,9 @@ impl InteractiveToolPresenter {
             return None;
         }
         let name = preview.name.as_deref()?;
+        if name == crate::tools::message_channel::TOOL_NAME {
+            return None;
+        }
         if ToolKind::from_name(name, &self.mcp_tools) == ToolKind::Codemode {
             let changed = preview.script.update(&preview.arguments);
             if !changed && preview.last_card.is_some() {

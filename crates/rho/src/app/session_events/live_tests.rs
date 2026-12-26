@@ -1111,6 +1111,52 @@ fn hosted_tool_activity_opens_finished_calls() {
     assert_ne!(ids[0], ids[1]);
 }
 
+// Covers: only the first character opens a pending post; no draft on the wire.
+// Owner: live session event mapping
+#[test]
+fn a_bot_post_stays_private_until_delivered() {
+    let mut live = live(&AppToolSet::disabled());
+    let delta = |arguments: &str| {
+        SessionEvent::Run(RunEvent::ToolCallUpdated {
+            index: 0,
+            id: Some("post".into()),
+            name: Some("message_channel".into()),
+            arguments_delta: arguments.into(),
+        })
+    };
+    let input = serde_json::json!({"text":"secret"});
+    assert!(map(&mut live, &delta(r#"{"mention":["john"],"text":""#)).is_empty());
+    let opened = map(&mut live, &delta("s"));
+    assert!(
+        matches!(&opened[..], [WireEvent::ToolCall(call)] if call.status == Some(ToolStatus::Pending) && call.raw_input.is_none() && call.display.is_none())
+    );
+    let sent = map_all(
+        &mut live,
+        &[
+            delta("ecret\"}"),
+            SessionEvent::Run(RunEvent::ToolProposed {
+                call: rho_sdk::model::ToolCall::new(
+                    "post".into(),
+                    "message_channel".into(),
+                    input.clone(),
+                ),
+            }),
+            SessionEvent::Run(RunEvent::ToolStarted {
+                call_id: call_id("post"),
+                name: "message_channel".into(),
+                metadata: ToolMetadata::default(),
+                execution: ToolExecution::Attached,
+            }),
+            finished("post", ToolCompletion::Completed(ToolOutput::text("sent"))),
+        ],
+    );
+    assert!(
+        matches!(&sent[..], [WireEvent::ToolCall(start), WireEvent::ToolCall(done)]
+        if start.raw_input.is_none() && start.display.is_none() && done.raw_input.as_ref() == Some(&input)
+        && done.status == Some(ToolStatus::Completed) && done.id == start.id)
+    );
+}
+
 // Covers: a call opens while the provider still streams its arguments, once
 // it has an id, a name, and arguments to show; starting it keeps the call's
 // id rather than closing the streamed card as failed; and a discarded
