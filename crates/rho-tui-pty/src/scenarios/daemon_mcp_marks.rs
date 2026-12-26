@@ -146,6 +146,22 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.inject_key(&Key::Esc)?;
         harness.wait_for_text_gone("MCP servers", SETTLE)?;
 
+        harness.set_phase("a_failed_read_cannot_turn_names_into_a_wildcard");
+        let individual = format!(
+            "{config}[mcp.servers.tracker.tools]\nread_only = [\"find_issue\", \"close_issue\", \"list_labels\"]\n"
+        );
+        fs::write(&home.config_path, &individual)?;
+        harness.submit_text("/mcp")?;
+        harness.wait_for_text("1 connected", SETTLE)?;
+        harness.inject_key(&Key::Down)?;
+        harness.wait_for_text("3 tools · all only read", SETTLE)?;
+        harness.inject_key(&Key::Esc)?;
+        harness.wait_for_text_gone("MCP servers", SETTLE)?;
+        fs::write(&home.config_path, "[")?;
+        harness.submit_text("/mcp")?;
+        harness.wait_for_text("could not read session MCP inventory", SETTLE)?;
+        fs::write(&home.config_path, individual)?;
+
         super::release_fixture(&mut harness, ".rho-fixture-release-reply")?;
         harness.wait_for_text("reply completed after release", STREAM)?;
         harness.wait_for_text("Type a message", STREAM)?;

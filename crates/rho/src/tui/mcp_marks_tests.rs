@@ -51,6 +51,12 @@ fn a_mark_changes_only_the_list_of_marks() {
             Some(json!({"command": "c"})),
         ),
         (
+            "a stale whole-server switch leaves individual marks alone",
+            json!({"tools": {"read_only": ["a", "b"]}}),
+            McpMark::WholeServer(false),
+            Some(json!({"tools": {"read_only": ["a", "b"]}})),
+        ),
+        (
             "a tool of a server marked whole meanwhile",
             json!({"tools": {"read_only": ["*"]}}),
             tools(&["a"], true),

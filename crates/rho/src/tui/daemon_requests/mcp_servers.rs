@@ -20,38 +20,21 @@ use crate::{
     },
 };
 
-/// `inventory` with the servers the daemon's config marks whole, which it is
-/// asked for only where one may be. While its config can't be read, each of
-/// those counts as marked whole; no mark can be saved then either. A daemon
-/// that is stopping is an error, so the read goes again.
+/// Only config distinguishes a wildcard from individually marking every tool.
 async fn with_marks(
     link: &Link,
     inventory: SessionMcpInventoryAnswer,
 ) -> Result<Box<McpServers>, DaemonFailure> {
     let mut marked_whole = BTreeSet::new();
-    let may_be: Vec<_> = inventory
-        .servers
-        .iter()
-        .filter(|server| all_marked(server))
-        .map(|server| server.server.identity.clone())
-        .collect();
-    if !may_be.is_empty() {
+    if inventory.servers.iter().any(all_marked) {
         let config = link
             .ask::<McpConfigGet>(&McpConfigGetParams::default())
-            .await;
-        match config {
-            Ok(config) => {
-                let whole = config
-                    .servers
-                    .into_iter()
-                    .filter(|server| marks_whole_server(&server.value));
-                marked_whole.extend(whole.map(|server| server.identity));
-            }
-            Err(error) if error.error_code() == Some(ErrorCode::DaemonStopping) => {
-                return Err(error);
-            }
-            Err(_) => marked_whole.extend(may_be),
-        }
+            .await?;
+        let whole = config
+            .servers
+            .into_iter()
+            .filter(|server| marks_whole_server(&server.value));
+        marked_whole.extend(whole.map(|server| server.identity));
     }
     Ok(Box::new(McpServers {
         inventory,

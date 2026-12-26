@@ -101,7 +101,10 @@ impl McpMark {
         };
         match self {
             Self::WholeServer(true) => marked = vec![WHOLE_SERVER.to_owned()],
-            Self::WholeServer(false) => marked.clear(),
+            Self::WholeServer(false) if marked.iter().any(|name| name == WHOLE_SERVER) => {
+                marked.clear();
+            }
+            Self::WholeServer(false) => {}
             // The whole server was marked since the tools were chosen.
             Self::Tools { .. } if marked.iter().any(|name| name == WHOLE_SERVER) => {}
             Self::Tools {
