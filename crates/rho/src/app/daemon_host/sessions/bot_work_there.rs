@@ -506,7 +506,7 @@ fn first_prompt(session: &str, mode: PermissionMode, work: BotWorkFor) -> Sessio
 }
 
 /// What a session that does work in `mode` is started and told it with.
-fn at_most(mode: PermissionMode) -> CallerContext {
+pub(super) fn at_most(mode: PermissionMode) -> CallerContext {
     CallerContext {
         depth: 1,
         scope: Scope {

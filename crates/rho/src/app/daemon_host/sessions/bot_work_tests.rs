@@ -19,8 +19,9 @@ use crate::{
         },
         pull_requests::ScriptedForge,
     },
-    caller_context::Workspaces,
+    caller_context::{ModeCap, Workspaces},
     git::test_git::git,
+    permission::PermissionMode,
     session::Session as StoredSession,
 };
 
@@ -407,7 +408,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
 
 // Covers: work that waits for its person though Auto's classifier can decide;
 // or that runs with no classifier in Auto, or in the private chat's Bypass, or
-// in another mode than its question named, or starts sessions in Bypass with
+// in another mode than its question named, or reaches a session in Bypass with
 // nobody asked.
 // Owner: daemon work dispatch and the live worker's approvals
 #[tokio::test]
@@ -509,8 +510,6 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
-        let children = sessions.linked_child_mode(&session_to_wire(worker.id.clone()));
-        assert_eq!(children.await.unwrap(), (mode == auto).then_some(auto));
         let call = ToolCall::new(
             "change".into(),
             "write".into(),
@@ -545,5 +544,40 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         };
         assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
+        let held = sessions.jobs.grant_of(&worker.job).unwrap();
+        assert_eq!(held.scope.max_mode, Some(ModeCap(mode)));
+        let child = SessionNewQuery::from(SessionNewParams {
+            cwd: shop.clone(),
+            environment: ClientEnvironment::default(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: Some(session_to_wire(worker.id.clone())),
+            grant: None,
+            worktree: false,
+        });
+        let child = Box::pin(sessions.try_open_new(child, Opener::Client)).await;
+        let Ok(child) = child else {
+            panic!("the work could start no session");
+        };
+        assert_eq!(child.options.permission_mode.current, mode.into());
+        if id != 204 {
+            continue;
+        }
+        // A client that only opens it again doesn't lift that.
+        let job = worker.job.clone();
+        drop((worker, chat));
+        for _ in 0..2 {
+            sessions.sweep(Duration::ZERO).await;
+        }
+        assert!(!sessions.loaded().contains_key(&worker_id));
+        let attach = wire::SessionAttachQuery::from(wire::SessionAttachParams {
+            session: session_to_wire(worker_id),
+            environment: ClientEnvironment::default(),
+            setup: SessionSetup::default(),
+            after: None,
+        });
+        let _follows = Box::pin(sessions.attach(attach)).await.unwrap();
+        assert_eq!(sessions.jobs.grant_of(&job), Some(held));
+        break;
     }
 }

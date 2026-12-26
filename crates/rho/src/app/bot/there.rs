@@ -140,16 +140,19 @@ pub(crate) async fn link_for_work(
         }
     };
     match there.work {
-        // Its sessions could open in Auto even so, with no classifier.
-        BotLinkedWork::Possible { mode: now }
-            if mode == PermissionMode::Auto && now != mode.into() =>
-        {
+        BotLinkedWork::Possible { mode: now } if !still_runs(mode, now) => {
             let why = format!("{} can't run this in Auto any more", machine.name);
             Err(NoStart::NotThere(why))
         }
         BotLinkedWork::Possible { .. } => link_to(&machine.id).map_err(NoStart::NoAnswer),
         work => Err(NoStart::NotThere(no_work(&work, &machine.name, &shown))),
     }
+}
+
+/// Whether work approved in `mode` may start on a machine that says `now` of
+/// it. Its sessions could open in Auto even without a classifier.
+fn still_runs(mode: PermissionMode, now: rho_protocol::PermissionMode) -> bool {
+    mode != PermissionMode::Auto || now == mode.into()
 }
 
 /// Why no work can start in `folder` on `machine`, which says `work` of it.
