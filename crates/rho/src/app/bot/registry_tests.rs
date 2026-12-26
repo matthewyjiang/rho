@@ -100,6 +100,13 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
         (&second, &first, one)
     };
     assert_eq!(refused.err(), Some(Refused::ApplicationInUse));
+    let checks = fake
+        .world()
+        .asked
+        .iter()
+        .filter(|call| *call == "get /users/@me")
+        .count();
+    assert_eq!(checks, 1);
     assert_eq!(fake.world().profile_changes.len(), 1);
     let has = |key: &str| fake.credentials.get_secret(key).unwrap().is_some();
     assert!(has(&winner.token_key()) && !has(&other.token_key()));

@@ -170,6 +170,9 @@ impl Api {
             id: String,
             bot: bool,
             avatar: serde_json::Value,
+            // Require named fields, not a positional JSON array.
+            #[serde(flatten)]
+            _other: HashMap<String, serde::de::IgnoredAny>,
         }
 
         let Ok(profile) = self

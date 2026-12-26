@@ -188,6 +188,8 @@ impl Bots {
                     .is_some_and(|bot| bot.face == face)
             };
             let picture = api.fill_picture(account.id, face, &current);
+            // Five seconds total, not two 30-second request timeouts
+            // holding up removal for a cosmetic change.
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), picture).await;
         }
         Ok(self.shown())

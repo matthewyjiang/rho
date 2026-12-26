@@ -240,6 +240,7 @@ async fn setup_fills_an_empty_discord_picture() {
 #[tokio::test]
 async fn setup_needs_a_confirmed_empty_profile() {
     for profile in [
+        json!([BOT, true, null]),
         json!({ "id": BOT, "bot": true, "avatar": "custom" }),
         json!({ "id": BOT, "bot": true }),
         json!({ "id": BOT, "bot": true, "avatar": false }),
@@ -282,5 +283,30 @@ async fn an_unregistered_bot_cannot_change_the_profile() {
         })
         .await;
     assert_eq!(result, Err(Refused::ApplicationInUse));
+    assert!(fake.world().profile_changes.is_empty());
+}
+
+// Covers: a stalled Discord profile request blocking setup and removal
+// Owner: runtime contract
+#[tokio::test]
+async fn a_stalled_profile_cannot_hold_the_sign_in_lock() {
+    let fake = Fake::start().await;
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    fake.world().stall_profile = Some(started);
+    let bots = fake.bots();
+    let token = SecretValue::new(TOKEN);
+    let mut setup = std::pin::pin!(bots.add_discord(&token));
+    tokio::select! {
+        result = &mut setup => panic!("no profile check: {result:?}"),
+        ready = waiting => ready.unwrap(),
+    }
+    let mut remove = std::pin::pin!(bots.begin_removal(Part::Discord));
+    assert!(remove.as_mut().now_or_never().is_none());
+    tokio::time::pause();
+    timeout(std::time::Duration::from_secs(6), setup)
+        .await
+        .unwrap()
+        .unwrap();
+    remove.await.unwrap();
     assert!(fake.world().profile_changes.is_empty());
 }

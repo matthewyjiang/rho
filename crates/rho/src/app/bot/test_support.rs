@@ -47,6 +47,7 @@ pub(super) struct World {
     pub(super) member: Value,
     pub(super) app: Value,
     pub(super) profile: Value,
+    pub(super) stall_profile: Option<tokio::sync::oneshot::Sender<()>>,
     pub(super) profile_changes: Vec<Value>,
     pub(super) messages: HashMap<ChannelId, Vec<Value>>,
     pub(super) open: Vec<Value>,
@@ -111,6 +112,7 @@ impl Fake {
             app: app("9"),
             profile: json!({ "id": BOT, "bot": true, "avatar": null }),
             profile_changes: Vec::new(),
+            stall_profile: None,
             rate_limit_posts: false,
             lose_receipt: false,
             member: json!({ "id": JOHN, "username": name_of(JOHN) }),
@@ -394,6 +396,14 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         Some(bot) => world.lock().unwrap().answer(&head[0], &body, bot),
         None => (401, json!({})),
     };
+    if head[0].starts_with("get /api/v10/users/@me ") {
+        let stall = world.lock().unwrap().stall_profile.take();
+        if let Some(started) = stall {
+            started.send(()).unwrap();
+            let _ = stream.read_u8().await;
+            return;
+        }
+    }
     let answer = answer.to_string();
     let head = format!(
         "HTTP/1.1 {status} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
