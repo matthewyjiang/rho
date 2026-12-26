@@ -441,7 +441,11 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
             (
                 Vec::from_iter(wanted),
                 vec![],
-                vec![ended(subagent(None, "task", listed), 1, ended_at)],
+                vec![ended(
+                    subagent(/*session*/ None, "task", listed),
+                    1,
+                    ended_at
+                )],
             ),
             "{name}"
         );
