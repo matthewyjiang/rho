@@ -8,6 +8,8 @@ use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc, time::System
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::credential_store::renewals::usage_renewal;
+
 use {
     rho_providers::auth::{
         kimi_oauth::{refresh_kimi_tokens, KimiOAuthError},
@@ -476,7 +478,7 @@ impl UsageProvider for KimiUsage {
                 return Ok(None);
             }
             let (gate, pinned) = store.renewal_gate(KIMI_TOKENS_ACCOUNT)?;
-            let _guard = gate.lock().await;
+            let _guard = usage_renewal(gate).await?;
             let store = pinned.as_deref().unwrap_or(store);
             let Some(current) = fresh_tokens::<KimiTokens>(store, KIMI_TOKENS_ACCOUNT)? else {
                 return Ok(None);
@@ -581,7 +583,7 @@ impl UsageProvider for XaiUsage {
                 return Ok(None);
             }
             let (gate, pinned) = store.renewal_gate(XAI_TOKENS_ACCOUNT)?;
-            let _guard = gate.lock().await;
+            let _guard = usage_renewal(gate).await?;
             let store = pinned.as_deref().unwrap_or(store);
             let Some(current) = fresh_tokens::<XaiTokens>(store, XAI_TOKENS_ACCOUNT)? else {
                 return Ok(None);

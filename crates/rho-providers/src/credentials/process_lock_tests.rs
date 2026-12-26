@@ -22,10 +22,12 @@ fn renewal_timeout_names_only_the_published_holder() {
     lock.lock().unwrap();
     assert!(path.holder().is_none());
     note.unlock().unwrap();
-    let advice = path.timeout(RENEWAL_TIMEOUT).to_string();
+    let advice = LockError::timeout(RENEWAL_TIMEOUT, path.holder()).to_string();
     assert!(advice.contains("other-machine") && advice.contains("rho daemon stop"));
     drop(lock);
     let lease = path.acquire().unwrap().unwrap();
+    assert!(!path.holder().unwrap().contains("keychain"));
+    lease.record(Step::Keychain);
     assert!(path.holder().unwrap().contains("keychain"));
     drop(lease);
     assert!(path.holder().is_none());

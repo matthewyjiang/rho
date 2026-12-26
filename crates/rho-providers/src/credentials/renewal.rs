@@ -41,6 +41,7 @@ tokio::task_local! { static DEFER: std::cell::OnceCell<Arc<Pending>>; }
 pub(crate) struct Pending {
     pub(crate) path: LockPath,
     lease: std::sync::OnceLock<Lease>,
+    started: std::time::Instant,
 }
 
 impl Pending {
@@ -79,6 +80,7 @@ pub(super) fn persistent_gate(
     let pending = Arc::new(Pending {
         path: LockPath::new(directory, account).map_err(failed)?,
         lease: Default::default(),
+        started: std::time::Instant::now(),
     });
     let _ = DEFER.try_with(|slot| slot.set(pending.clone()));
     let (mutex, _) = gate(key, account);
@@ -95,13 +97,15 @@ impl<S> Pinned<S> {
         let failed = |error: super::process_lock::LockError| {
             CredentialError::StoreUnavailable(error.to_string())
         };
-        let start = std::time::Instant::now();
         loop {
             if let Some(lease) = self.pending.lease.get() {
                 return Ok(lease);
             }
-            if start.elapsed() >= RENEWAL_TIMEOUT {
-                return Err(failed(self.pending.path.timeout(RENEWAL_TIMEOUT)));
+            if self.pending.started.elapsed() >= RENEWAL_TIMEOUT {
+                return Err(failed(super::process_lock::LockError::timeout(
+                    RENEWAL_TIMEOUT,
+                    self.pending.path.holder(),
+                )));
             }
             if !self.pending.acquire().map_err(failed)? {
                 std::thread::sleep(RETRY);

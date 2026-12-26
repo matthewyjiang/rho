@@ -202,16 +202,20 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             }
         }
         ModelError::Request(error) => provider_error_from_transport_request(error),
-        ModelError::Io(error) if error.get_ref().is_some_and(|source| source.is::<crate::credentials::process_lock::LockError>()) => ProviderError::new(
-            ProviderErrorKind::Timeout,
-            error.to_string(),
-            Retryability::Retryable,
-        ),
-        ModelError::Io(_) => ProviderError::new(
+        ModelError::Io(error) => {
+            use crate::credentials::process_lock::LockError;
+            if let Some(lock) = error.get_ref().and_then(|source| source.downcast_ref::<LockError>()) {
+                let kind = match lock {
+                    LockError::Timeout { .. } => ProviderErrorKind::Timeout,
+                    LockError::Unavailable => ProviderErrorKind::Other,
+                };
+                return ProviderError::new(kind, lock.to_string(), Retryability::Retryable);
+            }
+            ProviderError::new(
             ProviderErrorKind::Other,
             "provider I/O failed",
             Retryability::Retryable,
-        ),
+        )},
     }
 }
 

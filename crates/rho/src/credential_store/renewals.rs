@@ -5,6 +5,20 @@ use tokio::sync::watch;
 
 static STOPPING: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
 
+pub(crate) async fn usage_renewal(
+    gate: std::sync::Arc<tokio::sync::Mutex<()>>,
+) -> rho_providers::credentials::CredentialResult<tokio::sync::OwnedMutexGuard<()>> {
+    let limit = rho_providers::auth::RENEWAL_TIMEOUT;
+    tokio::time::timeout(limit, gate.lock_owned())
+        .await
+        .map_err(|_| {
+            rho_providers::credentials::CredentialError::StoreUnavailable(format!(
+                "waited {} seconds for this process to renew the sign-in; try again",
+                limit.as_secs()
+            ))
+        })
+}
+
 pub(crate) async fn run_blocking<F, T>(work: impl FnOnce() -> F + Send + 'static) -> Option<T>
 where
     F: Future<Output = T>,

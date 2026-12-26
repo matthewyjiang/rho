@@ -13,18 +13,27 @@ use super::file_permissions::{ensure_private_directory, open_private_file, Priva
 use crate::auth::renewal::{process_kind, RENEWAL_TIMEOUT};
 
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub(crate) struct LockError(String);
+pub(crate) enum LockError {
+    #[error("could not lock this sign-in; check credential folder permissions and try again")]
+    Unavailable,
+    #[error("waited {seconds} seconds for this sign-in; {holder}; try again")]
+    Timeout { seconds: u64, holder: String },
+}
 
-fn unavailable() -> LockError {
-    LockError(
-        "could not lock this sign-in; check credential folder permissions and try again".into(),
-    )
+impl LockError {
+    pub(crate) fn timeout(waited: Duration, holder: Option<String>) -> Self {
+        Self::Timeout {
+            seconds: waited.as_secs(),
+            holder: holder
+                .unwrap_or_else(|| "another rho process may be renewing this sign-in".into()),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 enum Step {
-    Store,
+    Keychain,
+    File,
     Provider,
 }
 
@@ -61,7 +70,8 @@ impl Holder {
         };
         let who = format!("{} (pid {}){location}", self.kind, self.pid);
         let advice = match self.step {
-            Step::Store => "may be waiting for keychain access; check for a prompt",
+            Step::Keychain => "may be waiting for keychain access; check for a prompt",
+            Step::File => "is accessing the credential file; check that the folder is available",
             Step::Provider if self.since.elapsed().is_ok_and(|age| age > RENEWAL_TIMEOUT) => {
                 if self.kind == "daemon" {
                     "isn't responding; try `rho daemon stop` there (running turns stop); if that fails, verify the pid before ending it"
@@ -78,6 +88,7 @@ impl Holder {
 pub(crate) struct Lease {
     _lock: File,
     note: File,
+    keychain: bool,
 }
 
 impl Lease {
@@ -101,22 +112,25 @@ impl Lease {
         self.record(Step::Provider);
     }
     pub(super) fn store(&self) {
-        self.record(Step::Store);
+        self.record(if self.keychain {
+            Step::Keychain
+        } else {
+            Step::File
+        });
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct LockPath(PathBuf);
+pub(crate) struct LockPath(PathBuf, bool);
 
 fn open(path: &Path) -> Result<File, LockError> {
-    open_private_file(path, PrivateFileOpen::OpenOrCreate).map_err(|_| unavailable())
+    open_private_file(path, PrivateFileOpen::OpenOrCreate).map_err(|_| LockError::Unavailable)
 }
 
 fn take(file: &File) -> Result<bool, LockError> {
     match file.try_lock() {
         Ok(()) => Ok(true),
         Err(TryLockError::WouldBlock) => Ok(false),
-        Err(TryLockError::Error(_)) => Err(unavailable()),
+        Err(TryLockError::Error(_)) => Err(LockError::Unavailable),
     }
 }
 
@@ -125,22 +139,25 @@ pub(crate) const RETRY: Duration = Duration::from_millis(100);
 
 impl LockPath {
     pub(super) fn new(directory: Option<&Path>, account: &str) -> Result<Self, LockError> {
+        let keychain = directory.is_none();
         let directory = match directory {
             Some(path) => path.to_owned(),
             None => {
                 // The OS keychain is shared even across different RHO_HOME values.
-                let path = crate::paths::home_dir()
-                    .ok_or_else(unavailable)?
-                    .join(".rho/keychain-renewals");
-                ensure_private_directory(&path).map_err(|_| unavailable())?;
-                path
+                crate::paths::home_dir()
+                    .ok_or(LockError::Unavailable)?
+                    .join(".rho/keychain-renewals")
             }
         };
         let id = hex::encode(Sha256::digest(account.as_bytes()));
-        Ok(Self(directory.join(format!("renew-{id}"))))
+        Ok(Self(directory.join(format!("renew-{id}")), keychain))
     }
 
     pub(super) fn acquire(&self) -> Result<Option<Lease>, LockError> {
+        if self.1 {
+            ensure_private_directory(self.0.parent().ok_or(LockError::Unavailable)?)
+                .map_err(|_| LockError::Unavailable)?;
+        }
         // Hold the note lock across acquisition and publication. Even a crash
         // before publishing cannot make a previous holder look current.
         let note = open(&self.0.with_extension("owner"))?;
@@ -151,14 +168,18 @@ impl LockPath {
         if !take(&lock)? {
             return Ok(None);
         }
-        note.set_len(0).map_err(|_| unavailable())?;
-        let lease = Lease { _lock: lock, note };
+        note.set_len(0).map_err(|_| LockError::Unavailable)?;
+        let lease = Lease {
+            _lock: lock,
+            note,
+            keychain: self.1,
+        };
         lease.store();
-        lease.note.unlock().map_err(|_| unavailable())?;
+        lease.note.unlock().map_err(|_| LockError::Unavailable)?;
         Ok(Some(lease))
     }
 
-    fn holder(&self) -> Option<String> {
+    pub(crate) fn holder(&self) -> Option<String> {
         let note = open(&self.0.with_extension("owner")).ok()?;
         if !take(&note).ok()? {
             return None;
@@ -171,16 +192,6 @@ impl LockPath {
         let holder: Holder =
             serde_json::from_reader(std::io::BufReader::new(note.take(1024))).ok()?;
         holder.describe()
-    }
-
-    pub(crate) fn timeout(&self, waited: Duration) -> LockError {
-        let holder = self
-            .holder()
-            .unwrap_or_else(|| "another rho process may be renewing this sign-in".into());
-        LockError(format!(
-            "waited {} seconds for this sign-in; {holder}; try again",
-            waited.as_secs()
-        ))
     }
 }
 

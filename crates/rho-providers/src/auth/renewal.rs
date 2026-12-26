@@ -1,5 +1,5 @@
 //! The task owns the exchange and save. Dropping a turn only drops its wait.
-use crate::credentials::process_lock::{LockError, LockPath, RETRY};
+use crate::credentials::process_lock::{LockError, RETRY};
 use std::{
     future::Future,
     sync::{Arc, LazyLock, OnceLock},
@@ -25,7 +25,9 @@ pub(crate) fn process_kind() -> &'static str {
     }
 }
 
-tokio::task_local! { static WAITING: Arc<OnceLock<LockPath>>; }
+// Never open the credential directory from the timer: the filesystem
+// itself may be what is holding up the renewal.
+tokio::task_local! { static WAITING: watch::Sender<Option<String>>; }
 
 fn lock_error(error: LockError) -> ModelError {
     ModelError::Io(std::io::Error::other(error))
@@ -52,12 +54,12 @@ pub(crate) fn wait_timeout_message() -> String {
 pub(crate) async fn wait_for_turn<T>(
     auth: impl Future<Output = Result<T, ModelError>>,
 ) -> Result<T, ModelError> {
-    let waiting = Arc::default();
-    tokio::time::timeout(TURN_WAIT, WAITING.scope(Arc::clone(&waiting), auth))
+    let waiting = watch::Sender::new(None);
+    tokio::time::timeout(TURN_WAIT, WAITING.scope(waiting.clone(), auth))
         .await
         .map_err(|_| {
-            if let Some(path) = waiting.get() {
-                lock_error(path.timeout(TURN_WAIT))
+            if let Some(holder) = waiting.borrow().clone() {
+                lock_error(LockError::timeout(TURN_WAIT, Some(holder)))
             } else {
                 ModelError::ProviderReported {
                     kind: ProviderReportedErrorKind::Timeout,
@@ -113,7 +115,9 @@ pub(crate) async fn run<T: Send + 'static>(
     }
     // A synchronous keychain prompt must not occupy the executor worker
     // driving the network and shutdown timers.
-    let waiting = WAITING.try_with(Arc::clone).unwrap_or_default();
+    let waiting = WAITING
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| watch::Sender::new(None));
     tokio::task::spawn_blocking(move || {
         let _pending = pending;
         tokio::runtime::Handle::current().block_on(WAITING.scope(waiting, work))
@@ -136,16 +140,39 @@ impl<'a> Renewal<'a> {
     ) -> Result<Self, ModelError> {
         let ((gate, pinned), pending) = crate::credentials::renewal::resolve(store, account)?;
         let guard = if let Some(pending) = pending {
-            let _ = WAITING.try_with(|slot| slot.set(pending.path.clone()));
+            let waiting = WAITING
+                .try_with(Clone::clone)
+                .unwrap_or_else(|_| watch::Sender::new(None));
             tokio::time::timeout(RENEWAL_TIMEOUT, async {
                 let guard = gate.lock_owned().await;
-                while !pending.acquire().map_err(lock_error)? {
+                loop {
+                    let pending = pending.clone();
+                    let (acquired, holder) = tokio::task::spawn_blocking(move || {
+                        let acquired = pending.acquire().map_err(lock_error)?;
+                        let holder = if acquired {
+                            None
+                        } else {
+                            pending.path.holder()
+                        };
+                        Ok::<_, ModelError>((acquired, holder))
+                    })
+                    .await
+                    .map_err(|_| ModelError::Interrupted)??;
+                    waiting.send_replace(holder);
+                    if acquired {
+                        break;
+                    }
                     tokio::time::sleep(RETRY).await;
                 }
                 Ok::<_, ModelError>(guard)
             })
             .await
-            .map_err(|_| lock_error(pending.path.timeout(RENEWAL_TIMEOUT)))??
+            .map_err(|_| {
+                lock_error(LockError::timeout(
+                    RENEWAL_TIMEOUT,
+                    waiting.borrow().clone(),
+                ))
+            })??
         } else {
             gate.lock_owned().await
         };
