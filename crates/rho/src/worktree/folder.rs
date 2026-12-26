@@ -549,7 +549,19 @@ impl Linked {
     pub(super) async fn refuse_own_refs(&self) -> Result<(), Unfit> {
         let own = ["for-each-ref", "--format=%(refname)", "refs/worktree/"];
         let own = in_git_dir(&self.admin, own);
-        let own = succeeded(&self.admin, "for-each-ref", own).await?;
+        let mut own = succeeded(&self.admin, "for-each-ref", own).await?;
+        // Git 2.20 stores these refs but doesn't list them.
+        let refs = self.admin.join("refs/worktree");
+        if own.is_empty() && super::present(&refs)? {
+            let files = walk(&refs, HashSet::new()).await?;
+            let names = files.iter().map(|file| {
+                format!(
+                    "refs/worktree/{}",
+                    file.to_string_lossy().replace('\\', "/")
+                )
+            });
+            own = names.collect::<Vec<_>>().join("\n");
+        }
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
                 "only this worktree has {}, which would go with it; keep what you need with `git --git-dir \"{admin}\" branch <name> <ref>`, then delete each with `git --git-dir \"{admin}\" update-ref -d <ref>`",

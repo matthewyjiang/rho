@@ -72,7 +72,7 @@ pub(crate) use programs::Allowed;
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
     for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
-    merge_origin, place_in_repository, present, tip_of,
+    merge_origin, place_in_repository, present, require_folder_restore, tip_of,
 };
 pub(crate) use restore::{added_by_hand, forget_unstarted, restore, Checkout};
 pub(crate) use size::size;
@@ -689,8 +689,7 @@ async fn has_changes_of(dir: &Path, base: &str, commit: &str) -> Result<bool, Wo
     // A squash merge `base` edited again since, so merging conflicts.
     match squash::squashed_into(dir, &fork, base, commit).await {
         Ok(squashed) => Ok(squashed),
-        // As on a git before 2.28, which has no `--no-relative`: the
-        // worktree reads as unmerged and stays.
+        // The worktree reads as unmerged and stays.
         Err(error) => {
             tracing::warn!(%error, "could not look for a worktree branch's squash commit");
             Ok(false)

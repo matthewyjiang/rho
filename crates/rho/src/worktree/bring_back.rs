@@ -75,6 +75,9 @@ impl ToBringBack<'_> {
         if !adding && kept.as_ref().is_some_and(whole) {
             return Ok(());
         }
+        if adding {
+            super::require_folder_restore(self.git_dir).await?;
+        }
         let checkout = match self.branch {
             Some(_) => Checkout::Branch,
             None => Checkout::Detached,

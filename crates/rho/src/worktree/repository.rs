@@ -7,6 +7,23 @@ use rho_protocol::SessionWorktree;
 
 use super::{answered, canonical, git, succeeded, unowned, Linked, Ran, WorktreeError};
 
+/// Restoring a folder requires `git worktree add --lock --reason`.
+pub(crate) async fn require_folder_restore(path: &Path) -> Result<(), WorktreeError> {
+    let version = succeeded(path, "version", ["version"]).await?;
+    let parsed: Option<(u32, u32)> = version.strip_prefix("git version ").and_then(|number| {
+        let mut parts = number.split('.');
+        Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+    });
+    if parsed.is_some_and(|found| found >= (2, 33)) {
+        return Ok(());
+    }
+    Err(WorktreeError::Git {
+        action: "version".to_owned(),
+        repository: path.to_owned(),
+        detail: "adding back a folder of worktrees needs git 2.33 or later".to_owned(),
+    })
+}
+
 pub(crate) fn present(path: &Path) -> Result<bool, WorktreeError> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -89,7 +106,6 @@ pub(super) struct Repository {
 pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     let args = [
         "rev-parse",
-        "--path-format=absolute",
         "--show-toplevel",
         "--absolute-git-dir",
         "--git-common-dir",
@@ -107,7 +123,8 @@ pub(super) async fn checkout(path: &Path) -> Result<Repository, WorktreeError> {
     Ok(Repository {
         root: canonical(Path::new(root))?,
         admin: canonical(Path::new(admin))?,
-        common: canonical(Path::new(common))?,
+        // Relative to where git runs, as in `git_dir_of`.
+        common: canonical(&path.join(common))?,
     })
 }
 
