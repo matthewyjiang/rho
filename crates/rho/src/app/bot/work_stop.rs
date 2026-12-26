@@ -49,7 +49,7 @@ impl WorkStop {
                 "It failed: the model's provider needs a new sign-in, which only your owner can do."
             }
             Self::Provider => {
-                "It failed: the model's provider didn't complete a request. Another try later may work."
+                "It failed: the model's provider didn't complete a request."
             }
             Self::Configuration => {
                 "It failed: its settings, such as its model, can't run. Only your owner can change them."
