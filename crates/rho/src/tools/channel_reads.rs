@@ -10,13 +10,13 @@ use rho_sdk::{
     model::ToolSpec,
     tool::{
         PreparedToolInvocation, Tool, ToolError, ToolErrorKind, ToolInvocation, ToolMetadata,
-        ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity,
+        ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolSecurity, ToolVisibility,
     },
 };
 use rho_tools::{coding_tool, CodingToolKind, CodingToolOptions, EditFormat, SeenFiles};
 use serde_json::Value;
 
-use super::sdk_registry::StaticToolBundle;
+use super::{code_mode::CodeModeSurface, sdk_registry::StaticToolBundle};
 use crate::app::bot::ChannelSession;
 
 pub(super) fn bundle(
@@ -46,6 +46,21 @@ pub(super) fn bundle(
         }) as Arc<dyn Tool>
     });
     StaticToolBundle::new(tools.into())
+}
+
+/// Offers a channel's model the web tools only while its turn may use the web.
+/// A provider's own search is asked for by offering `web_search`, so this
+/// decides that too.
+pub(super) struct ChannelTools {
+    pub(super) tools: Arc<CodeModeSurface>,
+    pub(super) channel: ChannelSession,
+}
+
+impl ToolVisibility for ChannelTools {
+    fn is_advertised(&self, name: &str) -> bool {
+        (!super::web::TOOLS.contains(&name) || self.channel.may_browse())
+            && self.tools.is_advertised(name)
+    }
 }
 
 struct ChannelFiles {

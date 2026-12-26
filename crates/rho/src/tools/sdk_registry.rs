@@ -287,6 +287,9 @@ pub struct AppToolSet {
     /// What the tools see of the session's secrets, which the runtime and
     /// processes mask in tool text.
     secrets: crate::session_environment::SecretsView,
+    /// The bot channel the session answers in, which decides whether its web
+    /// tools are offered.
+    channel: Option<crate::app::bot::ChannelSession>,
 }
 
 impl AppToolSet {
@@ -329,6 +332,7 @@ impl AppToolSet {
             triggers: None,
             credentials,
             secrets: Default::default(),
+            channel: None,
         }
     }
 
@@ -500,6 +504,7 @@ impl AppToolSet {
             process_environment,
             web_access,
             tool_set.credentials(),
+            super::web::Audience::Owner,
         ));
 
         let delegation_tools = DelegationToolSelection::from_capabilities(&capabilities);
@@ -663,8 +668,9 @@ impl AppToolSet {
     pub(crate) fn add_channel_tools(
         &mut self,
         channel: &crate::app::bot::ChannelSession,
-        max_output_bytes: usize,
+        config: &Config,
     ) {
+        let max_output_bytes = config.max_output_bytes;
         let recall = crate::session::recall::RecallStore::default();
         self.recall = Some(recall.clone());
         self.add_bundle(super::channel_reads::bundle(
@@ -679,6 +685,15 @@ impl AppToolSet {
             max_output_bytes,
         ));
         self.add_bundle(super::message_channel::bundle(channel.clone()));
+        self.add_bundle(super::web::sdk_bundle(
+            config,
+            &AgentCapabilities::all_host_tools(),
+            rho_sdk::ProcessEnvironment::Empty.into(),
+            self.web_access.clone(),
+            self.credentials(),
+            super::web::Audience::Channel,
+        ));
+        self.channel = Some(channel.clone());
     }
 
     pub(crate) fn bind_session_search(&self, id: &str) {
@@ -797,7 +812,13 @@ impl AppToolSet {
 
     /// Live per-request model advertisement, installed by the runtime builder.
     pub fn tool_visibility(&self) -> Arc<dyn rho_sdk::tool::ToolVisibility> {
-        self.code_mode().clone()
+        match &self.channel {
+            Some(channel) => Arc::new(super::channel_reads::ChannelTools {
+                tools: self.code_mode().clone(),
+                channel: channel.clone(),
+            }),
+            None => self.code_mode().clone(),
+        }
     }
 
     /// What every tool call's text passes through, installed by the runtime

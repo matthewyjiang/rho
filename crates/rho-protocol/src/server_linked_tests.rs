@@ -204,6 +204,11 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (
+            BOT_CHANNEL_WEB_ACCESS,
+            json!({"bot_id":"bot", "channel":"1", "allowed":true}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
             BOT_CHANNEL_CAN_READ,
             json!({"channel": "1", "path": "/shop", "allowed": true}),
             Went::Refused(Some(ErrorCode::NotForLinkedMachines)),

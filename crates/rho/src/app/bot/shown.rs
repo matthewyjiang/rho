@@ -100,6 +100,7 @@ impl Bots {
                 };
                 shown.work_approval = approval(&channel.work_approval);
                 shown.post_approval = approval(&channel.post_approval);
+                shown.web_access = Some(channel.web_access);
                 shown.accounts = discord.accounts(channel);
                 shown.can_read = channel
                     .can_read

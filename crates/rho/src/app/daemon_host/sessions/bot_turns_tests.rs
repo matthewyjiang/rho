@@ -501,6 +501,8 @@ async fn a_channels_session_never_has_an_mcp_tool() {
             auth = "none"
             [providers.custom.fake]
             base_url = "http://127.0.0.1:9/v1"
+            [web_search]
+            mode = "off"
             [mcp.servers.named]
             transport = "stdio"
             command = "no-such-server"
@@ -540,7 +542,10 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
+    // Those of the web are offered only where the owner allows them.
     let own = [
+        "fetch_content",
+        "get_search_content",
         "glob",
         "grep",
         "message_channel",
