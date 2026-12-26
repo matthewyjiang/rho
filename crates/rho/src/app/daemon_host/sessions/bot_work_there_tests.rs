@@ -142,22 +142,25 @@ fn an_end_first_seen_in_another_stream_is_read_again() {
         (Cancelled, "", WorkEnd::Stopped(WorkStop::NoAnswer), false),
     ] {
         let mut last = LastLook::default();
+        let mut seen = Vec::new();
         // Each stream of a session that isn't loaded there is a new one.
-        let seen = ["a", "b", "b"].map(|stream| {
+        for stream in ["a", "b", "b"] {
             let look = look(stream, state, text, last.cursor.as_deref());
-            let seen = last.then(look, /*went_on_after*/ None);
-            let is_unsure = matches!(seen, Looked::Unsure(_));
-            let (Looked::Unsure(seen) | Looked::Over(seen)) = seen else {
-                panic!("it goes on: {seen:?}");
-            };
-            (is_unsure, seen)
-        });
-        let ends = [is_held, is_held, false].map(|is_unsure| (is_unsure, &end));
-        assert_eq!(
-            seen.each_ref().map(|(is_unsure, end)| (*is_unsure, end)),
-            ends,
-            "{state:?}"
-        );
+            match last.then(look, /*went_on_after*/ None) {
+                Looked::Unsure(end) => seen.push((true, end)),
+                // Nothing looks again after that.
+                Looked::Over(end) => {
+                    seen.push((false, end));
+                    break;
+                }
+                goes => panic!("it goes on: {goes:?}"),
+            }
+        }
+        let ends = match is_held {
+            true => vec![(true, end.clone()), (true, end.clone()), (false, end)],
+            false => vec![(false, end)],
+        };
+        assert_eq!(seen, ends, "{state:?}");
     }
 }
 

@@ -72,7 +72,7 @@ pub(super) enum NotOpened {
 }
 
 /// How work ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
     Unknown,
     Answered(String),
