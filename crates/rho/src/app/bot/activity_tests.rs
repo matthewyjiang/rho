@@ -48,3 +48,34 @@ fn each_conversation_hears_only_new_activity_elsewhere() {
         },
     ));
 }
+
+// Covers: compacting an old thread mark erasing a still-linked main-channel mark.
+// Owner: provider-independent activity clock
+#[test]
+fn forgetting_one_scope_preserves_another_at_the_same_boundary() {
+    let mut clock = Activity::default();
+    let mut linked = [("a", clock.join()), ("b", clock.join())];
+    for (scope, cutoff) in [("main", 1), ("thread", 1), ("thread", 2), ("thread", 9)] {
+        assert!(!clock.owner_request(
+            linked.iter_mut().map(|(key, cursor)| (*key, cursor)),
+            "a",
+            Request {
+                scope,
+                asked_ms: None,
+                cutoff_ms: cutoff,
+                oldest_eligible_ms: cutoff - 2
+            },
+        ));
+    }
+    linked[0].1.forget_source("thread");
+    assert!(clock.owner_request(
+        linked.iter_mut().map(|(key, cursor)| (*key, cursor)),
+        "b",
+        Request {
+            scope: "main",
+            asked_ms: None,
+            cutoff_ms: 10,
+            oldest_eligible_ms: 8
+        },
+    ));
+}
