@@ -37,16 +37,16 @@ use std::{
 use rho_protocol::{
     methods::{
         ConfigSet, HooksTrustSet, SessionBackgroundStop, SessionConfigure, SessionHooksReload,
-        SessionInspect, SessionMcpReload, SessionPromptQueried, SessionRename, SessionRewind,
+        SessionInspect, SessionMcpReload, SessionPrompt, SessionRename, SessionRewind,
         SessionRewindPreview,
     },
     BackgroundItem, ClientEnvironment, ConfigNamespace, ConfigSetParams, ConfigSetResponse,
     ConfigWriter, ContentBlock, ErrorCode, HooksReloadOutcome, HooksTrustSetParams, IdempotencyKey,
     ProcessOutputParams, PromptAuthor, SessionBackgroundStopParams, SessionChange,
     SessionConfigureParams, SessionHooksReloadParams, SessionId, SessionInspectParams,
-    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionPromptQuery,
-    SessionRenameParams, SessionReport, SessionRewindParams, SessionRewindPreviewParams,
-    SessionRewindResponse, SettingKey, TreeNodeId,
+    SessionInspectResponse, SessionMcpReloadParams, SessionPromptParams, SessionRenameParams,
+    SessionReport, SessionRewindParams, SessionRewindPreviewParams, SessionRewindResponse,
+    SettingKey, TreeNodeId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -92,7 +92,6 @@ enum Request {
     Prompt {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
-        unattended: bool,
         pinned: Option<Arc<Link>>,
         result: oneshot::Sender<anyhow::Result<()>>,
     },
@@ -675,7 +674,6 @@ impl DaemonRequests {
                     Request::Prompt {
                         content,
                         author,
-                        unattended,
                         pinned,
                         result,
                     } => {
@@ -691,9 +689,7 @@ impl DaemonRequests {
                                 author,
                             };
                             async move {
-                                let mut query = SessionPromptQuery::from(params);
-                                query.unattended = unattended;
-                                let answer = link.ask::<SessionPromptQueried>(&query).await;
+                                let answer = link.ask::<SessionPrompt>(&params).await;
                                 link.fence().await;
                                 answer
                             }
@@ -928,14 +924,12 @@ impl DaemonRequests {
         content: Vec<ContentBlock>,
         author: PromptAuthor,
         pinned: Option<Arc<Link>>,
-        unattended: bool,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<()>>> {
         let (result, response) = oneshot::channel();
         self.sender
             .send(Request::Prompt {
                 content,
                 author,
-                unattended,
                 pinned,
                 result,
             })
