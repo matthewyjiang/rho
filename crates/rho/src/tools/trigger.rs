@@ -28,7 +28,8 @@ use super::{sdk_registry::StaticToolBundle, sessions};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::triggers::{
-        added, added_line, as_trigger, in_full, ran, time_of, when, Act, By, Refused, TriggerInbox,
+        added, added_line, as_trigger, in_full, ran, time_of, when, Act, By, Refused, Saved,
+        TriggerInbox,
     },
     config::Config,
     session_environment::SessionEnvironment,
@@ -78,8 +79,8 @@ struct Arguments {
 enum Call {
     Add(Box<Trigger>),
     List,
-    Run(Box<Trigger>),
-    Resume(Box<Trigger>),
+    Run(Box<Saved>),
+    Resume(Box<Saved>),
     Pause(Box<Trigger>),
     Remove(Box<Trigger>),
 }
@@ -132,7 +133,24 @@ fn invalid(message: impl Into<String>) -> ToolError {
 fn refused(refused: Refused) -> ToolError {
     let kind = match refused {
         Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
-        _ => ToolErrorKind::Execution,
+        Refused::Name
+        | Refused::NoPrompt
+        | Refused::TooOften
+        | Refused::DailyLimit
+        | Refused::PersonSetsLimit
+        | Refused::TimeOfDay(_)
+        | Refused::UnknownKind
+        | Refused::NotFound(_)
+        | Refused::Changed(_)
+        | Refused::Elsewhere { .. }
+        | Refused::Triggered
+        | Refused::UnknownSession(_)
+        | Refused::Session(_)
+        | Refused::Check(_)
+        | Refused::Limit(_)
+        | Refused::TriedLater { .. }
+        | Refused::Unreadable(_)
+        | Refused::NotSaved(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, refused.to_string())
 }
@@ -152,17 +170,16 @@ impl TriggerTool {
             .ok_or_else(|| invalid("`name` says which trigger"))?;
         Ok(match arguments.action {
             Action::Add => Call::Add(Box::new(self.trigger(name, arguments, workspace)?)),
-            Action::Run => Call::Run(self.saved(&name)?),
-            Action::Resume => Call::Resume(self.saved(&name)?),
-            Action::Pause => Call::Pause(self.saved(&name)?),
-            Action::Remove => Call::Remove(self.saved(&name)?),
+            Action::Run => Call::Run(Box::new(self.saved(&name)?)),
+            Action::Resume => Call::Resume(Box::new(self.saved(&name)?)),
+            Action::Pause => Call::Pause(Box::new(self.saved(&name)?.trigger)),
+            Action::Remove => Call::Remove(Box::new(self.saved(&name)?.trigger)),
             Action::List => Call::List,
         })
     }
 
-    fn saved(&self, name: &str) -> Result<Box<Trigger>, ToolError> {
-        let trigger = self.inbox.triggers().get(name).map_err(refused)?;
-        Ok(Box::new(trigger))
+    fn saved(&self, name: &str) -> Result<Saved, ToolError> {
+        self.inbox.triggers().get(name).map_err(refused)
     }
 
     fn trigger(
@@ -204,7 +221,9 @@ impl TriggerTool {
             time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
         trigger.check = arguments.check;
         // One a person paused stays so.
-        trigger.paused = self.saved(&trigger.name).is_ok_and(|old| old.paused);
+        trigger.paused = self
+            .saved(&trigger.name)
+            .is_ok_and(|old| old.trigger.paused);
         Ok(trigger)
     }
 
@@ -214,10 +233,9 @@ impl TriggerTool {
         match call {
             Call::List => Ok(Vec::new()),
             Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
-            Call::Run(trigger) | Call::Resume(trigger) => {
-                let added_by = self.inbox.triggers().added_by(&trigger.name);
-                let added_by = added_by.map_err(refused)?;
-                self.asks_to_run(trigger, added_by.as_ref()).await
+            Call::Run(saved) | Call::Resume(saved) => {
+                self.asks_to_run(&saved.trigger, saved.added_by.as_ref())
+                    .await
             }
             Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
                 Ok(Vec::new())
@@ -243,7 +261,8 @@ impl TriggerTool {
                 "this session may not run commands, so its triggers have no check",
             ));
         }
-        if let Some(execution) = triggers.check_of(trigger, &folder, added_by).await {
+        let check = triggers.check_of(trigger, &folder, added_by).await;
+        if let Some(execution) = check.map_err(refused)? {
             let source = CapabilitySource::built_in_tool(NAME);
             let check = CapabilityRequest::process(execution, source);
             capabilities.push(check.with_purpose(in_full(trigger)));
@@ -320,14 +339,14 @@ impl TriggerTool {
                 let listed = serde_json::to_string_pretty(&listed);
                 (listed.unwrap_or_default(), None)
             }
-            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None, by).await?), None),
+            Call::Run(allowed) => (ran(&triggers.run_allowed(&allowed).await?), None),
             Call::Pause(trigger) => {
                 triggers.pause(&trigger.name, /*paused*/ true, by)?;
                 done(format!("Paused trigger {}", trigger.name))
             }
-            Call::Resume(trigger) => {
-                triggers.pause(&trigger.name, /*paused*/ false, by)?;
-                done(format!("Resumed trigger {}", trigger.name))
+            Call::Resume(allowed) => {
+                triggers.resume_allowed(&allowed, self.inbox.session())?;
+                done(format!("Resumed trigger {}", allowed.trigger.name))
             }
             Call::Remove(trigger) => {
                 triggers.remove(&trigger.name)?;
@@ -352,9 +371,9 @@ fn summary(call: &Call) -> String {
             format!("add {} · {}", trigger.name, when(trigger.when.as_ref()))
         }
         Call::List => "list".into(),
-        Call::Run(trigger) => format!("run {}", trigger.name),
+        Call::Run(saved) => format!("run {}", saved.trigger.name),
         Call::Pause(trigger) => format!("pause {}", trigger.name),
-        Call::Resume(trigger) => format!("resume {}", trigger.name),
+        Call::Resume(saved) => format!("resume {}", saved.trigger.name),
         Call::Remove(trigger) => format!("remove {}", trigger.name),
     }
 }

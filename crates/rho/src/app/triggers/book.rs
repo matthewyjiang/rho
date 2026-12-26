@@ -8,12 +8,14 @@ use chrono::TimeZone;
 use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget, TurnId};
 use serde::{Deserialize, Serialize};
 
+use crate::caller_context::ModeCap;
+
 use super::{
     due::{Look, Since},
     limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused},
-    rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run, RunTurn},
+    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused, Saved},
+    rights::{permit_limit, Rights},
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
 
@@ -36,6 +38,9 @@ pub(super) struct Book {
     /// When the clock last started a trigger.
     #[serde(skip)]
     started: Option<u64>,
+    /// The last session opened for a run.
+    #[serde(skip)]
+    last_opening: Opening,
 }
 
 /// What running a trigger takes next.
@@ -70,6 +75,8 @@ pub(crate) enum Destination {
     New {
         folder: PathBuf,
         parent: Option<SessionId>,
+        /// The most permissive mode it may open in, if its trigger has one.
+        max_mode: Option<ModeCap>,
         /// The session of the run before.
         last: Option<SessionId>,
     },
@@ -118,14 +125,26 @@ impl Book {
     }
 
     /// The trigger `name`, as it was set.
-    pub(super) fn trigger(&self, name: &str) -> Result<Trigger, Refused> {
-        self.get(name).map(|record| record.trigger.clone())
+    pub(super) fn saved(&self, name: &str) -> Result<Saved, Refused> {
+        self.get(name).map(|record| Saved {
+            trigger: record.trigger.clone(),
+            added_by: record.added_by.clone(),
+            max_mode: record.max_mode,
+        })
     }
 
-    /// The session whose agent added the trigger `name`; `None` for a
-    /// person's.
-    pub(super) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
-        self.get(name).map(|record| record.added_by.clone())
+    /// The mode kept with the trigger `name` ([`Record::max_mode`]).
+    pub(super) fn max_mode(&self, name: &str) -> Option<ModeCap> {
+        self.get(name).ok()?.max_mode
+    }
+
+    /// Refuses once the trigger of `allowed`'s name is another than that.
+    pub(super) fn is_still(&self, allowed: &Saved) -> Result<(), Refused> {
+        let name = &allowed.trigger.name;
+        match self.get(name)?.is_still(allowed) {
+            true => Ok(()),
+            false => Err(Refused::Changed(name.clone())),
+        }
     }
 
     /// Refuses an agent a trigger woke, until a person speaks.
@@ -156,21 +175,22 @@ impl Book {
     }
 
     /// Adds `trigger`, or replaces the one of its name, whose check runs in
-    /// `folder` and `printed` that when it ran just now.
+    /// `folder` and `printed` that when it ran just now, for the agent with
+    /// the rights `adder`, or for a person.
     pub(super) fn save(
         &mut self,
         trigger: Trigger,
         folder: PathBuf,
-        by: By<'_>,
+        adder: Option<&Rights>,
         printed: Option<&str>,
         now: u64,
     ) -> Result<(), Refused> {
+        let by = adder.map_or(By::Person, |adder| By::Agent(&adder.session));
         self.admit(&trigger, by)?;
-        let added_by = by.agent().cloned();
         let same = |record: &Record| record.trigger.name == trigger.name;
         let old = self.triggers.iter().position(same);
         let old = old.map(|at| self.triggers.remove(at));
-        let mut record = Record::new(trigger, folder, added_by, now);
+        let mut record = Record::new(trigger, folder, adder, now);
         if let Some(old) = old {
             record.replace(old, now);
         }
@@ -366,6 +386,7 @@ impl Book {
                     (TriggerTarget::Workspace { path }, None) => Destination::New {
                         folder: path.clone(),
                         parent: record.added_by.clone(),
+                        max_mode: record.max_mode,
                         last: record.last_run.as_ref().map(|run| run.session.clone()),
                     },
                     _ => return None,
@@ -382,25 +403,43 @@ impl Book {
         self.get_mut(name).ok()?.pending.as_mut()
     }
 
-    /// The session of the run of `name` is about to be opened. Save the book
-    /// first.
-    pub(super) fn opening(&mut self, name: &str, now: u64) {
-        if let Ok(record) = self.get_mut(name) {
-            record.opening(now);
+    /// The session of `run` is about to be opened, unless the run is another
+    /// by now, as its trigger was replaced. Save the book first.
+    pub(super) fn opening(&mut self, run: &Undelivered, now: u64) -> Option<Opening> {
+        if !self.undelivered().contains(run) {
+            return None;
         }
+        self.last_opening = Opening(self.last_opening.0 + 1);
+        let opening = self.last_opening;
+        self.get_mut(&run.name).ok()?.opening(opening, now);
+        Some(opening)
     }
 
-    /// What came of opening the session of `name`'s run, which waits on when
+    /// The trigger `name`, while its run waits for what comes of `opening`.
+    fn waits_on(&mut self, name: &str, opening: Opening) -> Option<&mut Record> {
+        let record = self.get_mut(name).ok()?;
+        let of_run = record.pending.as_ref()?.opening;
+        (of_run == Some(opening)).then_some(record)
+    }
+
+    /// What came of `opening`, for the run of `name`, which waits on when
     /// that failed: for its next try, or until someone opens the session.
-    pub(super) fn opened(&mut self, name: &str, opened: Opened, now: u64) {
-        if let Ok(record) = self.get_mut(name) {
-            record.opened(opened, now);
-        }
+    /// Whether that run still waited to hear.
+    pub(super) fn opened(
+        &mut self,
+        name: &str,
+        opening: Opening,
+        opened: Opened,
+        now: u64,
+    ) -> bool {
+        let record = self.waits_on(name, opening);
+        record.map(|record| record.opened(opened, now)).is_some()
     }
 
-    /// The session of `name`'s run, busy before, is to be opened again.
-    pub(super) fn retry(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
+    /// The session of the run of `name`, busy before, is to be opened again.
+    pub(super) fn retry(&mut self, name: &str, opening: Opening) {
+        let record = self.waits_on(name, opening);
+        if let Some(pending) = record.and_then(|record| record.pending.as_mut()) {
             pending.retry();
         }
     }

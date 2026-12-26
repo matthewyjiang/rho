@@ -773,7 +773,7 @@ impl AcpTurns {
                 Some(news) = heard.recv() => of_run.show(view, news),
                 Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
-                    Heard::LeftPlan(mode) => left_plan_for = Some(mode),
+                    Heard::LeftPlan(mode) => left_plan_for = Some(view.session.left_plan(mode)),
                 },
                 Some(asked) = async { served.as_mut()?.next().await } => {
                     asks.put_served(&view.session, asked);
