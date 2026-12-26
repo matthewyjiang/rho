@@ -13,7 +13,7 @@ use std::{
 
 use rusqlite::Connection;
 
-use super::{migrate_index, paths::RootSpelling};
+use super::{migrate_index, paths::RootSpelling, saves::SaveQueue};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
 pub(in crate::session) fn database_path(session_root: &Path) -> PathBuf {
@@ -26,6 +26,7 @@ pub(super) struct OpenIndex {
     pub(super) db: Arc<Mutex<Connection>>,
     /// Resolved at open, not after a home symlink might have moved.
     pub(super) spelling: Arc<RootSpelling>,
+    pub(super) saves: Arc<SaveQueue>,
 }
 
 static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, OpenIndex>>> = OnceLock::new();
@@ -151,6 +152,7 @@ pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
         db: Arc::new(Mutex::new(database.into_connection())),
         // Opening made the root if it was missing, so it resolves by now.
         spelling: Arc::new(RootSpelling::of(session_root)),
+        saves: Arc::default(),
     };
     // A racing opener may have won; keep its connection so every caller shares one.
     let mut connections = connections.lock().expect("session index cache poisoned");

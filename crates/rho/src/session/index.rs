@@ -27,6 +27,9 @@ pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
 pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
+#[path = "index_saves.rs"]
+mod saves;
+use saves::SavedRow;
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
@@ -246,8 +249,6 @@ pub(super) fn record_created(
     engine: Option<&SessionEngine>,
     provenance: SessionProvenance,
 ) -> anyhow::Result<()> {
-    let index = open_spelled(&session.session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
     let (file_size, file_mtime) = session_file_stats(&session.path);
     let record = SessionIndexRecord {
         summary: SessionSummary {
@@ -275,12 +276,7 @@ pub(super) fn record_created(
         effective_format_version: SessionEngine::header_version(engine),
         parent_session: provenance.parent,
     };
-    upsert_record(
-        &connection,
-        &index.spelling.to_stored(&session.path),
-        &session.workspace_key,
-        &record,
-    )
+    record_snapshot_record(session, &record)
 }
 
 pub(super) fn set_title(
@@ -370,13 +366,12 @@ pub(super) fn record_snapshot_record(
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
     let index = open_spelled(&session.session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
-    upsert_record(
-        &connection,
-        &index.spelling.to_stored(&session.path),
-        &session.workspace_key,
-        record,
-    )
+    let row = SavedRow {
+        stored_path: index.spelling.to_stored(&session.path).into_owned(),
+        workspace_key: session.workspace_key.clone(),
+        record: record.clone(),
+    };
+    index.saves.save(&index.db, row)
 }
 
 #[derive(Debug, PartialEq, Eq)]

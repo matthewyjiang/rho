@@ -66,6 +66,7 @@ where
     let OpenIndex {
         db: connection,
         spelling,
+        ..
     } = open_spelled(session_root)?;
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
