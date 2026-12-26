@@ -146,6 +146,74 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
 }
 
+// Covers: a name rho's own command can't serve in a session on Claude Code is
+// the agent's once it named it: the palette offers `/compact` and `/context`,
+// with readable descriptions at 80 columns beside a command of a long hint;
+// Enter sends one as typed, and one typed while a turn runs waits for its end
+// rather than go into it.
+// Owner: interactive commands of a session on another runtime.
+#[test]
+fn a_session_on_another_runtime_runs_its_agents_commands() {
+    let binary = PathBuf::from(env!("CARGO_BIN_EXE_rho"));
+    let home = IsolatedHome::new().unwrap();
+    let fake = FAKE_CLAUDE.install_script(
+        &home.path().join("fake-claude"),
+        &binary,
+        "session_commands_held.json",
+    );
+    let path = acp_e2e::path_with_fake(&fake.bin_dir);
+    let session = start_claude_session(&home, &binary, &path, "hello claude");
+    let size = PtySize { rows: 40, cols: 80 };
+    let plan = RhoLaunchPlan::matrix(&binary, &home, size)
+        .with_env("PATH", path)
+        .with_arg("--resume")
+        .with_arg(session);
+    let mut tui = PtyHarness::spawn_named(&plan, "session_engine_commands").unwrap();
+    tui.wait_for_text("rho-claude-commands-first", WAIT)
+        .unwrap();
+
+    // `/code-review`'s long hint is cut, not every row's description.
+    tui.type_text("/co").unwrap();
+    for shown in [
+        "/compact <instructions>",
+        "/code-review [low|medium",
+        "Review the current diff",
+        "open configuration picker",
+    ] {
+        tui.wait_for_text(shown, WAIT).unwrap();
+    }
+    tui.type_text("ntext").unwrap();
+    tui.wait_for_text("Show current context usage", WAIT)
+        .unwrap();
+    tui.inject_key(&Key::Enter).unwrap();
+    // The turn hangs until the test ends.
+    tui.wait_for_screen("the agent to take the command", WAIT, |_| {
+        prompts(&fake).len() == 2
+    })
+    .unwrap();
+    tui.submit_text("/compact").unwrap();
+    tui.wait_for_text("Wait for the agent to finish, then send /compact.", WAIT)
+        .unwrap();
+    tui.inject_key(&Key::Ctrl('c')).unwrap();
+    tui.wait_for_text("input cleared", WAIT).unwrap();
+    assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+
+    assert_eq!(prompts(&fake), ["hello claude", "/context"]);
+}
+
+/// The first text of each prompt the scripted agent heard.
+fn prompts(agent: &acp_e2e::FakeAcpPaths) -> Vec<String> {
+    agent
+        .journal()
+        .iter()
+        .filter(|entry| entry["request"]["method"] == "session/prompt")
+        .filter_map(|entry| {
+            let text = &entry["request"]["params"]["prompt"][0]["text"];
+            text.as_str().map(str::to_owned)
+        })
+        .collect()
+}
+
 fn clear_composer(tui: &mut PtyHarness, typed: &str) {
     for _ in typed.chars() {
         tui.inject_key(&Key::Backspace).unwrap();

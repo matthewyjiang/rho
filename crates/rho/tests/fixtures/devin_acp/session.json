@@ -1,6 +1,13 @@
 {
   "turns": [],
   "v2": {
+    "commands": [
+      {
+        "type": "command",
+        "name": "ask",
+        "description": "Ask a question without changing files"
+      }
+    ],
     "config_options": [
       {
         "configId": "org_id",

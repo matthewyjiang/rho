@@ -569,15 +569,15 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho triggers add <NAME> <PROMPT>... [--every TIME\|--at HH:MM] [--check COMMAND] [--session ID] [--daily-limit COUNT] [--agent NAME] [--permission-mode MODE]` | Add a trigger, or replace the one of its name. Each run gets a new session in the current folder, or goes to the one `--session` names. `--daily-limit` sets [how often it may run](/tools-workspace/triggers#let-one-run-more-often), which only a person can. `--agent` and `--permission-mode` say [what each new session opens as](/tools-workspace/triggers#choose-the-agent-and-the-mode). From a session's shell, it is [that agent's](/tools-workspace/triggers#what-an-agent-may-do). |
 | `rho triggers run <NAME> [--stdin]` | Run a trigger now. `--stdin` sends the text on stdin with the prompt and skips the check. |
 | `rho triggers pause\|resume\|rm <NAME>` | Stop a trigger from running by itself, let it run again, or remove it. |
-| `rho bot [--json]` | Show the machine's [bot](/bot), its Discord channels, and who has access. |
-| `rho bot add --name <NAME> [--face FACE]` | Add a bot that lives in Rho, without Discord. |
-| `rho bot add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
-| `rho bot chat` | Open your private chat with the bot in the terminal. |
-| `rho bot set [--name NAME] [--face FACE]` | Change the bot's name or face. |
-| `rho bot channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
-| `rho bot access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
-| `rho bot can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
-| `rho bot rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
+| `rho bot [--json]` or `rho bot list [--json]` | List the machine's [bots](/bot#choose-a-bot), their IDs, Discord channels and access. With several bots, choose one by ID before the subcommand, not by name. |
+| `rho bot add --name <NAME> [--face FACE]` | Create a bot without Discord. Repeat to add another. |
+| `rho bot [--id ID] add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
+| `rho bot [--id ID] chat` | Open your private chat with the bot in the terminal. |
+| `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. |
+| `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
+| `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
+| `rho bot [--id ID] can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
+| `rho bot [--id ID] rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |
 | `rho browser install` | Download the pinned chrome-headless-shell into `~/.rho/browser/`, verify it, and start it once to check that it runs here; with `[browser] executable` set, check that browser instead. When it cannot start, the error names the cause and the fix. See [Browser](/configuration#browser). |
 | `rho doctor [--json]` | Run the same setup diagnostics as the interactive `/doctor` overlay and print a text report (or one JSON document). Root `--provider`, `--model`, `--auth`, and `--reasoning` apply to this invocation the same way they do for `rho run`. It also checks the [daemon](/daemon#checking-the-daemon) without starting one. Exits with status 1 when any check fails; warnings exit 0. |

@@ -33,7 +33,7 @@ pub(crate) use overrides::{BackgroundWork, BeforeSpawn, CliSessionOverrides};
 pub(crate) use probe::run_bounded_command_with_timeout;
 pub(crate) use probe::PROBE_OUTPUT_CAP_BYTES;
 pub(crate) use probe::{run_bounded_probe, run_bounded_probe_in, BoundedOutput, ProbeError};
-pub(crate) use prompt::{CliPrompt, PromptBlock};
+pub(crate) use prompt::{CliPrompt, PromptBlock, PromptKind};
 pub(crate) use stderr_tail::StderrTail;
 #[cfg(all(test, unix))]
 pub(crate) use stderr_tail::MAX_STDERR_BYTES;
