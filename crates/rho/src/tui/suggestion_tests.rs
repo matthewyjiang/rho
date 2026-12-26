@@ -85,8 +85,12 @@ fn a_suggestion_waits_for_an_empty_box_and_an_idle_session() {
         }),
         ("a running turn", App::begin_provider_turn_ui),
         ("a queued message", |app| {
-            let next =
-                QueuedMessage::new(TurnId::new("next"), "next", /*attachments*/ 0, None);
+            let next = QueuedMessage::new(
+                TurnId::new("next"),
+                "next",
+                /*attachments*/ 0,
+                /*from*/ None,
+            );
             let queue = SessionQueue::new(/*held*/ true, vec![next], /*problem*/ None);
             app.pending.set_queue(queue);
         }),
