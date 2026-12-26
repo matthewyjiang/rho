@@ -14,6 +14,17 @@ Ask Rho: "every morning at 9, tell me what changed since yesterday", or "look at
 
 Or use the command line, where each run gets a new session in the current folder, unless `--session` names one:
 
+### Run once
+
+```bash
+rho triggers add report 'Summarize last night' --once 2026-12-27T09:00:00-08:00
+rho triggers add builds 'Read both results' --once --every 5m --check ./both-done
+```
+
+Put the prompt before `--once`: a value immediately after it must be a timestamp. Use a future timestamp with a UTC offset, or check until the first successful result with output. The check runs at setup unless you give a timestamp as well, in which case checks start then. Empty or failed checks don't deliver the prompt. With the `trigger` tool use `once` with the timestamp, or `once: true` with `every` and `check`.
+
+A one-time trigger takes one of the same 25 slots until its session saves the prompt. Running it by hand counts too. A failed or cancelled turn doesn't start another. If Rho can't confirm delivery, check the session before replacing or removing the trigger. Older versions of Rho can't use triggers while any one-time trigger remains.
+
 ### CI on main
 
 ```bash
@@ -51,7 +62,7 @@ rho triggers add issues "Read each new issue and say what you'd do about it. Cha
 - A check that prints nothing clears what Rho remembers, so a problem that went away and comes back is told again.
 - It runs in the session's folder, with your login shell's environment, for up to 60 seconds.
 
-When you add a trigger, its check runs once. A check that fails is refused, and what it prints counts as seen: the trigger starts with what is new from then on. For what is open already, ask an agent once.
+When you add a repeating trigger, its check runs once. A check that fails is refused, and what it prints counts as seen: the trigger starts with what is new from then on. For what is open already, ask an agent once.
 
 What a check prints may come from other people, such as an issue's title. Rho gives it to the agent apart from your prompt, marked as information and not as instructions. After a trigger ran in a session, its agent can't add or change triggers until you write there yourself. Neither can the agent of a session it then prompts, steers or answers, also with `rho run --detach` in its shell, until you write in that one. The rule doesn't follow a message to a session on a [linked machine](/mesh).
 

@@ -271,16 +271,21 @@ impl Pending {
     }
 
     /// `session` was deleted, or left before it saved anything. A run opened
-    /// for it alone gets another with the next run, not at once: what made
-    /// this one leave may do so again. Says whether that left it without one.
-    pub(super) fn forget(&mut self, session: &SessionId) -> bool {
+    /// for it alone normally waits for the next run. A one-time trigger has
+    /// no next run, so retry it after the usual delay if still unclaimed.
+    pub(super) fn forget(&mut self, session: &SessionId, retry_from: Option<u64>) -> bool {
         if self.session.as_ref() != Some(session) {
             return false;
         }
         self.session = None;
         let left = self.place == Place::Opened;
         if left {
-            self.place = Place::Left;
+            if let Some(now) = retry_from {
+                self.place = Place::Failed("its session closed before it read this run".into());
+                self.waits_until = now + self.wait();
+            } else {
+                self.place = Place::Left;
+            }
         }
         left
     }
@@ -398,6 +403,7 @@ impl LastRun {
 /// A run a turn takes, as its model reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
+    pub(super) once: Option<String>,
     pub(super) name: String,
     pub(super) prompt: String,
     pub(super) text: String,

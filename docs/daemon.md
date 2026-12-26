@@ -240,7 +240,7 @@ A session's agent can watch pull requests with the [pull request tools](/tools-w
 
 The daemon reads the watched pull requests with `gh` on its own machine every 60 seconds: a short summary of each, batched per host, then a full read of each one that changed or went 10 minutes without one. On a host with a [forge adapter](/integrations/forge-adapters) it reads through that instead.
 
-For git.cafe, the daemon reads pull requests directly over HTTPS. Public repositories need no setup. For private repositories, set `GITCAFE_TOKEN` in the daemon's login environment and restart the daemon. On Windows, start `rho daemon run` in the shell with the token instead of letting a client start it. An explicit [forge entry](/configuration#source-control-forges) overrides the built-in provider.
+For git.cafe the daemon runs `cafe`; for gitea.com and codeberg.org it runs `tea`. [Sign in with the CLI](/configuration#source-control-forges) on the daemon machine. An explicit forge entry overrides the built-in provider.
 
 For gitlab.com, the daemon looks for `glab` on the login `PATH`. Sign in there with `glab auth login --hostname gitlab.com`. An explicit [forge entry](/configuration#source-control-forges) takes precedence.
 

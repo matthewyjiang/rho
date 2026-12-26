@@ -52,6 +52,10 @@ pub(crate) enum Refused {
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
     UnknownKind,
+    #[error("once needs a future timestamp, or a check and interval, and no daily limit")]
+    Once,
+    #[error("this one-time trigger already has a result waiting for delivery")]
+    AlreadyWaiting,
     #[error("no trigger is named `{0}`")]
     NotFound(String),
     /// Another trigger than the one a person allowed.
@@ -117,6 +121,11 @@ pub(crate) struct Saved {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub(super) trigger: Trigger,
+    /// One identity for the schedule, its winning result and the receipt in the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) once: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) claimed: Option<SessionId>,
     /// Where its check runs: its session's folder, or the one its new
     /// sessions open in.
     pub(super) folder: PathBuf,
@@ -179,6 +188,7 @@ fn known_or_strictest<'de, D: Deserializer<'de>>(
 /// A check to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Check {
+    pub(super) once: Option<String>,
     pub(super) name: String,
     pub(super) command: String,
     pub(super) folder: PathBuf,
@@ -214,6 +224,11 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
     if !MAY_RUN_A_DAY.contains(&runs_a_day(trigger)) {
         return Err(Refused::DailyLimit);
     }
+    if matches!(trigger.when, Some(TriggerTime::Once { every_seconds, .. })
+        if trigger.daily_limit.is_some() || trigger.check.is_some() != every_seconds.is_some())
+    {
+        return Err(Refused::Once);
+    }
     schedule(trigger.when.as_ref())
 }
 
@@ -225,6 +240,20 @@ fn schedule(when: Option<&TriggerTime>) -> Result<Option<Schedule>, Refused> {
         }
         Some(TriggerTime::Every { seconds }) => {
             Some(Schedule::Every(std::time::Duration::from_secs(*seconds)))
+        }
+        Some(TriggerTime::Once { at, every_seconds }) => {
+            if every_seconds.is_some_and(|seconds| seconds < SHORTEST_EVERY) {
+                return Err(Refused::TooOften);
+            }
+            match at {
+                Some(at) => Some(Schedule::Once {
+                    at: *at,
+                    every: every_seconds.map(std::time::Duration::from_secs),
+                }),
+                None => Some(Schedule::Every(std::time::Duration::from_secs(
+                    every_seconds.ok_or(Refused::Once)?,
+                ))),
+            }
         }
         Some(TriggerTime::Daily { at }) => NaiveTime::parse_from_str(at, "%H:%M")
             .map(|at| Some(Schedule::Daily(at)))
@@ -247,6 +276,9 @@ impl Record {
     /// added by the agent with the rights `adder`, or by a person.
     pub(super) fn new(trigger: Trigger, folder: PathBuf, adder: Option<&Rights>, now: u64) -> Self {
         Self {
+            once: matches!(trigger.when, Some(TriggerTime::Once { .. }))
+                .then(|| uuid::Uuid::new_v4().to_string()),
+            claimed: None,
             trigger,
             folder,
             added_by: adder.map(|adder| adder.session.clone()),
@@ -276,7 +308,10 @@ impl Record {
     /// Whether `trigger` has this one's check, run in the same place, so
     /// that what is seen stays so.
     pub(super) fn checks_as(&self, trigger: &Trigger) -> bool {
-        self.trigger.check == trigger.check && self.trigger.target == trigger.target
+        self.once.is_none()
+            && !matches!(trigger.when, Some(TriggerTime::Once { .. }))
+            && self.trigger.check == trigger.check
+            && self.trigger.target == trigger.target
     }
 
     /// What this one keeps of the `old` it replaces: its runs, which count
@@ -331,6 +366,15 @@ impl Record {
 
     /// The trigger as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
+        if self.once.is_some() {
+            if self.claimed.is_none() {
+                // An opening alone need not have left a session on disk.
+                if let Some(pending) = &mut self.pending {
+                    pending.session = None;
+                }
+            }
+            return self;
+        }
         self.pending = self.pending.map(Pending::after_restart);
         // Every other run waits again.
         self.tell_not_opened(Problem::GivenUp);
@@ -357,12 +401,16 @@ impl Record {
     /// The schedule it runs on by itself now. What was saved had a valid
     /// one.
     pub(super) fn schedule(&self) -> Option<Schedule> {
+        if self.once.is_some() && self.pending.as_ref().is_some_and(|run| !run.is_to_retry()) {
+            return None;
+        }
         let when = self.trigger.when.as_ref().filter(|_| !self.trigger.paused);
         schedule(when).ok().flatten()
     }
 
     pub(super) fn check(&self, due: Option<u64>) -> Option<Check> {
         self.trigger.check.as_ref().map(|command| Check {
+            once: self.once.clone(),
             name: self.trigger.name.clone(),
             command: command.clone(),
             folder: self.folder.clone(),
@@ -425,8 +473,13 @@ impl Record {
     }
 
     /// `session` is gone.
-    pub(super) fn forget(&mut self, session: &SessionId) {
-        if self.pending.as_mut().is_some_and(|run| run.forget(session)) {
+    pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
+        let retry = (self.once.is_some() && self.claimed.is_none()).then_some(now);
+        if self
+            .pending
+            .as_mut()
+            .is_some_and(|run| run.forget(session, retry))
+        {
             self.tell_not_opened(Problem::Left);
         }
         self.last_run.take_if(|run| &run.session == session);
@@ -490,6 +543,7 @@ impl Record {
         };
         let pending = self.pending.as_mut()?;
         Some(Run {
+            once: self.once.clone(),
             name: self.trigger.name.clone(),
             prompt: self.trigger.prompt.clone(),
             text: pending.take(),
@@ -611,6 +665,9 @@ impl Record {
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {
+        if self.claimed.is_some() {
+            return Some(TriggerHold::NotOpened { message: "Delivery unconfirmed. Check the session before replacing or removing this trigger.".into() });
+        }
         if let Some(message) = self.check_failed.clone() {
             return Some(TriggerHold::CheckFailed { message });
         }

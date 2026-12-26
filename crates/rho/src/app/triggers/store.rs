@@ -21,6 +21,7 @@ const PROTECTED: u32 = 2;
 #[serde(rename_all = "snake_case")]
 enum Requirement {
     TriggerLimits,
+    TriggerOnce,
 }
 
 pub(super) struct Store {
@@ -75,7 +76,14 @@ impl Store {
             PROTECTED => !file.requires.is_empty() && file.saved_at.is_some(),
             _ => false,
         };
-        if !valid || file.book.has_unknown_kind() {
+        if !valid
+            || file.book.has_unknown_kind()
+            || file.book.has_once()
+                != file
+                    .requires
+                    .iter()
+                    .any(|req| matches!(req, Requirement::TriggerOnce))
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
@@ -85,7 +93,7 @@ impl Store {
             ));
         }
         // Upgrade before publishing any work, even if no trigger runs or changes.
-        if file.version == ORIGINAL && file.book.requires_v2() {
+        if file.version == ORIGINAL && file.book.requires_trigger_limits() {
             self.save(&file.book)?;
         }
         Ok((file.book.after_restart(), file.saved_at))
@@ -94,14 +102,17 @@ impl Store {
     /// Replaces the file. Flushed, as a run no session took yet must survive
     /// a crash.
     pub(super) fn save(&self, book: &Book) -> io::Result<()> {
-        let protected = book.requires_v2();
+        let mut requires = Vec::new();
+        if book.requires_trigger_limits() {
+            requires.push(Requirement::TriggerLimits);
+        }
+        if book.has_once() {
+            requires.push(Requirement::TriggerOnce);
+        }
+        let protected = !requires.is_empty();
         let file = FileOut {
             version: if protected { PROTECTED } else { ORIGINAL },
-            requires: if protected {
-                vec![Requirement::TriggerLimits]
-            } else {
-                Vec::new()
-            },
+            requires,
             saved_at: protected.then(SystemTime::now),
             book,
         };

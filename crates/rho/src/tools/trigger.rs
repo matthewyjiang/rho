@@ -49,7 +49,7 @@ and `list` shows them all.
 
 With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
 there are none. So have it print one line for each thing worth waking for, with an id in it, and \
-exit 0. `add` runs it once and returns what it printed, which counts as seen.";
+exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,11 +70,19 @@ struct Arguments {
     prompt: Option<String>,
     every: Option<String>,
     at: Option<String>,
+    once: Option<Once>,
     check: Option<String>,
     session: Option<String>,
     workspace: Option<PathBuf>,
     agent: Option<String>,
     permission_mode: Option<PermissionMode>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum Once {
+    First(bool),
+    Timestamp(String),
 }
 
 /// A call whose arguments hold together.
@@ -138,6 +146,8 @@ fn refused(refused: Refused) -> ToolError {
             ToolErrorKind::PolicyDenied
         }
         Refused::Name
+        | Refused::Once
+        | Refused::AlreadyWaiting
         | Refused::NoPrompt
         | Refused::TooOften
         | Refused::DailyLimit
@@ -224,8 +234,14 @@ impl TriggerTool {
                 )),
             };
         let mut trigger = Trigger::new(name, arguments.prompt.unwrap_or_default(), target);
+        let once = match &arguments.once {
+            None => None,
+            Some(Once::First(true)) => Some(None),
+            Some(Once::Timestamp(at)) => Some(Some(at.as_str())),
+            Some(Once::First(false)) => return Err(invalid("use `once: true` or omit `once`")),
+        };
         trigger.when =
-            time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
+            time_of(arguments.every.as_deref(), arguments.at.as_deref(), once).map_err(invalid)?;
         trigger.check = arguments.check;
         (trigger.agent, trigger.permission_mode) = (arguments.agent, arguments.permission_mode);
         // One a person paused stays so.
@@ -411,9 +427,13 @@ impl Tool for TriggerTool {
                         "type": "string",
                         "description": "For `add`: what the session is told each time.",
                     },
+                    "once": {
+                        "anyOf": [{"type": "string"}, {"const": true}],
+                        "description": "For `add`: deliver once at an RFC 3339 timestamp with offset, or use true with `every` and `check` for the first nonempty result. A timestamp with both starts checks then. Not with `at`.",
+                    },
                     "every": {
                         "type": "string",
-                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With neither `every` nor `at`, it runs only by `run`.",
+                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With none of `once`, `every` or `at`, it runs only by `run`.",
                     },
                     "at": {
                         "type": "string",

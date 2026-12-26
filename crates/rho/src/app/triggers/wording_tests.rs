@@ -17,7 +17,9 @@ fn a_time_reads_back_as_it_was_written() {
         ((Some("1h"), Some("09:00")), None),
     ];
     for ((every, at), shown) in cases {
-        let read = time_of(every, at).ok().map(|time| when(time.as_ref()));
+        let read = time_of(every, at, /*once*/ None)
+            .ok()
+            .map(|time| when(time.as_ref()));
         assert_eq!(read.as_deref(), shown, "{every:?} {at:?}");
     }
 }

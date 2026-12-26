@@ -284,6 +284,7 @@ impl SessionRuntime {
             state: self.durable_state(),
             subagents: self.built.tools.subagents().cloned(),
             report: self.starter_report().cloned(),
+            triggers: self.built.tools.triggers().cloned(),
             read_ends: ReadEnds {
                 processes: self.built.tools.processes().cloned(),
                 subagents: self.built.tools.subagents().cloned(),
@@ -347,6 +348,9 @@ impl SessionRuntime {
         self.started_sessions.commit(snapshot, |snapshot| {
             stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
+        if let Some(triggers) = &store.triggers {
+            triggers.saved(&pending.rows);
+        }
         store.lock_display().mark_written(pending);
         store.read_ends.notices_saved();
         Ok(())
@@ -607,6 +611,7 @@ struct CheckpointStore {
     /// anything makes the turn go on past it.
     report: Option<StarterReport>,
     /// The ends of the session's work that the saves settle.
+    triggers: Option<crate::app::triggers::TriggerInbox>,
     read_ends: ReadEnds,
     /// Never held while a save writes: the run's pump and whoever steers the
     /// turn take it on async workers. So only the turn's order keeps its
@@ -637,6 +642,9 @@ impl CheckpointStore {
             self.state.started_sessions.commit(snapshot, |snapshot| {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
+            if let Some(triggers) = &self.triggers {
+                triggers.saved(&pending.rows);
+            }
             self.lock_display().mark_written(pending);
             // No call runs during a save, so it has every answer.
             self.read_ends.conversation_saved();
