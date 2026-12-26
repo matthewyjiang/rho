@@ -164,3 +164,39 @@ async fn two_approvals_cannot_commit_the_same_linked_session() {
     assert_eq!(competing(), Err(Refused::OtherWork));
     assert!(first.has_work_of(session) && !second.has_work_of(session));
 }
+
+// Covers: adoption silently replacing a working legacy chat, its Discord
+// access and pending questions, or its memory with those of a new bot.
+// Owner: registry persistence
+#[tokio::test]
+async fn legacy_record_keeps_its_conversations_and_access_in_place() {
+    use super::super::{memory::FILE, test_support::{CHANNEL, JOHN}};
+    let fake = Fake::start().await;
+    let old = fake.in_channel().await;
+    let shared = tempfile::tempdir().unwrap();
+    old.set_can_read(CHANNEL, shared.path(), /*allowed*/ true).unwrap();
+    old.set_level(CHANNEL, JOHN, rho_protocol::BotLevel::Work).await.unwrap();
+    old.set_chat(&rho_sdk::SessionId::new()).unwrap();
+    old.set_session(CHANNEL, "legacy-channel").unwrap();
+    fake.asks_for_work(&old, "Legacy request");
+    let folder = old.chat_folder();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(FILE), "old memory").unwrap();
+    let before = old.state().record.clone();
+    fs::write(fake.file(), serde_json::to_vec(&before).unwrap()).unwrap();
+    drop(old);
+    let registry = BotRegistry::new(fake.bots());
+    let id = registry.single().unwrap().id();
+    let other = registry.create("Robin", BotFace::Cat, /*additional*/ true).unwrap();
+    assert!(!other.chat_folder().join(FILE).exists());
+    assert!(other.open_approvals().is_empty());
+    drop(registry);
+    let restarted = BotRegistry::new(fake.bots());
+    let same = restarted.get(id).unwrap();
+    assert_eq!(&same.state().record, &before);
+    assert_eq!(same.chat_folder(), folder);
+    assert_eq!(fs::read_to_string(folder.join(FILE)).unwrap(), "old memory");
+    assert_eq!(same.open_approvals().len(), 1);
+    assert!(fake.has_token());
+    assert!(same.api().await.is_ok());
+}
