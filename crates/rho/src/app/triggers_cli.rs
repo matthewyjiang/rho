@@ -54,19 +54,6 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             agent,
             permission_mode,
         } => {
-            // Clap takes a prompt immediately after bare --once as its optional
-            // timestamp. With no other prompt, a valid time still needs one.
-            let (once, prompt) = match (once, prompt.is_empty()) {
-                (Some(Some(word)), true)
-                    if every.is_some()
-                        && check.is_some()
-                        && chrono::DateTime::parse_from_rfc3339(&word).is_err() =>
-                {
-                    (Some(None), word)
-                }
-                (_, true) => anyhow::bail!("give the trigger a prompt before --once"),
-                (once, false) => (once, prompt.join(" ")),
-            };
             if once.is_some() {
                 needs(
                     client,
@@ -95,7 +82,7 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
                 },
                 None => TriggerTarget::Workspace { path: folder },
             };
-            let mut trigger = Trigger::new(name, prompt, target);
+            let mut trigger = Trigger::new(name, prompt.join(" "), target);
             trigger.when = time_of(
                 every.as_deref(),
                 at.as_deref(),

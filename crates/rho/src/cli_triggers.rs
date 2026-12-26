@@ -24,7 +24,7 @@ pub enum TriggersCommand {
         name: String,
         /// What the session is told each time. Multiple words are joined
         /// with spaces.
-        #[arg(value_name = "PROMPT", required_unless_present = "once", num_args = 1..)]
+        #[arg(value_name = "PROMPT", required = true, num_args = 1..)]
         prompt: Vec<String>,
         /// Run it this often, such as 5m, 1h or 1day; at most once a minute.
         #[arg(long, value_name = "TIME", conflicts_with = "at")]
@@ -33,6 +33,7 @@ pub enum TriggersCommand {
         #[arg(long, value_name = "HH:MM")]
         at: Option<String>,
         /// Deliver once at a timestamp with offset, or on the first result of --check with --every.
+        /// Put the prompt before --once. A value immediately after --once is always a timestamp.
         #[arg(long, num_args = 0..=1, value_name = "TIMESTAMP", conflicts_with_all = ["at", "daily_limit"])]
         once: Option<Option<String>>,
         /// Run this shell command first, for up to 60 seconds. Lines it did

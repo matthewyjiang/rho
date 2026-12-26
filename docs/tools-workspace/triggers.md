@@ -21,7 +21,7 @@ rho triggers add report 'Summarize last night' --once 2026-12-27T09:00:00-08:00
 rho triggers add builds 'Read both results' --once --every 5m --check ./both-done
 ```
 
-Use a future timestamp with a UTC offset, or check until the first successful result with output. The check runs at setup unless you give a timestamp as well, in which case checks start then. Empty or failed checks don't deliver the prompt. With the `trigger` tool use `once` with the timestamp, or `once: true` with `every` and `check`.
+Put the prompt before `--once`: a value immediately after it must be a timestamp. Use a future timestamp with a UTC offset, or check until the first successful result with output. The check runs at setup unless you give a timestamp as well, in which case checks start then. Empty or failed checks don't deliver the prompt. With the `trigger` tool use `once` with the timestamp, or `once: true` with `every` and `check`.
 
 A one-time trigger takes one of the same 25 slots until its session saves the prompt. Running it by hand counts too. A failed or cancelled turn doesn't start another. If Rho can't confirm delivery, check the session before replacing or removing the trigger. Older versions of Rho can't use triggers while any one-time trigger remains.
 
