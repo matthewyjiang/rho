@@ -58,6 +58,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
     let cases = [
+        ("AfterLogout", reads_as(unseen(), AfterLogout::Unknown)),
         ("AgentAccess", reads_as(unseen(), AgentAccess::Unknown)),
         (
             "AgentModelPolicy",
@@ -519,6 +520,10 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
         ("Selection", reads_as(unseen(), Selection::Unknown)),
+        (
+            "ServiceStatus",
+            reads_as(json!({"state":"new"}), ServiceStatus::Unknown),
+        ),
         (
             "SessionActivity",
             reads_as(unseen(), SessionActivity::Unknown),

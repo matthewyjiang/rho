@@ -118,9 +118,29 @@ pub(crate) fn acquire(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
     }
 }
 
+/// Takes the daemon lock once every other daemon of the home let go of it,
+/// blocking for as long as that takes. The kernel wakes one waiter at the
+/// moment the lock is free.
+pub(super) fn acquire_waiting(paths: &DaemonPaths) -> Result<DaemonLock, LockError> {
+    paths.prepare_state_dir()?;
+    let file = open_lock_file(&paths.lock)?;
+    loop {
+        match FileExt::lock_exclusive(&file) {
+            Ok(()) => return Ok(DaemonLock { file }),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(source) => {
+                return Err(LockError::Io {
+                    path: paths.lock.clone(),
+                    source,
+                })
+            }
+        }
+    }
+}
+
 /// Tries `lock` again while it is contended, until [`FORK_HOLD_WAIT`]
 /// passed, then returns how it went (see [`acquire`]).
-fn past_forks(mut lock: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+pub(super) fn past_forks(mut lock: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let started = Instant::now();
     loop {
         match lock() {
@@ -181,7 +201,7 @@ impl AsRef<File> for DaemonLock {
 /// Whether taking a lock failed because another handle holds it. `fs2`
 /// reports that as `WouldBlock` on Unix and as the raw lock-violation error
 /// on Windows.
-fn is_contended(error: &io::Error) -> bool {
+pub(super) fn is_contended(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::WouldBlock
         || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
@@ -211,15 +231,20 @@ pub(crate) fn is_held(paths: &DaemonPaths) -> Result<bool, LockError> {
     }
 }
 
-/// Polls until no daemon holds the lock. Returns the time waited, or `None`
-/// if the lock was still held at `timeout`.
+/// Polls until the daemon that ran as `pid` let go of the lock: it is free,
+/// or another daemon's by now, as the service's process waits for it and
+/// takes it at once. Returns the time waited, or `None` if that daemon still
+/// held it at `timeout`.
 pub(crate) async fn wait_until_released(
     paths: &DaemonPaths,
+    pid: u32,
     timeout: Duration,
 ) -> Result<Option<Duration>, LockError> {
     let started = Instant::now();
     loop {
-        if !is_held(paths)? {
+        // A daemon removes its record before it lets go, and one that takes
+        // over writes its own.
+        if !is_held(paths)? || read_record(paths).is_some_and(|record| record.pid != pid) {
             return Ok(Some(started.elapsed()));
         }
         if started.elapsed() >= timeout {
@@ -306,7 +331,7 @@ pub(crate) fn terminate_recorded_daemon(paths: &DaemonPaths) -> anyhow::Result<O
     Ok(Some(record.pid))
 }
 
-fn open_lock_file(path: &Path) -> Result<File, LockError> {
+pub(super) fn open_lock_file(path: &Path) -> Result<File, LockError> {
     platform::open_lock_file(path).map_err(|source| LockError::Io {
         path: path.to_path_buf(),
         source,

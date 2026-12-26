@@ -382,6 +382,28 @@ pub trait HostService: Send + Sync {
         unsupported(DAEMON_UPDATE_CHECK)
     }
 
+    /// Answers `rho/daemon/service/on`: once rho's own service on the
+    /// machine is installed and on.
+    fn service_on(
+        &self,
+        caller: Caller,
+        params: DaemonServiceOnParams,
+    ) -> impl Future<Output = Result<DaemonServiceOnResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_SERVICE_ON)
+    }
+
+    /// Answers `rho/daemon/service/off`: once it is off, with the daemon
+    /// and its sessions still running.
+    fn service_off(
+        &self,
+        caller: Caller,
+        params: DaemonServiceOffParams,
+    ) -> impl Future<Output = Result<DaemonServiceOffResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(DAEMON_SERVICE_OFF)
+    }
+
     /// Answers `rho/runtime/install`: once the program `params`' runtime
     /// runs is installed on the machine and runs, or why it is not. The
     /// install goes on when `caller`'s connection ends.
@@ -585,6 +607,8 @@ pub(crate) enum HostCall {
     Update(DaemonUpdateParams),
     UpdateResult(DaemonUpdateResultParams),
     UpdateCheck(DaemonUpdateCheckParams),
+    ServiceOn(DaemonServiceOnParams),
+    ServiceOff(DaemonServiceOffParams),
     InstallRuntime(RuntimeInstallParams),
     RuntimeSignInStatus(RuntimeSignInStatusParams),
     RuntimeLoginCode(RuntimeLoginCodeParams),
@@ -600,7 +624,9 @@ impl HostCall {
     pub(crate) const PREFIX: &str = "rho/host/";
 
     /// The host calls named outside a host prefix.
-    const ELSEWHERE: [&str; 6] = [
+    const ELSEWHERE: [&str; 8] = [
+        DAEMON_SERVICE_ON,
+        DAEMON_SERVICE_OFF,
         DAEMON_UPDATE,
         DAEMON_UPDATE_RESULT,
         DAEMON_UPDATE_CHECK,
@@ -642,6 +668,8 @@ impl HostCall {
             | Self::Update(_)
             | Self::UpdateResult(_)
             | Self::UpdateCheck(_)
+            | Self::ServiceOn(_)
+            | Self::ServiceOff(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeSignInStatus(_)
             | Self::RuntimeLoginCode(_)
@@ -678,6 +706,8 @@ impl HostCall {
             DAEMON_UPDATE_CHECK => {
                 decode_params::<DaemonUpdateCheckMethod>(params).map(Self::UpdateCheck)
             }
+            DAEMON_SERVICE_ON => decode_params::<DaemonServiceOn>(params).map(Self::ServiceOn),
+            DAEMON_SERVICE_OFF => decode_params::<DaemonServiceOff>(params).map(Self::ServiceOff),
             RUNTIME_INSTALL => {
                 decode_params::<RuntimeInstallMethod>(params).map(Self::InstallRuntime)
             }
@@ -750,6 +780,12 @@ impl HostCall {
             ),
             Self::UpdateCheck(params) => {
                 encode_result::<DaemonUpdateCheckMethod>(&host.update_check(caller, params).await?)
+            }
+            Self::ServiceOn(params) => {
+                encode_result::<DaemonServiceOn>(&host.service_on(caller, params).await?)
+            }
+            Self::ServiceOff(params) => {
+                encode_result::<DaemonServiceOff>(&host.service_off(caller, params).await?)
             }
             Self::InstallRuntime(params) => {
                 encode_result::<RuntimeInstallMethod>(&host.install_runtime(caller, params).await?)

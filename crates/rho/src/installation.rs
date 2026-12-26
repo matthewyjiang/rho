@@ -8,8 +8,8 @@ use std::{
 
 #[path = "installation_mise.rs"]
 mod mise;
-pub(crate) use mise::mise_tool;
 use mise::{mise_install_path, mise_installs_roots};
+pub(crate) use mise::{mise_latest, mise_tool, same_mise_tool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScoopInstallScope {

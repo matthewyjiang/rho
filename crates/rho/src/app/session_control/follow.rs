@@ -149,14 +149,18 @@ impl Attached {
         };
         let (observer, response) = match via {
             Via::Own(connect) => {
-                let connection = match connect {
+                let (connection, observed) = match connect {
                     Connect::Reach(reach) => {
-                        daemon_cli::connect_with(reach, ConnectAs::Agent).await?
+                        let connection = daemon_cli::connect_with(reach, ConnectAs::Agent).await?;
+                        let observed = connection.client.request::<SessionObserve>(&params).await;
+                        (connection, observed)
                     }
-                    Connect::Restarted => daemon_cli::connect_restarted(ConnectAs::Agent).await?,
+                    Connect::Restarted => {
+                        daemon_cli::request_restarted::<SessionObserve>(ConnectAs::Agent, &params)
+                            .await?
+                    }
                 };
-                let response = connection.client.request::<SessionObserve>(&params).await?;
-                (Observer::Own(Box::new(connection)), response)
+                (Observer::Own(Box::new(connection)), observed?)
             }
             Via::Link { machine, link } => {
                 let route = link

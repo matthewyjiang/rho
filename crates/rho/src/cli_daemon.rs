@@ -74,6 +74,11 @@ pub enum DaemonCommand {
     /// attaches to its session again. Starts the daemon when none is
     /// running.
     Restart,
+    /// Keep rho running, also after a reboot.
+    Service {
+        #[command(subcommand)]
+        command: DaemonServiceCommand,
+    },
     /// Expose the local daemon's `rho-protocol` over HTTP WebSockets (`GET /ws`)
     /// so clients on hosts that cannot use SSH can reach it.
     ///
@@ -103,6 +108,14 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonPushCommand,
     },
+}
+
+#[derive(Subcommand, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonServiceCommand {
+    /// Turn the service on.
+    On,
+    /// Turn the service off.
+    Off,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]

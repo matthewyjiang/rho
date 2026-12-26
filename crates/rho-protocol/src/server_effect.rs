@@ -295,6 +295,8 @@ impl HostCall {
             | Self::UpdateResult(_)
             | Self::InstallRuntime(_)
             | Self::RuntimeLoginCode(_)
+            | Self::ServiceOn(_)
+            | Self::ServiceOff(_)
             | Self::Shell(_) => Effect::Changes,
             Self::Fs(call) => call.effect(),
             Self::Git(call) => call.effect(),

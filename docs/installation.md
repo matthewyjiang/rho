@@ -116,14 +116,14 @@ rm ~/.local/bin/rho
 
 ## The daemon and services
 
-Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. The one optional service, a [systemd unit or LaunchAgent](/daemon#running-as-a-service) for `rho mcp serve --http`, is one you save yourself.
+Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. To keep Rho running, also after a reboot, run [`rho daemon service on`](/daemon#running-as-a-service).
 
 What an update does to a running daemon depends on how you installed Rho:
 
 | Install method | After `rho update` |
 | --- | --- |
 | `install.sh`, a release archive on macOS or Linux, `cargo install`, the Arch `PKGBUILD`, or the Fedora RPM | The daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. `rho update` reports the restart or what the daemon waits for. |
-| mise | `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. |
+| mise | With [`rho daemon service on`](/daemon#running-as-a-service), the daemon restarts on the new version once no work would be cut short. Without it, `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. |
 | Scoop | `rho update` stops an idle daemon and prints the update command to run. An update through the daemon runs that command itself (see below). The daemon runs from a copy under `~/.rho/daemon/bin`, so `scoop update` works while it runs, and the next `rho` command replaces the old daemon once it is idle. Scoop still skips Rho while a `rho` session or other `rho` command runs, so close those first. Updating from 3.3.0 or earlier also needs `rho daemon stop` first, because those daemons run from Scoop's app directory. |
 | `install.ps1` or a release archive on Windows | `rho update` replaces `rho.exe` itself ([`rho update`](/automation-cli#rho-update)), and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. Installing with `install.ps1` again still needs `rho daemon stop` first. |
 
@@ -134,7 +134,7 @@ A frontend can also ask the daemon to update Rho on its machine ([`rho/daemon/up
 - Scoop skips Rho while any program runs from Scoop's Rho folder, such as a `rho` session, the [bridge](/bridge) (`rho daemon serve --http`), or a daemon you started there with `rho daemon run`. The daemon checks first. While one runs, the update answers with the command, as for a terminal, and its output names each program holding the folder. Close them and update again.
 - A global Scoop install (`scoop install -g`) needs `scoop update -g rho` from an administrator's terminal, because Scoop refuses to update a global app without admin rights. The daemon doesn't ask for elevation, so it answers with that command instead.
 
-`rho uninstall` stops the daemon, which interrupts running turns, and deletes saved HTTP services (`rho-mcp.service`, `rho-daemon-http.service`, `~/Library/LaunchAgents/dev.rho.mcp.plist`, or `~/Library/LaunchAgents/dev.rho.daemon-http.plist`). `--dry-run` lists what it would remove. Remove a service saved under another name, or installed system-wide, yourself. See [`rho uninstall`](/automation-cli#rho-uninstall).
+`rho uninstall` stops the daemon, which interrupts running turns, and deletes [Rho's service](/daemon#running-as-a-service) and saved HTTP services (`rho-mcp.service`, `rho-daemon-http.service`, `~/Library/LaunchAgents/dev.rho.mcp.plist`, or `~/Library/LaunchAgents/dev.rho.daemon-http.plist`). `--dry-run` lists what it would remove. Remove a service saved under another name, or installed system-wide, yourself. See [`rho uninstall`](/automation-cli#rho-uninstall).
 
 ## Claude Code binary (optional)
 

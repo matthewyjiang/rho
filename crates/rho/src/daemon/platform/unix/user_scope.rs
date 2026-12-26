@@ -85,7 +85,7 @@ pub(super) fn leave_caller_unit(pid: u32, paths: &DaemonPaths) {
 
 /// The path of the cgroup v2 hierarchy in the contents of a
 /// `/proc/<pid>/cgroup` file: the `0::` line's.
-fn unified_path(proc_cgroup: &str) -> Option<&str> {
+pub(super) fn unified_path(proc_cgroup: &str) -> Option<&str> {
     proc_cgroup
         .lines()
         .find_map(|line| line.strip_prefix("0::"))
@@ -112,7 +112,7 @@ fn caller_slice(proc_self_cgroup: &str) -> Option<&str> {
 }
 
 /// Whether a user's systemd manager runs in the control group `component`.
-fn is_user_manager(component: &str) -> bool {
+pub(super) fn is_user_manager(component: &str) -> bool {
     component
         .strip_prefix("user@")
         .and_then(|rest| rest.strip_suffix(".service"))

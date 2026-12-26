@@ -10,7 +10,8 @@ use rho_protocol::{
     BridgeToken, DaemonId, DaemonIdentity, NetworkAddress, NetworkService, NetworkStatus,
 };
 use rho_providers::credentials::{
-    CredentialError, CredentialResult, CredentialStore, MemoryCredentialStore,
+    CredentialError, CredentialResult, CredentialStore, CredentialStoreBackend,
+    MemoryCredentialStore,
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -25,11 +26,15 @@ use tokio_tungstenite::{
 use super::{
     hosted::Hosted,
     record::{ListenAddress, ListenRecord},
-    take_over, NetworkState,
+    take_over, NetworkState, RecordedAddresses,
 };
 use crate::{
     app::{
-        daemon_http::{hosted::HostedBridge, tokens::DaemonTokenSet},
+        daemon_http::{
+            bridge_store,
+            hosted::{HostedBridge, RECHECK_INTERVAL},
+            tokens::DaemonTokenSet,
+        },
         http_upgrade::Drain,
         mcp_server::{
             token_store::{Accounts, StoredSet as _},
@@ -392,4 +397,81 @@ fn an_address_of_any_port_leaves_a_socket_to_the_one_that_names_it() {
     });
 
     assert_eq!(taken, [Some(on[1]), Some(on[0])]);
+}
+
+// Covers: an address still being recorded as the daemon stops, which no one
+// waits for any more, is not recorded after the daemon took them all back.
+// Owner: daemon_listen's `RecordedAddresses`.
+#[tokio::test]
+async fn an_address_is_not_recorded_after_they_were_taken_back() {
+    let home = tempfile::tempdir().unwrap();
+    let recorded = RecordedAddresses {
+        state_dir: home.path().to_owned(),
+        backend: CredentialStoreBackend::File,
+        addresses: Arc::new(Mutex::new(Some(Vec::new()))),
+    };
+    let listening = || bridge_store::recorded(home.path()).unwrap().unwrap();
+    let address = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    recorded.add(address(1)).await.unwrap();
+    let before = listening();
+    recorded.withdraw().await;
+    let withdrawn = listening();
+    assert_ne!(withdrawn, before);
+
+    assert!(recorded.add(address(2)).await.is_err());
+    assert_eq!(listening(), withdrawn);
+}
+
+/// A store that is denied each read, and says so.
+struct DeniedStore(mpsc::UnboundedSender<()>);
+
+impl CredentialStore for DeniedStore {
+    fn get_secret(&self, _: &str) -> CredentialResult<Option<String>> {
+        self.0.send(()).unwrap();
+        Err(CredentialError::StoreUnavailable("denied".to_owned()))
+    }
+
+    fn set_secret(&self, _: &str, _: &str) -> CredentialResult<()> {
+        unreachable!("only read")
+    }
+
+    fn delete_secret(&self, _: &str) -> CredentialResult<bool> {
+        unreachable!("only read")
+    }
+}
+
+// Covers: the daemon's start reads the tokens once on macOS, where each read
+// can bring back a keychain's dialog a person denied; elsewhere it reads
+// them again until it can, so a store unlocked later is noticed.
+// Owner: daemon_http::hosted, whose watch the daemon starts.
+#[tokio::test(start_paused = true)]
+async fn a_denied_keychain_is_not_asked_again() {
+    let home = tempfile::tempdir().unwrap();
+    let (read, mut reads) = mpsc::unbounded_channel();
+    let (pipes, _pipe_listener) = daemon::pipes();
+    let bridge = HostedBridge::new(
+        pipes,
+        Accounts::at(Arc::new(DeniedStore(read)), home.path().to_owned()),
+        home.path().to_owned(),
+        Arc::new(Drain::new()),
+    );
+    let mut count = 0;
+    let two_reads = async {
+        while count < 2 {
+            reads.recv().await.unwrap();
+            count += 1;
+        }
+    };
+
+    tokio::select! {
+        () = two_reads => {}
+        () = Arc::clone(bridge.tokens()).watch("devices", RECHECK_INTERVAL) => {}
+        // Long enough for a second read, if one is to come.
+        () = tokio::time::sleep(2 * RECHECK_INTERVAL) => {}
+    }
+    while reads.try_recv().is_ok() {
+        count += 1;
+    }
+
+    assert_eq!(count, if cfg!(target_os = "macos") { 1 } else { 2 });
 }

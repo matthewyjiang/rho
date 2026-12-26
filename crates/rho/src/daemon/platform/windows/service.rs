@@ -22,7 +22,7 @@ use crate::daemon::service::{Registration, ServiceManager, TASK_FOLDER};
 const TASK_FOLDER_VARIABLE: &str = "RHO_TEST_TASK_FOLDER";
 
 /// The task `unit` by its full path, in [`TASK_FOLDER`].
-fn task_path(unit: &str) -> String {
+pub(super) fn task_path(unit: &str) -> String {
     #[cfg(debug_assertions)]
     if let Ok(folder) = std::env::var(TASK_FOLDER_VARIABLE) {
         return format!("{folder}{unit}");

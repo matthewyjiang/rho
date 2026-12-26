@@ -31,6 +31,7 @@ fn names(names: &[&str]) -> Vec<String> {
 #[test]
 fn row_severity_follows_what_was_observed() {
     use DoctorStatus::{Fail, Info, Ok, Warn};
+    use StartedBy::Client;
 
     let incompatible = |fix, restart: Option<(u64, u64)>| DaemonProcess::Incompatible {
         mismatch: VersionMismatch {
@@ -108,14 +109,14 @@ fn row_severity_follows_what_was_observed() {
         (service_check(&DaemonService::NotInstalled), Info),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: crate::daemon::SYSTEMD_UNIT,
+                unit: crate::daemon::SYSTEMD_UNIT.into(),
                 enabled: true,
             }])),
             Ok,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Systemd {
-                unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
+                unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT.into(),
                 enabled: false,
             }])),
             Warn,
@@ -123,11 +124,11 @@ fn row_severity_follows_what_was_observed() {
         (
             service_check(&DaemonService::Installed(vec![
                 InstalledService::Systemd {
-                    unit: crate::daemon::SYSTEMD_UNIT,
+                    unit: crate::daemon::SYSTEMD_UNIT.into(),
                     enabled: true,
                 },
                 InstalledService::Systemd {
-                    unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT,
+                    unit: crate::daemon::DAEMON_HTTP_SYSTEMD_UNIT.into(),
                     enabled: false,
                 },
             ])),
@@ -135,13 +136,13 @@ fn row_severity_follows_what_was_observed() {
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Launchd {
-                label: crate::daemon::DAEMON_HTTP_LAUNCHD_LABEL,
+                label: crate::daemon::DAEMON_HTTP_LAUNCHD_LABEL.into(),
             }])),
             Ok,
         ),
         (
             service_check(&DaemonService::Installed(vec![InstalledService::Task {
-                name: crate::daemon::DAEMON_HTTP_TASK,
+                name: crate::daemon::DAEMON_HTTP_TASK.into(),
             }])),
             Ok,
         ),
@@ -149,30 +150,42 @@ fn row_severity_follows_what_was_observed() {
             service_check(&DaemonService::Unknown("no home".into())),
             Warn,
         ),
-        (environment_check(&DaemonEnvironment::NotRunning), Info),
-        (environment_check(&compared(&[], &[])), Ok),
-        (environment_check(&compared(&[], &["PATH"])), Info),
         (
-            environment_check(&compared(&["HTTPS_PROXY"], &["PATH"])),
+            environment_check(&DaemonEnvironment::NotRunning, Client),
+            Info,
+        ),
+        (environment_check(&compared(&[], &[]), Client), Ok),
+        (environment_check(&compared(&[], &["PATH"]), Client), Info),
+        (
+            environment_check(&compared(&["HTTPS_PROXY"], &["PATH"]), Client),
             Warn,
         ),
         (
-            environment_check(&DaemonEnvironment::Unknown("no /proc".into())),
+            environment_check(&DaemonEnvironment::Unknown("no /proc".into()), Client),
             Info,
         ),
         (
-            environment_check(&DaemonEnvironment::OutsideGuiLogin {
-                restart_moves_it: true,
-            }),
+            environment_check(
+                &DaemonEnvironment::OutsideGuiLogin {
+                    restart_moves_it: true,
+                },
+                Client,
+            ),
             Warn,
         ),
         (
-            environment_check(&DaemonEnvironment::OutsideGuiLogin {
-                restart_moves_it: false,
-            }),
+            environment_check(
+                &DaemonEnvironment::OutsideGuiLogin {
+                    restart_moves_it: false,
+                },
+                Client,
+            ),
             Warn,
         ),
-        (environment_check(&DaemonEnvironment::InGuiLogin), Ok),
+        (
+            environment_check(&DaemonEnvironment::InGuiLogin, Client),
+            Ok,
+        ),
     ];
 
     let unhinted: Vec<_> = rows

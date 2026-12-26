@@ -360,3 +360,65 @@ async fn only_a_later_release_is_handed_the_network_socket() {
         assert_eq!(status_without_token(&address).await, 401);
     }
 }
+
+/// Holds the lock file at `path` until it drops, as another process that
+/// hangs with it does.
+fn hold_lock(path: &std::path::Path) -> std::fs::File {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .unwrap();
+    fs2::FileExt::lock_exclusive(&lock).unwrap();
+    lock
+}
+
+/// Runs `rho daemon ACTION`, which must do what it says in time.
+async fn daemon_command(sandbox: &Sandbox, action: &str) {
+    let done = tokio::process::Command::from(sandbox.rho("fixed"))
+        .args(["daemon", action])
+        .output()
+        .await
+        .unwrap();
+    assert!(done.status.success(), "rho daemon {action}: {done:?}");
+}
+
+/// Waits until the process of a daemon that was stopped is gone.
+async fn ended(sandbox: &Sandbox, daemon: &mut std::process::Child) {
+    sandbox
+        .poll_until("the daemon's process to end", async || {
+            daemon.try_wait().unwrap()
+        })
+        .await;
+}
+
+// Covers: a daemon that cannot change the record of where it listens, as
+// another process holds its lock, still restarts and stops in time. It hands
+// its socket on, also when it never got to record it, and the restarted one
+// listens there once it can record it.
+// Owner: daemon_listen's `Listening::close`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_record_holds_up_neither_a_restart_nor_a_stop() {
+    let sandbox = Sandbox::new();
+    listen_on(&sandbox, &[("127.0.0.1:0", "bridge")]).await;
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    drop(client);
+    let before = listening(&sandbox, 0).await;
+    let lock = sandbox.isolated.rho_home().join("daemon/bridge-store.lock");
+
+    let held = hold_lock(&lock);
+    daemon_command(&sandbox, "restart").await;
+    // This one waits for the lock before it listens.
+    daemon_command(&sandbox, "restart").await;
+    drop(held);
+    let after = listening(&sandbox, 0).await;
+    if cfg!(unix) {
+        assert_eq!(after, before, "the socket was handed on twice");
+    }
+
+    let _held = hold_lock(&lock);
+    daemon_command(&sandbox, "stop").await;
+    ended(&sandbox, &mut daemon).await;
+}

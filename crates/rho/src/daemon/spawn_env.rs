@@ -58,9 +58,13 @@ const FIXTURE_PREFIXES: &[&str] = &["RHO_AUTOMATION_TEST_", "RHO_TUI_TEST_", "RH
 const FIXTURE_PREFIXES: &[&str] = &[];
 
 /// What a test sandbox tells the daemon its clients start: the test that
-/// owns it ([`super::test_owner`]). Release builds pass none.
+/// owns it ([`super::test_owner`]), and the name of the service it may have
+/// ([`super::own_service`]). Release builds pass none.
 #[cfg(debug_assertions)]
-const TEST_HARNESS: &[&str] = &[super::test_owner::VARIABLE];
+const TEST_HARNESS: &[&str] = &[
+    super::test_owner::VARIABLE,
+    super::own_service::TEST_NAME_VARIABLE,
+];
 #[cfg(not(debug_assertions))]
 const TEST_HARNESS: &[&str] = &[];
 
@@ -125,6 +129,20 @@ pub(super) fn daemon_environment(
     inherited
         .into_iter()
         .filter(|(name, _)| name.to_str().is_some_and(is_allowed))
+        .collect()
+}
+
+/// The variables of [`daemon_environment`] that only a test sandbox sets,
+/// for a service whose manager gives it the user's own environment.
+pub(super) fn test_environment(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    inherited
+        .into_iter()
+        .filter(|(name, _)| {
+            name.to_str()
+                .is_some_and(|name| TEST_HARNESS.iter().any(|listed| is_variable(name, listed)))
+        })
         .collect()
 }
 

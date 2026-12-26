@@ -27,10 +27,13 @@
 //! restart.
 
 mod client;
+mod definition;
 mod executable;
 mod executable_copy;
 mod lock;
 mod login_session;
+mod manager_request;
+pub(crate) mod own_service;
 mod paths;
 mod pipe;
 mod platform;
@@ -49,11 +52,12 @@ pub(crate) mod test_support;
 pub(crate) mod user_login;
 
 pub(crate) use client::{
-    connect, connect_raw, connect_restarting, is_incompatible_handshake, ConnectAs, ConnectError,
-    Connection, DAEMON_RESTART_TIMEOUT,
+    connect, connect_raw, connect_restarting, is_connection_lost, is_incompatible_handshake,
+    request_restarting, ConnectAs, ConnectError, Connection, DAEMON_RESTART_TIMEOUT,
 };
+pub(crate) use definition::{utf8, Definition};
 pub(crate) use executable::{probe_version, started_path, Executable, ProbeError};
-pub(crate) use executable_copy::stage as stage_executable_copy;
+pub(crate) use executable_copy::{is_copy, runs_rho, stage as stage_executable_copy};
 pub(crate) use lock::{
     acquire as acquire_lock, holder as lock_holder, successor_runs, terminate_recorded_daemon,
     wait_until_released, DaemonLock, LockHolder,

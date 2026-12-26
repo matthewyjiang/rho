@@ -6,8 +6,14 @@ use std::process::ExitCode;
 use clap::Parser;
 use rho_coding_agent::{run, AutomationExit, AutomationInterrupted, Cli};
 
+fn main() -> ExitCode {
+    // Before the runtime starts its threads.
+    rho_coding_agent::take_service_variable();
+    run_to_exit()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run_to_exit() -> ExitCode {
     rho_providers::set_rho_version(env!("CARGO_PKG_VERSION"))
         .expect("provider version must be configured before provider initialization");
     rho_providers::ensure_rustls_ring_provider();
