@@ -106,7 +106,7 @@ rho bot can-read agents ~/code/shop --rm
 
 What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
 
-You can't add a whole home folder or drive, nor Rho's own folder, except the folder of one lead. Share only folders that nobody else on that machine can write to.
+You can't add a whole home folder or drive. Inside Rho's own folder, you can add an individual lead or project, such as `~/.rho/projects/rho-ui`, but not `leads` or `projects` itself. Share only folders that nobody else on that machine can write to.
 
 A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 
