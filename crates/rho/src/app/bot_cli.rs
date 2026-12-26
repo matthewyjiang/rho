@@ -141,7 +141,6 @@ async fn ask(
         }
         return Ok(());
     };
-    anyhow::ensure!(!json, "--json is for `rho bot list`");
     let client = &rho.client;
     let multiple = client
         .daemon_features()
@@ -185,6 +184,10 @@ async fn ask(
             ..
         }
     ) {
+        anyhow::ensure!(
+            multiple || selected.is_some(),
+            "the running daemon cannot safely create a bot from Discord; {RESTART}"
+        );
         return add_discord(client, selected, &mut rho.notifications).await;
     }
     let client = &selected.ok_or(Refused::NoBot)?;
@@ -713,7 +716,7 @@ impl<'a> Selected<'a> {
                 id.is_none(),
                 "the running daemon can't select a bot by ID; {RESTART}"
             );
-            return Ok(Some(Self { rpc, id: None }));
+            return Ok(snapshot.bot.map(|_| Self { rpc, id: None }));
         }
         let entry = match (id, snapshot.bots.as_slice()) {
             (Some(id), bots) => bots

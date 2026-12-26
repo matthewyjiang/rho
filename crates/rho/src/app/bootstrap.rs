@@ -256,11 +256,15 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         ));
     }
     // The chat opens a terminal further on.
-    if let (Some(Command::Bot { command, json, id }), false) = (&cli.command, cli.opens_bot_chat())
-    {
-        return Ok(EarlyDispatch::Handled(
-            bot_cli::run(command.clone(), *json, id.as_deref()).await,
-        ));
+    if let Some(Command::Bot { command, json, id }) = &cli.command {
+        if *json && !matches!(command, None | Some(crate::cli::BotCommand::List)) {
+            anyhow::bail!("--json is for `rho bot list`");
+        }
+        if !cli.opens_bot_chat() {
+            return Ok(EarlyDispatch::Handled(
+                bot_cli::run(command.clone(), *json, id.as_deref()).await,
+            ));
+        }
     }
     if let Some(Command::Triggers { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(

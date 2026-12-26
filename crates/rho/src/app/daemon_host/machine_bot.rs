@@ -42,7 +42,23 @@ fn added(bot: &Bots, state: BotState, legacy: bool) -> BotState {
     answer
 }
 
-fn roster(bots: &BotRegistry) -> Result<BotState, Refused> {
+// A change between enumerating and reading the handles can make two bots
+// look like one. Never offer that singleton to an unqualified command.
+async fn roster(
+    bots: &BotRegistry,
+    changes: &mut tokio::sync::watch::Receiver<()>,
+) -> Result<BotState, Refused> {
+    loop {
+        changes.borrow_and_update();
+        let snapshot = snapshot(bots)?;
+        if !changes.has_changed().unwrap_or(false) {
+            return Ok(snapshot);
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+fn snapshot(bots: &BotRegistry) -> Result<BotState, Refused> {
     let mut answer = BotState::default();
     for bot in bots.all() {
         let snapshot = bot.follow()?;
@@ -69,14 +85,15 @@ impl BotService for Machine {
     async fn get(&self, _: BotGetParams) -> Result<BotWatch, RpcError> {
         let bots = self.sessions()?.bots().clone();
         let mut changes = bots.subscribe();
-        let (sender, receiver) = tokio::sync::watch::channel(Arc::new(roster(&bots)?));
+        let (sender, receiver) =
+            tokio::sync::watch::channel(Arc::new(roster(&bots, &mut changes).await?));
         tokio::spawn(async move {
             loop {
                 tokio::select! {
                     () = sender.closed() => break,
                     changed = changes.changed() => {
                         if changed.is_err() { break; }
-                        let Ok(next) = roster(&bots) else { break; };
+                        let Ok(next) = roster(&bots, &mut changes).await else { break; };
                         sender.send_replace(Arc::new(next));
                     }
                 }
