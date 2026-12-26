@@ -1,7 +1,9 @@
 use crate::cancellation::RunCancellation;
+use crate::long_command::HandOver;
 use crate::shell_process::{self, ProcessSupervisor, ShellArgs};
 use crate::tool::*;
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessInvocation, ProcessOutputLimits};
+use std::time::Duration;
 use tokio::process::Command;
 
 /// The application bash tool. It runs commands unchanged; agent hosts use
@@ -16,13 +18,20 @@ impl Bash {
     }
 }
 
+/// The spec, for commands that end in their call or go to the host after
+/// `hand_over_after`.
+pub(crate) fn spec(hand_over_after: Option<Duration>) -> ToolSpec {
+    shell_process::shell_tool_spec(
+        "bash",
+        "Runs a bash command with `bash -lc`",
+        "`mktemp` or `mktemp -d`, never to a fixed path such as `/tmp/out.md`",
+        hand_over_after,
+    )
+}
+
 impl Tool for Bash {
     fn spec(&self) -> ToolSpec {
-        shell_process::shell_tool_spec(
-            "bash",
-            "Runs a bash command with `bash -lc`",
-            "`mktemp` or `mktemp -d`, never to a fixed path such as `/tmp/out.md`",
-        )
+        spec(/*hand_over_after*/ None)
     }
 
     fn call<'a>(
@@ -70,9 +79,11 @@ impl Tool for Bash {
                 ProcessEnvironment::InheritAll,
                 ProcessOutputLimits::new(ctx.max_output_bytes, timeout),
             );
-            Ok(execute_process(execution, cancellation, on_update)
-                .await?
-                .into_result(id))
+            Ok(
+                execute_process(execution, cancellation, on_update, /*hand_over*/ None)
+                    .await?
+                    .into_result(id),
+            )
         })
     }
 }
@@ -81,8 +92,10 @@ pub(super) async fn execute_process(
     execution: ProcessExecution,
     cancellation: RunCancellation,
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<shell_process::ShellOutcome>, ToolError> {
-    shell_process::run::<ProcessGroupGuard>(execution, "bash", cancellation, on_update).await
+    shell_process::run::<ProcessGroupGuard>(execution, "bash", cancellation, on_update, hand_over)
+        .await
 }
 
 struct ProcessGroupGuard {
@@ -100,6 +113,10 @@ impl ProcessSupervisor for ProcessGroupGuard {
 
     fn kill(&mut self) {
         kill_process_group(self.pid.take());
+    }
+
+    fn let_go(mut self) {
+        self.pid = None;
     }
 }
 

@@ -220,13 +220,7 @@ impl App {
             .and_then(|shown| shown.call.as_ref())
             .and_then(|call| self.turn.tool_calls().running.get(call))
             .map(|entry| &entry.presentation);
-        matches!(
-            card,
-            Some(Presentation::Card(ToolCard {
-                header: ToolHeader::Call { verb, .. },
-                ..
-            })) if verb == crate::questionnaire::TOOL_NAME
-        )
+        card.is_some_and(is_questions)
     }
 
     /// Sends the open prompt's reply to the daemon once the person gave it,
@@ -528,4 +522,15 @@ fn asking_session(holder: Option<&SessionId>) -> String {
         Some(holder) => format!("asking session {holder}; you can answer too"),
         None => "asking the session that started this one; you can answer too".into(),
     }
+}
+/// Whether `card` is of a `questionnaire` call, which shows the answers once
+/// the call ends.
+pub(super) fn is_questions(card: &Presentation) -> bool {
+    matches!(
+        card,
+        Presentation::Card(ToolCard {
+            header: ToolHeader::Call { verb, .. },
+            ..
+        }) if verb == crate::questionnaire::TOOL_NAME
+    )
 }

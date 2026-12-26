@@ -48,8 +48,7 @@ async fn the_session_report_types_each_hook_and_the_untrusted_file() {
         Some(home.path()),
         Some(project.path()),
         ProjectTrust::Untrusted,
-    )
-    .unwrap();
+    );
     let runtime = HookPipeline::start(
         catalog,
         SessionEnvironment::default(),
@@ -119,7 +118,8 @@ async fn the_session_report_types_each_hook_and_the_untrusted_file() {
 // observer, or no hook runtime at all) needs the session opened again,
 // since a reload cannot add it and is refused, edits beside it included.
 // Turning a hook off is an edit too: the session runs it, stale, until a
-// reload, beside the file's hook that is off.
+// reload, beside the file's hook that is off. A hook for held triggers, which
+// the daemon runs, is always active and refuses no reload.
 // Owner: hook diagnostics.
 #[tokio::test]
 async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
@@ -127,6 +127,8 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
     const LOG_EDITED: &str = "[[hook]]\nid = \"log\"\non = \"run_completed\"\ncommand = [\"logger\"]\ntimeout = \"2s\"\n";
     const LOG_OFF: &str = "[[hook]]\nid = \"log\"\non = \"run_completed\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = false\n";
     const GUARD: &str = "[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ncommand = [\"guard\"]\ntimeout = \"1s\"\n";
+    const GUARD_EDITED: &str = "[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ncommand = [\"guard\"]\ntimeout = \"2s\"\n";
+    const HELD: &str = "[[hook]]\nid = \"held\"\non = \"trigger_held\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n";
     let home = TempDir::new().unwrap();
     let catalog = |hooks: &[&str]| {
         std::fs::write(
@@ -143,7 +145,7 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
         &'a [&'a str],
         Vec<(&'a str, HookStatus)>,
     );
-    let cases: [Case; 5] = [
+    let cases: [Case; 8] = [
         (
             Some(&[LOG]),
             &[LOG_EDITED],
@@ -178,18 +180,34 @@ async fn a_report_tells_which_hooks_a_reload_or_only_a_reopen_loads() {
                 ("user:log", HookStatus::Stale),
             ],
         ),
+        (
+            Some(&[GUARD]),
+            &[GUARD_EDITED, HELD],
+            vec![
+                ("user:guard", HookStatus::Pending),
+                ("user:held", HookStatus::Active),
+                ("user:guard", HookStatus::Stale),
+            ],
+        ),
+        (None, &[HELD], vec![("user:held", HookStatus::Active)]),
+        (
+            Some(&[GUARD, HELD]),
+            &[GUARD],
+            vec![("user:guard", HookStatus::Active)],
+        ),
     ];
 
     for (started, now, expected) in cases {
         let pipeline = started.map(|hooks| {
             HookPipeline::start(
-                catalog(hooks).unwrap(),
+                catalog(hooks),
                 SessionEnvironment::default(),
                 rho_sdk::CancellationToken::new(),
             )
             .unwrap()
         });
-        let report = HookSnapshot::checked(pipeline.as_ref(), catalog(now)).session_report();
+        let report =
+            HookSnapshot::checked(pipeline.as_ref(), catalog(now), Vec::new()).session_report();
 
         let listed: Vec<_> = report
             .hooks
@@ -241,7 +259,8 @@ fn every_hook_event_has_its_hooks_file_name_in_the_typed_report() {
             WorkflowHookEventKind::ALL
                 .iter()
                 .map(|event| ConfiguredHookEvent::Workflow(*event)),
-        );
+        )
+        .chain([ConfiguredHookEvent::TriggerHeld]);
     for event in events {
         assert_eq!(
             serde_json::to_value(wire_event(event)).unwrap(),

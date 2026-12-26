@@ -9,6 +9,7 @@ use super::{
     ids::{AccountId, ApplicationId},
     record::{self, Account},
     service::{Bots, Live, State, Why, HISTORY},
+    there::FolderThere,
 };
 use crate::control_chars::{escape_controls, LineBreaks};
 
@@ -61,11 +62,14 @@ impl Bots {
         let state = self.state();
         let State { record, live } = &*state;
         let on_discord = |discord| self.shown_discord(discord, live);
-        BotState::new(record.bot.as_ref().map(|bot| {
+        let bot = record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
             let chat = bot.chat.clone().map(SessionId::new);
             Bot::new(&bot.name, bot.face, chat, discord)
-        }))
+        });
+        let removal_waits = record.removal.as_ref();
+        let removal_waits = removal_waits.and_then(|_| live.removal_failed.clone());
+        BotState::new(bot, removal_waits)
     }
 
     fn shown_discord(&self, discord: &record::Discord, live: &Live) -> BotDiscord {
@@ -95,6 +99,7 @@ impl Bots {
                     .can_read
                     .iter()
                     .map(|path| self.shown_folder(path))
+                    .chain(channel.can_read_there.iter().map(FolderThere::shown))
                     .collect();
                 match live.unreadable.get(id) {
                     None => shown.lacks = live.unwritable.get(id).map(|&lacks| lacks.to_owned()),
@@ -113,8 +118,12 @@ impl Bots {
     }
 
     fn shown_folder(&self, path: &std::path::Path) -> BotFolder {
-        let lead = folders::is_lead(path, &self.0.rho_home)
-            .then(|| (self.0.lead_name)(path).unwrap_or_else(|| crate::paths::dir_name(path)));
-        BotFolder::new(path.to_path_buf(), lead)
+        BotFolder::new(path.to_path_buf(), self.lead_of(path))
+    }
+
+    /// The name of the lead whose folder `path` is, if it is one's.
+    pub(super) fn lead_of(&self, path: &std::path::Path) -> Option<String> {
+        folders::is_lead(path, &self.0.rho_home)
+            .then(|| (self.0.lead_name)(path).unwrap_or_else(|| crate::paths::dir_name(path)))
     }
 }

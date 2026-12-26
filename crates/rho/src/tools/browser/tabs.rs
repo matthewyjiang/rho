@@ -9,6 +9,7 @@
 mod holding;
 mod sizing;
 
+use super::crashed::frame_gone;
 use super::documents::ANSWER_LIMIT;
 use super::recipient::ActedIn;
 use super::redact;
@@ -24,10 +25,10 @@ use rho_browser::cdp::target::{CloseTarget, GetTargets, TargetInfo};
 use rho_browser::cdp::Command;
 use rho_browser::cdp::{BackendNodeId, BrowserContextId, TargetId};
 use rho_browser::downloads::Downloads;
-use rho_browser::frames::{Argument, DocumentId, Frame, FramePath};
+use rho_browser::frames::{Argument, DocumentId, Frame, FrameError, FramePath};
 use rho_browser::manager::Context;
 use rho_browser::tab::{Dialogs, LoadError, Step, Tab, Viewport, Watch};
-use rho_browser::CdpError;
+use rho_browser::{CdpError, Crash};
 use rho_sdk::tool::{ToolError, ToolErrorKind};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -556,6 +557,16 @@ impl Tabs {
         self.open.iter().any(|tab| tab.id == id)
     }
 
+    /// How the process of the page in tab `id` died, unless it runs.
+    pub(super) fn crash(&self, id: &str) -> Option<Crash> {
+        self.open
+            .iter()
+            .find(|tab| tab.id == id)?
+            .tab
+            .page()
+            .crash()
+    }
+
     /// The open tabs with their titles and URLs now, in the order of
     /// `open`.
     pub(super) async fn lines(&self) -> Vec<TabLine> {
@@ -569,6 +580,8 @@ impl Tabs {
                 id: open.id.clone(),
                 title,
                 url,
+                // After the answer, as the browser then has said why.
+                crash: open.tab.page().crash(),
             });
         }
         lines
@@ -614,10 +627,11 @@ impl OpenTab {
     pub(super) async fn node<'a>(&self, name: &'a str) -> Result<Node<'a>, ToolError> {
         let stale = |error: StaleRef| execution(error.to_string());
         let element = self.refs.element(name).map_err(stale)?;
-        let path = answer(self.tab.path_to(&element.document, ANSWER_LIMIT))
-            .await
-            .map_err(|error| execution(format!("the browser could not do that: {error}")))?
-            .ok_or_else(|| stale(StaleRef(name.to_owned())))?;
+        let path = frame_answer(self.tab.path_to(&element.document, ANSWER_LIMIT), |error| {
+            execution(format!("the browser could not do that: {error}"))
+        })
+        .await?
+        .ok_or_else(|| stale(StaleRef(name.to_owned())))?;
         Ok(Node {
             path,
             id: element.node,
@@ -654,13 +668,13 @@ impl OpenTab {
     /// Loads `url`; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn load(&mut self, url: &str) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.load(url, NAVIGATION_LIMIT).await
+        self.tab.load_and_follow(url, NAVIGATION_LIMIT).await
     }
 
     /// Takes `step` through the tab's history; [`NAVIGATION_LIMIT`] bounds it.
     pub(super) async fn go(&mut self, step: Step) -> Result<(), LoadError> {
         self.acted_in.clear();
-        self.tab.go(step, NAVIGATION_LIMIT).await
+        self.tab.go_and_follow(step, NAVIGATION_LIMIT).await
     }
 
     /// The tab's URL, or empty if the browser did not say.
@@ -702,7 +716,7 @@ impl OpenTab {
     }
 
     /// Whether `frame` runs in a process of its own.
-    fn is_apart(&self, frame: &Frame) -> bool {
+    pub(super) fn is_apart(&self, frame: &Frame) -> bool {
         frame.session().session_id() != self.tab.page().session_id()
     }
 
@@ -777,6 +791,18 @@ pub(super) async fn answer<T, E: std::fmt::Display>(
     call: impl std::future::Future<Output = Result<T, E>>,
 ) -> Result<T, String> {
     within_limit(call).await.map_err(|error| error.to_string())
+}
+
+/// As [`answer`], for a call that may need a frame: [`frame_gone`] when that
+/// one's process died, or else what `failed` makes of the reason.
+pub(super) async fn frame_answer<T>(
+    call: impl std::future::Future<Output = Result<T, FrameError>>,
+    failed: impl FnOnce(String) -> ToolError,
+) -> Result<T, ToolError> {
+    within_limit(call).await.map_err(|error| match error {
+        CallError::Browser(FrameError::Crashed(crash)) => execution(frame_gone(&crash)),
+        error => failed(error.to_string()),
+    })
 }
 
 /// Why a call to the browser failed.

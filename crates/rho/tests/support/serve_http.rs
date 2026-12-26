@@ -4,12 +4,11 @@
 //! Windows names once it started another in its place.
 
 use std::{
-    fmt, fs,
+    fmt,
     net::{TcpListener, UdpSocket},
     ops::{Deref, Range},
     path::Path,
     process::Stdio,
-    time::SystemTime,
 };
 
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -82,7 +81,7 @@ impl fmt::Display for HeldAddress {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_system_hands_out_no_port_a_test_holds() {
-    let range = fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+    let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
     let handed_out: Vec<u16> = range
         .split_whitespace()
         .map(|port| port.parse().unwrap())
@@ -149,12 +148,15 @@ pub(super) fn took_over(line: &str) -> Option<u32> {
 /// Writes the test's rho at `path`, stamped now, as a newer build's file
 /// differs from the old.
 pub(super) fn write_newer_rho(path: &Path) {
-    fs::copy(env!("CARGO_BIN_EXE_rho"), path).unwrap();
-    fs::File::options()
+    rho_tui_pty::copy_program(env!("CARGO_BIN_EXE_rho").as_ref(), path);
+    // Elsewhere the copy is stamped now already, and opening it for writing
+    // here could keep it from running.
+    #[cfg(windows)]
+    std::fs::File::options()
         .write(true)
         .open(path)
         .unwrap()
-        .set_modified(SystemTime::now())
+        .set_modified(std::time::SystemTime::now())
         .unwrap();
 }
 
@@ -169,9 +171,9 @@ pub(super) struct Install {
 impl Install {
     pub(super) fn new(sandbox: &Sandbox) -> Self {
         let dir = sandbox.isolated.path().join("install");
-        fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
         let install = Self { dir };
-        fs::copy(env!("CARGO_BIN_EXE_rho"), install.rho()).unwrap();
+        rho_tui_pty::copy_program(env!("CARGO_BIN_EXE_rho").as_ref(), &install.rho());
         install
     }
 
@@ -196,7 +198,7 @@ impl Install {
 fn rename_once_free(from: &Path, to: &Path) {
     const SHARING_VIOLATION: i32 = 32;
     let started = std::time::Instant::now();
-    while let Err(error) = fs::rename(from, to) {
+    while let Err(error) = std::fs::rename(from, to) {
         if error.raw_os_error() != Some(SHARING_VIOLATION) || started.elapsed() >= DEADLINE {
             panic!("could not rename {}: {error}", from.display());
         }

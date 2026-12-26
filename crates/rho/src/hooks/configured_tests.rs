@@ -17,10 +17,11 @@ const PROJECT_HOOKS: &str =
     "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\n";
 const BROKEN: &str = "version = 1\n[[hook]]\nid = \n";
 const USER_HOOKS_ONE_OFF: &str = "version = 1\n\n[[hook]]\nid = \"log\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n\n[[hook]]\nid = \"quiet\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\nenabled = false\n";
+const USER_HOOKS_ONE_WRONG: &str = "version = 1\n\n[[hook]]\nid = \"log\"\non = \"after_tool_use\"\ncommand = [\"logger\"]\ntimeout = \"1s\"\n\n[[hook]]\nid = \"wrong\"\n";
 const PROJECT_HOOKS_OFF: &str = "version = 1\n\n[[hook]]\nid = \"fmt\"\non = \"after_tool_use\"\ncommand = [\"./x\"]\ntimeout = \"1s\"\nenabled = false\n";
 
 /// What a listed file shows a settings page, with each error reduced to
-/// whether there is one and a disabling file named by its scope.
+/// whether there is one.
 #[derive(Debug, PartialEq, Eq)]
 struct Listed {
     path: PathBuf,
@@ -31,22 +32,12 @@ struct Listed {
 }
 
 fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
-    let scope_of = |path: &Path| {
-        files
-            .iter()
-            .find(|file| file.path == path)
-            .map(|file| file.scope)
-    };
     let statuses = files
         .iter()
         .map(|file| match &file.status {
             HooksFileStatus::Absent => "absent",
+            HooksFileStatus::Loaded if file.missing.len() == 1 => "loaded, 1 missing",
             HooksFileStatus::Loaded => "loaded",
-            HooksFileStatus::Disabled { by } => match scope_of(by) {
-                Some(HooksFileScope::User) => "disabled by user",
-                Some(HooksFileScope::Project) => "disabled by project",
-                _ => "disabled by another file",
-            },
             HooksFileStatus::Untrusted { error: None } => "untrusted",
             HooksFileStatus::Untrusted { error: Some(_) } => "untrusted, invalid",
             HooksFileStatus::Invalid { .. } => "invalid",
@@ -71,10 +62,9 @@ fn listed(files: Vec<HooksFile>) -> Vec<Listed> {
 }
 
 // Covers: each hooks file is listed on its own, so a broken file reports its
-// error, as untrusted when the project is, without hiding the other file's
-// hooks, which are disabled when that broken file stops a session loading
-// any. A hook its file turns off is listed off, unless its file is
-// untrusted or disabled, which wins. The project's file carries the trust
+// error, as untrusted when the project is, and a wrong entry its own, without
+// touching the other hooks. A hook its file turns off is listed off, unless
+// its file is untrusted, which wins. The project's file carries the trust
 // it loads under even when absent, so a client can tell whether a first
 // project hook would run. The daemon test `configured` covers trust from a
 // client.
@@ -114,22 +104,22 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             ],
         },
         Case {
-            name: "a broken user file disables the project's hooks",
+            name: "a broken user file beside the project's hooks",
             user: Some(BROKEN),
             project: Some(PROJECT_HOOKS),
             trust: ProjectTrust::Trusted,
             expected: [
                 ("invalid", &[]),
-                ("disabled by user", &[("project:fmt", HookStatus::Disabled)]),
+                ("loaded", &[("project:fmt", HookStatus::Active)]),
             ],
         },
         Case {
-            name: "a broken trusted project file disables the user's hooks",
+            name: "a broken trusted project file beside the user's hooks",
             user: Some(USER_HOOKS),
             project: Some(BROKEN),
             trust: ProjectTrust::Trusted,
             expected: [
-                ("disabled by project", &[("user:log", HookStatus::Disabled)]),
+                ("loaded", &[("user:log", HookStatus::Active)]),
                 ("invalid", &[]),
             ],
         },
@@ -150,13 +140,13 @@ fn each_hooks_file_is_listed_with_its_own_status() {
             ],
         },
         Case {
-            name: "a hook turned off in a disabled file",
-            user: Some(BROKEN),
-            project: Some(PROJECT_HOOKS_OFF),
+            name: "a wrong entry beside a right one",
+            user: Some(USER_HOOKS_ONE_WRONG),
+            project: None,
             trust: ProjectTrust::Trusted,
             expected: [
-                ("invalid", &[]),
-                ("disabled by user", &[("project:fmt", HookStatus::Disabled)]),
+                ("loaded, 1 missing", &[("user:log", HookStatus::Active)]),
+                ("absent", &[]),
             ],
         },
     ];
@@ -264,6 +254,7 @@ fn a_broken_files_error_leaves_out_its_path_as_the_session_report_does() {
         let report = HookSnapshot::checked(
             None,
             HookCatalog::discover(Some(home.path()), Some(project.path()), case.trust),
+            Vec::new(),
         )
         .session_report();
         let reported = report

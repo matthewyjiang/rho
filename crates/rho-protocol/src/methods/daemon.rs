@@ -251,7 +251,7 @@ pub enum DaemonFeature {
     StoppingNotice,
     /// It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows
     /// the list with [`super::JOB_CHANGED`] and leaves finished jobs out as
-    /// asked. An earlier daemon ignores both fields and answers every job
+    /// asked. An earlier daemon ignores every field and answers every job
     /// once, so a client polls it instead.
     JobChanges,
     /// It opens a new session on its [`super::SessionSetup::model`]. An
@@ -753,6 +753,13 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the methods, so a client
     /// tells one that does by this name until then.
     Bot,
+    /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
+    /// with can use folders here.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the LinkedBot feature gate; every daemon serves rho/bot/linked/*.
+    LinkedBot,
     /// It adds a worktree for a session whose `cwd` is in no repository but
     /// holds some: one of each repository named, on one branch, under one
     /// folder the session works in
@@ -791,6 +798,18 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the field, so a client tells one
     /// that takes it by this name until then.
     TriggerDailyLimit,
+    /// It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].
+    /// An earlier daemon ignores the field and takes the steer whatever the
+    /// session's mode, so a client that must hold a steer to a mode sends it
+    /// only to a daemon that names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.
+    ///
+    /// A daemon of an earlier minor takes the steer unchecked, so a client
+    /// tells one that checks it by this name until then.
+    SteerModeCaps,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -817,9 +836,9 @@ pub struct DaemonStatus {
     /// How many things stopping or restarting the daemon would interrupt:
     /// the jobs counted in `jobs`, logins, runtime installs
     /// ([`super::RUNTIME_INSTALL`]) and guest pack installs
-    /// ([`super::GUEST_INSTALL`]) under way, and sessions with work of
-    /// their own, such as a background process. Zero is what the daemon
-    /// waits for before it upgrades in place.
+    /// ([`super::GUEST_INSTALL`]) under way, sessions being opened, and
+    /// sessions with work of their own, such as a background process. Zero
+    /// is what the daemon waits for before it upgrades in place.
     pub in_progress: u64,
     /// The socket the daemon listens on.
     pub socket: PathBuf,

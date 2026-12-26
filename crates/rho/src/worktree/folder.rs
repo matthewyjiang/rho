@@ -6,8 +6,9 @@
 //! the folder ([`Unfit`]): commits of another repository inside it, or
 //! anything unreadable. The exceptions are what is inside a folder git
 //! ignores, which goes unread, commits only the worktree's reflog still names,
-//! as amending leaves behind, and what a clean filter of the repository's
-//! leaves out of a commit, such as a notebook's output.
+//! as amending leaves behind, and what a clean filter of the person's own
+//! leaves out of a commit, such as a notebook's output. One that only the
+//! repository's settings name doesn't run, so what it leaves out counts.
 //!
 //! Git is told where the repository is rather than finding it from the
 //! folder, so a folder set aside reads as it did in its place, and git
@@ -21,18 +22,18 @@ use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use rho_protocol::{WorktreeInFolderLoss, WorktreeLoss, WorktreeLossInFolder};
 use sha2::{Digest as _, Sha256};
-use tokio::io::AsyncWriteExt as _;
 
 use super::{
-    answered, canonical, command, mounts, repository,
+    answered, canonical, mounts, repository,
     scan::{scan, walk},
-    succeeded, unowned, WorktreeError,
+    succeeded,
+    told::git_on,
+    unowned, WorktreeError,
 };
 
 /// What a folder of the worktree directory is.
@@ -177,10 +178,8 @@ pub(crate) async fn identify(dir: &Path) -> Result<Folder, Unfit> {
 async fn linked(dir: &Path, admin: PathBuf, holder: &Path) -> Result<Linked, Unfit> {
     // The other way around, before git runs here: git records a copy of a
     // worktree as the worktree itself when it runs in the copy.
-    let gitdir = admin.join("gitdir");
-    let named = crate::git::read_small(&gitdir)
-        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", gitdir.display())))?;
-    let named = admin.join(named.trim_end_matches(['\r', '\n']));
+    let named = repository::dot_git_named_by(&admin)
+        .ok_or_else(|| Unfit::Unreadable(format!("could not read {}", admin.display())))?;
     let of = named.parent().and_then(|parent| canonical(parent).ok());
     if of.as_deref() != Some(dir) {
         return Err(Unfit::Unreadable(format!(
@@ -490,7 +489,8 @@ impl Linked {
     /// What deleting it, now at `dir`, loses, what stands for that as
     /// [`Survey::seen`] does, and the head it is of.
     async fn survey(&self, dir: &Path) -> Result<(WorktreeInFolderLoss, String, Head), Unfit> {
-        self.refuse_hidden_commits().await?;
+        self.refuse_submodules()?;
+        self.refuse_own_refs().await?;
         self.refuse_unfinished().await?;
         let head = self.head().await?;
         let listed = ["ls-files", "-v", "-s", "-z"];
@@ -534,28 +534,27 @@ impl Linked {
         Ok((loss, hex::encode(digest.finalize()), head))
     }
 
-    /// Refuses a worktree whose repository keeps commits for it that go
-    /// with it and that no count shows.
-    async fn refuse_hidden_commits(&self) -> Result<(), Unfit> {
-        // A submodule's own repository, which stays when the submodule is
-        // no longer checked out.
+    /// Refuses a worktree with the repository of a submodule, which goes with
+    /// it, and stays when the submodule is no longer checked out.
+    pub(super) fn refuse_submodules(&self) -> Result<(), Unfit> {
         let modules = self.admin.join("modules");
-        if let Some(module) = first_repository(&modules)
-            .map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))?
-        {
-            return Err(Unfit::HoldsRepository(module));
+        let first = first_repository(&modules);
+        match first.map_err(|error| Unfit::Unreadable(format!("{}: {error}", modules.display())))? {
+            Some(module) => Err(Unfit::HoldsRepository(module)),
+            None => Ok(()),
         }
-        let own = [
-            "for-each-ref",
-            "--count=1",
-            "--format=%(refname)",
-            "refs/worktree/",
-        ];
+    }
+
+    /// Refuses a worktree with refs of its own, whose commits no count shows.
+    pub(super) async fn refuse_own_refs(&self) -> Result<(), Unfit> {
+        let own = ["for-each-ref", "--format=%(refname)", "refs/worktree/"];
         let own = in_git_dir(&self.admin, own);
         let own = succeeded(&self.admin, "for-each-ref", own).await?;
         if !own.is_empty() {
             return Err(Unfit::Unreadable(format!(
-                "only this worktree has {own}, which goes with it; delete that ref first"
+                "only this worktree has {}, which would go with it; keep what you need with `git --git-dir {admin} branch <name> <ref>`, then delete each with `git --git-dir {admin} update-ref -d <ref>`",
+                own.replace('\n', ", "),
+                admin = self.admin.display()
             )));
         }
         Ok(())
@@ -565,7 +564,7 @@ impl Linked {
     /// or stashed changes nothing else does, such as those a rebase has yet
     /// to replay. Git names them in many places, so any such operation keeps
     /// the worktree, not only one known to hold some.
-    async fn refuse_unfinished(&self) -> Result<(), Unfit> {
+    pub(super) async fn refuse_unfinished(&self) -> Result<(), Unfit> {
         // Each there only while its operation is under way.
         const FILES: [(&str, &str); 5] = [
             ("rebase-merge", "rebase"),
@@ -749,61 +748,6 @@ pub(super) async fn lacks_only(
     let lacks_only = records(&printed)
         .all(|record| matches!(record, [b'1', b' ', _, b'D' | b'.', b' ', ..] | [b'#', ..]));
     Ok(lacks_only)
-}
-
-/// What `git args` prints about the folder now at `dir`, told that `git_dir`
-/// is its Git directory, with the index there or `index`, reading `input`.
-async fn git_on(
-    git_dir: &Path,
-    dir: &Path,
-    index: Option<&Path>,
-    args: &[&str],
-    input: Option<&[u8]>,
-) -> Result<Vec<u8>, WorktreeError> {
-    let action = args[0];
-    let mut all: Vec<OsString> = vec!["--git-dir".into(), git_dir.into()];
-    all.extend(["--work-tree".into(), dir.into()]);
-    // Neither a watcher's word for what changed nor the index's, and
-    // every `skip-worktree` mark: in a sparse checkout git otherwise
-    // leaves out that of a file on disk, but trusts its records.
-    for setting in [
-        "core.fsmonitor=false",
-        "core.ignoreStat=false",
-        "sparse.expectFilesOutsideOfPatterns=true",
-    ] {
-        all.extend(["-c".into(), setting.into()]);
-    }
-    all.push("--no-optional-locks".into());
-    all.extend(args.iter().map(OsString::from));
-    let mut command = command(dir, all, &[]);
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-    }
-    command
-        .stdin(match input {
-            Some(_) => Stdio::piped(),
-            None => Stdio::null(),
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(WorktreeError::NoGit)?;
-    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
-        // Git closing it early fails the command, which says why.
-        let _ = stdin.write_all(input).await;
-    }
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(WorktreeError::NoGit)?;
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    Err(WorktreeError::Git {
-        action: action.to_owned(),
-        repository: dir.to_owned(),
-        detail: stderr,
-    })
 }
 
 /// `args` for git, told that the repository is `git_dir`, which a setting of

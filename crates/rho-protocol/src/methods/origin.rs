@@ -15,7 +15,8 @@ use super::{SessionId, SessionPromptParams};
 /// one is the person's, or comes from a daemon that does not name
 /// [`super::DaemonFeature::MessageOrigins`]. Protocol minors may add kinds,
 /// and fields to each kind: build one with [`Self::session`],
-/// [`Self::discord`] or [`Self::rho`], and match a kind with `..`.
+/// [`Self::discord`], [`Self::approved_work`] or [`Self::rho`], and match a
+/// kind with `..`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -45,8 +46,9 @@ pub enum MessageOrigin {
     /// Rho wrote it, for the reason `notice` names.
     #[non_exhaustive]
     Rho { notice: RhoNotice },
-    /// Someone wrote it on Discord, to the bot in a channel. The message's
-    /// text is what the model gets, with notes for it: show `messages`.
+    /// Someone wrote it on Discord, to the bot in a channel, or had the bot
+    /// ask for the work it is. The message's text is what the model gets,
+    /// with notes for it: show `messages`.
     #[non_exhaustive]
     Discord {
         /// The account's id.
@@ -56,11 +58,19 @@ pub enum MessageOrigin {
         /// The channel's name as it was then.
         channel: String,
         /// What was written there since the session last read it, the oldest
-        /// first and the account's own message last. For display alone.
+        /// first and the account's own message last. Of the bot's account it
+        /// has only what Rho itself said there, such as that work is over:
+        /// what the session sent is in its `message_channel` calls. For
+        /// display alone.
         messages: Vec<DiscordMessage>,
         /// Whether older ones were left out, for being too much to read.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         older_left_out: bool,
+        /// Whether it is the first message of work the account asked for and
+        /// the person approved ([`super::BotAction::StartWork`]). `messages`
+        /// then has one, the task, which the bot wrote.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        approved: bool,
     },
     /// A kind a newer daemon sends that this crate does not know; daemons
     /// never send it. The person did not write the message: show it as not
@@ -107,6 +117,20 @@ impl MessageOrigin {
             channel: channel.into(),
             messages,
             older_left_out,
+            approved: false,
+        }
+    }
+
+    /// The person approved the `task` the bot wrote for `asker`, and the
+    /// message starts the work.
+    pub fn approved_work(asker: super::BotAsker, task: DiscordMessage) -> Self {
+        Self::Discord {
+            account: asker.id,
+            name: asker.name,
+            channel: asker.channel.name,
+            messages: vec![task],
+            older_left_out: false,
+            approved: true,
         }
     }
 
@@ -127,6 +151,12 @@ pub struct DiscordMessage {
     /// Whether a bot wrote it, or a webhook, which takes any name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// The writer's global Discord CDN picture, also a fallback if the server picture fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    /// The writer's picture for this server. Validate both URLs before fetching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_avatar_url: Option<String>,
 }
 
 impl DiscordMessage {
@@ -135,6 +165,8 @@ impl DiscordMessage {
             name: name.into(),
             text: text.into(),
             bot,
+            avatar_url: None,
+            member_avatar_url: None,
         }
     }
 }
@@ -163,7 +195,7 @@ pub enum RhoNotice {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+/// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
 ///
 /// `SessionPromptParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -203,6 +235,21 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<super::SessionAddress>,
+    /// As [`super::SessionNewQuery::unattended`], for a session this prompt
+    /// reopens. One that is loaded runs as it is, and one another session
+    /// prompts follows that session instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
+    /// The work this prompt starts, which the person approved on the linked
+    /// machine that sends it, where their bot is: the message is marked
+    /// [`MessageOrigin::approved_work`]. It gives no right. The daemon writes
+    /// the message itself, from this alone: the prompt's `content` is not
+    /// read. It takes it only from a linked machine, as the first prompt of a
+    /// session that machine started, and without [`Self::from_address`]: the turn owes no notice, as that
+    /// machine follows the session. Anyone else's is ignored, as by a daemon
+    /// that does not name [`super::DaemonFeature::LinkedBot`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_bot: Option<Box<super::BotWorkFor>>,
 }
 
 impl SessionPromptQuery {
@@ -228,8 +275,20 @@ impl SessionPromptQuery {
             params,
             from: None,
             from_address: None,
+            unattended: false,
+            for_bot: None,
             frontend: false,
             role: None,
+        }
+    }
+
+    /// The prompt, from a client that shows no warning
+    /// ([`Self::unattended`]).
+    #[must_use]
+    pub fn unattended(self) -> Self {
+        Self {
+            unattended: true,
+            ..self
         }
     }
 
@@ -239,6 +298,15 @@ impl SessionPromptQuery {
     pub fn sent_from(self, from: super::SessionAddress) -> Self {
         Self {
             from_address: Some(from),
+            ..self
+        }
+    }
+
+    /// The prompt, which starts `work` of the sender's bot ([`Self::for_bot`]).
+    #[must_use]
+    pub fn for_bot(self, work: super::BotWorkFor) -> Self {
+        Self {
+            for_bot: Some(Box::new(work)),
             ..self
         }
     }

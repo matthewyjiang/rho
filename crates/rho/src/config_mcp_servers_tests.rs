@@ -178,6 +178,35 @@ fn a_change_it_cannot_fill_refuses_the_whole_batch() {
     );
 }
 
+// Covers: a put keeps `tools.read_only` as it was sent, so a server copied
+// from a later Rho loads and loses nothing; a value of another shape, or a
+// mistyped `deny`, is still refused.
+// Owner: config MCP servers.
+#[test]
+fn a_put_keeps_read_only_and_refuses_an_unknown_tools_field() {
+    let cases = [
+        (json!({"read_only": ["search"]}), true),
+        (json!({"read_only": ["*", "search"]}), true),
+        (json!({"read_only": true}), false),
+        (json!({"dney": ["publish"]}), false),
+    ];
+    for (tools, lands) in cases {
+        let mut doc = ConfigDocument::parse(FILE).unwrap();
+        let value = json!({"transport": "stdio", "command": "tool", "tools": tools});
+        let result = apply_mcp_changes(
+            &mut doc,
+            &[put("copied", value.clone(), vec![])],
+            &HashMap::new(),
+        );
+        assert_eq!(result.is_ok(), lands, "{tools}: {result:?}");
+        let copied = mcp_server_entries(&doc)
+            .into_iter()
+            .find(|entry| entry.identity == "copied");
+        let expected = lands.then(|| McpServerEntry::new("copied".into(), value, vec![], None));
+        assert_eq!(copied, expected, "{tools}");
+    }
+}
+
 // Covers: the revision covers secret values, so changing only a header
 // moves it.
 // Owner: config MCP servers.

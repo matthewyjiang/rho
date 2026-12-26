@@ -544,7 +544,9 @@ impl GhDetail {
             queued_workflows,
             unread_suites,
             merge_methods: self.repository.methods(),
-            viewer: viewer.map(str::to_owned),
+            viewer: viewer.map_or(super::super::model::Viewer::Unspecified, |name| {
+                super::super::model::Viewer::Login(name.to_owned())
+            }),
             merged_by: self.merged_by.map(|author| author.login),
             merge_commit: self.merge_commit.map(|commit| commit.oid),
             actions: GH_ACTIONS.to_vec(),

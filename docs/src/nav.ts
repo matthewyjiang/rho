@@ -49,6 +49,7 @@ const docsSidebar: Group[] = [
       { label: 'Workflow authoring', link: '/workflows/authoring' },
       { label: 'Workflow runtime', link: '/workflows/runtime' },
       { label: 'Sessions', link: '/sessions' },
+      { label: 'The bot', link: '/bot' },
       { label: 'Usage ledger', link: '/usage-ledger' },
     ],
   },

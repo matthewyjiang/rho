@@ -301,8 +301,7 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 pub(crate) const LEADS: &str = "leads";
 
 /// The rho home's folder where the machine's bot works in its private chat.
-/// It holds one for each of its channels, named by the channel's id, so a
-/// channel added again finds its own.
+/// It holds one for each of its channels, named by the channel's id.
 pub(crate) const BOT: &str = "bot";
 
 /// Where a session of the machine's bot talks.
@@ -316,15 +315,8 @@ pub(crate) enum BotPlace {
 
 /// The place of the bot whose folder in `rho_home` `cwd` is. A session that
 /// works there talks in that place, and nothing else opens one there: the
-/// folder is all that marks it. While the bot is off, the chat's is a folder
-/// like any other; a channel's stays closed, for what others wrote there.
-/// `cwd` is resolved.
+/// folder is all that marks it. `cwd` is resolved.
 pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
-    bot_folder(cwd, rho_home).filter(|place| *place != BotPlace::Chat || crate::app::bot::is_on())
-}
-
-/// [`bot_place`], whether the bot is on or off, for what outlasts that.
-pub(crate) fn bot_folder(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
     let (bot, place) = match cwd.file_name()? == BOT {
         true => (cwd, BotPlace::Chat),
         false => {
@@ -337,8 +329,21 @@ pub(crate) fn bot_folder(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
     }
     // Both as they lead now: a saved session names the home it began in,
     // which may have moved and left a link.
-    let real = |home: &Path| canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    same(&real(bot.parent()?), &real(rho_home)).then_some(place)
+    same(
+        &home_as_it_leads(bot.parent()?),
+        &home_as_it_leads(rho_home),
+    )
+    .then_some(place)
+}
+
+fn home_as_it_leads(home: &Path) -> PathBuf {
+    canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
+}
+
+/// Whether `cwd` is below the bot's folder in `rho_home`. `cwd` is resolved.
+pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
+    let bot = home_as_it_leads(rho_home).join(BOT);
+    is_within(cwd, &bot) && !same(cwd, &bot)
 }
 
 /// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).

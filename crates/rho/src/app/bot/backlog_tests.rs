@@ -65,8 +65,67 @@ async fn nobodys_text_reads_as_someone_elses() {
     );
 }
 
+// Covers: losing the writers’ pictures between Discord and the channel transcript.
+// Owner: runtime contract
+#[tokio::test]
+async fn channel_writers_keep_their_avatars() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    fake.wrote(201, OWNER, CHANNEL, "one");
+    let mut event = fake.at(202, JOHN, CHANNEL);
+    let ask = ask(202, /*thread*/ None, JOHN, Level::Ask);
+    let before = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+    let hash = "0123456789abcdef0123456789abcdef";
+    {
+        let mut world = fake.world();
+        let messages = world.messages.get_mut(&CHANNEL).unwrap();
+        messages[1]["member"] = json!({"avatar": "../invalid"});
+        messages[1]["author"]["avatar"] = json!(hash);
+        let Event::Message { message, .. } = &mut event else {
+            unreachable!()
+        };
+        message["member"] = json!({"avatar": format!("a_{hash}")});
+        messages[0]["author"]["avatar"] = json!(hash);
+    }
+    bots.hear(event);
+    bots.hear(fake.server());
+    let after = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+    assert_eq!(after.prompt, before.prompt);
+    let origin = serde_json::to_value(after.origin).unwrap();
+    let messages = &origin["messages"];
+    assert!(messages[0].get("member_avatar_url").is_none());
+    assert_eq!(
+        messages[0]["avatar_url"],
+        format!("https://cdn.discordapp.com/avatars/1/{hash}.png")
+    );
+    assert_eq!(
+        messages[1]["avatar_url"],
+        format!("https://cdn.discordapp.com/avatars/3/{hash}.png")
+    );
+    assert_eq!(
+        messages[1]["member_avatar_url"],
+        format!("https://cdn.discordapp.com/guilds/50/users/3/avatars/a_{hash}.png")
+    );
+    {
+        let mut world = fake.world();
+        let messages = world.messages.get_mut(&CHANNEL).unwrap();
+        messages[0]["member"] = json!(false);
+        messages[0]["id"] = json!("203");
+        messages[0]["author"]["avatar"] = json!([hash]);
+        messages[1]["webhook_id"] = json!("42");
+    }
+    let next = super::super::test_support::ask(203, /*thread*/ None, JOHN, Level::Ask);
+    let after = bots.read_ask(CHANNEL, &next).await.unwrap().unwrap();
+    let origin = serde_json::to_value(after.origin).unwrap();
+    for message in origin["messages"].as_array().unwrap() {
+        assert!(message.get("avatar_url").is_none());
+        assert!(message.get("member_avatar_url").is_none());
+    }
+}
+
 // Covers: a turn that reads messages twice, more than it may, or without a
-// word that some are missing
+// word that some are missing; and what the bot's session sent shown again to
+// people, or what Rho itself said there not at all
 // Owner: runtime contract
 #[tokio::test]
 async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
@@ -82,12 +141,20 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     bots.turn_was(CHANNEL, TurnWas::CutShort);
     fake.wrote(203, OWNER, CHANNEL, "two");
-    fake.at(204, JOHN, CHANNEL);
-    let new = prompt(&bots, 204, /*place*/ None).await;
-    assert_eq!(before(&new), ["two"]);
-    let ask = ask(204, None, JOHN, Level::Ask);
+    fake.wrote(204, BOT, CHANNEL, "mine");
+    fake.wrote(205, BOT, CHANNEL, "The work is over.");
+    fake.wrote(206, OWNER, CHANNEL, "three");
+    fake.at(207, JOHN, CHANNEL);
+    let new = prompt(&bots, 207, /*place*/ None).await;
+    assert_eq!(before(&new), ["two", "mine", "The work is over.", "three"]);
+    let ask = ask(207, None, JOHN, Level::Ask);
     let shown = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap().origin;
-    let messages = [("matt", "two"), ("john", "@matt-rho look")];
+    let messages = [
+        ("matt", "two"),
+        ("matt-rho", "The work is over."),
+        ("matt", "three"),
+        ("john", "@matt-rho look"),
+    ];
     let messages = messages.map(|(name, text)| DiscordMessage::new(name, text, /*bot*/ false));
     let older_left_out = false;
     let expected = MessageOrigin::discord("3", "john", "agents", messages.into(), older_left_out);
@@ -95,11 +162,11 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     assert!(!new.contains("left out"));
 
     let long = |letter: &str| letter.repeat(30_000);
-    for (id, letter) in [(205, "a"), (206, "b"), (207, "c")] {
+    for (id, letter) in [(208, "a"), (209, "b"), (210, "c")] {
         fake.wrote(id, MALLORY, CHANNEL, &long(letter));
     }
-    fake.at(208, JOHN, CHANNEL);
-    let newest = prompt(&bots, 208, /*place*/ None).await;
+    fake.at(211, JOHN, CHANNEL);
+    let newest = prompt(&bots, 211, /*place*/ None).await;
     assert_eq!(before(&newest), [long("b"), long("c")]);
     assert!(newest.starts_with("Older messages were left out"));
     assert!(newest.len() < MOST + 1_000);

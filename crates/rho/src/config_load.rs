@@ -394,6 +394,7 @@ pub(crate) fn resolve(
         ));
     }
     if errors.is_empty() {
+        config.record_file_auth();
         Ok((config, warnings))
     } else {
         Err(errors)

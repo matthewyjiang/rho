@@ -84,6 +84,10 @@ impl BotChannelName {
 pub struct BotWork {
     /// The project, as a person reads it: from `~` under their home.
     pub folder: String,
+    /// The linked machine `folder` is on and the session starts on; absent
+    /// for the bot's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<super::DaemonIdentity>,
     /// All of it, word for word, with its line breaks.
     pub task: String,
     /// What the session may do without asking.
@@ -91,7 +95,7 @@ pub struct BotWork {
 }
 
 impl BotWork {
-    /// Builds it from each of its fields.
+    /// The work, on the bot's own machine.
     pub fn new(
         folder: impl Into<String>,
         task: impl Into<String>,
@@ -99,8 +103,34 @@ impl BotWork {
     ) -> Self {
         Self {
             folder: folder.into(),
+            machine: None,
             task: task.into(),
             mode,
         }
+    }
+
+    /// The work, on linked `machine`.
+    #[must_use]
+    pub fn on_machine(self, machine: super::DaemonIdentity) -> Self {
+        Self {
+            machine: Some(machine),
+            ..self
+        }
+    }
+}
+
+/// Whose work a prompt starts ([`super::SessionPromptQuery::for_bot`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotWorkFor {
+    pub asker: BotAsker,
+    /// The task, as the bot, which wrote it, is named.
+    pub task: super::DiscordMessage,
+}
+
+impl BotWorkFor {
+    /// Builds it from each of its fields.
+    pub fn new(asker: BotAsker, task: super::DiscordMessage) -> Self {
+        Self { asker, task }
     }
 }

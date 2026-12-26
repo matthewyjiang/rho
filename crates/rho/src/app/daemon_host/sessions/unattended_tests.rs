@@ -237,7 +237,8 @@ fn only_a_session_that_takes_daemon_turns_opens_with_no_client() {
 
 // Covers: a session that trusted its project's hooks opens by itself with
 // them only while the setting is on, without them once it is off, and,
-// while nobody chose, not at all if its project defines hooks, as the app
+// while nobody chose, not at all if its project defines hooks, or has a
+// hooks file that cannot be read, as the app
 // that opened it may have its own switch off, and without the trust if it
 // defines none; one that did not trust them never gains them. A miss runs a
 // project's commands for a person who turned them off, or stops the pull
@@ -267,7 +268,12 @@ fn the_hooks_setting_only_takes_trust_from_a_session_opened_with_no_client() {
         (Trusted, None, hooked, Err(NotUnattended::HooksUndecided)),
         (Trusted, None, removed, Err(NotUnattended::HooksUndecided)),
         (Trusted, None, bare, Ok(Untrusted)),
-        (Trusted, None, unreadable, Ok(Untrusted)),
+        (
+            Trusted,
+            None,
+            unreadable,
+            Err(NotUnattended::HooksUndecided),
+        ),
         (Untrusted, Some(true), hooked, Ok(Untrusted)),
         (Untrusted, Some(false), hooked, Ok(Untrusted)),
         (Untrusted, None, hooked, Ok(Untrusted)),

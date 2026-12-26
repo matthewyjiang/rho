@@ -511,6 +511,30 @@ fn timeout_stops_with_status_124() {
     );
 }
 
+// Covers: `rho run` with no terminal does not start while a hook that blocks
+// tools is wrong, and names it on stderr; one that only observes is a warning
+// there.
+// Owner: `rho run` startup (process contract).
+#[test]
+fn a_wrong_hook_stops_an_unwatched_run_only_if_it_blocks_tools() {
+    for (event, succeeds) in [("before_tool_use", false), ("after_tool_use", true)] {
+        let root = TempDir::new().unwrap();
+        let hooks = root.path().join(".rho/hooks.toml");
+        std::fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+        let entry = format!("version = 1\n\n[[hook]]\nid = \"wrong\"\non = \"{event}\"\n");
+        std::fs::write(hooks, entry).unwrap();
+
+        let output = run(&root, "inspect", &["run", "hello"], None);
+
+        let error = stderr(&output);
+        assert_eq!(
+            (output.status.success(), error.contains("hook 'wrong'")),
+            (succeeds, true),
+            "{event}: {error}"
+        );
+    }
+}
+
 // Covers: a config the run cannot load ends it as a configuration error
 // whose message says which key is wrong and why, on both outputs.
 // Owner: rho run JSONL contract (process contract)

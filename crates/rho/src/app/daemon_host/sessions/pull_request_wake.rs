@@ -43,7 +43,7 @@ use rho_protocol::{McpServer, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
-    super::machine_git::FolderRepos, open::OpenWith, unattended::NotUnattended, LoadedSession,
+    super::machine_git::FolderRepos, grant::OpenWith, unattended::NotUnattended, LoadedSession,
     Sessions,
 };
 #[cfg(test)]
@@ -63,6 +63,14 @@ pub(super) struct PullRequestWake {
     folder_repos: Arc<FolderRepos>,
     /// By session; see [`Kept`].
     kept: Mutex<HashMap<SessionId, Kept>>,
+}
+
+/// What a turn's end reads its session's pull requests through.
+#[derive(Clone)]
+pub(super) struct AtTurnEnd {
+    pub(super) service: PullRequests,
+    /// As [`PullRequestWake::folder_repos`].
+    pub(super) folder_repos: Arc<FolderRepos>,
 }
 
 /// What the daemon keeps to reopen one unloaded session for news or a run.
@@ -89,6 +97,14 @@ impl PullRequestWake {
     /// The inbox of session `id`, which works in `cwd`.
     pub(super) fn inbox(&self, id: &SessionId, cwd: &Path) -> PullRequestInbox {
         self.service.inbox(id, cwd)
+    }
+
+    /// What a turn holds for its end.
+    pub(super) fn at_turn_end(&self) -> AtTurnEnd {
+        AtTurnEnd {
+            service: self.service.clone(),
+            folder_repos: Arc::clone(&self.folder_repos),
+        }
     }
 
     /// The service itself, which clients list and show sessions' pull
@@ -144,14 +160,6 @@ impl PullRequestWake {
         let untried = generation > *tried;
         *tried = generation;
         untried
-    }
-
-    /// Whether the idle unload's opening of session `id` is kept, so pull
-    /// request news reopens it.
-    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
-        self.kept()
-            .get(id)
-            .is_some_and(|kept| kept.opening.is_some())
     }
 
     fn kept(&self) -> MutexGuard<'_, HashMap<SessionId, Kept>> {
@@ -239,19 +247,28 @@ impl Sessions {
             .await?;
         tracing::info!(trusted, "set whether projects' hooks are trusted");
         self.request_wakes();
+        self.hooks_trust_set.notify_one();
         Ok(())
     }
 
     /// Tells which sessions the idle unload took pull request news reopens,
-    /// so they have not stopped for good. The answer takes no job lock, so
-    /// it may run under one.
-    pub(super) fn news_reopens(&self) -> impl Fn(&SessionId) -> bool + '_ {
-        let kept: Vec<SessionId> = self.pull_requests.kept().keys().cloned().collect();
-        let waiting: HashSet<SessionId> = kept
-            .into_iter()
-            .filter(|id| self.waits_for_hooks_setting(id))
+    /// so they have not stopped for good, as of this call. It takes the job
+    /// lock, so call it without one. The answer runs under that lock and must
+    /// take none: whoever holds the kept openings may wait for the triggers,
+    /// and whoever holds those for the jobs.
+    pub(super) fn news_reopens(&self) -> impl Fn(&SessionId) -> bool {
+        let kept: Vec<SessionId> = self
+            .pull_requests
+            .kept()
+            .iter()
+            .filter(|(_, kept)| kept.opening.is_some())
+            .map(|(id, _)| id.clone())
             .collect();
-        move |id| self.pull_requests.keeps_opening(id) && !waiting.contains(id)
+        let reopened: HashSet<SessionId> = kept
+            .into_iter()
+            .filter(|id| !self.waits_for_hooks_setting(id))
+            .collect();
+        move |id| reopened.contains(id)
     }
 
     /// Keeps the opening of session `id`, which the idle unload just took
@@ -269,7 +286,7 @@ impl Sessions {
         let Some(grant) = self.jobs.grant_of(&session.job) else {
             return;
         };
-        let opening = OpenWith::of_open(session, grant);
+        let opening = OpenWith::of_open(session, grant).unloaded();
         let reopened_for = {
             let mut kept = self.pull_requests.kept();
             let kept = kept.entry(id.clone()).or_default();
@@ -351,6 +368,14 @@ pub(super) async fn watch_for_tests(forge: &ScriptedForge, inbox: &PullRequestIn
 
 #[cfg(test)]
 impl PullRequestWake {
+    /// Whether the idle unload's opening of session `id` is kept, so pull
+    /// request news reopens it.
+    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
+        self.kept()
+            .get(id)
+            .is_some_and(|kept| kept.opening.is_some())
+    }
+
     /// Checks `failed` of [`TEST_PULL_REQUEST`] on `forge` failed, the
     /// others run still, as the poll `minutes` after the watch reads them.
     pub(super) async fn fail_checks_for_tests(

@@ -566,6 +566,7 @@ impl Config {
             return false;
         }
         chosen.choose_auth(selected);
+        self.record_file_auth();
         true
     }
 

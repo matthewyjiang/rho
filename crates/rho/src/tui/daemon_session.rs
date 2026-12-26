@@ -46,7 +46,7 @@ use std::{
 
 use anyhow::Context;
 use rho_protocol::{
-    display::NotificationSubject, methods::SessionAttach, ClientEnvironment, ContentBlock,
+    display::NotificationSubject, methods::SessionAttachQueried, ClientEnvironment, ContentBlock,
     DetachReason, SessionAttachParams, SessionAttachResponse, SessionId, SessionNewParams,
     SessionOptions,
 };
@@ -54,6 +54,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::daemon_launch::{DaemonLaunch, DaemonTarget, InitialSettings};
 use super::{
+    bot_talk::count_as_work,
     daemon_background::BackgroundUpdate,
     daemon_events::{DaemonEvents, DaemonView},
     daemon_requests::{DaemonRequests, Target},
@@ -566,7 +567,11 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
-                    let mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
+                    if attachment.events.bot().is_some() {
+                        let about = notification.as_ref().map(|info| &info.subject);
+                        count_as_work(&mut mapped, about);
+                    }
                     views.extend(match notification.as_deref() {
                         Some(info) if info.subject == NotificationSubject::ProjectHooks => {
                             mapped.into_iter().map(DaemonView::hooks_off).collect()
@@ -588,9 +593,9 @@ impl DaemonSession {
                         // A lost connection never sends prompts or answers on
                         // a new unseen attachment.
                         let link = daemon.current().await.context(LOST)?;
-                        let response = link.ask::<SessionAttach>(&params).await?;
+                        let answer = link.ask::<SessionAttachQueried>(&params.into()).await?;
                         Ok(Reattached {
-                            response,
+                            answer,
                             relinked: None,
                         })
                     }));
@@ -848,16 +853,20 @@ async fn next_request_view(requests: &mut Option<DaemonRequests>) -> Option<Daem
 /// Starts the replay `response` begins and returns the views it makes. A
 /// tail keeps message/card state, but open prompts are rebuilt from the
 /// attach snapshot and replay, just as for a reset. `launch` is the switch
-/// the launch asked for, shown once the replay ends.
+/// the launch asked for, shown once the replay ends, as are the hooks the
+/// session runs without, `missing`.
 fn begin_replay(
     events: &mut DaemonEvents,
     response: &SessionAttachResponse,
+    missing: Vec<rho_protocol::MissingHook>,
     launch: Option<LaunchSwitch>,
 ) -> Vec<DaemonView> {
     let mut views = vec![events.replay(response.replay)];
+    events.missing_hooks = missing;
     if response.replay == rho_protocol::Replay::Reset {
         events.awaiting_persistent = true;
     }
+    views.push(DaemonView::BotTalk(events.bot()));
     views.push(DaemonView::Options(Box::new(response.options.clone())));
     if let Some(title) = &response.title {
         views.push(DaemonView::Title(title.clone()));

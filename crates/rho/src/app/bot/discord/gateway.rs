@@ -48,6 +48,7 @@ pub(in crate::app::bot) enum Event {
     ServerGone(ServerId),
     /// The channels of this server, or who sees them, changed.
     ServerChanged(ServerId),
+    ThreadGone(ChannelId),
     Threads(Vec<Channel>),
     /// A message in `channel`, unread, as nobody may have added that.
     Message {
@@ -344,6 +345,7 @@ fn event(kind: &str, data: Value) -> Option<Event> {
         | "GUILD_MEMBER_UPDATE" => {
             id("guild_id").map(|server| Event::ServerChanged(ServerId(server)))
         }
+        "THREAD_DELETE" => id("id").map(|id| Event::ThreadGone(ChannelId(id))),
         "THREAD_CREATE" | "THREAD_UPDATE" => parse(data).map(|thread| Event::Threads(vec![thread])),
         "THREAD_LIST_SYNC" => parse(data).map(|threads: Threads| Event::Threads(threads.threads)),
         _ => None,

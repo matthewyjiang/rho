@@ -61,6 +61,7 @@ use super::{
     daemon_failure::DaemonFailure,
     daemon_options::change_failure,
     daemon_reports::ReportRefusal,
+    missing_hooks::MissingHooksOf,
 };
 use crate::app::{
     daemon_client::{Daemon, Link},
@@ -70,6 +71,7 @@ use crate::config::Config;
 pub(super) use settle::{Settle, SyncChange};
 
 mod calling_sessions;
+mod counted_jobs;
 mod jobs_follow;
 mod reads;
 mod settle;
@@ -151,7 +153,7 @@ async fn attached(target: &mut watch::Receiver<Target>) -> Option<(Arc<Link>, Se
 /// on the session's attachment, as [`on_attachment`] does, or before the
 /// session opened, on `daemon`'s connection, connecting when it closed.
 /// `None` once following ended, or when no daemon could be reached.
-async fn on_connection<T, F, Fut>(
+pub(super) async fn on_connection<T, F, Fut>(
     target: &mut watch::Receiver<Target>,
     daemon: &Daemon,
     mut send: F,
@@ -751,6 +753,12 @@ impl DaemonRequests {
         self.control
             .send(Control::Change(Change::ReloadMcp))
             .map_err(|_| anyhow::anyhow!(LOST))
+    }
+
+    /// Reads the hooks the session runs without. Nothing is asked once
+    /// following ended.
+    pub(super) fn read_missing_hooks(&self, of: MissingHooksOf) {
+        let _ = self.control.send(Control::Read(Read::MissingHooks(of)));
     }
 
     pub(super) fn inspect(&self, report: SessionReport) -> anyhow::Result<()> {

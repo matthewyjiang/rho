@@ -10,6 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{
     cli_runtime::StderrTail,
+    daemon::DaemonPaths,
     process_tree::{ProcessTree, SupervisedTree},
     session_environment::Ambient,
 };
@@ -163,6 +164,10 @@ fn build_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     environment.apply_base(&mut command, rho_home);
+    // Before the client's `XDG_RUNTIME_DIR`, which may not be the daemon's.
+    if let Some(dir) = environment.read_os(DaemonPaths::RUNTIME_ENV) {
+        command.env(DaemonPaths::RUNTIME_ENV, dir);
+    }
     for name in hook.env() {
         if let Some(value) = environment.read_os(name) {
             command.env(name, value);

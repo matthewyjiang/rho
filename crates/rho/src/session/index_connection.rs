@@ -13,17 +13,23 @@ use std::{
 
 use rusqlite::Connection;
 
-use super::{migrate_index, paths::RootSpelling};
+use super::{migrate_index, paths::RootSpelling, saves::SaveQueue};
 use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
 
-const INDEX_FILE_NAME: &str = "index.sqlite3";
+pub(in crate::session) fn database_path(session_root: &Path) -> PathBuf {
+    session_root.join("index.sqlite3")
+}
 
 /// An open session index, with how its rows spell the session root.
 #[derive(Clone)]
 pub(super) struct OpenIndex {
     pub(super) db: Arc<Mutex<Connection>>,
+    /// Reads what `db` committed without waiting for the saves that hold it.
+    /// Keep its transactions short: one held open keeps the WAL growing.
+    pub(super) reader: Arc<Mutex<Connection>>,
     /// Resolved at open, not after a home symlink might have moved.
     pub(super) spelling: Arc<RootSpelling>,
+    pub(super) saves: Arc<SaveQueue>,
 }
 
 static INDEX_CONNECTIONS: OnceLock<Mutex<HashMap<PathBuf, OpenIndex>>> = OnceLock::new();
@@ -123,7 +129,7 @@ pub(in crate::session) fn open_index(
 }
 
 pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
-    let path = session_root.join(INDEX_FILE_NAME);
+    let path = database_path(session_root);
     let connections = INDEX_CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(cached) = connections
         .lock()
@@ -145,10 +151,20 @@ pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
         ParentDirectoryPrivacy::EnforcePrivate,
         |connection| migrate_index(connection).map_err(IndexOpenError::from_migration),
     )?;
+    // Opened now, not when first read, so both are on one file even if
+    // another process replaces the index later.
+    let reader = database
+        .open_write_connection()
+        .map_err(IndexOpenError::Sqlite)?;
+    reader
+        .pragma_update(None, "query_only", true)
+        .map_err(IndexOpenError::Sqlite)?;
     let opened = OpenIndex {
         db: Arc::new(Mutex::new(database.into_connection())),
+        reader: Arc::new(Mutex::new(reader)),
         // Opening made the root if it was missing, so it resolves by now.
         spelling: Arc::new(RootSpelling::of(session_root)),
+        saves: Arc::default(),
     };
     // A racing opener may have won; keep its connection so every caller shares one.
     let mut connections = connections.lock().expect("session index cache poisoned");

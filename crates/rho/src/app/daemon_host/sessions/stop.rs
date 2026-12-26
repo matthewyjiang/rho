@@ -45,6 +45,7 @@ impl Sessions {
         // added after this with its feed open.
         let loaded = self.loaded();
         let told = *self.stop_told.get_or_init(|| told);
+        self.background_history.begin_stop();
         self.stopping.cancel();
         for session in loaded.values() {
             // A client that follows an unsaved session may open another in
@@ -109,7 +110,11 @@ impl Sessions {
                     ),
                     Err(_) => false,
                 };
+                // What the teardown ends, a later daemon tells the agent;
+                // recorded before it too, should it overrun the deadline.
+                session.background.record();
                 engine.shutdown().await;
+                session.background.record();
                 return (retired, (!saved).then_some(session));
             }
             (true, None)
@@ -150,6 +155,9 @@ impl Sessions {
             browsers.close().await;
         }
         self.jobs.close();
+        if drained && matches!(ending, Ending::Restart | Ending::Replace) {
+            self.background_history.hand_off();
+        }
         // Restart depends on runtime teardown, not upload storage availability.
         drained
     }

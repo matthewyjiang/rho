@@ -141,19 +141,15 @@ fn plan_exit_queued_cycle() {
 fn smoke_startup_stream_exit() {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let wrapper = directory.path().join("rho-windows-stack");
         let binary = env!("CARGO_BIN_EXE_rho").replace('\'', "'\\''");
         // Linux normally gives main 8 MiB, hiding overflows of Windows' default
         // 1 MiB reserve. Limit only the exec'd Rho process, not the test runner.
-        fs::write(
+        rho_tui_pty::write_program(
             &wrapper,
-            format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+            &format!("#!/bin/sh\nulimit -s 1024 || exit\nexec '{binary}' \"$@\"\n"),
+        );
         let runner = ScenarioRunner::new(wrapper)
             .with_artifacts(std::env::temp_dir().join("rho-pty-test-artifacts"));
         let outcome = run_named(&runner, "startup_stream_exit").expect("scenario runner error");
@@ -345,6 +341,16 @@ fn vim_mode_edits_and_undoes_in_the_composer() {
 #[test]
 fn remember_appends_instructions_without_model_turn() {
     assert_pass("remember_instruction");
+}
+
+// Covers: in a folder of worktrees made for another folder, whose AGENTS.md
+// applies there, `/remember` says so and writes none; `/remember global`
+// still works. Otherwise it reports an instruction as saved that no later
+// session reads, in a file that keeps the folder from cleanup.
+// Owner: interactive TUI command lifecycle and filesystem effects.
+#[test]
+fn remember_refuses_where_another_folders_instructions_apply() {
+    assert_pass("remember_refused");
 }
 
 // Covers: model-scoped prompt switches are visible and invalid files do not
@@ -860,6 +866,16 @@ fn hooks_overlay_shows_contract_and_dismisses() {
 #[test]
 fn hooks_overlay_shows_a_hooks_latest_failure() {
     assert_pass("hook_failure");
+}
+
+// Covers: a wrong entry that blocks tools is said before the first prompt,
+// with a warning that stays after a turn and goes once `/hooks` loads the
+// corrected file.
+// Owner: interactive TUI
+#[cfg(unix)]
+#[test]
+fn a_missing_hook_is_warned_of_until_it_loads() {
+    assert_pass("missing_hook");
 }
 
 // Covers: `/hooks` and `/config` turn on the trust in projects' hooks, which
@@ -1385,6 +1401,14 @@ fn surface_keeps_what_was_entered_and_not_sent() {
 #[test]
 fn surface_choice_is_locked_from_send_until_the_turn_ends() {
     assert_pass("surface_sent_choice");
+}
+
+// Covers: typing on a long list's search hides other items, Esc brings them
+// back without leaving, and a found item's button must answer for that item.
+// Owner: interactive TUI (PTY)
+#[test]
+fn surface_search_finds_an_item_and_answers_it() {
+    assert_pass("surface_search");
 }
 
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops

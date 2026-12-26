@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use rho_protocol::{
     methods::SessionControlAct, Client, ClientError, ControlFailureKind, DaemonFeature,
-    SessionControlActParams, SessionControlFailure,
+    SessionControlActParams, SessionControlFailure, SessionId,
 };
 use serde_json::{Map, Value};
 
@@ -25,7 +25,7 @@ use super::lasts::{denies, lasts_of, Lasts};
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
-        session_control::{Action, OutsideCaller, Reach},
+        session_control::{messaged, unanswered, Action, ControlError, OutsideCaller, Reach},
     },
     daemon::ConnectAs,
 };
@@ -76,6 +76,27 @@ impl ActError {
         match self {
             Self::Failed { kind, .. } => lasts_of(*kind),
             Self::Outdated | Self::Daemon(_) => Lasts::ForNow,
+        }
+    }
+
+    /// This error of a call that sent `session` a message: one that leaves
+    /// unknown whether the message arrived says so.
+    fn of_message_to(self, session: SessionId) -> Self {
+        let why = match &self {
+            Self::Daemon(error) => match &**error {
+                DaemonError::Request(error) if unanswered(error) => error.to_string(),
+                DaemonError::Request(_) | DaemonError::Unreachable(_) => return self,
+            },
+            Self::Failed { .. } | Self::Outdated => return self,
+        };
+        let error = ControlError::MaybeSent {
+            session,
+            why,
+            kind: ControlFailureKind::Daemon,
+        };
+        Self::Failed {
+            kind: error.kind(),
+            message: error.to_string(),
         }
     }
 
@@ -130,8 +151,13 @@ impl DaemonControl {
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<Value, ActError> {
+        let messaged = messaged(action, &arguments);
         let params = caller.params(action, arguments);
-        self.act(&params).await?.ok_or_else(|| ActError::Failed {
+        let acted = self.act(&params).await.map_err(|error| match messaged {
+            Some(session) => error.of_message_to(session),
+            None => error,
+        });
+        acted?.ok_or_else(|| ActError::Failed {
             kind: ControlFailureKind::Daemon,
             message: "the rho daemon answered the call without its result".to_owned(),
         })

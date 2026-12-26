@@ -6,10 +6,12 @@ use super::sdk_registry::ToolBundle;
 
 mod display;
 mod exact;
+mod handover;
 mod manager;
 mod notify;
 mod output;
 mod platform;
+mod record;
 pub(super) mod sdk_process;
 mod stop;
 mod supervisor;
@@ -17,6 +19,7 @@ mod tools;
 mod types;
 
 pub(crate) use exact::{ExactProcessExit, WorkflowCommandTool};
+pub(crate) use handover::HAND_OVER_AFTER;
 pub use manager::ProcessManager;
 pub(crate) use notify::{notification_prompt, ProcessNotification};
 pub(crate) use output::decode_header_value;
@@ -26,7 +29,7 @@ pub use tools::Process;
 pub(super) use tools::ProcessArgs;
 pub(crate) use tools::{KeepWarmOffer, STOP_GRACE};
 pub(crate) use types::{
-    CacheWarmRoute, HostProcessView, KeepWarm, LiveProcessSummary, ProcessRole, Stream,
+    CacheWarmRoute, HostProcessView, KeepWarm, KeptProcess, LiveProcessSummary, ProcessRole, Stream,
 };
 pub use types::{Chunk, ProcessLimits, Snapshot, State};
 

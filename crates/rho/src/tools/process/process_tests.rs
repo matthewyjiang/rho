@@ -798,7 +798,9 @@ async fn finished_process_is_delivered_once_until_restored() {
     assert_eq!(again[0].process_id, started.process_id);
 }
 
-// Covers: a terminal poll counts as delivery so idle wake does not repeat it
+// Covers: a terminal poll counts as delivery so idle wake does not repeat it;
+// the end counts as told only once the conversation is saved, since a daemon
+// that dies before then leaves a conversation without the poll's answer
 // Owner: process manager
 #[tokio::test]
 async fn terminal_poll_observes_and_suppresses_notification() {
@@ -813,6 +815,40 @@ async fn terminal_poll_observes_and_suppresses_notification() {
         manager.take_notifications().is_empty(),
         "poll of a finished process must consume the automatic delivery"
     );
+    let told = || manager.kept_summaries()[0].told;
+    let answered = told();
+    // A cut-off turn may be saved without the answer.
+    manager.notices_saved();
+    let cut_off = told();
+    manager.conversation_saved();
+    assert_eq!((answered, cut_off, told()), (false, false, true));
+}
+
+// Covers: a process someone asked to stop is told from one its session's
+// shutdown ended, so the next daemon doesn't tell the agent to start again
+// what it stopped, even when the shutdown comes before the process ended
+// Owner: process manager
+#[tokio::test]
+async fn a_stop_asked_for_is_told_from_the_shutdown() {
+    for asked in [true, false] {
+        let manager = ProcessManager::new(ProcessLimits::default());
+        let started = manager
+            .start(LONG_RUNNING_COMMAND.into(), std::path::Path::new("."), None)
+            .await
+            .unwrap();
+        if asked {
+            manager
+                .stop(&started.process_id, Duration::ZERO)
+                .await
+                .unwrap();
+        }
+        manager.shutdown().await;
+        let kept = &manager.kept_summaries()[0];
+        assert_eq!(
+            (kept.summary.state, kept.stop_asked),
+            (State::Terminated, asked)
+        );
+    }
 }
 
 // Covers: a live background process must not pin the idle loop

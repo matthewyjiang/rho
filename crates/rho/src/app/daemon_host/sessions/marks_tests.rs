@@ -234,6 +234,12 @@ fn a_turn_ends_by_marking_again_as_its_origin_and_news_say() {
 /// What the agent answers the turn that tells it of the merge.
 const NOTED: &str = "noted";
 
+/// The agent answers a turn with `text`.
+fn answer(text: &str) -> ScriptedTurn {
+    let text = ContentBlock::Text(text.into());
+    ScriptedTurn::completed(ModelResponse::Assistant(vec![text]))
+}
+
 /// What a session's clients heard of its mark and its turns, in order.
 #[derive(Debug, PartialEq)]
 enum Heard {
@@ -278,12 +284,7 @@ impl Fixture {
     /// As [`Self::watching`], loaded as `load` says, with no watch: its
     /// agent answers one turn more with [`NOTED`].
     async fn prompted(told: Told, load: Load) -> Self {
-        let answers = [NOTED].map(|text| {
-            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-                text.into(),
-            )]))
-        });
-        Self::answering(told, load, answers).await
+        Self::answering(told, load, [answer(NOTED)]).await
     }
 
     /// As [`Self::prompted`], its agent answering the requests after its
@@ -343,7 +344,34 @@ impl Fixture {
     /// The session is prompted with `grant`, as session control names one
     /// and a person's client does not, and the turn runs to its end.
     async fn prompt_with(&self, grant: Option<wire::SessionGrant>) {
-        let prompted = self.sessions.prompt(SessionPromptParams {
+        self.prompt_begins(grant).await;
+        // The turn holds the runtime until its end is recorded.
+        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
+        drop(ended.await.expect("the turn ends"));
+        self.settled().await;
+    }
+
+    /// The last turn's end is settled, whether that marked the session or
+    /// a later turn ended it.
+    async fn settled(&self) {
+        let settling = self.session.turn().settling.clone();
+        if let Some(settling) = settling {
+            let settled = timeout(TEST_BUDGET, settling.ended.cancelled());
+            settled.await.expect("the turn's end is settled");
+        }
+    }
+
+    /// The session is prompted with `grant`, and the turn begins.
+    async fn prompt_begins(&self, grant: Option<wire::SessionGrant>) {
+        let prompted = self.sessions.prompt(self.prompt_params(grant));
+        timeout(TEST_BUDGET, prompted)
+            .await
+            .expect("the turn saves its prompt")
+            .unwrap();
+    }
+
+    fn prompt_params(&self, grant: Option<wire::SessionGrant>) -> SessionPromptParams {
+        SessionPromptParams {
             author: PromptAuthor::Person,
             session: session_to_wire(self.session.id.clone()),
             content: vec![WireBlock::Text {
@@ -353,14 +381,7 @@ impl Fixture {
             environment: std::iter::empty::<(String, String)>().collect(),
             idempotency_key: None,
             grant,
-        });
-        timeout(TEST_BUDGET, prompted)
-            .await
-            .expect("the turn saves its prompt")
-            .unwrap();
-        // The turn holds the runtime until its end is recorded.
-        let ended = timeout(TEST_BUDGET, self.session.engine.lock());
-        drop(ended.await.expect("the turn ends"));
+        }
     }
 
     /// The poll reads the watched pull request merged.
@@ -900,3 +921,6 @@ async fn the_merge_of_its_own_branch_pull_request_marks_a_session_done() {
 
 #[path = "marks_reports_tests.rs"]
 mod reports;
+
+#[path = "marks_settling_tests.rs"]
+mod settling;

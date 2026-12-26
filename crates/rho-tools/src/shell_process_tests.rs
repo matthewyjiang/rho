@@ -138,6 +138,7 @@ fn stream_session_caps_retained_stdout_and_stderr() {
         stderr: Vec::new(),
         stdout_tail: StreamTail::new(4),
         stderr_tail: StreamTail::new(4),
+        recent: None,
         retained_bytes: 0,
         max_output_bytes: 10,
         truncated: false,
@@ -303,6 +304,35 @@ fn shell_content_parses_every_envelope_shape() {
                 stderr: "err".into(),
                 exit_code: Some(3),
                 duration_ms: Some(0),
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "a command that goes on in the background",
+            "stdout:\nout\n\n\nstderr:\nerr\n\nStill running after 2 minutes, now process 7f3a. You'll be told when it ends; `process` can poll or stop it.",
+            ShellContent {
+                stdout: "out".into(),
+                stderr: "err".into(),
+                duration_ms: Some(120_000),
+                running: true,
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "one that goes on and printed nothing",
+            "Still running after 1 minute, now process 7f3a. You'll be told when it ends; `process` can poll or stop it.",
+            ShellContent {
+                duration_ms: Some(60_000),
+                running: true,
+                ..ShellContent::default()
+            },
+        ),
+        (
+            "a finished command that prints the same words",
+            "stdout:\nStill running after 2 minutes, now process 7f3a.\n\ntime: 0.2s",
+            ShellContent {
+                stdout: "Still running after 2 minutes, now process 7f3a.".into(),
+                duration_ms: Some(200),
                 ..ShellContent::default()
             },
         ),

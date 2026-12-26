@@ -1,7 +1,7 @@
 //! Header dialects share the card's styled wrapping and continuation geometry.
 
 use ratatui::text::{Line, Span};
-use rho_protocol::display::{ToolCard, ToolCardStatus, ToolHeader};
+use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact, ToolHeader};
 
 use super::{
     header_wrap_continuation_prefix, pad_spans_line, push_wrapped_prefixed,
@@ -26,7 +26,14 @@ pub(super) fn push_header_line(
 ) {
     // Keep the status marker on the first row and hang wrapped arguments below
     // their prefix so long streamed arguments remain visible.
-    let marker = Span::styled(format!("{} ", status.marker()), Theme::tool_marker(status));
+    let marker = if goes_on_in_background(card, status) {
+        Span::styled(
+            format!("{} ", ToolCardStatus::Running.marker()),
+            Theme::dim(),
+        )
+    } else {
+        Span::styled(format!("{} ", status.marker()), Theme::tool_marker(status))
+    };
     match &card.header {
         ToolHeader::Call { verb, primary } => {
             let mut prefix = vec![
@@ -96,6 +103,22 @@ pub(super) fn push_header_line(
         // `Unknown`, or a dialect a newer protocol adds: the marker alone.
         _ => lines.push(pad_spans_line(vec![marker], width)),
     }
+}
+
+/// Whether `card` is of a shell call that returned while its command ran on:
+/// it counts how long the call waited, where a finished command has its exit.
+/// Neither done nor running, as nothing updates the card when it ends.
+fn goes_on_in_background(card: &ToolCard, status: ToolCardStatus) -> bool {
+    status == ToolCardStatus::Ok
+        && matches!(card.header, ToolHeader::Shell { .. })
+        && card
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, ToolFact::Count { .. }))
+        && !card
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, ToolFact::Exit { .. }))
 }
 
 /// Highlight a shell header while preserving its exact text for styled wrapping.

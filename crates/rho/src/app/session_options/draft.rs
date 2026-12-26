@@ -25,7 +25,7 @@ use super::{build, models::AuthPick, reasoning_from_wire, resolve_model};
 use crate::{
     agent::AgentDefinition,
     app::session_runtime::{resolve_switch_reasoning, CurrentModel, SettingChangeError},
-    config::{settled_inferred_auth, AuthOrigin, Config},
+    config::{unchosen_auth, Config},
     permission::PermissionMode,
 };
 
@@ -137,12 +137,13 @@ impl Setting {
     fn configured_alike(self, before: &Config, now: &Config) -> bool {
         match self {
             Self::Model => {
-                fn named(config: &Config) -> Option<(&str, &str, &str)> {
+                fn named(config: &Config) -> Option<(&str, &str, Option<String>)> {
                     config.conversation_model.as_ref().map(|chosen| {
                         (
                             chosen.provider.as_str(),
                             chosen.model.as_str(),
-                            chosen.auth.as_str(),
+                            // Not one filled in, which nobody configured.
+                            chosen.configured_auth(),
                         )
                     })
                 }
@@ -165,6 +166,14 @@ struct Origin {
     made_on: Option<Arc<Config>>,
 }
 
+/// An auth a flag or a model choice named.
+#[derive(Clone, Debug)]
+struct NamedAuth {
+    auth: String,
+    /// As [`Origin::made_on`], for the choice that named it.
+    made_on: Option<Arc<Config>>,
+}
+
 /// The origin of each [`Setting`] of a session.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SettingOrigins {
@@ -172,9 +181,22 @@ pub(crate) struct SettingOrigins {
     reasoning: Origin,
     fast_mode: Origin,
     permission_mode: Origin,
+    /// The auth a flag or a model choice last named. A session on another
+    /// one runs on an auth nobody chose, which no later session takes.
+    named_auth: Option<NamedAuth>,
 }
 
 impl SettingOrigins {
+    /// These origins of a launch's flags, which name `auth` and hold it as
+    /// long as they hold the model.
+    pub(crate) fn naming_auth(mut self, auth: Option<String>) -> Self {
+        self.named_auth = auth.map(|auth| NamedAuth {
+            auth,
+            made_on: self.model.made_on.clone(),
+        });
+        self
+    }
+
     /// The settings `flagged`, a launch's flags, chose, which hold for
     /// the launch. A flag choosing the model carries the reasoning level
     /// the launch settled for it, made on `launch_file`, the `config.toml`
@@ -235,8 +257,17 @@ impl SettingOrigins {
         if let Some(setting) = Setting::of(change) {
             *self.origin_mut(setting) = Origin {
                 from: SettingOrigin::Chosen,
-                made_on: Some(made_on),
+                made_on: Some(Arc::clone(&made_on)),
             };
+        }
+        if let wire::SessionChange::Model {
+            auth: Some(auth), ..
+        } = change
+        {
+            self.named_auth = Some(NamedAuth {
+                auth: auth.clone(),
+                made_on: Some(made_on),
+            });
         }
     }
 
@@ -247,6 +278,9 @@ impl SettingOrigins {
             if pick.from == SettingOrigin::Chosen {
                 *self.origin_mut(setting) = pick.clone();
             }
+        }
+        if picks.named_auth.is_some() {
+            self.named_auth.clone_from(&picks.named_auth);
         }
         self
     }
@@ -265,6 +299,14 @@ impl SettingOrigins {
                 *origin = Origin::default();
             }
         }
+        // By its own file: a later model choice that named no auth is no
+        // newer word on the auth.
+        self.named_auth = self.named_auth.filter(|named| {
+            named
+                .made_on
+                .as_ref()
+                .is_none_or(|made_on| Setting::Model.configured_alike(made_on, file))
+        });
         self
     }
 
@@ -343,12 +385,30 @@ impl DraftOptions {
     /// that runs with `options`, as `/new` carries them to the session it
     /// opens: each as a pick, re-checked against the draft's model,
     /// counted as carried. One the draft refuses stays its own, as the
-    /// daemon keeps its own when it refuses a carried setting.
+    /// daemon keeps its own when it refuses a carried setting. The model
+    /// takes its auth along only when someone named that auth: else it
+    /// starts on the one any new conversation on it would.
     pub(crate) fn carry(&mut self, options: &wire::SessionOptions, settings: &SettingOrigins) {
         let switched_model = self.switched_model;
+        let named_auth = settings
+            .named_auth
+            .as_ref()
+            .filter(|named| named.auth == options.model.auth);
         for setting in Setting::ALL {
             let origin = settings.origin(setting);
-            if origin.from != SettingOrigin::Config && self.take(setting, options) {
+            if origin.from != SettingOrigin::Config
+                && self.take(
+                    setting,
+                    options,
+                    named_auth.map(|named| named.auth.as_str()),
+                )
+            {
+                if setting == Setting::Model {
+                    if named_auth.is_some() {
+                        self.origins.named_auth = named_auth.cloned();
+                    }
+                    self.settle_unnamed_auth();
+                }
                 *self.origins.origin_mut(setting) = Origin {
                     from: SettingOrigin::Carried,
                     made_on: origin.made_on.clone(),
@@ -398,12 +458,16 @@ impl DraftOptions {
         }
     }
 
-    /// Sets `setting` as `options` have it; whether the draft took it.
-    fn take(&mut self, setting: Setting, options: &wire::SessionOptions) -> bool {
+    /// Sets `setting` as `options` have it, a model on `named_auth` if there
+    /// is one; whether the draft took it.
+    fn take(
+        &mut self,
+        setting: Setting,
+        options: &wire::SessionOptions,
+        named_auth: Option<&str>,
+    ) -> bool {
         match setting {
-            Setting::Model => self
-                .set_model(&options.model.current, Some(&options.model.auth))
-                .is_ok(),
+            Setting::Model => self.set_model(&options.model.current, named_auth).is_ok(),
             Setting::Reasoning => options
                 .reasoning
                 .as_ref()
@@ -507,22 +571,34 @@ impl DraftOptions {
             self.available_auths = available_auths.to_vec();
             let follows_config =
                 !self.switched_model && self.origins.model.from == SettingOrigin::Config;
-            if let Some(current) = self.current.as_mut().filter(|_| follows_config) {
-                let chosen_auth = self
-                    .process_config
-                    .conversation_model
-                    .as_ref()
-                    .is_some_and(|chosen| chosen.auth_origin == AuthOrigin::Configured);
-                if !chosen_auth {
-                    current.auth = settled_inferred_auth(
-                        &current.provider,
-                        &current.auth,
-                        &self.available_auths,
-                    );
-                }
+            if follows_config {
+                self.settle_unnamed_auth();
             }
         }
         changed
+    }
+
+    /// Moves the model to the auth a new conversation on it starts on,
+    /// unless a flag, a choice or config named the one it is on.
+    fn settle_unnamed_auth(&mut self) {
+        let Some(current) = &mut self.current else {
+            return;
+        };
+        let chosen = self.origins.named_auth.as_ref();
+        let named = chosen.is_some_and(|named| named.auth == current.auth)
+            || self.process_config.named_auth(&current.provider) == Some(current.auth.as_str());
+        if named {
+            return;
+        }
+        let settled = unchosen_auth(
+            &current.provider,
+            &current.model,
+            /*ran_on*/ None,
+            &self.available_auths,
+        );
+        if let Some(auth) = settled {
+            current.auth = auth.into();
+        }
     }
 
     /// Switches to `model`, on `auth` when it names one, else on an auth
@@ -543,7 +619,13 @@ impl DraftOptions {
             self.switched_model = true;
             return Ok(());
         }
-        let pick = auth.map_or(AuthPick::AnyOf(&self.available_auths), AuthPick::Named);
+        let pick = AuthPick::for_switch(
+            auth,
+            &model.provider,
+            self.current.as_ref(),
+            &self.process_config,
+            &self.available_auths,
+        );
         let selection = resolve_model(&model.provider, &model.model, self.current.as_ref(), pick)
             .map_err(|refused| SettingChangeError::Unsupported(refused.to_string()))?;
         self.reasoning = resolve_switch_reasoning(&selection, self.reasoning)?;

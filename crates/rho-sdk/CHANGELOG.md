@@ -1,5 +1,20 @@
 # Changelog
 
+## [6.11.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.10.1...rho-sdk-v6.11.0) (2026-12-25)
+
+
+### Features
+
+* **bot:** keep a bot to talk to in Rho and on Discord ([#3070](https://github.com/matthewyjiang/rho/issues/3070)) ([4a6d651](https://github.com/matthewyjiang/rho/commit/4a6d651b68ccbb5e97c3a0a2b13a151a7bb6e2a2))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+* **triggers:** keep rho's words and the agent's apart in a trigger's approval ([#3042](https://github.com/matthewyjiang/rho/issues/3042)) ([5063d1f](https://github.com/matthewyjiang/rho/commit/5063d1ffc7bf2487b1c34439ed1b27e2d63fda20))
+* **triggers:** say what a trigger does when it asks for approval ([#3009](https://github.com/matthewyjiang/rho/issues/3009)) ([9075152](https://github.com/matthewyjiang/rho/commit/9075152f89fbbda1818b551d2cf6d9999c56d7c0))
+
+
+### Bug Fixes
+
+* **tools:** refuse network paths outside the workspace in file tools ([#2986](https://github.com/matthewyjiang/rho/issues/2986)) ([5983d79](https://github.com/matthewyjiang/rho/commit/5983d7919accfceebab6684fc56ce061ec2b8184))
+
 ## [6.10.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.10.0...rho-sdk-v6.10.1) (2026-12-24)
 
 

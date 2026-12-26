@@ -38,6 +38,14 @@ results or pending steering. An ambiguous request falls back to the normal
 provider step. Success checkpoints the tool result and emits `Completed`
 with `EndTurn` and an empty reply. Earlier text and calls stay in history.
 
+Some models end a turn whose work a tool already did with no text at all. The
+runtime retries such an answer as a temporary failure. Where the run has done
+what it was for, call `request.respond_or_end()` in place of `respond(None)`: an
+empty answer to that one request then completes the run with `EndTurn` and an
+empty reply, after the usual completion checkpoint. An answer the provider cut
+short or refused still fails. This needs a provider that reports empty answers
+with `ProviderError::empty_response`, as the ones in `rho-providers` do.
+
 ## Collection and finalization
 
 The host owns pending queues, ordering, deduplication, and notification policy.

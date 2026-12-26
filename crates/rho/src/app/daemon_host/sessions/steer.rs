@@ -11,6 +11,15 @@
 //! one that is not loaded has no turn to steer. A steer sent again with the
 //! idempotency key of one the session took stages nothing and answers as
 //! that one did ([`super::steer_keys`]).
+//!
+//! A steer another session sends is a message to the turn as a prompt is to
+//! the turn it starts: it counts toward the two sessions' conversation
+//! budget ([`super::peer_hops`]), and one that names a key the sender
+//! registered, as the `sessions` tool's `prompt` does when it joins a turn,
+//! has the turn owe the sender the notice of its end ([`super::peer_wake`]).
+//! One from a linked machine's session names none and is owed no such notice,
+//! but asks more of a session that reports to it.
+//! Either is held to the mode its sender's grant allows ([`super::mode_cap`]).
 
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, PromptedBy, RpcError,
@@ -25,6 +34,8 @@ use super::{
         wire::session_to_wire,
     },
     acp_steer::{AcpSteerError, STEER_SLOTS},
+    marks::Sender,
+    mode_cap,
     reopen::parse_session,
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
@@ -37,6 +48,7 @@ use crate::{
         session_events::steer_to_wire,
         session_runtime::{stamp_origin, SteerError},
     },
+    caller_context::ModeCap,
     cli_runtime::CliPrompt,
 };
 
@@ -118,14 +130,52 @@ impl Sessions {
         let agent = prompter.as_ref().and_then(Addressed::local);
         let agent = agent.cloned().map(session_to_wire);
         let speaker = speaker(agent.as_ref(), by_person);
-        let written_by = prompter.and_then(|prompter| self.written_by(&prompter, limit));
+        // As a prompt of a linked machine's that names no session.
+        let by_owner = by_person || (limit.is_some() && prompter.is_none());
+        let sender = match by_person {
+            true => Sender::Person,
+            false => Sender::SessionControl,
+        };
+        let tally = {
+            let _turn = session.turn();
+            self.tally(sender, prompter.as_ref(), &session)?
+        };
+        let written_by = prompter
+            .as_ref()
+            .and_then(|prompter| self.written_by(prompter, limit));
         let staging = Staging {
             expected: query.expected_turn.as_ref(),
+            cap: query.max_permission_mode.map(ModeCap::from_wire),
             by_person,
         };
-        let response = stage(&session, input, written_by, staging).await?;
+        let Staged {
+            steer: response,
+            turn,
+        } = stage(&session, input, written_by, staging).await?;
+        if by_person {
+            self.background_history.prompted(&session.id);
+        }
+        tally.count(&self.jobs, &session);
+        if let (Some(prompter), Some(turn)) = (&prompter, turn) {
+            // A turn that ended since, as one cancelled, owes nothing.
+            let slot = session.turn();
+            if slot.active.as_ref() == Some(&turn) {
+                session.peer_wake.heard_message_from(prompter.clone());
+                match (prompter, &query.idempotency_key) {
+                    // Only a session here registers a key to hear by.
+                    (Addressed::There(_), _) => self.asked_more(&session, prompter),
+                    (Addressed::Here(_), Some(key)) => {
+                        self.owe_for_joined(&session, &turn, prompter, key);
+                    }
+                    (Addressed::Here(_), None) => {}
+                }
+            }
+        }
         if let Some(by) = speaker {
             self.triggers.spoke(by, &query.params.session);
+        }
+        if by_owner {
+            self.person_wrote_in(&session);
         }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
@@ -217,7 +267,7 @@ async fn stage(
     input: UserInput,
     written_by: Option<MessageOrigin>,
     staging: Staging<'_>,
-) -> Result<SessionSteerResponse, RpcError> {
+) -> Result<Staged, RpcError> {
     match session.runtime {
         AgentRuntime::Rho => {}
         // Its agent reads who wrote the steer; its clients see it as sent,
@@ -232,16 +282,19 @@ async fn stage(
             };
             let shown = prompt(&input)?.to_wire_blocks();
             let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
-            let id = staging.enqueue(session, || {
+            let (id, turn) = staging.enqueue(session, || {
                 session
                     .acp_steers
                     .steer(content, shown)
                     .map_err(acp_refused)
             })?;
-            return Ok(SessionSteerResponse { id });
+            return Ok(Staged {
+                steer: SessionSteerResponse { id },
+                turn,
+            });
         }
     }
-    let receipt = staging.enqueue(session, || {
+    let (receipt, turn) = staging.enqueue(session, || {
         session
             .handle
             .steer(input.clone(), written_by.clone())
@@ -251,9 +304,19 @@ async fn stage(
         .await
         .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
     session.live().steered(id.clone(), &input, written_by);
-    Ok(SessionSteerResponse {
-        id: steer_to_wire(&id),
+    Ok(Staged {
+        steer: SessionSteerResponse {
+            id: steer_to_wire(&id),
+        },
+        turn,
     })
+}
+
+/// A steer the session's running turn took.
+struct Staged {
+    steer: SessionSteerResponse,
+    /// The turn that took it.
+    turn: Option<TurnId>,
 }
 
 /// What decides whether a steer is staged, and what staging it says of the
@@ -262,6 +325,8 @@ async fn stage(
 struct Staging<'a> {
     /// The only turn it may join.
     expected: Option<&'a TurnId>,
+    /// The mode its sender's grant caps the turn's at.
+    cap: Option<ModeCap>,
     /// Whether a person sent it, which makes the turn theirs.
     by_person: bool,
 }
@@ -272,12 +337,12 @@ impl Staging<'_> {
     /// prompt gate nor the ACP inbox can switch to a later turn under this
     /// lock, so the turn a person's steer makes theirs is the one that
     /// takes it. It is theirs even when its run refuses the steer after:
-    /// they turned to it.
+    /// they turned to it. Returns the turn with what `enqueue` did.
     fn enqueue<T>(
         self,
         session: &LoadedSession,
         enqueue: impl FnOnce() -> Result<T, RpcError>,
-    ) -> Result<T, RpcError> {
+    ) -> Result<(T, Option<TurnId>), RpcError> {
         let turn = session.turn();
         if self.expected.is_some() && turn.active.as_ref() != self.expected {
             return Err(RpcError::new(
@@ -285,13 +350,16 @@ impl Staging<'_> {
                 "the requested turn is no longer running",
             ));
         }
+        if let Some(cap) = self.cap {
+            mode_cap::refuse_running_above(session, cap)?;
+        }
         let staged = enqueue()?;
         if self.by_person && turn.active.is_some() {
             session
                 .jobs
                 .person_joined(&session.job, PersonWaits::NextTurn);
         }
-        Ok(staged)
+        Ok((staged, turn.active.clone()))
     }
 }
 

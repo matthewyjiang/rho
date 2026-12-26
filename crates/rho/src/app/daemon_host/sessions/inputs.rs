@@ -25,7 +25,7 @@
 
 use std::{
     collections::{btree_map::Entry, BTreeMap},
-    sync::{Arc, PoisonError},
+    sync::{Arc, PoisonError, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -742,7 +742,7 @@ impl LoadedSession {
         drop(owed);
         inputs.send_answers();
         for (id, after) in inputs.take_timeouts() {
-            tokio::spawn(super::time_out(Arc::downgrade(self), id, after));
+            tokio::spawn(time_out(Arc::downgrade(self), id, after));
         }
         result
     }
@@ -912,6 +912,15 @@ fn answered(
         .validate(&response)
         .map_err(|error| invalid(format!("the answers do not fit the questions: {error}")))?;
     Ok(response)
+}
+
+/// Times out input request `id` of `session` after `after`, unless the
+/// request closed or was held by then, or the daemon dropped the session.
+async fn time_out(session: Weak<LoadedSession>, id: InputRequestId, after: Duration) {
+    tokio::time::sleep(after).await;
+    if let Some(session) = session.upgrade() {
+        session.change_inputs(|inputs| inputs.time_out(id));
+    }
 }
 
 #[cfg(test)]

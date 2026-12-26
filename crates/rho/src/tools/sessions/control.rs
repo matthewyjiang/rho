@@ -13,12 +13,12 @@
 //! a session it starts records this one as its parent. The core checks a
 //! call before anyone is asked to approve it; acting calls then ask for the
 //! session-control capability naming the action, the session, its workspace,
-//! and the text sent. Watching calls ask for the read of the session store
-//! that searching history asks for, since they show other sessions'
-//! transcripts. The core reaches only a daemon already running: a tool call
-//! never starts one. An approval of a call on another machine names it: a
-//! session by its qualified id, `<machine>:<id>`, and a workspace as
-//! `@<machine>:<path>`.
+//! the text sent, and for a session it starts, how it runs. Watching calls
+//! ask for the read of the session store that searching history asks for,
+//! since they show other sessions' transcripts. The core reaches only a
+//! daemon already running: a tool call never starts one. An approval of a
+//! call on another machine names it: a session by its qualified id,
+//! `<machine>:<id>`, and a workspace as `@<machine>:<path>`.
 
 use std::{
     collections::BTreeMap,
@@ -29,9 +29,7 @@ use std::{
 
 use rho_protocol::{SessionId, TriggerTarget};
 use rho_sdk::{
-    tool::{
-        OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata, ToolOutput,
-    },
+    tool::{OperationKind, PreparedToolInvocation, ToolError, ToolErrorKind, ToolMetadata},
     CapabilityRequest, CapabilitySource, PathScope, SessionControlAction, SessionControlTarget,
 };
 use serde_json::{json, Map, Value};
@@ -41,7 +39,7 @@ use crate::{
         agent_concurrency::AgentConcurrency,
         peer_sessions::PeerInbox,
         session_control::{
-            self, ActedOn, Action, Caller, ControlError, Limits, DAEMON_MAX_SESSIONS,
+            self, ActedOn, Action, Caller, ControlError, Limits, Ran, DAEMON_MAX_SESSIONS,
         },
     },
     caller_context::{Access, CallerContext},
@@ -148,7 +146,6 @@ pub(super) async fn prepare<'a>(
         tool_workspace: workspace.cloned(),
         ..caller(SessionId::new(session), environment, limits)?
     };
-    let told = caller.told.is_some() && matches!(call.action, Action::New | Action::Prompt);
     let Call {
         action,
         arguments,
@@ -173,21 +170,18 @@ pub(super) async fn prepare<'a>(
     {
         return Err(ToolError::new(ToolErrorKind::InvalidArguments, "quiet_handoff needs the sole blocked session that woke this lead; use prompt for ordinary follow-up"));
     }
-    // Another machine's daemon tells this one of no turn yet.
-    let told = told && !checked.remote();
-    let source = CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME);
     let (capability, metadata) = match checked.acted_on() {
         None => {
             let root = root
                 .clone()
                 .map_err(|message| ToolError::new(ToolErrorKind::Execution, message))?;
             (
-                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source),
+                CapabilityRequest::read_path(root, PathScope::UnrestrictedFilesystem, source()),
                 metadata(action, None, None, None),
             )
         }
         Some(acted_on) => (
-            CapabilityRequest::session_control(capability_target(acted_on)?, source),
+            capability(acted_on)?,
             metadata(
                 action,
                 acted_on.machine.as_deref(),
@@ -203,7 +197,7 @@ pub(super) async fn prepare<'a>(
         move |context| {
             Box::pin(async move {
                 let run = core.run(&caller, checked);
-                let value = match action.needs() {
+                let Ran { result, news } = match action.needs() {
                     // A wait or read stops with the tool. An action runs to
                     // its end, so a session it opened is never left behind
                     // unreported, or uncounted against the caller's cap.
@@ -216,15 +210,10 @@ pub(super) async fn prepare<'a>(
                     Access::Write => run.await,
                 }
                 .map_err(tool_error)?;
-                let mut text = serde_json::to_string_pretty(&value)
-                    .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-                if told {
-                    text.push_str("\nrho tells you when this turn ends or asks a question.");
-                }
                 if let (Some(inbox), Some(call)) = (&caller.told, handoff) {
                     inbox.resumed(call);
                 }
-                Ok(ToolOutput::text(text))
+                Ok(super::answer::output(action, result, news))
             })
         },
     ))
@@ -287,20 +276,22 @@ pub(in crate::tools) async fn trigger_target(
 }
 
 /// What pausing or removing a trigger that sends to `target` asks `session`
-/// to approve. `act` says what is done, in place of the prompt, so allowing
-/// it for the session doesn't allow a run as well. No session starts, so the
-/// folder may be gone.
+/// to approve. It sends nothing, so it has no text; the request's purpose says
+/// what is done. No session starts, so the folder may be gone.
 pub(in crate::tools) async fn ended_trigger_target(
     session: &SessionId,
     environment: &SessionEnvironment,
     target: &TriggerTarget,
-    act: &str,
 ) -> Result<SessionControlTarget, ToolError> {
-    let TriggerTarget::Workspace { path } = target else {
-        return trigger_target(session, environment, target, act).await;
+    let mut ended = if let TriggerTarget::Workspace { path } = target {
+        let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
+        SessionControlTarget::start(workspace, String::new())
+    } else {
+        // Checked as a prompt there would be, which is never empty.
+        trigger_target(session, environment, target, "nothing").await?
     };
-    let workspace = path.canonicalize().unwrap_or_else(|_| path.clone());
-    Ok(SessionControlTarget::start(workspace, act))
+    ended.text = None;
+    Ok(ended)
 }
 
 /// Adds the core's actions to the history `schema`, with each action's
@@ -309,12 +300,16 @@ pub(in crate::tools) async fn ended_trigger_target(
 /// each action's use in its description, as [`describe`] words it. The
 /// core's schema carries its protocol docs, which a model does not need:
 /// each argument keeps the first sentence of its own, and [`compact`] drops
-/// the rest.
+/// the rest. `steer` is left out, though a call may still name it: `prompt`
+/// does what it does, and starts a turn when none runs.
 pub(super) fn extend_schema(schema: &mut Value) {
     // Each argument's descriptions, by the actions that give them, in
     // action order.
     let mut uses: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
     for action in Action::ALL {
+        if action == Action::Steer {
+            continue;
+        }
         let mut own = Value::Object(action.input_schema());
         let defs = own.get("$defs").cloned().unwrap_or(Value::Null);
         inline_refs(&mut own, &defs);
@@ -474,7 +469,7 @@ fn strip_inner_docs(fields: &mut Map<String, Value>) {
 
 /// Drops the [doc keywords](is_doc_keyword) of `schema` and every schema
 /// inside it.
-fn strip_docs(schema: &mut Value) {
+pub(super) fn strip_docs(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
             fields.retain(|key, _| !is_doc_keyword(key));
@@ -513,6 +508,21 @@ fn inline_refs(value: &mut Value, defs: &Value) {
         Value::Array(items) => items.iter_mut().for_each(|item| inline_refs(item, defs)),
         _ => {}
     }
+}
+
+/// The tool as an approval names it.
+fn source() -> CapabilitySource {
+    CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME)
+}
+
+/// What a person who allows a call on `acted_on` allows, for this call or, as
+/// "Allow for session", for each like it.
+fn capability(acted_on: &ActedOn) -> Result<CapabilityRequest, ToolError> {
+    let request = CapabilityRequest::session_control(capability_target(acted_on)?, source());
+    Ok(match &acted_on.setup {
+        Some(setup) => request.with_purpose(setup),
+        None => request,
+    })
 }
 
 /// The capability target an approval names for `acted_on`, its workspace
@@ -583,6 +593,8 @@ pub(super) fn tool_error(error: ControlError) -> ToolError {
         | ControlError::UnknownSession(_)
         | ControlError::Folder(_)
         | ControlError::NotSteerable(_)
+        | ControlError::NotTaken { .. }
+        | ControlError::MaybeSent { .. }
         | ControlError::PeerConversationLimit { .. }
         | ControlError::Machine(_)
         | ControlError::Daemon(_)

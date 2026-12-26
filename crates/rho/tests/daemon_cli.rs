@@ -146,6 +146,10 @@ mod message_origins;
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
 
+#[cfg(unix)]
+#[path = "support/daemon_linked_bot.rs"]
+mod linked_bot;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
@@ -154,6 +158,11 @@ mod tool_output;
 
 #[path = "support/daemon_worktrees.rs"]
 mod worktrees;
+
+// Unix: its hooks are shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_folder_of_worktrees.rs"]
+mod folder_of_worktrees;
 
 // Unix: the tool processes are shell commands, found by process group.
 #[cfg(unix)]

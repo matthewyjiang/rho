@@ -30,7 +30,7 @@
 #[path = "watch_forward.rs"]
 mod watched;
 
-pub use watched::{ConfigWatch, JobWatch, ModelWatch};
+pub use watched::{BuiltJobs, ConfigWatch, JobWatch, ModelWatch};
 
 use std::{
     collections::HashMap,
