@@ -4,7 +4,8 @@ use ratatui::{backend::Backend, Terminal};
 use super::{
     composer_pointer::ChoiceClick,
     questionnaire::{
-        Attention, PlanScroll, QuestionnaireComposer, QuestionnaireEnterAction, QuestionnaireTarget,
+        Attention, QuestionScroll, QuestionnaireComposer, QuestionnaireEnterAction,
+        QuestionnaireTarget,
     },
     questionnaire_notice_text, App, ComposerMode, Entry, QuestionAnswerRequest, UserWait,
 };
@@ -58,8 +59,8 @@ impl App {
         Ok(true)
     }
 
-    /// `PgUp` and `PgDn` scroll a long plan of a plan approval.
-    pub(super) fn handle_plan_scroll_key(&mut self, key: KeyEvent) -> bool {
+    /// `PgUp` and `PgDn` scroll a long prompt or plan.
+    pub(super) fn handle_questionnaire_scroll_key(&mut self, key: KeyEvent) -> bool {
         let pages = match key.code {
             KeyCode::PageUp => -1,
             KeyCode::PageDown => 1,
@@ -67,7 +68,7 @@ impl App {
         };
         let scrolled = self
             .questionnaire_mut()
-            .is_some_and(|form| form.scroll_plan(PlanScroll::Pages(pages)));
+            .is_some_and(|form| form.scroll_preview(QuestionScroll::Pages(pages)));
         if scrolled {
             self.ctrl_c_streak = 0;
         }
