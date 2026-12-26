@@ -464,8 +464,7 @@ impl Discord {
         for channel in self.channels.values_mut() {
             channel.accounts.remove(&owner.id);
             if owner.id != before {
-                channel.live_requests.clear();
-                channel.handoffs.clear();
+                channel.invalidate_requests();
                 channel.work_approval = WorkApproval::default();
                 channel.owes_nobody(before);
                 channel.end_talk();

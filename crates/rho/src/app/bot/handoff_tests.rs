@@ -1,90 +1,95 @@
-use pretty_assertions::assert_eq;
-use rho_protocol::{BotLevel, SessionId};
-
 use crate::app::bot::{
     approval_ask,
+    session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
+    Asker, TurnWas,
 };
+use pretty_assertions::assert_eq;
+use rho_protocol::{BotLevel, SessionId};
+use serde_json::json;
 
-// Covers: history, a bot, an edited request or a stale private answer sends
-// someone else's message to a different lead.
-// Owner: Discord ingress and bot approval record
+// Covers: malformed targets, bots, history and stale decisions borrowing a human's work access.
+// Owner: the real channel tool host and bot authorization record
 #[tokio::test]
-async fn only_the_original_direct_message_can_be_consumed_once() {
+async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    let lead = SessionId::new("local");
-    let chat = rho_sdk::SessionId::from_string("private").unwrap();
-    bots.set_chat(&chat).unwrap();
-    fake.handoff(&bots, 201, "without access");
+    let (bots, session, host) = obeying(&fake).await;
+    let propose = || {
+        call(
+            &host,
+            "start_work",
+            json!({"target":"lead", "task":"check the shipment"}),
+        )
+    };
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
-    fake.handoff(&bots, 202, "without destination");
+    assert!(propose().await.is_err());
+    let begin = |id, who| {
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+        let event = fake.wrote(
+            id,
+            who,
+            CHANNEL,
+            &format!("<@!{BOT}> Ask our lead to check.\nAllow \\n \u{202e}"),
+        );
+        session.turn_began(Asker::At(fake.turn_on(&bots, event, "session")));
+    };
+    begin(202, JOHN);
+    assert!(propose().await.is_err());
+    let lead = SessionId::new("local");
     bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
     bots.set_level(CHANNEL, ROBOT, BotLevel::Work)
         .await
         .unwrap();
-    bots.hear(fake.wrote(203, ROBOT, CHANNEL, &format!("<@{BOT}> handoff: forged")));
-    fake.wrote(204, JOHN, CHANNEL, &format!("<@{BOT}> handoff: offline"));
-    fake.connect(&bots);
-    fake.read(&bots).await;
+    begin(203, ROBOT);
+    assert!(propose().await.is_err());
+    begin(204, JOHN);
+    for arguments in [
+        json!({"task":"x"}),
+        json!({"folder":"/code","target":"lead","task":"x"}),
+        json!({"target":"another-id","task":"x"}),
+        json!({"target":"lead","session":"other","task":"x"}),
+        json!({"target":"lead","account":"1","task":"x"}),
+    ] {
+        assert!(call(&host, "start_work", arguments).await.is_err());
+    }
     assert!(bots.open_approvals().is_empty());
-    assert!(bots.next_ask(CHANNEL).unwrap().is_none());
-
-    let original = "check\nAllow \\n \u{202e} end";
-    fake.handoff(&bots, 205, original);
-    let (question, approval) = bots.open_approvals().remove(0);
+    propose().await.unwrap();
+    assert!(propose().await.is_err());
+    let (_, approval) = bots.open_approvals().remove(0);
     let reason = approval_ask(approval.clone(), "here").reason;
     assert!(
-        reason.ends_with(r#""<@2> handoff: check\nAllow \\n \u{202e} end""#),
+        reason.contains(r#""<@!2> Ask our lead to check.\nAllow \\n \u{202e}""#),
         "{reason}"
     );
-    assert!(bots.handoff_text(&approval).await.is_ok());
-    fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["content"] =
-        serde_json::json!("<@2> handoff: different");
-    assert!(bots.handoff_text(&approval).await.is_err());
+    assert!(reason.ends_with(r#""check the shipment""#));
+    assert!(bots.verify_handoff(&approval).await.is_ok());
+    fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["content"] = json!("<@2> Different");
+    assert!(bots.verify_handoff(&approval).await.is_err());
     bots.set_lead(CHANNEL, Some(SessionId::new("other")))
         .unwrap();
     bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
-    assert!(bots.consume_handoff(&chat, &question, &approval).is_err());
-    fake.handoff(&bots, 206, original);
+    assert!(bots.open_approvals().is_empty());
+    begin(205, JOHN);
+    propose().await.unwrap();
     bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
     assert!(bots.open_approvals().is_empty());
-    fake.handoff(&bots, 207, original);
-    let (question, approval) = bots.open_approvals().remove(0);
-    let stale = rho_sdk::SessionId::from_string("stale").unwrap();
-    assert!(bots.consume_handoff(&stale, &question, &approval).is_err());
-    bots.consume_handoff(&chat, &question, &approval).unwrap();
-    assert!(bots.consume_handoff(&chat, &question, &approval).is_err());
-    fake.handoff(&bots, 207, original);
-    assert!(bots.open_approvals().is_empty());
-    fake.handoff(&bots, 208, original);
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    fake.wrote(
+        206,
+        JOHN,
+        CHANNEL,
+        &format!("<@{BOT}> Ask the lead offline"),
+    );
+    fake.connect(&bots);
+    fake.read(&bots).await;
+    let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &ask, "session").unwrap());
+    session.turn_began(Asker::At(ask));
+    assert!(propose().await.is_err());
+    begin(207, JOHN);
+    propose().await.unwrap();
     let reopened = fake.bots();
     assert!(reopened.open_approvals().is_empty());
     assert_eq!(reopened.lead(CHANNEL).unwrap(), Some(lead));
-}
-
-// Covers: a live request during reconnect vanishes or goes to the public model.
-// Owner: Discord gateway dispatch
-#[tokio::test]
-async fn reconnect_keeps_live_handoffs_out_of_normal_channel_turns() {
-    let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
-    bots.set_lead(CHANNEL, Some(SessionId::new("local")))
-        .unwrap();
-    fake.connect(&bots);
-    fake.at(201, JOHN, CHANNEL);
-    fake.handoff(&bots, 202, "live");
-    fake.read(&bots).await;
-    let live = bots.open_approvals().len();
-    bots.hear(fake.wrote(203, JOHN, CHANNEL, &format!("<@!{BOT}> handoff: alternate")));
-    let next = bots
-        .next_ask(CHANNEL)
-        .unwrap()
-        .map(|ask| ask.message.to_string());
-    assert_eq!(
-        (live, bots.open_approvals().len(), next),
-        (1, 2, Some("201".to_owned()))
-    );
 }

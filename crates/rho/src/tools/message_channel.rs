@@ -157,7 +157,7 @@ impl Tool for StartWork {
         rho_sdk::model::ToolSpec {
             name: START_WORK.into(),
             description: format!(
-                "Ask your owner to approve one task. Choose exactly one: folder for new Git work with results, or target=lead to send context to the designated existing lead without a reply. Use the latter only when the current human directly asks you to contact that lead. Never infer a destination from a folder. A task can have {LONGEST_TASK} characters."
+                "Request one task under the channel’s work approval setting. New sessions are supervised. Choose exactly one: folder for new Git work with results, or target=lead to send context to the designated existing lead without a reply. Use the latter only when the current human directly asks you to contact that lead. Never infer a destination from a folder. A task can have {LONGEST_TASK} characters."
             ),
             input_schema: serde_json::json!({
                 "type": "object",
@@ -181,7 +181,10 @@ impl Tool for StartWork {
         Box::pin(async move {
             let (target, task) = match arguments(invocation)? {
                 WantedWork::Project { folder, task } => (WorkTarget::Project(folder), task),
-                WantedWork::Existing { target: Existing::Lead, task } => (WorkTarget::Lead, task),
+                WantedWork::Existing {
+                    target: Existing::Lead,
+                    task,
+                } => (WorkTarget::Lead, task),
             };
             output(START_WORK, self.channel.start_work(target, &task).await)
         })

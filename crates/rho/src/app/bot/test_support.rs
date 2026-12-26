@@ -224,7 +224,7 @@ impl Fake {
                 shown: folder.display().to_string(),
             }),
             task: task.to_owned(),
-            mode: PermissionMode::Bypass,
+            mode: PermissionMode::Supervised,
         };
         let ask = ask(201, /*thread*/ None, JOHN, Level::Work);
         bots.change_channel(CHANNEL, |channel| channel.ask_for(ask, work));
@@ -292,16 +292,44 @@ impl Fake {
         let session = rho_sdk::SessionId::from_string("channel").unwrap();
         let ask = self.turn_on(bots, self.wrote(id, JOHN, CHANNEL, &text), session.as_str());
         let channel = bots.channel_session(CHANNEL, &session);
-        channel.turn_began(super::Asker::At(ask));
+        channel.turn_began(super::Asker::At(ask.clone()));
         let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
         tools.add_channel_tools(&channel, 64 * 1024);
-        let call = ToolCall::new("proposal".into(), "start_work".into(), json!({"target":"lead", "task":task}));
+        let call = ToolCall::new(
+            "proposal".into(),
+            "start_work".into(),
+            json!({"target":"lead", "task":task}),
+        );
         let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
-        let provider = ScriptedProvider::new(ModelIdentity::new("scripted", "test", "model"), [reply(ContentBlock::ToolCall(call)),reply(ContentBlock::Text("Asked".into()))]);
-        let runtime = tools.tools().iter().cloned().fold(Rho::builder().provider(provider), |builder, tool| builder.tool_shared(tool)).build().unwrap();
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                reply(ContentBlock::ToolCall(call)),
+                reply(ContentBlock::Text("Asked".into())),
+            ],
+        );
+        let runtime = tools
+            .tools()
+            .iter()
+            .cloned()
+            .fold(Rho::builder().provider(provider), |builder, tool| {
+                builder.tool_shared(tool)
+            })
+            .build()
+            .unwrap();
         let model = runtime.session(SessionOptions::new()).await.unwrap();
         model.complete(text).await.unwrap();
+        bots.answered(CHANNEL, &ask);
         bots.turn_was(CHANNEL, super::TurnWas::Finished);
+    }
+
+    pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {
+        let revision = bots.state().record.discord().unwrap().channels[&CHANNEL]
+            .work_approval
+            .revision
+            .clone();
+        bots.set_work_approval(CHANNEL, &revision, required)
+            .unwrap();
     }
 
     pub(in crate::app) fn during_message_read(&self, change: impl FnOnce() + Send + 'static) {

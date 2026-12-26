@@ -21,7 +21,7 @@ async fn the_reason_says_all_of_it() {
     bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
     fake.asks_for_work(&bots, task);
     let (_, asked) = bots.open_approvals().remove(0);
-    let mode = PermissionMode::Bypass;
+    let mode = PermissionMode::Supervised;
     let (label, does) = (mode.label(), mode.description());
     let expected = format!(
         "\

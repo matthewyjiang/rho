@@ -82,10 +82,27 @@ impl Work {
 }
 
 impl Channel {
+    /// A changed policy applies only to new live requests, never old ones.
+    pub(super) fn invalidate_requests(&mut self) {
+        self.live_requests.clear();
+        self.handoffs.clear();
+        self.invalidate_projects();
+    }
+
+    pub(super) fn invalidate_projects(&mut self) {
+        self.direct_work.clear();
+        self.approvals.clear();
+        if let Some(answering) = self.answering.as_mut() {
+            answering.wanted.clear();
+        }
+        self.invalidate_unstarted(/*account*/ None);
+    }
+
     /// `account` may ask for no work any more.
     pub(super) fn withdraw_work(&mut self, account: AccountId) {
         self.live_requests.remove(&account);
-        self.direct_work.retain(|pending| pending.ask.asker != account);
+        self.direct_work
+            .retain(|pending| pending.ask.asker != account);
         self.invalidate_unstarted(Some(account));
         self.handoffs.retain(|pending| pending.ask.asker != account);
         let of = |approval: &Approval| approval.ask.asker == account;
@@ -107,7 +124,11 @@ impl Channel {
     /// How many questions of `account` wait for an answer.
     pub(super) fn open_approvals_of(&self, account: AccountId) -> usize {
         let of = |approval: &&Approval| approval.ask.asker == account;
-        self.approvals.iter().chain(&self.direct_work).filter(of).count()
+        self.approvals
+            .iter()
+            .chain(&self.direct_work)
+            .filter(of)
+            .count()
             + self
                 .handoffs
                 .iter()
@@ -145,6 +166,10 @@ impl Discord {
         };
         let task = escape_controls(&work.task, LineBreaks::Keep);
         let mut asked = BotWork::new(shown(&folder), task, work.mode.into());
+        if let Some(source) = &work.source {
+            asked.request = Some(super::handoff::quoted(&source.text));
+            asker.name = source.author.clone();
+        }
         if let Some(there) = &work.there {
             asked = asked.on_machine(there.machine.clone());
         }
@@ -180,6 +205,12 @@ pub(crate) fn approval_ask(approval: BotApproval, here: &str) -> ApprovalAsk {
             asker.channel.name,
             place(work, here)
         );
+        if let Some(request) = &work.request {
+            reason += &format!(
+                "Channel {}. Original message (escaped): {request}\n",
+                asker.channel.id
+            );
+        }
         if let Ok(mode) = PermissionMode::try_from(work.mode) {
             reason += &format!("Runs in {}: {}\n", mode.label(), mode.description());
         }
@@ -309,7 +340,11 @@ impl Bots {
         let discord = state.record.discord().into_iter();
         let shown = discord.flat_map(|discord| {
             discord.channels.iter().flat_map(move |(id, channel)| {
-                let approvals = if required { &channel.approvals } else { &channel.direct_work };
+                let approvals = if required {
+                    &channel.approvals
+                } else {
+                    &channel.direct_work
+                };
                 let approvals = approvals.iter();
                 approvals
                     .map(|it| {
@@ -322,12 +357,20 @@ impl Bots {
                         channel
                             .handoffs
                             .iter()
-                            .filter(move |it| it.source.required == required && it.source.current(channel))
+                            .filter(move |it| {
+                                it.source.required == required && it.source.current(channel)
+                            })
                             .map(|it| (it.id.clone(), it.approval.clone())),
                     )
             })
         });
         shown.collect()
+    }
+
+    pub(crate) fn cancel_direct(&self, question: &QuestionId) {
+        if let Ok(request) = self.claim_work(question, /*required*/ false) {
+            let _ = request.refused();
+        }
     }
 
     /// Why a question like `approval` was withdrawn.
@@ -351,15 +394,35 @@ impl Bots {
     /// The person answers question `id`, which waits until the answer is
     /// carried out: with a yes, once the work's session is open.
     pub(crate) fn decide(&self, id: &QuestionId) -> Result<Deciding<'_>, Refused> {
-        let (channel, work) = {
-            let state = self.state();
-            let channels = &state.record.discord()?.channels;
-            let waits = channels.iter().find_map(|(channel, added)| {
-                let asked = added.approvals.iter().chain(&added.direct_work).find(|approval| approval.id == *id)?;
-                Some((*channel, asked.work.clone()))
-            });
-            waits.ok_or(Refused::NotAsked)?
-        };
+        self.claim_work(id, /*required*/ true)
+    }
+
+    pub(crate) fn claim_work(
+        &self,
+        id: &QuestionId,
+        required: bool,
+    ) -> Result<Deciding<'_>, Refused> {
+        let (channel, work) =
+            {
+                let state = self.state();
+                let channels = &state.record.discord()?.channels;
+                let waits =
+                    channels.iter().find_map(|(channel, added)| {
+                        let queue = if required {
+                            &added.approvals
+                        } else {
+                            &added.direct_work
+                        };
+                        let asked = queue.iter().find(|approval| approval.id == *id)?;
+                        if asked.work.source.as_ref().is_some_and(|source| {
+                            !source.current(added) || source.required != required
+                        }) {
+                            return None;
+                        }
+                        Some((*channel, asked.work.clone()))
+                    });
+                waits.ok_or(Refused::NotAsked)?
+            };
         if !self.deciding().insert(id.clone()) {
             return Err(Refused::Deciding);
         }
@@ -425,8 +488,25 @@ impl Deciding<'_> {
                 return Ok(false);
             };
             let is_it = |approval: &Approval| approval.id == self.id;
-            if session.is_some() && self.work.source.as_ref().is_some_and(|source| !source.current(channel)) { return Ok(false); }
-            let queue = if self.work.source.as_ref().is_some_and(|source| !source.required) { &mut channel.direct_work } else { &mut channel.approvals };
+            if session.is_some()
+                && self
+                    .work
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| !source.current(channel))
+            {
+                return Ok(false);
+            }
+            let queue = if self
+                .work
+                .source
+                .as_ref()
+                .is_some_and(|source| !source.required)
+            {
+                &mut channel.direct_work
+            } else {
+                &mut channel.approvals
+            };
             let Some(at) = queue.iter().position(is_it) else {
                 return Ok(false);
             };

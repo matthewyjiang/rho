@@ -194,7 +194,11 @@ impl Channel {
         else {
             return;
         };
-        if self.live_requests.get(&ask.asker).is_some_and(|source| source.message == ask.message) {
+        if self
+            .live_requests
+            .get(&ask.asker)
+            .is_some_and(|source| source.message == ask.message)
+        {
             self.live_requests.remove(&ask.asker);
         }
         if let Some(what) = tells {

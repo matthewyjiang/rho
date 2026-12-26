@@ -329,7 +329,7 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
     let fake = Fake::start_in(home.clone()).await;
     fake.in_channel().await;
     let (bypass, supervised) = (PermissionMode::Bypass, PermissionMode::Supervised);
-    for (chat_in, approved) in [(bypass, supervised), (supervised, bypass)] {
+    for chat_in in [bypass, supervised] {
         let bots = fake.bots();
         let config = format!(
             r#"
@@ -354,29 +354,22 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
             folder: shop.clone(),
             there: None,
             task: "Fix the door".to_owned(),
-            mode: approved,
+            mode: supervised,
         };
 
         let opened = Box::pin(sessions.open_work(&chat, &work)).await;
 
-        let runs = approved == bypass;
-        assert_eq!((opened.is_ok(), ran.exists()), (runs, runs), "{opened:?}");
-        if let Err(refused) = opened {
-            let NotOpened::Failed(refused) = refused else {
-                panic!("{refused:?}");
-            };
-            for named in [&program, "shop", "worktree add"] {
-                assert!(refused.message.contains(named), "{refused}");
-            }
-            assert_eq!((worktrees(), sessions.loaded().len()), (1, 1));
+        assert!(!ran.exists());
+        let Err(NotOpened::Failed(refused)) = opened else {
+            panic!("{opened:?}");
+        };
+        for named in [&program, "shop", "worktree add"] {
+            assert!(refused.message.contains(named), "{refused}");
         }
-        if !runs {
-            continue;
-        }
+        assert_eq!((worktrees(), sessions.loaded().len()), (1, 1));
 
         // Of what this machine lets its own sessions do, a linked one's gets
         // nothing here.
-        std::fs::remove_file(&ran).unwrap();
         let mut query = SessionNewQuery::from(SessionNewParams {
             cwd: shop.clone(),
             environment: ClientEnvironment::default(),

@@ -92,6 +92,9 @@ impl BotChannelName {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotWork {
+    /// The original human message, quoted for display on newer daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
     /// The project, as a person reads it: from `~` under their home.
     pub folder: String,
     /// The linked machine `folder` is on and the session starts on; absent
@@ -112,6 +115,7 @@ impl BotWork {
         mode: super::PermissionMode,
     ) -> Self {
         Self {
+            request: None,
             folder: folder.into(),
             machine: None,
             task: task.into(),
@@ -147,7 +151,13 @@ impl BotWorkFor {
 
 impl BotAction {
     /// A direct request to message one existing local lead.
-    pub fn handoff(bot_id: super::BotId, lead: crate::SessionId, message: String, request: String, task: String) -> Self {
+    pub fn handoff(
+        bot_id: super::BotId,
+        lead: crate::SessionId,
+        message: String,
+        request: String,
+        task: String,
+    ) -> Self {
         Self::Handoff {
             bot_id,
             lead,

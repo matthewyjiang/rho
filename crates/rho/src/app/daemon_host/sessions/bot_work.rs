@@ -135,6 +135,11 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, NotOpened> {
+        if work.mode != crate::permission::PermissionMode::Supervised {
+            return Err(NotOpened::failed(
+                "Ask again to start this work in supervised mode.",
+            ));
+        }
         if let Some(there) = &work.there {
             return self.open_work_there(chat, work, there).await;
         }
@@ -165,7 +170,17 @@ impl Sessions {
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
-            Ok(opened) => Ok(opened.session),
+            Ok(opened)
+                if opened.options.permission_mode.current == wire::PermissionMode::Supervised =>
+            {
+                Ok(opened.session)
+            }
+            Ok(opened) => {
+                self.discard_work(work, &opened.session).await;
+                Err(NotOpened::failed(
+                    "This session did not open in supervised mode.",
+                ))
+            }
             Err(NoSession::NeedsPrograms(needs)) => {
                 tracing::warn!(error = %needs, "could not open a session for the bot's work");
                 let why = needs_programs(&needs, &ReadOn::Here);
@@ -396,6 +411,11 @@ impl Sessions {
             let key = Some(IdempotencyKey::new(session));
             self.start_bot_turn(&loaded, Asker::Other, key, || {
                 bot.still_allowed(session)?;
+                if self.loaded_mode(&loaded.id)
+                    != Some(crate::permission::PermissionMode::Supervised)
+                {
+                    return Err(Refused::MayNotStart.into());
+                }
                 let first = bot.first_message(session)?;
                 bot.telling_work(session)?;
                 Ok(Some(first.into()))
