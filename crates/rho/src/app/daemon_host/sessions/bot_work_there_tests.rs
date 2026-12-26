@@ -57,14 +57,23 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
             Looked::Goes,
         ),
         (Completed, true, Some(answer()), &no, Some("t0"), green()),
-        // That Rho ended before one could.
+        // It was cut off before one could.
         (
             Completed,
             true,
             Some(answer()),
             &no,
             Some("t1"),
-            Looked::Unsure(WorkEnd::Stopped(WorkStop::Interrupted)),
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Unknown)),
+        ),
+        // Nor is how that turn ended why the rest did.
+        (
+            JobState::Cancelled,
+            true,
+            Some(TurnOutcome::Cancelled),
+            &no,
+            Some("t1"),
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Unknown)),
         ),
         (
             Interrupted,

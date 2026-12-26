@@ -93,7 +93,9 @@ impl From<TurnOutcome> for WorkEnd {
                 AnswerStop::EndTurn => return Self::Answered(text),
                 AnswerStop::MaxTokens => WorkStop::OutputLimit,
                 AnswerStop::Refusal => WorkStop::Refused,
-                _ => WorkStop::Unknown,
+                // As a wake that found nothing left to tell.
+                AnswerStop::Command => WorkStop::NoAnswer,
+                AnswerStop::Unknown | _ => WorkStop::Unknown,
             },
             TurnOutcome::MaxSteps { .. } => WorkStop::StepLimit,
             TurnOutcome::Cancelled => WorkStop::Cancelled,
@@ -102,24 +104,18 @@ impl From<TurnOutcome> for WorkEnd {
                 TurnErrorKind::Authentication => WorkStop::SignIn,
                 TurnErrorKind::Provider => WorkStop::Provider,
                 TurnErrorKind::Configuration => WorkStop::Configuration,
-                _ => WorkStop::Failed,
+                TurnErrorKind::ToolHost
+                | TurnErrorKind::ConversationNotRestored
+                | TurnErrorKind::Other
+                | TurnErrorKind::Unknown
+                | _ => WorkStop::Failed,
             },
-            _ => WorkStop::Unknown,
+            TurnOutcome::Unknown | _ => WorkStop::Unknown,
         })
     }
 }
 
 impl WorkEnd {
-    /// As this one, for work of which more may have run after its last turn:
-    /// an answer, or that there was none, isn't its end then, which is
-    /// `instead`.
-    pub(super) fn unless_answered(self, instead: WorkStop) -> Self {
-        match self {
-            Self::Answered(_) | Self::Stopped(WorkStop::NoAnswer) => Self::Stopped(instead),
-            end => end,
-        }
-    }
-
     /// It was approved and may not start any more: `why`.
     pub(super) fn no_longer(why: &Refused) -> Self {
         tracing::warn!(%why, "approved work of the bot may not start any more");
@@ -463,10 +459,14 @@ impl Sessions {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
-        let end = self.end_of_work(&id, earlier);
-        Ok(match settled && !is_left() {
-            true => end,
-            false => end.unless_answered(WorkStop::Unknown),
+        Ok(match self.end_of_work(&id, earlier) {
+            // More of it was still to come.
+            WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
+                if !settled || is_left() =>
+            {
+                WorkEnd::Stopped(WorkStop::Unknown)
+            }
+            end => end,
         })
     }
 
@@ -480,24 +480,18 @@ impl Sessions {
         }
     }
 
-    /// How the last turn of session `id` ended. What the `earlier` daemon's
-    /// last answered doesn't count: more of the work may have run as that
-    /// daemon ended.
+    /// How the last turn of session `id` ended. The `earlier` daemon's last
+    /// doesn't count: more of the work may have run as that daemon ended.
     fn end_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> WorkEnd {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return WorkEnd::Stopped(WorkStop::Unknown);
         };
         let is_earlier = job.turn.as_ref().map(|turn| &turn.id) == earlier;
-        match (job.outcome, job.state) {
-            (Some(outcome), _) if is_earlier => {
-                WorkEnd::from(outcome).unless_answered(WorkStop::Interrupted)
-            }
-            (Some(outcome), _) => outcome.into(),
-            (None, JobState::Ended(TurnEnd::Interrupted)) => {
-                WorkEnd::Stopped(WorkStop::Interrupted)
-            }
-            (None, _) => WorkEnd::Stopped(WorkStop::Unknown),
+        if is_earlier || job.state == JobState::Ended(TurnEnd::Interrupted) {
+            return WorkEnd::Stopped(WorkStop::Interrupted);
         }
+        job.outcome
+            .map_or(WorkEnd::Stopped(WorkStop::Unknown), WorkEnd::from)
     }
 
     fn last_turn(&self, session: &str) -> Option<TurnId> {

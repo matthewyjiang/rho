@@ -293,6 +293,7 @@ async fn a_channel_hears_how_its_work_ended_and_no_more() {
             .bots()
             .create("Robin", wire::BotFace::default(), /*additional*/ true)
             .unwrap();
+        answers.fake.another_in_channel(&other).await;
         let root = TempDir::new().unwrap();
         let worker = load_on(sessions, &root, Load::Saved, worker).await;
         let supervised = wire::SessionConfigureParams {

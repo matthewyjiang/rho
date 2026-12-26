@@ -414,7 +414,8 @@ impl Sessions {
 
 /// What `at` says of the work. `went_on_after` is the turn that ended last
 /// while more of the work ran: if nothing runs now and there is no later one,
-/// the rest was stopped with that machine's Rho.
+/// the rest was cut off, by that machine's Rho as it stopped or by a client,
+/// and how that turn ended doesn't say why.
 fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
     if at.state.in_progress() {
         return Looked::Goes;
@@ -424,17 +425,15 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
     let turn = at.turn.as_ref().map(ToString::to_string);
     let is_old = turn.is_some() && turn.as_deref() == went_on_after;
     match (is_over, turn) {
-        (true, _) if is_old || at.state == JobState::Interrupted => {
-            let end = at.outcome.clone().map(WorkEnd::from);
-            Looked::Unsure(match end {
-                Some(end) => end.unless_answered(WorkStop::Interrupted),
-                None => WorkEnd::Stopped(WorkStop::Interrupted),
-            })
+        (true, _) if at.state == JobState::Interrupted => {
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Interrupted))
         }
-        (true, _) => Looked::Over(match at.outcome.clone() {
-            Some(outcome) => outcome.into(),
-            None => WorkEnd::Stopped(WorkStop::Unknown),
-        }),
+        (true, _) if is_old => Looked::Unsure(WorkEnd::Stopped(WorkStop::Unknown)),
+        (true, _) => Looked::Over(
+            at.outcome
+                .clone()
+                .map_or(WorkEnd::Stopped(WorkStop::Unknown), WorkEnd::from),
+        ),
         (false, Some(turn)) if at.outcome.is_some() && !is_old => Looked::GoesOnAfter(turn),
         (false, _) => Looked::Goes,
     }

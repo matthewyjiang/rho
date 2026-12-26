@@ -44,6 +44,7 @@ fn only_a_whole_answer_is_one() {
         (said(" ", AnswerStop::EndTurn), WorkStop::NoAnswer),
         (said("Half", AnswerStop::MaxTokens), WorkStop::OutputLimit),
         (said("I can't", AnswerStop::Refusal), WorkStop::Refused),
+        (said("", AnswerStop::Command), WorkStop::NoAnswer),
         (said("Hm", AnswerStop::Unknown), WorkStop::Unknown),
         (
             TurnOutcome::MaxSteps {
