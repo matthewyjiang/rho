@@ -13,7 +13,10 @@
 use rho_protocol::SessionCommand;
 use tokio::task::JoinHandle;
 
-use super::{daemon_session::RefreshedCommands, App, ComposerMode, DefaultTerminal, Entry};
+use super::{
+    daemon_session::RefreshedCommands, during_turn::Delivery, App, ComposerMode, DefaultTerminal,
+    Entry,
+};
 
 /// The reads of the session's commands, and the submit that waits on one.
 #[derive(Debug, Default)]
@@ -29,8 +32,10 @@ pub(super) struct CommandRefresh {
     /// Whether the composer's command asked for a read already; cleared once
     /// the composer holds no command.
     palette_asked: bool,
-    /// The composer text whose submit waits on the read.
+    /// The composer text, pastes in full, whose submit waits on the read.
     waiting: Option<String>,
+    /// What sent it, when a turn ran.
+    delivery: Delivery,
     /// The composer text submitted again once the list was read, whose
     /// command the list still lacking is refused.
     refreshed: Option<String>,
@@ -50,6 +55,12 @@ impl CommandRefresh {
         self.pending.is_some()
     }
 
+    /// Has the submit that waits, if it is a message after all, go as
+    /// `delivery`.
+    pub(super) fn resubmit_as(&mut self, delivery: Delivery) {
+        self.delivery = delivery;
+    }
+
     /// Notes that the session's options were shown.
     pub(super) fn options_shown(&mut self) {
         self.options_shown += 1;
@@ -62,7 +73,7 @@ impl App {
     /// composer keeps the text meanwhile, and the status says what it waits
     /// for.
     pub(super) fn wait_for_command(&mut self, name: &str) -> bool {
-        let text = self.input_ui.text().to_owned();
+        let text = self.expanded_input();
         let refresh = &mut self.command_refresh;
         if refresh.unsupported || refresh.refreshed.as_ref() == Some(&text) {
             return false;
@@ -141,6 +152,7 @@ impl App {
             self.start_command_refresh();
             return Ok(true);
         }
+        let delivery = std::mem::take(&mut self.command_refresh.delivery);
         let Some(waiting) = self.command_refresh.waiting.take() else {
             if let Some(error) = error {
                 tracing::warn!(%error, "could not refresh the session's commands");
@@ -155,14 +167,12 @@ impl App {
         }
         self.set_status_quiet("");
         // The person changed the composer since, so it sends nothing.
-        if self.input_ui.text() != waiting {
+        if self.expanded_input() != waiting {
             return Ok(true);
         }
         self.command_refresh.refreshed = Some(waiting);
-        // A command the session lists is queued during a turn, never sent
-        // as a steer.
         let submitted = if self.daemon_turn_runs() {
-            self.submit_during_turn(terminal).await
+            self.submit_during_turn(delivery, terminal).await
         } else {
             self.submit(terminal).await
         };

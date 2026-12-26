@@ -25,6 +25,7 @@ use tokio::sync::watch;
 use super::{attach_response, feed::Feed};
 use crate::app::daemon_host::jobs::{JobState, Moved, TransitionError};
 use crate::app::session_events::Wanted;
+use crate::hooks::Watch;
 
 /// The streams of the runs under way, by the session each writes.
 #[derive(Clone, Default)]
@@ -36,8 +37,17 @@ pub(in crate::app::daemon_host) struct ChildFeeds {
 #[derive(Clone)]
 struct Listed {
     workspace: PathBuf,
-    /// The run's feed, once the run opened its session.
-    feed: watch::Receiver<Option<Arc<Feed>>>,
+    /// The session the run writes, once it opened it.
+    opened: watch::Receiver<Option<Opened>>,
+}
+
+/// The session a run opened, as its stream shows it.
+#[derive(Clone)]
+struct Opened {
+    feed: Arc<Feed>,
+    /// Who is told what hooks the run misses; `None` for a run on an
+    /// external agent runtime, which runs none of Rho's.
+    hooks: Option<Watch>,
 }
 
 impl ChildFeeds {
@@ -50,12 +60,12 @@ impl ChildFeeds {
         workspace: PathBuf,
         state: &JobState,
     ) -> ChildStream {
-        let (feed, listed) = watch::channel(None);
+        let (opened, listed) = watch::channel(None);
         self.runs().insert(
             session.clone(),
             Listed {
                 workspace,
-                feed: listed,
+                opened: listed,
             },
         );
         ChildStream {
@@ -63,7 +73,7 @@ impl ChildFeeds {
             session,
             turn: wire::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
             state: state.into(),
-            feed,
+            opened,
         }
     }
 
@@ -72,10 +82,10 @@ impl ChildFeeds {
     /// waits on a run, which may be queued for long.
     pub(super) fn run(&self, session: &SessionId) -> Option<RunStream> {
         let listed = self.runs().get(session)?.clone();
-        let feed = listed.feed.borrow().clone()?;
+        let opened = listed.opened.borrow().clone()?;
         Some(RunStream {
             workspace: listed.workspace,
-            feed,
+            opened,
         })
     }
 
@@ -84,8 +94,8 @@ impl ChildFeeds {
     /// opened it yet.
     pub(in crate::app::daemon_host) fn live(&self, session: &SessionId) -> Option<wire::JobLive> {
         let listed = self.runs().get(session)?.clone();
-        let feed = listed.feed.borrow().clone()?;
-        Some(feed.live())
+        let opened = listed.opened.borrow().clone()?;
+        Some(opened.feed.live())
     }
 
     fn runs(&self) -> MutexGuard<'_, HashMap<SessionId, Listed>> {
@@ -97,7 +107,7 @@ impl ChildFeeds {
 /// The stream of a run under way, once it opened the session it writes.
 pub(super) struct RunStream {
     workspace: PathBuf,
-    feed: Arc<Feed>,
+    opened: Opened,
 }
 
 impl RunStream {
@@ -113,7 +123,9 @@ impl RunStream {
             deferral: from.deferral,
             ..super::ResumeFrom::cursor(from.after)
         };
-        attach_response(&self.workspace, self.feed.attach(from))
+        let hooks = self.opened.hooks.as_ref();
+        let missing = hooks.map(Watch::reported).unwrap_or_default();
+        attach_response(&self.workspace, self.opened.feed.attach(from), missing)
     }
 
     /// Takes the wanted items the run's buffered events carry: what the
@@ -121,7 +133,7 @@ impl RunStream {
     pub(super) fn find_tool_output(&self, wanted: &mut Wanted) {
         // A run's stream saves no turns of its own: its session's file
         // holds them.
-        let _ = self.feed.find_tool_output(wanted);
+        let _ = self.opened.feed.find_tool_output(wanted);
     }
 }
 
@@ -134,23 +146,25 @@ pub(in crate::app::daemon_host) struct ChildStream {
     turn: wire::TurnId,
     /// Where the run's job is, which the feed opens in.
     state: wire::JobState,
-    feed: watch::Sender<Option<Arc<Feed>>>,
+    opened: watch::Sender<Option<Opened>>,
 }
 
 impl ChildStream {
     /// Opens the stream: the run opened its session, which runs with
-    /// `options` as agent `agent`, on `runtime`.
+    /// `options` as agent `agent`, on `runtime`, told in `hooks` what hooks
+    /// it misses.
     pub(in crate::app::daemon_host) fn open(
         &self,
         options: wire::SessionOptions,
         agent: String,
         runtime: crate::agent::AgentRuntime,
+        hooks: Option<Watch>,
     ) {
-        self.feed.send_if_modified(|feed| {
-            if feed.is_some() {
+        self.opened.send_if_modified(|opened| {
+            if opened.is_some() {
                 return false;
             }
-            let opened = Feed::new(
+            let feed = Feed::new(
                 self.state,
                 Some(self.turn.clone()),
                 /*title*/ None,
@@ -161,9 +175,12 @@ impl ChildStream {
             // replay says the runtime, as a loaded session of it does; a
             // rho run's stream stays as a loaded rho session's.
             if runtime != crate::agent::AgentRuntime::Rho {
-                opened.seed_engine(runtime.into());
+                feed.seed_engine(runtime.into());
             }
-            *feed = Some(Arc::new(opened));
+            *opened = Some(Opened {
+                feed: Arc::new(feed),
+                hooks,
+            });
             true
         });
     }
@@ -174,7 +191,7 @@ impl ChildStream {
         &self,
         events: impl IntoIterator<Item = wire::SessionEvent>,
     ) {
-        if let Some(feed) = self.feed.borrow().as_ref() {
+        if let Some(feed) = self.feed() {
             feed.publish(events);
         }
     }
@@ -189,7 +206,7 @@ impl ChildStream {
         change: impl FnOnce() -> Result<Moved, TransitionError>,
         outcome: Option<TurnOutcome>,
     ) -> Result<Moved, TransitionError> {
-        let feed = self.feed.borrow().clone();
+        let feed = self.feed();
         let tell = || {
             let moved = change();
             let events = match &moved {
@@ -225,7 +242,7 @@ impl ChildStream {
     /// Tells the clients following the run its title is `title`, unless
     /// they know.
     pub(in crate::app::daemon_host) fn titled(&self, title: &str) {
-        if let Some(feed) = self.feed.borrow().as_ref() {
+        if let Some(feed) = self.feed() {
             if feed.title().as_deref() != Some(title) {
                 feed.publish([wire::SessionEvent::TitleChanged {
                     title: title.to_owned(),
@@ -237,9 +254,15 @@ impl ChildStream {
     /// Detaches the clients following the run with `reason`, instead of
     /// the [`DetachReason::NotLoaded`] a dropped stream closes with.
     pub(in crate::app::daemon_host) fn close(&self, reason: DetachReason) {
-        if let Some(feed) = self.feed.borrow().as_ref() {
+        if let Some(feed) = self.feed() {
             feed.close(reason);
         }
+    }
+
+    /// The run's feed, once it opened its session.
+    fn feed(&self) -> Option<Arc<Feed>> {
+        let opened = self.opened.borrow();
+        opened.as_ref().map(|opened| Arc::clone(&opened.feed))
     }
 
     fn state_event(&self) -> wire::SessionEvent {
@@ -278,7 +301,7 @@ impl Drop for ChildStream {
         // have listed its stream already.
         if runs
             .get(&self.session)
-            .is_some_and(|listed| listed.feed.same_channel(&self.feed.subscribe()))
+            .is_some_and(|listed| listed.opened.same_channel(&self.opened.subscribe()))
         {
             runs.remove(&self.session);
         }

@@ -59,8 +59,8 @@ use crate::{
         wire::session_to_wire,
     },
     worktree::{
-        forget_all, identify, is_held_open, is_opening_in, left_of, remove_tree, survey, Aside,
-        Folder, Head, NotForgotten, Survey, Unfit, Unowned, WorktreeError,
+        forget_all, identify, is_held_open, left_of, remove_tree, survey, Aside, Folder, Head,
+        NotForgotten, Survey, Unfit, Unowned, WorktreeError,
     },
 };
 
@@ -640,8 +640,7 @@ impl Sessions {
         at: &Path,
         found: &mut Folder,
     ) -> Result<Survey, WorktreeRefusal> {
-        // In this order: a session is loaded before it stops opening.
-        if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
+        if self.is_open_in(path) {
             return Err(WorktreeRefusal::InUse);
         }
         match &*found {

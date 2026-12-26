@@ -794,6 +794,22 @@ async fn run_daemon_turn(
     config: &Config,
     cancel: &CancellationToken,
 ) -> anyhow::Result<Ran> {
+    // A trigger can disappear while the turn waits for a slot or during
+    // handoff. Skip only deliveries with no other results left to take.
+    let empty_delivery = |session: &LoadedSession| {
+        matches!(start, TurnStart::Continue)
+            && !session
+                .background
+                .awaited()
+                .is_some_and(|work| work.has_result())
+    };
+    let delivered_nothing = Ran::Completed(wire::TurnOutcome::Answered {
+        text: String::new(),
+        stop: wire::AnswerStop::Command,
+    });
+    if empty_delivery(&view.session) && !cancel.is_cancelled() {
+        return Ok(delivered_nothing);
+    }
     view.session.bot_turn_began(runtime, Asker::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
@@ -806,11 +822,10 @@ async fn run_daemon_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
-    // The turn's input is never noted as a prompt (see
-    // `LiveEvents::prompt`), so clients are shown no user message for it
-    // live, as for a plan's implementation turn; they see the notice. The
-    // session still saves the input as the turn's user message, which a
-    // later replay shows as one.
+    if empty_delivery(&view.session) {
+        return Ok(delivered_nothing);
+    }
+    // Clients see the notice live, and the saved prompt on replay.
     view.session
         .feed
         .publish(notice.map(|text| wire::SessionEvent::Notice { text }));

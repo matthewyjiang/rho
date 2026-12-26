@@ -34,6 +34,13 @@ pub(crate) enum BotSession {
 }
 
 impl BotSession {
+    pub(crate) fn owner(&self) -> &Bots {
+        match self {
+            Self::Chat(chat) => &chat.0.bots,
+            Self::Channel(channel) => channel.bots(),
+        }
+    }
+
     /// The session, if it answers in a channel, which limits it.
     pub(crate) fn channel(&self) -> Option<&ChannelSession> {
         match self {
@@ -129,7 +136,7 @@ impl Bots {
 
     /// The folder the private chat works in.
     pub(crate) fn chat_folder(&self) -> PathBuf {
-        self.0.rho_home.join(crate::paths::BOT)
+        self.root().folder(&self.0.rho_home)
     }
 
     /// The session of the private chat, once it was opened.

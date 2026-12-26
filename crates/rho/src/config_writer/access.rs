@@ -88,6 +88,99 @@ pub(super) fn copy(original: &File, file: &File) -> io::Result<()> {
 #[cfg(not(unix))]
 pub(super) use copy as copy_where_possible;
 
+/// Who may use a file on Windows: the entries of its access control list,
+/// which of them came from its folder, and whether it takes its folder's.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AccessList(
+    /// A security descriptor with nothing but the list, aligned as one.
+    Vec<usize>,
+);
+
+#[cfg(windows)]
+impl AccessList {
+    /// The list of `file`, which is open to read it (`READ_CONTROL`).
+    pub(super) fn of(file: &File) -> io::Result<Self> {
+        use std::os::windows::io::AsRawHandle as _;
+
+        use windows_sys::Win32::Security::{
+            GetKernelObjectSecurity, GetSecurityDescriptorControl, SetSecurityDescriptorControl,
+            DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ,
+        };
+
+        let mut length = 0;
+        // SAFETY: a size of 0 asks for the length and writes nothing else.
+        unsafe {
+            GetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                0,
+                &mut length,
+            )
+        };
+        let mut descriptor = vec![0_usize; (length as usize).div_ceil(size_of::<usize>())];
+        // SAFETY: `descriptor` has room for the `length` bytes the call may
+        // write.
+        done(unsafe {
+            GetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                descriptor.as_mut_ptr().cast(),
+                length,
+                &mut length,
+            )
+        })?;
+        let (mut control, mut revision) = (0, 0);
+        // SAFETY: the call above filled `descriptor`.
+        done(unsafe {
+            GetSecurityDescriptorControl(
+                descriptor.as_mut_ptr().cast(),
+                &mut control,
+                &mut revision,
+            )
+        })?;
+        if control & SE_DACL_AUTO_INHERITED != 0 {
+            // Without the request, the file given the list forgets that
+            // entries came from its folder.
+            // SAFETY: as above.
+            done(unsafe {
+                SetSecurityDescriptorControl(
+                    descriptor.as_mut_ptr().cast(),
+                    SE_DACL_AUTO_INHERIT_REQ,
+                    SE_DACL_AUTO_INHERIT_REQ,
+                )
+            })?;
+        }
+        Ok(Self(descriptor))
+    }
+
+    /// Makes it the list of `file`, which is open to change it
+    /// (`WRITE_DAC`), exactly: nothing is taken anew from the folder.
+    pub(super) fn give_to(&self, file: &File) -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle as _;
+
+        use windows_sys::Win32::Security::{SetKernelObjectSecurity, DACL_SECURITY_INFORMATION};
+
+        // SAFETY: the descriptor is a whole one, which the call only reads.
+        done(unsafe {
+            SetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                self.0.as_ptr().cast_mut().cast(),
+            )
+        })
+    }
+}
+
+#[cfg(windows)]
+fn done(result: windows_sys::core::BOOL) -> io::Result<()> {
+    if result == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn keep_owner(file: &File, metadata: &Metadata) -> io::Result<()> {
     use std::os::unix::fs::{fchown, MetadataExt};

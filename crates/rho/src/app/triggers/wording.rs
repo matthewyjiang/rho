@@ -10,7 +10,10 @@ use rho_protocol::{
 };
 
 use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
-use crate::control_chars::{escape_controls, LineBreaks};
+use crate::{
+    control_chars::{escape_controls, LineBreaks},
+    permission::PermissionMode,
+};
 
 /// The time `every` or `at` names: `30m` or `1 day`, or `09:00`. Neither is
 /// a trigger that runs only by hand.
@@ -96,8 +99,9 @@ pub(super) fn ran_at<Z: TimeZone>(at: u64, due: Option<u64>, now: u64, zone: &Z)
 /// How a trigger stands, the most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing<'a> {
-    /// Its last run waits for a person's answer.
-    NeedsYou,
+    /// Its last run waits for a person's answer: for an approval in this
+    /// mode, if its trigger's limit is what put it there.
+    NeedsYou(Option<PermissionMode>),
     CheckFailed(&'a str),
     NotOpened(&'a str),
     Running,
@@ -119,8 +123,12 @@ impl<'a> Standing<'a> {
     pub(crate) fn of(listed: &'a ListedTrigger) -> Self {
         let last = listed.last_run.as_ref().map(|run| run.state);
         let cut_off = last == Some(JobState::Interrupted) && last_run_failed(listed);
+        let mode_limit = listed.last_run.as_ref().and_then(|run| run.mode_limit);
         match &listed.held {
-            _ if last == Some(JobState::WaitingForInput) => Self::NeedsYou,
+            _ if last == Some(JobState::WaitingForInput) => {
+                // A mode this rho does not know has no name to show.
+                Self::NeedsYou(mode_limit.and_then(|mode| mode.try_into().ok()))
+            }
             Some(TriggerHold::CheckFailed { message }) => Self::CheckFailed(message),
             Some(TriggerHold::NotOpened { message }) => Self::NotOpened(message),
             _ if last.is_some_and(JobState::in_progress) => Self::Running,
@@ -139,7 +147,7 @@ impl<'a> Standing<'a> {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::NeedsYou => "Needs you",
+            Self::NeedsYou(_) => "Needs you",
             Self::CheckFailed(_) => "Check failed",
             Self::NotOpened(_) => "Not opened",
             Self::Running => "Running",
@@ -151,7 +159,7 @@ impl<'a> Standing<'a> {
         }
     }
 
-    /// What went wrong, if anything did.
+    /// What went wrong, or why it asks, if there is something to say.
     pub(crate) fn why<Z: TimeZone>(self, now: u64, zone: &Z) -> Option<String> {
         match self {
             Self::CheckFailed(message) | Self::NotOpened(message) => Some(message.to_owned()),
@@ -160,7 +168,8 @@ impl<'a> Standing<'a> {
                 LimitReached::Runs { limit, until },
                 clock(until, now, zone)
             )),
-            Self::NeedsYou
+            Self::NeedsYou(Some(mode)) => Some(format!("{}, as its session was", mode.label())),
+            Self::NeedsYou(None)
             | Self::Running
             | Self::Waiting
             | Self::Failed

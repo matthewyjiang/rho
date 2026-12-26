@@ -42,9 +42,9 @@ pub(super) fn get(
 }
 
 /// Answers `rho/hooks/config/set`: applies the changes to the file as the
-/// params' revision has it and writes the result once it loads as a session
-/// would load it. A missing file, and a project's `.rho` directory, is
-/// created.
+/// params' revision has it, and writes the result when each hook they put is
+/// right and every other wrong one was already wrong and stays as it was. A
+/// missing file, and a project's `.rho` directory, is created.
 pub(super) async fn set(
     store: &HooksStore,
     params: HooksConfigSetParams,
@@ -53,7 +53,7 @@ pub(super) async fn set(
     let revision = store
         .edit(&target, &params.revision, |current| {
             crate::hooks::apply_hook_changes(current.text()?, &params.changes)
-                .map(Replacement::Text)
+                .map(Replacement::Edited)
                 .map_err(|error| refused(&current.path, error))
         })
         .await?;

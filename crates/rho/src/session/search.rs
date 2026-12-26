@@ -297,8 +297,7 @@ fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
 /// [`super::SessionOrigin::is_person_facing`]): whoever ran a `rho run`,
 /// subagent, or workflow node already holds what it returned, and its
 /// intermediate steps would crowd out the conversations a person had. The
-/// channels of the machine's bot are left out too, but for its private chat,
-/// for which they are all there is beside a person's.
+/// channels of a bot are visible only to that bot's private chat.
 fn scoped(scope: Scope, places: &Places) -> (String, String) {
     let persons = places.reader.finds();
     match scope {

@@ -229,3 +229,62 @@ async fn linked_activity_is_independent_and_only_for_current_conversations() {
     bots.hear(Event::ServerChanged(ServerId(50)));
     assert!(bots.private_request(&chat).is_none());
 }
+
+// Covers: a second app in the same channel answering a mention of the
+// first, or quoting the first bot's reply to its own private chat.
+// Owner: bot continuity
+#[tokio::test]
+async fn shared_channel_keeps_exchanges_with_the_addressed_bot() {
+    let fake = Fake::start().await;
+    let first = fake.in_channel().await;
+    let registry = crate::app::bot::BotRegistry::new(first.clone());
+    let second = registry
+        .create(
+            "Robin",
+            rho_protocol::BotFace::default(),
+            /*additional*/ true,
+        )
+        .unwrap();
+    fake.another_in_channel(&second).await;
+    let chats = [SessionId::new(), SessionId::new()];
+    first.set_chat(&chats[0]).unwrap();
+    second.set_chat(&chats[1]).unwrap();
+    let talks = [SessionId::new(), SessionId::new()];
+    second.set_session(CHANNEL, talks[1].as_str()).unwrap();
+    let _ = fake.wrote(200, OWNER, CHANNEL, "ordinary conversation");
+    fake.owner_exchange(&first, &talks[0]).await;
+    first.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    fake.connect(&second);
+    fake.read(&second).await;
+    assert!(second.next_ask(CHANNEL).unwrap().is_none());
+    assert!(second.private_request(&chats[1]).is_none());
+
+    use super::super::test_support::{BOT, ROBOT};
+    let request = async |bot: &Bots, talk: &SessionId, account, id| {
+        bot.hear(fake.wrote(id, OWNER, CHANNEL, &format!("<@{account}> look")));
+        let ask = bot.next_ask(CHANNEL).unwrap().unwrap();
+        bot.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(bot.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
+        let cue = bot.channel_request(CHANNEL, talk, &ask);
+        bot.turn_was(CHANNEL, super::super::TurnWas::Finished);
+        cue
+    };
+    // Only Robin has private activity. Asking the first bot cannot use it.
+    let id = fake.later_message();
+    assert!(request(&first, &talks[0], BOT, id).await.is_none());
+    let Some(Message::ModelContext(note)) = first.private_request(&chats[0]) else {
+        panic!("missing first bot's exchange")
+    };
+    assert!(note.contains("45 minutes"));
+    let next = id + (1000 << 22);
+    assert_eq!(
+        request(&second, &talks[1], ROBOT, next).await,
+        Some(Message::model_context(CUE))
+    );
+    assert_eq!(
+        request(&first, &talks[0], BOT, next + 1).await,
+        Some(Message::model_context(CUE))
+    );
+    assert!(request(&second, &talks[1], ROBOT, next + 2).await.is_none());
+    assert_eq!(fake.said().len(), 1);
+}

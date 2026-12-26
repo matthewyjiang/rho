@@ -8,12 +8,13 @@ use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscripti
 
 use super::{
     attach_response,
+    feed::Attached,
     grant::{self, OpenWith},
     host_prompt,
     reopen::FirstTurn,
     restart_resume, setup,
     turn::TurnTask,
-    ResumeFrom, Sessions,
+    LoadedSession, ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -103,8 +104,18 @@ impl Sessions {
             }
             .spawn_daemon(restart_resume::resume_turn());
         }
-        let (answer, subscription) = attach_response(&session.workspace, attached);
-        let missing = session.environment.watch().reported();
-        Ok((answer.with_missing(missing), subscription))
+        Ok(session.attach_response(attached))
+    }
+}
+
+impl LoadedSession {
+    /// The answer to a client that follows the session from `attached`, by
+    /// an attach or an observe.
+    pub(super) fn attach_response(
+        &self,
+        attached: Attached,
+    ) -> (SessionAttachAnswer, Subscription) {
+        let missing = self.environment.watch().reported();
+        attach_response(&self.workspace, attached, missing)
     }
 }

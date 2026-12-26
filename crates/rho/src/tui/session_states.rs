@@ -9,7 +9,10 @@
 //! each change of the followed jobs and sends them on only when they differ,
 //! and `session_calls.rs` says what to do about them.
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use rho_protocol::{Ask, InputRequest, JobKind, JobState, JobSummary, PromptedBy, SessionId};
 
@@ -18,7 +21,8 @@ use super::{daemon_job, UserWait};
 /// What a session is doing, most urgent first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SessionState {
-    /// It waits for an answer only a person can give.
+    /// It waits for an answer only a person can give, or something on its
+    /// surfaces waits for them.
     NeedsYou,
     /// Its last turn failed or timed out, and nobody saw the session since.
     Failed,
@@ -33,12 +37,24 @@ pub(super) enum SessionState {
     None,
 }
 
-/// The state of the session whose turns `job` runs.
-pub(super) fn state_of(job: &JobSummary) -> SessionState {
+/// The state of the session whose turns `job` runs. `ends_are_news` says
+/// whether the person is to hear how they end.
+pub(super) fn state_of(job: &JobSummary, ends_are_news: bool) -> SessionState {
+    match turn_state(job, ends_are_news) {
+        // What waits on its surfaces may be old, and would hide that the
+        // session stopped.
+        SessionState::Failed => SessionState::Failed,
+        _ if job.waiting.is_some() => SessionState::NeedsYou,
+        state => state,
+    }
+}
+
+/// [`state_of`] the session, but for what waits on its surfaces.
+fn turn_state(job: &JobSummary, ends_are_news: bool) -> SessionState {
     if job.waits_on_person() {
         return SessionState::NeedsYou;
     }
-    let unseen = job.seen.ended_unseen();
+    let unseen = ends_are_news && job.seen.ended_unseen();
     match job.state {
         JobState::Running | JobState::WaitingForInput => SessionState::Working,
         JobState::Queued => SessionState::Queued,
@@ -95,6 +111,16 @@ pub(super) struct Calling {
     /// bot's that doesn't need the person.
     pub(super) counted: bool,
     pub(super) call: Call,
+    /// When the newest of what waits on its surfaces began to. It only goes
+    /// up, also while nothing waits.
+    pub(super) newest_at_ms: Option<u64>,
+}
+
+/// The sessions that need the person, by `calls`.
+pub(super) fn asking<'a>(calls: impl IntoIterator<Item = &'a Calling>) -> HashSet<SessionId> {
+    let needs_you = |calling: &&Calling| matches!(calling.call, Call::NeedsYou { .. });
+    let calls = calls.into_iter().filter(needs_you);
+    calls.map(|calling| calling.session.clone()).collect()
 }
 
 /// Why a session calls, and what tells one call from the next.
@@ -119,20 +145,29 @@ pub(super) enum Call {
 
 /// The sessions among `jobs` that call the person, who has `open` open: how
 /// its turns end is theirs to hear, though it be a child. How a turn ends
-/// that answers others, in a channel of the bot's, is not. `is_bot_chat` says
-/// which session is the bot's private chat.
+/// that answers others, in a channel of the bot's, is not. A finished turn
+/// calls alongside what waits on its session's surfaces.
 pub(super) fn calling(
     jobs: &[JobSummary],
     open: Option<&SessionId>,
     is_bot_chat: impl Fn(&SessionId, &Path) -> bool,
 ) -> Vec<Calling> {
     newest_jobs(jobs)
-        .filter_map(|(session, job)| {
-            let call = call_of(job)?;
+        .flat_map(|(session, job)| {
+            let ends_are_news = open == Some(session) || !is_child(job);
+            let finished =
+                job.waiting.is_some() && turn_state(job, ends_are_news) == SessionState::Done;
+            [
+                Some(state_of(job, ends_are_news)),
+                finished.then_some(SessionState::Done),
+            ]
+            .into_iter()
+            .flatten()
+            .map(move |state| (session, job, state))
+        })
+        .filter_map(|(session, job, state)| {
+            let call = call_of(job, state)?;
             let ended = !matches!(call, Call::NeedsYou { .. });
-            if ended && is_child(job) && open != Some(session) {
-                return None;
-            }
             let in_channel = job.bot_channel.is_some();
             if ended && in_channel && job.prompted_by != Some(PromptedBy::Person) {
                 return None;
@@ -143,16 +178,18 @@ pub(super) fn calling(
                 session: session.clone(),
                 name: daemon_job::titled(job)
                     .unwrap_or_else(|| crate::paths::dir_name(job.project())),
-                counted: is_listed(is_bots, state_of(job)),
+                counted: is_listed(is_bots, state),
                 call,
+                newest_at_ms: job.waiting.map(|waiting| waiting.newest_at_ms),
             })
         })
         .collect()
 }
 
-fn call_of(job: &JobSummary) -> Option<Call> {
+/// How the session of `job`, which is in `state`, calls the person.
+fn call_of(job: &JobSummary, state: SessionState) -> Option<Call> {
     let ended_at_ms = job.seen.turn_ended_at_ms;
-    match state_of(job) {
+    match state {
         SessionState::NeedsYou => {
             let open: Vec<_> = job
                 .live

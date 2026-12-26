@@ -19,6 +19,11 @@ pub(super) const TRIES: u8 = 3;
 /// seconds.
 const LONGEST_WAIT: u64 = 60 * 60;
 
+/// One opening of a session for a run, told apart from any before it, whose
+/// run may have been given up or left since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Opening(pub(super) u64);
+
 /// A run no turn has read yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pending {
@@ -47,6 +52,9 @@ pub(super) struct Pending {
     /// tries it at once.
     #[serde(skip)]
     waits_until: u64,
+    /// The opening of its session that is under way, or tried again soon.
+    #[serde(skip)]
+    pub(super) opening: Option<Opening>,
     /// Where it is. After a restart it waits again.
     #[serde(skip)]
     place: Place,
@@ -72,8 +80,10 @@ enum Place {
     /// without taking it, only another run opens it again: one that fails
     /// each time must not be opened over and over.
     Opened,
-    /// A turn has this much of its text, and is about to read it.
-    Taken { bytes: usize },
+    /// A turn has this much of its text, and is about to read it. It is not
+    /// its session's any more once `left`: should the turn give it back,
+    /// another is opened for it.
+    Taken { bytes: usize, left: bool },
     /// Its session could not be opened, and why. It is tried again, and one
     /// that someone opens meanwhile takes it.
     Failed(String),
@@ -93,6 +103,7 @@ impl Pending {
             counted: false,
             failures: 0,
             waits_until: 0,
+            opening: None,
             place: Place::Waiting,
         }
     }
@@ -186,8 +197,9 @@ impl Pending {
     }
 
     /// Its session is about to be opened.
-    pub(super) fn opening(&mut self) {
+    pub(super) fn opening(&mut self, opening: Opening) {
         self.tries += 1;
+        self.opening = Some(opening);
         if self.place == Place::Waiting {
             self.place = Place::Opening;
         }
@@ -207,6 +219,7 @@ impl Pending {
             Opened::Failed(why) => Place::Failed(why),
             Opened::Busy => return,
         };
+        self.opening = None;
         if self.place == Place::Opening {
             if let Place::Failed(_) = place {
                 let wait = SHORTEST_EVERY.saturating_mul(1 << self.failures.min(6));
@@ -219,6 +232,7 @@ impl Pending {
 
     /// Its session, busy before, is to be opened again.
     pub(super) fn retry(&mut self) {
+        self.opening = None;
         if self.place == Place::Opening {
             self.place = Place::Waiting;
         }
@@ -239,12 +253,29 @@ impl Pending {
         left
     }
 
+    /// The session opened for it, or being opened, is not for its trigger as
+    /// that is now, so it gets another. A turn that has it reads it as it was.
+    pub(super) fn leave_session(&mut self) {
+        (self.session, self.opening) = (None, None);
+        match self.place {
+            Place::Opening => {
+                // Nothing is heard of that opening.
+                self.tries = self.tries.saturating_sub(1);
+                self.place = Place::Waiting;
+            }
+            Place::Opened => self.place = Place::Waiting,
+            Place::Taken { ref mut left, .. } => *left = true,
+            Place::Waiting | Place::Failed(_) | Place::Left | Place::GivenUp => {}
+        }
+    }
+
     /// Its text, for a turn that is about to read it.
     pub(super) fn take(&mut self) -> String {
         self.end_wait();
         self.tries += 1;
         self.place = Place::Taken {
             bytes: self.text.len(),
+            left: false,
         };
         self.text.clone()
     }
@@ -252,15 +283,15 @@ impl Pending {
     /// The turn that had it ended without reading it. One that came since,
     /// for a trigger added anew meanwhile, is not that turn's.
     pub(super) fn give_back(&mut self) {
-        if let Place::Taken { .. } = self.place {
+        if let Place::Taken { left, .. } = self.place {
             self.tries = self.tries.saturating_sub(1);
-            self.place = Place::Opened;
+            self.place = if left { Place::Waiting } else { Place::Opened };
         }
     }
 
     /// The turn that had it read it: what is left is what came since.
     pub(super) fn read(mut self) -> Option<Self> {
-        let Place::Taken { bytes } = self.place else {
+        let Place::Taken { bytes, .. } = self.place else {
             return Some(self);
         };
         let rest = self.text.split_off(bytes);

@@ -302,8 +302,7 @@ pub(super) struct Sessions {
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
     triggers: Triggers,
-    /// The machine's bot (see [`bot`]).
-    bot: crate::app::bot::Bots,
+    bots: crate::app::bot::BotRegistry,
     /// Each session's ended background work (see [`background_history`]).
     background_history: background_history::BackgroundHistory,
     /// Told as a person sets whether projects' hooks are trusted.
@@ -785,7 +784,7 @@ impl Sessions {
         let login = Arc::clone(forges.login());
         Arc::new_cyclic(|myself| Self {
             triggers: triggers::open(rho_home, myself, &jobs, &settings, &login),
-            bot,
+            bots: crate::app::bot::BotRegistry::new(bot),
             myself: Weak::clone(myself),
             settings,
             subagents,

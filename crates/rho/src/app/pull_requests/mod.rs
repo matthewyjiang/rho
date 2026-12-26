@@ -33,6 +33,7 @@ mod due;
 mod forge;
 mod gh;
 mod gh_query;
+mod gitcafe;
 mod gitlab;
 mod inbox;
 mod interest;

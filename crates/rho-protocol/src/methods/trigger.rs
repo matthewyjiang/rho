@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{JobState, SessionId};
+use super::{JobState, PermissionMode, SessionId};
 
 /// List every trigger, and follow them: from then on the connection hears
 /// [`TRIGGERS_CHANGED`].
@@ -201,16 +201,28 @@ pub struct TriggerRun {
     /// How that session's last turn stands now:
     /// [`JobState::WaitingForInput`] while it waits for a person.
     pub state: JobState,
+    /// The permission mode its trigger's limit put that session in, while the
+    /// session waits there for a person to approve something: it is no more
+    /// permissive than the session whose agent added the trigger was. Absent
+    /// otherwise, as when the session waits for the answer to a question or a
+    /// person raised its mode, and from a daemon before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_limit: Option<PermissionMode>,
 }
 
 impl TriggerRun {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its other fields, with no `mode_limit`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `mode_limit` in TriggerRun::new.
     pub fn new(at: u64, due: Option<u64>, session: SessionId, state: JobState) -> Self {
         Self {
             at,
             due,
             session,
             state,
+            mode_limit: None,
         }
     }
 }

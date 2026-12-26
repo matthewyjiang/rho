@@ -413,6 +413,18 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     );
 }
 
+fn gitcafe() -> ListedForge {
+    ListedForge::new(
+        "git.cafe",
+        "GitCafe",
+        ForgeKind::Adapter {
+            program: HostPath::new("rho"),
+        },
+        ForgeSource::BuiltIn,
+        ForgeState::Ready { version: None },
+    )
+}
+
 fn missing_gitlab() -> ListedForge {
     ListedForge::new(
         "gitlab.com",
@@ -496,6 +508,7 @@ async fn list_answers_for_every_forge_by_host() {
         [
             gh_forge("github.com", on_path, ForgeSource::BuiltIn, ready())
                 .with_accounts(me("github.com")),
+            gitcafe(),
             missing_gitlab(),
             gh_forge(
                 "signed.example.com",
@@ -538,6 +551,7 @@ async fn list_answers_though_a_forge_hangs() {
         [
             missing("github.com", ForgeSource::BuiltIn),
             gh_forge("a.example.com", set, ForgeSource::Config, late),
+            gitcafe(),
             missing_gitlab(),
             missing("z.example.com", ForgeSource::Config),
         ]
@@ -641,6 +655,7 @@ esac
                 ForgeState::Missing,
             ),
             entry("d.example.com", "Forge adapter", found(), broken(unset)),
+            gitcafe(),
             missing_gitlab(),
         ]
     );
