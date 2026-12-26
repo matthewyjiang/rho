@@ -10,6 +10,7 @@ use rho_sdk::SessionId;
 
 use super::{Message, Owner};
 use crate::app::{
+    bot::{Asker, BotSession},
     daemon_host::{
         jobs::{Delivered, SessionJob},
         mesh::limit_now,
@@ -81,17 +82,21 @@ impl Sessions {
             };
             match tried {
                 Tried::Entered(Entered::Started(turn)) => {
+                    // A waiting chat message can be attended for hooks, but
+                    // only a direct owner prompt may propose a Discord post.
+                    let asker = match &session.bot {
+                        Some(BotSession::Chat(_)) => Asker::Other,
+                        Some(BotSession::Channel(_)) | None => {
+                            message.asker(session, limit.as_ref())
+                        }
+                    };
                     TurnTask {
                         session: Arc::clone(session),
                         turn,
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(
-                        prompt,
-                        message.clone(),
-                        message.asker(session, limit.as_ref()),
-                    );
+                    .spawn(prompt, message, asker);
                     return;
                 }
                 // It is in the conversation already.
