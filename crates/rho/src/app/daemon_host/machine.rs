@@ -345,7 +345,7 @@ impl rho_protocol::TriggerService for Machine {
         let sessions = self.sessions()?;
         let run = sessions
             .triggers()
-            .run(&params.name, params.text.as_deref(), By::Person);
+            .run(&params.name, params.text.as_deref());
         sessions.answer_on_trigger(run).await
     }
 }

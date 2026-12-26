@@ -26,6 +26,9 @@ pub mod screen;
 pub mod svg;
 pub mod timing;
 
+#[cfg(windows)]
+pub use daemon::end_process;
+
 pub use artifacts::{ArtifactBundle, ArtifactWriter};
 pub use env::{default_clean_env, HostProfile, IsolatedHome, RhoLaunchPlan};
 pub use harness::{PtyHarness, WaitTimeout};

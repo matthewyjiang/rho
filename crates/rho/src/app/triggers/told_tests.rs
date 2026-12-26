@@ -7,7 +7,7 @@ use super::super::{
     book::{Book, Checked, Step},
     limits::DAY,
     record::By,
-    run::{Opened, TRIES},
+    run::{Opened, Opening, TRIES},
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -36,8 +36,14 @@ struct Told {
 impl Told {
     fn new(trigger: Trigger) -> Self {
         let mut book = Book::default();
-        book.save(trigger, PathBuf::from("/work"), By::Person, Some(""), NOW)
-            .unwrap();
+        book.save(
+            trigger,
+            PathBuf::from("/work"),
+            /*adder*/ None,
+            Some(""),
+            NOW,
+        )
+        .unwrap();
         Self { book, now: NOW }
     }
 
@@ -80,10 +86,15 @@ impl Told {
         let _ = self.book.checked(&check, failed, MAX_BYTES, self.now);
     }
 
+    fn opening(&mut self) -> Opening {
+        let run = self.book.undelivered().pop().unwrap();
+        self.book.opening(&run, self.now).unwrap()
+    }
+
     /// The session of its run is opened.
     fn open(&mut self, opened: Opened) -> Vec<&'static str> {
-        self.book.opening("ci", self.now);
-        self.book.opened("ci", opened, self.now);
+        let opening = self.opening();
+        self.book.opened("ci", opening, opened, self.now);
         self.told()
     }
 
@@ -191,7 +202,7 @@ fn a_run_nothing_takes_any_more_is_told_at_once() {
     ci.run(Ok(""));
     for _ in 0..TRIES {
         assert!(ci.told().is_empty());
-        ci.book.opening("ci", ci.now);
+        ci.opening();
         ci.restart();
     }
     assert_eq!(ci.told(), ["not_opened"]);
@@ -308,9 +319,9 @@ fn saving_a_trigger_again_keeps_what_is_untold_and_still_a_problem() {
                 trigger.paused = true;
                 ci.book.pause("ci", true, By::Person, ci.now).unwrap();
                 ci.run(Ok("new\n"));
-                ci.book.opening("ci", ci.now);
+                let opening = ci.opening();
                 ci.book
-                    .opened("ci", Opened::Failed("no config".into()), ci.now);
+                    .opened("ci", opening, Opened::Failed("no config".into()), ci.now);
             }
             _ => {
                 ci.run(Ok("new\n"));
@@ -323,7 +334,13 @@ fn saving_a_trigger_again_keeps_what_is_untold_and_still_a_problem() {
         assert!(ci.book.has_held(), "{at}");
         edit(&mut trigger);
         ci.book
-            .save(trigger, "/work".into(), By::Person, None, ci.now)
+            .save(
+                trigger,
+                "/work".into(),
+                /*adder*/ None,
+                /*printed*/ None,
+                ci.now,
+            )
             .unwrap();
         let expected = if kept { vec![kind] } else { vec![] };
         assert_eq!(ci.told(), expected, "{at}");

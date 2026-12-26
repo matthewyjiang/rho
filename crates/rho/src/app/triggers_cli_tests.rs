@@ -1,14 +1,15 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerList,
-    TriggerRun, TriggerTarget, TriggerTime,
+    JobState, ListedTrigger, PermissionMode, SessionId, Trigger, TriggerFailure, TriggerHold,
+    TriggerList, TriggerRun, TriggerTarget, TriggerTime,
 };
 
 use super::text;
 
 // Covers: a trigger that waits for a person, or whose check broke, read as
-// one that works, a failed run forgotten or shown twice, an agent's as a person's, or one as held to another limit
-// than its own
+// one that works, a failed run forgotten or shown twice, an agent's as a
+// person's, or one as held to another limit than its own; or why it waits not
+// said
 // Owner: `rho triggers`
 #[test]
 fn the_list_shows_where_each_trigger_stands() {
@@ -22,6 +23,8 @@ fn the_list_shows_where_each_trigger_stands() {
     let mut ci = Trigger::new("ci-main", "Fix it.", target.clone());
     ci.when = Some(TriggerTime::Every { seconds: hour });
     let run = |state| TriggerRun::new(now - hour, Some(now - 3 * hour), session.clone(), state);
+    let mut held = run(JobState::WaitingForInput);
+    held.mode_limit = Some(PermissionMode::Supervised);
     let mut paused = Trigger::new("old", "Look.", target);
     paused.paused = true;
     let failed = TriggerHold::CheckFailed {
@@ -40,6 +43,7 @@ fn the_list_shows_where_each_trigger_stands() {
             None,
         )
         .last_failure(Some(TriggerFailure::new(now - 2 * hour, session.clone()))),
+        ListedTrigger::new(ci.clone(), None, Some(held), None),
         // Cut off by a stop of Rho: its own time says when.
         ListedTrigger::new(ci.clone(), None, Some(run(JobState::Interrupted)), None)
             .last_failure(Some(TriggerFailure::new(now - hour, session.clone()))),
@@ -56,6 +60,9 @@ busy     Every hour  Limit reached
   it reached its limit of 200 runs in 24 hours; it may run again from 09:00
 ci-main  Every hour  Needs you
   next 09:00 · last 07:00 · due 05:00 · failed 06:00 · session 01234567
+ci-main  Every hour  Needs you
+  last 07:00 · due 05:00 · session 01234567
+  Supervised, as its session was
 ci-main  Every hour  Turn failed
   last 07:00 · due 05:00 · session 01234567
 ci-main  Every hour  Running

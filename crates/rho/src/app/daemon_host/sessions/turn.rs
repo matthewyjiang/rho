@@ -31,7 +31,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Asker,
+        bot::{Asker, BotSession},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{
@@ -763,12 +763,22 @@ async fn run_turn(
         model: context.send().before(turn.model),
         ..turn
     };
+    let _owner_turn = match &view.session.bot {
+        Some(BotSession::Chat(chat))
+            if private && turn.calls.is_empty() && turn.model == turn.display =>
+        {
+            let cancel = cancel.clone();
+            let stopping = stopping.clone();
+            Some(chat.owner_turn(move || !cancel.is_cancelled() && !stopping.is_cancelled()))
+        }
+        _ => None,
+    };
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
     let _context = match &view.session.bot {
-        Some(crate::app::bot::BotSession::Chat(chat)) if private => {
+        Some(BotSession::Chat(chat)) if private => {
             let chat = chat.clone();
             Some(runtime.first_request(move || chat.take_exchanges()))
         }

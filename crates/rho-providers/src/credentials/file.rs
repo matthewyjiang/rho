@@ -142,6 +142,17 @@ impl FileCredentialStore {
 }
 
 impl CredentialStore for FileCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<super::RenewalGate> {
+        Ok(super::gate(
+            super::StoreKey::File(self.directory.canonicalize().map_err(|_| {
+                super::CredentialError::StoreUnavailable(
+                    "cannot resolve credential directory".into(),
+                )
+            })?),
+            account,
+        ))
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         validate_account(account)?;
         self.with_locked_store(|document| {

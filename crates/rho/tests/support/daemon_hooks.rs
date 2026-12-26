@@ -5,11 +5,15 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttachQueried, SessionHooksReload, SessionNew, SessionReportRead},
-    Client, HookStatus, HooksReloadOutcome, SessionAttachParams, SessionHooksReloadParams,
-    SessionHooksReport, SessionId, SessionNewParams, SessionReport, SessionReportData,
-    SessionReportParams, SessionSetup,
+    methods::{
+        JobList, SessionAttachQueried, SessionHooksReload, SessionNew, SessionObserveQueried,
+        SessionReportRead,
+    },
+    Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
+    SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
+    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams, SessionSetup,
 };
+use serde_json::json;
 
 use super::{
     detach::detach,
@@ -236,6 +240,64 @@ async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody
     assert_eq!(
         (reloaded, fixed, ran.status.code()),
         (true, (vec![], 1), Some(0)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a client that only observes hears of a wrong blocking hook too, of
+// a session the daemon has loaded and of a subagent run under way. A list
+// left out there reads as nothing being wrong.
+// Owner: daemon session observe.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_observer_is_told_of_a_missing_blocking_hook() {
+    const GUARD: &str =
+        "version = 1\n\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ntimeout = \"10s\"\n";
+    let sandbox = Sandbox::new();
+    std::fs::write(sandbox.isolated.rho_home().join("hooks.toml"), GUARD).unwrap();
+    // The fixture makes the call the prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    // The run's prompt is a call too: it asks and waits, so the run is under
+    // way while it is observed.
+    let ask = json!({
+        "id": "ask",
+        "name": "questionnaire",
+        "arguments": {"questions": [{"id": "color", "question": "Which color?", "choices": ["Red"]}]},
+    });
+    let delegate = json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "worker", "prompt": ask.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &session, &delegate).await;
+    let run = sandbox
+        .poll_until("the run's stream to open", async || {
+            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let run = (jobs.jobs.into_iter())
+                .find(|job| job.kind == JobKind::Subagent && job.live.is_some())?;
+            run.session
+        })
+        .await;
+
+    let mut missing = Vec::new();
+    for session in [session, run] {
+        let params = SessionObserveParams {
+            session,
+            after: None,
+        };
+        let observed = client
+            .request::<SessionObserveQueried>(&params.into())
+            .await
+            .unwrap();
+        let hooks = observed.missing.into_iter();
+        missing.push(hooks.map(|hook| hook.hook).collect::<Vec<_>>());
+    }
+    let guard = vec![Some("guard".to_owned())];
+    assert_eq!(
+        missing,
+        [guard.clone(), guard],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

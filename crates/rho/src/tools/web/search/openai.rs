@@ -90,15 +90,22 @@ pub(super) async fn search(
             source: CodexAuthSource::Store,
         } = &auth
         {
-            if let Some(refresh_token) = tokens.refresh_token.as_deref() {
-                let refreshed = refresh_codex_token(
-                    client,
-                    config.credentials.as_ref(),
-                    refresh_token,
-                    CodexAuthSource::Store,
-                    tokens,
-                )
+            if let Some(refresh_token) = tokens.refresh_token.clone() {
+                // A cancelled search must not drop the save after the token rotates.
+                let client_for_refresh = client.clone();
+                let store = config.credentials.clone();
+                let previous = tokens.clone();
+                let refreshed = tokio::task::spawn_blocking(move || {
+                    tokio::runtime::Handle::current().block_on(refresh_codex_token(
+                        &client_for_refresh,
+                        store.as_ref(),
+                        &refresh_token,
+                        CodexAuthSource::Store,
+                        &previous,
+                    ))
+                })
                 .await
+                .map_err(|_| search_error("OpenAI web search token refresh stopped".into(), &[]))?
                 .map_err(|err| {
                     search_error(
                         format!("OpenAI web search token refresh failed: {err}"),

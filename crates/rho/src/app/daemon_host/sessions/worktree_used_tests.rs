@@ -47,6 +47,7 @@ impl Fixture {
         std::fs::create_dir(&repository).unwrap();
         let repository = crate::paths::canonicalize(&repository).unwrap();
         git(&repository, &["init", "--quiet", "--initial-branch=main"]);
+        git(&repository, &["config", "core.autocrlf", "false"]);
         std::fs::write(repository.join(".gitignore"), "ignored.txt\n").unwrap();
         git(&repository, &["add", "."]);
         git(&repository, &["commit", "--quiet", "-m", "base"]);
@@ -343,6 +344,158 @@ async fn commits_in_a_checkout_for_a_read_are_not_lost() {
     assert_eq!(opened.unwrap(), Restored::OnBranch);
 }
 
+/// A session whose worktree was removed, and git killed amid the files as it
+/// was added back. Gives the session's job.
+async fn killed_adding_back(fixture: &Fixture) -> JobRecord {
+    fixture.prune(Prune::Now).await;
+    let branch = &fixture.owner.worktree.as_ref().unwrap().branch;
+    let path = fixture.path.to_str().unwrap();
+    // As git leaves it: locked in its own words, and no index yet.
+    let add = ["worktree", "add", "--quiet", "--no-checkout", path, branch];
+    git(&fixture.repository, &add);
+    let lock = ["worktree", "lock", "--reason", "initializing", path];
+    git(&fixture.repository, &lock);
+    fixture.sessions.jobs.get(&fixture.owner.id).unwrap()
+}
+
+/// Goes on from [`killed_adding_back`] to where git wrote the index, but had
+/// not unlocked it yet.
+fn all_files_there(fixture: &Fixture) {
+    git(&fixture.path, &["reset", "--quiet", "--hard"]);
+}
+
+// Covers: a half-added worktree is not swapped out under another session that
+// opened there since, which has no process in it.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[tokio::test]
+async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
+    let fixture = Fixture::new().await;
+    let mut owner = killed_adding_back(&fixture).await;
+    let before = std::fs::metadata(fixture.path.join(".git"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let opening = crate::worktree::opening(&fixture.path);
+
+    let sessions = &fixture.sessions;
+    let opened = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
+
+    let after = std::fs::metadata(fixture.path.join(".git"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!((opened.is_err(), after), (true, before));
+    drop(opening);
+    let again = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
+    assert_eq!(again.unwrap(), Restored::OnBranch);
+}
+
+// Covers: a half-added worktree someone moved, with a link in its place, stays
+// as it is: git may be at work behind the link, unseen. Moved back, it is made
+// again.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_half_added_worktree_behind_a_link_is_left_alone() {
+    let fixture = Fixture::new().await;
+    let mut owner = killed_adding_back(&fixture).await;
+    let moved = fixture.home.path().join("moved");
+    std::fs::rename(&fixture.path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &fixture.path).unwrap();
+    std::fs::create_dir(moved.join("empty")).unwrap();
+
+    let sessions = &fixture.sessions;
+    let opened = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
+
+    assert!(opened.is_err());
+    assert!(fixture.path.is_symlink() && moved.join("empty").exists());
+    std::fs::remove_file(&fixture.path).unwrap();
+    std::fs::rename(&moved, &fixture.path).unwrap();
+    let again = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
+    assert_eq!(again.unwrap(), Restored::OnBranch);
+}
+
+// Covers: a session's worktree whose adding back was killed is made again,
+// from before git noted whose the folder is until just before it unlocked it,
+// also when its folder is gone; not when someone's file is there, which stays
+// until it is moved away.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[tokio::test]
+async fn a_worktree_git_was_killed_adding_back_comes_back() {
+    let cases: [(&str, Other, bool); 6] = [
+        ("killed", |_| {}, true),
+        (
+            "killed with all files there, before git unlocked it",
+            all_files_there,
+            true,
+        ),
+        (
+            "killed, some files there",
+            |fixture| {
+                let file = ".gitignore";
+                std::fs::copy(fixture.repository.join(file), fixture.path.join(file)).unwrap();
+            },
+            true,
+        ),
+        (
+            "killed before git noted whose the folder is",
+            |fixture| {
+                let kept = git(&fixture.path, &["rev-parse", "--absolute-git-dir"]);
+                std::fs::remove_file(Path::new(&kept).join("gitdir")).unwrap();
+                std::fs::remove_file(fixture.path.join(".git")).unwrap();
+            },
+            true,
+        ),
+        (
+            "its folder is gone",
+            |fixture| std::fs::remove_dir_all(&fixture.path).unwrap(),
+            true,
+        ),
+        (
+            "someone's file",
+            |fixture| std::fs::write(fixture.path.join("notes.txt"), "notes").unwrap(),
+            false,
+        ),
+    ];
+    for (case, then, comes_back) in cases {
+        let fixture = Fixture::new().await;
+        let mut owner = killed_adding_back(&fixture).await;
+        then(&fixture);
+
+        let sessions = &fixture.sessions;
+        let opened = sessions
+            .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+            .await;
+
+        if !comes_back {
+            assert!(opened.is_err(), "{case}");
+            let read =
+                sessions.restore_worktree(&mut owner, Restore::Reading, ProjectTrust::Untrusted);
+            assert_eq!(read.await.unwrap(), Restored::Nothing, "{case}");
+            let notes = std::fs::read_to_string(fixture.path.join("notes.txt"));
+            assert_eq!(notes.unwrap(), "notes", "{case}");
+            std::fs::rename(&fixture.path, fixture.home.path().join("moved")).unwrap();
+            let again = sessions
+                .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+                .await;
+            assert_eq!(again.unwrap(), Restored::OnBranch, "{case}");
+            continue;
+        }
+        assert_eq!(opened.unwrap(), Restored::OnBranch, "{case}");
+        assert_eq!(git(&fixture.path, &["status", "--porcelain"]), "", "{case}");
+        let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
+        assert!(!listed.contains("locked"), "{case}: {listed}");
+    }
+}
+
 // Covers: a session's worktree whose files need a program that only its
 // repository names. Turns don't open and nothing is left, nor what an add cut
 // short left, but one git is still adding stays; a read goes without
@@ -386,14 +539,31 @@ async fn a_worktree_that_needs_a_program_comes_back_only_by_hand_or_allowed() {
 
     let worktree = fixture.owner.worktree.as_ref().unwrap();
     let (path, branch) = (worktree.path.to_str().unwrap(), worktree.branch.as_str());
-    for at_work in [false, true] {
-        let mut add = vec!["worktree", "add", "--quiet", "--no-checkout", path, branch];
-        if at_work {
-            add.insert(2, "--lock");
+    for (registered, at_work) in [(false, true), (true, false), (true, true)] {
+        if registered {
+            let mut add = vec!["worktree", "add", "--quiet", "--no-checkout", path, branch];
+            if at_work {
+                add.insert(2, "--lock");
+            }
+            git(&fixture.repository, &add);
+        } else {
+            std::fs::create_dir(&fixture.path).unwrap();
         }
-        git(&fixture.repository, &add);
+        let active = at_work.then(|| {
+            std::process::Command::new("cat")
+                .current_dir(&fixture.path)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
         let (turns, _) = reopen(Restore::Turns, PermissionMode::Supervised).await;
+        if let Some(mut child) = active {
+            child.wait().unwrap();
+        }
         assert_eq!((turns, fixture.path.exists()), (None, at_work));
+        if !registered {
+            std::fs::remove_dir(&fixture.path).unwrap();
+        }
     }
     git(&fixture.repository, &["worktree", "unlock", path]);
     git(

@@ -359,6 +359,7 @@ async fn a_followed_run_lists_its_model_and_title() {
             options: Box::new(options),
             agent: "worker".into(),
             runtime: crate::agent::AgentRuntime::Rho,
+            hooks: None,
         })
         .unwrap();
     let early = listed(Some("Early title")).await;

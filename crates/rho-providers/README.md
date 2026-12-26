@@ -21,6 +21,11 @@ source in. Prefer `build_sdk_provider_with_source` when you already have
 Credential backends are `os` (default) and `file`. Parsing accepts `"auto"` as an
 alias for `os` only; there is never a silent fallback to file storage.
 
+Provider tasks finish renewing stored sign-ins even if a turn stops waiting;
+if you call model discovery or refresh helpers directly, run them in a task
+that can finish saving after cancellation and use `CredentialStore::renewal_gate`
+around any separate fresh read, token exchange and conditional save.
+
 ## Providers
 
 The runtime registry includes:

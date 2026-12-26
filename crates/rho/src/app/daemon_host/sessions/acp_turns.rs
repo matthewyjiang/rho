@@ -45,7 +45,8 @@ use tokio::sync::mpsc;
 
 use super::{
     acp_asks::{AllowedForSession, TurnAsks},
-    acp_background, acp_instructions,
+    acp_background,
+    acp_instructions::{self, Instructed},
     acp_tools::{ServedTools, ToolsSetup, TurnBackground, TurnTools},
     engine_replay::publish_journal,
     feed::Feed,
@@ -733,33 +734,32 @@ impl AcpTurns {
         };
         let agent_tools = served.as_ref().map(TurnTools::agent_tools);
         let mut left_plan_for = None;
-        let agent = &self.agent;
-        let artifacts = &self.artifacts;
-        let added_dirs = self.added_dirs.as_slice().to_vec();
         let allowed = &mut self.allowed;
-        let run = async move {
-            let mut launch = agent.launch(inputs);
-            let overrides = launch.overrides_mut();
-            overrides.observer = Some(observer);
-            overrides.resume = resume;
-            overrides.added_dirs = added_dirs;
-            overrides.journal = journal;
-            overrides.prompt_record = record;
-            overrides.person = person;
-            overrides.agent_tools = agent_tools;
-            overrides.runtime_children = runtime_children;
-            overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
-            // Only an agent of rho's has instructions that may name files.
-            overrides.reread_after_compaction =
-                agent.runtime().session_agent() != Some(agent.agent().id().as_str());
-            let unkept = acp_instructions::instruct(&mut launch, artifacts, guide.as_ref());
-            if let Some(summary) = handoff_summary {
-                launch.overrides_mut().append_preamble(summary);
-            }
-            mailbox.install(&mut launch);
-            launch.run().await.map(|()| unkept)
-        };
-        let run = acp_background::alongside(delivery, run);
+        let mut launch = self.agent.launch(inputs);
+        let overrides = launch.overrides_mut();
+        overrides.observer = Some(observer);
+        overrides.resume = resume;
+        overrides.added_dirs = self.added_dirs.as_slice().to_vec();
+        overrides.journal = journal;
+        overrides.prompt_record = record;
+        overrides.person = person;
+        overrides.agent_tools = agent_tools;
+        overrides.runtime_children = runtime_children;
+        overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
+        // Only an agent of rho's has instructions that may name files.
+        overrides.reread_after_compaction =
+            self.agent.runtime().session_agent() != Some(self.agent.agent().id().as_str());
+        let Instructed { unkept, unread } =
+            acp_instructions::instruct(&mut launch, &self.artifacts, guide.as_ref());
+        let unread = unread.iter().map(ToString::to_string);
+        view.session
+            .feed
+            .publish(unread.map(|text| wire::SessionEvent::Notice { text }));
+        if let Some(summary) = handoff_summary {
+            launch.overrides_mut().append_preamble(summary);
+        }
+        mailbox.install(&mut launch);
+        let run = acp_background::alongside(delivery, launch.run());
         tokio::pin!(run);
         let mut of_run = Told::default();
         let mut cancelled = false;
@@ -774,7 +774,7 @@ impl AcpTurns {
                 Some(news) = heard.recv() => of_run.show(view, news),
                 Some(told) = async { heard_by_person.as_mut()?.recv().await } => match told {
                     Heard::Asked(asked) => asks.put(&view.session, asked, allowed),
-                    Heard::LeftPlan(mode) => left_plan_for = Some(mode),
+                    Heard::LeftPlan(mode) => left_plan_for = Some(view.session.left_plan(mode)),
                 },
                 Some(asked) = async { served.as_mut()?.next().await } => {
                     asks.put_served(&view.session, asked);
@@ -822,15 +822,13 @@ impl AcpTurns {
             view.session.feed.update_permission_mode(mode.into());
         }
         let Told { said, prompted } = of_run;
-        let ended = ran
-            .map_err(|error| failed(format!("{error:#}")))
-            .map(|unkept| {
-                let status = status.borrow().clone();
-                if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
-                    unkept.keep();
-                }
-                (status, said)
-            });
+        let ended = ran.map_err(|error| failed(format!("{error:#}"))).map(|()| {
+            let status = status.borrow().clone();
+            if let (RunState::Ok, Some(unkept)) = (&status.state, unkept) {
+                unkept.keep();
+            }
+            (status, said)
+        });
         RunEnd {
             prompted,
             left_plan_for,

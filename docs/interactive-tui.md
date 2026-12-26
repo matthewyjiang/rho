@@ -366,13 +366,13 @@ another question or an approval then gets its whole timeout.
 
 | State | Meaning |
 | --- | --- |
-| `needs you` | An approval or a question waits for a person |
+| `needs you` | An approval, a question or something on its [surfaces](/tools-workspace#surfaces) waits for a person |
 | `failed`, `done` | Its last turn ended so, and nobody has seen it since |
 | `working`, `queued` | A turn runs, or waits for a slot |
 | `watching` | Between turns, while its agent watches an open pull request |
 | none | At rest |
 
-After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply. In a smaller window that goes below the list, and in a narrow one only an ask or an error shows, under its row.
+After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply, and how much waits on its surfaces (`2 waiting`). In a smaller window that goes below the list, and in a narrow one only an ask, an error or that count shows, under its row.
 
 | Key | Action |
 | --- | --- |
