@@ -103,7 +103,7 @@ pub(super) async fn run(command: DaemonServiceCommand, paths: &DaemonPaths) -> a
             }
             let bridge = still.servers.iter().any(|server| server.bridge);
             if stopped_listening && !bridge && still.unsure.is_empty() {
-                println!("service off; paired devices and linked machines can no longer connect");
+                println!("service off; the daemon stopped listening on the network");
             } else {
                 println!("service off");
             }
