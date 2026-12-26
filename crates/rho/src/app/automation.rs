@@ -366,9 +366,8 @@ async fn run_session(
         Some(message) => PromptEnd::Failed(output_error(&message).into()),
         None => end,
     };
-    // The bound agent may pin its own provider and auth; that is what runs.
-    let selection = startup.agent.rho_config().unwrap_or(startup.config);
-    let terminal = RunTerminal::of(end, selection);
+    // The settled config, on the auth that ran, which the agent's own lacks.
+    let terminal = RunTerminal::of(end, startup.config);
     view.end_turn(terminal.turn_outcome());
     terminal
 }

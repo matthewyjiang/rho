@@ -1,10 +1,14 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, Trigger, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
 use tempfile::TempDir;
 
-use super::{super::test_support::triggers_in, By, Refused, Triggers};
+use super::{
+    super::test_support::{triggers_in, UNKNOWN},
+    By, Refused, Triggers,
+};
+use crate::caller_context::ModeCap;
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);
@@ -86,6 +90,45 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     assert!(!daemon.start().inbox(home()).has_runs());
 }
 
+// Covers: a trigger whose session is gone running its check, or opening
+// sessions, without the limits that session had
+// Owner: service
+#[tokio::test]
+async fn a_trigger_of_a_session_no_one_knows_loses_no_limit() {
+    let daemon = Daemon::new();
+    let check = trigger(Some("echo ran > ran"));
+    let saved = daemon.start().save(check, By::Agent(&home())).await;
+    saved.unwrap();
+    std::fs::remove_file(daemon.0.path().join("ran")).unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let added_by = |session: &str| format!(r#""added_by":"{session}""#);
+    let of_unknown = state.replace(&added_by("home"), &added_by(UNKNOWN));
+    assert_ne!(of_unknown, state);
+    std::fs::write(daemon.state_file(), of_unknown).unwrap();
+
+    let triggers = daemon.start();
+    let ran = triggers.run("ci", None).await;
+    assert!(matches!(ran, Err(Refused::Check(_))), "{ran:?}");
+    assert!(!daemon.0.path().join("ran").exists());
+    let limit = triggers.mode_limit(Some(&SessionId::new(UNKNOWN)), /*max_mode*/ None);
+    assert_eq!(limit, Some(ModeCap::STRICTEST));
+}
+
+// Covers: a mode a newer Rho saved costing every trigger, or read as no limit
+// Owner: service
+#[tokio::test]
+async fn a_mode_this_rho_does_not_know_is_the_strictest() {
+    let daemon = Daemon::new();
+    let saved = daemon.start().save(trigger(None), By::Agent(&home())).await;
+    saved.unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let newer = state.replace(r#""max_mode":"supervised""#, r#""max_mode":"newer""#);
+    assert_ne!(newer, state);
+    std::fs::write(daemon.state_file(), newer).unwrap();
+    let mode = daemon.start().book().max_mode("ci");
+    assert_eq!(mode, Some(ModeCap::STRICTEST));
+}
+
 // Covers: a trigger's run waking every session, which starts again a turn that
 // failed to take its own result
 // Owner: service
@@ -99,6 +142,44 @@ async fn a_run_wakes_only_its_own_session() {
     assert_eq!(triggers.run("ci", None).await, started());
     assert!(futures_util::poll!(&mut own).is_ready());
     assert!(futures_util::poll!(&mut other).is_pending());
+}
+
+// Covers: a problem told again after a restart as what was told is not saved
+// first, by a check that failed or as Rho starts with a run given up
+// Owner: service
+#[tokio::test]
+async fn what_was_told_is_saved_before_a_hook_hears_it() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let change_saved = |change: fn(&mut serde_json::Value)| {
+        let saved = std::fs::read(daemon.state_file()).unwrap();
+        let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        change(&mut state["triggers"][0]);
+        std::fs::write(daemon.state_file(), state.to_string()).unwrap();
+    };
+    // A check that fails can't be added, only fail later.
+    change_saved(|saved| saved["trigger"]["check"] = "exit 1".into());
+    for told in [1, 0] {
+        let triggers = daemon.start();
+        let failed = triggers.run("ci", None).await;
+        assert!(matches!(failed, Err(Refused::Check(_))), "{failed:?}");
+        assert_eq!(triggers.take_held().len(), told);
+    }
+
+    // It was handed over three times, and Rho stopped each time.
+    change_saved(|saved| saved["pending"] = serde_json::json!({"text": "one", "tries": 3}));
+    let starts = || {
+        let triggers = daemon.start();
+        triggers.look();
+        triggers.take_held()
+    };
+    let told = starts();
+    assert!(
+        matches!(&told[..], [told] if matches!(told.held, TriggerHold::NotOpened { .. })),
+        "{told:?}"
+    );
+    assert_eq!(starts(), []);
 }
 
 // Covers: a state file this Rho can't read overwritten with nothing, or shown

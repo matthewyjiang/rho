@@ -32,7 +32,7 @@ use rho_protocol::{
 use serde_json::json;
 
 pub(crate) use sender::{PushSender, Sent, SharedSender};
-use trigger::Due;
+use trigger::{Category, Due};
 
 /// One device a notification goes to, as its registration holds it.
 #[derive(Clone)]
@@ -230,7 +230,15 @@ impl Notification {
         Self {
             session: due.session.clone(),
             category: due.category.aps(),
-            collapse_id: hashed_id(&due.session),
+            collapse_id: match due.category {
+                Category::Bot => crate::app::http_guard::sha256_hex(&format!(
+                    "the bot in {}",
+                    due.session.as_str()
+                )),
+                Category::Approval | Category::Plan | Category::Question | Category::Secret => {
+                    hashed_id(&due.session)
+                }
+            },
             content: due.content(title).map(Content::Request),
         }
     }

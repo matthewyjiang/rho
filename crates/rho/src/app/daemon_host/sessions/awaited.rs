@@ -19,7 +19,7 @@ use super::{super::jobs::WorkLeft, background::Sources};
 use crate::{
     app::{
         boundary_sources::{any_arrived, BoundarySource},
-        lost_processes::LostInbox,
+        lost_work::LostInbox,
         peer_sessions::PeerInbox,
         pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
@@ -47,9 +47,9 @@ pub(super) fn awaits(awaited: Option<&AwaitedWork>, item: &wire::BackgroundItem)
 pub(super) struct AwaitedWork {
     session_id: String,
     processes: Option<ProcessManager>,
-    /// The processes an earlier daemon's end took from the session. A lost
+    /// The work an earlier daemon's end took from the session. A lost
     /// task is a result, as its exit would have been; none runs here.
-    lost_processes: Option<LostInbox>,
+    lost_work: Option<LostInbox>,
     workflows: WorkflowRunTracker,
     /// The session's subagents, when the daemon's own turns deliver them
     /// (`BackgroundWait::HostTurns`): one that finished, and a child's
@@ -84,7 +84,7 @@ impl AwaitedWork {
     ) -> Option<Self> {
         let Sources {
             processes,
-            lost_processes,
+            lost_work,
             subagents,
             surfaces,
             pull_requests,
@@ -92,7 +92,7 @@ impl AwaitedWork {
             peers,
             answers,
         } = sources;
-        let lost_processes = lost_processes.filter(|_| wait == BackgroundWait::HostTurns);
+        let lost_work = lost_work.filter(|_| wait == BackgroundWait::HostTurns);
         let (subagents, surfaces, pull_requests, triggers, peers, answers) = match wait {
             BackgroundWait::HoldPrompt => return None,
             // The host runs the session's children as its own threads and
@@ -105,7 +105,7 @@ impl AwaitedWork {
         Some(Self {
             session_id,
             processes,
-            lost_processes,
+            lost_work,
             workflows,
             subagents,
             surfaces,
@@ -286,7 +286,7 @@ impl AwaitedWork {
             .as_ref()
             .is_some_and(PullRequestInbox::has_news)
             || self.triggers.as_ref().is_some_and(TriggerInbox::has_runs)
-            || self.lost_processes.as_ref().is_some_and(LostInbox::wakes)
+            || self.lost_work.as_ref().is_some_and(LostInbox::wakes)
     }
 
     /// Whether a result of the session's own processes, workflow runs,

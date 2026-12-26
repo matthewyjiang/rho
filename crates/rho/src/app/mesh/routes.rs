@@ -112,7 +112,7 @@ impl SessionRoutes {
             let routes = &closing.0;
             while let Some(notification) = notifications.recv().await {
                 let session = match &notification {
-                    DaemonNotification::SessionEvent(params) => &params.session,
+                    DaemonNotification::SessionEventEnvelope(event) => &event.params.session,
                     DaemonNotification::SessionDetached(params) => &params.session,
                     // Nothing here asks for any other.
                     _ => continue,

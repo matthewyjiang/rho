@@ -4,18 +4,20 @@ use std::path::PathBuf;
 
 use chrono::{NaiveTime, TimeZone};
 use rho_protocol::{
-    JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerRun, TriggerTarget,
-    TriggerTime,
+    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun,
+    TriggerTarget, TriggerTime, TurnId,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::app::session_control::Refusal;
+use crate::{app::session_control::Refusal, caller_context::ModeCap};
 
 use super::{
     due::{Look, Schedule, Since},
-    limits::{runs_a_day, LimitReached, RecentRuns, MAY_RUN_A_DAY, SHORTEST_EVERY},
-    run::{LastRun, Pending},
+    limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
+    rights::Rights,
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn, LATE},
     seen::Seen,
+    told::{Problem, Told},
 };
 
 /// The longest name, which every list shows whole.
@@ -40,6 +42,9 @@ pub(crate) enum Refused {
     UnknownKind,
     #[error("no trigger is named `{0}`")]
     NotFound(String),
+    /// Another trigger than the one a person allowed.
+    #[error("trigger `{0}` changed since that was allowed; ask again")]
+    Changed(String),
     #[error("trigger `{name}` runs {elsewhere}; pick another name")]
     Elsewhere { name: String, elsewhere: String },
     #[error(
@@ -59,6 +64,8 @@ pub(crate) enum Refused {
     Check(String),
     #[error(transparent)]
     Limit(#[from] LimitReached),
+    #[error("its session could not be opened; it may be tried again in {}", humantime::format_duration(std::time::Duration::from_secs(*seconds)))]
+    TriedLater { seconds: u64 },
     /// The state file, and why it can't be read.
     #[error("{0}")]
     Unreadable(String),
@@ -84,6 +91,16 @@ impl<'a> By<'a> {
     }
 }
 
+/// A trigger as it was set, and by whom: what a person allows a run of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Saved {
+    pub(crate) trigger: Trigger,
+    /// The session whose agent added it; `None` for a person's.
+    pub(crate) added_by: Option<SessionId>,
+    /// [`Record::max_mode`].
+    pub(super) max_mode: Option<ModeCap>,
+}
+
 /// One trigger as the state file holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -94,6 +111,15 @@ pub(super) struct Record {
     /// The session whose agent added it; `None` for a person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) added_by: Option<SessionId>,
+    /// The mode that session was in then, and the most permissive one of the
+    /// new sessions its runs open; `None` for a person's, which has no such
+    /// limit, and for one an agent added before Rho kept this.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_or_strictest"
+    )]
+    pub(super) max_mode: Option<ModeCap>,
     pub(super) since: Since,
     pub(super) seen: Seen,
     pub(super) runs: RecentRuns,
@@ -102,6 +128,10 @@ pub(super) struct Record {
     pub(super) pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_run: Option<LastRun>,
+    /// The last run before that one whose turn did not finish. It takes the
+    /// place of the one before it for good, also when Rho then continues it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_failure: Option<LastRun>,
     /// While the check the clock started runs: where its clock stands once
     /// that ends. Until then it is due, should Rho stop.
     #[serde(skip)]
@@ -109,6 +139,29 @@ pub(super) struct Record {
     /// Why its last check failed, if it did.
     #[serde(skip)]
     pub(super) check_failed: Option<String>,
+    #[serde(default, skip_serializing_if = "Told::is_empty")]
+    told: Told,
+    /// What [`Self::told`] has as told and no hook heard yet. Rho's stop
+    /// loses it: better than telling it again at each start.
+    #[serde(skip)]
+    pub(super) to_tell: Vec<TriggerHold>,
+}
+
+/// A trigger and what keeps it from running, for the user's hooks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldTrigger {
+    pub(crate) name: String,
+    pub(crate) target: TriggerTarget,
+    pub(crate) held: TriggerHold,
+}
+
+/// A saved mode; the strictest for one that a newer Rho saved and this one
+/// doesn't know, which must not cost every trigger.
+fn known_or_strictest<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ModeCap>, D::Error> {
+    let mode = Option::<String>::deserialize(deserializer)?;
+    Ok(mode.map(|mode| ModeCap::try_from(mode).unwrap_or(ModeCap::STRICTEST)))
 }
 
 /// A check to run.
@@ -169,25 +222,34 @@ pub(super) fn runs_at(target: &TriggerTarget) -> String {
 }
 
 impl Record {
-    /// `trigger`, which nobody ran yet, with its check to run in `folder`.
-    pub(super) fn new(
-        trigger: Trigger,
-        folder: PathBuf,
-        added_by: Option<SessionId>,
-        now: u64,
-    ) -> Self {
+    /// `trigger`, which nobody ran yet, with its check to run in `folder`,
+    /// added by the agent with the rights `adder`, or by a person.
+    pub(super) fn new(trigger: Trigger, folder: PathBuf, adder: Option<&Rights>, now: u64) -> Self {
         Self {
             trigger,
             folder,
-            added_by,
+            added_by: adder.map(|adder| adder.session.clone()),
+            max_mode: adder.map(|adder| adder.mode),
             since: Since::new(now),
             seen: Seen::default(),
             runs: RecentRuns::default(),
             pending: None,
             last_run: None,
+            last_failure: None,
             checking: None,
             check_failed: None,
+            told: Told::default(),
+            to_tell: Vec::new(),
         }
+    }
+
+    /// Whether this is still what `saved` was, whether or not it is paused.
+    pub(super) fn is_still(&self, saved: &Saved) -> bool {
+        let mut trigger = self.trigger.clone();
+        trigger.paused = saved.trigger.paused;
+        trigger == saved.trigger
+            && self.added_by == saved.added_by
+            && self.max_mode == saved.max_mode
     }
 
     /// Whether `trigger` has this one's check, run in the same place, so
@@ -198,19 +260,57 @@ impl Record {
 
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
-    /// that has seen and the run no turn has read yet.
-    pub(super) fn replace(&mut self, old: Self) {
-        if old.checks_as(&self.trigger) {
+    /// that has seen and the run no turn has read yet, though not the session
+    /// opened for that under another limit. What no hook heard yet is still
+    /// to be told while it is a problem.
+    pub(super) fn replace(&mut self, old: Self, now: u64) {
+        let checks_as_before = old.checks_as(&self.trigger);
+        self.told = old.told;
+        if !checks_as_before {
+            // A new check just went through.
+            self.told.check_passed();
+        }
+        let same_target = old.trigger.target == self.trigger.target;
+        if !same_target {
+            self.told.run_read();
+        }
+        if checks_as_before {
+            // Who added it and the mode kept with it limit the new sessions.
+            let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
+            let same_sessions =
+                same_limit || matches!(self.trigger.target, TriggerTarget::Session { .. });
             self.seen = old.seen;
             self.pending = old.pending;
+            if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
+                pending.leave_session();
+            }
         }
         self.runs = old.runs;
         self.last_run = old.last_run;
+        self.last_failure = old.last_failure;
+        for held in old.to_tell {
+            match held {
+                TriggerHold::CheckFailed { .. } if !checks_as_before => {}
+                TriggerHold::NotOpened { .. } if !same_target => {}
+                // Its limit may be another now.
+                TriggerHold::Limit { .. } => {
+                    self.told.limit_unheard();
+                    if let Err(LimitReached::Runs { until, .. }) =
+                        self.runs.admit(now, runs_a_day(&self.trigger))
+                    {
+                        self.tell_limit(until, now);
+                    }
+                }
+                held => self.to_tell.push(held),
+            }
+        }
     }
 
     /// The trigger as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
         self.pending = self.pending.map(Pending::after_restart);
+        // Every other run waits again.
+        self.tell_not_opened(Problem::GivenUp);
         self
     }
 
@@ -252,27 +352,186 @@ impl Record {
     /// that already does.
     pub(super) fn wait_with(&mut self, text: String, due: Option<u64>, now: u64) {
         match &mut self.pending {
-            Some(pending) => {
-                if pending.is_held() {
-                    self.runs.record(now);
-                }
-                pending.join(&text);
+            Some(pending) => pending.join(&text),
+            None => self.pending = Some(Pending::new(text, due)),
+        }
+        self.count(now);
+    }
+
+    /// Counts the pending run towards the limit, once.
+    fn count(&mut self, now: u64) {
+        if let Some(pending) = self.pending.as_mut().filter(|run| !run.counted) {
+            pending.counted = true;
+            self.runs.record(now);
+        }
+    }
+
+    /// The session of the pending run is about to be opened.
+    pub(super) fn opening(&mut self, opening: Opening, now: u64) {
+        self.count(now);
+        if let Some(pending) = &mut self.pending {
+            pending.opening(opening);
+        }
+    }
+
+    /// What came of opening the session of the pending run, which doesn't
+    /// count when that failed.
+    pub(super) fn opened(&mut self, opened: Opened, now: u64) {
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
+        pending.opened(opened, now);
+        if pending.waits_until(now).is_none() {
+            return;
+        }
+        if std::mem::take(&mut pending.counted) {
+            self.runs.take_back();
+        }
+        // Until then it may still open at one of the next tries.
+        if pending.waits_longest(now) || self.schedule().is_none() {
+            self.tell_not_opened(Problem::NotOpened);
+        }
+    }
+
+    /// `session` is gone.
+    pub(super) fn forget(&mut self, session: &SessionId) {
+        if self.pending.as_mut().is_some_and(|run| run.forget(session)) {
+            self.tell_not_opened(Problem::Left);
+        }
+        self.last_run.take_if(|run| &run.session == session);
+        self.last_failure.take_if(|run| &run.session == session);
+    }
+
+    /// Its check failed with `message`, or went through.
+    pub(super) fn check_went(&mut self, failed: Option<String>) {
+        self.check_failed = failed.clone();
+        match failed {
+            Some(message) => self.tell(Problem::CheckFailed, TriggerHold::CheckFailed { message }),
+            None => self.told.check_passed(),
+        }
+    }
+
+    /// Its schedule's run at `now` was refused.
+    pub(super) fn held_back(&mut self, refused: &Refused, now: u64) {
+        if let Refused::Limit(LimitReached::Runs { until, .. }) = refused {
+            self.tell_limit(*until, now);
+        }
+    }
+
+    fn tell_limit(&mut self, until: u64, now: u64) {
+        if self.told.limit_begins(now) {
+            self.to_tell.push(TriggerHold::Limit { until });
+        }
+    }
+
+    fn tell_not_opened(&mut self, problem: Problem) {
+        if let Some(message) = self.pending.as_ref().and_then(Pending::not_opened) {
+            self.tell(problem, TriggerHold::NotOpened { message });
+        }
+    }
+
+    fn tell(&mut self, problem: Problem, held: TriggerHold) {
+        if self.told.begins(problem) {
+            self.to_tell.push(held);
+        }
+    }
+
+    /// What is to be told of it.
+    pub(super) fn take_held(&mut self) -> impl Iterator<Item = HeldTrigger> + '_ {
+        let held = std::mem::take(&mut self.to_tell);
+        held.into_iter().map(|held| HeldTrigger {
+            name: self.trigger.name.clone(),
+            target: self.trigger.target.clone(),
+            held,
+        })
+    }
+
+    /// The pending run, for a turn that is about to read it.
+    pub(super) fn take(&mut self, now: u64) -> Option<Run> {
+        self.pending.as_ref().filter(|run| run.waits())?;
+        self.count(now);
+        let unfinished = match &self.trigger.target {
+            TriggerTarget::Workspace { .. } => {
+                let last = self.last_run.as_ref().filter(|run| run.failed());
+                last.map(|run| run.session.clone())
             }
-            None => {
-                self.runs.record(now);
-                self.pending = Some(Pending::new(text, due));
+            _ => None,
+        };
+        let pending = self.pending.as_mut()?;
+        Some(Run {
+            name: self.trigger.name.clone(),
+            prompt: self.trigger.prompt.clone(),
+            text: pending.take(),
+            at: now,
+            due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
+            unfinished,
+        })
+    }
+
+    /// A turn read `run`, which is the last one now.
+    pub(super) fn taken(&mut self, run: LastRun) {
+        self.told.run_read();
+        let before = self.last_run.replace(run);
+        if let Some(failure) = before.filter(LastRun::failed) {
+            self.last_failure = Some(failure);
+        }
+    }
+
+    /// The last run, and the one before it that failed last.
+    pub(super) fn read_runs(&self) -> impl Iterator<Item = &LastRun> {
+        [&self.last_run, &self.last_failure].into_iter().flatten()
+    }
+
+    fn read_runs_mut(&mut self) -> impl Iterator<Item = &mut LastRun> {
+        [&mut self.last_run, &mut self.last_failure]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
+        for run in self.read_runs_mut() {
+            if run.is_under_way_in(session) {
+                run.turn = turn.clone();
             }
         }
+        // Cut off by a stop of Rho, then continued and finished.
+        self.last_failure.take_if(|run| run.turn == RunTurn::Done);
+    }
+
+    /// Rho continues `turn`, which its stop cut off.
+    pub(super) fn continued(&mut self, turn: &TurnId) {
+        for run in self.read_runs_mut() {
+            if matches!(&run.turn, RunTurn::CutOff(cut_off) if cut_off == turn) {
+                run.turn = RunTurn::UnderWay;
+            }
+        }
+    }
+
+    /// Until when no run starts by itself, as the session of the last one
+    /// could not be opened.
+    pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
+        self.pending.as_ref()?.waits_until(now)
     }
 
     /// Whether a run may start at `now`. One that joins a pending run always
     /// may, unless that starts it again, as one that fails each time must
     /// not go on for ever.
-    pub(super) fn admit(&self, now: u64) -> Result<(), LimitReached> {
+    pub(super) fn admit(&self, now: u64) -> Result<(), Refused> {
+        if let Some(until) = self.waits_until(now) {
+            let seconds = until - now;
+            return Err(Refused::TriedLater { seconds });
+        }
         match &self.pending {
             Some(pending) if !pending.is_held() => Ok(()),
-            Some(_) | None => self.runs.admit(now, runs_a_day(&self.trigger)),
+            Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
+    }
+
+    /// Whether the pending run, whose session could not be opened, may be
+    /// tried again at `now`.
+    pub(super) fn may_retry(&self, now: u64) -> bool {
+        self.pending.as_ref().is_some_and(Pending::is_to_retry) && self.admit(now).is_ok()
     }
 
     /// The session that is to take the pending run, once there is one.
@@ -296,7 +555,8 @@ impl Record {
             .map(|schedule| match since.look(schedule, now, zone) {
                 Look::Due(_) => now,
                 Look::At(next) => next,
-            });
+            })
+            .map(|next| self.waits_until(now).unwrap_or(next));
         let last_run = self.last_run.as_ref().and_then(|run| {
             // Unknown once its job is forgotten.
             Some(TriggerRun::new(
@@ -308,6 +568,15 @@ impl Record {
         });
         ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
             .added_by(self.added_by.clone())
+            .last_failure(self.shown_failure(now))
+    }
+
+    /// The last run whose turn did not finish, for a day.
+    fn shown_failure(&self, now: u64) -> Option<TriggerFailure> {
+        self.read_runs()
+            .find(|run| run.failed())
+            .filter(|run| now.saturating_sub(run.at) < DAY)
+            .map(|run| TriggerFailure::new(run.at, run.session.clone()))
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {

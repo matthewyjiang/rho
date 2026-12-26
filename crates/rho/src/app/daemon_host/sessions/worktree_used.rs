@@ -32,8 +32,8 @@ use crate::{
     app::daemon_host::jobs::{unix_now, JobRecord, JobSubject, Presence, Removed},
     session::Session as StoredSession,
     worktree::{
-        git_dir_of, identify, is_opening_in, on_no_branch, survey, Folder, Head, Made, ToBringBack,
-        Unfit, WorktreeError,
+        git_dir_of, identify, is_opening_in, on_no_branch, survey, Allowed, Folder, Head, Made,
+        ToBringBack, Unfit, WorktreeError,
     },
 };
 
@@ -134,6 +134,12 @@ impl Sessions {
             Self::end_folder_read(&record.workspace, &worktree.path);
             return;
         }
+        // Only the directory was made when its files need programs that
+        // nobody allowed.
+        Self::end_directory_read(&record.workspace, &worktree.path);
+        if !worktree.path.exists() {
+            return;
+        }
         if let Err(kept) = self.remove_checkout(record, worktree).await {
             tracing::warn!(
                 path = %worktree.path.display(),
@@ -156,6 +162,7 @@ impl Sessions {
         worktree: &SessionWorktree,
         commit: &str,
         git_dir: Option<&Path>,
+        allowed: Allowed,
     ) -> Result<(), WorktreeError> {
         if self.is_open_in(&worktree.path) {
             // `Self::remove_checkout` says so of a folder that is there.
@@ -171,6 +178,7 @@ impl Sessions {
             git_dir: &git_dir,
             commit,
             branch: Some(&worktree.branch),
+            allowed,
         };
         let mut left = Vec::new();
         let taken = half.take_half_added(&mut left).await;

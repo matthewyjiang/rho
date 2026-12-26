@@ -123,7 +123,8 @@ impl Sessions {
 
     /// Starts a turn that delivers `session`'s waiting results, unless a
     /// turn is under way, the session is leaving, a client held its results
-    /// for its next turn, or the daemon stops. Returns the turn it started,
+    /// for its next turn, the bot's chat misses a hook (see `bot_hooks`), or
+    /// the daemon stops. Returns the turn it started,
     /// if it started one.
     pub(super) fn deliver_idle_results(
         &self,
@@ -131,6 +132,9 @@ impl Sessions {
         background: &AwaitedWork,
     ) -> Option<TurnId> {
         if self.stopping.is_cancelled() {
+            return None;
+        }
+        if session.chat_misses().is_some() {
             return None;
         }
         let mut slot = session.enter()?;

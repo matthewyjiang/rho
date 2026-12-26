@@ -7,9 +7,9 @@ use std::{
 };
 
 use rho_providers::credentials::{
-    load_web_search_api_key, open_credential_store, probe_credential_store,
-    save_web_search_api_key, CredentialError, CredentialResult, CredentialStore,
-    CredentialStoreBackend, CredentialStoreProbe, OsCredentialStore, WebSearchCredential,
+    load_web_search_api_key, probe_credential_store, save_web_search_api_key, CredentialError,
+    CredentialResult, CredentialStore, CredentialStoreBackend, CredentialStoreProbe,
+    OsCredentialStore, WebSearchCredential,
 };
 
 use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
@@ -18,6 +18,7 @@ mod client;
 mod read_worker;
 mod selection;
 mod startup_notice;
+pub(crate) mod under_way;
 pub(crate) mod wire;
 pub(crate) use client::ClientCredentialStore;
 pub(crate) use read_worker::read_off_workers;
@@ -138,7 +139,57 @@ impl AppCredentialStore {
     }
 }
 
+pub(crate) type RenewalGate = (
+    Arc<tokio::sync::Mutex<()>>,
+    Option<Arc<dyn CredentialStore>>,
+);
+
+fn pin_store(store: Arc<dyn CredentialStore>, account: &str) -> CredentialResult<RenewalGate> {
+    let (gate, pinned) = store.renewal_gate(account)?;
+    Ok((gate, Some(pinned.unwrap_or(store))))
+}
+
+/// Keep tracking provider changes after resolving the process's backend.
+struct Tracked(Arc<dyn CredentialStore>);
+
+impl CredentialStore for Tracked {
+    fn environment_variable(&self, name: &str) -> Option<String> {
+        self.0.environment_variable(name)
+    }
+    fn environment(&self) -> Option<Vec<(String, String)>> {
+        self.0.environment()
+    }
+
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        let (gate, pinned) = self.0.renewal_gate(account)?;
+        Ok((
+            gate,
+            pinned.map(|store| Arc::new(Self(store)) as Arc<dyn CredentialStore>),
+        ))
+    }
+
+    fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.0.get_secret(account)
+    }
+
+    fn get_secret_fresh(&self, account: &str) -> CredentialResult<Option<String>> {
+        self.0.get_secret_fresh(account)
+    }
+
+    fn set_secret(&self, account: &str, secret: &str) -> CredentialResult<()> {
+        tracked_set(self.0.as_ref(), account, secret)
+    }
+
+    fn delete_secret(&self, account: &str) -> CredentialResult<bool> {
+        tracked_delete(self.0.as_ref(), account)
+    }
+}
+
 impl CredentialStore for AppCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(Arc::new(Tracked(selected_store()?)), account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         selected_store()?.get_secret(account)
     }
@@ -186,6 +237,10 @@ fn tracked_delete(store: &dyn CredentialStore, account: &str) -> CredentialResul
 pub(crate) struct UntrackedCredentialStore;
 
 impl CredentialStore for UntrackedCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(selected_store()?, account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         selected_store()?.get_secret(account)
     }
@@ -219,11 +274,15 @@ impl DaemonCredentialStore {
         let saved = saved_policy_backend(None).map_err(|error| {
             CredentialError::StoreUnavailable(format!("the daemon's config: {error:#}"))
         })?;
-        open_credential_store(StoreSelection::resolve(None, saved).backend)
+        under_way::open(StoreSelection::resolve(None, saved).backend)
     }
 }
 
 impl CredentialStore for DaemonCredentialStore {
+    fn renewal_gate(&self, account: &str) -> CredentialResult<RenewalGate> {
+        pin_store(self.store()?, account)
+    }
+
     fn get_secret(&self, account: &str) -> CredentialResult<Option<String>> {
         self.store()?.get_secret(account)
     }
@@ -275,7 +334,7 @@ pub(crate) fn save_migrated_web_search_keys(
     config_backend: Option<CredentialStoreBackend>,
     keys: &[(WebSearchCredential, String)],
 ) -> anyhow::Result<Vec<WebSearchCredential>> {
-    let store = open_credential_store(resolve_backend(chosen_backend(config_backend)?)?)?;
+    let store = under_way::open(resolve_backend(chosen_backend(config_backend)?)?)?;
     let mut kept = Vec::new();
     for (credential, key) in keys {
         match load_web_search_api_key(store.as_ref(), *credential)? {
@@ -507,7 +566,7 @@ fn resolve_backend(
 }
 
 fn activate(backend: CredentialStoreBackend) -> CredentialResult<()> {
-    let store = notifying_store(open_credential_store(backend)?, backend);
+    let store = notifying_store(under_way::open(backend)?, backend);
     let mut guard = process_state()
         .lock()
         .unwrap_or_else(|error| error.into_inner());

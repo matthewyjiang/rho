@@ -13,6 +13,7 @@ use crate::{
         daemon_host::{
             jobs::{JobId, JobRegistry, JobStore},
             sessions::{
+                unattended::SavedOpening,
                 worktree::{Act, Pass, Prune, Restore, Restored},
                 worktree_delete::Step,
             },
@@ -20,6 +21,8 @@ use crate::{
         pull_requests::ScriptedForge,
     },
     git::test_git::git,
+    permission::PermissionMode,
+    workspace::{ProjectTrust, ProjectTrusts},
     worktree::Start,
 };
 
@@ -50,9 +53,14 @@ impl Fixture {
         git(&repository, &["commit", "--quiet", "-m", "base"]);
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
         let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
-        let added = crate::worktree::add(&sessions.worktrees.root, &repository, Start::Head)
-            .await
-            .unwrap();
+        let added = crate::worktree::add(
+            &sessions.worktrees.root,
+            &repository,
+            Start::Head,
+            crate::worktree::Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let path = added.worktree.path.clone();
         let owner = JobRecord {
             worktree: Some(added.worktree),
@@ -109,7 +117,7 @@ impl Fixture {
         git(&self.repository, &["checkout", "--quiet", branch]);
         let read = self
             .sessions
-            .restore_worktree(&mut owner, Restore::Reading)
+            .restore_worktree(&mut owner, Restore::Reading, ProjectTrust::Untrusted)
             .await;
         assert_eq!(read.unwrap(), Restored::ForReading);
         owner
@@ -280,7 +288,9 @@ async fn a_checkout_for_a_read_stays_with_another_session_in_it() {
         sessions.end_read_checkout(&owner).await;
         let after_the_read = fixture.is_whole();
         git(&fixture.repository, &["checkout", "--quiet", "main"]);
-        let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+        let opened = sessions
+            .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+            .await;
         found.push((case, after_the_read, opened.is_err(), fixture.is_whole()));
     }
     let expected = cases.map(|(case, _, stays)| (case, stays, stays, stays));
@@ -306,7 +316,7 @@ async fn commits_in_a_checkout_for_a_read_are_not_lost() {
 
     let refused = fixture
         .sessions
-        .restore_worktree(&mut owner, Restore::Turns)
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
         .await
         .unwrap_err();
     let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
@@ -323,7 +333,7 @@ async fn commits_in_a_checkout_for_a_read_are_not_lost() {
     git(&fixture.repository, &["branch", "kept", &commit]);
     let opened = fixture
         .sessions
-        .restore_worktree(&mut owner, Restore::Turns)
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
         .await;
     assert_eq!(opened.unwrap(), Restored::OnBranch);
 }
@@ -362,7 +372,9 @@ async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
     let opening = crate::worktree::opening(&fixture.path);
 
     let sessions = &fixture.sessions;
-    let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    let opened = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
 
     let after = std::fs::metadata(fixture.path.join(".git"))
         .unwrap()
@@ -370,7 +382,9 @@ async fn a_half_added_worktree_with_a_session_open_in_it_is_left_alone() {
         .unwrap();
     assert_eq!((opened.is_err(), after), (true, before));
     drop(opening);
-    let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    let again = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
     assert_eq!(again.unwrap(), Restored::OnBranch);
 }
 
@@ -389,13 +403,17 @@ async fn a_half_added_worktree_behind_a_link_is_left_alone() {
     std::fs::create_dir(moved.join("empty")).unwrap();
 
     let sessions = &fixture.sessions;
-    let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    let opened = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
 
     assert!(opened.is_err());
     assert!(fixture.path.is_symlink() && moved.join("empty").exists());
     std::fs::remove_file(&fixture.path).unwrap();
     std::fs::rename(&moved, &fixture.path).unwrap();
-    let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+    let again = sessions
+        .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+        .await;
     assert_eq!(again.unwrap(), Restored::OnBranch);
 }
 
@@ -447,16 +465,21 @@ async fn a_worktree_git_was_killed_adding_back_comes_back() {
         then(&fixture);
 
         let sessions = &fixture.sessions;
-        let opened = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+        let opened = sessions
+            .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+            .await;
 
         if !comes_back {
             assert!(opened.is_err(), "{case}");
-            let read = sessions.restore_worktree(&mut owner, Restore::Reading);
+            let read =
+                sessions.restore_worktree(&mut owner, Restore::Reading, ProjectTrust::Untrusted);
             assert_eq!(read.await.unwrap(), Restored::Nothing, "{case}");
             let notes = std::fs::read_to_string(fixture.path.join("notes.txt"));
             assert_eq!(notes.unwrap(), "notes", "{case}");
             std::fs::rename(&fixture.path, fixture.home.path().join("moved")).unwrap();
-            let again = sessions.restore_worktree(&mut owner, Restore::Turns).await;
+            let again = sessions
+                .restore_worktree(&mut owner, Restore::Turns, ProjectTrust::Untrusted)
+                .await;
             assert_eq!(again.unwrap(), Restored::OnBranch, "{case}");
             continue;
         }
@@ -465,4 +488,197 @@ async fn a_worktree_git_was_killed_adding_back_comes_back() {
         let listed = git(&fixture.repository, &["worktree", "list", "--porcelain"]);
         assert!(!listed.contains("locked"), "{case}: {listed}");
     }
+}
+
+// Covers: a session's worktree whose files need a program that only its
+// repository names. Turns don't open and nothing is left, nor what an add cut
+// short left, but one git is still adding stays; a read goes without
+// a checkout, also while the branch is checked out elsewhere, where even a
+// session that may run anything does, so that its turns open after. One the person
+// added back themselves is taken as it is, by a read too, and gets the session's
+// own folder, which git does not track. A session that may run anything gets
+// its own back.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_that_needs_a_program_comes_back_only_by_hand_or_allowed() {
+    let fixture = Fixture::new().await;
+    let sessions = &fixture.sessions;
+    let reopen = |purpose, mode| {
+        let mut owner = sessions.jobs.get(&fixture.owner.id).unwrap();
+        owner.workspace = fixture.path.join("below");
+        owner.opening = Some(SavedOpening::of_setup(
+            &rho_protocol::SessionSetup::default(),
+            ProjectTrusts::UNTRUSTED,
+            mode,
+        ));
+        async move {
+            let trust = ProjectTrust::Untrusted;
+            let restored = sessions.restore_worktree(&mut owner, purpose, trust).await;
+            (restored.ok(), owner)
+        }
+    };
+    let text = || std::fs::read_to_string(fixture.path.join(".gitignore")).ok();
+    fixture.prune(Prune::Now).await;
+    let info = fixture.repository.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* filter=x\n").unwrap();
+    git(
+        &fixture.repository,
+        &["config", "filter.x.smudge", "tr a-z A-Z"],
+    );
+
+    let (turns, _) = reopen(Restore::Turns, PermissionMode::Supervised).await;
+    assert_eq!((turns, fixture.path.exists()), (None, false));
+
+    let worktree = fixture.owner.worktree.as_ref().unwrap();
+    let (path, branch) = (worktree.path.to_str().unwrap(), worktree.branch.as_str());
+    for (registered, at_work) in [(false, true), (true, false), (true, true)] {
+        if registered {
+            let mut add = vec!["worktree", "add", "--quiet", "--no-checkout", path, branch];
+            if at_work {
+                add.insert(2, "--lock");
+            }
+            git(&fixture.repository, &add);
+        } else {
+            std::fs::create_dir(&fixture.path).unwrap();
+        }
+        let active = at_work.then(|| {
+            std::process::Command::new("cat")
+                .current_dir(&fixture.path)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        });
+        let (turns, _) = reopen(Restore::Turns, PermissionMode::Supervised).await;
+        if let Some(mut child) = active {
+            child.wait().unwrap();
+        }
+        assert_eq!((turns, fixture.path.exists()), (None, at_work));
+        if !registered {
+            std::fs::remove_dir(&fixture.path).unwrap();
+        }
+    }
+    git(&fixture.repository, &["worktree", "unlock", path]);
+    git(
+        &fixture.repository,
+        &["worktree", "remove", "--force", path],
+    );
+
+    let mut owner = fixture.owner.clone();
+    for (elsewhere, mode) in [
+        (true, PermissionMode::Bypass),
+        (true, PermissionMode::Supervised),
+        (false, PermissionMode::Supervised),
+    ] {
+        let on = if elsewhere { branch } else { "main" };
+        git(&fixture.repository, &["checkout", "--quiet", on]);
+        let read;
+        (read, owner) = reopen(Restore::Reading, mode).await;
+        assert_eq!(
+            (read, owner.workspace.is_dir(), text()),
+            (Some(Restored::ForReading), true, None),
+            "branch elsewhere: {elsewhere}"
+        );
+        sessions.end_read_checkout(&owner).await;
+        assert!(!fixture.path.exists());
+    }
+
+    let smudged = Some("IGNORED.TXT\n".to_owned());
+    for (by_hand, purpose, mode) in [
+        (true, Restore::Turns, PermissionMode::Supervised),
+        (true, Restore::Reading, PermissionMode::Supervised),
+        (true, Restore::Turns, PermissionMode::Bypass),
+        (false, Restore::Turns, PermissionMode::Bypass),
+    ] {
+        if by_hand {
+            git(
+                &fixture.repository,
+                &["worktree", "add", "--quiet", path, branch],
+            );
+            fixture.ignore_a_file();
+        }
+        let (restored, opened) = reopen(purpose, mode).await;
+        assert_eq!(
+            (restored, text(), fixture.is_whole()),
+            (Some(Restored::OnBranch), smudged.clone(), by_hand),
+        );
+        assert!(opened.workspace.is_dir());
+        // As removed again, for the next.
+        git(
+            &fixture.repository,
+            &["worktree", "remove", "--force", path],
+        );
+        sessions.record_removed(&owner.id, owner.removed_worktree());
+    }
+}
+
+// Covers: whose word lets a repository's programs run as a session's worktree
+// is added back. Bypass doesn't count for one that a linked machine started,
+// only the trust in projects' hooks does; and for a read that trust counts
+// only if the session last opened with it.
+// Owner: daemon worktree cleanup (adding a session's worktree back).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worktree_comes_back_with_a_program_only_as_its_session_may() {
+    let fixture = Fixture::new().await;
+    let sessions = &fixture.sessions;
+    let git_there = |args: &[&str]| git(&fixture.repository, args);
+    let info = fixture.repository.join(".git/info");
+    fixture.prune(Prune::Now).await;
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("attributes"), "* filter=x\n").unwrap();
+    git_there(&["config", "filter.x.smudge", "tr a-z A-Z"]);
+    let machine = rho_protocol::DaemonId::new("1b4e28ba-2fa1-11d2-883f-0016d3cca427").unwrap();
+    let linked = rho_protocol::MachineStarter::new(machine, /*holder*/ None);
+    let (yes, no) = (ProjectTrust::Trusted, ProjectTrust::Untrusted);
+    let (bypass, supervised) = (PermissionMode::Bypass, PermissionMode::Supervised);
+    let (turns, reading) = (Restore::Turns, Restore::Reading);
+    let whole = Some(Restored::OnBranch);
+    let without = Some(Restored::ForReading);
+    let own = None;
+    let linked = Some(linked);
+    let cases = [
+        ("linked, Bypass", turns, &linked, bypass, no, no, None),
+        ("linked, trust", turns, &linked, supervised, yes, yes, whole),
+        ("own, Bypass", turns, &own, bypass, no, no, whole),
+        (
+            "read, trust since",
+            reading,
+            &own,
+            supervised,
+            no,
+            yes,
+            without,
+        ),
+        ("read, trust", reading, &own, supervised, yes, yes, whole),
+    ];
+    let mut found = Vec::new();
+    for (case, purpose, starter, mode, opened_with, now, _) in cases {
+        let mut owner = sessions.jobs.get(&fixture.owner.id).unwrap();
+        owner.started_by_machine = starter.clone();
+        let trusts = ProjectTrusts {
+            hooks: opened_with,
+            ..ProjectTrusts::UNTRUSTED
+        };
+        let setup = rho_protocol::SessionSetup::default();
+        owner.opening = Some(SavedOpening::of_setup(&setup, trusts, mode));
+        let removed = owner.removed_worktree();
+
+        let restored = sessions.restore_worktree(&mut owner, purpose, now).await;
+
+        let restored = restored.ok();
+        found.push((case, restored));
+        // As before, for the next.
+        if restored == without {
+            sessions.end_read_checkout(&owner).await;
+        }
+        if restored == whole {
+            let path = fixture.path.to_str().unwrap();
+            git_there(&["worktree", "remove", "--force", path]);
+            sessions.record_removed(&owner.id, removed);
+        }
+    }
+    let expected = cases.map(|(case, .., expected)| (case, expected));
+    assert_eq!(found, expected);
 }

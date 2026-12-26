@@ -27,6 +27,12 @@ impl App {
         .find_map(|(binding, jump)| binding.as_ref()?.matches(key).then_some(jump))
     }
 
+    /// Whether `key` is bound to a jump in the history, to its end too.
+    pub(super) fn is_history_jump(&self, key: KeyEvent) -> bool {
+        self.info.runtime.keybindings.jump_to_bottom.matches(key)
+            || self.history_jump(key).is_some()
+    }
+
     /// Goes to the start, or puts a message the person sent on the first row.
     /// The view stays there while a reply streams in, except past the last
     /// message, where it follows the end again.

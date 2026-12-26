@@ -39,12 +39,11 @@ use std::{
 
 use anyhow::Context as _;
 use rho_providers::credentials::{
-    open_credential_store, CredentialResult, CredentialStore, CredentialStoreBackend,
-    FileCredentialStore,
+    CredentialResult, CredentialStore, CredentialStoreBackend, FileCredentialStore,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::update::process_runs;
+use crate::{credential_store::under_way, update::process_runs};
 
 /// The record's file in the daemon's state directory
 /// ([`crate::daemon::DaemonPaths::state_dir`]).
@@ -329,8 +328,10 @@ fn open_backend(
     backend: CredentialStoreBackend,
 ) -> CredentialResult<Arc<dyn CredentialStore>> {
     Ok(match backend {
-        CredentialStoreBackend::File => Arc::new(FileCredentialStore::with_rho_home(rho_home)?),
-        CredentialStoreBackend::Os => open_credential_store(CredentialStoreBackend::Os)?,
+        CredentialStoreBackend::File => {
+            under_way::watched(Arc::new(FileCredentialStore::with_rho_home(rho_home)?))
+        }
+        CredentialStoreBackend::Os => under_way::open(CredentialStoreBackend::Os)?,
     })
 }
 
@@ -362,6 +363,13 @@ impl OpenedOnUse {
 }
 
 impl CredentialStore for OpenedOnUse {
+    fn renewal_gate(
+        &self,
+        account: &str,
+    ) -> CredentialResult<crate::credential_store::RenewalGate> {
+        self.store()?.renewal_gate(account)
+    }
+
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.store().ok()?.environment_variable(name)
     }

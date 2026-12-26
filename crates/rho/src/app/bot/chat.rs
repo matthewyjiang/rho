@@ -1,13 +1,16 @@
 //! The bot's private chat with the machine's person: a session like any
 //! other of theirs, but that they see what the bot sends with
-//! `message_channel`, as people in a channel do. It posts nowhere.
+//! `message_channel`, as people in a channel do. Only a direct turn can ask to post elsewhere.
 
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_sdk::SessionId;
+use rho_sdk::{
+    tool::{ToolContext, ToolInvocationSource},
+    HostChoice, HostInputRequest, HostInputSource, HostQuestion, SelectionMode, SessionId,
+};
 use rho_tools::SeenFiles;
 
 use super::{
@@ -74,6 +77,15 @@ impl BotSession {
         }
     }
 
+    /// Whether the turn did something its people see, so that a model with no
+    /// more to say may just end it.
+    pub(crate) fn may_end(&self) -> bool {
+        match self {
+            Self::Chat(chat) => chat.turn().answered,
+            Self::Channel(channel) => channel.may_end(),
+        }
+    }
+
     /// What its turns are told of the place, as it is now. What it is told of
     /// files, its agent has `seen`.
     pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
@@ -101,6 +113,8 @@ struct Turn {
     /// Whether it sent a message.
     answered: bool,
     reminder: Reminder,
+    proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    steered: bool,
 }
 
 impl Bots {
@@ -140,18 +154,23 @@ impl Bots {
         })
     }
 
-    /// `session` was deleted: if it was the private chat's, the next one
-    /// that is opened is new.
-    pub(crate) fn forget_chat(&self, session: &SessionId) {
+    /// `session` was deleted: the place it talked in, if any, gets a new one.
+    pub(crate) fn forget_session(&self, session: &SessionId) {
+        let session = session.as_str();
         let forgotten = self.change(|record, _| {
-            let bot = record.bot.as_mut();
-            if let Some(bot) = bot.filter(|bot| bot.chat.as_deref() == Some(session.as_str())) {
-                bot.chat = None;
+            let Some(bot) = &mut record.bot else {
+                return Ok(());
+            };
+            bot.chat.take_if(|chat| chat == session);
+            let discord = bot.discord.iter_mut();
+            for channel in discord.flat_map(|discord| discord.channels.values_mut()) {
+                channel.talk.take_if(|talk| talk.session == session);
+                channel.earlier.retain(|earlier| earlier != session);
             }
             Ok(())
         });
         if let Err(error) = forgotten {
-            tracing::warn!(%error, "could not save that the bot's chat was deleted");
+            tracing::warn!(%error, "could not save that a session of the bot was deleted");
         }
     }
 
@@ -194,6 +213,10 @@ impl Bots {
 }
 
 impl ChatSession {
+    pub(crate) fn take_exchanges(&self) -> Option<rho_sdk::model::Message> {
+        self.0.bots.take_exchanges(&self.0.session)
+    }
+
     fn turn(&self) -> MutexGuard<'_, Turn> {
         // Each field is only ever replaced whole.
         self.0.turn.lock().unwrap_or_else(PoisonError::into_inner)
@@ -210,6 +233,83 @@ impl ChatSession {
         }
         self.turn().answered = true;
         Ok(())
+    }
+
+    /// Only the daemon running a direct prompt holds the turn open. Neither
+    /// the tool nor a pending confirmation keeps that authority alive.
+    pub(crate) fn owner_turn(&self, active: impl Fn() -> bool + Send + Sync + 'static) -> Arc<()> {
+        let turn = Arc::new(());
+        let live = Arc::downgrade(&turn);
+        self.turn().proposal = Some(Box::new(move || live.upgrade().is_some() && active()));
+        turn
+    }
+
+    pub(crate) fn steered(&self) {
+        self.turn().steered = true;
+    }
+
+    pub(crate) async fn send(
+        &self,
+        destination: &str,
+        mentions: &[String],
+        text: &str,
+        context: &ToolContext,
+    ) -> Result<String, String> {
+        if context.invocation_source() != ToolInvocationSource::Model {
+            return Err("Only the bot in a direct private turn can propose a message.".into());
+        }
+        // Consume before the first await. Even a lost response must not lead
+        // to a second attempt with a new nonce.
+        let current = self.turn().proposal.take().ok_or(
+            "Ask your owner privately. Only one proposal is possible per direct owner prompt.",
+        )?;
+        let current = || {
+            current()
+                && !context.cancellation().is_cancelled()
+                && !self.turn().steered
+                && self.is_current()
+        };
+        let expired = "The private turn ended. Do not retry.";
+        if !current() {
+            return Err(expired.into());
+        }
+        let post = self
+            .0
+            .bots
+            .outbound(destination, mentions, text, &current)
+            .await?;
+        let yes = uuid::Uuid::new_v4().to_string();
+        let question = HostQuestion::new(
+            "send",
+            post.preview(),
+            vec![
+                HostChoice::new("no", "Do not send"),
+                HostChoice::new(&yes, "Send this message now"),
+            ],
+            SelectionMode::One,
+        )
+        .map_err(|e| e.to_string())?;
+        let request = HostInputRequest::questionnaire("Send outside this chat?", vec![question])
+            .map_err(|e| e.to_string())?
+            .user_only();
+        if !current() {
+            return Err(expired.into());
+        }
+        let response = context
+            .request_host_input(request)
+            .await
+            .map_err(|_| "No owner confirmation. Nothing sent.")?;
+        if response.source() != HostInputSource::User
+            || response.answers().get("send").map(Vec::as_slice) != Some(std::slice::from_ref(&yes))
+        {
+            return Err("Not confirmed. Nothing sent.".into());
+        }
+        if !current() {
+            return Err(expired.into());
+        }
+        let link = post.send(current).await?;
+        self.turn().answered = true;
+        Ok(link)
     }
 
     fn reminder(&self) -> Option<String> {

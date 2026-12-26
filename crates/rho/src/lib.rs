@@ -98,6 +98,8 @@ pub(crate) mod workflow;
 mod workspace;
 mod worktree;
 
+#[doc(hidden)]
+pub use app::runtime;
 pub use app::{run, AutomationExit, AutomationInterrupted};
 pub use cli::Cli;
 pub use rho_providers as providers_lib;

@@ -22,6 +22,7 @@ use crate::app::session_control::{
 use crate::paths::dir_name;
 use crate::presentation::label::plural;
 use crate::presentation::tool_output::strip_escapes;
+use crate::tools::sessions::listed;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -147,7 +148,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
         Some((name, titled.result))
     }
     Some(match action {
-        Action::List => list_card(card, result(content)?, arguments),
+        Action::List => list_card(card, listed(content)?, arguments),
         Action::New => {
             let started: NewResult = result(content)?;
             let mut card = new_card(arguments, status);

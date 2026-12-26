@@ -14,7 +14,7 @@ fn a_path_is_in_the_folder_or_is_not_its() {
             "workstation",
         ),
         path: path.to_owned(),
-        shown: path.to_owned(),
+        shown: "~/shop".to_owned(),
         lead: None,
     };
     let (unix, windows) = ("/home/matt/shop", r"C:\code\shop");
@@ -23,6 +23,8 @@ fn a_path_is_in_the_folder_or_is_not_its() {
         (unix, "/home/matt/shop/", Some(None)),
         (unix, "/home/matt/shop/src/a.rs", Some(Some("src/a.rs"))),
         (unix, "/home/matt/shop-secret/a.rs", None),
+        (unix, "~/shop/src/a.rs", Some(Some("src/a.rs"))),
+        (unix, "~/shops", None),
         (unix, "/home/matt", None),
         (unix, r"/home/matt/shop\a.rs", None),
         (windows, r"C:\code\shop\src\a.rs", Some(Some("src/a.rs"))),

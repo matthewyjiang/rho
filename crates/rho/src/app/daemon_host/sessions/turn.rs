@@ -7,21 +7,16 @@
 //! while an approval, plan approval, or question is open, `running`
 //! otherwise. A request is never denied because no client is attached.
 
-use std::{
-    future::Future,
-    sync::{Arc, Weak},
-};
+use std::{future::Future, sync::Arc};
 
 use rho_protocol as wire;
 use rho_sdk::{CancellationToken, UserInput};
 use tokio::task::JoinHandle;
 
 use super::{
-    super::{
-        jobs::{JobId, JobRegistry, TurnEnd},
-        wire::state_event,
-    },
+    super::{jobs::TurnEnd, wire::state_event},
     budget::{self, Lending},
+    cancel::{end_waiting, runtime_unless_cancelled},
     cost,
     engine::Engine,
     handoff::Gate,
@@ -36,7 +31,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Asker,
+        bot::{Asker, BotSession},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{
@@ -45,8 +40,8 @@ use crate::{
         session_events::{outcome, CompactionEnd},
         session_runtime::{
             model_scoped_config, turn_error, CancelCause, CommandRejected, InsertedMessage,
-            PromptScope, SavedCompaction, SessionRuntime, StartedBy, TitleJob, Turn, TurnOutcome,
-            TurnStart, UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
+            PromptScope, SavedCompaction, SessionRuntime, StartedBy, Turn, TurnOutcome, TurnStart,
+            UnsavedCompaction, WorkflowStart, REASONING_DEADLINE_REACHED,
         },
         workflow_cli::discover::WorkflowLaunch,
     },
@@ -204,14 +199,14 @@ impl TurnTask {
         } = self;
         let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
-        // Locked for the whole turn and released only after the turn's end
-        // is recorded, so the daemon's stop, which waits for the lock, finds
-        // every turn it waited for recorded. Free once the session's last
-        // turn recorded its end and the settings changes counted before
-        // this turn started applied (see `configure`).
-        let mut runtime = runtime.acquire().await;
-        // Declared after the lock, so even a panic records the end (see
-        // `DaemonView`'s drop) before the lock is released.
+        let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
+            Ok(runtime) => runtime,
+            Err(place) => {
+                let view = DaemonView::new(session, id, start, message, stopping.clone());
+                return end_waiting(place, view, input, &pull_requests, &stopping).await;
+            }
+        };
+        // After the lock, so a panic too records the end before its release.
         let mut view = DaemonView::new(Arc::clone(&session), id, start, message, stopping.clone());
         // What started the turn, which its end marks the session by (see
         // `marks::turn_ended`); none for one the stop ends before it runs.
@@ -233,9 +228,8 @@ impl TurnTask {
             });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
-            // The daemon began stopping while the turn waited for the
-            // runtime, behind changes or the last turn: it ends interrupted
-            // without beginning its prompt, as the turns the stop stops do.
+            // The daemon began stopping while the turn waited: it ends
+            // interrupted without beginning its prompt, as the stop's do.
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
@@ -243,6 +237,9 @@ impl TurnTask {
                     else {
                         return Ok(Ran::Cancelled);
                     };
+                    if !session.may_begin_work() {
+                        return Ok(Ran::Cancelled);
+                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -322,6 +319,9 @@ impl TurnTask {
                         else {
                             return Ok(Ran::Cancelled);
                         };
+                        if !session.may_begin_work() {
+                            return Ok(Ran::Cancelled);
+                        }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the
                         // session now, before its prompt.
@@ -428,19 +428,18 @@ impl TurnTask {
             }
             _ => None,
         };
+        // Before the end is told: from then on a prompt may start a turn.
+        let settling = settle.map(|settle| settle.begin(&session));
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
-        // Its forge lookup delays no client's news of the end; still under
-        // the runtime's lock, so the next prompt's turn starts after it.
-        if let (Some(settle), Some(engine)) = (settle, &*runtime) {
-            let marked = marks::Marked::of(engine);
-            tokio::select! {
-                () = settle.settle(&session, marked, &pull_requests) => {}
-                () = stopping.cancelled() => {}
-            }
+        // Its forge lookup may wait for minutes, so it delays neither the
+        // news of the end nor whoever waits for the runtime.
+        drop(runtime);
+        if let Some(settling) = settling {
+            settling.run(&session, &pull_requests, &stopping).await;
         }
         end
     }
@@ -564,40 +563,6 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
     session.feed.publish(usage.into_iter().chain(unread));
 }
 
-/// Runs `title`, the job naming `session`, beside its turn (see
-/// [`report_title`]).
-pub(super) fn spawn_title(session: &Arc<LoadedSession>, title: TitleJob) {
-    tokio::spawn(report_title(
-        Arc::downgrade(session),
-        Arc::clone(&session.jobs),
-        session.job.clone(),
-        title,
-    ));
-}
-
-/// Generates the title the session's first prompt asked for, which saves
-/// it, and tells the session's clients (#1670). It runs beside the turn
-/// and lands seconds into it; a session the daemon unloaded by then is
-/// titled all the same, with no clients to tell, and its job `job` in
-/// `jobs` records the title for the job list. Holds the session weakly, so
-/// a pending title never keeps an unloaded session's feed alive; a session
-/// reloaded once the title saved starts its feed with it, and reports it on
-/// attach.
-async fn report_title(
-    session: Weak<LoadedSession>,
-    jobs: Arc<JobRegistry>,
-    job: JobId,
-    title: TitleJob,
-) {
-    let Some(title) = title.generate().await else {
-        return;
-    };
-    match session.upgrade() {
-        Some(session) => session.retitle(title),
-        None => jobs.set_title(&job, &title),
-    }
-}
-
 /// Wake an out-of-provider wait too, draining the run through the normal
 /// cancellation path so paired tool results and the cutoff are saved.
 async fn within_reasoning_deadline(
@@ -674,6 +639,9 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
+    let owner = matches!(asker, Asker::Owner)
+        && author == wire::PromptAuthor::Person
+        && written_by.is_none();
     view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
@@ -725,6 +693,9 @@ async fn run_turn(
     if author != wire::PromptAuthor::Person && !matches!(command, PromptCommand::StartWorkflow(_)) {
         anyhow::bail!(client_rejected());
     }
+    let private = owner
+        && matches!(origin, super::t3_wake::PromptOrigin::Other)
+        && matches!(command, PromptCommand::Turn { .. });
     let turn = match command {
         PromptCommand::Turn {
             input: model,
@@ -778,10 +749,27 @@ async fn run_turn(
         model: context.send().before(turn.model),
         ..turn
     };
+    let _owner_turn = match &view.session.bot {
+        Some(BotSession::Chat(chat))
+            if private && turn.calls.is_empty() && turn.model == turn.display =>
+        {
+            let cancel = cancel.clone();
+            let stopping = stopping.clone();
+            Some(chat.owner_turn(move || !cancel.is_cancelled() && !stopping.is_cancelled()))
+        }
+        _ => None,
+    };
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
+    let _context = match &view.session.bot {
+        Some(BotSession::Chat(chat)) if private => {
+            let chat = chat.clone();
+            Some(runtime.first_request(move || chat.take_exchanges()))
+        }
+        _ => None,
+    };
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {

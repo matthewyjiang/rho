@@ -148,11 +148,11 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
 }
 
 // Covers: a channel's session, in bypass here, that goes to a share nobody
-// allowed it, or can't read one its owner did
+// allowed it to read or write, or can't read one its owner did
 // Owner: the session's tools, as the daemon builds them
 #[cfg(windows)]
 #[tokio::test]
-async fn it_reads_a_share_only_if_that_is_a_channels_folder() {
+async fn it_goes_to_a_share_only_to_read_a_channels_folder() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
     let dir = tempfile::tempdir().unwrap();
@@ -163,14 +163,26 @@ async fn it_reads_a_share_only_if_that_is_a_channels_folder() {
     let notes = share.join("notes.md");
     let is_refused = || {
         let workspace = session.workspace(&bots.folder(CHANNEL)).unwrap();
-        workspace.resolve(&notes).is_err()
+        // Before the share is contacted.
+        workspace.resolve_for_read(&notes).is_err() && workspace.resolve_for_write(&notes).is_err()
     };
     let read = || call(&host, "read_file", json!({ "path": notes }));
+    let writes = || async {
+        let write = json!({ "path": notes, "content": "changed" });
+        let edit = json!({ "path": notes, "old_string": "needle", "new_string": "changed" });
+        [
+            call(&host, "write", write).await,
+            call(&host, "str_replace", edit).await,
+        ]
+    };
 
     assert!(is_refused() && read().await.is_err());
+    assert!(writes().await.iter().all(Result::is_err));
     bots.set_can_read(CHANNEL, &share, /*allowed*/ true)
         .unwrap();
     assert!(!is_refused());
+    assert!(read().await.unwrap().contains("a needle"));
+    assert!(writes().await.iter().all(Result::is_err));
     assert!(read().await.unwrap().contains("a needle"));
 }
 
@@ -183,8 +195,12 @@ async fn it_posts_five_messages_where_it_was_asked() {
     let (_, session, host) = obeying(&fake).await;
     fake.wrote(202, ROBOT, CHANNEL, "I'm a bot");
     let post = |arguments: Value| call(&host, "message_channel", arguments);
-    let elsewhere = post(json!({ "text": "hi", "channel": OTHER })).await;
-    assert!(elsewhere.is_err());
+    for elsewhere in [
+        json!({ "text": "hi", "channel": OTHER }),
+        json!({ "text": "hi", "destination": OTHER, "mentions": [ROBOT] }),
+    ] {
+        assert!(post(elsewhere).await.is_err());
+    }
     assert!(session.reminder().is_some());
     post(json!({ "text": "@everyone hi", "mention": ["Robot"] }))
         .await

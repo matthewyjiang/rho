@@ -61,7 +61,13 @@ impl RhoInternalAgentModel {
     /// The auth a run signed in with `store` uses: the entry's own, else
     /// the one a conversation on this provider would start on.
     pub(crate) fn auth_for(&self, store: &dyn CredentialStore) -> String {
-        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_source.origin(), store)
+        crate::config::auth_to_run(
+            &self.provider,
+            &self.model,
+            &self.auth,
+            self.auth_source.origin(),
+            store,
+        )
     }
 
     /// The auth the entry names; `None` when it was filled in, so a write

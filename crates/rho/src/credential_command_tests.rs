@@ -7,14 +7,11 @@ use super::*;
 /// A home holding `bin/token`, a script with `body`.
 #[cfg(unix)]
 fn home_with_script(body: &str) -> tempfile::TempDir {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let script = bin.join("token");
-    std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::executable::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
     home
 }
 

@@ -42,9 +42,9 @@ pub(super) async fn switch_model(
     session
         .check_channel_model(&change.model.provider)
         .map_err(|why| RpcError::new(ErrorCode::InvalidParams, why))?;
-    let selection = model_selection(runtime, change.model, change.auth, auths)?;
+    let (selection, origin) = model_selection(runtime, change.model, change.auth, config, auths)?;
     let switch = runtime
-        .prepare_model_switch(&selection, config)
+        .prepare_model_switch(&selection, origin, config)
         .await
         .map_err(setting_error)?;
     switch_to(session, runtime, switch, change.setup, config).await

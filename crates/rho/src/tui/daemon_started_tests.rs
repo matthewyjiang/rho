@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use ratatui::{backend::TestBackend, Terminal};
 use rho_protocol::{
     AgentRuntime, Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobId,
-    JobKind, JobLive, JobState, JobSummary, ModelRef, SessionId,
+    JobKind, JobLive, JobState, JobSummary, JobWaiting, ModelRef, SessionId,
 };
 
 use super::started_session;
@@ -61,8 +61,8 @@ fn live(turn_ms: Option<u64>) -> JobLive {
 
 // Covers: a started session's rail row says what its job is doing: queued,
 // working, waiting on a person (its own request or a question its subagent
-// asked), asking its parent (a question the daemon gave the session that
-// started it), starting (opened moments ago, its first turn not begun yet),
+// asked, or something on its surfaces after its turn failed), asking its
+// parent (a question the daemon gave the session that started it), starting (opened moments ago, its first turn not begun yet),
 // resting idle (it changed since it opened, or opened long ago), or how its
 // turn ended; it keeps the time its
 // turn ran once the turn ends, and a queued turn's time is how long it has
@@ -139,6 +139,10 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             ..job(JobState::WaitingForInput)
         },
         JobSummary {
+            waiting: Some(JobWaiting::new(/*count*/ 2, /*newest_at_ms*/ 9)),
+            ..job(JobState::Failed)
+        },
+        JobSummary {
             session: None,
             ..job(JobState::Running)
         },
@@ -177,6 +181,7 @@ fn a_started_sessions_row_says_what_its_job_is_doing() {
             ),
             row(None, "session 5054a7c5", RailState::Stopped, Some(9)),
             row(None, "Bench the parser", RailState::AsksSession, Some(7)),
+            row(None, "session 5054a7c5", RailState::NeedsInput, Some(7)),
             None,
         ]
     );

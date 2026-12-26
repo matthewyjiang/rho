@@ -375,6 +375,7 @@ pub(crate) async fn assemble_tools_and_prompt(
             .pull_requests(options.pull_requests.clone())
             .triggers(options.triggers.clone())
             .browser(options.browser.clone());
+        tool_options.session_secret_asks = options.session_secret_asks;
         let workflow_tracker = crate::tools::workflow_tracker::WorkflowRunTracker::new();
         tool_options = tool_options.workflow_tracker(workflow_tracker.clone());
         if advisor_capable {

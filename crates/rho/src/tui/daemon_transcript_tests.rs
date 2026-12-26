@@ -5,6 +5,7 @@ use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
     daemon_events::{Rest, TurnState},
     rewind_actions::RewindConfirmation,
+    status_overlay::StatusOverlay,
     tests::test_app,
     turn_end::TurnEnd,
     ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
@@ -146,6 +147,7 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         width: 80,
         max_tool_output_lines: 10,
         zen_mode: false,
+        only_messages: false,
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
@@ -258,4 +260,23 @@ async fn a_turn_back_in_line_is_queued_until_it_runs_on() {
             Some(ActivityPhase::WaitingForProvider)
         ]
     );
+}
+
+// Covers: the word that the TUI reconnected gone before it was drawn, as the
+// restarted daemon starts a turn at once; and a toast left up that the turn
+// made wrong
+// Owner: daemon transcript (status toast as a turn starts). The PTY scenario
+// `keep_warm_daemon_gone` misses the first only when both come in one frame.
+#[tokio::test]
+async fn a_turn_that_starts_leaves_up_only_that_the_tui_reconnected() {
+    let mut app = test_app();
+    app.set_reconnected_status("reconnected");
+    app.show_daemon_turn(TurnState::Running).await;
+    let shown = app.status_overlay.as_ref().map(StatusOverlay::message);
+    assert_eq!((shown, app.status()), (Some("reconnected"), "running"));
+
+    app.show_daemon_turn(resting(Rest::Interrupted)).await;
+    assert!(app.status_overlay.is_some());
+    app.show_daemon_turn(TurnState::Running).await;
+    assert_eq!(app.status_overlay, None);
 }

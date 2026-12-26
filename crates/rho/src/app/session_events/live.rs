@@ -183,6 +183,8 @@ enum CallState {
 struct AnnouncedCall {
     id: ToolCallId,
     state: CallState,
+    /// A post has no public input until the channel accepts it.
+    post: Option<serde_json::Value>,
     /// Whether the run waits for it before its next step.
     attached: bool,
 }
@@ -537,7 +539,7 @@ impl LiveEvents {
                     .presenter
                     .started(call_id.clone(), name.clone(), metadata.clone())
                     .card;
-                let arguments = self
+                let mut arguments = self
                     .proposed
                     .remove(call_id.as_str())
                     .map(|call| call.arguments);
@@ -551,11 +553,15 @@ impl LiveEvents {
                     }
                     _ => self.announce(call_id.as_str(), CallState::Open),
                 };
+                let post = name == crate::tools::message_channel::TOOL_NAME;
                 if let Some(call) = self.announced.get_mut(call_id.as_str()) {
                     call.attached = *execution == ToolExecution::Attached;
+                    if post {
+                        call.post = arguments.take();
+                    }
                 }
                 let opened = ToolCallUpdate {
-                    display: Some(Presentation::Card(card)),
+                    display: (!post).then_some(Presentation::Card(card)),
                     ..opened_call(
                         id,
                         name,
@@ -806,14 +812,25 @@ impl LiveEvents {
                     return None;
                 }
                 call.state = next;
-                return Some(WireEvent::tool_call(update(status_update(
-                    call.id.clone(),
-                    /*status*/ None,
-                ))));
+                let mut event = update(status_update(call.id.clone(), /*status*/ None));
+                if call.post.is_some() {
+                    event.display = None;
+                    if next == CallState::Finished {
+                        let post = call.post.take();
+                        if event.status == Some(ToolStatus::Completed) {
+                            event.raw_input = post;
+                        }
+                    }
+                }
+                return Some(WireEvent::tool_call(event));
             }
             None => (self.announce(id, next).0, false),
         };
-        let card = match self.proposed.remove(id) {
+        let proposed = self.proposed.remove(id);
+        let post = proposed
+            .as_ref()
+            .is_some_and(|call| call.name == crate::tools::message_channel::TOOL_NAME);
+        let card = match proposed {
             // Titled as replay titles a call whose tool reports nothing.
             Some(call) => named_call(
                 wire_id,
@@ -831,7 +848,17 @@ impl LiveEvents {
                 ..status_update(wire_id, /*status*/ None)
             },
         };
-        Some(WireEvent::tool_call(update(card)))
+        let mut event = update(card);
+        if post {
+            event.display = None;
+            if next == CallState::Open {
+                // Progress can open a proposal without a ToolStarted event.
+                self.announced.get_mut(id)?.post = event.raw_input.take();
+            } else if event.status != Some(ToolStatus::Completed) {
+                event.raw_input = None;
+            }
+        }
+        Some(WireEvent::tool_call(event))
     }
 
     /// Closes as failed the calls streamed arguments opened that never
@@ -856,6 +883,7 @@ impl LiveEvents {
         let call = AnnouncedCall {
             id: id.clone(),
             state,
+            post: None,
             attached: true,
         };
         let superseded = self

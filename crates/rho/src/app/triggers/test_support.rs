@@ -5,11 +5,17 @@ use std::{
     sync::Arc,
 };
 
-use rho_protocol::{JobState, SessionId};
+use rho_protocol::{JobState, SessionId, TurnId};
 use rho_sdk::ProcessEnvironment;
 
 use super::{Rights, TriggerHost, Triggers};
-use crate::caller_context::CallerContext;
+use crate::{
+    caller_context::{CallerContext, ModeCap},
+    permission::PermissionMode,
+};
+
+/// The one session no host here knows.
+pub(crate) const UNKNOWN: &str = "unknown";
 
 /// The triggers saved in `folder`, where every session works and is idle.
 pub(crate) fn triggers_in(folder: &Path) -> Triggers {
@@ -18,18 +24,32 @@ pub(crate) fn triggers_in(folder: &Path) -> Triggers {
 
 /// [`triggers_in`], where every session's turns run under `grant`.
 pub(crate) fn triggers_under(folder: &Path, grant: CallerContext) -> Triggers {
-    let rights = Rights {
-        grant,
-        max_depth: 3,
-    };
-    Triggers::open(folder, Arc::new(Host(folder.to_path_buf(), rights)))
+    let folder = folder.to_path_buf();
+    Triggers::open(&folder.clone(), Arc::new(Host { folder, grant }))
 }
 
-struct Host(PathBuf, Rights);
+/// The rights of an agent of `session`, which is in Supervised.
+pub(super) fn rights_of(session: &SessionId, grant: CallerContext) -> Rights {
+    Rights {
+        session: session.clone(),
+        grant,
+        max_depth: 3,
+        mode: ModeCap(PermissionMode::Supervised),
+    }
+}
+
+struct Host {
+    folder: PathBuf,
+    grant: CallerContext,
+}
 
 impl TriggerHost for Host {
     fn state(&self, _session: &SessionId) -> Option<JobState> {
         Some(JobState::Completed)
+    }
+
+    fn cut_off_turn(&self, _session: &SessionId) -> Option<TurnId> {
+        None
     }
 
     fn is_loaded(&self, _session: &SessionId) -> bool {
@@ -37,27 +57,31 @@ impl TriggerHost for Host {
     }
 
     fn folder(&self, _session: &SessionId) -> Result<PathBuf, String> {
-        Ok(self.0.clone())
+        Ok(self.folder.clone())
+    }
+
+    fn asks_in(&self, _session: &SessionId) -> Option<ModeCap> {
+        None
     }
 
     fn max_output_bytes(&self) -> usize {
         1_000
     }
 
-    fn rights(&self, _session: &SessionId) -> Option<Rights> {
-        Some(self.1.clone())
+    fn rights(&self, session: &SessionId) -> Option<Rights> {
+        (session.as_str() != UNKNOWN).then(|| rights_of(session, self.grant.clone()))
     }
 
     fn check_environment<'a>(
         &'a self,
-        session: Option<&'a SessionId>,
+        adder: Option<&'a Rights>,
     ) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>> {
         // Another for each session, as the daemon's.
         Box::pin(async move {
-            match session {
+            match adder {
                 None => ProcessEnvironment::InheritAll,
-                Some(session) => ProcessEnvironment::InheritExcept {
-                    variable_names: vec![session.to_string()],
+                Some(adder) => ProcessEnvironment::InheritExcept {
+                    variable_names: vec![adder.session.to_string()],
                 },
             }
         })

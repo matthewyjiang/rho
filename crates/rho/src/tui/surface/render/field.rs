@@ -35,24 +35,35 @@ impl Painter<'_> {
             field_rows(text, cursor, kind, inner, fill)
         };
         for row in rows {
-            let pad = inner.saturating_sub(spans_display_width(&row));
-            let (left, right) = if width < 3 {
-                ("", "")
-            } else if fill.bg.is_some() {
-                (" ", " ")
-            } else {
-                ("[", "]")
-            };
-            let mut spans = vec![Span::styled(left, fill)];
-            spans.extend(row);
-            spans.push(Span::styled(format!("{}{right}", " ".repeat(pad)), fill));
-            lines.push(Line::from(spans));
+            lines.push(boxed(row, width, inner, fill));
         }
         if let Some(invalid) = editing.and_then(|e| e.invalid) {
             lines.extend(wrapped(&format!("! {invalid}"), width, ink::danger()));
         }
         lines
     }
+}
+
+/// One row of a field `width` cells wide, `inner` of them for text: filled,
+/// or in brackets where the terminal shows no fill.
+pub(super) fn boxed(
+    row: Vec<Span<'static>>,
+    width: usize,
+    inner: usize,
+    fill: Style,
+) -> Line<'static> {
+    let pad = inner.saturating_sub(spans_display_width(&row));
+    let (left, right) = if width < 3 {
+        ("", "")
+    } else if fill.bg.is_some() {
+        (" ", " ")
+    } else {
+        ("[", "]")
+    };
+    let mut spans = vec![Span::styled(left, fill)];
+    spans.extend(row);
+    spans.push(Span::styled(format!("{}{right}", " ".repeat(pad)), fill));
+    Line::from(spans)
 }
 
 /// A field's text on rows of at most `width` columns, breaking at its own

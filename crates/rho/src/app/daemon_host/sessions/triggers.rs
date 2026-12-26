@@ -16,7 +16,7 @@ use std::{
 };
 
 use rho_protocol::{
-    self as wire, ClientEnvironment, ErrorCode, IdleWake, RpcError, SessionNewParams,
+    self as wire, ClientEnvironment, ErrorCode, IdleWake, RpcError, SessionGrant, SessionNewParams,
     SessionNewQuery, SessionRenameParams, SessionSetup,
 };
 use rho_sdk::{ProcessEnvironment, SessionId};
@@ -34,10 +34,12 @@ use super::{
 };
 use crate::{
     app::triggers::{
-        Destination, Opened, Refused, Rights, TriggerHost, Triggers, Undelivered, CLOCK_LOOK,
-        START_GAP,
+        Destination, HeldTrigger, Opened, Opening, Refused, Rights, TriggerHost, Triggers,
+        Undelivered, CLOCK_LOOK, START_GAP,
     },
+    caller_context::{CallerContext, ModeCap, Scope},
     daemon::user_login::UserLogin,
+    hooks::run_for_held_trigger,
     session_environment::{Ambient, SessionEnvironment},
 };
 
@@ -84,6 +86,13 @@ impl TriggerHost for Host {
         Some((&job.state).into())
     }
 
+    fn cut_off_turn(&self, session: &wire::SessionId) -> Option<wire::TurnId> {
+        match self.jobs.session_job(&parse_session(session).ok()?) {
+            SessionJob::Last(job) => self.jobs.interrupted_turn(&job.id),
+            SessionJob::Busy(_) | SessionJob::New => None,
+        }
+    }
+
     fn is_loaded(&self, session: &wire::SessionId) -> bool {
         let Some(sessions) = self.sessions.upgrade() else {
             return false;
@@ -115,43 +124,48 @@ impl TriggerHost for Host {
         }
     }
 
+    fn asks_in(&self, session: &wire::SessionId) -> Option<ModeCap> {
+        let id = parse_session(session).ok()?;
+        let loaded = self.sessions.upgrade()?.loaded().get(&id).cloned()?;
+        let mode = self.rights(session)?.mode;
+        loaded.waits_for_approval().then_some(mode)
+    }
+
     fn max_output_bytes(&self) -> usize {
         self.settings.max_output_bytes()
     }
 
     fn rights(&self, session: &wire::SessionId) -> Option<Rights> {
         let id = parse_session(session).ok()?;
-        let grant = match self.jobs.session_job(&id) {
-            SessionJob::Last(job) => job.grant,
-            SessionJob::Busy(job) => self.jobs.runs_under(&job)?.grant,
+        let (grant, opening) = match self.jobs.session_job(&id) {
+            SessionJob::Last(job) => (job.grant, job.opening),
+            SessionJob::Busy(job) => (
+                self.jobs.runs_under(&job)?.grant,
+                self.jobs.get(&job)?.opening,
+            ),
             SessionJob::New => return None,
         };
         Some(Rights {
+            session: session.clone(),
             grant,
             max_depth: self.settings.max_session_depth(),
+            mode: opening.map_or(ModeCap::STRICTEST, |opening| opening.mode()),
         })
     }
 
     fn check_environment<'a>(
         &'a self,
-        session: Option<&'a wire::SessionId>,
+        adder: Option<&'a Rights>,
     ) -> Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>> {
         Box::pin(async move {
-            let login = untrusting(self.login.environment().await);
-            let ambient = session_environment(&login).unwrap_or_else(|error| {
-                // Only a variable no command can be given, which no shell
-                // prints.
-                tracing::warn!(%error, "could not read the login environment");
-                Ambient::Client(Arc::default())
-            });
-            let rights = session.and_then(|session| self.rights(session));
-            let ambient = match rights {
-                Some(rights) => carrying(&rights.grant, &ambient),
+            let ambient = login_ambient(&self.login).await;
+            let ambient = match adder {
+                Some(adder) => carrying(&adder.grant, &ambient),
                 None => ambient,
             };
             let environment = SessionEnvironment::new(ambient);
-            if let Some(session) = session {
-                environment.name_session(session.as_str());
+            if let Some(adder) = adder {
+                environment.name_session(adder.session.as_str());
             }
             if let Err(error) = environment.use_daemon_dirs(&self.rho_home, /*temp_dir*/ None) {
                 tracing::warn!(%error, "a check runs without this Rho's folders");
@@ -161,13 +175,36 @@ impl TriggerHost for Host {
     }
 }
 
+/// What runs for no session, with no one there, runs in: the environment of
+/// the user's login shell, trusting no project.
+async fn login_ambient(login: &UserLogin) -> Ambient {
+    let login = untrusting(login.environment().await);
+    session_environment(&login).unwrap_or_else(|error| {
+        // Only a variable no command can be given, which no shell prints.
+        tracing::warn!(%error, "could not read the login environment");
+        Ambient::Client(Arc::default())
+    })
+}
+
 /// `login` without the project trust it grants: what runs with no one there
 /// trusts no project by a variable.
-fn untrusting(login: ClientEnvironment) -> ClientEnvironment {
+pub(super) fn untrusting(login: ClientEnvironment) -> ClientEnvironment {
     login
         .into_iter()
         .filter(|(name, _)| !name.starts_with("RHO_TRUST_PROJECT_"))
         .collect()
+}
+
+/// The grant that holds a session, and those it starts, to `max_mode`.
+fn held_to(max_mode: ModeCap) -> SessionGrant {
+    let context = CallerContext {
+        scope: Scope {
+            max_mode: Some(max_mode),
+            ..Scope::FULL
+        },
+        ..CallerContext::ROOT
+    };
+    context.into()
 }
 
 /// A new session, to be named after its trigger.
@@ -200,10 +237,10 @@ impl Sessions {
 
     /// Runs the triggers as they come due, hands their runs to sessions, and
     /// tells the clients that follow them how they stand, until the daemon
-    /// starts stopping. Checks run beside each other and beside the opening
-    /// of sessions, so one that is slow holds up no other. For the first
-    /// `reconnect` a run opens no closed session, as pull request news
-    /// ([`Self::poll_pull_requests`]).
+    /// starts stopping. Checks and the user's hooks for held triggers run
+    /// beside each other and beside the opening of sessions, so one that is
+    /// slow holds up no other. For the first `reconnect` a run opens no
+    /// closed session, as pull request news ([`Self::poll_pull_requests`]).
     pub(in crate::app::daemon_host) async fn run_triggers(self: &Arc<Self>, reconnect: Duration) {
         let clients_are_back = Instant::now() + reconnect;
         let mut tasks: JoinSet<Option<Unnamed>> = JoinSet::new();
@@ -225,6 +262,21 @@ impl Sessions {
                 tasks.spawn(async move {
                     // What came of it is with the trigger.
                     let _ = triggers.check(check).await;
+                    None
+                });
+            }
+            for held in self.triggers.take_held() {
+                let (login, rho_home) = (Arc::clone(&self.login), self.rho_home.clone());
+                tasks.spawn(async move {
+                    let environment = SessionEnvironment::new(login_ambient(&login).await);
+                    // Its `rho` is to find this daemon.
+                    if let Err(error) =
+                        environment.use_daemon_dirs(&rho_home, /*temp_dir*/ None)
+                    {
+                        tracing::warn!(%error, "a hook runs without this Rho's folders");
+                    }
+                    let HeldTrigger { name, target, held } = held;
+                    run_for_held_trigger(&rho_home, environment, &name, &target, &held).await;
                     None
                 });
             }
@@ -251,9 +303,12 @@ impl Sessions {
                     sooner(left);
                     break;
                 }
+                // Its trigger may have changed since the look.
+                let Some(opening) = self.triggers.opening(&run) else {
+                    continue;
+                };
                 last_opened = Some(Instant::now());
-                self.triggers.opening(&run.name);
-                tasks.spawn(Arc::clone(self).open_for_run(run));
+                tasks.spawn(Arc::clone(self).open_for_run(run, opening));
             }
             self.name_sessions(&mut unnamed).await;
             self.drop_unneeded_openings();
@@ -307,31 +362,39 @@ impl Sessions {
 
     /// Opens the session `run` goes to, whose idle watcher then starts the
     /// turn that takes it. Returns a new one, to be named.
-    async fn open_for_run(self: Arc<Self>, run: Undelivered) -> Option<Unnamed> {
+    async fn open_for_run(self: Arc<Self>, run: Undelivered, opening: Opening) -> Option<Unnamed> {
         let Undelivered { name, to } = run;
         let (opened, is_new) = match to {
             Destination::Session(session) => (self.wake_for_run(session).await, false),
-            Destination::New { folder, parent, .. } => {
-                (self.new_for_run(&name, folder, parent).await, true)
+            Destination::New {
+                folder,
+                parent,
+                max_mode,
+                last: _,
+            } => {
+                let opened = self.new_for_run(&name, folder, parent, max_mode).await;
+                (opened, true)
             }
         };
         match opened {
             Ok(session) => {
                 let new = is_new.then(|| (session.clone(), name.clone()));
-                self.triggers.opened(&name, Opened::Session(session));
+                self.triggers
+                    .opened(&name, opening, Opened::Session(session));
                 new
             }
             Err(error) if cannot_open(&error) => {
                 tracing::warn!(trigger = name, %error, "could not open a session for a trigger");
-                self.triggers.opened(&name, Opened::Failed(error.message));
+                self.triggers
+                    .opened(&name, opening, Opened::Failed(error.message));
                 None
             }
             // A deleted session takes its triggers with it.
             Err(error) => {
                 tracing::debug!(trigger = name, %error, "a trigger's session is busy");
-                self.triggers.opened(&name, Opened::Busy);
+                self.triggers.opened(&name, opening, Opened::Busy);
                 tokio::time::sleep(BUSY_RETRY).await;
-                self.triggers.retry(&name);
+                self.triggers.retry(&name, opening);
                 None
             }
         }
@@ -348,13 +411,16 @@ impl Sessions {
 
     /// A new session in `folder`, named after the trigger `name`. One an
     /// agent's trigger starts is its session's child, so the agent gives it
-    /// no right its own `sessions new` could not.
+    /// no right its own `sessions new` could not, and opens in no mode more
+    /// permissive than `max_mode`, the one its session was in then.
     async fn new_for_run(
         &self,
         name: &str,
         folder: PathBuf,
         parent: Option<wire::SessionId>,
+        max_mode: Option<ModeCap>,
     ) -> Result<wire::SessionId, RpcError> {
+        let limit = self.triggers.mode_limit(parent.as_ref(), max_mode);
         let query = SessionNewQuery::from(SessionNewParams {
             cwd: folder,
             // Hooks follow the setting, for an agent's trigger as far as its
@@ -366,7 +432,7 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent,
-            grant: None,
+            grant: limit.map(held_to),
             worktree: false,
         });
         // Boxed, as `open_new` is: opening keeps much on the stack.

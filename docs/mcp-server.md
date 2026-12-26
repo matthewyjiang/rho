@@ -13,8 +13,8 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | `list` | Lists sessions with their id, workspace, state, who opened them, title, parent session, and how many things on their surfaces wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time. | read |
 | `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). In a folder that is no repository but holds several, `worktree` lists the ones to add a worktree of, such as `["api", "src/web"]`. The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. | write |
-| `prompt` | Starts the session's next turn with `prompt`. | write |
-| `steer` | Sends `prompt` to the running turn. | write |
+| `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one; `turn` in the result says `started` or `joined`. See [Prompting a busy session](/sessions#prompting-a-busy-session). | write |
+| `steer` | Sends `prompt` to the running turn only, and fails when none takes it. | write |
 | `cancel` | Stops the turn in progress. | write |
 | `wait` | Waits for the turn to end or ask for input. See [Following a turn](#following-a-turn). | read |
 | `answer` | Answers a question the session waits on, by its `request` id from `wait`'s `inputs`, with `answers` or `decline`. Never an approval. See [Answering a session's questions](#answering-questions). | write |
@@ -73,10 +73,10 @@ Each `list` entry says who opened the session:
 
 `list` returns 20 sessions unless `limit` asks for more, so filter rather than page through a busy machine.
 
-A turn the caller prompts on your session runs with the caller's [scope](#scope-follows-the-sessions-a-token-starts). Your next prompt from the TUI runs with your own again. A frontend that follows the session gets the caller's turns as they happen.
+A turn the caller starts on your session runs with the caller's [scope](#scope-follows-the-sessions-a-token-starts). Your next prompt from the TUI runs with your own again. A frontend that follows the session gets the caller's turns as they happen.
 
-- A `steer` joins the turn that is running. On a turn you started, the caller's text is read by an agent that runs with your scope, not the caller's.
-- A turn the caller prompts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
+- A `prompt` while a turn runs joins that turn. On a turn you started, the caller's text is read by an agent that runs with your scope, not the caller's.
+- A turn the caller starts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
 - If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables. `RHO_TRUST_PROJECT_HOOKS` counts only when the server was started with it.
 
 ## Answering a session's questions {#answering-questions}
@@ -235,7 +235,7 @@ Rotations and revokes apply from the next request, without a restart. They do no
 
 A turn that a token starts or prompts runs with the token's scope and workspaces. Any `rho mcp serve` the session calls holds it to that scope too. A session the token started keeps that limit for good, so a person who prompts it later does not give it their own access.
 
-Like the [limits](#limits), this is not a sandbox. A write token can also prompt, steer, cancel, and answer the questions of a session someone else opened in its workspaces, yours included, and a steer joins a turn that runs with the scope of whoever started it. To keep a caller off your own sessions, give its token workspaces you do not work in yourself.
+Like the [limits](#limits), this is not a sandbox. A write token can also prompt, steer, cancel, and answer the questions of a session someone else opened in its workspaces, yours included, and a prompt or steer that joins a running turn is read with the scope of whoever started it. To keep a caller off your own sessions, give its token workspaces you do not work in yourself.
 
 ### Hosts and origins
 

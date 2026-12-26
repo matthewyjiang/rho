@@ -295,7 +295,7 @@ impl TriggersView {
 
 fn standing_style(standing: Standing<'_>) -> Style {
     match standing {
-        Standing::NeedsYou => Theme::warning().add_modifier(Modifier::BOLD),
+        Standing::NeedsYou(_) => Theme::warning().add_modifier(Modifier::BOLD),
         Standing::CheckFailed(_) | Standing::NotOpened(_) | Standing::Failed => Theme::error(),
         Standing::LimitReached { .. } => Theme::warning(),
         Standing::Running | Standing::Waiting => Theme::accent(),
@@ -304,7 +304,7 @@ fn standing_style(standing: Standing<'_>) -> Style {
 }
 
 /// How the trigger stands, its name and when it runs; under that its
-/// [`facts`]; under that what went wrong.
+/// [`facts`]; under that what went wrong, or why it asks.
 fn row_lines(row: &ListedTrigger, selected: bool, width: usize) -> Vec<Line<'static>> {
     const INDENT: usize = 17;
     let standing = Standing::of(row);

@@ -104,8 +104,9 @@ async fn a_trigger_asks_for_what_the_agent_would_do_itself() {
         triggers.save(trigger, by).await.unwrap();
     }
     let (ran, ()) = tokio::join!(triggers.run("opened-this", None), async {
-        triggers.opening("opened-this");
-        triggers.opened("opened-this", Opened::Session(own.clone()));
+        let run = triggers.undelivered().remove(0);
+        let opening = triggers.opening(&run).unwrap();
+        triggers.opened(&run.name, opening, Opened::Session(own.clone()));
     });
     ran.unwrap();
     let reads = CallerContext {
@@ -278,13 +279,11 @@ async fn an_approval_says_what_the_trigger_does() {
             let mut trigger = Trigger::new("q", prompt, target.clone());
             trigger.when = time_of(Some(every), /*at*/ None).unwrap();
             trigger.check = check.map(str::to_owned);
-            triggers
-                .save(trigger.clone(), By::Agent(&own))
-                .await
-                .unwrap();
-            let trigger = Box::new(trigger);
-            let add = tool.asks(&Call::Add(trigger.clone())).await.unwrap();
-            for call in [Call::Run(trigger.clone()), Call::Resume(trigger)] {
+            let by = By::Agent(&own);
+            triggers.save(trigger.clone(), by).await.unwrap();
+            let add = tool.asks(&Call::Add(Box::new(trigger))).await.unwrap();
+            let saved = Box::new(triggers.get("q").unwrap());
+            for call in [Call::Run(saved.clone()), Call::Resume(saved)] {
                 assert_eq!(tool.asks(&call).await.unwrap(), add);
             }
             asked.extend(add);
@@ -327,4 +326,48 @@ async fn a_folder_on_the_network_is_refused() {
     let error = tool.parse(call, Some(&workspace)).err().unwrap();
 
     assert_eq!(error.to_string(), invalid(refused).to_string());
+}
+
+// Covers: an approval of a run letting the agent run or resume what the
+// trigger became since, or one that someone else has added since
+// Owner: trigger tool
+#[tokio::test]
+async fn an_approval_covers_only_the_trigger_it_was_given_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = SessionId::new("own");
+    let triggers = triggers_in(folder.path());
+    let target = TriggerTarget::Session {
+        session: own.clone(),
+    };
+    let asked_for = Trigger::new("ci", "Look at it.", target.clone());
+    let tool = TriggerTool {
+        inbox: triggers.inbox(own.clone()),
+        may_check: true,
+        may_reach_sessions: true,
+        environment: SessionEnvironment::new(Ambient::client(&[])),
+        max_output_bytes: 1_000,
+    };
+    let mut reworded = asked_for.clone();
+    reworded.prompt = "Do something else.".to_owned();
+    let mut paused = asked_for.clone();
+    paused.paused = true;
+    for (since, by, runs) in [
+        (reworded, By::Agent(&own), false),
+        (asked_for.clone(), By::Person, false),
+        (paused, By::Agent(&own), true),
+    ] {
+        for action in ["run", "resume"] {
+            let before = triggers.save(asked_for.clone(), By::Agent(&own)).await;
+            before.unwrap();
+            let call = json!({"action": action, "name": "ci"});
+            let call = tool.parse(call, /*workspace*/ None).unwrap();
+            triggers.save(since.clone(), by).await.unwrap();
+            let done = tool.run(call).await;
+            let expected = match runs {
+                true => Ok(()),
+                false => Err(Refused::Changed("ci".to_owned())),
+            };
+            assert_eq!(done.map(drop), expected, "{action} {since:?} {by:?}");
+        }
+    }
 }

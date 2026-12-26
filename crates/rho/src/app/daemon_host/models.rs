@@ -27,7 +27,7 @@ use crate::{
     claude_runtime::models::{
         offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
     },
-    config::Config,
+    config::{provider_auths_with_credentials, Config},
     credential_store::AppCredentialStore,
 };
 
@@ -161,12 +161,14 @@ pub(super) async fn refresh(
     Ok(response)
 }
 
-/// Fetches the lists of `auth`'s provider with the credential a sign-in
-/// just saved to `credentials`, as `config` reaches the provider. The
+/// Fetches the lists of the provider of `auth`, whose credential a sign-in
+/// just saved to `credentials`, as `config` reaches the provider, on the
+/// account new conversations now use: a key saved beside a signed-in account
+/// does not replace that account's list. The
 /// caller then tells every session ([`super::auth::credentials_changed`]).
 pub(super) async fn refresh_after_sign_in(
     auth: &str,
-    credentials: &dyn CredentialStore,
+    credentials: Arc<dyn CredentialStore>,
     config: &Config,
 ) -> Vec<ModelListRefresh> {
     let Some((descriptor, _)) = provider::resolve_auth_mode(auth) else {
@@ -174,5 +176,12 @@ pub(super) async fn refresh_after_sign_in(
     };
     // The OS store's cache would still miss the credential just saved.
     AppCredentialStore::reread_external_logins();
-    model_refresh::refresh_provider(descriptor.name, auth, credentials, config).await
+    let store = Arc::clone(&credentials);
+    let available = crate::credential_store::read_off_workers(move || {
+        provider_auths_with_credentials(descriptor.name, store.as_ref())
+    })
+    .await
+    .unwrap_or_default();
+    let auth = model_refresh::list_auth(descriptor, config, &available);
+    model_refresh::refresh_provider(descriptor.name, auth, credentials.as_ref(), config).await
 }

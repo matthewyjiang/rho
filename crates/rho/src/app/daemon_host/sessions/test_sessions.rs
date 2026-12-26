@@ -53,6 +53,16 @@ pub(super) fn isolated_delete_home() -> Option<PathBuf> {
     None
 }
 
+/// A folder named as a Rho home names the one its sessions are in, so the
+/// sessions [`load`] saves in it are found in `home`.
+pub(super) fn sessions_folder(home: &Path) -> TempDir {
+    tempfile::Builder::new()
+        .prefix("sessions")
+        .rand_bytes(0)
+        .tempdir_in(home)
+        .unwrap()
+}
+
 /// How a test session is loaded.
 #[derive(Clone, Copy)]
 pub(super) enum Load {
@@ -77,6 +87,9 @@ pub(super) enum Load {
     Unsaved,
     /// As [`Self::Saved`], a session that reports to a starter not loaded.
     Reporting,
+    /// As [`Self::Reporting`], in a worktree of its own as
+    /// [`Self::WakingInOwnWorktree`] is.
+    ReportingInOwnWorktree,
     /// As [`Self::Reporting`], with a question of its own open, its answer
     /// still to come.
     Asking,
@@ -246,7 +259,7 @@ pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedS
     session
 }
 
-async fn opened(
+pub(super) async fn opened(
     sessions: &Sessions,
     root: &TempDir,
     load: Load,
@@ -273,6 +286,7 @@ async fn opened(
         | Load::InOwnWorktree
         | Load::Unsaved
         | Load::Reporting
+        | Load::ReportingInOwnWorktree
         | Load::Asking => {}
     }
     recorded(sessions, &job, opened)
@@ -319,7 +333,9 @@ pub(super) async fn opened_unadded(
             idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
         }
         Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
-        Load::Reporting => reporting_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Reporting | Load::ReportingInOwnWorktree => {
+            reporting_runtime_on(root.path(), &config, sdk, provider).await
+        }
         Load::Asking => {
             let runtime = reporting_runtime_on(root.path(), &config, sdk, provider).await;
             let questions = runtime
@@ -341,6 +357,7 @@ pub(super) async fn opened_unadded(
         | Load::Busy
         | Load::Unsaved
         | Load::Reporting
+        | Load::ReportingInOwnWorktree
         | Load::Asking => wire::IdleWake::Never,
     };
     let mut record = JobRecord {
@@ -348,7 +365,7 @@ pub(super) async fn opened_unadded(
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
     };
     match load {
-        Load::WakingInOwnWorktree | Load::InOwnWorktree => {
+        Load::WakingInOwnWorktree | Load::InOwnWorktree | Load::ReportingInOwnWorktree => {
             record.worktree = Some(wire::SessionWorktree {
                 branch: "feature".into(),
                 path: root.path().to_owned(),

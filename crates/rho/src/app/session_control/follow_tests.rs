@@ -423,3 +423,21 @@ fn a_follow_reports_each_new_reason_it_is_done_once() {
         assert_eq!(news, expected, "{name}");
     }
 }
+
+// Covers: work on a linked machine told as taken over, though its person only
+// approved the plan of it there
+// Owner: pure unit
+#[test]
+fn a_plans_start_is_no_message_of_its_person() {
+    let message = |text: &str| -> SessionEvent {
+        let content = serde_json::json!([{"type": "text", "text": text}]);
+        serde_json::from_value(
+            serde_json::json!({"type": "user_message", "message": "m", "content": content}),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        ["I will do it", IMPLEMENT_PLAN].map(|text| is_a_message(&message(text))),
+        [true, false]
+    );
+}

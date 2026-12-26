@@ -8,12 +8,9 @@ use rho_sdk::{
 };
 use tempfile::TempDir;
 
-use super::{
-    super::{open::session_environment, reopen::FirstTurn},
-    *,
-};
+use super::{super::reopen::FirstTurn, *};
 use crate::app::{
-    bot::test_support::{has_bot, Fake, CHANNEL, JOHN},
+    bot::test_support::{Fake, CHANNEL, JOHN},
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
         sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
@@ -22,7 +19,7 @@ use crate::app::{
     session_runtime::HangUntilCancel,
 };
 use crate::session::Session as StoredSession;
-use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext, hooks::Watch};
+use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
 
 /// A daemon whose bot is in the fake's channel, where a session on
 /// `provider` answers.
@@ -41,7 +38,7 @@ impl Answers {
         let bots = fake.in_channel().await;
         let home = fake.home();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
-        let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), Some(bots.clone()));
+        let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
         let session = load_on(&sessions, &root, Load::Waking, provider).await;
         bots.set_session(CHANNEL, session.id.as_str()).unwrap();
         Self {
@@ -87,6 +84,113 @@ fn scripted(turns: impl IntoIterator<Item = ScriptedTurn>) -> Arc<ScriptedProvid
 fn text(said: &str) -> ScriptedTurn {
     let said = ContentBlock::Text(said.to_owned());
     ScriptedTurn::completed(ModelResponse::Assistant(vec![said]))
+}
+
+// Covers: a private follow-up loses the delivered options, or the next
+// request sees them again through history or a repeated cue.
+// Owner: daemon bot turn
+#[tokio::test]
+async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
+    use super::super::{
+        held_context::UnsentContext,
+        test_sessions::{insert, opened},
+    };
+    use crate::app::prompt_content::PromptContext;
+
+    let provider = scripted([text("ok"), text("ok"), text("ok")]);
+    let root = TempDir::new().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let home = fake.home();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
+    let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
+    let mut chat = opened(
+        &sessions,
+        &root,
+        Load::Waking,
+        provider.clone(),
+        /*parent*/ None,
+    )
+    .await;
+    bots.set_chat(&chat.id).unwrap();
+    chat.engine
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .as_rho_mut()
+        .unwrap()
+        .enable_host_prompt_for_tests(root.path());
+    chat.bot = Some(bots.session_in(BotPlace::Chat, &chat.id));
+    let session = insert(&sessions, chat);
+    fake.owner_exchange(&bots).await;
+    for (asker, question) in [
+        (Asker::Other, "background"),
+        (Asker::Owner, "what about the second one?"),
+        (Asker::Owner, "thanks"),
+    ] {
+        if matches!(asker, Asker::Owner) {
+            // A queued follow-up was cancelled before its model request.
+            drop(UnsentContext::take(
+                &session,
+                PromptContext::of("queued-only"),
+            ));
+        }
+        let with = OpenWith::of_open(&session, CallerContext::ROOT);
+        let by = Some(PromptedBy::Person);
+        let Ok(Entered::Started(turn)) = sessions.start_turn(
+            &session,
+            &mut session.turn(),
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            by,
+        ) else {
+            panic!("expected idle chat")
+        };
+        let task = TurnTask {
+            session: session.clone(),
+            turn,
+            stopping: sessions.stopping.clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
+        };
+        let input = Prompt {
+            person: UserInput::text(question),
+            context: Default::default(),
+        };
+        let end = task
+            .spawn(
+                input,
+                wire::PromptAuthor::Person,
+                marks::Sender::Person,
+                /*written_by*/ None,
+                asker,
+            )
+            .await
+            .unwrap();
+        assert_eq!(end, TurnEnd::Completed);
+    }
+    let requests = provider.recorded_requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        assert!(!serde_json::to_string(&request.messages)
+            .unwrap()
+            .contains("queued-only"));
+    }
+    let messages = &requests[1].messages;
+    let Some(Message::ModelContext(context)) = messages.last() else {
+        panic!("missing Discord context")
+    };
+    assert!(context.contains("ferry or the train?") && context.contains("45 minutes"));
+    assert!(serde_json::to_string(messages)
+        .unwrap()
+        .contains("what about the second one?"));
+    for other in [&requests[0], &requests[2]] {
+        assert!(!serde_json::to_string(&other.messages)
+            .unwrap()
+            .contains("ferry"));
+    }
+    assert_eq!(fake.said().len(), 1);
 }
 
 // Covers: an asker who hears nothing when the model posts nothing or fails,
@@ -188,9 +292,6 @@ async fn only_the_owner_prompts_a_channels_session_in_rho() {
 // Owner: daemon session opening
 #[tokio::test]
 async fn a_channels_session_never_has_an_mcp_tool() {
-    if !has_bot() {
-        return;
-    }
     let Some(home) = isolated_delete_home() else {
         return;
     };
@@ -213,7 +314,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let fake = Fake::start_in(home.clone()).await;
     let bots = fake.in_channel().await;
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()));
+    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
     let tools = async |session: &LoadedSession| {
         let mut engine = session.engine.lock().await;
         let runtime = engine.as_mut().unwrap();
@@ -233,7 +334,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         cwd: work,
         environment: Default::default(),
         agent: None,
-        setup: SessionSetup::default(),
+        setup: wire::SessionSetup::default(),
         parent: None,
         grant: None,
         worktree: false,
@@ -250,6 +351,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "react",
         "read_file",
         "sessions",
+        "start_work",
         "str_replace",
         "write",
     ];
@@ -260,11 +362,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         }
         let named = bots.session_of(CHANNEL).unwrap();
         let session = sessions
-            .bot_session(
-                sessions.bot().unwrap(),
-                CHANNEL.place(),
-                Presence::NobodyThere,
-            )
+            .bot_session(sessions.bot(), CHANNEL.place(), Presence::NobodyThere)
             .await
             .unwrap();
         assert!(named.is_none_or(|named| named == session.id.as_str()));
@@ -286,9 +384,6 @@ async fn a_channels_session_never_has_an_mcp_tool() {
 // Owner: daemon bot loop
 #[test]
 fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
-    if !has_bot() {
-        return;
-    }
     let Some(home) = isolated_delete_home() else {
         return;
     };
@@ -313,8 +408,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let fake = Fake::start_in(home.clone()).await;
             let bots = fake.in_channel().await;
             let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-            let sessions =
-                Sessions::with_bot(jobs, &home, ScriptedForge::new(), Some(bots.clone()));
+            let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
             for (id, opens) in [(201, "new"), (210, "saved")] {
                 if opens == "saved" {
                     let saved = saved_in(&home, &bots.folder(CHANNEL));
@@ -337,10 +431,7 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let person = person.unwrap();
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
-            // His own chat opens for him, and shows him the warning, but not
-            // for Rho alone, which asks him something there.
-            let alone = sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere);
-            assert!(alone.await.is_err());
+            // His own chat opens, and shows him the warning.
             let chat = sessions.open_bot_chat().await.unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();
@@ -358,9 +449,6 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
 // Owner: daemon session opening
 #[tokio::test]
 async fn only_the_bot_opens_a_channels_folder_and_no_other() {
-    if !has_bot() {
-        return;
-    }
     let answers = Answers::on(Arc::new(HangUntilCancel)).await;
     let (folder, other) = (answers.bots.folder(CHANNEL), TempDir::new().unwrap());
     let chat = answers.bots.chat_folder();
@@ -371,40 +459,10 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
     assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
     assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
-}
-
-// Covers: a channel's session, new or saved, that opens as any other, with
-// all its tools, in a daemon whose bot is off, or marked as done there; or a
-// folder of the person's own, named as the chat's, that opens nothing there
-// Owner: daemon session opening
-#[tokio::test]
-async fn with_the_bot_off_nothing_opens_a_channels_folder() {
-    let Some(home) = isolated_delete_home() else {
-        return;
-    };
-    let home = crate::paths::canonicalize(&home).unwrap();
-    let folder = home.join(crate::paths::BOT).join(CHANNEL.to_string());
-    std::fs::create_dir_all(&folder).unwrap();
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), /*bot*/ None);
-    let new = sessions.check_bot_folder(&folder, &Opener::Client);
-    assert!(new.is_err());
-    let own = sessions.check_bot_folder(folder.parent().unwrap(), &Opener::Client);
-    assert!(own.is_ok());
-
-    let with = OpenWith {
-        environment: session_environment(&Default::default()).unwrap(),
-        setup: SessionSetup::default(),
-        hooks: NO_HOOKS,
-        watch: Watch::new(Presence::NobodyThere),
-        grant: CallerContext::ROOT,
-    };
-    let saved = saved_in(&home, &folder);
-    let opened = sessions.session(&saved, &with, FirstTurn::Daemon).await;
-    let refused = opened.err().unwrap().message;
-    assert!(refused.contains("has no bot"), "{refused}");
-    let listed = StoredSession::list_all_in_root(&home.join("sessions")).unwrap();
-    let marks: Vec<_> = listed.into_iter().map(|session| session.mark).collect();
-    assert_eq!(marks, [None]);
-    assert!(sessions.loaded().is_empty());
+    // One in it goes with the bot, and its session would stay.
+    let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
+    assert!(!may(
+        &home.join(crate::paths::BOT).join("project"),
+        Opener::Client
+    ));
 }

@@ -25,8 +25,18 @@ pub enum BotCommand {
         #[command(flatten)]
         looks: BotLooks,
     },
-    /// Remove the bot, its token and its channels.
-    Rm,
+    /// Delete the bot and everything Rho holds of it.
+    ///
+    /// That is its private chat, its memory, its folder, its token and its
+    /// channels with their conversations. With `discord`, only take it off
+    /// Discord: its private chat and memory stay. Asks first.
+    Rm {
+        #[arg(value_enum)]
+        service: Option<BotServiceName>,
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List the channels the bot can see, or add or remove one.
     Channel {
         #[command(subcommand)]
@@ -61,8 +71,14 @@ pub enum BotCommand {
 pub enum BotChannelCommand {
     /// Add a channel: its name or its id. Without one, choose it.
     Add { channel: Option<String> },
-    /// Remove a channel: its name or its id.
-    Rm { channel: String },
+    /// Remove a channel, its name or its id, and delete its conversations
+    /// and its folder. Asks first.
+    Rm {
+        channel: String,
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// What the bot is called and how it is drawn.
@@ -97,4 +113,6 @@ pub enum BotLevelName {
     None,
     /// Can ask.
     Ask,
+    /// Can start work, once you approve it.
+    Work,
 }

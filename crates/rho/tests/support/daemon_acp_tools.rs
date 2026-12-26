@@ -12,12 +12,15 @@ use serde_json::{json, Value};
 
 use rho_a2ui::{AllowedMessage, Catalog, Express, Framing, PromptOptions};
 use rho_protocol::{
-    methods::{SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction},
+    methods::{
+        SessionAttach, SessionDelete, SessionNewQueried, SessionSurfaceAction, TriggersSave,
+    },
     AnswerStop, ApprovalSource, Ask, BackgroundStatus, BuildId, Client, ClientEnvironment,
     DeleteWork, IdleWake, InputAnswer, JobState, Operation, PermissionMode, ProtocolVersion,
     SessionAttachParams, SessionDeleteParams, SessionEvent, SessionId, SessionSetup,
     SessionSurfaceActionParams, SubagentRef, Surfaces, ToolCallId, ToolCallUpdate, ToolContent,
-    ToolStatus, TurnOutcome, VersionMismatch, PROTOCOL_VERSION,
+    ToolStatus, Trigger, TriggerTarget, TriggersSaveParams, TurnOutcome, VersionMismatch,
+    PROTOCOL_VERSION,
 };
 
 use super::{
@@ -248,7 +251,11 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
         .find(|tool| tool["name"] == "ui")
         .expect("the session serves `ui`");
     let offers_parts = ui["inputSchema"]["properties"]["part"].is_object();
-    let notation = (format!("{first}{second}"), first_failed, second_failed);
+    let notation = (
+        served_notation(&format!("{first}{second}")),
+        first_failed,
+        second_failed,
+    );
 
     assert_eq!(
         (
@@ -266,7 +273,7 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
             [false; 7],
             Some(ToolCallId::new("call_rho_ask")),
             (json!([{"id": "color", "answer": "Blue"}]), false),
-            (true, (express_notation(), false, false)),
+            (true, (true, false, false)),
             JobState::Completed,
         ),
         "log:\n{}",
@@ -278,7 +285,8 @@ async fn an_antigravity_session_serves_rhos_tools_over_the_stdio_bridge() {
 // in the mode the agent leaves plan mode for, from the moment the person
 // approves its plan: in the same turn, a served `process` start asks for
 // approval, as Supervised does, rather than being denied as in Plan, and
-// starts once approved. A start that is no error spawned the command; the
+// starts once approved, and a trigger the agent adds keeps Supervised, not
+// Plan. A start that is no error spawned the command; the
 // turn does not wait for it to finish.
 // Owner: daemon sessions on an external runtime (served tools' mode).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -309,6 +317,16 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
     )
     .await;
     let approval = next_input(&mut follower).await;
+    // As the agent's shell sends it, still in the turn.
+    let target = TriggerTarget::Workspace {
+        path: sandbox.workspace.clone(),
+    };
+    let trigger = TriggersSaveParams::new(Trigger::new("planned", "Look.", target))
+        .asked_by(Some(session.clone()));
+    client.request::<TriggersSave>(&trigger).await.unwrap();
+    let triggers = sandbox.isolated.rho_home().join("daemon/triggers.json");
+    let triggers: Value = serde_json::from_slice(&std::fs::read(triggers).unwrap()).unwrap();
+    let kept = triggers["triggers"][0]["max_mode"].clone();
     answer(&client, &session, &approval, InputAnswer::AllowOnce).await;
     let state = settled_job(&sandbox, &client, &session).await.state;
     // The process ends after the turn, so its exit waits for a next turn.
@@ -329,6 +347,7 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
         (
             (plan.tool_call, leaves_for),
             (approval.tool_call, approved),
+            kept,
             (run_failed, state),
         ),
         (
@@ -345,6 +364,7 @@ async fn served_tools_follow_an_approved_plan_exit_within_the_turn() {
                     Some("cat gate > served-planned".to_owned()),
                 ),
             ),
+            json!("supervised"),
             (false, JobState::Completed),
         ),
         "log:\n{}",
@@ -374,6 +394,13 @@ pub(super) async fn new_drawn_claude_session(
         .await
         .expect("the agent's session opens")
         .session
+}
+
+/// Neither external runtime offers the masked secret prompt. Its guidance
+/// must leave the full catalog notation intact.
+fn served_notation(text: &str) -> bool {
+    text.strip_suffix(&express_notation())
+        .is_some_and(|guidance| !guidance.trim().is_empty() && !guidance.contains("request_secret"))
 }
 
 /// The Express notation for the surfaces a `ui` call can show.
@@ -539,7 +566,7 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     let replayed = updates_of("toolu_rho_ui", &reopened.leave().await);
     let replies = journaled(&journal, "mcp/message", Part::Reply);
     let (heard, failed) = call_result(&replies[2]);
-    let notation = express_notation();
+    let (notation, notation_failed) = call_result(&replies[4]);
     let ui = replies[1]["result"]["tools"]
         .as_array()
         .into_iter()
@@ -556,14 +583,14 @@ async fn a_served_call_shows_rhos_card_and_a_waiting_ui_call_takes_the_action() 
     assert_eq!([acted_on, waits_again], [None, ended.waiting]);
     assert_eq!(
         (
-            instructions.contains(&notation),
+            instructions.contains(&express_notation()),
             ui["inputSchema"]["properties"]["notation"]["type"].clone(),
-            call_result(&replies[4]),
+            (served_notation(&notation), notation_failed),
             updates_of("toolu_rho_notation", &events)
                 .iter()
                 .any(|update| surface_of(update).is_some()),
         ),
-        (false, json!("boolean"), (notation, false), false),
+        (false, json!("boolean"), (true, false), false),
     );
     assert_eq!(
         (

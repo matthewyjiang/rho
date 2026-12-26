@@ -34,13 +34,15 @@ use super::{
     reopen::FirstTurn,
     started_agent::{Names, RuntimeFrom, StartRequest, StartersModel},
     store::store_blocking,
-    worktree_repos, Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
+    worktree_repos::{self, needs_programs, NotOpened, ReadOn},
+    Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
 use crate::{
     agent::{AgentRuntime, SessionAge},
     app::{
         agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
         daemon_host::{runtimes, wire::session_to_wire},
+        daemon_http::device_pair::machine_name,
         mesh::addressed::Addressed,
         session_runtime::StartedSessionDefaults,
     },
@@ -50,6 +52,7 @@ use crate::{
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
     workspace::{HooksSaid, ProjectTrust},
+    worktree::Allowed,
 };
 
 /// The agent a new session runs as and what runs it, given the `runtime`
@@ -186,6 +189,10 @@ pub(in crate::app::daemon_host) enum Opener {
     LinkedMachine(RemoteStarter),
     /// A trigger, with nobody there to wait for it.
     Trigger,
+    /// A yes to work of the bot, with nobody there to wait for it. A person
+    /// says it, so the project's hooks go by the setting alone, not by the
+    /// private chat the work is started from, which trusts no project.
+    ApprovedWork,
     /// The machine's bot, for the session that talks in this place.
     Bot(BotPlace),
 }
@@ -198,9 +205,10 @@ impl Opener {
     /// would.
     fn admission(&self, parented: bool) -> Admission {
         match self {
-            Self::LinkedMachine(_) | Self::Trigger | Self::Bot(BotPlace::Channel(_)) => {
-                Admission::SharedBudget
-            }
+            Self::LinkedMachine(_)
+            | Self::Trigger
+            | Self::ApprovedWork
+            | Self::Bot(BotPlace::Channel(_)) => Admission::SharedBudget,
             // Its owner waits for it, as in any session of theirs.
             Self::Bot(BotPlace::Chat) => Admission::Immediate,
             // A session started from one no daemon job writes still shares
@@ -289,12 +297,33 @@ impl Sessions {
         query: SessionNewQuery,
         opener: Opener,
     ) -> Result<SessionNewResponse, RpcError> {
+        let is_linked = matches!(opener, Opener::LinkedMachine(_));
+        match self.try_open_new(query, opener).await {
+            Err(NotOpened::NeedsPrograms(needs)) if is_linked => {
+                tracing::warn!(error = %needs, "opened no session for a linked machine");
+                let read_on = ReadOn::Linked {
+                    this: machine_name(),
+                };
+                let why = needs_programs(&needs, &read_on);
+                Err(RpcError::new(ErrorCode::SessionOpenFailed, why))
+            }
+            opened => Ok(opened?),
+        }
+    }
+
+    /// [`Self::open_new_for`], telling why it did not open.
+    pub(super) async fn try_open_new(
+        &self,
+        query: SessionNewQuery,
+        opener: Opener,
+    ) -> Result<SessionNewResponse, NotOpened> {
         let (started_by, started_by_machine) = match &opener {
             Opener::LinkedMachine(RemoteStarter::Session(session)) => (Some(session.clone()), None),
             Opener::LinkedMachine(RemoteStarter::Machine(machine)) => (None, Some(machine.clone())),
             Opener::LinkedMachine(RemoteStarter::Unnamed)
             | Opener::Client
             | Opener::Trigger
+            | Opener::ApprovedWork
             | Opener::Bot(_) => (None, None),
         };
         let SessionNewQuery {
@@ -319,15 +348,17 @@ impl Sessions {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
                 "`worktree_repos` names repositories to add worktrees of, but `worktree` is not set",
-            ));
+            )
+            .into());
         }
         let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
-            (Some(mode), Opener::Client | Opener::Trigger | Opener::Bot(_)) => {
-                AskedMode::OpensIn(mode)
-            }
+            (
+                Some(mode),
+                Opener::Client | Opener::Trigger | Opener::ApprovedWork | Opener::Bot(_),
+            ) => AskedMode::OpensIn(mode),
             (Some(mode), Opener::LinkedMachine(_)) => AskedMode::HeldTo(mode),
         };
         let opens_in = match asked {
@@ -370,13 +401,15 @@ impl Sessions {
             starter.as_ref().map(|starter| &starter.grant),
         );
         let mut with = OpenWith::under(opening, &environment, setup)?;
-        if let Some(starter) = &choosing {
+        if let Some(starter) = choosing.as_ref().filter(|_| opener != Opener::ApprovedWork) {
             self.limit_hooks_to(&starter.id, &mut with);
         }
-        // Nobody sees a warning in a session a trigger or a linked machine
-        // starts, or in one its client, or the bot, says so of.
+        // Nobody sees a warning in a session a trigger, a yes to the bot or
+        // a linked machine starts, or in one its client, or the bot, says so of.
         match (&opener, &choosing) {
-            (Opener::Trigger | Opener::LinkedMachine(_), _) => with = with.watched_like(None),
+            (Opener::Trigger | Opener::ApprovedWork | Opener::LinkedMachine(_), _) => {
+                with = with.watched_like(None)
+            }
             (Opener::Client, Some(starter)) => {
                 let starter = self.loaded().get(&starter.id).cloned();
                 with = with.watched_like(starter.as_deref());
@@ -432,7 +465,7 @@ impl Sessions {
                 ),
                 None => format!("could not open session: {reason}"),
             };
-            return Err(RpcError::new(ErrorCode::SessionOpenFailed, message));
+            return Err(RpcError::new(ErrorCode::SessionOpenFailed, message).into());
         }
         runtimes::check_runtime_options(engine, &runtime_options)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?;
@@ -453,6 +486,8 @@ impl Sessions {
                 .transpose()?,
             (_, None, ..) => None,
         };
+        let persons_own =
+            matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
         // Added last, once the request is otherwise sound: a failed open
         // removes it again, which takes as long.
         let (workspace, made, opening_worktree) = match worktree {
@@ -475,6 +510,24 @@ impl Sessions {
                     )?;
                 }
                 let start = crate::worktree::Start::of(&global);
+                let allowed = match persons_own {
+                    true => Allowed::All,
+                    false => {
+                        let trust = ProjectTrust::of_hooks_setting(&global);
+                        let mode = match &opener {
+                            // The one the yes was for, whatever the chat
+                            // it was said in runs in by now.
+                            Opener::ApprovedWork => opens_in,
+                            // As its starter lets it. In what mode it opens,
+                            // only its config in the worktree says.
+                            Opener::Client
+                            | Opener::LinkedMachine(_)
+                            | Opener::Trigger
+                            | Opener::Bot(_) => parent.as_ref().and_then(|id| self.loaded_mode(id)),
+                        };
+                        Allowed::to_session(with.hooks.decide(trust), mode)
+                    }
+                };
                 let found = self
                     .folder_repos()
                     .look(self.forges(), workspace.path())
@@ -482,7 +535,7 @@ impl Sessions {
                 let (root, named) = (&self.worktrees.root, &repos);
                 let stopping = &self.stopping;
                 let added = worktree_repos::add_for_session(
-                    root, &workspace, &found, named, start, stopping,
+                    root, &workspace, &found, named, start, allowed, stopping,
                 )
                 .await?;
                 (added.workspace, Some(added.made), Some(added.opening))
@@ -548,7 +601,7 @@ impl Sessions {
         });
         let mut opened = match opened {
             Ok(opened) => opened,
-            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await.into()),
         };
         let started = choosing.as_ref().map(|owner| &owner.id).zip(chosen);
         let asked_model = with.setup.model.as_ref().map(|asked| &asked.model);
@@ -573,9 +626,13 @@ impl Sessions {
                         // A person's own session, which nothing started.
                         (Opener::Client, true) => keep_own_runtime(turns, engine),
                         (Opener::Client, false)
-                        | (Opener::LinkedMachine(_) | Opener::Trigger | Opener::Bot(_), _) => {
-                            Ok(())
-                        }
+                        | (
+                            Opener::LinkedMachine(_)
+                            | Opener::Trigger
+                            | Opener::ApprovedWork
+                            | Opener::Bot(_),
+                            _,
+                        ) => Ok(()),
                     }
                 })
             }
@@ -583,10 +640,8 @@ impl Sessions {
         if let Err(error) = set_up {
             // Never added, so nothing else holds the runtime.
             opened.engine.discard_new().await;
-            return Err(worktree_repos::undo(error, made.as_ref()).await);
+            return Err(worktree_repos::undo(error, made.as_ref()).await.into());
         }
-        let persons_own =
-            matches!(opener, Opener::Client) && with.grant.is_root() && choosing.is_none();
         if let Engine::Rho(runtime) = &mut opened.engine {
             if persons_own
                 && with.hooks == HooksSaid::Nothing
@@ -631,7 +686,7 @@ impl Sessions {
             .await;
         let added = match added {
             Ok(added) => added,
-            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await),
+            Err(error) => return Err(worktree_repos::undo(error, made.as_ref()).await.into()),
         };
         // The session's job names its workspace now.
         drop((_opening_choice, opening_in));
@@ -652,8 +707,8 @@ impl Sessions {
         };
         drop(opening_worktree);
         if let Err(error) = held {
-            let undone = self.undo_opened(error, &opened, &job, made.as_ref());
-            return Err(undone.await);
+            let undone = self.undo_opened(error, &opened.session, &job, made.as_ref());
+            return Err(undone.await.into());
         }
         Ok(opened)
     }

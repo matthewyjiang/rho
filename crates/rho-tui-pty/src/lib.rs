@@ -18,6 +18,7 @@ pub mod env;
 pub mod fake_oauth_mcp;
 pub mod harness;
 pub mod keys;
+mod program;
 pub mod pty;
 pub mod scenario;
 pub mod scenarios;
@@ -25,10 +26,16 @@ pub mod screen;
 pub mod svg;
 pub mod timing;
 
+#[cfg(windows)]
+pub use daemon::end_process;
+
 pub use artifacts::{ArtifactBundle, ArtifactWriter};
 pub use env::{default_clean_env, HostProfile, IsolatedHome, RhoLaunchPlan};
 pub use harness::{PtyHarness, WaitTimeout};
 pub use keys::{encode_key, encode_paste, encode_sgr_mouse, Key, MouseButton};
+pub use program::copy_program;
+#[cfg(unix)]
+pub use program::write_program;
 pub use pty::{PtyController, PtySize};
 pub use scenario::{Scenario, ScenarioOutcome, ScenarioRunner, Step};
 pub use scenarios::{all_scenarios, run_named, smoke_scenario_ids};

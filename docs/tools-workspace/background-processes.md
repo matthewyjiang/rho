@@ -31,6 +31,31 @@ flowchart TD
     id --> stop
 ```
 
+## Commands that take long
+
+A `bash` or `powershell` call waits up to 2 minutes for its command. A command
+that takes longer goes on as a `process` task, so that one that hangs doesn't
+hold the agent. It is the same command with the same output; nothing starts
+again. The call returns the output so far, that the command still runs, and its
+`process_id`. From then on it is a task like any other: it shows in the list of
+background work, `poll` and `stop` reach it, and its end is delivered to the
+agent.
+
+- **A command that prints nothing for 30 minutes** after that is reported to the
+  agent once, so that it can check or stop it. Tasks started with `process` are
+  never reported this way.
+- **`timeout_seconds` still holds.** It counts from the start of the command and
+  kills it then, before or after the 2 minutes.
+- **Stopping the turn** kills a command its call still waits for. One that
+  already went to the background goes on; stop it from the list. It also goes on
+  when you switch to plan mode.
+- **The limit of 16 live processes** doesn't stop it, since the command runs
+  already. It does count for the next `start`.
+- **Only agents that have the `process` tool too** get this. For others a call
+  waits until its command ends, since they couldn't poll or stop it.
+- **Hooks** see the end of the call, with `process` as `null`, as the command
+  hasn't exited.
+
 ## Actions
 
 | Action | Required | Optional | Result |
@@ -50,7 +75,9 @@ Launches the command through the platform shell with:
 
 Returns a compact text snapshot that includes `process_id` and `command`. Optional
 `timeout_seconds` bounds how long the process may run before Rho marks it timed
-out and stops the tree. Optional `kind` says whether the session waits on the
+out and stops the tree. As after a [`stop`](#stop), Rho then reads its output for up
+to 2 more seconds, also when the process itself exited before and only its output
+is still open. Optional `kind` says whether the session waits on the
 process; see [Tasks and services](#tasks-and-services).
 
 ### Tasks and services
@@ -89,9 +116,10 @@ all of it. This exit is not delivered again, so it doesn't wake the session. A
 task that exited by itself just before the stop reached it is `exited`, not
 `terminated`.
 
-Once the task ended, Rho reads its output for up to 2 more seconds. A program
-that left the process group can hold it open longer; `detail` then says that
-Rho stopped reading.
+Once the task ended, Rho reads its output for up to 2 more seconds, as it does
+after a [command that took long](#commands-that-take-long) ended by itself. A
+program that left the process group can hold it open longer; `detail` then says
+that Rho stopped reading.
 
 If the task still runs after 7 seconds, the answer says so, and the exit is
 delivered when it comes. The same goes for a call cancelled while it waits: the
@@ -166,7 +194,8 @@ and can affect files inside or outside the workspace the same way a shell in
 that account could.
 
 Foreground `bash` and `powershell` are separate tools for work that should
-finish inside one tool call. Prefer `process` when you need to keep a command
+finish inside one tool call; a command that doesn't [goes on in the
+background](#commands-that-take-long). Prefer `process` when you need to keep a command
 running across turns and read its output later.
 
 ## Related

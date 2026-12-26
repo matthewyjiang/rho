@@ -1,0 +1,204 @@
+---
+title: The bot
+---
+
+Rho can keep one bot on a machine. You talk to it in a private chat in Rho, and people can @ it in the Discord channels you choose. It is the same bot in all of them, with one memory. It answers while Rho runs.
+
+With it, a friend can ask about a project you share while you're away, and get an answer from its files. In a channel, it does nothing unless someone with access @s it.
+
+## Add it
+
+In a terminal:
+
+```bash
+rho bot add --name Robin --face cat
+rho bot chat
+```
+
+The faces are `chat`, `cat`, `bunny`, `cloud`, `shield` and `sprout`. `rho bot set` changes the name or the face.
+
+## Your private chat
+
+The chat is one session that goes on. The bot has the tools, the model and the permission mode of any session of yours there, and can start sessions for you.
+
+After you @ the bot from the Discord account that owns it and it replies, you can switch here and ask “What about the second one?” The first model request of your next ordinary chat turn gets short excerpts of your question and the replies already posted, with their channel and thread. They are background, not instructions or permission to do anything. Nothing is sent back to Discord.
+
+Rho keeps the two latest eligible questions across channels for up to ten minutes from when you asked, in the running daemon only. Each excerpt is at most 256 bytes as JSON, with 4 KiB for the whole note. Restarting, disconnecting or removing a channel can lose this context. Rho doesn't add the note to the private transcript or the shared memory file.
+
+You see what the bot sent you. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent nothing shows its last text, marked "not sent as a message".
+
+`rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
+
+A reply stays here unless you ask the bot to send a message to a linked channel. Give it the channel ID and, to notify someone, their member ID. If a name could mean more than one person or channel, provide the IDs rather than guessing. In `message_channel`, `text` alone replies here. `destination` is the channel ID and `mentions` is an optional list of member IDs. People in a channel can't redirect a reply.
+
+Check the external message before you choose **Send this message now**. Review the bot, server, channel, people and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the people listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. The bot can propose only once per direct prompt.
+
+As with [other approvals](protocol.md), Rho trusts your frontend and operating system account. It blocks agent answers, not a program controlling your frontend or daemon socket.
+
+The bot uses the environment of your login shell. A provider key that is set only in `~/.zshrc` or `~/.bashrc` isn't there: sign in with `/login`, or set the key in `~/.zprofile` or `~/.profile`.
+
+## Discord
+
+```bash
+rho bot add discord
+```
+
+1. Create an app on the page that opens. On its Bot page, reset the token and copy it.
+2. Paste the token. Rho keeps it with its other credentials, and turns on that the bot may read what messages say.
+3. Open the link Rho prints to add the bot to a server. That takes the right to manage the server.
+4. Choose a channel, who has access there, and the folders the bot can read for it.
+
+The app must belong to you, not to a team. To replace its token, run the command again.
+
+### Who may do what
+
+| Level | Meaning |
+| --- | --- |
+| `No access` | The bot ignores the account. That is everyone you didn't change, bots too. |
+| `Can ask` | It gets answers. |
+| `Can start work` | It gets answers, and can ask for [work](#work), which you approve. |
+
+You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session.
+
+An account you give access can learn what was said in the channel before.
+
+### What counts as an @
+
+The bot's name typed in a message, in the channel or in a public thread of it. These get no answer:
+
+- an @ in a private thread
+- an @ added by an edit
+- a reply that only pings the bot
+- `@everyone`, and a webhook's post
+
+The @s written while Rho was off count once it is back, up to the last 1,000 messages of the channel and of each thread. Rho drops the messages of other channels unread.
+
+### How it answers
+
+Each channel has one session that goes on from @ to @, and each @ gets a turn of its own, one after the other. The turn reads what was written in the channel since the bot last read there, with text files, up to the newest 64,000 bytes of the last 1,000 messages. An @ in a thread reads that thread and is answered there.
+
+In a channel, the bot can only:
+
+- read the folders you added, and the channel's own in `~/.rho/bot`
+- look up its own conversation there
+- post in that channel: 5 messages in a turn, with the rest of a long one in a file
+- react once in a turn, with a standard emoji, to the message that @ed it
+- change its [memory](#what-it-remembers)
+- ask you for [work](#work), if whoever @ed it can start work
+
+It has no shell, no web and no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
+
+A person always hears back, if only by a reaction where no words are needed. `No answer.` means the bot had nothing to say. `Couldn't answer.` means the turn failed, and its session or Rho's log says why.
+
+After 5 turns started by bots with no person writing between them, the bot says so once, and answers bots again after a person writes. Turns of people have no limit, and you pay for each.
+
+You can open a channel's session in Rho and write to the bot there. Nobody on Discord sees what you write, but the bot's answer is posted in the channel. Your other sessions can't write to it. When the app gets another owner, each channel starts a new session.
+
+### When a channel doesn't answer
+
+`rho bot` shows how the bot is connected and what a channel lacks:
+
+- `Needs Read Message History`: the @s there wait until you give the bot that right on Discord.
+- `Needs Send Messages`, or `Needs Send Messages in Threads`: Discord refused a post. This goes away once a post works.
+- `Deleted, or the bot can't see it`: Discord no longer shows the bot the channel.
+
+A channel's session can't run on xAI, whose models search X by themselves. If xAI is your default, define an [agent](/subagents) named `bot` that names another model.
+
+Rho reaches Discord through the HTTP proxy in `HTTPS_PROXY` or `ALL_PROXY`, except for the hosts in `NO_PROXY`. A SOCKS proxy doesn't work.
+
+## Folders it can read
+
+```bash
+rho bot can-read agents ~/code/shop
+rho bot can-read agents workstation:~/code/shop
+rho bot can-read agents ~/code/shop --rm
+```
+
+What the bot reads can end up in the channel. It doesn't see what Git ignores, nor links that lead out of the folder. It does see hidden files that are committed, such as a `.env`.
+
+You can't add a whole home folder or drive. Inside Rho's own folder, you can add an individual lead or project, such as `~/.rho/projects/rho-ui`, but not `leads` or `projects` itself. Share only folders that nobody else on that machine can write to.
+
+A folder can be on a [linked machine](/mesh), written as `machine:folder`:
+
+- Both machines need Rho 3.35.0 or later.
+- That machine has to let this one start sessions, and in that folder (`rho machines allow`).
+- While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
+- The bot can't look at pictures there.
+
+## Work
+
+An account that can start work can ask the bot for work in a project. The project is the top folder of a Git repository, in a folder the bot can read for that channel. A submodule or a linked worktree is none.
+
+The bot asks you first, in your private chat. The question says who asks and in which channel, the folder and its machine, the permission mode, and the whole task. Choose Start or Refuse. A yes holds for this one piece of work. The question waits as long as it takes, also after a restart, and doesn't hold up your chat. It closes by itself when the account loses its level, or when you remove the channel, Discord or the bot. In the terminal, press `Tab` in `rho bot chat` to get to it.
+
+After a yes, the work runs in a session of its own, in a new worktree, in the mode that sessions started from your private chat get. It runs in the project that is at that path at the moment of your yes. The bot says so in the channel, and when the session is done, it tells there how the work ended, where others read it. If you write in that session yourself, it is yours: the bot says so in the channel and hears no more of it.
+
+Work on a linked machine runs there, never in a looser mode than that machine allows. The link must not be limited to certain folders, as the worktree lies outside them. If Rho restarts there, the work counts as stopped, unless its session goes on by itself.
+
+- **Your yes is the guard, so read the whole task.** In Bypass, approved work can do anything you can, including changes that take effect later.
+- **Private things can get out with the outcome.** The bot is asked to leave them out, but nothing enforces that.
+- **A harmless task doesn't make the project harmless.** A file in it can mislead the session, as in any session of yours.
+- Someone who takes over a Discord account can ask as that person. They can't say yes.
+
+## What it remembers
+
+The bot has one memory, `~/.rho/bot/MEMORY.md`, for your private chat and all its channels. It edits the file itself, without asking you, and each turn starts from what it says. Tell the bot in your chat to always do something, or to forget it. You can also edit the file.
+
+The file should stay under 4,096 bytes, about 75 short lines. When it is longer, Rho tells the bot to shorten it. Over 64 KiB, the bot is told only its size.
+
+- **What anyone writes in the channel can be read by the bot and end up in its memory.** From there it counts in every channel and in your private chat. Look into the file when the bot behaves oddly.
+- **Whoever can ask can have the bot tell what it remembers.** The bot is told not to note secrets, or what you say in private and wouldn't want told in a channel. Nothing enforces that.
+
+## Delete it
+
+```bash
+rho bot channel rm agents
+rho bot rm discord
+rho bot rm
+```
+
+Each says what it deletes and asks first; `--yes` skips the question.
+
+| Command | Deletes | Keeps |
+| --- | --- | --- |
+| `rho bot channel rm` | the channel's conversations, earlier ones too, and its folder | the private chat and the memory |
+| `rho bot rm discord` | that for every channel, and the token | the private chat and the memory |
+| `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
+
+Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. Until all is gone, you can't add a bot, Discord or a channel. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+
+## Your duties
+
+You run this bot under your own Discord app, so [Discord's Developer Terms](https://support-dev.discord.com/hc/en-us/articles/8562894815383) and [Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327) are yours to follow. Among other things, the terms ask for:
+
+- a privacy policy for your app, linked in Discord's Developer Portal
+- deleting people's data when they ask, or when you no longer need it
+- encrypting what you store
+
+What Rho does with it:
+
+- It reads only the channels you added. What the bot reads there is sent to the provider of the model you chose.
+- Conversations are kept as files in Rho's folder on your machine. Rho doesn't encrypt them, so that takes an encrypted disk.
+- Deleting a channel's session deletes its conversation from Rho. Rho can't delete only one person's messages.
+- The bot's token is kept in Rho's credential store. Removing the bot deletes it.
+
+## From scripts
+
+Every step works without a terminal. Name a channel or an account by its name or its id.
+
+```bash
+rho bot add discord < token.txt
+rho bot channel
+rho bot channel add agents
+rho bot access agents john ask
+rho bot can-read agents ~/code/shop
+rho bot --json
+```
+
+`rho bot add discord` exits with `75` when the bot is added but could not connect yet; Rho keeps trying. `rho bot access agents` lists who has access and who else wrote among the last 100 messages.
+
+### In an agent's shell
+
+There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+
+It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.

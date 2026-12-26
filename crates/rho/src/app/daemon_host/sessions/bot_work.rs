@@ -1,0 +1,481 @@
+//! The work a person approved for whoever asked the bot (see
+//! `crate::app::bot`): an ordinary session of the person's, in a new worktree,
+//! started by the private chat and in the mode the question named. The
+//! channel's session can't reach it. The one thing that comes back is its
+//! last answer, once the session is settled (see `settle`): what is over for
+//! its clients is over for the channel.
+//!
+//! The record has each until its asker heard of the end, so a restart loses
+//! none: a turn it interrupted goes on here, with no client needed.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use rho_protocol::{
+    self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
+    SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
+};
+use rho_sdk::SessionId;
+use tokio::task::JoinSet;
+
+use super::{
+    bot_hooks::wrong_hook,
+    new::Opener,
+    open::config_for_new,
+    reopen::{parse_session, saved_file},
+    triggers::untrusting,
+    unattended::cannot_open,
+    worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
+    LoadedSession, Sessions,
+};
+use crate::{
+    app::{
+        bot::{Asker, Bots, Had, Modes, Refused, Told, Work},
+        daemon_host::{jobs::SessionJob, wire::session_to_wire},
+        daemon_http::device_pair::machine_name,
+    },
+    hooks::{discover_for_cwd, HookConfigError, Presence},
+    paths::BotPlace,
+    workspace::{ProjectTrust, ProjectTrusts},
+};
+
+/// The wait before a session that is busy elsewhere is tried again.
+const PAUSE: Duration = Duration::from_secs(30);
+
+/// What a turn that ended with `outcome` answered. One that was stopped, by a
+/// limit or a refusal too, has no answer, whatever it wrote before.
+pub(super) fn answered(outcome: TurnOutcome) -> Option<String> {
+    let TurnOutcome::Answered {
+        text,
+        stop: AnswerStop::EndTurn,
+    } = outcome
+    else {
+        return None;
+    };
+    Some(text).filter(|text| !text.trim().is_empty())
+}
+
+/// What may cost work in `folder`, whose own hooks have `trust`, a blocking
+/// hook, for which it doesn't start with nobody there.
+fn hook_missing_in(folder: &Path, trust: ProjectTrust) -> Option<HookConfigError> {
+    let trusts = ProjectTrusts {
+        hooks: trust,
+        ..ProjectTrusts::UNTRUSTED
+    };
+    let hooks = discover_for_cwd(folder, trusts, &mut |_| {});
+    hooks.may_miss_a_block().cloned()
+}
+
+/// Why approved work got no session. Each error is for its person to read.
+#[derive(Debug)]
+pub(super) enum NotOpened {
+    /// It may get one later, as when the other machine is back.
+    Later(RpcError),
+    Failed(RpcError),
+    /// Another folder took the place of the one the question named.
+    FolderElse,
+}
+
+/// How work ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkEnd {
+    Answered(String),
+    /// It failed or was stopped, and its session shows why.
+    Stopped,
+    /// It never began, for this reason, which is for its person alone.
+    NotStarted(String),
+}
+
+impl From<Option<String>> for WorkEnd {
+    fn from(answer: Option<String>) -> Self {
+        answer.map_or(Self::Stopped, Self::Answered)
+    }
+}
+
+impl WorkEnd {
+    /// It was approved and may not start any more: `why`.
+    pub(super) fn no_longer(why: &Refused) -> Self {
+        tracing::warn!(%why, "approved work of the bot may not start any more");
+        Self::NotStarted(match why {
+            Refused::FolderAway(_) => {
+                "This folder can't be opened now. The log says why.".to_owned()
+            }
+            why => format!("This can't start any more: {why}."),
+        })
+    }
+}
+
+impl NotOpened {
+    pub(super) fn failed(why: impl Into<String>) -> Self {
+        Self::Failed(RpcError::new(ErrorCode::SessionOpenFailed, why))
+    }
+}
+
+impl Sessions {
+    /// What decides the mode work would run in now: that of a session the
+    /// private chat starts.
+    pub(super) async fn modes_of_work(&self, bot: &Bots) -> Result<Modes, RpcError> {
+        let chat = self
+            .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
+            .await?;
+        let chat = session_to_wire(chat.id.clone());
+        Ok(Modes {
+            chosen: self.linked_child_mode(&chat).await?,
+            otherwise: config_for_new(&self.settings).await?.permission_mode,
+        })
+    }
+
+    /// Opens the session that is to do `work`, which nothing prompts yet.
+    pub(super) async fn open_work(
+        &self,
+        chat: &LoadedSession,
+        work: &Work,
+    ) -> Result<wire::SessionId, NotOpened> {
+        if let Some(there) = &work.there {
+            return self.open_work_there(chat, work, there).await;
+        }
+        // The setting's word, as `Opener::ApprovedWork` opens it by.
+        let config = config_for_new(&self.settings).await;
+        let config = config.map_err(NotOpened::Failed)?;
+        let hooks = ProjectTrust::of_hooks_setting(&config);
+        // Before a worktree is added for nothing.
+        if let Some(problem) = hook_missing_in(&work.folder, hooks) {
+            tracing::warn!(%problem, "a hook keeps the bot's work from starting");
+            let why = format!("This can't start while {}.", wrong_hook(&problem));
+            return Err(NotOpened::failed(why));
+        }
+        let mut query = SessionNewQuery::from(SessionNewParams {
+            cwd: work.folder.clone(),
+            environment: untrusting(self.login.environment().await).knowing_hooks_setting(),
+            agent: None,
+            setup: SessionSetup {
+                idle_wake: IdleWake::Turn,
+                ..SessionSetup::default()
+            },
+            parent: Some(session_to_wire(chat.id.clone())),
+            grant: None,
+            worktree: true,
+        });
+        // As the question said, whatever is set by now.
+        query.permission_mode = Some(work.mode.into());
+        // Boxed, as `open_new` is: opening keeps much on the stack.
+        let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
+        match opened {
+            Ok(opened) => Ok(opened.session),
+            Err(NoSession::NeedsPrograms(needs)) => {
+                tracing::warn!(error = %needs, "could not open a session for the bot's work");
+                let why = needs_programs(&needs, &ReadOn::Here);
+                Err(NotOpened::failed(why))
+            }
+            Err(NoSession::Refused(error)) => {
+                tracing::warn!(%error, "could not open a session for the bot's work");
+                let why = "The session for this work could not be opened. The log says why.";
+                Err(NotOpened::failed(why))
+            }
+        }
+    }
+
+    /// Follows the work that was approved, until the daemon starts stopping.
+    pub(super) async fn follow_works(self: &Arc<Self>, bot: &Bots) {
+        let mut tasks = JoinSet::new();
+        let mut followed = HashSet::new();
+        // Before any client can have one go on.
+        let works = bot.works().into_iter();
+        let mut earlier: HashMap<_, _> = works
+            .filter_map(|session| Some((session.clone(), self.last_turn(&session)?)))
+            .collect();
+        loop {
+            let changed = bot.changed();
+            tokio::pin!(changed);
+            // Before the look, so no change after it is missed.
+            for session in bot.works() {
+                if followed.insert(session.clone()) {
+                    let earlier = earlier.remove(&session);
+                    tasks.spawn(Arc::clone(self).follow_work(bot.clone(), session, earlier));
+                }
+            }
+            tokio::select! {
+                () = self.stopping.cancelled() => return,
+                () = changed => {}
+                Some(done) = tasks.join_next() => match done {
+                    Ok(session) => drop(followed.remove(&session)),
+                    // It is not followed again before Rho restarts.
+                    Err(error) => tracing::error!(%error, "a task of the bot's work panicked"),
+                },
+            }
+        }
+    }
+
+    /// Follows the work of `session`, which it returns, until it is over.
+    /// `earlier` is the last turn an earlier daemon ran of it.
+    async fn follow_work(
+        self: Arc<Self>,
+        bot: Bots,
+        session: String,
+        earlier: Option<TurnId>,
+    ) -> String {
+        while let Err(error) = self.open_lost_work(&bot, &session).await {
+            tracing::warn!(session, %error, "could not open the bot's work again");
+            tokio::time::sleep(PAUSE).await;
+        }
+        while let Err(error) = self
+            .follow_to_the_end(&bot, &session, earlier.as_ref())
+            .await
+        {
+            tracing::warn!(session, %error, "could not follow the bot's work");
+            tokio::time::sleep(PAUSE).await;
+        }
+        session
+    }
+
+    async fn follow_to_the_end(
+        &self,
+        bot: &Bots,
+        session: &str,
+        earlier: Option<&TurnId>,
+    ) -> Result<(), RpcError> {
+        // Another session does it, or the person.
+        let Ok(on) = bot.work_of(session) else {
+            return Ok(());
+        };
+        let ended = match &on.work.there {
+            Some(there) => Ok(self.work_ended_there(bot, &there.machine, session).await),
+            None => self.work_ended(bot, session, earlier).await,
+        };
+        let end = match ended {
+            Err(error)
+                if error.error_code() == Some(ErrorCode::SessionNotFound)
+                    || cannot_open(&error) =>
+            {
+                tracing::warn!(session, %error, "could not open the bot's work");
+                WorkEnd::Stopped
+            }
+            end => end?,
+        };
+        // The next daemon goes on with one that this one's stop ended.
+        if !self.stopping.is_cancelled() {
+            self.end_work(bot, session, end).await?;
+        }
+        Ok(())
+    }
+
+    /// The work of `session` is over. Its person sees in the private chat if
+    /// that was without an answer.
+    pub(super) async fn end_work(
+        &self,
+        bot: &Bots,
+        session: &str,
+        end: WorkEnd,
+    ) -> Result<(), Refused> {
+        let (had, why) = match end {
+            WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
+            WorkEnd::Stopped => (Had::Begun, None),
+            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
+        };
+        // Read before it is over.
+        let stopped = bot.stopped_work(session, had, &machine_name());
+        bot.work_is_over(session, /*answer*/ None)?;
+        let Some((line, work)) = stopped else {
+            return Ok(());
+        };
+        let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
+        match chat.await {
+            Ok(chat) => chat.leave_line_over(line, why, Some(work)),
+            Err(error) => tracing::warn!(%error, "could not open the private chat"),
+        }
+        Ok(())
+    }
+
+    /// Deletes `opened`, a session just opened for `work` that isn't to run
+    /// there, and its worktree. One on a linked machine was told nothing, so
+    /// nothing of it is saved there; its id is that machine's word, and must
+    /// not name a session here.
+    pub(super) async fn discard_work(&self, work: &Work, opened: &wire::SessionId) {
+        if work.there.is_some() {
+            return;
+        }
+        let id = parse_session(opened);
+        let Ok(SessionJob::Last(job)) = id.map(|id| self.jobs.session_job(&id)) else {
+            return;
+        };
+        let made = job.made_worktree();
+        let why = RpcError::new(ErrorCode::SessionOpenFailed, "its work isn't to run there");
+        let undone = self.undo_opened(why, opened, &job.id, made.as_ref()).await;
+        tracing::warn!(session = %opened, %undone, "undid a session opened for the bot's work");
+    }
+
+    /// Whether session `id` has a file: from its first message on, or from its
+    /// start on another runtime.
+    pub(super) async fn is_saved(&self, id: &SessionId) -> Result<bool, RpcError> {
+        match saved_file(&self.rho_home, id).await {
+            Ok(_) => Ok(true),
+            Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Rho ended before it could tell `session` its work, and so before that
+    /// was saved: another session does it.
+    async fn open_lost_work(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
+        let id = parse_session(&wire::SessionId::new(session))?;
+        // A linked machine says so itself, once asked to begin.
+        let is_here = bot.work_of(session).is_ok_and(|on| on.work.there.is_none());
+        if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
+            return Ok(());
+        }
+        if bot.work_of(session)?.told != Told::Not {
+            // It may have run there, and been deleted since.
+            return Ok(self.end_work(bot, session, WorkEnd::Stopped).await?);
+        }
+        self.open_work_again(bot, session).await
+    }
+
+    /// Another session does the work of `session`, which was told nothing.
+    pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
+        let work = bot.work_of(session)?.work;
+        if let Err(why) = bot.may_still_start(session).await {
+            let end = WorkEnd::no_longer(&why);
+            return Ok(self.end_work(bot, session, end).await?);
+        }
+        let chat = self
+            .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
+            .await?;
+        let another = match self.open_work(&chat, &work).await {
+            Ok(another) => another,
+            Err(NotOpened::Later(error)) => return Err(error),
+            Err(NotOpened::Failed(error)) if self.stopping.is_cancelled() => return Err(error),
+            // Its person sees that it stopped, rather than Rho trying for ever.
+            Err(error) => {
+                tracing::warn!(session, ?error, "could not open the bot's work again");
+                let why = match error {
+                    NotOpened::Later(error) | NotOpened::Failed(error) => error.message,
+                    NotOpened::FolderElse => {
+                        "Another folder took the place of the approved one.".to_owned()
+                    }
+                };
+                let end = WorkEnd::NotStarted(why);
+                return Ok(self.end_work(bot, session, end).await?);
+            }
+        };
+        if let Err(error) = bot.work_moved(session, another.as_str()) {
+            self.discard_work(&work, &another).await;
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
+    /// Has the work of `session` begin or go on, and resolves once nothing of
+    /// it runs any more, or the daemon stops. Returns how it ended.
+    async fn work_ended(
+        &self,
+        bot: &Bots,
+        session: &str,
+        earlier: Option<&TurnId>,
+    ) -> Result<WorkEnd, RpcError> {
+        let id = parse_session(&wire::SessionId::new(session))?;
+        let has_begun = self.has_begun(&id);
+        if !has_begun {
+            if let Err(why) = bot.may_still_start(session).await {
+                return Ok(WorkEnd::no_longer(&why));
+            }
+        }
+        let loaded = self.session_unattended(&id).await?;
+        if bot.work_of(session)?.told != Told::Yes {
+            *loaded.works_for() = Some(bot.clone());
+        }
+        self.go_on_interrupted(&loaded);
+        if !has_begun {
+            // Once, also if this Rho ends before it hears that it began.
+            let key = Some(IdempotencyKey::new(session));
+            self.start_bot_turn(&loaded, Asker::Other, key, || {
+                bot.still_allowed(session)?;
+                let first = bot.first_message(session)?;
+                bot.telling_work(session)?;
+                Ok(Some(first.into()))
+            })?;
+        }
+        let settled = loaded.feed.until_settled().await;
+        // A client can have it settle though something of it still runs.
+        let is_left = || {
+            let work = loaded.background.awaited();
+            work.is_some_and(|work| work.outstanding())
+        };
+        // Taken away while its first turn waited to begin.
+        if bot.work_of(session).is_ok_and(|on| on.told != Told::Yes) {
+            if let Err(why) = bot.still_allowed(session) {
+                return Ok(WorkEnd::no_longer(&why));
+            }
+        }
+        let answer = match settled && !is_left() {
+            true => self.answer_of_work(&id, earlier),
+            false => None,
+        };
+        Ok(answer.into())
+    }
+
+    /// Whether session `id` had a turn. By its turns, as one on another
+    /// runtime has its file at once.
+    pub(super) fn has_begun(&self, id: &SessionId) -> bool {
+        match self.jobs.session_job(id) {
+            SessionJob::Last(job) => job.turn.is_some_and(|turn| turn.began),
+            SessionJob::Busy(_) => true,
+            SessionJob::New => false,
+        }
+    }
+
+    /// What the last turn of `session` answered. The `earlier` daemon's last
+    /// doesn't count: more of the work may have run as that ended.
+    fn answer_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> Option<String> {
+        let SessionJob::Last(job) = self.jobs.session_job(id) else {
+            return None;
+        };
+        if job.turn.as_ref().map(|turn| &turn.id) == earlier {
+            return None;
+        }
+        answered(job.outcome?)
+    }
+
+    fn last_turn(&self, session: &str) -> Option<TurnId> {
+        let id = parse_session(&wire::SessionId::new(session)).ok()?;
+        match self.jobs.session_job(&id) {
+            SessionJob::Last(job) => job.turn.map(|turn| turn.id),
+            SessionJob::New | SessionJob::Busy(_) => None,
+        }
+    }
+
+    /// A person wrote in `session`: how it ends is theirs to tell, if it is
+    /// work of the bot.
+    pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
+        *session.works_for() = None;
+        self.bot.person_wrote_in(session.id.as_str());
+    }
+}
+
+impl LoadedSession {
+    fn works_for(&self) -> MutexGuard<'_, Option<Bots>> {
+        self.works_for
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a turn may begin, as far as approved work goes: its first may
+    /// have waited for long. Later ones aren't asked about.
+    pub(super) fn may_begin_work(&self) -> bool {
+        let mut works_for = self.works_for();
+        let may_begin = works_for
+            .as_ref()
+            .is_none_or(|bot| bot.may_begin(self.id.as_str()));
+        if may_begin {
+            *works_for = None;
+        }
+        may_begin
+    }
+}
+
+#[cfg(test)]
+#[path = "bot_work_tests.rs"]
+mod tests;

@@ -1,155 +1,83 @@
-//! When a wait for a page to be ready ends, fed the events a real
-//! chrome-headless-shell 158 sent for each kind of move.
-
-use super::*;
+use super::{Tab, Viewport};
+use crate::cdp::TargetId;
+use crate::Connection;
 use pretty_assertions::assert_eq;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 
-const MAIN: &str = "main-frame";
-
-fn lifecycle(frame: &str, loader: &str, name: &str) -> Event {
-    Event::new(
-        "Page.lifecycleEvent",
-        json!({ "frameId": frame, "loaderId": loader, "name": name, "timestamp": 1.0 }),
-    )
+/// The URL [`Tab::info`] gives when the browser says `url` for the tab and
+/// `frame` for the page in it.
+async fn url_of(url: &'static str, mut frame: Value) -> String {
+    frame["id"] = json!("F1");
+    frame["loaderId"] = json!("L1");
+    let (requests, to_browser) = std::io::pipe().unwrap();
+    let (from_browser, mut replies) = std::io::pipe().unwrap();
+    let connection = Connection::spawn(from_browser, to_browser).unwrap();
+    // Not joined: the tab's dialog task keeps the pipe open until the test ends.
+    // A blocking task, as the paused clock stands still while one runs, so that
+    // no limit passes before a slow answer.
+    tokio::task::spawn_blocking(move || {
+        let target = json!({ "targetId": "T1", "type": "page", "title": "", "url": url });
+        for request in BufReader::new(requests).split(0) {
+            let request: Value = serde_json::from_slice(&request.unwrap()).unwrap();
+            let mut send = |message: Value| {
+                replies
+                    .write_all(format!("{message}\0").as_bytes())
+                    .unwrap();
+            };
+            let result = match request["method"].as_str().unwrap() {
+                "Target.attachToTarget" => {
+                    send(json!({
+                        "method": "Target.attachedToTarget",
+                        "params": {
+                            "sessionId": "S1",
+                            "targetInfo": target,
+                            "waitingForDebugger": false,
+                        },
+                    }));
+                    json!({ "sessionId": "S1" })
+                }
+                "Target.getTargetInfo" => json!({ "targetInfo": target }),
+                "Page.getFrameTree" => json!({ "frameTree": { "frame": frame } }),
+                _ => json!({}),
+            };
+            let mut reply = json!({ "id": request["id"], "result": result });
+            if let Some(session) = request.get("sessionId") {
+                reply["sessionId"] = session.clone();
+            }
+            send(reply);
+        }
+    });
+    let viewport = Viewport {
+        width: 640,
+        height: 400,
+    };
+    let tab = Tab::adopt(&connection, &TargetId::from("T1"), viewport)
+        .await
+        .unwrap();
+    tab.info().await.unwrap().url
 }
 
-fn within_document(frame: &str) -> Event {
-    Event::new(
-        "Page.navigatedWithinDocument",
-        json!({ "frameId": frame, "url": "https://example.com/#two", "navigationType": "fragment" }),
-    )
-}
-
-fn stopped(frame: &str) -> Event {
-    Event::new("Page.frameStoppedLoading", json!({ "frameId": frame }))
-}
-
-/// The index of the event at which a wait for `ready` ends, and how.
-fn ends_at(mut ready: Ready, events: &[Event]) -> Option<(usize, Effect)> {
-    let frame = FrameId::from(MAIN);
-    events
-        .iter()
-        .enumerate()
-        .find_map(|(index, event)| Some((index, ready.ends(event, &frame)?)))
-}
-
-/// The index of the event at which `ready` is reached, if any.
-fn ready_at(ready: Ready, events: &[Event]) -> Option<usize> {
-    ends_at(ready, events).map(|(index, _)| index)
-}
-
-// Covers: a navigation waits for its own document's load, not a frame's or
-// the document it leaves, and an almost idle network ends it as early.
-// Owner: page readiness
-#[test]
-fn a_navigation_is_ready_at_its_documents_load_or_idle_network() {
+// Covers: a tab asked just as its new page is there, when Chrome gives no URL
+// for it yet, passes for one without an address, or an error page goes by
+// Chrome's own address for it. An agent then reads a tab list with `()`, and an
+// action is checked against no page.
+// Owner: tab info
+#[tokio::test(start_paused = true)]
+async fn a_tab_has_the_url_of_its_page_before_the_browser_says_so() {
+    const PAGE: &str = "http://site.test/page";
+    let error_page = json!({ "url": "chrome-error://chromewebdata/", "unreachableUrl": PAGE });
     let cases = [
+        ("a new page", "", json!({ "url": PAGE }), PAGE),
+        ("a new error page", "", error_page, PAGE),
         (
-            "load",
-            vec![
-                lifecycle(MAIN, "old", "networkAlmostIdle"),
-                lifecycle("child-frame", "new", "load"),
-                lifecycle(MAIN, "new", "init"),
-                lifecycle(MAIN, "new", "DOMContentLoaded"),
-                lifecycle(MAIN, "new", "load"),
-            ],
-            Some(4),
-        ),
-        (
-            "idle network before a load held up by a slow request",
-            vec![
-                lifecycle(MAIN, "new", "init"),
-                lifecycle(MAIN, "new", "DOMContentLoaded"),
-                lifecycle(MAIN, "new", "networkAlmostIdle"),
-            ],
-            Some(2),
-        ),
-        (
-            "still loading",
-            vec![
-                lifecycle(MAIN, "new", "init"),
-                lifecycle(MAIN, "new", "firstPaint"),
-            ],
-            None,
+            "a fragment, which only the tab's URL has",
+            "http://site.test/page#part",
+            json!({ "url": PAGE }),
+            "http://site.test/page#part",
         ),
     ];
-    for (name, events, expected) in cases {
-        assert_eq!(
-            ready_at(Ready::of("new".to_owned()), &events),
-            expected,
-            "{name}"
-        );
-    }
-}
-
-// Covers: a back, forward or reload names no loader, so the wait follows
-// the next document from its `init`, and a move within the document ends
-// it at once.
-// Owner: page readiness
-#[test]
-fn a_history_step_is_ready_at_the_next_documents_load_or_a_move_within_it() {
-    let cases = [
-        (
-            "new document",
-            vec![
-                lifecycle(MAIN, "old", "networkAlmostIdle"),
-                lifecycle(MAIN, "old", "load"),
-                lifecycle(MAIN, "next", "init"),
-                lifecycle(MAIN, "next", "DOMContentLoaded"),
-                lifecycle(MAIN, "next", "load"),
-            ],
-            Some(4),
-        ),
-        (
-            "within the document",
-            vec![within_document("child-frame"), within_document(MAIN)],
-            Some(1),
-        ),
-    ];
-    for (name, events, expected) in cases {
-        assert_eq!(
-            ready_at(Ready::next_document(), &events),
-            expected,
-            "{name}"
-        );
-    }
-}
-
-// Covers: a navigation an input started ends when the frame stops loading
-// before a new document begins, as a download does, while a history step
-// waits through the old document stopping for the next one.
-// Owner: page readiness
-#[test]
-fn only_a_started_navigation_ends_when_loading_stops_with_no_new_document() {
-    let download = vec![stopped("child-frame"), stopped(MAIN)];
-    let leaving = vec![
-        stopped(MAIN),
-        lifecycle(MAIN, "next", "init"),
-        stopped(MAIN),
-        lifecycle(MAIN, "next", "load"),
-    ];
-    let cases = [
-        (
-            "started, download",
-            Ready::started(),
-            &download,
-            Some((1, Effect::Stopped)),
-        ),
-        (
-            "history step, download",
-            Ready::next_document(),
-            &download,
-            None,
-        ),
-        (
-            "history step, new document",
-            Ready::next_document(),
-            &leaving,
-            Some((3, Effect::Navigated)),
-        ),
-    ];
-    for (name, ready, events, expected) in cases {
-        assert_eq!(ends_at(ready, events), expected, "{name}");
+    for (case, url, frame, expected) in cases {
+        assert_eq!(url_of(url, frame).await, expected, "{case}");
     }
 }

@@ -6,9 +6,12 @@ use rho_protocol::JobSummary;
 use tokio::sync::{mpsc, watch};
 
 use super::Target;
-use crate::tui::{
-    daemon_events::DaemonView,
-    session_states::{calling, Calling},
+use crate::{
+    app::bot::is_saved_chat,
+    tui::{
+        daemon_events::DaemonView,
+        session_states::{calling, Calling},
+    },
 };
 
 /// Says which sessions of a followed list call.
@@ -37,7 +40,9 @@ impl CallingSessions {
             Target::Attached { session, .. } => Some(session.clone()),
             Target::Unopened | Target::Reconnecting | Target::Ended => None,
         };
-        let now = calling(jobs, open.as_ref());
+        let now = calling(jobs, open.as_ref(), |session, workspace| {
+            is_saved_chat(session.as_str(), workspace)
+        });
         if self.told.as_ref() != Some(&now) {
             let _ = self.views.send(DaemonView::SessionCalls(Some(now.clone())));
             self.told = Some(now);

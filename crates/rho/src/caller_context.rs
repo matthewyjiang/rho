@@ -178,6 +178,9 @@ pub(crate) struct Scope {
 pub(crate) struct ModeCap(pub(crate) PermissionMode);
 
 impl ModeCap {
+    /// What stands in for a mode nobody knows.
+    pub(crate) const STRICTEST: Self = Self(PermissionMode::Plan);
+
     /// Whether a session in `mode` runs within the cap.
     pub(crate) fn allows(self, mode: PermissionMode) -> bool {
         mode.restrictiveness_rank() <= self.0.restrictiveness_rank()
@@ -186,11 +189,11 @@ impl ModeCap {
     /// The cap a wire grant names, `mode`: one this rho does not know is
     /// read as the most restrictive, never as no cap.
     pub(crate) fn from_wire(mode: rho_protocol::PermissionMode) -> Self {
-        Self(PermissionMode::try_from(mode).unwrap_or(PermissionMode::Plan))
+        PermissionMode::try_from(mode).map_or(Self::STRICTEST, Self)
     }
 
     /// The more restrictive of two caps.
-    fn lower(self, other: Self) -> Self {
+    pub(crate) fn lower(self, other: Self) -> Self {
         if other.0.restrictiveness_rank() < self.0.restrictiveness_rank() {
             other
         } else {

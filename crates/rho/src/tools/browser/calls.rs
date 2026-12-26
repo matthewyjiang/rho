@@ -2,6 +2,7 @@
 //! starts, then one function per tool on the session's tabs.
 
 use super::actions::{self, Done};
+use super::crashed::Subject;
 use super::downloads::Started;
 use super::inputs::{Request, TabsRequest};
 use super::recipient::Asks;
@@ -10,10 +11,10 @@ use super::tabs::{execution, show_loading, Held, SessionTabs, Tabs};
 use super::text::{self, Destination, READ_LIMIT};
 use super::{captured, loading, reads, view};
 use crate::browser::config::BrowserConfig;
+use crate::browser::navigation;
 use crate::browser::view::{acted_on, Placed};
-use crate::browser::{connect, navigation};
 use rho_browser::manager::Context;
-use rho_browser::tab::{LoadError, Step, StillLoading};
+use rho_browser::tab::{LoadError, Step, Unfinished};
 use rho_sdk::model::{ImageContent, ToolSpec};
 use rho_sdk::tool::{
     OperationKind, Tool, ToolAsset, ToolContext, ToolError, ToolFuture, ToolInvocation,
@@ -108,11 +109,20 @@ impl Tool for BrowserTool {
             let mut held = self.tabs.hold().await?;
             let before = held.tabs.current().map(str::to_owned);
             let downloads = Started::watch(self.tabs.browser().downloads());
-            let reply = self.run(&mut held, request, &downloads, &context).await;
+            let subject = Subject::of(&request, &held.tabs);
+            let reply = match subject.refused(&held.tabs) {
+                Some(refused) => Err(refused),
+                None => {
+                    let reply = self.run(&mut held, request, &downloads, &context).await;
+                    // Asks the browser about each tab, so its word of a page that
+                    // died meanwhile is here after it.
+                    held.show_tabs().await;
+                    subject.after(reply, &held.tabs)
+                }
+            };
             let placed = reply.as_ref().ok().and_then(|reply| reply.placed.clone());
             let tabs = &held.tabs;
             let card_tab = card_tab.linked(before.as_deref(), tabs.current(), |id| tabs.has(id));
-            held.show_tabs().await;
             // Last to wait, so a call that is dropped before takes no report
             // with it.
             let reply = with_downloads(reply, downloads.told().await);
@@ -347,35 +357,34 @@ async fn navigate(
     };
     drop(loading);
     let dialogs = text::dialogs(&open.take_dialogs());
-    let unconnected = match (&loaded, destination) {
-        (Err(LoadError::Failed(reason)), Destination::Url(url)) if reason == UNCONNECTED => {
-            match (url.host_str(), url.port_or_known_default()) {
-                (Some(host), Some(port)) => Some(connect::explain(host, port).await),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
     if let Err(LoadError::Download) = loaded {
         downloads.expected().await;
         let id = open.id.clone();
+        let result = match open.tab().page().crash() {
+            None => format!("tab {id} stays on the page it showed"),
+            Some(_) => format!("tab {id} still shows none"),
+        };
         let mut text = format!(
-            "{} is a download, not a page, so tab {id} stays on the page it showed.",
+            "{} is a download, not a page, so {result}.",
             text::url(&target)
         );
         with_tab_context(tabs, &held.context, &id, &mut text).await;
         return Ok(Reply::text(text));
     }
-    let still = open.tab().take_still_loading();
+    let unfinished = open.tab().take_unfinished();
     if let Err(error) = loaded {
-        let dialogs = dialogs.as_deref();
-        return Err(navigation_failed(
-            &target,
-            error,
-            unconnected,
-            still,
-            dialogs,
-        ));
+        let shown = match error {
+            // It was dead before, and no page came since.
+            LoadError::TimedOut(_) if open.tab().page().crash().is_some() => None,
+            LoadError::TimedOut(_) => Some(open.url().await),
+            _ => None,
+        };
+        let mut message = navigation_failed(&target, error, unfinished, shown.as_deref()).await;
+        if let Some(dialogs) = dialogs {
+            message.push_str("\n\n");
+            message.push_str(&dialogs);
+        }
+        return Err(execution(message));
     }
     let id = open.id.clone();
     let url = match open.url().await {
@@ -383,8 +392,9 @@ async fn navigate(
         url => url,
     };
     let mut text = format!("Navigated to {}", text::url(&url));
-    if let Some(still) = still {
-        text.push_str(&format!(". {}", loading::is_loading("The page", &still)));
+    if let Some(unfinished) = unfinished {
+        let left_open = loading::left_open("The page", &unfinished).await;
+        text.push_str(&format!(". {left_open}"));
     }
     if let Some(dialogs) = dialogs {
         text.push_str("\n\n");
@@ -440,47 +450,59 @@ async fn with_tab_context(tabs: &mut Tabs, context: &Context, id: &str, text: &m
     }
 }
 
-/// What Chrome reports for a page whose connection rho's proxy did not
-/// make, whatever the reason.
-const UNCONNECTED: &str = "net::ERR_SOCKS_CONNECTION_FAILED";
-
-/// Why navigating to `target` failed. `unconnected` says why the browser
-/// could not connect, when that is why, and `still` what the page waited for.
-fn navigation_failed(
+/// Why navigating to `target` failed, what the page `unfinished` waited for,
+/// and which page the tab shows after a timeout, if any: empty when the browser
+/// did not say.
+async fn navigation_failed(
     target: &str,
     error: LoadError,
-    unconnected: Option<String>,
-    still: Option<StillLoading>,
-    dialogs: Option<&str>,
-) -> ToolError {
-    let mut message = match error {
-        LoadError::TimedOut(limit) => format!(
-            "Navigation to {target} timed out after {} s, and its loading was stopped. Use screenshot or read_page to see what loaded.{}",
-            limit.as_secs(),
-            loading::was_missing(still)
-        ),
-        // Only the browser's check on each load refuses one this way.
-        LoadError::Failed(reason) if reason == "net::ERR_BLOCKED_BY_CLIENT" => format!(
-            "Navigation to {target} was refused: it led to a link-local or cloud-metadata address, which the browser does not load."
-        ),
+    unfinished: Option<Unfinished>,
+    shown: Option<&str>,
+) -> String {
+    match error {
+        LoadError::TimedOut(limit) => {
+            let shown = match shown {
+                None => String::new(),
+                Some(shown) => {
+                    let which = match shown {
+                        "" => String::new(),
+                        shown if shown == target => String::new(),
+                        shown => format!(" The tab shows {}.", text::url(shown)),
+                    };
+                    format!("{which} Use screenshot or read_page to see what loaded.")
+                }
+            };
+            format!(
+                "Navigation to {target} timed out after {} s, and its loading was stopped.{shown}{}",
+                limit.as_secs(),
+                loading::was_missing(unfinished)
+            )
+        }
+        LoadError::NextFailed { from, to, reason } => {
+            loading::next_failed(&from, &to, reason.as_deref()).await
+        }
+        LoadError::Failed(reason) if reason == loading::REFUSED => {
+            format!(
+                "Navigation to {target} was refused: {}.",
+                loading::WHY_REFUSED
+            )
+        }
         // rho's proxy did not make a connection the page needed.
-        LoadError::Failed(reason) if reason == UNCONNECTED => match unconnected {
-            Some(why) => format!("Navigation to {target} failed: {why}."),
-            None => format!("Navigation to {target} failed: the browser could not connect."),
-        },
+        LoadError::Failed(reason) if reason == loading::UNCONNECTED => {
+            match loading::unconnected(target).await {
+                Some(why) => format!("Navigation to {target} failed: {why}."),
+                None => format!("Navigation to {target} failed: the browser could not connect."),
+            }
+        }
         LoadError::Failed(reason) => format!("Navigation to {target} failed: {reason}."),
         LoadError::NoHistory(_)
         | LoadError::Closed
+        | LoadError::Crashed
         | LoadError::Download
         | LoadError::Cdp(_) => {
             format!("Navigation to {target} failed: {error}.")
         }
-    };
-    if let Some(dialogs) = dialogs {
-        message.push_str("\n\n");
-        message.push_str(dialogs);
     }
-    execution(message)
 }
 
 async fn wait(seconds: f64, context: &ToolContext) -> Result<Reply, ToolError> {

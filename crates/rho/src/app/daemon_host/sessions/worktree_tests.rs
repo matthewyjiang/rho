@@ -150,6 +150,7 @@ async fn session_worktree(sessions: &Sessions, workspace: &Path, created_at: u64
         &sessions.worktrees.root,
         workspace,
         crate::worktree::Start::Head,
+        crate::worktree::Allowed::Nothing,
     )
     .await
     .unwrap();

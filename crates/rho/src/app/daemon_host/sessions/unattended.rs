@@ -67,6 +67,7 @@ use crate::{
     caller_context::{CallerContext, ModeCap},
     permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
+    worktree::Allowed,
 };
 
 /// What a session's job keeps of its last opening, to open it again with no
@@ -257,6 +258,17 @@ impl SavedOpening {
         self.project_trust.hooks.is_trusted()
     }
 
+    /// Who lets git start what its repository names, for a worktree of the
+    /// session that rho adds back while it trusts hooks as `trust` says.
+    pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
+        Allowed::to_session(trust, Some(self.permission_mode.0))
+    }
+
+    /// The mode the session was last in.
+    pub(super) fn mode(&self) -> ModeCap {
+        self.permission_mode
+    }
+
     /// The session runs in `mode` now; whether that is news.
     pub(in crate::app::daemon_host) fn set_mode(&mut self, mode: PermissionMode) -> bool {
         std::mem::replace(&mut self.permission_mode, ModeCap(mode)) != ModeCap(mode)
@@ -293,6 +305,14 @@ impl SavedOpening {
     }
 }
 
+impl Sessions {
+    /// The mode session `id` is in, while it is loaded here.
+    pub(super) fn loaded_mode(&self, id: &SessionId) -> Option<PermissionMode> {
+        let session = self.loaded().get(id).cloned()?;
+        Some(mode_of(&session.feed.options()))
+    }
+}
+
 /// The mode `options` say a session is in; the strictest for one this rho
 /// does not know, which no session it runs is in.
 fn mode_of(options: &SessionOptions) -> PermissionMode {
@@ -305,6 +325,14 @@ impl LoadedSession {
     pub(super) fn update_options(&self, options: SessionOptions) {
         self.jobs.set_opening_mode(&self.job, mode_of(&options));
         self.feed.update_options(options);
+    }
+
+    /// The session's agent left plan mode for `mode`, which it gives back.
+    /// Kept on its job at once, as a trigger the agent's next call adds goes
+    /// by it; the options follow as the turn ends.
+    pub(super) fn left_plan(&self, mode: PermissionMode) -> PermissionMode {
+        self.jobs.set_opening_mode(&self.job, mode);
+        mode
     }
 }
 

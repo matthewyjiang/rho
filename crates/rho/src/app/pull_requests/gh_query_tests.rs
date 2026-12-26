@@ -540,7 +540,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         }],
         older_threads: 0,
         merge_methods: vec![MergeMethod::Rebase, MergeMethod::Squash],
-        viewer: Some("rho-bot".to_owned()),
+        viewer: super::super::model::Viewer::Login("rho-bot".to_owned()),
         merged_by: Some("bob".to_owned()),
         merge_commit: Some("9f8e7d6".to_owned()),
         actions: GH_ACTIONS.to_vec(),

@@ -10,9 +10,12 @@
 //! running, as the hub's own watches do. A remote marks an error that
 //! asking again will not change ([`LASTING`]).
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
-use rho_protocol::SessionId;
+use rho_protocol::{ControlFailureKind, SessionId};
 use rmcp::{
     model::{
         CallToolRequest, CallToolRequestParams, ClientRequest, ContentBlock, RequestMetaObject,
@@ -26,7 +29,7 @@ use super::{check_url, Remote};
 use crate::{
     app::{
         mcp_server::lasts::Lasts,
-        session_control::{wait_arguments, Action, WaitResult},
+        session_control::{messaged, wait_arguments, Action, ControlError, WaitResult},
     },
     caller_context::CallerContext,
     tools::mcp::bearer_client::{connect_bearer, BearerError},
@@ -98,7 +101,8 @@ pub(crate) enum RemoteError {
 
 /// Calls `action` with `arguments` on `remote`, as `asked`, for a caller in
 /// `context`, which the remote reads to hold its sessions to the caller's
-/// depth and access. Returns the tool's JSON result.
+/// depth and access. Returns the tool's JSON result. A message whose answer
+/// was lost once it was sent may have arrived, and the error says so.
 pub(crate) async fn call(
     remote: &Remote,
     action: Action,
@@ -109,6 +113,21 @@ pub(crate) async fn call(
     let unreachable = |detail: String| RemoteError::Unreachable {
         server: remote.name.clone(),
         detail,
+    };
+    let message_to = messaged(action, &arguments);
+    let sent = AtomicBool::new(false);
+    let unanswered = |detail: String| match &message_to {
+        Some(session) if sent.load(Ordering::Relaxed) => RemoteError::Failed {
+            server: remote.name.clone(),
+            message: ControlError::MaybeSent {
+                session: session.clone(),
+                why: detail,
+                kind: ControlFailureKind::MachineUnavailable,
+            }
+            .to_string(),
+            lasts: Lasts::ForNow,
+        },
+        Some(_) | None => unreachable(detail),
     };
     let outcome = tokio::time::timeout(CALL_TIMEOUT, async {
         let endpoint = check_url(&remote.url)
@@ -136,6 +155,7 @@ pub(crate) async fn call(
         }
         let options = PeerRequestOptions::no_options().with_meta(RequestMetaObject(meta.into()));
         let params = CallToolRequestParams::new(action.name()).with_arguments(arguments);
+        sent.store(true, Ordering::Relaxed);
         let response = match connection
             .send_request_with_option(
                 ClientRequest::CallToolRequest(CallToolRequest::new(params)),
@@ -178,15 +198,15 @@ pub(crate) async fn call(
                 }
                 Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
             }
-            Ok(_) => Err(unreachable(
+            Ok(_) => Err(unanswered(
                 "it answered tools/call with something other than a tool result".to_owned(),
             )),
-            Err(error) => Err(unreachable(error.to_string())),
+            Err(error) => Err(unanswered(error.to_string())),
         }
     })
     .await;
     outcome.unwrap_or_else(|_| {
-        Err(unreachable(format!(
+        Err(unanswered(format!(
             "no answer within CALL_TIMEOUT ({} s)",
             CALL_TIMEOUT.as_secs()
         )))
@@ -222,3 +242,7 @@ fn text_of(content: &[ContentBlock]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

@@ -27,7 +27,7 @@
 //! does not implement on Android.
 
 use std::{
-    collections::{btree_map::Entry, BTreeMap},
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
     fmt,
     fs::{File, OpenOptions},
     num::NonZeroUsize,
@@ -45,6 +45,38 @@ static HELD: Mutex<BTreeMap<PathBuf, HeldLock>> = Mutex::new(BTreeMap::new());
 struct HeldLock {
     file: File,
     hold: Hold,
+}
+
+/// The sessions open here whose last save wrote their index row too, by lock
+/// file path. Each later save does again, so a row behind its file is one
+/// whose write is about to follow. [`SessionLease`]'s drop takes a session
+/// out before it unlocks it, so none is here that this process doesn't hold.
+///
+/// Apart from [`HELD`], which an open keeps while it waits for the disk:
+/// every list and save takes this one. Take no other lock and touch no file
+/// while holding it.
+static FOLLOWED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// The sessions in [`FOLLOWED`] at one moment.
+pub(super) struct FollowingRows(BTreeSet<PathBuf>);
+
+impl FollowingRows {
+    pub(super) fn now() -> Self {
+        Self(
+            FOLLOWED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        )
+    }
+
+    /// Whether they include session `id` of the workspace `workspace_key`
+    /// names. `session_root` is spelled as this process opens sessions by
+    /// it; under another name of it, none is found.
+    pub(super) fn contains(&self, session_root: &Path, workspace_key: &str, id: &str) -> bool {
+        self.0
+            .contains(&session_root.join(workspace_key).join(lock_file_name(id)))
+    }
 }
 
 /// What this process holds a session's lock for.
@@ -168,6 +200,23 @@ pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
     }))
 }
 
+/// Whether this process holds session `id` open and would share it, as it does
+/// for a subagent's run, but not for a person who reopened the subagent's
+/// session.
+pub(super) fn is_held_shared(session_root: &Path, cwd: &Path, id: &str) -> bool {
+    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    let lock = held.get(&lock_path(session_root, cwd, id));
+    lock.is_some_and(|lock| {
+        matches!(
+            lock.hold,
+            Hold::Open {
+                sharing: Sharing::Shared,
+                ..
+            }
+        )
+    })
+}
+
 /// The lock file of session `id` saved under `cwd`'s workspace.
 fn lock_path(session_root: &Path, cwd: &Path, id: &str) -> PathBuf {
     layout::session_dir_in_root(session_root, cwd).join(lock_file_name(id))
@@ -228,6 +277,12 @@ pub(super) fn acquire(
             (Hold::Delete, _) => Err(in_use(InUseBy::DeletingHere).into()),
         };
     }
+    #[cfg(test)]
+    BEFORE_LOCK_FILE.with(|hook| {
+        if let Some(hook) = &*hook.borrow() {
+            hook();
+        }
+    });
     let dir = layout::ensure_session_dir(session_root, cwd)?;
     let file = OpenOptions::new()
         .create(true)
@@ -288,12 +343,46 @@ impl SessionLease {
         }
     }
 
+    /// Starts a save, before it first writes the session's file.
+    pub(super) fn saving(&self) -> Saving<'_> {
+        Saving {
+            lease: self,
+            wrote_row: false,
+        }
+    }
+
     /// A duplicate of the leased handle, standing in for one a child process
     /// inherits between fork and exec.
     #[cfg(test)]
     pub(crate) fn inherited_handle_for_tests(&self) -> File {
         let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
         held[&self.path].file.try_clone().unwrap()
+    }
+}
+
+/// A save under way. Dropped without [`Self::wrote_row`], as when the save
+/// fails or panics, it takes the session out of [`FOLLOWED`]: a failed save
+/// can still have changed the file. Borrows the lease, so the session can't
+/// close before it ends and be put back after.
+pub(super) struct Saving<'a> {
+    lease: &'a SessionLease,
+    wrote_row: bool,
+}
+
+impl Saving<'_> {
+    pub(super) fn wrote_row(mut self) {
+        self.wrote_row = true;
+    }
+}
+
+impl Drop for Saving<'_> {
+    fn drop(&mut self) {
+        let mut followed = FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.wrote_row {
+            followed.insert(self.lease.path.clone());
+        } else {
+            followed.remove(&self.lease.path);
+        }
     }
 }
 
@@ -335,10 +424,21 @@ impl Drop for SessionLease {
         match remaining {
             Some((holders, sharing)) => lock.get_mut().hold = Hold::Open { holders, sharing },
             None => {
+                FOLLOWED
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(lock.key());
                 let _ = fs2::FileExt::unlock(&lock.remove().file);
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs in an open of this thread, before it first touches the disk.
+    pub(super) static BEFORE_LOCK_FILE: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

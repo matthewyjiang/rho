@@ -146,6 +146,10 @@ mod message_origins;
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
 
+#[cfg(unix)]
+#[path = "support/daemon_linked_bot.rs"]
+mod linked_bot;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
@@ -376,6 +380,11 @@ mod identity;
 #[cfg(unix)]
 #[path = "support/daemon_grants.rs"]
 mod grants;
+
+// Unix: it opens its sessions as `trigger_shell` does.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_mode.rs"]
+mod trigger_mode;
 
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
@@ -882,9 +891,10 @@ fn kill(pid: u32) {
         libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output();
+    if let Err(error) = rho_tui_pty::end_process(pid) {
+        // Not a panic: a test that failed calls this before it says why.
+        eprintln!("could not end process {pid}: {error}");
+    }
 }
 
 #[path = "support/daemon_uploads.rs"]
