@@ -22,7 +22,7 @@ use connection::{open_spelled, OpenIndex};
 mod list;
 pub(super) use list::{
     child_summaries, list_all_when, read_messages, summaries_matching_id_prefix, workplace,
-    Messages,
+    FileCheck, Messages,
 };
 #[cfg(test)]
 pub(super) use list::{list_all_sessions, BEFORE_MESSAGES};
@@ -202,18 +202,23 @@ fn still_saved<T>(
 ) -> Vec<T> {
     drop(connection);
     #[cfg(test)]
-    BEFORE_FILE_CHECK.with(|hook| {
-        if let Some(hook) = &*hook.borrow() {
-            hook();
-        }
-    });
+    before_file_check();
     found.retain(|item| path(item).exists());
     found
 }
 
 #[cfg(test)]
+fn before_file_check() {
+    BEFORE_FILE_CHECK.with(|hook| {
+        if let Some(hook) = &*hook.borrow() {
+            hook();
+        }
+    });
+}
+
+#[cfg(test)]
 thread_local! {
-    static BEFORE_FILE_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+    pub(super) static BEFORE_FILE_CHECK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
         const { std::cell::RefCell::new(None) };
 }
 

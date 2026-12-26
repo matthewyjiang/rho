@@ -7,7 +7,7 @@ use super::{
     list_in_root, owned_in_root, page, retain_listable, CatalogError, Cursor, DEFAULT_PAGE_SIZE,
 };
 use crate::session::{
-    index::{self, BEFORE_MESSAGES},
+    index::{self, BEFORE_FILE_CHECK, BEFORE_MESSAGES},
     layout::session_dir_in_root,
     Session as StoredSession, SessionOrigin, SessionProvenance, SessionSummary, SessionTarget,
 };
@@ -78,7 +78,7 @@ fn following_cursors_lists_each_resumable_session_once() {
             .map(|cursor| Cursor::parse(cursor).unwrap());
         let mut listed_now = store.clone();
         retain_listable(&mut listed_now);
-        let next = page(listed_now, after.as_ref(), DEFAULT_PAGE_SIZE);
+        let next = page(listed_now, after.as_ref(), DEFAULT_PAGE_SIZE, |_| true);
         pages += 1;
         listed.extend(
             next.sessions
@@ -385,4 +385,85 @@ fn a_page_that_lost_sessions_leads_to_the_next() {
 
     assert_eq!((first, second), (vec!["a".to_owned()], Vec::new()));
     assert_eq!((third, end), (vec!["e".to_owned()], None));
+}
+
+// Covers: a list of every workspace looks at the disk for the sessions a page
+// shows and no others; sessions whose transcript is gone are replaced by the
+// ones after them, and never make a page lead on to nothing.
+// Owner: session catalog paging
+#[test]
+fn a_page_looks_only_for_the_sessions_up_to_its_end() {
+    let listed: Vec<_> = (0..8_u64)
+        .map(|n| summary(&n.to_string(), Path::new("/work"), 100 - n, 1))
+        .collect();
+    let two = std::num::NonZeroUsize::new(2).unwrap();
+    let read = |after: Option<&Cursor>, gone: &[&str]| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let page = page(listed.clone(), after, two, |summary| {
+            asked.borrow_mut().push(summary.id.clone());
+            !gone.contains(&summary.id.as_str())
+        });
+        let shown: Vec<_> = page.sessions.into_iter().map(|row| row.id).collect();
+        (
+            shown.join(" "),
+            asked.into_inner().join(" "),
+            page.next_cursor,
+        )
+    };
+
+    let after = |n: usize| Cursor::at(&listed[n]);
+    let expected = |shown: &str, asked: &str, next: Option<usize>| {
+        let next = next.map(|n| after(n).encode());
+        (shown.to_owned(), asked.to_owned(), next)
+    };
+    assert_eq!(
+        read(None, &["1", "2"]),
+        expected("0 3", "0 1 2 3 4", Some(3))
+    );
+    assert_eq!(
+        read(Some(&after(3)), &["6", "7"]),
+        expected("4 5", "4 5 6 7", None)
+    );
+    assert_eq!(
+        read(Some(&after(5)), &["6", "7"]),
+        expected("", "6 7", None)
+    );
+}
+
+// Covers: another process deletes a session after a list of every workspace
+// walked the files and before it answers; the page must not offer it, and
+// shows the next one instead.
+// Owner: session catalog against the session store
+#[test]
+fn a_page_leaves_out_a_session_deleted_while_it_was_listed() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    for id in ["deleted", "kept"] {
+        saved(root.path(), &cwd, id, SessionOrigin::Daemon.into());
+    }
+    index::open_index(root.path())
+        .unwrap()
+        .lock()
+        .unwrap()
+        .execute_batch("update sessions set updated_at = 100 + (id = 'deleted')")
+        .unwrap();
+    let one = std::num::NonZeroUsize::new(1).unwrap();
+    let list = || list_in_root(root.path(), None, None, one).unwrap();
+    let before = list();
+    let transcript = before.sessions[0].path.clone();
+    BEFORE_FILE_CHECK.set(Some(Box::new(move || {
+        std::fs::remove_file(&transcript).unwrap();
+    })));
+    let during = list();
+    BEFORE_FILE_CHECK.set(None);
+
+    let shown = [before, during].map(|page| {
+        let ids: Vec<_> = page.sessions.into_iter().map(|row| row.id).collect();
+        (ids.join(" "), page.next_cursor.is_some())
+    });
+    assert_eq!(
+        shown,
+        [("deleted".to_owned(), true), ("kept".to_owned(), false)]
+    );
 }

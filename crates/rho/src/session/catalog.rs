@@ -107,7 +107,7 @@ fn owned_in_root(
     let folders = folder_check::look(added.map(PathBuf::as_path));
     drop_gone_dirs(&mut children, &folders);
     // Every child, an empty one too: deleting the owner deletes them all.
-    Ok(Some(page(children, after.as_ref(), limit)))
+    Ok(Some(page(children, after.as_ref(), limit, |_| true)))
 }
 
 /// The place `cursor`, a page's `next_cursor`, names.
@@ -129,11 +129,15 @@ fn list_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    let mut page = page(
-        listable_in_root(root, cwd, index::WhenBusy::Answer)?,
-        after.as_ref(),
-        limit,
-    );
+    let summaries = listable(
+        root,
+        cwd,
+        index::WhenBusy::Answer,
+        index::FileCheck::LeftToCaller,
+    )?;
+    // Every session costs a look at the disk, and a page shows a few of them.
+    let is_there = |summary: &SessionSummary| cwd.is_some() || summary.path.exists();
+    let mut page = page(summaries, after.as_ref(), limit, is_there);
     index::read_messages(root, &mut page.sessions, |summary| summary)
         .map_err(CatalogError::Store)?;
     Ok(page)
@@ -147,10 +151,19 @@ pub(super) fn listable_in_root(
     cwd: Option<&Path>,
     when_busy: index::WhenBusy,
 ) -> Result<Vec<SessionSummary>, CatalogError> {
+    listable(root, cwd, when_busy, index::FileCheck::Every)
+}
+
+fn listable(
+    root: &Path,
+    cwd: Option<&Path>,
+    when_busy: index::WhenBusy,
+    check: index::FileCheck,
+) -> Result<Vec<SessionSummary>, CatalogError> {
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
-    let mut summaries = saved_in_root(root, cwd, when_busy)?;
+    let mut summaries = saved_in_root(root, cwd, when_busy, check)?;
     retain_listable(&mut summaries);
     Ok(summaries)
 }
@@ -161,9 +174,10 @@ fn saved_in_root(
     root: &Path,
     cwd: Option<&Path>,
     when_busy: index::WhenBusy,
+    check: index::FileCheck,
 ) -> Result<Vec<SessionSummary>, CatalogError> {
     let Some(cwd) = cwd else {
-        return person_facing::list_all(root, when_busy, index::Messages::LeftOut)
+        return person_facing::list_all(root, when_busy, index::Messages::LeftOut, check)
             .map_err(CatalogError::Store);
     };
     // In the form a session's workspace is saved under.
@@ -214,22 +228,24 @@ fn drop_gone_dirs(summaries: &mut [SessionSummary], folders: &folder_check::Look
     }
 }
 
-/// The page of at most `limit` of the `summaries` after `after`, newest
-/// first.
+/// The page of at most `limit` of the `summaries` after `after` that
+/// `is_there` keeps, newest first. Asks it only of those up to the page's end.
 fn page(
     mut summaries: Vec<SessionSummary>,
     after: Option<&Cursor<'_>>,
     limit: NonZeroUsize,
+    is_there: impl Fn(&SessionSummary) -> bool,
 ) -> CatalogPage {
-    let limit = limit.get();
     summaries.retain(|summary| after.is_none_or(|after| after.precedes(summary)));
     summaries.sort_by(|left, right| Cursor::at(left).cmp_list_order(&Cursor::at(right)));
-    let next_cursor = summaries
-        .get(limit)
-        .map(|_| Cursor::at(&summaries[limit - 1]).encode());
-    summaries.truncate(limit);
+    let mut rest = summaries.into_iter().filter(is_there);
+    let sessions: Vec<_> = rest.by_ref().take(limit.get()).collect();
+    let next_cursor = rest
+        .next()
+        .and(sessions.last())
+        .map(|last| Cursor::at(last).encode());
     CatalogPage {
-        sessions: summaries,
+        sessions,
         next_cursor,
     }
 }

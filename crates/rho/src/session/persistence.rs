@@ -919,7 +919,12 @@ fn list_session_summaries_by_scan(dir: &Path, cwd: &Path) -> anyhow::Result<Vec<
 
 pub(super) fn session_file_stats(path: &Path) -> (Option<i64>, Option<i64>) {
     let stats_path = resolve_transcript_path(path).unwrap_or_else(|| path.to_path_buf());
-    let Ok(metadata) = fs::metadata(stats_path) else {
+    file_stats(fs::metadata(stats_path).ok().as_ref())
+}
+
+/// The size and the time of the last change an index row keeps of a transcript.
+pub(super) fn file_stats(metadata: Option<&fs::Metadata>) -> (Option<i64>, Option<i64>) {
+    let Some(metadata) = metadata else {
         return (None, None);
     };
     let file_size = Some(clamp_u64_to_i64(metadata.len()));

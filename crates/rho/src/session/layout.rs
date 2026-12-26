@@ -41,6 +41,11 @@ impl SessionUnit {
                 dir: path.to_path_buf(),
             });
         }
+        Self::from_file(path)
+    }
+
+    /// The unit whose transcript `path` names, without a look at the disk.
+    fn from_file(path: &Path) -> Option<Self> {
         if is_folder_transcript(path) {
             return Some(Self::Folder {
                 dir: path.parent()?.to_path_buf(),
@@ -52,6 +57,24 @@ impl SessionUnit {
             });
         }
         None
+    }
+
+    /// As [`Self::from_path`] for `entry` of a workspace's directory, with what
+    /// a look at the transcript told, if it could be looked at. One look for
+    /// each: the directory's listing says what kind of entry it is.
+    pub(super) fn from_entry(entry: &fs::DirEntry) -> Option<(Self, Option<fs::Metadata>)> {
+        let path = entry.path();
+        let unit = if is_dir_entry(entry) {
+            Self::Folder { dir: path }
+        } else {
+            Self::from_file(&path)?
+        };
+        let transcript = fs::metadata(unit.transcript_path()).ok();
+        let is_saved = match unit {
+            Self::Folder { .. } => transcript.as_ref().is_some_and(fs::Metadata::is_file),
+            Self::LegacyFile { .. } => true,
+        };
+        is_saved.then_some((unit, transcript))
     }
 
     pub(super) fn transcript_path(&self) -> PathBuf {
@@ -149,6 +172,14 @@ impl SessionUnit {
 /// Resolves a workspace entry or transcript path to the session JSONL file.
 pub(super) fn resolve_transcript_path(path: &Path) -> Option<PathBuf> {
     SessionUnit::from_path(path).map(|unit| unit.transcript_path())
+}
+
+/// Whether `entry` is a directory, or a link to one.
+pub(super) fn is_dir_entry(entry: &fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+        Ok(_) | Err(_) => entry.path().is_dir(),
+    }
 }
 
 /// A folder name or the stem of a legacy transcript, without probing disk.

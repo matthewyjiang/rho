@@ -69,6 +69,15 @@ pub(in crate::session) enum Messages {
     LeftOut,
 }
 
+/// Whose transcripts a list of every workspace checks to be still there, once
+/// it read the rows.
+#[derive(Clone, Copy)]
+pub(in crate::session) enum FileCheck {
+    Every,
+    /// None, for a caller that checks those it shows.
+    LeftToCaller,
+}
+
 /// The sessions of the rows `filter`, a `where` clause or nothing, selects.
 ///
 /// In no order, for the caller to sort once it released `connection`: a row
@@ -200,7 +209,12 @@ pub(super) fn sort_newest_first(summaries: &mut [SessionSummary]) {
 pub(in crate::session) fn list_all_sessions(
     session_root: &Path,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    list_all_when(session_root, WhenBusy::Answer, Messages::Whole)
+    list_all_when(
+        session_root,
+        WhenBusy::Answer,
+        Messages::Whole,
+        FileCheck::Every,
+    )
 }
 
 /// Lists sessions across every workspace under `session_root`.
@@ -212,6 +226,7 @@ pub(in crate::session) fn list_all_when(
     session_root: &Path,
     when_busy: WhenBusy,
     messages: Messages,
+    check: FileCheck,
 ) -> anyhow::Result<Vec<SessionSummary>> {
     let behind = reconcile_to_list(session_root, ReconcileScope::All, when_busy)?;
     let index = open_spelled(session_root)?;
@@ -227,7 +242,15 @@ pub(in crate::session) fn list_all_when(
         [],
         behind.as_deref(),
     )?;
-    let summaries = still_saved(connection, summaries, |summary| &summary.path);
+    let summaries = match check {
+        FileCheck::Every => still_saved(connection, summaries, |summary| &summary.path),
+        FileCheck::LeftToCaller => {
+            drop(connection);
+            #[cfg(test)]
+            super::before_file_check();
+            summaries
+        }
+    };
     Ok(one_row_per_file(summaries))
 }
 

@@ -24,10 +24,11 @@ use std::{
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 use super::super::{
+    layout::is_dir_entry,
     lease::FollowingRows,
     persistence::{
-        read_session_cwd, session_dir_in_root, session_file_stats, summarize_session_file,
-        workspace_key, SessionUnit,
+        file_stats, read_session_cwd, session_dir_in_root, session_file_stats,
+        summarize_session_file, workspace_key, SessionUnit,
     },
     SessionIndexRecord,
 };
@@ -336,9 +337,9 @@ fn scan_sessions(
     is_followed: impl Fn(&IndexKey) -> bool,
 ) -> anyhow::Result<Vec<ScannedSession>> {
     let mut scanned = Vec::new();
-    let is_current = |key: &IndexKey, transcript: &Path| {
+    let is_current = |key: &IndexKey, transcript: &Path, looked: Option<&fs::Metadata>| {
         indexed_files.get(key).is_some_and(|indexed| {
-            let (file_size, file_mtime) = session_file_stats(transcript);
+            let (file_size, file_mtime) = file_stats(looked);
             indexed_record_belongs_to_workspace(session_root, key, indexed)
                 && (indexed.is_current(transcript, file_size, file_mtime)
                     || indexed.stands_while_followed(transcript) && is_followed(key))
@@ -357,10 +358,11 @@ fn scan_sessions(
                 return Ok(scanned);
             }
             for entry in fs::read_dir(session_root)? {
-                let workspace_dir = entry?.path();
-                if !workspace_dir.is_dir() {
+                let entry = entry?;
+                if !is_dir_entry(&entry) {
                     continue;
                 }
+                let workspace_dir = entry.path();
                 let Some(workspace_key) = workspace_dir
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -401,7 +403,7 @@ fn sessions_on_disk(
             &dir,
             workspace_key,
             |id| ids.contains(id),
-            |_, _| false,
+            |_, _, _| false,
             &mut scanned,
         )?;
     }
@@ -414,15 +416,16 @@ fn scan_workspace_dir(
     dir: &Path,
     expected_workspace_key: &str,
     wanted: impl Fn(&str) -> bool,
-    is_current: impl Fn(&IndexKey, &Path) -> bool,
+    is_current: impl Fn(&IndexKey, &Path, Option<&fs::Metadata>) -> bool,
     scanned: &mut Vec<ScannedSession>,
 ) -> anyhow::Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let Some(unit) = SessionUnit::from_path(&path) else {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) if !dir.is_dir() => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let Some((unit, looked)) = SessionUnit::from_entry(&entry?) else {
             continue;
         };
         let Some(id) = unit.id() else {
@@ -433,7 +436,7 @@ fn scan_workspace_dir(
         }
         let transcript = unit.transcript_path();
         let key = (expected_workspace_key.to_owned(), id);
-        if is_current(&key, &transcript) {
+        if is_current(&key, &transcript, looked.as_ref()) {
             scanned.push(ScannedSession { key, to_read: None });
             continue;
         }

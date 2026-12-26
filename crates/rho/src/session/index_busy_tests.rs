@@ -13,7 +13,7 @@ use super::{
     list_all_sessions, list_all_when, list_workspace_sessions, open_index, open_spelled,
     read_messages,
     reconcile::{finish_later_write, reconcile_to_list, ReconcileScope, WhenBusy},
-    Messages,
+    FileCheck, Messages,
 };
 
 /// A failure bound for a list, which must not wait at all.
@@ -220,7 +220,13 @@ fn messages_read_after_the_list_fit_the_sessions_it_shows() {
 
     let index = open_index(root.path()).unwrap();
     let writer = index.lock().unwrap();
-    let mut shown = list_all_when(root.path(), WhenBusy::Answer, Messages::LeftOut).unwrap();
+    let mut shown = list_all_when(
+        root.path(),
+        WhenBusy::Answer,
+        Messages::LeftOut,
+        FileCheck::Every,
+    )
+    .unwrap();
     writer
         .execute_batch(
             "update sessions set last_user_message = 'saved since', message_count = 9,

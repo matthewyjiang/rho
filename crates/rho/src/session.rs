@@ -751,7 +751,7 @@ impl Session {
 
     pub(crate) fn list_all_in_root(session_root: &Path) -> anyhow::Result<Vec<SessionSummary>> {
         let (when_busy, messages) = (index::WhenBusy::Answer, index::Messages::Whole);
-        person_facing::list_all(session_root, when_busy, messages)
+        person_facing::list_all(session_root, when_busy, messages, index::FileCheck::Every)
     }
 
     #[cfg(test)]

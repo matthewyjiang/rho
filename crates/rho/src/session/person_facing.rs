@@ -21,8 +21,9 @@ pub(super) fn list_all(
     session_root: &Path,
     when_busy: index::WhenBusy,
     messages: index::Messages,
+    check: index::FileCheck,
 ) -> anyhow::Result<Vec<SessionSummary>> {
-    let mut sessions = index::list_all_when(session_root, when_busy, messages)?;
+    let mut sessions = index::list_all_when(session_root, when_busy, messages, check)?;
     keep(session_root, &mut sessions);
     Ok(sessions)
 }

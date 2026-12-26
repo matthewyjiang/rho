@@ -48,6 +48,7 @@ impl BatchDelete<'_> {
             self.session_root,
             index::WhenBusy::Wait,
             index::Messages::LeftOut,
+            index::FileCheck::Every,
         )? {
             self.synced_workspaces.insert(workspace_key(&row.cwd));
             let session = ResolvedSession {
