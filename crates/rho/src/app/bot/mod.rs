@@ -40,6 +40,7 @@ mod approvals;
 mod backlog;
 mod chat;
 mod connection;
+mod continuity;
 mod discord;
 mod folders;
 mod history;

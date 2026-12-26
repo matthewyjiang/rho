@@ -95,15 +95,21 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         assert!(host.invoke(proposal()).await.is_err());
     }
     assert_eq!(fake.said(), ["<@3> @everyone hi"]);
-    let world = fake.world();
-    let (channel, body) = &world.posted[0];
-    assert_eq!(*channel, CHANNEL);
+    let (channel, body) = fake.world().posted[0].clone();
+    assert_eq!(channel, CHANNEL);
     assert_eq!(
         body["allowed_mentions"],
         json!({"parse":[], "users":["3"], "replied_user":false})
     );
     assert!(body.get("message_reference").is_none());
     assert_eq!(body["enforce_nonce"], true);
+
+    fake.owner_exchange(&bots).await;
+    let before = fake.said();
+    BotSession::Chat(chat.clone()).turn_began(Asker::Other);
+    assert!(chat.take_exchanges().is_some());
+    assert!(host.invoke(proposal()).await.is_err());
+    assert_eq!(fake.said(), before);
 }
 
 fn id(session: &str) -> SessionId {

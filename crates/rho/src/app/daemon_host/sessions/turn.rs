@@ -639,7 +639,9 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    let owner = matches!(asker, Asker::Owner);
+    let owner = matches!(asker, Asker::Owner)
+        && author == wire::PromptAuthor::Person
+        && written_by.is_none();
     view.session.bot_turn_began(runtime, asker)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
@@ -691,6 +693,9 @@ async fn run_turn(
     if author != wire::PromptAuthor::Person && !matches!(command, PromptCommand::StartWorkflow(_)) {
         anyhow::bail!(client_rejected());
     }
+    let private = owner
+        && matches!(origin, super::t3_wake::PromptOrigin::Other)
+        && matches!(command, PromptCommand::Turn { .. });
     let turn = match command {
         PromptCommand::Turn {
             input: model,
@@ -746,11 +751,7 @@ async fn run_turn(
     };
     let _owner_turn = match &view.session.bot {
         Some(BotSession::Chat(chat))
-            if owner
-                && matches!(origin, super::t3_wake::PromptOrigin::Other)
-                && turn.origin.is_none()
-                && turn.calls.is_empty()
-                && turn.model == turn.display =>
+            if private && turn.calls.is_empty() && turn.model == turn.display =>
         {
             let cancel = cancel.clone();
             let stopping = stopping.clone();
@@ -762,6 +763,13 @@ async fn run_turn(
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
+    let _context = match &view.session.bot {
+        Some(BotSession::Chat(chat)) if private => {
+            let chat = chat.clone();
+            Some(runtime.first_request(move || chat.take_exchanges()))
+        }
+        _ => None,
+    };
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {

@@ -86,6 +86,97 @@ fn text(said: &str) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(vec![said]))
 }
 
+// Covers: a private follow-up loses the delivered options, or the next
+// request sees them again through history or a repeated cue.
+// Owner: daemon bot turn
+#[tokio::test]
+async fn discord_follow_up_reaches_only_the_next_private_owner_request() {
+    use super::super::test_sessions::{insert, opened};
+
+    let provider = scripted([text("ok"), text("ok"), text("ok")]);
+    let root = TempDir::new().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let home = fake.home();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
+    let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
+    let mut chat = opened(
+        &sessions,
+        &root,
+        Load::Waking,
+        provider.clone(),
+        /*parent*/ None,
+    )
+    .await;
+    bots.set_chat(&chat.id).unwrap();
+    chat.engine
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .as_rho_mut()
+        .unwrap()
+        .enable_host_prompt_for_tests(root.path());
+    chat.bot = Some(bots.session_in(BotPlace::Chat, &chat.id));
+    let session = insert(&sessions, chat);
+    fake.owner_exchange(&bots).await;
+    for (asker, question) in [
+        (Asker::Other, "background"),
+        (Asker::Owner, "what about the second one?"),
+        (Asker::Owner, "thanks"),
+    ] {
+        let with = OpenWith::of_open(&session, CallerContext::ROOT);
+        let by = Some(PromptedBy::Person);
+        let Ok(Entered::Started(turn)) = sessions.start_turn(
+            &session,
+            &mut session.turn(),
+            &with,
+            /*key*/ None,
+            /*limit*/ None,
+            by,
+        ) else {
+            panic!("expected idle chat")
+        };
+        let task = TurnTask {
+            session: session.clone(),
+            turn,
+            stopping: sessions.stopping.clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
+        };
+        let input = Prompt {
+            person: UserInput::text(question),
+            context: Default::default(),
+        };
+        let end = task
+            .spawn(
+                input,
+                wire::PromptAuthor::Person,
+                marks::Sender::Person,
+                /*written_by*/ None,
+                asker,
+            )
+            .await
+            .unwrap();
+        assert_eq!(end, TurnEnd::Completed);
+    }
+    let requests = provider.recorded_requests();
+    assert_eq!(requests.len(), 3);
+    let messages = &requests[1].messages;
+    let Some(Message::ModelContext(context)) = messages.last() else {
+        panic!("missing Discord context")
+    };
+    assert!(context.contains("ferry or the train?") && context.contains("45 minutes"));
+    assert!(serde_json::to_string(messages)
+        .unwrap()
+        .contains("what about the second one?"));
+    for other in [&requests[0], &requests[2]] {
+        assert!(!serde_json::to_string(&other.messages)
+            .unwrap()
+            .contains("ferry"));
+    }
+    assert_eq!(fake.said().len(), 1);
+}
+
 // Covers: an asker who hears nothing when the model posts nothing or fails,
 // what it wrote or why it failed told to the channel, and an @ that came
 // during a turn lost

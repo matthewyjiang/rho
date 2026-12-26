@@ -259,7 +259,7 @@ pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedS
     session
 }
 
-async fn opened(
+pub(super) async fn opened(
     sessions: &Sessions,
     root: &TempDir,
     load: Load,

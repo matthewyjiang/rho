@@ -393,6 +393,7 @@ impl ChannelSession {
         let left = POSTS - turn.posts;
         drop(turn);
         if let Some(ask) = ask {
+            bots.delivered(*channel, &self.0.session, ask, &post.text);
             bots.answered(*channel, ask);
         }
         let whole = match post.whole {
