@@ -5,6 +5,7 @@
 //! files. Unknown keys are rejected so a typo cannot silently disable a hook.
 
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -337,12 +338,12 @@ pub(super) fn read_entries(
 
     let document = toml_text::spanned(contents)
         .ok_or_else(|| HookConfigError::at_file(path, "the file could not be read"))?;
-    let mut entries: Vec<ReadEntry> = Vec::new();
+    let mut entries = Vec::new();
+    let mut accepted = BTreeSet::new();
     for (index, table) in raw.hook.into_iter().enumerate() {
         let read = entry(path, contents, &document, index).and_then(|hook| {
             let id = hook.id.get_ref().trim();
-            let mut hooks = entries.iter().filter_map(|(_, read)| read.as_ref().ok());
-            if hooks.any(|existing| existing.id == id) {
+            if accepted.contains(id) {
                 return Err(HookConfigError::at_hook(
                     path,
                     id,
@@ -350,7 +351,9 @@ pub(super) fn read_entries(
                     "duplicate hook ID in this file",
                 ));
             }
-            validate(path, contents, hook, source, project_root, canonical_tools)
+            let hook = validate(path, contents, hook, source, project_root, canonical_tools)?;
+            accepted.insert(hook.id.clone());
+            Ok(hook)
         });
         let read = read.map_err(|error| HookConfigError {
             missing: missing_without(&table),

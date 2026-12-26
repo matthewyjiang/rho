@@ -124,13 +124,37 @@ fn a_save_may_leave_a_wrong_entry_only_as_it_was() {
             Err(None),
         ),
     ];
-    for (case, before, after, written, expected) in cases {
-        let before = before.map(|hooks| file(&hooks));
+    let cases = cases.map(|(case, before, after, written, expected)| {
+        (
+            case,
+            before.map(|hooks| file(&hooks)),
+            file(&after),
+            written,
+            expected,
+        )
+    });
+    let nan = |hook| file(&[other, hook]).replacen("\"1s\"", "nan", 1);
+    for (case, before, after, written, expected) in cases.into_iter().chain([
+        (
+            "an unchanged NaN stays",
+            Some(nan(wrong)),
+            nan(right),
+            vec!["a"],
+            Ok(()),
+        ),
+        (
+            "a NaN changes to infinity",
+            Some(nan(wrong)),
+            nan(right).replace("nan", "inf"),
+            vec!["a"],
+            refused("b"),
+        ),
+    ]) {
         // Every line moves, which no wrong entry is judged by.
         let save = HooksSave {
             before: before.as_deref(),
             edited: &EditedHooks {
-                text: format!("# Edited.\n{}", file(&after)),
+                text: format!("# Edited.\n{after}"),
                 written: written.into_iter().map(str::to_owned).collect(),
             },
         };

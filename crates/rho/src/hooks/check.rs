@@ -59,7 +59,9 @@ impl HooksSave<'_> {
             let Err(error) = read else {
                 continue;
             };
-            let same = unchanged.iter().position(|before| *before == table);
+            let same = unchanged
+                .iter()
+                .position(|before| same_table(before, &table));
             match same.filter(|_| !is_written) {
                 // Each one before excuses one after, so a copy of it is new.
                 Some(index) => drop(unchanged.swap_remove(index)),
@@ -68,6 +70,21 @@ impl HooksSave<'_> {
         }
         Ok(())
     }
+}
+
+/// TOML allows NaN even inside arrays and tables. Ordinary equality would
+/// reject an untouched entry containing one and accept a change in zero's sign.
+fn same_table(a: &toml::Table, b: &toml::Table) -> bool {
+    fn same(a: &toml::Value, b: &toml::Value) -> bool {
+        use toml::Value::{Array, Float, Table};
+        match (a, b) {
+            (Float(a), Float(b)) => a.to_bits() == b.to_bits(),
+            (Table(a), Table(b)) => same_table(a, b),
+            (Array(a), Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+            _ => a == b,
+        }
+    }
+    a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))
 }
 
 #[cfg(test)]
