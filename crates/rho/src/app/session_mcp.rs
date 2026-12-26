@@ -83,8 +83,8 @@ impl SessionMcp {
                 let hint = hints.get(&tool.remote_name).copied();
                 McpToolInfo::new(
                     &tool.remote_name,
-                    filter.map(|filter| filter.only_reads(&tool.remote_name)),
-                    hint.unwrap_or(tool.read_only_hint),
+                    /*read_only*/ filter.map(|filter| filter.only_reads(&tool.remote_name)),
+                    /*read_only_hint*/ hint.unwrap_or(tool.read_only_hint),
                 )
             });
             answer.tools = Some(tools.collect());

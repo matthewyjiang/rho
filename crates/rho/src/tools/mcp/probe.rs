@@ -124,8 +124,8 @@ pub(crate) async fn probe(
                 .map(|(name, definition)| {
                     McpToolInfo::new(
                         served.redact(name),
-                        Some(server.tools.only_reads(name)),
-                        definition.read_only_hint,
+                        /*read_only*/ Some(server.tools.only_reads(name)),
+                        /*read_only_hint*/ definition.read_only_hint,
                     )
                 })
                 .collect();
