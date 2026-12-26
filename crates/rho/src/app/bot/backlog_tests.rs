@@ -73,7 +73,7 @@ async fn channel_writers_keep_their_avatars() {
     let bots = fake.in_channel().await;
     fake.wrote(201, OWNER, CHANNEL, "one");
     let mut event = fake.at(202, JOHN, CHANNEL);
-    let ask = ask(202, None, JOHN, Level::Ask);
+    let ask = ask(202, /*thread*/ None, JOHN, Level::Ask);
     let before = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
     let hash = "0123456789abcdef0123456789abcdef";
     {
@@ -88,6 +88,7 @@ async fn channel_writers_keep_their_avatars() {
         messages[0]["author"]["avatar"] = json!(hash);
     }
     bots.hear(event);
+    bots.hear(fake.server());
     let after = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
     assert_eq!(after.prompt, before.prompt);
     let origin = serde_json::to_value(after.origin).unwrap();
@@ -113,7 +114,7 @@ async fn channel_writers_keep_their_avatars() {
         messages[0]["author"]["avatar"] = json!([hash]);
         messages[1]["webhook_id"] = json!("42");
     }
-    let next = super::super::test_support::ask(203, None, JOHN, Level::Ask);
+    let next = super::super::test_support::ask(203, /*thread*/ None, JOHN, Level::Ask);
     let after = bots.read_ask(CHANNEL, &next).await.unwrap().unwrap();
     let origin = serde_json::to_value(after.origin).unwrap();
     for message in origin["messages"].as_array().unwrap() {

@@ -151,12 +151,18 @@ impl Bots {
                 if with_channels.any(|with| with == *id) {
                     live.changed.insert(*id);
                 }
-                let known = LiveServer {
-                    name: cleaned(name),
-                    role: server.role_of(discord.account),
-                    avatars: super::backlog::MemberAvatars::new(*id),
-                };
-                live.servers.insert(*id, known);
+                let role = server.role_of(discord.account);
+                live.servers
+                    .entry(*id)
+                    .and_modify(|known| {
+                        known.name = cleaned(name);
+                        known.role = role;
+                    })
+                    .or_insert_with(|| LiveServer {
+                        name: cleaned(name),
+                        role,
+                        avatars: super::backlog::MemberAvatars::new(*id),
+                    });
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
