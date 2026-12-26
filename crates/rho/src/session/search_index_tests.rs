@@ -8,7 +8,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     app::row_locations,
-    session::{search_scope::Reader, Session},
+    session::{
+        search_dates::{Date, Period},
+        search_scope::Reader,
+        Session,
+    },
 };
 
 struct MigrationWait {
@@ -972,6 +976,37 @@ fn a_search_looks_sessions_up_instead_of_reading_them_all() {
         assert!(
             !reads.is_empty() && reads.iter().all(|step| step.starts_with("SEARCH")),
             "{sql}: {plan:?}"
+        );
+    }
+}
+
+// Covers: a search of the current session alone must not read a row for each
+// match in all other sessions, of which a large store has many.
+// Owner: search index SQLite schema.
+#[test]
+fn a_search_of_one_session_reads_no_others_messages() {
+    let root = TempDir::new().unwrap();
+    let connection = open(root.path()).unwrap();
+    let period = Period::new(Some(Date::Second(0)), None, &chrono::Utc).unwrap();
+
+    for period in [None, period] {
+        let matches = crate::session::search::current_matches(period);
+        let plan: Vec<String> = connection
+            .prepare(&format!(
+                "explain query plan {matches} select * from matches"
+            ))
+            .unwrap()
+            .query_map(["word", "session"], |row| row.get("detail"))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let reads: Vec<_> = plan
+            .iter()
+            .filter(|step| step.starts_with("SEARCH e ") || step.starts_with("SCAN e "))
+            .collect();
+        assert!(
+            !reads.is_empty() && reads.iter().all(|step| step.ends_with("(session=?)")),
+            "{plan:?}"
         );
     }
 }

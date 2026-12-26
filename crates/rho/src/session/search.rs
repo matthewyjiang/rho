@@ -492,6 +492,22 @@ fn search(
 
 pub(super) const CURRENT_KEY_SQL: &str = "select key from files where id=?1 order by key limit 1";
 
+/// The table `matches`: the messages of session ?2 that match ?1. It looks the
+/// session's messages up first: FTS5 doesn't know a match's session, and to
+/// read it means a row, with its text, for each match in all sessions.
+pub(super) fn current_matches(period: Option<Period>) -> String {
+    let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
+    // Materialized so SQLite cannot flatten bm25() into the window query. `+`
+    // keeps FTS5 from running the match again for each message.
+    format!(
+        "with matches as materialized (
+            select rowid, bm25(evidence_fts) as score from evidence_fts
+            where evidence_fts match ?1 and +evidence_fts.rowid in (
+                select e.rowid from evidence e where e.session=?2 and {period_sql})
+        )"
+    )
+}
+
 /// Pages the current session's matching messages rather than session groups:
 /// there is only one session, so a two-excerpt group would hide the rest.
 /// Each saved display message is one hit; repeated text is a repeated turn.
@@ -515,15 +531,7 @@ fn search_current(
     let session: Option<String> = connection
         .query_row(CURRENT_KEY_SQL, [asked.current], |row| row.get(0))
         .optional()?;
-    let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
-    // Materialized so SQLite cannot flatten bm25() into the window query.
-    let matches = format!(
-        "with matches as materialized (
-            select e.rowid, bm25(evidence_fts) as score
-            from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
-            where evidence_fts match ?1 and e.session=?2 and {period_sql}
-        )"
-    );
+    let matches = current_matches(period);
     let mut statement = connection.prepare(&format!(
         "{matches} select rowid, count(*) over() from matches
          order by score, rowid limit ?3 offset ?4"
