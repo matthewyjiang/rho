@@ -144,12 +144,12 @@ send = Button(Text("Send"), action=Event("send", {rows: $/rows, which: $/which})
     assert_eq!(titles(&told), ["Store", "Log", "Deploy", "Left", "Right"]);
 }
 
-// Covers: a button that is an answer itself, or whose controls settle no
-// part, must answer the part it stands in, and in a list that of its own
-// row; a text of two fields must not answer a part that may be empty
+// Covers: a button that is a choice itself, or sends no marked part's
+// control, must answer the part it stands in, and in a list that of its own
+// row; one that sends an empty field or a text of two must answer none
 // Owner: surface host
 #[test]
-fn a_button_answers_its_own_part_and_an_ambiguous_text_none() {
+fn a_button_answers_its_own_part_only_when_the_press_is_the_answer() {
     let express = r#"$/rows = [{id: "a", title: "A"}, {id: "b", title: "B"}]
 root = Column([list, plan, note, x, y, both])
 list = List(_template($/rows, row))
@@ -163,14 +163,17 @@ note = TextField("Note", $/note)
 x = Collapsible("X", x_field, actions=[mix], waits=true)
 mix = Button(Text("Mix"), action=Event("mix", {said: formatString("${/x} ${/note}")}))
 x_field = TextField("X", $/x)
-y = Collapsible("Y", y_field, waits=true)
+y = Collapsible("Y", y_field, actions=[save], waits=true)
+save = Button(Text("Save"), action=Event("save", {y: $/y}))
 y_field = TextField("Y", $/y)
 both = Button(Text("Both"), action=Event("both", {said: formatString("${/x} ${/y}")}))"#;
     let cases = [
         ("yes", json!({"id": "b", "note": "fine"}), "A Plan X Y"),
         ("no", json!({"id": "b", "note": ""}), "A Plan X Y"),
         ("ok", json!({"note": "soon"}), "A B X Y"),
-        ("mix", json!({"said": "one two"}), "A B Plan Y"),
+        ("mix", json!({"said": "one two"}), "A B Plan X Y"),
+        ("save", json!({"y": ""}), "A B Plan X Y"),
+        ("save", json!({"y": "two"}), "A B Plan X"),
         ("both", json!({"said": "one "}), "A B Plan X Y"),
     ];
     for (button, context, left) in cases {
@@ -180,7 +183,7 @@ both = Button(Text("Both"), action=Event("both", {said: formatString("${/x} ${/y
             "sourceComponentId": button, "name": button, "context": context,
         }});
         host.act("board", &action, /*data_model*/ None).unwrap();
-        assert_eq!(titles(&told).join(" "), left, "{button}");
+        assert_eq!(titles(&told).join(" "), left, "{action}");
     }
 }
 

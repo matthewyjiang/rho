@@ -5,10 +5,11 @@
 //! It is counted from the surfaces as they are, never kept apart from them,
 //! so an item goes with the part that shows it. All that is kept is what
 //! the person answered: an action answers the parts whose controls it sends
-//! filled in, or the one its button stands in, at once, until the turn that
-//! took the action ends. If a part is still there then, it waits again. The
-//! session's job hears every count ([`SurfaceHost::follow`]) and knows which
-//! items are new (`app::daemon_host::jobs`'s `registry_waiting.rs`).
+//! filled in, or the one a button that sends none stands in, at once, until
+//! the turn that took the action ends. If a part is still there then, it
+//! waits again. The session's job hears every count
+//! ([`SurfaceHost::follow`]) and knows which items are new
+//! (`app::daemon_host::jobs`'s `registry_waiting.rs`).
 
 use std::collections::HashSet;
 
@@ -153,8 +154,8 @@ impl State {
     /// The person did `action` on `surface`, whose answers came from
     /// `origin`. Answers, and returns, the innermost marked part around each
     /// control that gave one, unless it could have come from elsewhere too.
-    /// The part around the button is answered where pressing it was an
-    /// answer, or no control's part was.
+    /// The part around the button is answered where pressing it was a
+    /// choice, or the event reads no control in a marked part.
     ///
     /// When the action does not say which item of a template its button
     /// stands in, the first that still waits is taken for it: the count is
@@ -178,7 +179,8 @@ impl State {
                 settles.push(part.item.id.clone());
             }
         }
-        if origin.pressed || settles.is_empty() {
+        let marked = |place| parts.iter().any(|part| part.holds.contains(place));
+        if origin.pressed || !origin.reads.iter().any(marked) {
             let around = |part: &&Part| match &origin.button {
                 Some(button) => part.holds.contains(button),
                 None => source_of(action)
