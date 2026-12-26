@@ -343,11 +343,7 @@ async fn the_answers_row_never_holds_a_password() {
     const PASSWORD: &str = "hunter2";
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon_with("tool-call", &UNLOAD_SOON).await;
-    let setup = SessionSetup {
-        idle_wake: IdleWake::Turn,
-        ..drawing()
-    };
-    let session = sandbox.new_session_with_setup(&client, setup).await;
+    let session = sandbox.new_session_with_setup(&client, drawing()).await;
     let (mut follower, _) = follow(&sandbox, &session).await;
     let form = json!({
         "id": CALL,
@@ -368,7 +364,12 @@ go = Button(Text("Sign in"), action=Event("sign_in", {login: $/login}))"#,
     let path = sandbox.session_dir(&session).unwrap().join("session.jsonl");
     let saved = std::fs::read_to_string(&path).unwrap();
     std::fs::write(path, saved.replace("shortText", "obscured")).unwrap();
-    let (mut follower, _) = follow(&sandbox, &session).await;
+    let setup = SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..drawing()
+    };
+    let (mut follower, _) =
+        Follower::attach_with_setup(&sandbox, &session, Vec::new(), None, setup).await;
     follower.read_until(call_is(ToolStatus::Completed)).await;
 
     let action = json!({
