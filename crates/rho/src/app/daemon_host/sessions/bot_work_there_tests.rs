@@ -16,8 +16,7 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
     };
     let question = json!([{"id": 0, "ask": {"kind": "question", "title": "", "questions": []}}]);
     let no = json!([]);
-    let over = |answer: Option<String>| Looked::Over(answer.into());
-    let green = || over(Some("All green.".to_owned()));
+    let green = || Looked::Over(WorkEnd::Answered("All green.".to_owned()));
     for (state, done, outcome, inputs, went_on_after, seen) in [
         (Running, false, None, &no, None, Looked::Goes),
         (Idle, false, None, &no, None, Looked::Goes),
@@ -65,7 +64,7 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
             Some(answer()),
             &no,
             Some("t1"),
-            Looked::Unsure(WorkEnd::Stopped),
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Interrupted)),
         ),
         (
             Interrupted,
@@ -73,7 +72,7 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
             None,
             &no,
             None,
-            Looked::Unsure(WorkEnd::Stopped),
+            Looked::Unsure(WorkEnd::Stopped(WorkStop::Interrupted)),
         ),
         (
             JobState::Cancelled,
@@ -81,7 +80,7 @@ fn only_work_that_ran_to_its_end_has_an_answer() {
             Some(TurnOutcome::Cancelled),
             &no,
             None,
-            over(None),
+            Looked::Over(WorkEnd::Stopped(WorkStop::Cancelled)),
         ),
     ] {
         let at: WaitResult = serde_json::from_value(json!({
@@ -128,10 +127,10 @@ fn an_end_first_seen_in_another_stream_is_read_again() {
     let green = || WorkEnd::Answered("All green.".to_owned());
     for (state, text, end, is_held) in [
         (Completed, "All green.", green(), true),
-        (Completed, "", WorkEnd::Stopped, true),
-        (Failed, "", WorkEnd::Stopped, true),
+        (Completed, "", WorkEnd::Stopped(WorkStop::NoAnswer), true),
+        (Failed, "", WorkEnd::Stopped(WorkStop::NoAnswer), true),
         // No Rho wakes that one again.
-        (Cancelled, "", WorkEnd::Stopped, false),
+        (Cancelled, "", WorkEnd::Stopped(WorkStop::NoAnswer), false),
     ] {
         let mut last = LastLook::default();
         // Each stream of a session that isn't loaded there is a new one.
@@ -178,7 +177,7 @@ fn only_work_whose_first_turn_waits_can_be_called_off() {
 // Owner: pure unit
 #[test]
 fn an_end_counts_once_it_stayed_so_with_that_machine_there() {
-    let unsure = || Some(Looked::Unsure(WorkEnd::Stopped));
+    let unsure = || Some(Looked::Unsure(WorkEnd::Stopped(WorkStop::Unknown)));
     let start = Instant::now();
     let mut held = Unsure::default();
     let mut at = |minutes: u32, looked| {

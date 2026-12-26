@@ -186,7 +186,7 @@ Rho captures the original message when you send it. **Editing or deleting the Di
 
 New work runs in a new worktree in **Supervised** mode even if your private chat defaults to Bypass. Writes and commands still need their own approval in the worker session. Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
 
-Other people in the channel can read a new worker's outcome. Private information can get out with it. If you write in that session yourself, the bot announces that you took over and hears no more of it.
+Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
 ## What it remembers
 
