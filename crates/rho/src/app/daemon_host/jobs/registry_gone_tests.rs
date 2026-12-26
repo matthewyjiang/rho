@@ -187,3 +187,24 @@ async fn a_removal_nobody_waits_for_still_ends() {
         drop(hanging);
     }
 }
+
+// Covers: a session refused once it had opened, or a worktree deleted after
+// its session, is answered while the job's file is still there, so a daemon
+// killed right after lists the job again.
+// Owner: daemon job registry.
+#[tokio::test]
+async fn forgetting_a_job_whose_worktree_went_waits_for_its_file() {
+    let fixture = Fixture::new().await;
+    // Kept as deleted, as one with a worktree is.
+    fixture.gate.fail_once();
+    assert!(fixture.forget().await);
+    let hanging = fixture.gate.hang(None);
+
+    let mut forgotten = Box::pin(fixture.registry.forget_without_worktree(&fixture.job));
+
+    let answered = forgotten.as_mut().now_or_never().is_some();
+    assert_eq!((answered, fixture.known()), (false, (false, false)));
+    drop(hanging);
+    forgotten.await;
+    assert_eq!(fixture.on_disk(), None);
+}

@@ -258,7 +258,7 @@ impl Sessions {
         let Some(why) = kept else {
             let error = undo(error, made).await;
             // The delete kept it for the worktree.
-            self.jobs.forget_without_worktree(job);
+            self.jobs.forget_without_worktree(job).await;
             return error;
         };
         let stays = made.map(|made| {

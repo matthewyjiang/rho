@@ -919,7 +919,7 @@ async fn a_delete_is_answered_once_a_later_daemon_knows_of_it() {
         later.files_away(&id);
         let found = later.get(&job).map(|job| job.presence);
         worktree.close().unwrap();
-        later.forget_without_worktree(&job);
+        later.forget_without_worktree(&job).await;
         assert_eq!(
             (while_stuck, found, later.list()),
             ((false, 0), kept, vec![])

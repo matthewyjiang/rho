@@ -372,7 +372,7 @@ impl Sessions {
             });
         }
         if let Some(job) = job {
-            self.jobs.forget_without_worktree(&job.id);
+            self.jobs.forget_without_worktree(&job.id).await;
         }
         // Git may give the session's next worktree the name this file has,
         // and the folder must not read as that one.

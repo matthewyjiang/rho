@@ -187,8 +187,13 @@ impl JobRegistry {
     }
 
     /// Forgets job `id` if its session was deleted and its worktree is gone.
-    /// Call as [`Self::forget_session`], or before any session can open.
-    pub(in crate::app::daemon_host) fn forget_without_worktree(&self, id: &JobId) {
+    /// Call as [`Self::forget_session`], or before any session can open. The
+    /// job is gone from the disk once the future resolves: await it before
+    /// answering that the session or its worktree is gone.
+    pub(in crate::app::daemon_host) fn forget_without_worktree(
+        &self,
+        id: &JobId,
+    ) -> impl Future<Output = ()> + Send + 'static {
         let mut jobs = self.lock();
         let deleted = |job: &JobRecord| {
             job.presence == Presence::Deleted
@@ -199,6 +204,8 @@ impl JobRegistry {
         if jobs.get(id).is_some_and(deleted) {
             self.forget(&mut jobs, id);
         }
+        drop(jobs);
+        self.saved(id)
     }
 
     /// Nothing is saved under `session`.

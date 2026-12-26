@@ -510,7 +510,7 @@ impl Sessions {
                     return None;
                 }
                 let report = self.prune_worktree(&record, prune, act).await;
-                self.jobs.forget_without_worktree(job);
+                self.jobs.forget_without_worktree(job).await;
                 report?
             }
             Target::Unowned(unowned) => {
