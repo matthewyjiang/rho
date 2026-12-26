@@ -22,7 +22,8 @@ chrono = { version = "0.4", default-features = false }
 # `schema/forge-adapter.json`).
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value` keeps an answer as text until its request reads it (`client`).
+serde_json = { version = "1", features = ["raw_value"] }
 # Names the wrong field in a forge adapter's answer (`forge_adapter`).
 serde_path_to_error = "0.1"
 thiserror = "2"

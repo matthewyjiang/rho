@@ -1,17 +1,17 @@
 //! The connection's outgoing queue, the one writer that drains it, and the
 //! duty to answer each request handed to the service through it.
 
-use serde_json::Value;
 use tokio::{
     io::AsyncWrite,
     sync::{mpsc, watch, OwnedSemaphorePermit},
 };
 
 use crate::forward::notification;
-use crate::jsonrpc::CompressionContext;
+use crate::jsonrpc::{CompressionContext, JSONRPC_VERSION};
 use crate::methods::{DaemonStoppingNotification, DaemonStoppingParams};
 use crate::server_answers::Answers;
 use crate::server_backlog::{Backlog, Counted, Unread};
+use crate::server_codec::Encoded;
 use crate::server_compression::{notification_context, Compressing};
 use crate::server_connection::CLOSE_GRACE;
 use crate::server_in_flight::Unanswered;
@@ -37,6 +37,39 @@ pub(crate) struct Outbox {
     pub(crate) backlog: Backlog,
 }
 
+/// The answer to one request, its result already text.
+pub(crate) struct Reply {
+    /// As [`Response::id`].
+    pub(crate) id: Option<RequestId>,
+    pub(crate) outcome: Result<Encoded, RpcError>,
+}
+
+impl Reply {
+    /// The reply as its line, without the newline, as
+    /// [`Message::into_line`] writes a [`Response`].
+    fn into_line(self) -> Vec<u8> {
+        let Self { id, outcome } = self;
+        match outcome {
+            // Around the result in its own buffer: a second one of the same
+            // size is a fresh mapping for a long answer.
+            Ok(Encoded(mut line)) => {
+                let id = serde_json::to_string(&id).expect("a request id always serializes");
+                line.insert_str(
+                    0,
+                    &format!(r#"{{"jsonrpc":"{JSONRPC_VERSION}","id":{id},"result":"#),
+                );
+                line.push('}');
+                line.into_bytes()
+            }
+            Err(error) => Message::Response(Response {
+                id,
+                outcome: Err(error),
+            })
+            .into_line(),
+        }
+    }
+}
+
 /// The connection's writer is gone.
 #[derive(Debug)]
 pub(crate) struct WriterGone;
@@ -53,34 +86,34 @@ impl Outbox {
         self.queue.send(outgoing).map_err(|_| WriterGone)
     }
 
-    /// Queues `response`, which shares compression context with the rest of
+    /// Queues `reply`, which shares compression context with the rest of
     /// the stream or not.
     pub(crate) fn respond(
         &self,
-        response: Response,
+        reply: Reply,
         context: CompressionContext,
     ) -> Result<(), WriterGone> {
-        self.send(Outgoing::Response(self.answer(response, context)))
+        self.send(Outgoing::Response(self.answer(reply, context)))
     }
 
     /// [`Self::respond`], discarded once the connection closes; `credits`
     /// are the producer's until it is written.
     pub(crate) fn respond_while_connected(
         &self,
-        response: Response,
+        reply: Reply,
         context: CompressionContext,
         credits: Vec<OwnedSemaphorePermit>,
     ) -> Result<(), WriterGone> {
         self.send(Outgoing::WhileConnected(
-            self.answer(response, context),
+            self.answer(reply, context),
             credits,
         ))
     }
 
     /// Encoded here rather than by the writer: decoded, a small answer takes
     /// over ten times the memory while it waits.
-    fn answer(&self, response: Response, context: CompressionContext) -> Answer {
-        let mut line = Message::Response(response).into_line();
+    fn answer(&self, reply: Reply, context: CompressionContext) -> Answer {
+        let mut line = reply.into_line();
         line.shrink_to_fit();
         let unread = self
             .backlog
@@ -119,7 +152,7 @@ pub(crate) enum Outgoing {
     /// The answer to the connection's hello, after which everything is
     /// compressed when it holds a slot to.
     Hello {
-        answer: Response,
+        answer: Reply,
         compressing: Option<Compressing>,
     },
 }
@@ -183,21 +216,21 @@ impl Responder {
         self
     }
 
-    pub(crate) fn send(mut self, outcome: Result<Value, RpcError>) {
+    pub(crate) fn send(mut self, outcome: Result<Encoded, RpcError>) {
         self.answer(outcome);
     }
 
-    fn answer(&mut self, outcome: Result<Value, RpcError>) {
+    fn answer(&mut self, outcome: Result<Encoded, RpcError>) {
         if let Some(id) = self.id.take() {
             // Fails only once the writer is gone; then nobody can hear it.
-            let response = Response {
+            let reply = Reply {
                 id: Some(id),
                 outcome,
             };
             let _ = match &mut self.delivery {
-                Delivery::Drain => self.outbox.respond(response, self.context),
+                Delivery::Drain => self.outbox.respond(reply, self.context),
                 Delivery::WhileConnected(credits) => self.outbox.respond_while_connected(
-                    response,
+                    reply,
                     self.context,
                     std::mem::take(credits),
                 ),
@@ -238,10 +271,7 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
                 compressing: slot,
             } => {
                 compressing = slot;
-                (
-                    Message::Response(answer).into_line(),
-                    CompressionContext::Shared,
-                )
+                (answer.into_line(), CompressionContext::Shared)
             }
             Outgoing::Response(answer) => {
                 _unread = answer.unread;
@@ -288,3 +318,7 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "server_outbox_tests.rs"]
+mod tests;

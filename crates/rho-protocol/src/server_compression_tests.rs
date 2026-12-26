@@ -9,10 +9,11 @@ use tokio::{
 
 use super::*;
 use crate::methods::*;
-use crate::server_outbox::{write_messages, Outbox, Outgoing};
+use crate::server_codec::Encoded;
+use crate::server_outbox::{write_messages, Outbox, Outgoing, Reply};
 use crate::{
     serve_connection, BuildId, Client, CredentialStoreKind, CredentialStoreStatus, DaemonInfo,
-    HandshakeOptions, MessageWriter, ProtocolVersion, RequestId, Response, RestartCost, Service,
+    HandshakeOptions, MessageWriter, ProtocolVersion, RequestId, RestartCost, Service,
     SettingsService, StoreSelectedBy, PROTOCOL_VERSION,
 };
 
@@ -250,9 +251,9 @@ fn credential_bearing_messages_are_sealed() {
 #[tokio::test]
 async fn a_sealed_answer_is_a_frame_of_its_own() {
     static ONE: Slots = Slots::new(1);
-    let answer = |id| Response {
+    let answer = |id| Reply {
         id: Some(RequestId::Number(id)),
-        outcome: Ok(json!({"text": "words every answer shares"})),
+        outcome: Ok(Encoded(r#"{"text":"words every answer shares"}"#.into())),
     };
     for (sealed, frames) in [
         (CompressionContext::Sealed, 3),

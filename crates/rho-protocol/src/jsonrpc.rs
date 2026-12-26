@@ -6,10 +6,10 @@
 //! `AsyncRead`/`AsyncWrite` half, so the same code runs over a Unix socket, a
 //! pipe, or an in-memory duplex in tests.
 
-use std::fmt;
+use std::{fmt, ops::Range, string::FromUtf8Error};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{value::RawValue, Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::ErrorCode;
@@ -23,7 +23,7 @@ use crate::ErrorCode;
 /// than chunking the message.
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
-const JSONRPC_VERSION: &str = "2.0";
+pub(crate) const JSONRPC_VERSION: &str = "2.0";
 
 /// Identifier that pairs a response with its request.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -262,6 +262,64 @@ impl Message {
     pub(crate) fn into_line(self) -> Vec<u8> {
         serde_json::to_vec(&self.into_value()).expect("a serde_json::Value always serializes")
     }
+}
+
+/// The JSON text of a result, in the line it arrived in.
+#[derive(Debug)]
+pub(crate) struct ResultText {
+    line: String,
+    result: Range<usize>,
+}
+
+impl ResultText {
+    pub(crate) fn get(&self) -> &str {
+        &self.line[self.result.clone()]
+    }
+}
+
+impl From<Value> for ResultText {
+    fn from(result: Value) -> Self {
+        let line = result.to_string();
+        Self {
+            result: 0..line.len(),
+            line,
+        }
+    }
+}
+
+/// The id and the result of `line`, a response that succeeded, with the
+/// result left as its text. Gives back every other line, which
+/// [`Message::parse`] reads, or says why it cannot.
+pub(crate) fn parse_result(line: Vec<u8>) -> Result<(i64, ResultText), Vec<u8>> {
+    /// Fails at the first member such a response does not have, so little of
+    /// a notification is read twice.
+    #[derive(Deserialize)]
+    struct Line<'a> {
+        jsonrpc: &'a str,
+        id: i64,
+        #[serde(borrow)]
+        result: &'a RawValue,
+        #[serde(default, deserialize_with = "refuse", rename = "method")]
+        _method: (),
+        #[serde(default, deserialize_with = "refuse", rename = "error")]
+        _error: (),
+    }
+    fn refuse<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+        Err(serde::de::Error::custom("not a response that succeeded"))
+    }
+    let line = String::from_utf8(line).map_err(FromUtf8Error::into_bytes)?;
+    let Some((id, result)) = serde_json::from_str::<Line<'_>>(&line)
+        .ok()
+        .filter(|parsed| parsed.jsonrpc == JSONRPC_VERSION)
+        .map(|parsed| {
+            let result = parsed.result.get();
+            let start = result.as_ptr() as usize - line.as_ptr() as usize;
+            (parsed.id, start..start + result.len())
+        })
+    else {
+        return Err(line.into_bytes());
+    };
+    Ok((id, ResultText { line, result }))
 }
 
 /// A line that is not a valid JSON-RPC 2.0 message.

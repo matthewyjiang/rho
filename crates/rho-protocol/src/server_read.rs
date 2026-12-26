@@ -28,11 +28,11 @@ use crate::{
     server_effect::Effect,
     server_host::{Caller, HostService},
     server_in_flight::Calls,
-    server_outbox::{Outbox, Outgoing, Responder},
+    server_outbox::{Outbox, Outgoing, Reply, Responder},
     server_route::{Connection, Route},
     server_session_order::SessionOrder,
     server_streams, ConnectionId, DaemonInfo, ErrorCode, FrameError, Message, MessageReader,
-    Request, Response, RpcError, SessionId,
+    ParseError, Request, Response, RpcError, SessionId,
 };
 
 /// How a connection runs a call it read ([`ServiceCall::schedule`]).
@@ -110,7 +110,7 @@ where
             Err(error @ FrameError::LineTooLong { .. }) => {
                 // Best effort: tell the peer why the connection is closing.
                 let _ = outbox.respond(
-                    Response {
+                    Reply {
                         id: None,
                         outcome: Err(RpcError::new(ErrorCode::InvalidRequest, error.to_string())),
                     },
@@ -179,7 +179,7 @@ where
                         let outcome = encode_result::<HelloQueried>(&answer);
                         // An answer that could not be sent switches nothing.
                         let compressing = compressing.filter(|_| outcome.is_ok());
-                        let answer = Response {
+                        let answer = Reply {
                             id: Some(id),
                             outcome,
                         };
@@ -235,7 +235,7 @@ where
                         };
                         if !matches!(id, crate::RequestId::Number(_)) {
                             let _ = outbox.respond_while_connected(
-                                Response {
+                                Reply {
                                     id: bounded_id(id),
                                     outcome: Err(RpcError::new(
                                         ErrorCode::InvalidRequest,
@@ -274,7 +274,7 @@ where
                             "uploads require numeric request ids",
                         );
                         (
-                            Response {
+                            Reply {
                                 // Preserve correlation unless echoing the ID would itself
                                 // exceed the reply body budget.
                                 id: bounded_id(id),
@@ -312,7 +312,7 @@ where
                     }
                     Ok(Route::Detach(SessionDetachParams { session })) => {
                         forwarders.detach(&session);
-                        let response = Response {
+                        let response = Reply {
                             id: Some(id),
                             outcome: encode_result::<SessionDetach>(&SessionDetachResponse {}),
                         };
@@ -320,7 +320,7 @@ where
                     }
                     // A refusal can quote the request's params.
                     Err(error) => {
-                        let response = Response {
+                        let response = Reply {
                             id: Some(id),
                             outcome: Err(error),
                         };
@@ -331,7 +331,7 @@ where
             // Clients send no notifications and the daemon sends no
             // requests, so neither needs a reply.
             Ok(Message::Notification(_) | Message::Response(_)) => continue,
-            Err(error) => (error.to_response(), CompressionContext::Shared),
+            Err(error) => (refusal(&error), CompressionContext::Shared),
         };
         // A send fails only once the writer is gone, which the next
         // iteration observes.
@@ -450,4 +450,13 @@ impl Drop for LeaveOnDrop {
 // exceed the transfer response envelope.
 fn bounded_id(id: crate::RequestId) -> Option<crate::RequestId> {
     crate::methods::check_upload_body(&id).ok().map(|()| id)
+}
+
+/// The reply to a line that `error` says is no message.
+fn refusal(error: &ParseError) -> Reply {
+    let Response { id, outcome } = error.to_response();
+    Reply {
+        id,
+        outcome: Err(outcome.expect_err("a parse error is answered with an error")),
+    }
 }

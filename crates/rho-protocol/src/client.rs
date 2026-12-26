@@ -18,6 +18,7 @@ use tokio::{
 };
 
 use crate::compression_switch::Switch;
+use crate::jsonrpc::{parse_result, ResultText};
 use crate::methods::*;
 use crate::{
     jsonrpc, BuildId, ErrorCode, FrameError, Message, MessageReader, MessageWriter, ParseError,
@@ -558,7 +559,7 @@ impl Client {
     /// arrived.
     pub async fn request<M: Method>(&self, params: &M::Params) -> Result<M::Result, ClientError> {
         let result = self.request_observed::<M>(params, None).await?;
-        serde_json::from_value(result).map_err(|source| ClientError::DecodeResult {
+        serde_json::from_str(result.get()).map_err(|source| ClientError::DecodeResult {
             method: M::NAME,
             source,
         })
@@ -568,7 +569,7 @@ impl Client {
         &self,
         params: &M::Params,
         observe: Option<ObserveResult>,
-    ) -> Result<Value, ClientError> {
+    ) -> Result<ResultText, ClientError> {
         let method = M::NAME;
         if let Some(feature) =
             M::required_feature(params).filter(|feature| !self.daemon_features().contains(feature))
@@ -660,17 +661,17 @@ enum Pending {
 }
 
 // Observe a success even if the caller left before the response arrived.
-type ObserveResult = Box<dyn FnOnce(&Value) + Send + Sync>;
+type ObserveResult = Box<dyn FnOnce(&ResultText) + Send + Sync>;
 
 /// One request awaiting its response.
 struct Waiter {
     observe: Option<ObserveResult>,
     method: &'static str,
-    reply: Option<oneshot::Sender<Result<Value, ClientError>>>,
+    reply: Option<oneshot::Sender<Result<ResultText, ClientError>>>,
 }
 
 impl Waiter {
-    fn answer(self, outcome: Result<Value, RpcError>) {
+    fn answer(self, outcome: Result<ResultText, RpcError>) {
         let method = self.method;
         if let (Some(observe), Ok(value)) = (self.observe, &outcome) {
             observe(value);
@@ -712,7 +713,7 @@ impl Shared {
     }
 
     /// Answers request `id`; a response to no pending request is dropped.
-    fn resolve(&self, id: i64, outcome: Result<Value, RpcError>) {
+    fn resolve(&self, id: i64, outcome: Result<ResultText, RpcError>) {
         let waiter = match &mut *self.lock() {
             Pending::Open(waiters) => waiters.remove(&id),
             Pending::Closed(_) => None,
@@ -795,10 +796,19 @@ async fn read_messages<R: AsyncRead + Unpin>(
     // compressed.
     let mut hello = Some(offer);
     let reason = loop {
-        let line = match reader.read_line().await {
+        let mut line = match reader.read_line().await {
             Ok(Some(line)) => line,
             Ok(None) | Err(_) => break None,
         };
+        if hello.is_none() {
+            line = match parse_result(line) {
+                Ok((id, result)) => {
+                    shared.resolve(id, Ok(result));
+                    continue;
+                }
+                Err(line) => line,
+            };
+        }
         let message = Message::parse(&line);
         if let Some(offer) = hello.take() {
             if let Err(error) = follow_compression(&mut reader, &message, &offer) {
@@ -809,7 +819,7 @@ async fn read_messages<R: AsyncRead + Unpin>(
             Ok(Message::Response(Response {
                 id: Some(RequestId::Number(id)),
                 outcome,
-            })) => shared.resolve(id, outcome),
+            })) => shared.resolve(id, outcome.map(ResultText::from)),
             Ok(Message::Response(Response {
                 id: None,
                 outcome: Err(error),

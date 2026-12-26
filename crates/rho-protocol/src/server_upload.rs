@@ -7,7 +7,7 @@ use tokio::{sync::Mutex, task::JoinSet};
 
 use crate::methods::*;
 use crate::{
-    server_codec::{encode_result, unsupported},
+    server_codec::{encode_result, unsupported, Encoded},
     server_outbox::Responder,
     Caller, ErrorCode, HostService, RpcError, Service,
 };
@@ -182,7 +182,7 @@ impl UploadCall {
         params: Value,
         host: &impl UploadService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         match self {
             Self::Begin => {
                 let params = decode::<UploadBegin>(params)?;

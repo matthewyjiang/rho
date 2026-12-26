@@ -16,7 +16,7 @@ use crate::{
     host_streams::{HostStreamWriter, HostStreams, StreamPacing},
     login_relay::LoginStream,
     server_bot::BotService,
-    server_codec::{decode_params, encode_result, unsupported},
+    server_codec::{decode_params, encode_result, unsupported, Encoded},
     server_control::ControlService,
     server_device::{DeviceCall, DeviceService},
     server_host_forge::{ForgeCall, ForgeService},
@@ -184,7 +184,7 @@ impl Caller {
     pub(crate) fn answer<M: Method>(
         &self,
         answer: Result<M::Result, RpcError>,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         encode_result::<M>(&self.settle(answer)?)
     }
 
@@ -723,7 +723,7 @@ impl HostCall {
         self,
         host: &impl HostService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         match self {
             Self::GuestCreate(params) => {
                 encode_result::<GuestCreate>(&host.guest_create(caller, params).await?)

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_codec::{decode_params, unsupported},
+    server_codec::{decode_params, unsupported, Encoded},
     server_host::Caller,
     ErrorCode, RpcError,
 };
@@ -378,7 +378,7 @@ impl MeshCall {
         self,
         mesh: &impl MeshService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         let call = caller.clone();
         match self {
             Self::LinkCode(params) => {

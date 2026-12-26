@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_codec::{decode_params, unsupported},
+    server_codec::{decode_params, unsupported, Encoded},
     server_host::Caller,
     ErrorCode, RpcError,
 };
@@ -124,7 +124,11 @@ impl FsCall {
     }
 
     /// Runs the call, which `caller` made, returning its answer.
-    pub(crate) async fn run(self, fs: &impl FsService, caller: Caller) -> Result<Value, RpcError> {
+    pub(crate) async fn run(
+        self,
+        fs: &impl FsService,
+        caller: Caller,
+    ) -> Result<Encoded, RpcError> {
         let call = caller.clone();
         match self {
             Self::Look(params) => call.answer::<FsLook>(fs.look(caller, params).await),

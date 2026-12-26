@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{Client, ClientError, Write};
-use crate::{methods::*, ErrorCode, Message, Request, RequestId};
+use crate::{jsonrpc::ResultText, methods::*, ErrorCode, Message, Request, RequestId};
 
 /// A user-selected file. `open` must perform background I/O and check the
 /// selection's identity. Report a changed source as an I/O error by EOF.
@@ -111,7 +111,8 @@ impl Client {
         params: &M::Params,
         observe: Option<super::ObserveResult>,
     ) -> Result<M::Result, UploadError> {
-        let value = self.request_observed::<M>(params, observe).await?;
+        let answer = self.request_observed::<M>(params, observe).await?;
+        let value = serde_json::from_str(answer.get()).map_err(|_| UploadError::InvalidResponse)?;
         if !upload_object(&value) {
             return Err(UploadError::InvalidResponse);
         }
@@ -145,8 +146,9 @@ impl Client {
             upload: OnceLock::new(),
         });
         let pending = abort.clone();
-        let observe = Box::new(move |answer: &serde_json::Value| {
-            if let Some(id) = UploadId::in_message(answer) {
+        let observe = Box::new(move |answer: &ResultText| {
+            let answer = serde_json::from_str(answer.get()).ok();
+            if let Some(id) = answer.as_ref().and_then(UploadId::in_message) {
                 let _ = pending.upload.set(id);
             }
         });

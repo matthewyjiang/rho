@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_codec::{decode_params, unsupported},
+    server_codec::{decode_params, unsupported, Encoded},
     server_host::Caller,
     ErrorCode, RpcError,
 };
@@ -78,7 +78,7 @@ impl GitCall {
         self,
         git: &impl GitService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         let call = caller.clone();
         match self {
             Self::Repos(params) => call.answer::<GitRepos>(git.repos(caller, params).await),

@@ -12,7 +12,7 @@ use crate::{
     server::Service,
     server_bot::BotCall,
     server_browser::BrowserCall,
-    server_codec::{decode_params, encode_result, unsupported},
+    server_codec::{decode_params, encode_result, unsupported, Encoded},
     server_control::ControlService as _,
     server_global_files::GlobalFilesCall,
     server_host::{Caller, HostCall, HostService as _},
@@ -28,7 +28,7 @@ use crate::{
 
 /// A call's handler, ready to poll. On the heap, so nothing that awaits it
 /// grows with the handler.
-pub(crate) type Answer<'a> = Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send + 'a>>;
+pub(crate) type Answer<'a> = Pin<Box<dyn Future<Output = Result<Encoded, RpcError>> + Send + 'a>>;
 
 /// The answer of the future `handler` makes, encoded as `M`'s result.
 ///
@@ -51,7 +51,7 @@ where
 /// closure for the reason [`answer`] does.
 fn boxed<'a, F>(call: impl FnOnce() -> F) -> Answer<'a>
 where
-    F: Future<Output = Result<Value, RpcError>> + Send + 'a,
+    F: Future<Output = Result<Encoded, RpcError>> + Send + 'a,
 {
     Box::pin(call())
 }

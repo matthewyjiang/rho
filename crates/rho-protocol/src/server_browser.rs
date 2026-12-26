@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::methods::*;
 use crate::{
     server::Service,
-    server_codec::{decode_params, encode_result},
+    server_codec::{decode_params, encode_result, Encoded},
     ConnectionId, ErrorCode, RpcError,
 };
 
@@ -83,7 +83,7 @@ impl BrowserCall {
         self,
         service: &Svc,
         from: ConnectionId,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         match self {
             Self::FrameAck(params) => {
                 encode_result::<BrowserFrameAck>(&service.ack_browser_frame(params).await?)

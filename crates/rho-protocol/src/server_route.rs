@@ -11,7 +11,7 @@ use crate::{
     host_streams::HostStreams,
     server::Service,
     server_calls::ServiceCall,
-    server_codec::{decode_params, encode},
+    server_codec::{decode_params, error_data},
     server_compression::{self, Compressing, SLOTS},
     server_host::Caller,
     server_settings::WatchRequest,
@@ -305,7 +305,7 @@ impl Connection {
             );
             return Err(
                 RpcError::new(ErrorCode::VersionMismatch, mismatch.to_string())
-                    .with_data(encode(&mismatch)?),
+                    .with_data(error_data(&mismatch)?),
             );
         }
         let offer = server_compression::offer(params.as_ref());

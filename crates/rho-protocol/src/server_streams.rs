@@ -19,7 +19,7 @@ use crate::{
     },
     server::Service,
     server_bot::BotService as _,
-    server_codec::encode_result,
+    server_codec::{encode_result, Encoded},
     server_host::{Caller, HostService as _},
     server_linked::{not_found, LinkedService as _},
     server_outbox::Responder,
@@ -272,7 +272,7 @@ async fn runtime_login<Svc: Service>(
 /// Answers a login that `started` with its encoded response, then
 /// forwards its prompt and end through `forwarders`.
 fn relay_started_login(
-    started: Result<(LoginId, serde_json::Value, LoginStream), RpcError>,
+    started: Result<(LoginId, Encoded, LoginStream), RpcError>,
     responder: Responder,
     forwarders: &Arc<Forwarders>,
 ) {

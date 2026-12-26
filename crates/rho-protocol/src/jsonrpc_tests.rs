@@ -82,3 +82,54 @@ async fn read_line_enforces_max_line_bytes() {
         writer.await.unwrap();
     }
 }
+
+// Covers: a client that leaves an answer as text reads the same id and
+// result as one that parses the whole line, and hands every line that is not
+// a plain success, such as an error or a notification, to that parser.
+// Owner: protocol framing.
+#[test]
+fn only_a_response_that_succeeded_is_left_as_text() {
+    for (line, taken) in [
+        (
+            r#"{"jsonrpc":"2.0","id":7,"result":{"b":1,"a":[2.5,"x"]}}"#,
+            true,
+        ),
+        (r#"{"id":7,"jsonrpc":"2.0","result":null}"#, true),
+        (
+            r#"{"jsonrpc":"2.0","id":7,"result":{},"later":{"a":1}}"#,
+            true,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":1,"message":"m"}}"#,
+            false,
+        ),
+        (r#"{"jsonrpc":"2.0","id":7,"result":1,"error":null}"#, false),
+        (
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":1,"message":"m"}}"#,
+            false,
+        ),
+        (r#"{"jsonrpc":"2.0","id":"7","result":1}"#, false),
+        (r#"{"jsonrpc":"2.0","id":7,"result":1,"result":2}"#, false),
+        (
+            r#"{"jsonrpc":"2.0","method":"rho/event","params":{"result":1}}"#,
+            false,
+        ),
+        (r#"{"jsonrpc":"2.0","id":7,"method":"m","result":1}"#, false),
+        (r#"{"jsonrpc":"1.0","id":7,"result":1}"#, false),
+        (r#"{"jsonrpc":"2.0","id":7}"#, false),
+        (r#"{"jsonrpc":"2.0","id":7,"result":1} x"#, false),
+    ] {
+        let text = parse_result(line.into()).map(|(id, result)| {
+            Message::Response(Response {
+                id: Some(RequestId::Number(id)),
+                outcome: Ok(serde_json::from_str(result.get()).unwrap()),
+            })
+        });
+        let expected = if taken {
+            Ok(Message::parse(line.as_bytes()).unwrap())
+        } else {
+            Err(line.as_bytes().to_vec())
+        };
+        assert_eq!(text, expected, "{line}");
+    }
+}

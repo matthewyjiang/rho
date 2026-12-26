@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_codec::{decode_params, unsupported},
+    server_codec::{decode_params, unsupported, Encoded},
     server_host::Caller,
     ErrorCode, RpcError,
 };
@@ -122,7 +122,7 @@ impl ShellCall {
         self,
         shell: &impl ShellService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         match self {
             Self::Open(params) => {
                 let call = caller.clone();

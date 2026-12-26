@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::methods::*;
 use crate::{
-    server_codec::{decode_params, unsupported},
+    server_codec::{decode_params, unsupported, Encoded},
     server_host::Caller,
     ConnectionId, ErrorCode, RpcError,
 };
@@ -203,7 +203,7 @@ impl DeviceCall {
         self,
         devices: &impl DeviceService,
         caller: Caller,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Encoded, RpcError> {
         let call = caller.clone();
         match self {
             Self::Pair(params) => call.answer::<DevicePair>(devices.pair(caller, params).await),
