@@ -340,7 +340,9 @@ pub struct RunFailedPayload {
 pub struct InputRequestedPayload {
     pub kind: HookInputKind,
     /// What is asked, in one line: an approval's operation and any policy
-    /// reason, a plan's first line, or a questionnaire's title.
+    /// reason, a plan's first line, or a questionnaire's title. For an approval
+    /// to start or message a session it ends with the first line of what is
+    /// sent there.
     pub summary: String,
 }
 
@@ -518,7 +520,10 @@ pub(crate) fn summarize_capability(
                 .as_deref()
                 .or_else(|| match target.action {
                     SessionControlAction::Cancel => None,
-                    _ => request.purpose(),
+                    SessionControlAction::New
+                    | SessionControlAction::Prompt
+                    | SessionControlAction::Steer
+                    | SessionControlAction::Answer => request.purpose(),
                 })
                 .map(|text| {
                     bounded_string(

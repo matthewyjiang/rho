@@ -12,7 +12,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use rho_protocol::{SessionId, Trigger, TriggerTarget};
+use rho_protocol::{PermissionMode, SessionId, Trigger, TriggerTarget};
 use rho_sdk::{
     model::ToolSpec,
     tool::{
@@ -73,6 +73,8 @@ struct Arguments {
     check: Option<String>,
     session: Option<String>,
     workspace: Option<PathBuf>,
+    agent: Option<String>,
+    permission_mode: Option<PermissionMode>,
 }
 
 /// A call whose arguments hold together.
@@ -132,12 +134,17 @@ fn invalid(message: impl Into<String>) -> ToolError {
 
 fn refused(refused: Refused) -> ToolError {
     let kind = match refused {
-        Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
+        Refused::OwnSessionOnly | Refused::Rights(_) | Refused::LooserMode { .. } => {
+            ToolErrorKind::PolicyDenied
+        }
         Refused::Name
         | Refused::NoPrompt
         | Refused::TooOften
         | Refused::DailyLimit
         | Refused::PersonSetsLimit
+        | Refused::KeepsItsOwn(_)
+        | Refused::UnknownMode
+        | Refused::Agent(_)
         | Refused::TimeOfDay(_)
         | Refused::UnknownKind
         | Refused::NotFound(_)
@@ -220,6 +227,7 @@ impl TriggerTool {
         trigger.when =
             time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
         trigger.check = arguments.check;
+        (trigger.agent, trigger.permission_mode) = (arguments.agent, arguments.permission_mode);
         // One a person paused stays so.
         trigger.paused = self
             .saved(&trigger.name)
@@ -232,7 +240,12 @@ impl TriggerTool {
     async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
         match call {
             Call::List => Ok(Vec::new()),
-            Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
+            Call::Add(trigger) => {
+                let (triggers, own) = (self.inbox.triggers(), self.inbox.session());
+                let admitted = triggers.admit(trigger, By::Agent(own)).await;
+                admitted.map_err(refused)?;
+                self.asks_to_run(trigger, Some(own)).await
+            }
             Call::Run(saved) | Call::Resume(saved) => {
                 self.asks_to_run(&saved.trigger, saved.added_by.as_ref())
                     .await
@@ -417,6 +430,15 @@ impl Tool for TriggerTool {
                     "workspace": {
                         "type": "string",
                         "description": "For `add`: an absolute folder; each run gets a new session there, in place of `session`.",
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "For `add` with `workspace`: the agent the new sessions run as, by its id.",
+                    },
+                    "permission_mode": {
+                        "type": "string",
+                        "enum": ["bypass", "auto", "allow_edits", "plan", "supervised"],
+                        "description": "For `add` with `workspace`: the mode the new sessions open in, no more permissive than this session's.",
                     },
                 },
                 "required": ["action"],

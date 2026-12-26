@@ -68,6 +68,20 @@ impl TriggerHost for Host {
         1_000
     }
 
+    /// Every folder has the agent `reviewer`, and no other.
+    fn find_agent<'a>(
+        &'a self,
+        _folder: &'a Path,
+        agent: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        let found = agent == "reviewer";
+        Box::pin(async move {
+            found
+                .then_some(())
+                .ok_or_else(|| "no such agent".to_owned())
+        })
+    }
+
     fn rights(&self, session: &SessionId) -> Option<Rights> {
         (session.as_str() != UNKNOWN).then(|| rights_of(session, self.grant.clone()))
     }

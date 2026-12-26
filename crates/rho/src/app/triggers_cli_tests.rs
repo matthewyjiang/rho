@@ -8,8 +8,8 @@ use super::text;
 
 // Covers: a trigger that waits for a person, or whose check broke, read as
 // one that works, a failed run forgotten or shown twice, an agent's as a
-// person's, or one as held to another limit than its own; or why it waits not
-// said
+// person's, or one as held to another limit than its own, or as opening its
+// sessions as usual when it names their agent or mode; or why it waits not said
 // Owner: `rho triggers`
 #[test]
 fn the_list_shows_where_each_trigger_stands() {
@@ -34,6 +34,12 @@ fn the_list_shows_where_each_trigger_stands() {
     busy.name = "busy".into();
     busy.daily_limit = Some(200);
     let limit = TriggerHold::Limit { until: now + hour };
+    let folder = TriggerTarget::Workspace {
+        path: "/work".into(),
+    };
+    let mut reviews = Trigger::new("reviews", "Look.", folder);
+    reviews.agent = Some("reviewer".into());
+    reviews.permission_mode = Some(PermissionMode::Plan);
     let list = TriggerList::new(vec![
         ListedTrigger::new(busy, Some(now + hour), None, Some(limit)),
         ListedTrigger::new(
@@ -53,6 +59,7 @@ fn the_list_shows_where_each_trigger_stands() {
         ListedTrigger::new(ci, Some(now + hour), None, Some(failed)),
         ListedTrigger::new(paused, None, None, None)
             .added_by(Some(SessionId::new("3f2a91c0deadbeef"))),
+        ListedTrigger::new(reviews, None, None, None),
     ]);
     let expected = "\
 busy     Every hour  Limit reached
@@ -73,6 +80,8 @@ ci-main  Every hour  Check failed
   no network
 old      By hand     Paused
   session 01234567 · added by session 3f2a91c0
+reviews  By hand     Ready
+  agent reviewer · in Plan · new sessions in /work
 ";
     assert_eq!(text(&list, now, &chrono::Utc), expected);
 }

@@ -1,14 +1,19 @@
 use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    PermissionMode, SessionId, Trigger, TriggerHold, TriggerRunAnswer, TriggerTarget,
+};
 use tempfile::TempDir;
 
 use super::{
-    super::test_support::{triggers_in, UNKNOWN},
+    super::test_support::{triggers_in, triggers_under, UNKNOWN},
     By, Refused, Triggers,
 };
-use crate::caller_context::ModeCap;
+use crate::{
+    caller_context::{CallerContext, ModeCap, Scope},
+    permission::PermissionMode as Mode,
+};
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);
@@ -127,6 +132,97 @@ async fn a_mode_this_rho_does_not_know_is_the_strictest() {
     std::fs::write(daemon.state_file(), newer).unwrap();
     let mode = daemon.start().book().max_mode("ci");
     assert_eq!(mode, Some(ModeCap::STRICTEST));
+}
+
+// Covers: an agent's trigger opening sessions more permissive than its own or
+// than its grant allows, which then never open; a person's held to that, or
+// one with an agent that isn't there saved
+// Owner: service
+#[tokio::test]
+async fn an_agent_names_no_looser_mode_and_no_one_an_unknown_agent() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    let in_plan = CallerContext {
+        scope: Scope {
+            max_mode: Some(ModeCap(Mode::Plan)),
+            ..Scope::FULL
+        },
+        ..CallerContext::ROOT
+    };
+    let capped = triggers_under(daemon.0.path(), in_plan);
+    // In Supervised, as every session here.
+    let home = home();
+    let looser = |session, asked| Err(Refused::LooserMode { session, asked });
+    let unknown = || Err(Refused::Agent("no such agent".into()));
+    for (triggers, by, mode, agent, expected) in [
+        (
+            &triggers,
+            By::Agent(&home),
+            Mode::Bypass,
+            None,
+            looser(Mode::Supervised, Mode::Bypass),
+        ),
+        (
+            &capped,
+            By::Agent(&home),
+            Mode::Supervised,
+            None,
+            looser(Mode::Plan, Mode::Supervised),
+        ),
+        (
+            &triggers,
+            By::Agent(&home),
+            Mode::Supervised,
+            Some("reviewer"),
+            Ok(None),
+        ),
+        (&triggers, By::Agent(&home), Mode::Plan, None, Ok(None)),
+        (
+            &triggers,
+            By::Person,
+            Mode::Bypass,
+            Some("reviewer"),
+            Ok(None),
+        ),
+        (&triggers, By::Person, Mode::Plan, Some("gone"), unknown()),
+    ] {
+        let target = TriggerTarget::Workspace {
+            path: crate::paths::canonicalize(daemon.0.path()).unwrap(),
+        };
+        let mut trigger = Trigger::new("ci", "Look at it.", target);
+        trigger.permission_mode = Some(mode.into());
+        trigger.agent = agent.map(str::to_owned);
+        let saved = triggers.save(trigger, by).await;
+        assert_eq!(saved, expected, "{by:?} {mode:?} {agent:?}");
+    }
+}
+
+// Covers: a trigger's own mode that a newer Rho saved costing every trigger
+// Owner: service
+#[tokio::test]
+async fn a_trigger_in_a_mode_this_rho_does_not_know_stays_listed() {
+    let daemon = Daemon::new();
+    let target = TriggerTarget::Workspace {
+        path: daemon.0.path().to_path_buf(),
+    };
+    let mut in_plan = Trigger::new("in-plan", "Look at it.", target);
+    in_plan.permission_mode = Some(PermissionMode::Plan);
+    let triggers = daemon.start();
+    triggers.save(in_plan, By::Person).await.unwrap();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let state = std::fs::read_to_string(daemon.state_file()).unwrap();
+    let newer = state.replace(
+        r#""permission_mode":"plan""#,
+        r#""permission_mode":"newer""#,
+    );
+    assert_ne!(newer, state);
+    std::fs::write(daemon.state_file(), newer).unwrap();
+    let listed = daemon.start().list().triggers.into_iter();
+    let modes: Vec<_> = listed
+        .map(|listed| (listed.trigger.name, listed.trigger.permission_mode))
+        .collect();
+    let unknown = Some(PermissionMode::Unknown);
+    assert_eq!(modes, [("ci".into(), None), ("in-plan".into(), unknown)]);
 }
 
 // Covers: a trigger's run waking every session, which starts again a turn that

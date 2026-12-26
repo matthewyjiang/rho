@@ -7,7 +7,7 @@ use clap::{Subcommand, ValueEnum};
 use rho_protocol::PermissionMode;
 
 /// A mode as `--permission-mode` takes it, for the daemon.
-fn parse_permission_mode(value: &str) -> Result<PermissionMode, String> {
+pub(super) fn parse_permission_mode(value: &str) -> Result<PermissionMode, String> {
     value
         .parse::<crate::permission::PermissionMode>()
         .map(PermissionMode::from)

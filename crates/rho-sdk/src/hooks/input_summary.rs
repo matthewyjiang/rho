@@ -69,8 +69,9 @@ pub(super) fn approval(request: &ApprovalRequest) -> String {
     };
     // Last, as an agent writes it at any length.
     if let CapabilityOperation::ControlSession(target) = request.capability().operation() {
-        if let Some(sent) = &target.text {
-            summary.push_str(&format!(": {}", first_line(sent)));
+        let sent = target.text.as_deref().map_or("", first_line);
+        if !sent.is_empty() {
+            summary.push_str(&format!(": {sent}"));
         }
     }
     one_line(&summary)

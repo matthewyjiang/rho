@@ -1608,6 +1608,7 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 - `target`, by `kind`: `session` with the `session`, or `workspace` with the `path` each run gets a new session in.
 - `paused`.
 - `daily_limit`, the most it runs in 24 hours, from 1 to 1440. Absent for the normal 50. Only a person sets it: a save with it that also names a `session` is refused, and any save without it puts the trigger back to 50. A client sends it only to a daemon that names `trigger_daily_limit`, as an earlier one ignores it.
+- `agent` and `permission_mode`, what each new session runs as and opens in. Absent for the usual ones. Only for a `workspace` target, and an agent's trigger names no mode more permissive than its session's. A client sends either only to a daemon that names `trigger_agent_and_mode`, as an earlier one ignores both.
 
 `rho/triggers/list` answers `triggers` by name, each item with its `trigger` and:
 
