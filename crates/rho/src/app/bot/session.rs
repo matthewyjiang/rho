@@ -30,6 +30,7 @@ use super::{
 use crate::{
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
+    tools::message_channel::Mentions,
 };
 
 /// The most messages of one turn.
@@ -332,7 +333,7 @@ impl ChannelSession {
 
     /// Posts `text`, @ing the accounts `mention` names, where the turn's @
     /// was written. Says what came of it, for the model.
-    pub(crate) async fn post(&self, text: &str, mention: &[String]) -> Result<String, String> {
+    pub(crate) async fn post(&self, text: &str, mention: &Mentions) -> Result<String, String> {
         let posted = self.try_post(text, mention).await;
         if posted.is_err() {
             self.turn().reaction_answers = false;
@@ -340,9 +341,9 @@ impl ChannelSession {
         posted
     }
 
-    async fn try_post(&self, text: &str, mention: &[String]) -> Result<String, String> {
+    async fn try_post(&self, text: &str, mention: &Mentions) -> Result<String, String> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && matches!(mention, Mentions::Prefix(_)) {
             return Err("There is no text to post.".to_owned());
         }
         let Inner { bots, channel, .. } = &*self.0;
@@ -351,15 +352,25 @@ impl ChannelSession {
         let ask = asker.ask();
         let api = bots.api().await.map_err(not_sent)?;
         let place = ask.and_then(|ask| ask.thread).unwrap_or(*channel);
-        let called = match mention {
-            [] => BTreeMap::new(),
-            mention => self.named(&api, place, mention).await?,
+        let names: Vec<_> = match mention {
+            Mentions::Prefix(names) => names.iter().map(String::as_str).collect(),
+            Mentions::Inline(parts) => parts.iter().map(|part| part.account.as_str()).collect(),
         };
-        let bots_called: Vec<_> = called
-            .iter()
-            .filter(|(_, someone)| someone.bot)
-            .map(|(id, _)| *id)
-            .collect();
+        let (accounts, bots_called) = if names.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            self.named(&api, place, &names).await?
+        };
+        let nonce = format!("{:024x}", rand::random::<u128>() >> 32);
+        let post = match mention {
+            Mentions::Prefix(_) => Post::new(text, accounts, nonce),
+            Mentions::Inline(parts) => {
+                let addressed = accounts
+                    .into_iter()
+                    .zip(parts.iter().map(|part| part.text.trim()));
+                Post::inline(text, addressed, nonce)?
+            }
+        };
         let first = {
             let mut turn = self.turn();
             if turn.posts >= POSTS {
@@ -372,11 +383,6 @@ impl ChannelSession {
             turn.called.extend(&bots_called);
             turn.posts == 1
         };
-        let post = Post::new(
-            text,
-            called.into_keys().collect(),
-            format!("{:024x}", rand::random::<u128>() >> 32),
-        );
         let place = Place {
             channel: place,
             reply_to: ask.filter(|_| first).map(|ask| ask.message),
@@ -491,8 +497,8 @@ impl ChannelSession {
         &self,
         api: &Api,
         place: ChannelId,
-        mention: &[String],
-    ) -> Result<BTreeMap<AccountId, Someone>, String> {
+        mention: &[&str],
+    ) -> Result<(Vec<AccountId>, Vec<AccountId>), String> {
         let writers = api.messages(place, /*before*/ None).await;
         let writers = writers.map_err(not_sent)?;
         let known: BTreeMap<AccountId, Someone> = {
@@ -521,7 +527,8 @@ impl ChannelSession {
                 .map(|(id, name, bot)| (id, Someone { name, bot }))
                 .collect()
         };
-        let mut named = BTreeSet::new();
+        let mut named = Vec::new();
+        let mut bots = Vec::new();
         for asked in mention {
             let name = asked
                 .trim()
@@ -544,7 +551,13 @@ impl ChannelSession {
                     ));
                 }
             };
-            named.insert(id);
+            if named.contains(&id) {
+                return Err(format!("Name account {id} only once."));
+            }
+            if known[&id].bot {
+                bots.push(id);
+            }
+            named.push(id);
         }
         // They would leave little of a long text.
         if named
@@ -555,10 +568,7 @@ impl ChannelSession {
         {
             return Err("Those are too many accounts for one message.".to_owned());
         }
-        Ok(known
-            .into_iter()
-            .filter(|(id, _)| named.contains(id))
-            .collect())
+        Ok((named, bots))
     }
 }
 

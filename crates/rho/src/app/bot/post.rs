@@ -1,5 +1,8 @@
 //! What the bot posts: a message that fits, and @s only whom it names.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::{json, Value};
 
 use super::{
@@ -37,10 +40,10 @@ pub(super) struct Post {
 }
 
 impl Post {
-    /// `text` for the accounts `mention`, which are named in front unless
-    /// `text` has them.
+    /// A single part addressed to all the named accounts.
     pub(super) fn new(text: &str, mention: Vec<AccountId>, nonce: String) -> Self {
-        let named = with_names(text, &mention);
+        let prefix: String = mention.iter().copied().map(name).collect();
+        let named = prefix.clone() + &literal(text);
         if units(&named) <= LONGEST {
             return Self {
                 text: named,
@@ -49,14 +52,43 @@ impl Post {
                 nonce,
             };
         }
-        let names: usize = mention.iter().map(|account| name(*account).len()).sum();
-        let beginning = beginning(text, LONGEST - names);
+        let beginning = beginning(text, LONGEST - prefix.len());
         Self {
-            text: with_names(&beginning, &mention),
+            text: prefix + &literal(&beginning),
             whole: Some(text.to_owned()),
             mention,
             nonce,
         }
+    }
+
+    pub(super) fn inline<'a>(
+        opening: &str,
+        parts: impl Iterator<Item = (AccountId, &'a str)>,
+        nonce: String,
+    ) -> Result<Self, String> {
+        let mut text = literal(opening);
+        let mut mention = Vec::new();
+        for (id, part) in parts {
+            if part.is_empty() {
+                return Err("Give every mentioned account its own nonempty text.".to_owned());
+            }
+            mention.push(id);
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text += &name(id);
+            text += &literal(part);
+        }
+        let length = units(&text);
+        if length > LONGEST {
+            return Err(format!("Inline mentions must fit in {LONGEST} UTF-16 units; got {length}. Split the message."));
+        }
+        Ok(Self {
+            text,
+            whole: None,
+            mention,
+            nonce,
+        })
     }
 
     /// One of Rho's own sentences, the only way to post one.
@@ -95,11 +127,10 @@ pub(super) fn name(account: AccountId) -> String {
     format!("<@{account}> ")
 }
 
-fn with_names(text: &str, mention: &[AccountId]) -> String {
-    let missing = mention
-        .iter()
-        .filter(|account| !text.contains(&format!("<@{account}>")));
-    missing.map(|account| name(*account)).collect::<String>() + text
+// Discord allows an account throughout the message, including in quoted text.
+fn literal(text: &str) -> String {
+    static RAW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<@([!&]?[0-9]+)>").unwrap());
+    RAW.replace_all(text, "<＠$1>").into_owned()
 }
 
 fn units(text: &str) -> usize {

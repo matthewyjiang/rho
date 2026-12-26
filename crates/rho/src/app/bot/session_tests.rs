@@ -230,6 +230,60 @@ async fn it_posts_five_messages_where_it_was_asked() {
     assert_eq!(posted[0].1["allowed_mentions"], mentions);
 }
 
+// Covers: a question for a later recipient pings them before someone else's answer
+// Owner: channel tool through Discord delivery
+#[tokio::test]
+async fn inline_mentions_address_each_part_once() {
+    let fake = Fake::start().await;
+    let (_, _, host) = obeying(&fake).await;
+    fake.wrote(202, JOHN, CHANNEL, "hi");
+    let post = |arguments: Value| call(&host, "message_channel", arguments);
+    let matt = json!({"account":"Matt", "text":"Ready?"});
+    let john = json!({"account":"John", "text":"Thanks."});
+    for invalid in [
+        json!([{"account":"nobody", "text":"who?"}]),
+        json!([{"account":"Matt", "text":" "}]),
+        json!([matt, "John"]),
+        json!([matt, {"account":"1", "text":"again"}]),
+        json!([{"account":"Matt", "text":"🦀".repeat(LONGEST / 2)}]),
+    ] {
+        assert!(
+            post(json!({"text":"Hi", "mention":invalid})).await.is_err(),
+            "{invalid}"
+        );
+    }
+    let cases = [
+        (
+            json!({"text":"John, thanks.", "mention":[matt]}),
+            "John, thanks.\n<@1> Ready?",
+            json!(["1"]),
+        ),
+        (
+            json!({"text":"", "mention":[john, matt]}),
+            "<@3> Thanks.\n<@1> Ready?",
+            json!(["3", "1"]),
+        ),
+        (
+            json!({"text":"<@1> <@!1> <@99> <@&9> @everyone @here", "mention":[{"account":"1", "text":"<@1> Ready?"}]}),
+            "<＠1> <＠!1> <＠99> <＠&9> @everyone @here\n<@1> <＠1> Ready?",
+            json!(["1"]),
+        ),
+        (json!({"text":"x <@ y"}), "x <@ y", json!([])),
+    ];
+    for (args, _, _) in &cases {
+        post(args.clone()).await.unwrap();
+    }
+    let posted = fake.world().posted.clone();
+    assert_eq!(posted.len(), cases.len());
+    for ((_, body), (_, content, users)) in posted.iter().zip(cases) {
+        assert_eq!(body["content"], content);
+        assert_eq!(
+            body["allowed_mentions"],
+            json!({"parse":[], "users":users, "replied_user":false})
+        );
+    }
+}
+
 // Covers: an obeying model that reacts to another message, more than once or
 // where nobody asked, an emoji that changes the address, and no other try
 // after Discord refused one
@@ -273,7 +327,10 @@ async fn a_reaction_answers_only_a_turn_that_ended_well() {
         session.turn_began(asked(&bots));
         session.react("👀").await.unwrap();
         if words_failed {
-            session.post("", &[]).await.unwrap_err();
+            session
+                .post("", &Mentions::Prefix(vec![]))
+                .await
+                .unwrap_err();
         }
         assert_eq!(session.reminder().is_some(), words_failed);
         if ended_well {
@@ -294,12 +351,12 @@ async fn it_posts_only_while_its_asker_may_ask_and_it_is_the_channels() {
     let (bots, session, _) = obeying(&fake).await;
     bots.set_level(CHANNEL, JOHN, BotLevel::None).await.unwrap();
     assert!(session.reminder().is_none());
-    assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.post("hi", &Mentions::Prefix(vec![])).await.is_err());
     assert!(session.react("👍").await.is_err());
     // His @ was of a level he lost since, whatever he has now.
     bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
     bots.set_session(CHANNEL, "another").unwrap();
-    assert!(session.post("hi", &[]).await.is_err());
+    assert!(session.post("hi", &Mentions::Prefix(vec![])).await.is_err());
     assert!(session.react("👍").await.is_err());
     assert_eq!(fake.said(), [""; 0]);
     assert!(fake.world().reactions.is_empty());
@@ -314,13 +371,13 @@ async fn a_post_that_failed_can_be_tried_again() {
     let (bots, session, _) = obeying(&fake).await;
     fake.world().down = Some(500);
     for _ in 0..6 {
-        assert!(session.post("hi", &[]).await.is_err());
+        assert!(session.post("hi", &Mentions::Prefix(vec![])).await.is_err());
     }
     fake.world().down = None;
     assert!(session.reminder().is_some());
     assert!(session.reminder().is_none());
     session.turn_began(asked(&bots));
-    let owner = [OWNER.to_string()];
+    let owner = Mentions::Prefix(vec![OWNER.to_string()]);
     session.post("hi", &owner).await.unwrap();
     assert!(session.reminder().is_none());
     assert_eq!(fake.said(), ["<@1> hi"]);
@@ -342,7 +399,11 @@ async fn only_an_ask_or_the_owner_can_have_it_post() {
     ] {
         let label = format!("{asker:?}");
         session.turn_began(asker);
-        assert_eq!(session.post("hi", &[]).await.is_ok(), posts, "{label}");
+        assert_eq!(
+            session.post("hi", &Mentions::Prefix(vec![])).await.is_ok(),
+            posts,
+            "{label}"
+        );
     }
     assert_eq!(fake.said(), ["hi"; 2]);
     let replies = |post: &Value| !post["message_reference"].is_null();
