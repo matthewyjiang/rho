@@ -8,6 +8,7 @@
 //! they entered go back once the replay is over.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     time::SystemTime,
 };
@@ -20,6 +21,7 @@ use rho_sdk::ToolCallId;
 use serde_json::Value;
 
 use super::reconcile::{self, Snapshot};
+use super::search::RowTexts;
 use super::tree::{self, LocalState, SurfaceTree, Target};
 use super::unsent::{TooLarge, Unsent};
 use super::StandsFor;
@@ -29,7 +31,9 @@ use crate::{
 };
 
 pub(super) struct SurfaceStore {
-    processor: MessageProcessor,
+    pub(super) processor: MessageProcessor,
+    /// What the rows of searched lists say, until `processor` changes.
+    pub(super) row_texts: RefCell<RowTexts>,
     /// The same calls without what the user entered: what the agent wrote.
     agent: MessageProcessor,
     unsent: Unsent,
@@ -43,7 +47,7 @@ pub(super) struct SurfaceStore {
     shown: Vec<(String, ToolCallId)>,
     /// What the user chose on each surface that its data model does not
     /// hold.
-    local: HashMap<String, LocalState>,
+    pub(super) local: HashMap<String, LocalState>,
     /// A same-session replay rebuilds the graph one call at a time. Only
     /// the final graph says which of the reader's sections survived.
     replay: HashMap<String, (LocalState, Option<Snapshot>)>,
@@ -53,6 +57,7 @@ impl Default for SurfaceStore {
     fn default() -> Self {
         Self {
             processor: surface_processor(Validation::Skip),
+            row_texts: RefCell::default(),
             agent: surface_processor(Validation::Skip),
             unsent: Unsent::default(),
             replaying: false,
@@ -85,7 +90,10 @@ impl SurfaceStore {
             .filter_map(|(id, mut state)| {
                 // Its fields start over, though what was entered goes back.
                 state.touched.clear();
-                if state.sections.is_empty() && state.answers.is_empty() {
+                if state.sections.is_empty()
+                    && state.answers.is_empty()
+                    && state.searches.is_empty()
+                {
                     return None;
                 }
                 let snapshot = Snapshot::read(&previous.processor, &id);
@@ -96,6 +104,7 @@ impl SurfaceStore {
 
     pub(super) fn finish_replay(&mut self) -> bool {
         self.replaying = false;
+        self.row_texts.get_mut().clear();
         let mut restored = false;
         // First, so that a list the user entered something in is the same one.
         for surface in self.unsent.surfaces() {
@@ -132,10 +141,12 @@ impl SurfaceStore {
                     || !local.carried.is_empty()
                     || local.sections.keys().any(|t| t.scope.index().is_some())
                     || local.selections.keys().any(|t| t.scope.index().is_some())
+                    || local.searches.keys().any(|t| t.scope.index().is_some())
                     || local.touched.keys().any(|t| t.scope.index().is_some())
             })
             .and_then(|_| Snapshot::read(&self.processor, surface));
         let messages = Value::Array(messages.to_vec());
+        self.row_texts.get_mut().clear();
         let _ = self.agent.process(&messages);
         let processed = self.processor.process(&messages);
         for error in processed.errors() {
@@ -305,6 +316,7 @@ impl SurfaceStore {
             tracing::debug!(%error, "a surface's data model refused a write");
             return;
         }
+        self.row_texts.get_mut().clear();
         if list_changed {
             if let Some(local) = self.local.get_mut(surface) {
                 local.forget_list(&binding.to_string());
@@ -363,6 +375,7 @@ impl SurfaceStore {
         target: &Target,
         action: &Action,
     ) -> Option<Dispatched> {
+        self.row_texts.get_mut().clear();
         self.processor.dispatch_action(
             &Interaction {
                 surface_id: surface,

@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Channel, Discord, Level},
-    work::Wanted,
+    work::{Modes, Wanted},
 };
-use crate::permission::PermissionMode;
 
 /// The most turns in a row that bots start with no person writing between.
 //
@@ -42,6 +41,9 @@ pub(super) struct Answering {
     /// Rho says of that when it doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) tells: Option<Sentence>,
+    /// As [`Say::after`], of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
 }
 
 /// Something Rho itself says, once, below the @ it is about.
@@ -49,6 +51,18 @@ pub(super) struct Answering {
 pub(super) struct Say {
     pub(super) ask: Ask,
     pub(super) what: Sentence,
+    /// The newest message there before the turn whose words this stands in
+    /// for. What the bot posted below the @ after it are those words, so this
+    /// needn't be said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) after: Option<MessageId>,
+}
+
+impl Say {
+    pub(super) fn new(ask: Ask, what: Sentence) -> Self {
+        let after = None;
+        Self { ask, what, after }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +80,26 @@ pub(super) enum Sentence {
 }
 
 impl Sentence {
+    const ALL: [Self; 9] = [
+        Self::NoAnswer,
+        Self::NotAnswered,
+        Self::BotTurns,
+        Self::Approved,
+        Self::NotApproved,
+        Self::NotStarted,
+        Self::TakenOver,
+        Self::WorkOver,
+        Self::WorkStopped,
+    ];
+
+    /// Whether `text`, which the bot's account posted, is one of these, word
+    /// for word. A session that sent the same words is taken for Rho.
+    pub(super) fn is_one(text: &str) -> bool {
+        Self::ALL
+            .iter()
+            .any(|sentence| sentence.to_string() == text)
+    }
+
     /// Whether it stands in for an answer, so that one below the @ will do.
     pub(super) fn is_for_an_answer(self) -> bool {
         match self {
@@ -143,33 +177,35 @@ impl Channel {
     /// The turn under way in `channel`, which this is, ended, or none is
     /// after a restart: its session read up to its @, and what it still owes,
     /// Rho says. Once it answered, the person is asked for the work it wants,
-    /// to run in `mode`.
-    pub(super) fn turn_was(
-        &mut self,
-        channel: ChannelId,
-        was: TurnWas,
-        mode: Option<PermissionMode>,
-    ) {
+    /// to run in what `modes` decide.
+    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
         let Some(Answering {
             ask,
             session,
             owed,
             wanted,
             tells,
+            after,
         }) = self.answering.take()
         else {
             return;
         };
-        if let Some(how) = tells {
+        if let Some(what) = tells {
             // It reads nothing of the channel.
             if owed {
-                self.say(ask, how);
+                // First, as what else Rho says below the @ would pass for the
+                // turn's words.
+                self.to_say.insert(0, Say { ask, what, after });
             }
             return;
         }
         let (read, what) = match was {
             TurnWas::Finished => (true, Sentence::NoAnswer),
             TurnWas::CutShort => (true, Sentence::NotAnswered),
+            // Rho may have ended after the bot said that it asks for the work
+            // and before it could save that. Below those words,
+            // "Couldn't answer." would be left out.
+            TurnWas::Unread if !wanted.is_empty() => (false, Sentence::NotStarted),
             TurnWas::Unread => (false, Sentence::NotAnswered),
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);
@@ -180,7 +216,7 @@ impl Channel {
         }
         match owed {
             true => self.say(ask, what),
-            false => self.ask_for_wanted(&ask, wanted, mode),
+            false => self.ask_for_wanted(&ask, wanted, modes),
         }
     }
 
@@ -217,7 +253,7 @@ impl Discord {
             added.waiting.remove(0);
             if level > Level::None && !std::mem::replace(&mut added.limits.told_bots, true) {
                 let what = Sentence::BotTurns;
-                added.to_say.push(Say { ask, what });
+                added.to_say.push(Say::new(ask, what));
             }
         }
     }
@@ -254,6 +290,7 @@ impl Discord {
             owed: !by_bot,
             wanted: Vec::new(),
             tells: None,
+            after: None,
         });
         true
     }

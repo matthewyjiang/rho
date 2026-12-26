@@ -26,10 +26,9 @@
 //! [`survey`] says so, and [`Aside`] is where the folder goes meanwhile.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fmt,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
@@ -37,6 +36,7 @@ use rho_protocol::SessionWorktree;
 
 use crate::{config::Config, process_tree::supervised_output};
 
+mod adding;
 mod aside;
 mod bring_back;
 mod folder;
@@ -45,13 +45,22 @@ mod left;
 mod made;
 mod mounts;
 mod opening;
+mod programs;
 mod repos;
 mod repository;
+mod restore;
 mod scan;
+mod settings;
 mod size;
 mod squash;
+mod told;
 mod unowned;
 
+use adding::{Adding, ByHand, Target};
+use programs::{as_the_persons, command, Programs};
+use settings::Without;
+
+pub(crate) use adding::{Hook, NeedsPrograms};
 pub(crate) use aside::{is_held_open, remove_tree, Aside};
 pub(crate) use bring_back::{on_no_branch, ToBringBack};
 pub(crate) use folder::{identify, survey, Folder, Head, InFolder, Linked, Survey, Unfit};
@@ -59,11 +68,13 @@ pub(crate) use forget::{forget_all, NotForgotten};
 pub(crate) use left::left_of;
 pub(crate) use made::{project_files_of, prompt_lines, Kind, Made, ProjectFiles};
 pub(crate) use opening::{is_opening_in, opening, Opening};
+pub(crate) use programs::Allowed;
 pub(crate) use repos::add_repos;
 pub(crate) use repository::{
-    for_restore, git_dir_of, holds_repositories, in_repository, lists, merge_origin,
-    place_in_repository, present, tip_of,
+    for_restore, git_dir_of, holds_repositories, in_repository, is_whole_project, lists,
+    merge_origin, place_in_repository, present, tip_of,
 };
+pub(crate) use restore::{added_by_hand, forget_unstarted, restore, Checkout};
 pub(crate) use size::size;
 pub(crate) use unowned::{read, unowned, Unowned};
 
@@ -153,6 +164,7 @@ pub(crate) struct Added {
     pub(crate) worktree: SessionWorktree,
     pub(crate) cwd: PathBuf,
     pub(crate) started: Started,
+    pub(crate) hook: Hook,
     /// Keeps the worktree from being deleted until its job names it.
     pub(crate) opening: Opening,
 }
@@ -205,6 +217,18 @@ pub(crate) enum WorktreeError {
         one: PathBuf,
         other: PathBuf,
     },
+    /// A checkout needs programs that only the repository's own settings name,
+    /// and nobody allowed them ([`Allowed`]).
+    #[error(transparent)]
+    NeedsPrograms(Box<NeedsPrograms>),
+    /// Which programs the repository's own settings name can't be told, or one
+    /// of them can't be turned off.
+    #[error("git config failed in {}: {detail}", repository.display())]
+    SettingsUnread { repository: PathBuf, detail: String },
+    /// A fetch would start programs that only the repository's own settings
+    /// name, and nobody allowed them.
+    #[error("it runs {0}, which only the repository's own git settings name, and rho doesn't start that by itself")]
+    FetchNeedsPrograms(String),
     /// The daemon began to stop before every worktree was added.
     #[error("the daemon is stopping, so the rest of the worktrees were not added")]
     Stopping,
@@ -248,6 +272,7 @@ pub(crate) async fn add(
     root: &Path,
     workspace: &Path,
     start: Start,
+    allowed: Allowed,
 ) -> Result<Added, WorktreeError> {
     let toplevel = repository::toplevel(workspace).await?;
     let name = new_name(&toplevel);
@@ -261,7 +286,9 @@ pub(crate) async fn add(
     let root = canonical(root)?;
     let path = root.join(&name);
     let opening = opening(&path);
-    let (started, commit) = start_of(&toplevel, start).await;
+    let programs = allowed.in_checkout(&toplevel).await;
+    let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
+    let (started, commit) = start_by(&toplevel, start, deadline, programs).await;
     // Fails where something is, so undoing removes no folder it did not make.
     std::fs::create_dir(&path).map_err(|error| WorktreeError::Io {
         path: path.clone(),
@@ -272,9 +299,10 @@ pub(crate) async fn add(
         path,
         origin: workspace.to_path_buf(),
     };
-    let checked_out = check_out(&toplevel, &worktree.branch, &worktree.path, &commit).await;
-    let placed = checked_out.and_then(|()| place_in(&worktree, &toplevel));
-    let (canonical_path, cwd) = match placed {
+    let SessionWorktree { branch, path, .. } = &worktree;
+    let checked_out = check_out(&toplevel, branch, path, &commit, programs).await;
+    let placed = checked_out.and_then(|hook| Ok((hook, place_in(&worktree, &toplevel)?)));
+    let (hook, (canonical_path, cwd)) = match placed {
         Ok(placed) => placed,
         // Git keeps a worktree it made when only a hook after the checkout
         // failed, and the branch when the checkout did.
@@ -297,6 +325,7 @@ pub(crate) async fn add(
         worktree,
         cwd,
         started,
+        hook,
         opening,
     })
 }
@@ -343,54 +372,56 @@ fn new_name(folder: &Path) -> String {
 }
 
 /// Adds a worktree of `repository` at `path`, on the new `branch` at
-/// `commit`.
+/// `commit`, with whose `programs` git may start.
 async fn check_out(
     repository: &Path,
     branch: &str,
     path: &Path,
     commit: &str,
-) -> Result<(), WorktreeError> {
-    // A commit, not the remote branch's name, so the new branch tracks
-    // nothing: a push never lands on the remote's default branch.
-    let args: [&OsStr; 6] = [
-        "worktree".as_ref(),
-        "add".as_ref(),
-        "-b".as_ref(),
-        branch.as_ref(),
-        path.as_os_str(),
-        commit.as_ref(),
-    ];
-    let action = format!("worktree add {} on branch {branch}", path.display());
-    succeeded(repository, &action, args).await.map(drop)
+    programs: Programs,
+) -> Result<Hook, WorktreeError> {
+    let adding = Adding {
+        dir: repository,
+        git_dir: None,
+        settings: Vec::new(),
+        path,
+        // A commit, not the remote branch's name, so the new branch tracks
+        // nothing: a push never lands on the remote's default branch.
+        target: Target::NewBranch {
+            name: branch.to_owned(),
+            start: commit.to_owned(),
+        },
+        locked: None,
+        by_hand: ByHand::beside(repository, branch),
+    };
+    adding.add(programs).await
 }
 
 /// Where a new worktree of the repository at `toplevel` starts, as `start`
-/// says, and the commit, or `HEAD`, to add it at.
-async fn start_of(toplevel: &Path, start: Start) -> (Started, String) {
-    start_by(toplevel, start, tokio::time::Instant::now() + FETCH_TIMEOUT).await
-}
-
-/// [`start_of`], giving up the fetch at `deadline`, as several fetches
-/// share one [`FETCH_TIMEOUT`].
+/// says, and the commit, or `HEAD`, to add it at. Gives up the fetch at
+/// `deadline`, as several fetches share one [`FETCH_TIMEOUT`].
 async fn start_by(
     toplevel: &Path,
     start: Start,
     deadline: tokio::time::Instant,
+    programs: Programs,
 ) -> (Started, String) {
     let head = || "HEAD".to_owned();
     match start {
         Start::Head => (Started::Head, head()),
         // Giving up kills the git commands still asking the remote.
-        Start::Remote => match tokio::time::timeout_at(deadline, fetch_tip(toplevel)).await {
-            Ok(Ok(Some(tip))) => (Started::Remote(tip.label), tip.commit),
-            Ok(Ok(None)) => (Started::Head, head()),
-            Ok(Err(error)) => (Started::FellBack(error.to_string()), head()),
-            Err(_) => {
-                let secs = FETCH_TIMEOUT.as_secs();
-                let reason = format!("{REMOTE} did not answer within {secs} seconds");
-                (Started::FellBack(reason), head())
+        Start::Remote => {
+            match tokio::time::timeout_at(deadline, fetch_tip(toplevel, programs)).await {
+                Ok(Ok(Some(tip))) => (Started::Remote(tip.label), tip.commit),
+                Ok(Ok(None)) => (Started::Head, head()),
+                Ok(Err(error)) => (Started::FellBack(error.to_string()), head()),
+                Err(_) => {
+                    let secs = FETCH_TIMEOUT.as_secs();
+                    let reason = format!("{REMOTE} did not answer within {secs} seconds");
+                    (Started::FellBack(reason), head())
+                }
             }
-        },
+        }
     }
 }
 
@@ -410,15 +441,25 @@ struct RemoteTip {
 /// commit is used: a fetch that loses a ref's lock to another process, or
 /// runs while a worktree is being added, fails after its objects arrive. Any
 /// other failure is an error, never a stale commit.
-async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError> {
+async fn fetch_tip(
+    repository: &Path,
+    programs: Programs,
+) -> Result<Option<RemoteTip>, WorktreeError> {
     let remotes = succeeded(repository, "remote", ["remote"]).await?;
     if !remotes.lines().any(|remote| remote == REMOTE) {
         return Ok(None);
+    }
+    if programs == Programs::Persons {
+        let without = Without::read(repository, &[]).await?;
+        if let Some(runs) = without.fetch_runs() {
+            return Err(WorktreeError::FetchNeedsPrograms(runs));
+        }
     }
     let listed = supervised(
         repository,
         "ls-remote",
         ["ls-remote", "--symref", REMOTE, "HEAD"],
+        programs,
     )
     .await?;
     // `ref: refs/heads/main<TAB>HEAD`, absent when the remote's HEAD is
@@ -435,7 +476,7 @@ async fn fetch_tip(repository: &Path) -> Result<Option<RemoteTip>, WorktreeError
         .find(|head| !head.starts_with("ref: "))
         .ok_or_else(|| no_default(repository))?;
     let target = format!("refs/remotes/{REMOTE}/{branch}");
-    let commit = match fetch_branch(repository, branch).await {
+    let commit = match fetch_branch(repository, branch, programs).await {
         // The remote may have moved since it named its commit.
         Ok(()) => tracked_tip(repository, branch)
             .await?
@@ -479,7 +520,7 @@ async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeErr
         "--tags",
         "--remotes",
     ];
-    match supervised(repository, "rev-list", walk).await {
+    match supervised(repository, "rev-list", walk, Programs::Persons).await {
         Ok(_) => Ok(true),
         Err(WorktreeError::Git { .. }) => Ok(false),
         Err(error) => Err(error),
@@ -488,7 +529,11 @@ async fn has_all_of(repository: &Path, commit: &str) -> Result<bool, WorktreeErr
 
 /// Fetches the [`REMOTE`]'s `branch` into its remote-tracking ref, leaving
 /// `FETCH_HEAD` and submodules alone.
-async fn fetch_branch(repository: &Path, branch: &str) -> Result<(), WorktreeError> {
+async fn fetch_branch(
+    repository: &Path,
+    branch: &str,
+    programs: Programs,
+) -> Result<(), WorktreeError> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}");
     let fetch = [
         "fetch",
@@ -499,7 +544,9 @@ async fn fetch_branch(repository: &Path, branch: &str) -> Result<(), WorktreeErr
         REMOTE,
         refspec.as_str(),
     ];
-    supervised(repository, "fetch", fetch).await.map(drop)
+    supervised(repository, "fetch", fetch, programs)
+        .await
+        .map(drop)
 }
 
 fn no_default(repository: &Path) -> WorktreeError {
@@ -663,131 +710,23 @@ fn moved_at(admin: &Path) -> Option<std::time::SystemTime> {
         .max()
 }
 
-/// Removes `worktree` with `git worktree remove`, which refuses one with
-/// uncommitted or untracked changes, and keeps its branch.
-pub(crate) async fn remove(worktree: &SessionWorktree) -> Result<(), WorktreeError> {
-    let args: [&OsStr; 3] = [
-        "worktree".as_ref(),
-        "remove".as_ref(),
-        worktree.path.as_os_str(),
-    ];
-    succeeded(&worktree.origin, "worktree remove", args)
-        .await
-        .map(drop)
-}
-
 /// Removes a worktree [`add`] just added and nothing has used, and its
 /// branch, which holds nothing but its start: for a run that failed to
 /// start in it.
 pub(crate) async fn discard(worktree: &SessionWorktree) -> Result<(), WorktreeError> {
-    remove(worktree).await?;
+    // By force, as git would otherwise read its files with settings that rho
+    // doesn't see here: nobody has worked in it.
+    let args: [&OsStr; 4] = [
+        "worktree".as_ref(),
+        "remove".as_ref(),
+        "--force".as_ref(),
+        worktree.path.as_os_str(),
+    ];
+    succeeded(&worktree.origin, "worktree remove", args).await?;
     let args: [&OsStr; 3] = ["branch".as_ref(), "-D".as_ref(), worktree.branch.as_ref()];
     succeeded(&worktree.origin, "branch -D", args)
         .await
         .map(drop)
-}
-
-/// What [`restore`] checks out in the worktree it adds back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Checkout {
-    /// Its branch, made again at the commit when someone deleted it.
-    Branch,
-    /// The commit alone, as when its branch is checked out elsewhere.
-    Detached,
-}
-
-/// Adds `worktree` back where it was after cleanup or a delete removed it with
-/// `commit` checked out, as `checkout` says, and makes `cwd`, the session's
-/// directory in it, when git does not track it. When git no longer has
-/// `commit`, as once a squash-merged branch is deleted and git collects
-/// what only it held, it starts from the origin's `HEAD`, which [`merge_of`]
-/// found has its changes while the origin stays on the branch it checked,
-/// unless only the remote's default branch had them: then the worktree
-/// comes back without them, and they stay on the remote.
-pub(crate) async fn restore(
-    worktree: &SessionWorktree,
-    commit: &str,
-    cwd: &Path,
-    checkout: Checkout,
-) -> Result<(), WorktreeError> {
-    let origin = &worktree.origin;
-    let add = add_back(
-        origin,
-        /*git_dir*/ None,
-        &worktree.branch,
-        commit,
-        &worktree.path,
-        checkout,
-    )
-    .await?;
-    let args = ["worktree", "add"].map(OsString::from).into_iter();
-    succeeded(origin, "worktree add", args.chain(add.args)).await?;
-    std::fs::create_dir_all(cwd).map_err(|error| WorktreeError::Io {
-        path: cwd.to_path_buf(),
-        error,
-    })
-}
-
-/// How `git worktree add` adds a worktree back.
-struct AddBack {
-    /// What to pass it, after its options.
-    args: Vec<OsString>,
-    /// What it then checks out.
-    commit: String,
-}
-
-/// How to add back a worktree of the repository at `origin` as [`restore`]
-/// says. Git is told that the repository is `git_dir` when that is given,
-/// and else finds it.
-async fn add_back(
-    origin: &Path,
-    git_dir: Option<&Path>,
-    branch: &str,
-    commit: &str,
-    path: &Path,
-    checkout: Checkout,
-) -> Result<AddBack, WorktreeError> {
-    let told = |args: &[&str]| match git_dir {
-        Some(git_dir) => folder::in_git_dir(git_dir, args),
-        None => args.iter().map(OsString::from).collect(),
-    };
-    let commit_of = |name: &str| {
-        let object = format!("{name}^{{commit}}");
-        let verify = told(&["rev-parse", "--verify", "--quiet", &object]);
-        answered(origin, "rev-parse", verify)
-    };
-    let commit = match commit_of(commit).await? {
-        Some(commit) => commit,
-        None => {
-            let head = succeeded(origin, "rev-parse", told(&["rev-parse", "HEAD"])).await?;
-            tracing::warn!(
-                %branch,
-                missing = %commit,
-                %head,
-                "git no longer has the commit a session worktree was removed at; \
-                 adding it back at the origin's HEAD"
-            );
-            head
-        }
-    };
-    let path = path.as_os_str().to_owned();
-    Ok(match checkout {
-        Checkout::Branch => match commit_of(&format!("refs/heads/{branch}")).await? {
-            Some(tip) => AddBack {
-                args: vec![path, branch.into()],
-                commit: tip,
-            },
-            // Deleted since, as merged branches often are.
-            None => AddBack {
-                args: vec!["-b".into(), branch.into(), path, commit.clone().into()],
-                commit,
-            },
-        },
-        Checkout::Detached => AddBack {
-            args: vec!["--detach".into(), path, commit.clone().into()],
-            commit,
-        },
-    })
 }
 
 /// Refuses a session opened for a request that `asked` for a worktree
@@ -878,8 +817,16 @@ async fn supervised(
     dir: &Path,
     action: &str,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    programs: Programs,
 ) -> Result<String, WorktreeError> {
-    let mut command = command(dir, args, &[]);
+    let mut command = match programs {
+        Programs::Repositorys => {
+            let mut command = as_the_persons(dir);
+            command.args(args);
+            command
+        }
+        Programs::Persons => command(dir, args).await?,
+    };
     let output = supervised_output(&mut command)
         .await
         .map_err(WorktreeError::NoGit)?;
@@ -899,34 +846,13 @@ async fn git(
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     env: &[(&str, &str)],
 ) -> Result<Ran, WorktreeError> {
-    let output = command(dir, args, env)
+    let output = command(dir, args)
+        .await?
+        .envs(env.iter().copied())
         .output()
         .await
         .map_err(WorktreeError::NoGit)?;
     Ok(ran(&output))
-}
-
-/// The command for `git args` in `dir` with `env` set, outside any
-/// repository the caller's environment names.
-fn command(
-    dir: &Path,
-    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
-    env: &[(&str, &str)],
-) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("git");
-    for name in crate::git::LOCATION_ENV {
-        command.env_remove(name);
-    }
-    // Its stdin is no terminal: git fails rather than asking for a
-    // username or password.
-    command.env("GIT_TERMINAL_PROMPT", "0");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .envs(env.iter().copied())
-        .stdin(Stdio::null());
-    command
 }
 
 fn ran(output: &std::process::Output) -> Ran {

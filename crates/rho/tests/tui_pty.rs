@@ -1403,6 +1403,14 @@ fn surface_choice_is_locked_from_send_until_the_turn_ends() {
     assert_pass("surface_sent_choice");
 }
 
+// Covers: typing on a long list's search hides other items, Esc brings them
+// back without leaving, and a found item's button must answer for that item.
+// Owner: interactive TUI (PTY)
+#[test]
+fn surface_search_finds_an_item_and_answers_it() {
+    assert_pass("surface_search");
+}
+
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
 // a choice, a click selects it without submitting, and a double click
 // confirms it like Enter.

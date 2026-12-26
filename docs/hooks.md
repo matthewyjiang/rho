@@ -124,6 +124,10 @@ and one you start or message from the TUI's list of sessions, as neither shows
 a warning. A session an agent starts follows the session that started it. Once
 the file is right, the next one starts.
 
+The private chat with the [bot](/bot) does open, with the warning, so that what it
+asks you still reaches you. Until the file is right, only you can prompt it, and
+no work of the bot starts.
+
 ## Events
 
 Delivered at schema version 3. Most events are observational. Only

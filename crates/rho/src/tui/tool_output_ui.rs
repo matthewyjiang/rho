@@ -129,11 +129,16 @@ impl App {
         &mut self,
         terminal: &mut Terminal<B>,
     ) -> std::io::Result<()> {
+        if self.toggle_bot_details() {
+            return self
+                .clamp_history_scroll_for_terminal(terminal)
+                .map_err(|err| std::io::Error::other(err.to_string()));
+        }
         let width = terminal
             .size()
             .map(|size| size.width as usize)
             .unwrap_or(TOGGLE_WIDTH_FALLBACK);
-        let zen_mode = self.info.runtime.zen_mode;
+        let zen_mode = self.info.runtime.is_zen();
         let status = if let Some(pending) = self
             .turn
             .latest_tool_mut()

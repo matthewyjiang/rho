@@ -13,7 +13,7 @@
 
 use super::calls::authorize;
 use super::schema::Action;
-use super::tabs::{answer, execution, Node, OpenTab};
+use super::tabs::{answer, execution, frame_answer, Node, OpenTab};
 use super::text;
 use rho_browser::frames::{DocumentId, Frame, FrameError, FramePath, Origin};
 use rho_sdk::tool::{ToolContext, ToolError};
@@ -88,7 +88,7 @@ impl<'a> Asks<'a> {
                 "rho could not tell which frame of the page would get this, so it stopped: {error}. Take a screenshot to see the page, then try again."
             ))
         };
-        let path = answer(path).await.map_err(unclear)?;
+        let path = frame_answer(path, unclear).await?;
         self.still_on(&path.page().url)?;
         Recipient::of(&path).await.map_err(unclear)
     }

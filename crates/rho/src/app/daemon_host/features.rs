@@ -22,6 +22,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::ForgeDiff,
         DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
+        DaemonFeature::Bot,
         DaemonFeature::GuestHost,
         DaemonFeature::GuestPackInstall,
         DaemonFeature::Host,
@@ -34,6 +35,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
         DaemonFeature::JoinOnce,
+        DaemonFeature::LinkedBot,
         DaemonFeature::MachineStarter,
         DaemonFeature::McpStatus,
         DaemonFeature::Mesh,
@@ -78,10 +80,6 @@ impl super::DaemonHost {
         let mut features = always();
         if self.machine.uploads.available() {
             features.insert(DaemonFeature::SessionUploads);
-        }
-        if self.sessions.has_bot() {
-            features.insert(DaemonFeature::Bot);
-            features.insert(DaemonFeature::LinkedBot);
         }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);

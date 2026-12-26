@@ -519,6 +519,12 @@ pub(super) struct RemovedInFolder {
 }
 
 impl JobRecord {
+    /// Whether a linked machine started its session.
+    pub(super) fn is_from_another_machine(&self) -> bool {
+        matches!(&self.parent_address, Some(Addressed::There(_)))
+            || self.started_by_machine.is_some()
+    }
+
     /// Its worktree as the daemon removed it, `None` while it is on disk.
     pub(super) fn removed_worktree(&self) -> Option<Removed> {
         if !self.worktrees_removed.is_empty() {

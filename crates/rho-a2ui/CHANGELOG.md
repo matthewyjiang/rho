@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/matthewyjiang/rho/compare/rho-a2ui-v0.2.0...rho-a2ui-v0.3.0) (2026-12-25)
+
+
+### Features
+
+* **tui:** search a long A2UI list ([#3008](https://github.com/matthewyjiang/rho/issues/3008)) ([07eb945](https://github.com/matthewyjiang/rho/commit/07eb945cb466126b2e413f0f5244dc94fb1a843b))
+
 ## [0.2.0](https://github.com/matthewyjiang/rho/compare/rho-a2ui-v0.1.1...rho-a2ui-v0.2.0) (2026-12-24)
 
 

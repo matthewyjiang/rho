@@ -644,7 +644,7 @@ pub(super) fn format_cursor(cursor: &Cursor) -> String {
     format!("{}:{}", cursor.stream, cursor.seq.0)
 }
 
-fn parse_cursor(text: &str) -> Result<Cursor, ControlError> {
+pub(super) fn parse_cursor(text: &str) -> Result<Cursor, ControlError> {
     let invalid = || ControlError::Invalid(format!("cursor {text:?} is not one `wait` returned"));
     let (stream, seq) = text.rsplit_once(':').ok_or_else(invalid)?;
     let seq = seq.parse().map_err(|_| invalid())?;

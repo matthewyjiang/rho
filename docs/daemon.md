@@ -123,6 +123,16 @@ A folder in `~/.rho/worktrees` that isn't a worktree itself but holds some, of o
 
 To open a worktree session from a TUI started anywhere, select it in the list of sessions (`Ctrl+T`) and press `Enter`. The TUI moves into the worktree. You can also run `rho attach <id>`.
 
+#### Programs a repository's own git settings name {#worktree-programs}
+
+A repository's own git settings, those in its `.git/config`, can name programs that git then runs: a filter such as git-crypt's, Git LFS when it's set up for that repository alone, an SSH command, a credential helper, or hooks. When you ask for a worktree yourself, from the TUI or with `rho run --worktree`, git runs them as in your terminal. For a worktree that an agent, a script on the MCP server or a linked machine asks for, and for one the daemon adds back, git runs only the programs your own settings (`git config --global`) name:
+
+- **A filter it needs to check out the files**: the worktree isn't added. The error names the program and the `git worktree add` command to run yourself, after which a session can open there.
+- **A program it needs to fetch**, such as `core.sshCommand` with a key for that repository: the fetch is left out, and the branch starts from your current `HEAD`.
+- **A `post-checkout` hook**: the worktree is added without it. The `agent` tool's result says so.
+
+Setting the program up in your global settings, as `git lfs install` does, keeps all of this working: for a key per host, use `~/.ssh/config`. A session in Bypass runs them all. So does one that [trusts projects' hooks](/hooks/protocol#trust), but only for the repository it's opened in, and only when its settings are in the `.git` folder at the top of that checkout: not in a linked worktree, a submodule, or the repositories of a folder. That setting covers every project on this machine, so for one repository, add the worktree yourself instead. For a session that a [linked machine](/mesh) starts, Bypass doesn't count: only that trust, set on the machine that has the repository, does.
+
 ### Forks {#forks}
 
 A client can fork a saved session to ask about it on the side, with [`rho/session/fork`](/protocol#methods). The fork starts from the session's conversation as last saved, which a turn under way saves at every step, and nothing it does reaches the session. It runs as the session's agent with its model, tools, and added directories, so its requests start the way the session's do and a provider's prompt cache can serve the shared part.
