@@ -1126,7 +1126,8 @@ fn a_bot_post_stays_private_until_delivered() {
     };
     let input = serde_json::json!({"text":"secret"});
     assert!(map(&mut live, &delta(r#"{"mention":["john"],"text":""#)).is_empty());
-    let opened = map(&mut live, &delta("s"));
+    assert!(map(&mut live, &delta(r#"\u00"#)).is_empty());
+    let opened = map(&mut live, &delta("73"));
     assert!(
         matches!(&opened[..], [WireEvent::ToolCall(call)] if call.status == Some(ToolStatus::Pending) && call.raw_input.is_none() && call.display.is_none())
     );
@@ -1155,6 +1156,50 @@ fn a_bot_post_stays_private_until_delivered() {
         if start.raw_input.is_none() && start.display.is_none() && done.raw_input.as_ref() == Some(&input)
         && done.status == Some(ToolStatus::Completed) && done.id == start.id)
     );
+}
+
+// Covers: progress opens a post without a start, but never publishes its draft.
+// Owner: live session event mapping
+#[test]
+fn a_post_opened_by_progress_keeps_its_input_until_delivery() {
+    let input = serde_json::json!({"text":"private"});
+    for (output, delivered) in [
+        (ToolOutput::text("sent"), true),
+        (ToolOutput::text("denied").failed(), false),
+    ] {
+        let mut live = live(&AppToolSet::disabled());
+        let progress = || {
+            SessionEvent::Run(RunEvent::ToolUpdated {
+                call_id: call_id("post"),
+                progress: ToolProgress::new("sending"),
+            })
+        };
+        let events = map_all(
+            &mut live,
+            &[
+                SessionEvent::Run(RunEvent::ToolProposed {
+                    call: rho_sdk::model::ToolCall::new(
+                        "post".into(),
+                        "message_channel".into(),
+                        input.clone(),
+                    ),
+                }),
+                progress(),
+                progress(),
+                finished("post", ToolCompletion::Completed(output)),
+            ],
+        );
+        let [WireEvent::ToolCall(first), WireEvent::ToolCall(second), WireEvent::ToolCall(done)] =
+            &events[..]
+        else {
+            panic!("expected two progress updates and completion");
+        };
+        assert!([first, second, done]
+            .iter()
+            .all(|call| call.display.is_none()));
+        assert!(first.raw_input.is_none() && second.raw_input.is_none());
+        assert_eq!(done.raw_input.as_ref(), delivered.then_some(&input));
+    }
 }
 
 // Covers: a call opens while the provider still streams its arguments, once

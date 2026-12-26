@@ -272,14 +272,10 @@ impl InteractiveToolPresenter {
 
     /// Unlike a card, typing starts on the first character, even between
     /// the progressively spaced card refreshes.
-    pub(crate) fn post_has_text(&self, index: usize) -> bool {
-        self.streamed.get(&index).is_some_and(|preview| {
-            parse_incomplete_json(&preview.arguments).is_some_and(|args| {
-                args.get("text")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|text| !text.is_empty())
-            })
-        })
+    pub(crate) fn post_has_text(&mut self, index: usize) -> bool {
+        self.streamed
+            .get_mut(&index)
+            .is_some_and(|preview| preview.script.has_text(&preview.arguments))
     }
 
     pub(crate) fn preview(

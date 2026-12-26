@@ -849,9 +849,14 @@ impl LiveEvents {
             },
         };
         let mut event = update(card);
-        if post && event.status != Some(ToolStatus::Completed) {
-            event.raw_input = None;
+        if post {
             event.display = None;
+            if next == CallState::Open {
+                // Progress can open a proposal without a ToolStarted event.
+                self.announced.get_mut(id)?.post = event.raw_input.take();
+            } else if event.status != Some(ToolStatus::Completed) {
+                event.raw_input = None;
+            }
         }
         Some(WireEvent::tool_call(event))
     }
