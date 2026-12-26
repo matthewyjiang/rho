@@ -349,7 +349,10 @@ impl Sessions {
                 let first = bot.first_message(session);
                 // From here on it may run there, whatever this Rho still hears.
                 let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
-                let first = first.map_err(|error| error.to_string())?;
+                let first = match first {
+                    Ok(first) => first,
+                    Err(why) => return Ok(Looked::Over(WorkEnd::no_longer(&why))),
+                };
                 let query = first_prompt(session, on.work.mode, first.work);
                 match link.client.request::<SessionPromptQueried>(&query).await {
                     Ok(_) => {}

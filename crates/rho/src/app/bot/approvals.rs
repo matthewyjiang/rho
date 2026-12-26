@@ -93,32 +93,27 @@ impl Work {
 
 impl Channel {
     pub(super) fn invalidate_requests(&mut self) {
-        self.withdraw(None, |_| true);
-        self.invalidate_unstarted(None);
+        self.withdraw(|_, _| true);
+        self.invalidate_unstarted(|_, _| true);
     }
     pub(super) fn invalidate_lead(&mut self) {
-        self.withdraw(None, |target| matches!(target, Target::Lead { .. }));
+        self.withdraw(|_, item| matches!(item.target, Target::Lead { .. }));
     }
     pub(super) fn invalidate_projects(&mut self) {
-        self.withdraw(None, |target| matches!(target, Target::Project(_)));
-        self.invalidate_unstarted(None);
+        self.withdraw(
+            |channel, item| matches!(&item.target,Target::Project(work) if !channel.shares(work)),
+        );
+        self.invalidate_unstarted(|channel, started| !channel.shares(&started.work));
     }
     pub(super) fn withdraw_work(&mut self, account: AccountId) {
-        self.withdraw(Some(account), |_| true);
-        self.invalidate_unstarted(Some(account));
+        self.withdraw(|_, item| item.ask.asker == account);
+        self.invalidate_unstarted(|_, started| started.ask.asker == account);
     }
-    fn withdraw(&mut self, account: Option<AccountId>, affected: impl Fn(&Target) -> bool) {
-        let applies = |ask: &AtAsk| account.is_none_or(|who| who == ask.asker);
-        for ask in self
-            .waiting
-            .iter_mut()
-            .chain(self.answering.iter_mut().map(|turn| &mut turn.ask))
-            .filter(|ask| applies(ask))
-        {
-            ask.live = None;
-        }
+    fn withdraw(&mut self, affected: impl Fn(&Self, &Pending) -> bool) {
+        // Unbound gateway events may still be buffered during history sync.
+        self.work_approval = super::record::WorkApproval::new(self.work_approval.required);
         for item in std::mem::take(&mut self.pending) {
-            if item.state != State::Sending && applies(&item.ask) && affected(&item.target) {
+            if item.state != State::Sending && affected(self, &item) {
                 self.say(item.ask, Sentence::Withdrawn);
             } else {
                 self.pending.push(item);

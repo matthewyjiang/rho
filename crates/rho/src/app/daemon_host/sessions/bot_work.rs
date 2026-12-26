@@ -418,7 +418,6 @@ impl Sessions {
             // Once, also if this Rho ends before it hears that it began.
             let key = Some(IdempotencyKey::new(session));
             self.start_bot_turn(&loaded, Asker::Other, key, || {
-                bot.still_allowed(session)?;
                 if self.loaded_mode(&loaded.id)
                     != Some(crate::permission::PermissionMode::Supervised)
                 {

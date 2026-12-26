@@ -243,7 +243,7 @@ pub(super) struct Reading {
     /// The @s the connection brought since the history was asked for, which
     /// come after those in it, as [`At::replaces`] says; `None` once it is
     /// read.
-    pub(super) heard: Option<Vec<At>>,
+    pub(super) heard: Option<Vec<(At, Option<super::handoff::LiveRequest>)>>,
     /// The messages the history had, which the connection may bring too.
     pub(super) read: HashSet<MessageId>,
 }

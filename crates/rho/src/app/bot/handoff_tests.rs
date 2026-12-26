@@ -162,3 +162,31 @@ async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
         .iter()
         .any(|line| line == "Delivery could not be confirmed."));
 }
+
+// Covers: losing a gateway mention while the same message is fetched in history.
+// Owner: Discord ingress and work admission
+#[tokio::test]
+async fn a_live_mention_survives_the_history_read_once() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_lead(CHANNEL, Some(SessionId::new("lead")))
+        .unwrap();
+    fake.connect(&bots);
+    let at = fake.at(201, JOHN, CHANNEL);
+    let hearing = bots.clone();
+    fake.world().meanwhile = Some(Box::new(move || hearing.hear(at)));
+    fake.read(&bots).await;
+    let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+    bots.set_session(CHANNEL, "session").unwrap();
+    assert!(bots.take_ask(CHANNEL, &ask, "session").unwrap());
+    assert!(bots
+        .propose(CHANNEL, &ask, /*project*/ None, "check")
+        .unwrap());
+    fake.require_work_approval(&bots, /*required*/ false);
+    bots.answered(CHANNEL, &ask);
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    assert!(bots.next_ask(CHANNEL).unwrap().is_none());
+    bots.say_owed(CHANNEL).await.unwrap();
+    assert_eq!(fake.said(), ["Request withdrawn."]);
+}

@@ -72,8 +72,8 @@ impl Modes {
 pub(super) struct Started {
     /// The @ it is for. Its asker can't have more work started from how this
     /// ended, so its level is [`Level::Ask`].
-    ask: Ask,
-    work: Work,
+    pub(super) ask: Ask,
+    pub(super) work: Work,
     /// Its id, on the machine the work is on.
     pub(super) session: String,
     /// Whether its session has its first message.
@@ -238,10 +238,23 @@ impl OverWork {
 }
 
 impl Channel {
-    pub(super) fn invalidate_unstarted(&mut self, account: Option<super::ids::AccountId>) {
-        for started in &mut self.works {
-            if started.told != Told::Yes && account.is_none_or(|who| who == started.ask.asker) {
-                started.ask.level = Level::None;
+    pub(super) fn shares(&self, work: &Work) -> bool {
+        let folder = &work.folder;
+        match &work.there {
+            None => self
+                .can_read
+                .iter()
+                .any(|allowed| is_within(folder, allowed)),
+            Some(there) => {
+                let mut allowed = self.can_read_there.iter();
+                allowed.any(|allowed| allowed.holds(&there.machine.id, folder))
+            }
+        }
+    }
+    pub(super) fn invalidate_unstarted(&mut self, affected: impl Fn(&Self, &Started) -> bool) {
+        for i in 0..self.works.len() {
+            if self.works[i].told != Told::Yes && affected(self, &self.works[i]) {
+                self.works[i].ask.level = Level::None;
             }
         }
     }
@@ -307,18 +320,7 @@ impl Discord {
         if self.level(id, started.ask.asker) != Level::Work {
             return Err(Refused::MayNotStart);
         }
-        let folder = &started.work.folder;
-        let is_shared = match &started.work.there {
-            None => channel
-                .can_read
-                .iter()
-                .any(|allowed| is_within(folder, allowed)),
-            Some(there) => {
-                let mut allowed = channel.can_read_there.iter();
-                allowed.any(|allowed| allowed.holds(&there.machine.id, folder))
-            }
-        };
-        match is_shared {
+        match channel.shares(&started.work) {
             true => Ok((id, started)),
             false => Err(Refused::Folder(
                 "the bot can't read there any more".to_owned(),
@@ -551,10 +553,15 @@ impl Bots {
 
     /// The work of `session` is about to be sent to it.
     pub(crate) fn telling_work(&self, session: &str) -> Result<(), Refused> {
-        match self.change_work(session, |started| started.told = Told::Sending)? {
-            true => Ok(()),
-            false => Err(Refused::NotAsked),
-        }
+        self.change(|record, _| {
+            let discord = record.discord_mut()?;
+            let (_, started) = discord.allowed(session)?;
+            if started.told != Told::Not || started.work.mode != PermissionMode::Supervised {
+                return Err(Refused::MayNotStart);
+            }
+            discord.started_mut(session).ok_or(Refused::NotAsked)?.told = Told::Sending;
+            Ok(())
+        })
     }
 
     /// The work of `session` on a linked machine has its first message.

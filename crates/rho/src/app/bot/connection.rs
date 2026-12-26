@@ -376,24 +376,24 @@ impl State {
             }
         }
         let changed = by_person(&message) && discord.person_wrote(channel);
+        let source = if live.can_read(channel) && thread.is_none() {
+            discord.capture(channel, &message)
+        } else {
+            None
+        };
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
         };
         match (&mut reading.heard, at) {
             (Some(heard), Some(at)) => {
-                match heard.iter_mut().find(|earlier| at.replaces(earlier)) {
-                    Some(earlier) => *earlier = at,
-                    None => heard.push(at),
+                match heard.iter_mut().find(|(earlier, _)| at.replaces(earlier)) {
+                    Some(earlier) => *earlier = (at, source),
+                    None => heard.push((at, source)),
                 }
             }
             (Some(_), None) => {}
             (None, Some(at)) if !reading.read.contains(&at.message) => {
-                let source = if live.can_read(channel) && thread.is_none() {
-                    discord.capture(channel, &message)
-                } else {
-                    None
-                };
                 return discord.notice(channel, &at, source) || changed;
             }
             (None, _) => discord.noticed(channel, message.id),

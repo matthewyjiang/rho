@@ -122,12 +122,17 @@ impl Bots {
         if found.iter().any(|(_, message)| by_person(message)) {
             discord.person_wrote(channel);
         }
+        let mut heard = reading.heard.take().unwrap_or_default();
         for at in &ats {
-            asked |= discord.notice(channel, at, /*live*/ None);
+            let source = heard
+                .iter_mut()
+                .find(|(event, _)| event.message == at.message)
+                .and_then(|(_, source)| source.take());
+            asked |= discord.notice(channel, at, source);
         }
-        for at in reading.heard.take().into_iter().flatten() {
+        for (at, source) in heard {
             if !reading.read.contains(&at.message) {
-                asked |= discord.notice(channel, &at, /*live*/ None);
+                asked |= discord.notice(channel, &at, source);
             }
         }
         if let Some((_, last)) = found.last() {

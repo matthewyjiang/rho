@@ -401,7 +401,13 @@ async fn nobody_hears_of_work_that_is_not_theirs_any_more() {
 #[tokio::test]
 async fn work_that_went_with_its_channel_moves_nowhere() {
     let fake = Fake::start().await;
-    let bots = approved(&fake).await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = project(&bots, &folder);
+    fake.asks_for_work_in(&bots, &path, "move");
+    let question = bots.open_approvals().remove(0).0;
+    assert!(bots.decide(&question).unwrap().started("work").unwrap());
     bots.work_moved("work", "another").unwrap();
     assert_eq!(bots.works(), ["another"]);
     // Also the next daemon knows that this one may have it already.
@@ -560,4 +566,32 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
     assert_eq!(bots.open_approvals().len(), 1);
     assert!(bots.requests(/*waiting*/ false).is_empty());
     assert!(bots.works().is_empty());
+}
+
+// Covers: a revoked grant resurrecting a prepared first prompt, or cancelling an unrelated project.
+// Owner: bot record at first-prompt admission
+#[tokio::test]
+async fn a_prepared_worker_needs_its_own_uninterrupted_grant() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    may(&bots, BotLevel::Work).await;
+    let left = tempfile::tempdir().unwrap();
+    let right = tempfile::tempdir().unwrap();
+    for (folder, session) in [(&left, "left"), (&right, "right")] {
+        let path = project(&bots, folder);
+        fake.asks_for_work_in(&bots, &path, session);
+        let question = bots.open_approvals().remove(0).0;
+        assert!(bots.decide(&question).unwrap().started(session).unwrap());
+        bots.may_still_start(session).await.unwrap();
+        bots.first_message(session).unwrap();
+    }
+    for allowed in [false, true] {
+        bots.set_can_read(CHANNEL, left.path(), allowed).unwrap();
+    }
+    assert!(matches!(
+        bots.telling_work("left"),
+        Err(Refused::MayNotStart)
+    ));
+    bots.telling_work("right").unwrap();
+    assert!(bots.telling_work("right").is_err());
 }
