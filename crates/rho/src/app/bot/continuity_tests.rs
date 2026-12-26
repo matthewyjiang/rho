@@ -41,7 +41,8 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
         bots.hear(fake.at(id, OWNER, CHANNEL));
         bots.read_question(CHANNEL, &ask, &message);
         assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
-        assert!(bots.take_exchanges(&chat).is_none());
+        assert!(bots.channel_request(CHANNEL, &talk, &ask).is_none());
+        assert!(bots.private_request(&chat).is_none());
         bots.delivered(CHANNEL, &talk, &ask, "posted");
         if offset == 4 {
             for next in [id + 1, id + 2] {
@@ -60,7 +61,7 @@ async fn only_a_fresh_human_owner_question_with_a_delivered_reply_crosses() {
                 .unwrap();
             }
         }
-        let request = bots.take_exchanges(&chat);
+        let request = bots.private_request(&chat);
         assert_eq!(request.is_some(), offset == 4);
         bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
     }
@@ -80,9 +81,10 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
         let bots = fake.in_channel().await;
         let chat = SessionId::from_string("chat").unwrap();
         bots.set_chat(&chat).unwrap();
-        fake.owner_exchange(&bots).await;
+        fake.owner_exchange(&bots, &SessionId::from_string("channel").unwrap())
+            .await;
         assert!(bots
-            .take_exchanges(&SessionId::from_string("wrong").unwrap())
+            .private_request(&SessionId::from_string("wrong").unwrap())
             .is_none());
         if let Some(event) = event {
             bots.hear(event);
@@ -92,8 +94,8 @@ async fn only_one_current_chat_can_take_a_still_linked_exchange() {
             bots.set_session(CHANNEL, "channel").unwrap();
         }
         let received = std::thread::scope(|scope| {
-            let first = scope.spawn(|| bots.take_exchanges(&chat));
-            let second = bots.take_exchanges(&chat);
+            let first = scope.spawn(|| bots.private_request(&chat));
+            let second = bots.private_request(&chat);
             [first.join().unwrap(), second]
                 .into_iter()
                 .flatten()
@@ -130,13 +132,102 @@ async fn a_late_reply_still_counts_after_newer_answers_were_used() {
         bots.delivered(CHANNEL, &talk, &newer, "earlier reply");
         bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
     }
-    assert!(bots.take_exchanges(&chat).is_some());
+    assert!(bots.private_request(&chat).is_some());
     assert!(bots.take_ask(CHANNEL, &waiting, talk.as_str()).unwrap());
     bots.delivered(CHANNEL, &talk, &waiting, "late reply");
-    let Some(Message::ModelContext(context)) = bots.take_exchanges(&chat) else {
+    let Some(Message::ModelContext(context)) = bots.private_request(&chat) else {
         panic!("missing late reply")
     };
     assert!(context.contains("late reply") && !context.contains("earlier reply"));
+}
+
+// Covers: a queued @ taking newer activity, or a cue being spent by a
+// different destination, a duplicate stream or a replacement session.
+// Owner: linked bot conversations
+#[tokio::test]
+async fn linked_activity_is_independent_and_only_for_current_conversations() {
+    use super::super::test_support::OTHER;
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.add_channel(OTHER).await.unwrap();
+    fake.read(&bots).await;
+    let chat = SessionId::from_string("private").unwrap();
+    let a = SessionId::from_string("a").unwrap();
+    let b = SessionId::from_string("b").unwrap();
+    bots.set_chat(&chat).unwrap();
+    bots.set_session(CHANNEL, a.as_str()).unwrap();
+    let first = fake.later_message();
+    let begin = async |place, id, talk: &SessionId| {
+        bots.hear(fake.at(id, OWNER, place));
+        let ask = bots.next_ask(place).unwrap().unwrap();
+        bots.read_ask(place, &ask).await.unwrap().unwrap();
+        assert!(bots.take_ask(place, &ask, talk.as_str()).unwrap());
+        ask
+    };
+    let step = 1000 << 22;
+    let thread = ChannelId(300);
+    let details = super::super::test_support::thread(300, 300, "");
+    bots.hear(Event::Threads(vec![
+        serde_json::from_value(details).unwrap()
+    ]));
+    bots.hear(fake.at(first, OWNER, thread));
+    let source = bots.next_ask(CHANNEL).unwrap().unwrap();
+    bots.read_ask(CHANNEL, &source).await.unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &source, a.as_str()).unwrap());
+    assert!(bots.channel_request(CHANNEL, &a, &source).is_none());
+    bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    // No chat request or delivered reply: this can only be channel to channel.
+    bots.set_session(OTHER, b.as_str()).unwrap();
+    let destination = begin(OTHER, first + step, &b).await;
+    assert_eq!(
+        bots.channel_request(OTHER, &b, &destination),
+        Some(Message::model_context(CUE))
+    );
+    bots.turn_was(OTHER, super::super::TurnWas::Finished);
+    let queued = begin(CHANNEL, first + 2 * step, &a).await;
+    assert_eq!(
+        bots.private_request(&chat),
+        Some(Message::model_context(CUE))
+    );
+    bots.hear(Event::ThreadGone(thread));
+    // The earlier activity in B still counts. The later chat request must wait.
+    assert_eq!(
+        bots.channel_request(CHANNEL, &a, &queued),
+        Some(Message::model_context(CUE))
+    );
+    bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+
+    let later = first + 3 * step;
+    let ask = begin(CHANNEL, later, &a).await;
+    assert!(bots.channel_request(CHANNEL, &b, &ask).is_none());
+    let got = std::thread::scope(|scope| {
+        let one = scope.spawn(|| bots.channel_request(CHANNEL, &a, &ask));
+        let two = bots.channel_request(CHANNEL, &a, &ask);
+        [one.join().unwrap(), two]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(got, vec![Message::model_context(CUE)]);
+    bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    let ask = begin(OTHER, later + step, &b).await;
+    assert_eq!(
+        bots.channel_request(OTHER, &b, &ask),
+        Some(Message::model_context(CUE))
+    );
+    assert_eq!(
+        bots.private_request(&chat),
+        Some(Message::model_context(CUE))
+    );
+    assert!(bots.private_request(&chat).is_none());
+    fake.remove(&bots, Part::Channel(CHANNEL)).await;
+    bots.add_channel(CHANNEL).await.unwrap();
+    fake.read(&bots).await;
+    bots.set_session(CHANNEL, a.as_str()).unwrap();
+    let ask = begin(CHANNEL, later + 2 * step, &a).await;
+    assert!(bots.channel_request(CHANNEL, &a, &ask).is_none());
+    bots.hear(Event::ServerChanged(ServerId(50)));
+    assert!(bots.private_request(&chat).is_none());
 }
 
 // Covers: a second app in the same channel answering a mention of the
@@ -158,13 +249,77 @@ async fn shared_channel_keeps_exchanges_with_the_addressed_bot() {
     let chats = [SessionId::new(), SessionId::new()];
     first.set_chat(&chats[0]).unwrap();
     second.set_chat(&chats[1]).unwrap();
-    second.set_session(CHANNEL, "second").unwrap();
+    let talks = [SessionId::new(), SessionId::new()];
+    second.set_session(CHANNEL, talks[1].as_str()).unwrap();
     let _ = fake.wrote(200, OWNER, CHANNEL, "ordinary conversation");
-    fake.owner_exchange(&first).await;
+    fake.owner_exchange(&first, &talks[0]).await;
+    first.turn_was(CHANNEL, super::super::TurnWas::Finished);
     fake.connect(&second);
     fake.read(&second).await;
     assert!(second.next_ask(CHANNEL).unwrap().is_none());
-    assert!(second.take_exchanges(&chats[1]).is_none());
-    assert!(first.take_exchanges(&chats[0]).is_some());
+    assert!(second.private_request(&chats[1]).is_none());
+
+    use super::super::test_support::{BOT, ROBOT};
+    let request = async |bot: &Bots, talk: &SessionId, account, id| {
+        bot.hear(fake.wrote(id, OWNER, CHANNEL, &format!("<@{account}> look")));
+        let ask = bot.next_ask(CHANNEL).unwrap().unwrap();
+        bot.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(bot.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
+        let cue = bot.channel_request(CHANNEL, talk, &ask);
+        bot.turn_was(CHANNEL, super::super::TurnWas::Finished);
+        cue
+    };
+    // Only Robin has private activity. Asking the first bot cannot use it.
+    let id = fake.later_message();
+    assert!(request(&first, &talks[0], BOT, id).await.is_none());
+    let Some(Message::ModelContext(note)) = first.private_request(&chats[0]) else {
+        panic!("missing first bot's exchange")
+    };
+    assert!(note.contains("45 minutes"));
+    let next = id + (1000 << 22);
+    assert_eq!(
+        request(&second, &talks[1], ROBOT, next).await,
+        Some(Message::model_context(CUE))
+    );
+    assert_eq!(
+        request(&first, &talks[0], BOT, next + 1).await,
+        Some(Message::model_context(CUE))
+    );
+    assert!(request(&second, &talks[1], ROBOT, next + 2).await.is_none());
     assert_eq!(fake.said().len(), 1);
+}
+
+// Covers: an @ already buffered during history catch-up spending a newer
+// private cue when Discord's clock is ahead of the daemon's.
+// Owner: bot continuity
+#[tokio::test]
+async fn buffered_mentions_cannot_spend_newer_activity() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let chat = SessionId::new();
+    let talk = SessionId::new();
+    bots.set_chat(&chat).unwrap();
+    bots.set_session(CHANNEL, talk.as_str()).unwrap();
+    let id = fake.later_message();
+    bots.state()
+        .live
+        .reading
+        .insert(CHANNEL, Default::default());
+    bots.hear(fake.at(id, OWNER, CHANNEL));
+    assert!(bots.next_ask(CHANNEL).unwrap().is_none());
+    assert!(bots.private_request(&chat).is_none());
+    fake.read(&bots).await;
+    for expected in [false, true] {
+        if expected {
+            bots.hear(fake.at(id + (1000 << 22), OWNER, CHANNEL));
+        }
+        let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+        bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+        assert!(bots.take_ask(CHANNEL, &ask, talk.as_str()).unwrap());
+        assert_eq!(
+            bots.channel_request(CHANNEL, &talk, &ask).is_some(),
+            expected
+        );
+        bots.turn_was(CHANNEL, super::super::TurnWas::Finished);
+    }
 }

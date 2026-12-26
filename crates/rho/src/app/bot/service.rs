@@ -437,8 +437,14 @@ impl Bots {
                     self.retire();
                 }
                 let previous = before.bot.as_ref().and_then(|bot| bot.chat.as_ref());
-                if previous.is_some()
-                    && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref())
+                let identity = |r: &Record| {
+                    r.discord()
+                        .ok()
+                        .map(|d| (d.application, d.account, d.owner.id))
+                };
+                if identity(&before) != identity(record)
+                    || (previous.is_some()
+                        && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref()))
                 {
                     live.recent = Default::default();
                 } else {

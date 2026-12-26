@@ -31,7 +31,7 @@ use crate::permission::PermissionMode;
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
 pub(super) const OTHER: ChannelId = ChannelId(101);
-pub(super) const OWNER: AccountId = AccountId(1);
+pub(in crate::app) const OWNER: AccountId = AccountId(1);
 pub(super) const BOT: AccountId = AccountId(2);
 pub(in crate::app) const JOHN: AccountId = AccountId(3);
 /// Another bot.
@@ -253,8 +253,16 @@ impl Fake {
         self.wrote(id, who, place, &format!("<@{BOT}> look"))
     }
 
-    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots) {
-        let id = rho_sdk::SessionId::from_string("channel").unwrap();
+    pub(in crate::app) fn asks_by(&self, bots: &Bots, who: AccountId, id: u64) {
+        bots.hear(self.at(id, who, CHANNEL));
+    }
+
+    pub(in crate::app) fn later_message(&self) -> u64 {
+        let now = chrono::Utc::now().timestamp_millis();
+        u64::try_from(now + 1000 - MessageId(0).at_ms()).unwrap() << 22
+    }
+
+    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots, id: &rho_sdk::SessionId) {
         bots.set_session(CHANNEL, id.as_str()).unwrap();
         let now = chrono::Utc::now().timestamp_millis();
         let message = u64::try_from(now - MessageId(0).at_ms()).unwrap() << 22;
@@ -267,7 +275,7 @@ impl Fake {
         let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
         bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
         assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
-        let session = bots.channel_session(CHANNEL, &id);
+        let session = bots.channel_session(CHANNEL, id);
         session.turn_began(super::Asker::At(ask));
         session
             .post(
@@ -285,10 +293,11 @@ impl Fake {
 
     /// `who` writes `text`, as [`Self::at`] an @.
     pub(super) fn wrote(&self, id: u64, who: AccountId, place: ChannelId, text: &str) -> Event {
-        let mentions = match text.contains(&format!("<@{BOT}>")) {
-            true => json!([{ "id": BOT, "username": name_of(BOT) }]),
-            false => json!([]),
-        };
+        let mentions: Vec<_> = [BOT, ROBOT]
+            .into_iter()
+            .filter(|id| text.contains(&format!("<@{id}>")))
+            .map(|id| json!({ "id": id, "username": name_of(id) }))
+            .collect();
         let message = json!({
             "id": id.to_string(), "channel_id": place, "type": 0,
             "author": { "id": who, "username": name_of(who), "bot": who == ROBOT },
