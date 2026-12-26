@@ -11,6 +11,9 @@ use rho_tools::tool::Tool as LegacyTool;
 use super::{Audience, WebSearch};
 
 const WEB_SEARCH_TOOL: &str = "web_search";
+/// Has a search read the pages it finds. A channel's reads them only with
+/// `fetch_content`, which asks before each whether it still may.
+const INCLUDE_CONTENT: &str = "includeContent";
 
 pub(in crate::tools) struct SdkWebSearch {
     inner: WebSearch,
@@ -33,9 +36,12 @@ impl SdkWebSearch {
 
     async fn execute(
         &self,
-        arguments: serde_json::Value,
+        mut arguments: serde_json::Value,
         context: &rho_sdk::tool::AuthorizedToolContext,
     ) -> Result<ToolOutput, ToolError> {
+        if self.audience == Audience::Channel {
+            remove_key(&mut arguments, INCLUDE_CONTENT);
+        }
         let execution = self.inner.search(arguments, self.max_output_bytes);
         let output = tokio::select! {
             result = execution => result,
@@ -50,7 +56,11 @@ impl SdkWebSearch {
 
 impl Tool for SdkWebSearch {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        self.inner.spec()
+        let mut spec = self.inner.spec();
+        if self.audience == Audience::Channel {
+            remove_key(&mut spec.input_schema["properties"], INCLUDE_CONTENT);
+        }
+        spec
     }
 
     fn security(&self) -> ToolSecurity {
@@ -83,6 +93,12 @@ impl Tool for SdkWebSearch {
                 move |context| Box::pin(async move { self.execute(arguments, &context).await }),
             ))
         })
+    }
+}
+
+fn remove_key(object: &mut serde_json::Value, key: &str) {
+    if let Some(object) = object.as_object_mut() {
+        object.remove(key);
     }
 }
 
