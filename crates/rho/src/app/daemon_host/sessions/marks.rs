@@ -125,7 +125,7 @@ impl Sessions {
                 else => return,
             };
             // The bot's chat lasts, whatever work it did.
-            if self.jobs.session_started_in_progress(&session) || self.bot.is_chat(&session) {
+            if self.jobs.session_started_in_progress(&session) || self.bots.all().iter().any(|bot| bot.is_chat(&session)) {
                 continue;
             }
             let merged_at = at / 1000;

@@ -451,7 +451,11 @@ impl Sessions {
     /// work of the bot.
     pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
         *session.works_for() = None;
-        self.bot.person_wrote_in(session.id.as_str());
+        for bot in self.bots.all() {
+            if bot.has_work_of(session.id.as_str()) {
+                bot.person_wrote_in(session.id.as_str());
+            }
+        }
     }
 }
 

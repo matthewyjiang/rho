@@ -57,9 +57,19 @@ fn known(face: BotFace) -> Result<BotFace, Refused> {
 }
 
 impl Bots {
+    pub(super) fn token_key(&self) -> String {
+        match self.root() {
+            crate::paths::BotRoot::Legacy => TOKEN.to_owned(),
+            crate::paths::BotRoot::Named(id) => format!("{TOKEN}:{id}"),
+        }
+    }
+
     /// Adds a bot that lives in Rho alone.
     pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
         let bot = Bot::new(name_of_bot(name)?, known(face)?);
+        let directory = self.directory();
+        let _creating = directory.as_ref().map(|d| d.creating.try_read())
+            .transpose().map_err(|_| Refused::Creating)?;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;
             if let Some(bot) = &record.bot {
@@ -91,8 +101,19 @@ impl Bots {
     /// replaces its token, and keeps its channels. A machine without a bot
     /// gets one, called what it is on Discord.
     pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
+        self.sign_in(token, /*creating*/ false).await
+    }
+
+    pub(super) async fn sign_in(&self, token: &SecretValue, creating: bool) -> Result<BotState, Refused> {
         let _signing = self.signing().await?;
-        self.change(|record, live| record.refuse_while_removing(live))?;
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            match &record.bot {
+                Some(bot) if creating => Err(Refused::AnotherBot(bot.name.clone())),
+                None if !creating && self.0.directory.get().is_some() => Err(Refused::NoBot),
+                _ => Ok(()),
+            }
+        })?;
         let token = token.expose().trim();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(Refused::NotAToken);
@@ -111,9 +132,11 @@ impl Bots {
                 return Err(Refused::AnotherBot(name.clone()));
             }
         }
+        let claim = self.claim(app.id)?;
         api.turn_on_text(&app).await?;
         let credentials = Arc::clone(&self.0.credentials);
-        read_off_workers(move || credentials.set_secret(TOKEN, token.expose()))
+        let key = self.token_key();
+        read_off_workers(move || credentials.set_secret(&key, token.expose()))
             .await
             .and_then(|saved| saved)
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
@@ -133,9 +156,11 @@ impl Bots {
         if saved.is_err() && self.state().record.discord().is_err() {
             // Or it would be of a bot nobody can remove.
             let credentials = Arc::clone(&self.0.credentials);
-            let _ = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
+            let key = self.token_key();
+            let _ = read_off_workers(move || credentials.delete_secret(&key)).await;
         }
         saved?;
+        claim.keep();
         self.state().live = Live {
             api: Some(Arc::new(api)),
             ..Live::default()
@@ -170,7 +195,8 @@ impl Bots {
             }
         }
         let credentials = Arc::clone(&self.0.credentials);
-        let token = read_off_workers(move || credentials.get_secret_fresh(TOKEN))
+        let key = self.token_key();
+        let token = read_off_workers(move || credentials.get_secret_fresh(&key))
             .await
             .and_then(|read| read)
             .map_err(|error| Refused::TokenNotRead(error.to_string()))?;

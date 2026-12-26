@@ -142,12 +142,12 @@ impl Sessions {
     /// Whether `id`, a linked machine's word for the session it opened for
     /// work, names nothing here: the record and this machine's sessions are
     /// found by the id alone.
-    pub(super) async fn is_nothing_here(&self, bot: &Bots, id: &wire::SessionId) -> bool {
+    pub(super) async fn is_nothing_here(&self, id: &wire::SessionId) -> bool {
         let Ok(here) = parse_session(id) else {
             return false;
         };
         is_an_id(id)
-            && !bot.has_work_of(id.as_str())
+            && !self.bots.all().iter().any(|bot| bot.has_work_of(id.as_str()) || bot.is_chat(&here) || bot.has_session(id.as_str()))
             && !self.loaded().contains_key(&here)
             && self.jobs.session_job(&here) == SessionJob::New
             && self.is_saved(&here).await.is_ok_and(|is_saved| !is_saved)
@@ -204,7 +204,7 @@ impl Sessions {
             }
             _ => unanswered(NoAnswer::Away, machine),
         })?;
-        if !self.is_nothing_here(&self.bot, &opened.session).await {
+        if !self.is_nothing_here(&opened.session).await {
             tracing::warn!(session = ?opened.session, machine = %machine.name, "a linked machine gave the bot's work the id of something here, or none");
             return Err(NotOpened::failed(format!(
                 "{} could not open a session for this. The log says why.",

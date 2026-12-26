@@ -172,6 +172,17 @@ impl Fake {
         bots
     }
 
+    /// Another Discord application, with the very same channel and writer.
+    pub(in crate::app) async fn another_in_channel(&self, bots: &Bots) {
+        let mut second = app("10");
+        second["bot"]["id"] = json!(ROBOT);
+        self.world().app = second;
+        bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+        self.connect(bots);
+        bots.add_channel(CHANNEL).await.unwrap();
+        self.read(bots).await;
+    }
+
     /// Whether a token is saved.
     pub(in crate::app) fn has_token(&self) -> bool {
         self.credentials.get_secret(ACCOUNT).unwrap().is_some()

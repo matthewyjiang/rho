@@ -1,0 +1,119 @@
+use std::fs;
+
+use futures_util::FutureExt as _;
+use pretty_assertions::assert_eq;
+use rho_protocol::{BotFace, SecretValue};
+use rho_providers::credentials::CredentialStore as _;
+
+use super::super::{
+    test_support::{app, Fake, TOKEN},
+    BotRegistry, Part, Refused,
+};
+use crate::paths::BotRoot;
+
+// Covers: interrupted legacy cleanup forgotten, reused, or addressed as the next bot.
+// Owner: registry persistence
+#[tokio::test]
+async fn pending_legacy_removal_is_adopted_once() {
+    let fake = Fake::start().await;
+    fs::write(fake.file(), r#"{"bot":null,"removal":{"whole":true,"token":true,"chat":"old","channels":{}}}"#).unwrap();
+    let first = BotRegistry::new(fake.bots());
+    let id = first.single().unwrap().id();
+    drop(first);
+    let registry = BotRegistry::new(fake.bots());
+    let old = registry.get(id).unwrap();
+    assert_eq!(old.root(), BotRoot::Legacy);
+    assert_eq!(old.removal().unwrap().sessions().map(String::as_str).collect::<Vec<_>>(), ["old"]);
+    old.end_removal(Ok(())).unwrap();
+    assert!(registry.all().is_empty());
+    assert_eq!(old.add("Pip", BotFace::Cat).err(), Some(Refused::UnknownBot));
+    let new = registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    assert!(new.id() != id);
+    assert!(registry.get(id).is_err());
+    assert!(registry.by_root(BotRoot::Legacy).is_err());
+}
+
+// Covers: a sign-in racing the first add and attaching to someone else's bot,
+// or an older client following the last survivor.
+// Owner: registry admission
+#[tokio::test]
+async fn discord_creation_requires_an_empty_machine() {
+    let fake = Fake::start().await;
+    let registry = BotRegistry::new(fake.bots());
+    let bad = registry.create_discord(&SecretValue::new("bad")).await;
+    assert_eq!(bad.err(), Some(Refused::BadToken));
+    assert!(!fake.has_token() && !fake.file().exists());
+    let token = SecretValue::new(TOKEN);
+    let signing = registry.legacy().removing().await;
+    let mut creating = Box::pin(registry.create_discord(&token));
+    assert!(creating.as_mut().now_or_never().is_none());
+    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true);
+    assert_eq!(add().err(), Some(Refused::Creating));
+    drop(signing);
+    let bot = creating.await.unwrap();
+    let other = add().unwrap();
+    fake.remove(&other, Part::Whole).await;
+    assert!(registry.create_discord(&token).await.is_err());
+    assert_eq!(registry.single().err(), Some(Refused::ChooseBot));
+    fake.remove(&bot, Part::Whole).await;
+    let next = registry.create_discord(&token).await.unwrap();
+    assert_ne!(bot.id(), next.id());
+    assert_ne!(other.id(), next.id());
+}
+
+// Covers: duplicate Discord consumers, one bot deleting another's secret,
+// or named removal leaving stale work and no aggregate change.
+// Owner: registry and credential admission
+#[tokio::test]
+async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
+    let fake = Fake::start().await;
+    let registry = BotRegistry::new(fake.bots());
+    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    let (first, second) = (add(), add());
+    let token = SecretValue::new(TOKEN);
+    let (one, two) = tokio::join!(first.add_discord(&token), second.add_discord(&token));
+    let (winner, other, refused) = if one.is_ok() { (&first, &second, two) } else { (&second, &first, one) };
+    assert_eq!(refused.err(), Some(Refused::ApplicationInUse));
+    let has = |key: &str| fake.credentials.get_secret(key).unwrap().is_some();
+    assert!(has(&winner.token_key()) && !has(&other.token_key()));
+    fake.world().app = app("10");
+    other.add_discord(&token).await.unwrap();
+    assert!(fake.has_token() && has(&second.token_key()));
+    assert!(!fs::read_to_string(&second.0.identity.file).unwrap().contains(TOKEN));
+    second.begin_removal(Part::Whole).await.unwrap();
+    let registry = BotRegistry::new(fake.bots());
+    let pending = registry.get(second.id()).unwrap();
+    let mut changes = registry.subscribe();
+    let third = registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    third.set(Some("Finch"), None).unwrap();
+    assert!(changes.has_changed().unwrap());
+    fake.world().app = app(if winner.id() == second.id() { "9" } else { "10" });
+    assert_eq!(third.add_discord(&token).await.err(), Some(Refused::ApplicationInUse));
+    pending.delete_token(&pending.removal().unwrap()).await.unwrap();
+    changes.borrow_and_update();
+    pending.end_removal(Ok(())).unwrap();
+    assert!(changes.has_changed().unwrap());
+    assert!(registry.all().iter().all(|bot| bot.id() != pending.id()));
+    assert!(fake.has_token() && !has(&second.token_key()));
+    assert_eq!(pending.add_discord(&token).await.err(), Some(Refused::UnknownBot));
+    third.add_discord(&token).await.unwrap();
+}
+
+// Covers: a copied or unreadable record silently demoting a multi-bot machine
+// to a singleton, or a path alias selecting another bot.
+// Owner: registry discovery
+#[tokio::test]
+async fn a_named_record_must_match_its_exact_address() {
+    let fake = Fake::start().await;
+    let registry = BotRegistry::new(fake.bots());
+    let add = || registry.create("Pip", BotFace::Cat, /*additional*/ true).unwrap();
+    let (legacy, named) = (add(), add());
+    assert!(registry.by_root(BotRoot::Named(legacy.id())).is_err());
+    assert!(super::super::record::canonical_id(&named.id().simple().to_string()).is_err());
+    fs::copy(fake.file(), &named.0.identity.file).unwrap();
+    let broken = BotRegistry::new(fake.bots());
+    assert!(broken.all().is_empty());
+    assert!(matches!(broken.single(), Err(Refused::Unreadable(_))));
+}

@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::MutexGuard;
 
 use super::{
-    ids::ChannelId,
+    ids::{ApplicationId, ChannelId},
     memory,
     record::{Channel, Record},
     service::{Bots, Live, Refused},
-    setup::{id, TOKEN},
+    setup::id,
 };
 use crate::{
     control_chars::{escape_controls, LineBreaks},
@@ -63,6 +63,9 @@ pub(crate) struct Removal {
     /// The bot itself went, and so does its whole folder.
     pub(crate) whole: bool,
     pub(crate) token: bool,
+    /// Reserved until the old token and sessions are gone, even across restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) application: Option<ApplicationId>,
     /// The session of the private chat.
     chat: Option<String>,
     /// The channels, whose folders go, each with all its sessions.
@@ -110,6 +113,7 @@ impl Record {
                 removal.chat = bot.chat;
                 if let Some(discord) = bot.discord {
                     removal.token = true;
+                    removal.application = Some(discord.application);
                     removal.take_channels(discord.channels);
                 }
             }
@@ -117,6 +121,7 @@ impl Record {
                 let bot = self.bot.as_mut().ok_or(Refused::NoBot)?;
                 let discord = bot.discord.take().ok_or(Refused::NotOnDiscord)?;
                 removal.token = true;
+                removal.application = Some(discord.application);
                 removal.take_channels(discord.channels);
             }
             Part::Channel(id) => {
@@ -211,10 +216,12 @@ impl Bots {
     pub(crate) fn end_removal(&self, deleted: Result<(), String>) -> Result<(), Refused> {
         let ended = deleted.and_then(|()| {
             let saved = self.change(|record, _| {
-                record.removal = None;
-                Ok(())
+                Ok(record.removal.take().and_then(|removed| removed.application))
             });
-            saved.map_err(|error| error.to_string())
+            if let Some(application) = saved.map_err(|error| error.to_string())? {
+                self.release(application);
+            }
+            Ok(())
         });
         self.state().live.removal_failed = ended.clone().err();
         self.publish();
@@ -227,7 +234,8 @@ impl Bots {
             return Ok(());
         }
         let credentials = Arc::clone(&self.0.credentials);
-        read_off_workers(move || credentials.delete_secret(TOKEN))
+        let key = self.token_key();
+        read_off_workers(move || credentials.delete_secret(&key))
             .await
             .and_then(|deleted| deleted)
             .map(drop)
@@ -304,7 +312,10 @@ impl Bots {
     /// Rho made is there.
     fn own_folder(&self, place: BotPlace) -> Result<Option<PathBuf>, String> {
         let folder = self.folder_in(place);
-        for path in [&self.chat_folder(), &folder] {
+        let relative = folder.strip_prefix(&self.0.rho_home).map_err(|error| error.to_string())?;
+        let mut path = self.0.rho_home.clone();
+        for component in relative {
+            path.push(component);
             match path.symlink_metadata() {
                 Ok(found) if found.is_dir() => {}
                 Ok(_) => {

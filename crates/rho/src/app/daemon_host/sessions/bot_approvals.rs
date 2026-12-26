@@ -46,7 +46,8 @@ impl Sessions {
     }
 
     async fn show_bot_approvals_now(&self, bot: &Bots) {
-        let is_chat = |session: &Arc<LoadedSession>| matches!(&session.bot, Some(bot @ BotSession::Chat(_)) if bot.is_current());
+        let belongs = |session: &Arc<LoadedSession>| session.bot.as_ref().is_some_and(|seat| seat.owner().root() == bot.root());
+        let is_chat = |session: &Arc<LoadedSession>| belongs(session) && matches!(&session.bot, Some(seat @ BotSession::Chat(_)) if seat.is_current());
         if !bot.open_approvals().is_empty() && !self.loaded().values().any(is_chat) {
             // As if they were there: a question runs nothing, and they see
             // what is wrong with a hook beside it (see `bot_hooks`).
@@ -58,7 +59,7 @@ impl Sessions {
         // As a rename left it: a question names the machine too.
         let here = machine_name();
         let loaded: Vec<_> = self.loaded().values().cloned().collect();
-        for session in loaded.iter().filter(|session| session.bot.is_some()) {
+        for session in loaded.iter().filter(|session| belongs(session)) {
             let asks_here = is_chat(session);
             if asks_here {
                 self.reload_chat_hooks(session).await;
@@ -92,7 +93,8 @@ impl Sessions {
         id: InputRequestId,
         answered: Answered,
     ) -> Result<(), RpcError> {
-        let bot = &self.bot;
+        let seat = session.bot.as_ref().filter(|seat| matches!(seat, BotSession::Chat(_)) && seat.is_current()).ok_or_else(|| not_counted(Refused::NoBot))?;
+        let bot = seat.owner();
         let deciding = bot.decide(&answered.question).map_err(not_counted)?;
         let work = &deciding.work;
         // Its asker had the level a moment ago, or it would be withdrawn.

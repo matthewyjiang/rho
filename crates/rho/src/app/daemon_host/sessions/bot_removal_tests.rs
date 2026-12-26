@@ -59,7 +59,7 @@ async fn deleting_the_bot_ends_and_deletes_its_conversations() {
         let pending = sessions.on_store(clearing::pending).await.unwrap();
         pending.words_are_due
     };
-    let removing = sessions.remove_of_bot(Part::Channel(CHANNEL));
+    let removing = sessions.remove_of_bot(sessions.bots().legacy(), Part::Channel(CHANNEL));
     let removed = tokio::time::timeout(TEST_BUDGET, removing).await;
     removed.expect("the removal hung").unwrap();
     assert!(is_gone(&sessions, &home, &talk) && is_gone(&sessions, &home, &earlier));
@@ -67,7 +67,7 @@ async fn deleting_the_bot_ends_and_deletes_its_conversations() {
     assert!(!words_are_due().await);
     assert!(fake.has_token());
 
-    sessions.remove_of_bot(Part::Whole).await.unwrap();
+    sessions.remove_of_bot(sessions.bots().legacy(), Part::Whole).await.unwrap();
     assert!(is_gone(&sessions, &home, &chat));
     assert!(!is_gone(&sessions, &home, &started));
     assert!(words_are_due().await);
@@ -112,4 +112,45 @@ async fn a_removal_is_finished_by_a_later_try() {
     next.finish_removal(&bots).await.unwrap();
     assert!(StoredSession::ids_on_disk(&home).unwrap().is_empty());
     assert!(!bots.chat_folder().exists() && bots.removal().is_none());
+}
+
+// Covers: addressing a same-channel session by the channel alone, or
+// deleting its sibling's transcript and losing the survivor on restart.
+// Owner: daemon bot lifecycle
+#[tokio::test]
+async fn removing_one_bot_preserves_the_other_bots_conversations() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::write(home.join("config.toml"), r#"
+        [model]
+        provider = "fake"
+        model = "m"
+        auth = "none"
+        [providers.custom.fake]
+        base_url = "http://127.0.0.1:9/v1"
+    "#).unwrap();
+    let fake = Fake::start_in(home.clone()).await;
+    let first = fake.in_channel().await;
+    let daemon = sessions(&home, first.clone());
+    let second = daemon.bots().create("Robin", rho_protocol::BotFace::default(), /*additional*/ true).unwrap();
+    fake.another_in_channel(&second).await;
+    let chat = daemon.open_bot_chat(&first).await.unwrap();
+    let other = daemon.open_bot_chat(&second).await.unwrap();
+    let talk = daemon.open_bot_channel(&first, CHANNEL).await.unwrap();
+    let sibling = daemon.open_bot_channel(&second, CHANNEL).await.unwrap();
+    assert_ne!(chat, other);
+    assert_ne!(talk, sibling);
+    assert_eq!(daemon.open_bot_channel(&second, CHANNEL).await.unwrap(), sibling);
+    daemon.remove_of_bot(&second, Part::Whole).await.unwrap();
+    assert!(daemon.open_bot_chat(&second).await.is_err());
+    assert_eq!(daemon.open_bot_chat(&first).await.unwrap(), chat);
+    assert_eq!(daemon.open_bot_channel(&first, CHANNEL).await.unwrap(), talk);
+    let restarted = sessions(&home, fake.bots());
+    let survivor = restarted.bots().get(first.id()).unwrap();
+    assert_eq!(survivor.chat().unwrap().as_deref(), Some(chat.as_str()));
+    assert_eq!(survivor.session_of(CHANNEL).unwrap().as_deref(), Some(talk.as_str()));
+    assert!(restarted.bots().get(second.id()).is_err());
+    assert!(restarted.bots().single().is_err());
+    assert!(fake.has_token());
 }

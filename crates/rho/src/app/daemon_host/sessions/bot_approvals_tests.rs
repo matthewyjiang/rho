@@ -49,9 +49,13 @@ impl Asking {
     /// A session that talks in `place` from now on, which nobody has written
     /// in yet.
     async fn session(&self, place: BotPlace) -> Arc<LoadedSession> {
+        self.seat(&self.bots, place).await
+    }
+
+    async fn seat(&self, owner: &Bots, place: BotPlace) -> Arc<LoadedSession> {
         let session = opened_unsaved(&self.sessions, &self.root).await;
-        let bot = self.bots.session_in(place, &session.id);
-        self.bots.set_talks_in(place, &session.id).unwrap();
+        let bot = owner.session_in(place, &session.id);
+        owner.set_talks_in(place, &session.id).unwrap();
         let session = LoadedSession {
             bot: Some(bot),
             ..session
@@ -262,7 +266,7 @@ async fn a_linked_machine_names_nothing_of_this_one() {
     for id in [here.as_str(), under_way, "../../config", "", new] {
         may_be.push(
             sessions
-                .is_nothing_here(&asking.bots, &wire::SessionId::new(id))
+                .is_nothing_here(&wire::SessionId::new(id))
                 .await,
         );
     }
@@ -281,4 +285,34 @@ async fn a_linked_machine_names_nothing_of_this_one() {
     assert!(matches!(started, Err(Refused::OtherWork)));
     sessions.discard_work(&elsewhere.work, &here).await;
     assert!(sessions.loaded().contains_key(&theirs.id));
+}
+
+// Covers: an approval shown, answered or withdrawn in the other bot's chat
+// when both Discord apps hear the same writer in the same channel.
+// Owner: daemon bot approvals
+#[tokio::test]
+async fn approvals_stay_in_their_own_chat() {
+    let asking = Asking::new().await;
+    let first = asking.session(BotPlace::Chat).await;
+    let other = asking.sessions.bots().create("Robin", wire::BotFace::default(), /*additional*/ true).unwrap();
+    asking.fake.another_in_channel(&other).await;
+    let second = asking.seat(&other, BotPlace::Chat).await;
+    asking.asks().await;
+    assert!(open(&second).is_empty());
+    let original = open(&first);
+    assert_eq!(original.len(), 1);
+    other.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    asking.fake.asks_for_work(&other, "Another task");
+    asking.sessions.show_bot_approvals_now(&other).await;
+    assert_eq!(open(&first), original);
+    assert_eq!(open(&second).len(), 1);
+    asking.answers(&second, InputAnswer::Deny { reason: None }).await.unwrap();
+    assert!(other.open_approvals().is_empty());
+    assert_eq!(asking.bots.open_approvals().len(), 1);
+    assert_eq!(open(&first), original);
+    asking.bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
+    asking.sessions.show_bot_approvals_now(&asking.bots).await;
+    assert!(open(&first).is_empty());
+    assert_eq!(lines(&first), ["closed"]);
+    assert_eq!(lines(&second), ["refused"]);
 }

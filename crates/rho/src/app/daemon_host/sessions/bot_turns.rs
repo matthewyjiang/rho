@@ -124,7 +124,7 @@ impl Sessions {
         let id = parse_session(id)?;
         let loaded = || self.loaded().get(&id).cloned();
         let is_channels =
-            named(&self.bot) || loaded().is_some_and(|session| session.channel().is_some());
+            self.bots.all().iter().any(named) || loaded().is_some_and(|session| session.channel().is_some());
         if sender == PromptedBy::Person || !is_channels {
             return Ok(());
         }
@@ -142,19 +142,19 @@ impl Sessions {
         folder: &std::path::Path,
         opener: &Opener,
     ) -> Result<(), RpcError> {
-        let place = crate::paths::bot_place(folder, &self.rho_home);
+        let place = crate::paths::bot_address(folder, &self.rho_home);
         let refused = match (place, opener) {
-            (Some(place), Opener::Bot(talks)) if place == *talks => return Ok(()),
-            (_, Opener::Bot(_)) => "The bot's folder is a link to another.",
+            (Some(place), Opener::Bot(root, talks)) if place == (*root, *talks) => return Ok(()),
+            (_, Opener::Bot(..)) => "The bot's folder is a link to another.",
             // It would lose its folder with the bot.
             (None, _) if crate::paths::is_in_bot(folder, &self.rho_home) => {
                 "That folder is in the bot's, which goes when the bot is deleted."
             }
             (None, _) => return Ok(()),
-            (Some(BotPlace::Channel(_)), _) => {
+            (Some((_, BotPlace::Channel(_))), _) => {
                 "That folder is a Discord channel's. `rho bot` opens its one session."
             }
-            (Some(BotPlace::Chat), _) => {
+            (Some((_, BotPlace::Chat)), _) => {
                 "That folder is the bot's. `rho bot chat` opens its one session."
             }
         };
@@ -165,11 +165,12 @@ impl Sessions {
     /// prompt, started if there is none yet.
     pub(in crate::app::daemon_host) async fn open_bot_channel(
         &self,
+        bot: &Bots,
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
         let place = channel.place();
         let session = self
-            .bot_session(&self.bot, place, Presence::NobodyThere)
+            .bot_session(bot, place, Presence::NobodyThere)
             .await?;
         Ok(session_to_wire(session.id.clone()))
     }
