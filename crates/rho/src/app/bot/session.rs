@@ -261,7 +261,7 @@ impl ChannelSession {
         };
     }
 
-    pub(crate) fn owner_activity(&self) -> Option<rho_sdk::model::Message> {
+    pub(super) fn owner_activity(&self) -> Option<rho_sdk::model::Message> {
         let ask = self.turn().asker.ask()?.clone();
         self.0
             .bots

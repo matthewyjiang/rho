@@ -763,17 +763,11 @@ async fn run_turn(
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
-    let _context = match &view.session.bot {
-        Some(BotSession::Chat(chat)) if private => {
-            let chat = chat.clone();
-            Some(runtime.first_request(move || chat.private_request()))
-        }
-        Some(BotSession::Channel(channel)) => {
-            let channel = channel.clone();
-            Some(runtime.first_request(move || channel.owner_activity()))
-        }
-        _ => None,
-    };
+    let _context = view
+        .session
+        .bot
+        .clone()
+        .map(|bot| runtime.first_request(move || bot.request_context(private)));
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {

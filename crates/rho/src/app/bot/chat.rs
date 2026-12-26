@@ -75,6 +75,15 @@ impl BotSession {
         }
     }
 
+    /// Only a direct private prompt or a verified channel @ can use continuity.
+    pub(crate) fn request_context(&self, private: bool) -> Option<rho_sdk::model::Message> {
+        match self {
+            Self::Chat(chat) if private => chat.private_request(),
+            Self::Chat(_) => None,
+            Self::Channel(channel) => channel.owner_activity(),
+        }
+    }
+
     /// What reminds the model, once in a turn that is about to end, that
     /// nobody has its answer yet.
     pub(crate) fn reminder(&self) -> Option<String> {
@@ -220,7 +229,7 @@ impl Bots {
 }
 
 impl ChatSession {
-    pub(crate) fn private_request(&self) -> Option<rho_sdk::model::Message> {
+    fn private_request(&self) -> Option<rho_sdk::model::Message> {
         self.0.bots.private_request(&self.0.session)
     }
 
