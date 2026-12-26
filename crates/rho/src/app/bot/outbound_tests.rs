@@ -101,3 +101,25 @@ async fn an_unconfirmed_write_neither_claims_success_nor_retries() {
         1
     );
 }
+
+// Covers: a post going out under a choice the owner has changed since, or
+// lost to one that is not about posts.
+// Owner: the linked route, up to its write.
+#[tokio::test]
+async fn a_changed_post_approval_ends_what_was_prepared() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    for required in [false, true] {
+        let stale = bots.outbound("100", &[], "stale", &|| true).await.unwrap();
+        assert_ne!(stale.needs_approval(), required);
+        fake.require_post_approval(&bots, required);
+        let why = stale.send(|| true).await.unwrap_err();
+        assert!(why.starts_with(super::APPROVAL_CHANGED));
+    }
+    assert!(fake.said().is_empty());
+    let post = bots.outbound("100", &[], "hi", &|| true).await.unwrap();
+    fake.require_work_approval(&bots, /*required*/ false);
+    assert!(post.needs_approval());
+    post.send(|| true).await.unwrap();
+    assert_eq!(fake.said(), ["hi"]);
+}

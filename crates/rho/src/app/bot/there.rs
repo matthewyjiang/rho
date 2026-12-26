@@ -113,13 +113,14 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     Ok(link)
 }
 
-/// The live link to `machine` for work in `folder` there, which that machine
-/// resolved. That machine says now whether it still can start: a path here
-/// can't tell, and one that fell asleep without a word looks connected for a
-/// minute or more.
+/// The live link to `machine` for work approved to run in `mode` in `folder`
+/// there, which that machine resolved. That machine says now whether it still
+/// can start: a path here can't tell, and one that fell asleep without a word
+/// looks connected for a minute or more.
 pub(crate) async fn link_for_work(
     There { machine, shown }: &There,
     folder: &Path,
+    mode: PermissionMode,
 ) -> Result<PeerLink, NoStart> {
     // As it was approved, not as that machine words it by now.
     let shown = approvals::shown(shown);
@@ -139,9 +140,19 @@ pub(crate) async fn link_for_work(
         }
     };
     match there.work {
+        BotLinkedWork::Possible { mode: now } if !still_runs(mode, now) => {
+            let why = format!("{} can't run this in Auto any more", machine.name);
+            Err(NoStart::NotThere(why))
+        }
         BotLinkedWork::Possible { .. } => link_to(&machine.id).map_err(NoStart::NoAnswer),
         work => Err(NoStart::NotThere(no_work(&work, &machine.name, &shown))),
     }
+}
+
+/// Whether work approved in `mode` may start on a machine that says `now` of
+/// it. Its sessions could open in Auto even without a classifier.
+fn still_runs(mode: PermissionMode, now: rho_protocol::PermissionMode) -> bool {
+    mode != PermissionMode::Auto || now == mode.into()
 }
 
 /// Why no work can start in `folder` on `machine`, which says `work` of it.

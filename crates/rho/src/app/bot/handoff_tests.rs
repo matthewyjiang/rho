@@ -2,7 +2,8 @@ use crate::app::bot::{
     approval_ask,
     session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
-    Asker, TurnWas,
+    work::MOST_OPEN_APPROVALS,
+    Asker, Refused, TurnWas,
 };
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotLevel, SessionId};
@@ -110,6 +111,59 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     let reopened = fake.bots();
     assert!(reopened.open_approvals().is_empty());
     assert_eq!(reopened.lead(CHANNEL).unwrap(), Some(lead));
+}
+
+// Covers: a refused message to the lead that hides which requirement failed, so
+// neither the bot nor its owner can tell what to fix.
+// Owner: the channel's tool and the bot's record
+#[tokio::test]
+async fn a_refused_message_to_the_lead_says_what_is_missing() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let propose = || {
+        call(
+            &host,
+            "start_work",
+            json!({"target":"lead", "task":"check the shipment"}),
+        )
+    };
+    let refused = |why: Refused| Err(format!("tool failed: Not asked for: {why}."));
+    let begin = |id| {
+        let ask = fake.turn_on(&bots, fake.at(id, JOHN, CHANNEL), "session");
+        session.turn_began(Asker::At(ask.clone()));
+        ask
+    };
+    let finish = |ask: &_| {
+        bots.answered(CHANNEL, ask);
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+    };
+    assert_eq!(propose().await, refused(Refused::MayNotStart));
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    let ask = begin(202);
+    assert_eq!(propose().await, refused(Refused::NoLead));
+    finish(&ask);
+    bots.set_lead(CHANNEL, Some(SessionId::new("local")))
+        .unwrap();
+    for id in (203..).take(MOST_OPEN_APPROVALS) {
+        let ask = begin(id);
+        propose().await.unwrap();
+        if id == 203 {
+            assert_eq!(propose().await, refused(Refused::AlreadyRequested));
+        }
+        finish(&ask);
+    }
+    let ask = begin(301);
+    assert_eq!(propose().await, refused(Refused::TooManyOpen));
+    finish(&ask);
+    // Written while the bot was away, so it is known from the history alone.
+    fake.at(302, JOHN, CHANNEL);
+    fake.connect(&bots);
+    fake.read(&bots).await;
+    let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &ask, "session").unwrap());
+    session.turn_began(Asker::At(ask));
+    assert_eq!(propose().await, refused(Refused::NotDirect));
 }
 
 // Covers: an active and a waiting mention from one writer displacing each other's authority,

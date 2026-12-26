@@ -132,7 +132,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls = [
+    let calls: [(&str, Value, Went); 19] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -195,6 +195,11 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         ),
         (
             BOT_CHANNEL_WORK_APPROVAL,
+            json!({"bot_id":"bot", "channel":"1", "revision":"rev", "required":false}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_POST_APPROVAL,
             json!({"bot_id":"bot", "channel":"1", "revision":"rev", "required":false}),
             Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),

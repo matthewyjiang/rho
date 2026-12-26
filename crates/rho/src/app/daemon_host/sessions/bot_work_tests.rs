@@ -21,13 +21,14 @@ use crate::{
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
-    caller_context::{CallerContext, Workspaces},
+    caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
 };
 
-// Covers: work stopped by a limit or a refusal told as done
+// Covers: work stopped by a limit or a refusal told as done, or an end told as
+// another kind than it was
 // Owner: daemon bot work
 #[test]
 fn only_a_whole_answer_is_one() {
@@ -35,15 +36,39 @@ fn only_a_whole_answer_is_one() {
         text: text.to_owned(),
         stop,
     };
-    for (outcome, answer) in [
-        (said("Done.", AnswerStop::EndTurn), Some("Done.")),
-        (said(" ", AnswerStop::EndTurn), None),
-        (said("Half", AnswerStop::MaxTokens), None),
-        (said("I can't", AnswerStop::Refusal), None),
-        (TurnOutcome::Cancelled, None),
+    let failed = |kind| TurnOutcome::Failed {
+        error: wire::TurnError {
+            kind,
+            message: "no key in /home/matt".to_owned(),
+        },
+    };
+    for (outcome, stop) in [
+        (said(" ", AnswerStop::EndTurn), WorkStop::NoAnswer),
+        (said("Half", AnswerStop::MaxTokens), WorkStop::OutputLimit),
+        (said("I can't", AnswerStop::Refusal), WorkStop::Refused),
+        (said("", AnswerStop::Command), WorkStop::NoAnswer),
+        (said("Hm", AnswerStop::Unknown), WorkStop::Unknown),
+        (
+            TurnOutcome::MaxSteps {
+                text: "Half".to_owned(),
+            },
+            WorkStop::StepLimit,
+        ),
+        (TurnOutcome::Cancelled, WorkStop::Cancelled),
+        (TurnOutcome::TimedOut { timeout_ms: 1 }, WorkStop::TimedOut),
+        (failed(TurnErrorKind::Authentication), WorkStop::SignIn),
+        (failed(TurnErrorKind::Provider), WorkStop::Provider),
+        (
+            failed(TurnErrorKind::Configuration),
+            WorkStop::Configuration,
+        ),
+        (failed(TurnErrorKind::ToolHost), WorkStop::Failed),
+        (TurnOutcome::Unknown, WorkStop::Unknown),
     ] {
-        assert_eq!(answered(outcome).as_deref(), answer);
+        assert_eq!(WorkEnd::from(outcome), WorkEnd::Stopped(stop));
     }
+    let done = WorkEnd::from(said("Done.", AnswerStop::EndTurn));
+    assert_eq!(done, WorkEnd::Answered("Done.".to_owned()));
 }
 
 /// Work in a project of its own, approved, that session `id` is to do.
@@ -142,7 +167,7 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
             Taken::Nothing => {
                 until(|| prompts_shown(&session) == 1, "it was told nothing").await;
                 let later = bots.first_message(id).unwrap();
-                bots.work_is_over(id, /*answer*/ None).unwrap();
+                bots.work_is_over(id, Err(WorkStop::Unknown)).unwrap();
                 session.cancel_turn();
                 turn.await.unwrap();
                 let again =
@@ -463,11 +488,13 @@ async fn work_runs_a_folders_programs_only_as_it_was_approved() {
     }
 }
 
-// Covers: skipping the initial decision also permits a worker's write, or
-// the private chat's bypass default leaks into a new session.
-// Owner: daemon work dispatch and the live worker's approval input
+// Covers: work that waits for its person though Auto's classifier can decide;
+// or that runs with no classifier in Auto, or in the private chat's Bypass, or
+// in another mode than its question named, or reaches a session in Bypass with
+// nobody asked.
+// Owner: daemon work dispatch and the live worker's approvals
 #[tokio::test]
-async fn both_work_policies_still_ask_before_a_worker_writes() {
+async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
     use crate::app::daemon_host::sessions::handoff_test_support::run_on;
     use rho_sdk::{
         model::{ContentBlock as Block, ModelIdentity, ModelResponse, ToolCall},
@@ -477,21 +504,31 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
         return;
     };
     std::fs::create_dir_all(home.join("sessions")).unwrap();
-    std::fs::write(
-        home.join("config.toml"),
-        r#"
-        web_search.mode = "off"
-        [model]
+    // Nothing answers there, so the classifier denies what it is asked.
+    let configure = |classifier: &str| {
+        let config = format!(
+            r#"
+            web_search.mode = "off"
+            [model]
+            provider = "fake"
+            model = "m"
+            auth = "none"
+            [providers.custom.fake]
+            base_url = "http://127.0.0.1:9/v1"
+            [behavior]
+            permission_mode = "bypass"
+            {classifier}
+            "#
+        );
+        std::fs::write(home.join("config.toml"), config).unwrap();
+    };
+    let classifier = r#"
+        [internal_agents.permission-classifier]
         provider = "fake"
         model = "m"
         auth = "none"
-        [providers.custom.fake]
-        base_url = "http://127.0.0.1:9/v1"
-        [behavior]
-        permission_mode = "bypass"
-    "#,
-    )
-    .unwrap();
+    "#;
+    configure(classifier);
     let code = tempfile::tempdir().unwrap();
     let shop = crate::paths::canonicalize(code.path()).unwrap();
     git(&shop, &["init", "--quiet", "--initial-branch=main"]);
@@ -505,15 +542,30 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
         .await
         .unwrap();
     assert_eq!(sessions.loaded_mode(&chat.id), Some(PermissionMode::Bypass));
-    for (id, required) in [(201, true), (202, false), (203, false)] {
-        if id == 202 {
+    let (auto, supervised) = (PermissionMode::Auto, PermissionMode::Supervised);
+    for (id, required, mode) in [
+        (201, true, auto),
+        (202, true, supervised),
+        (203, false, supervised),
+        (204, false, auto),
+    ] {
+        configure(if mode == auto { classifier } else { "" });
+        if id == 203 {
             fake.require_work_approval(&bots, /*required*/ false);
         }
         let before = bots.works();
         let args = serde_json::json!({"folder":shop,"task":"Write a note"});
-        Box::pin(fake.work_request(&bots, id, "Please write a note in the shop project", args))
-            .await;
-        assert_eq!(bots.open_approvals().len(), usize::from(required));
+        let modes = Box::pin(sessions.modes_of_work(&bots)).await.unwrap();
+        let request = "Please write a note in the shop project";
+        Box::pin(fake.work_request(&bots, id, request, args, modes)).await;
+        let asked = bots.open_approvals();
+        assert_eq!(asked.len(), usize::from(required));
+        for (_, approval) in asked {
+            let wire::BotAction::StartWork(work) = approval.action else {
+                panic!("{approval:?}");
+            };
+            assert_eq!(work.mode, mode.into());
+        }
         Box::pin(sessions.show_bot_approvals_now(&bots)).await;
         let asks = chat.feed.attach(ResumeFrom::default()).inputs;
         assert_eq!(asks.len(), usize::from(required));
@@ -539,10 +591,7 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
         );
         let worker_id = parse_session(&wire::SessionId::new(&work)).unwrap();
         let worker = sessions.loaded().get(&worker_id).cloned().unwrap();
-        assert_eq!(
-            sessions.loaded_mode(&worker.id),
-            Some(PermissionMode::Supervised)
-        );
+        assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
         let call = ToolCall::new(
             "change".into(),
             "write".into(),
@@ -554,21 +603,44 @@ async fn both_work_policies_still_ask_before_a_worker_writes() {
         run_on(&worker, provider).await;
         let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
         let open = || worker.feed.attach(ResumeFrom::default()).inputs;
-        tokio::select! {
-            _ = &mut end => panic!("worker finished without approval"),
-            () = until(||!open().is_empty(),"write never asked") => {}
-        }
-        let requests = open();
-        assert!(matches!(&requests[0].ask, wire::Ask::Approval(_)));
-        let deny = SessionAnswerParams {
-            session: session_to_wire(worker.id.clone()),
-            request: requests[0].id,
-            answer: InputAnswer::Deny { reason: None },
+        let ended = tokio::select! {
+            ended = &mut end => Some(ended),
+            () = until(||!open().is_empty(),"write neither asked nor ended") => None,
         };
-        Box::pin(sessions.answer(SessionAnswerQuery::from(deny)))
-            .await
-            .unwrap();
-        end.await.unwrap();
+        assert_eq!(ended.is_some(), mode == auto, "{mode}");
+        let ended = match ended {
+            Some(ended) => ended,
+            None => {
+                let requests = open();
+                assert!(matches!(&requests[0].ask, wire::Ask::Approval(_)));
+                let deny = SessionAnswerParams {
+                    session: session_to_wire(worker.id.clone()),
+                    request: requests[0].id,
+                    answer: InputAnswer::Deny { reason: None },
+                };
+                Box::pin(sessions.answer(SessionAnswerQuery::from(deny)))
+                    .await
+                    .unwrap();
+                end.await
+            }
+        };
+        assert_eq!(ended.unwrap(), WorkEnd::Answered("done".to_owned()));
         assert!(!worker.workspace.join("note.txt").exists());
+        let limit = sessions.jobs.get(&worker.job).unwrap().grant_limit;
+        assert_eq!(limit.unwrap().scope.max_mode, Some(ModeCap(mode)));
+        let child = SessionNewQuery::from(SessionNewParams {
+            cwd: shop.clone(),
+            environment: ClientEnvironment::default(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: Some(session_to_wire(worker.id.clone())),
+            grant: None,
+            worktree: false,
+        });
+        let child = Box::pin(sessions.try_open_new(child, Opener::Client)).await;
+        let Ok(child) = child else {
+            panic!("the work could start no session");
+        };
+        assert_eq!(child.options.permission_mode.current, mode.into());
     }
 }

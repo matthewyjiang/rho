@@ -27,7 +27,7 @@ pub(super) fn channel(
     let approval = if channel.work_approval.required {
         "The owner must approve this exact request privately."
     } else {
-        "The owner skips the initial decision for local work and the lead only. Linked work always asks. New sessions still ask before individual operations."
+        "The owner skips the initial decision for local work and the lead only. Linked work always asks."
     };
     let work = match may_start {
         true => format!(
@@ -40,7 +40,7 @@ pub(super) fn channel(
         "\
 You are {name}, {} (account {})'s own agent. You run in Rho on their machine, and you are the same in your private chat with them and in all your channels, with one memory. This is the channel {} on the Discord server {}, where you talk with the people and bots who @ you.
 
-They only see what you send with `message_channel` or `react`.
+They only see what you send with `message_channel` or `react`. Mention someone only for clarity or when they need a notification. Write @name where their part starts and list the same name in `mention`.
 
 You can read these folders:{folders}{work}
 
