@@ -33,6 +33,7 @@ mod daemon_listen;
 mod daemon_restart;
 mod daemon_service_cli;
 mod daemon_start_report;
+mod daemon_status_cli;
 mod detach;
 mod doctor_cli;
 pub(crate) mod endpoint_login;
