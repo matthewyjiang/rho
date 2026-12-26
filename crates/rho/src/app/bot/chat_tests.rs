@@ -3,7 +3,10 @@ use std::sync::atomic::Ordering;
 use pretty_assertions::assert_eq;
 
 use super::{super::test_support::Fake, *};
-use crate::app::bot::{removal::Part, test_support::CHANNEL};
+use crate::app::bot::{
+    removal::Part,
+    test_support::{CHANNEL, OTHER},
+};
 
 use crate::tools::{
     message_channel::{chat_bundle, TOOL_NAME},
@@ -118,6 +121,96 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     assert!(chat.take_exchanges().is_some());
     refused_without_asking(&host, proposal()).await;
     assert_eq!(fake.said(), before);
+}
+
+// Covers: turning the question off for one channel letting anything but the
+// owner's own turn post, a turn post twice, an unchecked mention or another
+// channel or bot go unasked.
+// Owner: the private bot tool, through its host and the fake Discord API
+#[tokio::test]
+async fn without_approval_only_the_question_is_skipped() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.add_channel(OTHER).await.unwrap();
+    let registry = crate::app::bot::BotRegistry::new(bots.clone());
+    let sibling = registry
+        .create(
+            "Robin",
+            rho_protocol::BotFace::Cat,
+            /*additional*/ true,
+        )
+        .unwrap();
+    fake.another_in_channel(&sibling).await;
+    fake.read(&bots).await;
+    fake.require_post_approval(&bots, /*required*/ false);
+    bots.set_chat(&id("chat")).unwrap();
+    sibling.set_chat(&id("sibling")).unwrap();
+    let chat = bots.chat_session(&id("chat"));
+    let sibling = sibling.chat_session(&id("sibling"));
+    let host = |chat: &ChatSession, source| {
+        ToolHost::builder()
+            .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
+            .invocation_source(source)
+            .build()
+            .unwrap()
+    };
+    let model = host(&chat, ToolInvocationSource::Model);
+    let post = |channel: ChannelId, mention: &str| {
+        ToolHostCall::new(
+            TOOL_NAME,
+            json!({"text":"@everyone hi", "destination":channel, "mentions":[mention]}),
+        )
+    };
+    let begin = |chat: &ChatSession| {
+        BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
+        chat.owner_turn(|| true)
+    };
+
+    BotSession::Chat(chat.clone()).turn_began(Asker::Other);
+    refused_without_asking(&model, post(CHANNEL, "3")).await;
+    drop(begin(&chat));
+    refused_without_asking(&model, post(CHANNEL, "3")).await;
+    let turn = begin(&chat);
+    let script = host(&chat, ToolInvocationSource::Host);
+    refused_without_asking(&script, post(CHANNEL, "3")).await;
+    chat.steered();
+    refused_without_asking(&model, post(CHANNEL, "3")).await;
+    drop(turn);
+    for (channel, mention) in [(CHANNEL, "4"), (ChannelId(999), "3")] {
+        let _turn = begin(&chat);
+        refused_without_asking(&model, post(channel, mention)).await;
+    }
+    for (chat, channel) in [(&chat, OTHER), (&sibling, CHANNEL)] {
+        let _turn = begin(chat);
+        let host = host(chat, ToolInvocationSource::Model);
+        let mut run = host.start(post(channel, "3")).unwrap();
+        let mut asked = false;
+        while let Some(event) = run.next_event().await {
+            if let ToolHostEvent::HostInputRequested(mut pending) = event {
+                asked = true;
+                let question = &pending.request().questions()[0];
+                let no =
+                    HostInputResponse::new().answer(question.id(), [question.choices()[0].value()]);
+                pending.respond(no).unwrap();
+            }
+        }
+        assert!(asked && run.outcome().await.is_err());
+    }
+    assert!(fake.said().is_empty());
+
+    let _turn = begin(&chat);
+    let mut run = model.start(post(CHANNEL, "3")).unwrap();
+    while let Some(event) = run.next_event().await {
+        assert!(!matches!(event, ToolHostEvent::HostInputRequested(_)));
+    }
+    let link = run.outcome().await.unwrap();
+    assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
+    refused_without_asking(&model, post(CHANNEL, "3")).await;
+    assert_eq!(fake.said(), ["<@3> @everyone hi"]);
+    assert_eq!(
+        fake.world().posted[0].1["allowed_mentions"],
+        json!({"parse":[], "users":["3"], "replied_user":false})
+    );
 }
 
 fn id(session: &str) -> SessionId {

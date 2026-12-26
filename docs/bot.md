@@ -53,6 +53,18 @@ A reply stays here unless you ask the bot to send a message to a linked channel.
 
 Check the external message before you choose **Send this message now**. Review the bot, server, channel, people and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the people listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. The bot can propose only once per direct prompt.
 
+**Require approval for posts** is that question. It is on for each bot and channel until you turn it off for a channel you trust:
+
+```bash
+rho bot approval agents             # show both approval settings
+rho bot approval agents posts off   # post there without asking
+rho bot approval agents posts on
+```
+
+**With it off, the message goes out before you see it.** The bot reads what other people write: recent channel messages, its shared memory, files and web pages. Any of it can mislead the bot, so it could post something wrong or private where you asked for something else. Everyone who can read the channel sees it, and Rho can't take it back. Leave it on for a channel with people you don't know.
+
+Only the question goes away. A post still needs a message you write in the private chat, one per prompt. Channel turns, queued messages, triggers, notifications and other sessions still can't post there, and Rho checks the channel and the people to notify as before. Changing the setting, either way, cancels a post that waits for your answer: ask again. It doesn't change [approval for work](#work).
+
 As with [other approvals](protocol.md), Rho trusts your frontend and operating system account. It blocks agent answers, not a program controlling your frontend or daemon socket.
 
 The bot uses the environment of your login shell. A provider key that is set only in `~/.zshrc` or `~/.bashrc` isn't there: sign in with `/login`, or set the key in `~/.zprofile` or `~/.profile`.
@@ -178,7 +190,7 @@ A person with **Can start work** can mention the bot directly in a new message. 
 - A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
 - `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The channel gets no result from the lead.
 
-**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. In the terminal, press `Tab` in `rho bot chat` to review it. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
+**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. `rho bot approval agents work off` turns that off, and `rho bot approval agents` shows it. In the terminal, press `Tab` in `rho bot chat` to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
 Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The proposed task is the text sent to the worker or lead, not the original message.
 
@@ -247,6 +259,6 @@ rho bot --json
 
 ### In an agent's shell
 
-There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
 
 It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.
