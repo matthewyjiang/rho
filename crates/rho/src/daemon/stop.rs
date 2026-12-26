@@ -20,7 +20,7 @@ use super::{
 // its turns to finish before it asks to restart, so it needs no budget.
 // Unix holds the lock through a pending renewal. Windows drains only after
 // releasing it, inside the existing exit watchdog.
-const DAEMON_STOP_TIMEOUT: Duration = if cfg!(windows) {
+pub(super) const DAEMON_STOP_TIMEOUT: Duration = if cfg!(windows) {
     Duration::from_secs(5)
 } else {
     Duration::from_secs(5).saturating_add(rho_providers::auth::RENEWAL_TIMEOUT)

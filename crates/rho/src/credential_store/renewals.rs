@@ -58,7 +58,7 @@ pub fn shutdown_runtime(runtime: tokio::runtime::Runtime) {
     if pending() {
         // Runtime::drop joins even a blocking task stuck in the keychain.
         runtime.shutdown_background();
-        super::under_way::finish_writes(|| {}, || false);
+        super::under_way::finish_writes(/*waiting*/ || {}, /*give_up*/ || false);
     }
 }
 
