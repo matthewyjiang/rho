@@ -20833,7 +20833,7 @@
       "type": "object"
     },
     "RemoteSessionsChangedParams": {
-      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows.",
+      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows, and its other rows.",
       "type": "object"
     },
     "ReplaceParams": {

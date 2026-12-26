@@ -84,6 +84,7 @@ pub(crate) use delete::{BatchDeleteOutcome, CleanupOutcome, ExactDelete, RunNotF
 pub(crate) use engine::{PromptRow, RunArtifacts, SessionEngine};
 pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
+pub(crate) use index::Late as ListedLate;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{MarkChange, NewMark, SessionMark};
@@ -557,6 +558,17 @@ impl Session {
     /// The session this one forks, or `None` when it is not a fork.
     pub(crate) fn forked_from(&self) -> anyhow::Result<Option<SessionTarget>> {
         agent_identity::read_forked_from(&self.path)
+    }
+
+    /// [`Self::list_all_in_root`], in about a second even when the disk takes
+    /// longer (see [`index::list_all_sessions_soon`]).
+    fn list_all_soon_in_root(
+        session_root: &Path,
+        late: &ListedLate,
+    ) -> anyhow::Result<Vec<SessionSummary>> {
+        let mut sessions = index::list_all_sessions_soon(session_root, late)?;
+        person_facing::keep(session_root, &mut sessions);
+        Ok(sessions)
     }
 
     /// [`Self::subagent_parent_by_id`] of this session.

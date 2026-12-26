@@ -852,7 +852,7 @@ impl Service for DaemonHost {
         let jobs = self.job_feed.follow();
         Some(match crate::app::mesh::reach::MeshReach::get() {
             Some(reach) => jobs.with_remote_sessions(reach.children.changes()),
-            None => jobs,
+            None => jobs.with_remote_sessions(self.sessions.lists_changed()),
         })
     }
 

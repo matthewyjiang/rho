@@ -21,7 +21,8 @@ use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{
-    child_summaries, list_all_sessions, summaries_matching_id_prefix, workplace,
+    child_summaries, list_all_sessions, list_all_sessions_soon, summaries_matching_id_prefix,
+    workplace,
 };
 #[path = "index_paths.rs"]
 mod paths;
@@ -35,8 +36,11 @@ use saves::SavedRow;
 #[path = "index_schema.rs"]
 mod schema;
 use schema::migrate_index;
+#[path = "index_walk.rs"]
+mod walk;
 #[cfg(test)]
 use schema::{migrate_index_with_hook, schema_parts, validate_index_columns, INDEX_SCHEMA_VERSION};
+pub(crate) use walk::Late;
 
 /// The binding already known to this daemon, without reconciliation, opening
 /// SQLite, or choosing between two workspaces. The file must still prove it.

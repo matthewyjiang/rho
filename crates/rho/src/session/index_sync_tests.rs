@@ -8,6 +8,7 @@ use rho_providers::model::Message;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+use super::super::lease::{self, LeasePurpose};
 use super::super::persistence::{
     session_dir_in_root, session_file_stats, workspace_key, SessionStore,
 };
@@ -17,10 +18,10 @@ use super::super::{
 use super::{
     child_summaries,
     list::{one_row_per_file, read_unsorted, SQL_SORTS},
-    list_all_sessions, list_workspace_sessions, matching_session_paths,
+    list_all_sessions, list_all_sessions_soon, list_workspace_sessions, matching_session_paths,
     matching_sessions_any_workspace, migrate_index, open_index, open_spelled,
     reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
-    summaries_matching_id_prefix, sync_workspace, RootSpelling, BEFORE_FILE_CHECK,
+    summaries_matching_id_prefix, sync_workspace, Late, RootSpelling, BEFORE_FILE_CHECK,
 };
 
 #[test]
@@ -325,6 +326,88 @@ fn no_file_check_holds_an_index_connection() {
 
     BEFORE_FILE_CHECK.set(None);
     assert_eq!(*free.borrow(), vec![(true, true); 5]);
+}
+
+struct Change<'a> {
+    what: &'a str,
+    make: &'a dyn Fn(),
+    /// The sessions listed once a walk has seen it.
+    listed: HashSet<String>,
+    /// How often a list that came before is told.
+    told: usize,
+}
+
+// Covers: a list that does not wait for its walk must be told of a session it
+// lacked and of one it showed though it was gone. Told of a save under way as
+// well, here or in another process, clients would list, and lists would walk,
+// for as long as sessions save.
+// Owner: session index list
+#[test]
+fn a_list_ahead_of_its_walk_is_told_only_what_it_got_wrong() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let write =
+        |id: &str, prompt: &str| write_test_session(root.path(), cwd.path(), id, 10, prompt);
+    let told = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&told);
+    let late: Late = std::sync::Arc::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let list = || -> HashSet<String> {
+        let listed = list_all_sessions_soon(root.path(), &late).unwrap();
+        listed.into_iter().map(|summary| summary.id).collect()
+    };
+    let ids = |ids: &[&str]| -> HashSet<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+    let known = write("known", "prompt");
+    assert_eq!(list(), ids(&["known"]));
+    let index = open_spelled(root.path()).unwrap();
+    let _open_here = lease::acquire(root.path(), cwd.path(), "here", LeasePurpose::Open).unwrap();
+
+    let changes = [
+        Change {
+            what: "one goes on elsewhere",
+            make: &|| drop(write("known", "another prompt")),
+            listed: ids(&["known"]),
+            told: 0,
+        },
+        Change {
+            what: "one open here saves for the first time",
+            make: &|| drop(write("here", "prompt")),
+            listed: ids(&["known", "here"]),
+            told: 0,
+        },
+        Change {
+            what: "one is new elsewhere",
+            make: &|| drop(write("new", "prompt")),
+            listed: ids(&["known", "here", "new"]),
+            told: 1,
+        },
+        Change {
+            what: "one is deleted elsewhere",
+            make: &|| fs::remove_file(&known).unwrap(),
+            listed: ids(&["here", "new"]),
+            told: 1,
+        },
+    ];
+    let mut before = ids(&["known"]);
+    for change in changes {
+        // The walk waits for the write connection, as for a slow disk.
+        let writing = index.db.lock().unwrap();
+        (change.make)();
+        assert_eq!(list(), before, "{}: before the walk ends", change.what);
+        drop(writing);
+        while !index.walks.is_idle() {
+            std::thread::yield_now();
+        }
+        let told = told.swap(0, std::sync::atomic::Ordering::Relaxed);
+        before = change.listed.clone();
+        assert_eq!(
+            (told, list()),
+            (change.told, change.listed),
+            "{}",
+            change.what
+        );
+    }
 }
 
 // Covers: a transcript and index row recreated between scan and commit must not

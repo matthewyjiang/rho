@@ -327,6 +327,8 @@ pub(super) struct Sessions {
     /// The sessions its sessions started on linked machines, once the
     /// daemon's mesh handed them over ([`Self::list_remote_children`]).
     remote_children: std::sync::OnceLock<crate::app::mesh::children::RemoteChildren>,
+    /// See [`Self::lists_changed`].
+    lists_changed: tokio::sync::watch::Sender<()>,
     /// Write-held by a test to hold each change before it joins its
     /// session's queue, as a change slow to get there would be.
     #[cfg(test)]
@@ -818,6 +820,7 @@ impl Sessions {
             push: Arc::default(),
             lines: line::Lines::default(),
             remote_children: std::sync::OnceLock::new(),
+            lists_changed: tokio::sync::watch::Sender::new(()),
             #[cfg(test)]
             hold_changes: tokio::sync::RwLock::new(()),
         })

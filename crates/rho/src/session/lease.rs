@@ -200,6 +200,14 @@ pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
     }))
 }
 
+/// Whether this process has session `id` of the workspace `workspace_key`
+/// names open, or is deleting it. `session_root` is spelled as for
+/// [`FollowingRows::contains`].
+pub(super) fn is_held_here(session_root: &Path, workspace_key: &str, id: &str) -> bool {
+    let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    held.contains_key(&session_root.join(workspace_key).join(lock_file_name(id)))
+}
+
 /// Whether this process holds session `id` open and would share it, as it does
 /// for a subagent's run, but not for a person who reopened the subagent's
 /// session.

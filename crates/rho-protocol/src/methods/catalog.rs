@@ -27,11 +27,12 @@ pub const SESSION_LIST: &str = "rho/session/list";
 /// change; until then this method sends its rows with those fields beside
 /// them.
 pub const SESSION_LIST_DETAILED: &str = "rho/session/list_detailed";
-/// Notification to local job followers: the linked sessions changed.
+/// Notification to local job followers: the linked sessions changed, or an
+/// answered list lacked one another process saved or showed one it deleted.
 pub const REMOTE_SESSIONS_CHANGED: &str = "rho/session/remote_changed";
 
 /// Reread the first page of [`SESSION_LIST_DETAILED`] for the latest
-/// `remote` and `remote_by_holder` rows.
+/// `remote` and `remote_by_holder` rows, and its other rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct RemoteSessionsChangedParams {}

@@ -3,15 +3,21 @@
 //! Reconciliation mechanics live in the index module; this module owns the
 //! canonical global summary queries.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_spelled, reconcile_all_workspaces, still_saved, summary_from_row, workspace_key,
-    RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH,
-    SUMMARY_COLUMNS,
+    open_spelled,
+    reconcile::reconcile_all_with_progress,
+    reconcile_all_workspaces, still_saved, summary_from_row,
+    walk::{Late, Progress, Waited, Walk, ANSWER_WITHIN},
+    workspace_key, RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
+    ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Where a saved session works, and which session it works for.
@@ -126,6 +132,31 @@ pub(in crate::session) fn list_all_sessions(
         .expect("session index connection poisoned");
     let summaries = read_unsorted(&connection, &index.spelling, "", [])?;
     let summaries = still_saved(connection, summaries, |summary| &summary.path);
+    Ok(one_row_per_file(summaries))
+}
+
+/// [`list_all_sessions`], but not waiting for a disk that is slow to say what
+/// is saved: then it lists what the index has, and calls `late` if that turns
+/// out to lack a session or to have one that is gone.
+pub(in crate::session) fn list_all_sessions_soon(
+    session_root: &Path,
+    late: &Late,
+) -> anyhow::Result<Vec<SessionSummary>> {
+    let index = open_spelled(session_root)?;
+    let root = session_root.to_owned();
+    let walk: Walk =
+        Arc::new(move |progress: &Progress| reconcile_all_with_progress(&root, progress));
+    let waited = index.walks.wait(&walk, ANSWER_WITHIN, late)?;
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let summaries = read_unsorted(&connection, &index.spelling, "", [])?;
+    let summaries = match waited {
+        Waited::Whole => still_saved(connection, summaries, |summary| &summary.path),
+        // Asking after each file would wait for the same disk.
+        Waited::InTime => summaries,
+    };
     Ok(one_row_per_file(summaries))
 }
 

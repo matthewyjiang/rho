@@ -15,7 +15,7 @@ use super::{
     folder_check::{self, Presence},
     index,
     layout::session_dir_in_root,
-    session_root, Session, SessionSummary, SessionTarget,
+    session_root, ListedLate, Session, SessionSummary, SessionTarget,
 };
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
@@ -53,15 +53,34 @@ pub(crate) enum CatalogError {
 /// as a new session's workspace is, so a symlink to a workspace lists its
 /// sessions; one that is gone or no directory lists none. One whose disk
 /// doesn't answer lists those saved in it as spelled, and is an error when
-/// none are, as it may be a symlink to a workspace that has some. Blocking:
-/// reads SQLite and walks session directories.
+/// none are, as it may be a symlink to a workspace that has some. A list of
+/// every workspace doesn't wait for a slow disk: it can lack a
+/// session another process saved or show one it deleted, and calls `late` once
+/// the index is right.
+/// Blocking: reads SQLite and walks session directories.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
     limit: NonZeroUsize,
+    late: &ListedLate,
 ) -> Result<CatalogPage, CatalogError> {
     let root = session_root().map_err(CatalogError::Store)?;
-    list_in_root(&root, cwd, cursor, limit)
+    match cwd {
+        Some(_) => list_in_root(&root, cwd, cursor, limit),
+        None => list_all_in_root(&root, cursor, limit, late),
+    }
+}
+
+fn list_all_in_root(
+    root: &Path,
+    cursor: Option<&str>,
+    limit: NonZeroUsize,
+    late: &ListedLate,
+) -> Result<CatalogPage, CatalogError> {
+    let after = parse_cursor(cursor)?;
+    let mut summaries = Session::list_all_soon_in_root(root, late).map_err(CatalogError::Store)?;
+    retain_listable(&mut summaries);
+    Ok(page(summaries, after.as_ref(), limit))
 }
 
 /// The id of the newest session [`list`] lists for workspace `cwd`. It
@@ -69,7 +88,8 @@ pub(crate) fn list(
 /// nothing was ever saved there, so it can run before the first prompt and
 /// under `--no-save`. Blocking, as [`list`] is.
 pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
-    let page = list(Some(cwd), None, NonZeroUsize::MIN)?;
+    let root = session_root().map_err(CatalogError::Store)?;
+    let page = list_in_root(&root, Some(cwd), None, NonZeroUsize::MIN)?;
     Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 

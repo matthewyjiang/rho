@@ -264,6 +264,12 @@ impl RemoteChildren {
         })
     }
 
+    /// Tells those who follow [`Self::changes`] that the list these rows are
+    /// answered with changed.
+    pub(crate) fn lists_changed(&self) {
+        self.0.changed.send_replace(());
+    }
+
     pub(crate) fn changes(&self) -> watch::Receiver<()> {
         self.0.changed.subscribe()
     }

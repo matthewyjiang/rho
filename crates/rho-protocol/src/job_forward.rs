@@ -64,7 +64,7 @@ impl JobWatch {
     }
 
     /// Notify local followers when the linked rows of the detailed session
-    /// list change. Never relayed to another machine.
+    /// list change, or its other rows do after it was answered. Never relayed to another machine.
     #[must_use]
     pub fn with_remote_sessions(mut self, changes: watch::Receiver<()>) -> Self {
         self.1 = Some(changes);

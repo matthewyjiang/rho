@@ -17,15 +17,16 @@ use std::{
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 use super::super::{
-    lease::FollowingRows,
+    lease::{is_held_here, FollowingRows},
     persistence::{
         read_session_cwd, session_dir_in_root, session_file_stats, summarize_session_file,
         workspace_key, SessionUnit,
     },
-    SessionIndexRecord,
+    SessionIndexRecord, SessionOrigin,
 };
 use super::{
-    indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, OpenIndex,
+    indexed_file, indexed_file_from_row, open_spelled, upsert_record, walk::Progress, IndexedFile,
+    OpenIndex,
 };
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
@@ -61,13 +62,31 @@ struct Transcript {
     cwd: PathBuf,
 }
 
-fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
-    reconcile_sessions_with_hook(session_root, scope, || Ok(()))
+/// [`reconcile_all_workspaces`], telling `progress` of each session looked at.
+pub(super) fn reconcile_all_with_progress(
+    session_root: &Path,
+    progress: &Progress,
+) -> anyhow::Result<()> {
+    reconcile(session_root, ReconcileScope::All, progress, || Ok(()))
 }
 
-pub(super) fn reconcile_sessions_with_hook<F>(
+fn reconcile_sessions(session_root: &Path, scope: ReconcileScope) -> anyhow::Result<()> {
+    reconcile(session_root, scope, &Progress::new(), || Ok(()))
+}
+
+#[cfg(test)]
+pub(super) fn reconcile_sessions_with_hook(
     session_root: &Path,
     scope: ReconcileScope,
+    before_transaction: impl FnOnce() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    reconcile(session_root, scope, &Progress::new(), before_transaction)
+}
+
+fn reconcile<F>(
+    session_root: &Path,
+    scope: ReconcileScope,
+    progress: &Progress,
     before_transaction: F,
 ) -> anyhow::Result<()>
 where
@@ -77,6 +96,7 @@ where
         db: connection,
         reader,
         spelling,
+        walks,
         ..
     } = open_spelled(session_root)?;
     let opened_root = session_root;
@@ -94,9 +114,8 @@ where
     };
 
     let following = FollowingRows::now();
-    let scanned = scan_sessions(session_root, &scope, &indexed_files, |(workspace, id)| {
-        following.contains(opened_root, workspace, id)
-    })?;
+    let is_followed = |(workspace, id): &IndexKey| following.contains(opened_root, workspace, id);
+    let scanned = scan_sessions(session_root, &scope, &indexed_files, progress, is_followed)?;
     let seen = scanned
         .iter()
         .map(|session| session.key.clone())
@@ -106,6 +125,7 @@ where
         let Some(transcript) = session.to_read else {
             continue;
         };
+        progress.made();
         if let Ok(record) = summarize_session_file(&transcript.path, &transcript.cwd) {
             if record.summary.cwd == transcript.cwd {
                 records.push((session.key, record));
@@ -126,6 +146,9 @@ where
     // Most lists find nothing to write. They must not wait for, or make
     // others wait for, the one write lock every Rho process shares.
     if records.is_empty() && stale_keys.is_empty() {
+        if matches!(scope, ReconcileScope::All) {
+            walks.compared_all();
+        }
         return Ok(());
     }
 
@@ -139,18 +162,31 @@ where
     // the next reconciliation's.
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut upserts = Vec::with_capacity(records.len());
+    // The sessions lists lacked, or showed though they were gone.
+    let mut mislisted = Vec::new();
     for (key, record) in records {
         let path = &record.summary.path;
         let (file_size, file_mtime) = session_file_stats(path);
         let unchanged = record.file_size == file_size
             && record.file_mtime == file_mtime
             && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd);
-        let already_synced = indexed_file(&transaction, &key.0, &key.1)?.is_some_and(|indexed| {
+        let indexed = indexed_file(&transaction, &key.0, &key.1)?;
+        let was_listed = indexed
+            .as_ref()
+            .is_some_and(|indexed| indexed.message_count > 0);
+        let already_synced = indexed.is_some_and(|indexed| {
             indexed.cwd == record.summary.cwd.to_string_lossy()
                 && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
                 && indexed.is_current(path, file_size, file_mtime)
         });
         if unchanged && !already_synced {
+            let summary = &record.summary;
+            if !was_listed
+                && summary.has_messages()
+                && summary.origin.is_none_or(SessionOrigin::is_person_facing)
+            {
+                mislisted.push(key.clone());
+            }
             upserts.push((key, record));
         }
     }
@@ -162,21 +198,40 @@ where
             || !indexed_record_belongs_to_workspace(session_root, &key, scanned_row);
         if still_stale && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
         {
+            if scanned_row.message_count > 0 {
+                mislisted.push(key.clone());
+            }
             deletes.push(key);
         }
     }
 
-    apply_reconciliation_transaction(transaction, &upserts, &deletes)
+    apply_reconciliation_transaction(transaction, &upserts, &deletes)?;
+    drop(connection);
+    // A row of a session in use here is about to be written, or removed, by
+    // that use. Telling of it, or of rows that only fell behind, would never
+    // end while sessions save: each notice brings a list, and that a walk.
+    if mislisted
+        .iter()
+        .any(|(workspace, id)| !is_held_here(opened_root, workspace, id))
+    {
+        walks.found_mislisted();
+    }
+    if matches!(scope, ReconcileScope::All) {
+        walks.compared_all();
+    }
+    Ok(())
 }
 
 fn scan_sessions(
     session_root: &Path,
     scope: &ReconcileScope,
     indexed_files: &HashMap<IndexKey, IndexedFile>,
+    progress: &Progress,
     is_followed: impl Fn(&IndexKey) -> bool,
 ) -> anyhow::Result<Vec<ScannedSession>> {
     let mut scanned = Vec::new();
     let is_current = |key: &IndexKey, transcript: &Path| {
+        progress.made();
         indexed_files.get(key).is_some_and(|indexed| {
             let (file_size, file_mtime) = session_file_stats(transcript);
             indexed_record_belongs_to_workspace(session_root, key, indexed)

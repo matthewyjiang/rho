@@ -19,7 +19,7 @@ use std::{
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
-        JobList, Method, SessionAttach, SessionCancel, SessionDelete, SessionList,
+        JobList, JobListQueried, Method, SessionAttach, SessionCancel, SessionDelete, SessionList,
         SessionListDetailed, SessionMarkMethod, SessionNew, SessionRename,
     },
     Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobKind, JobListParams,
@@ -646,6 +646,69 @@ async fn a_delete_removes_a_session_the_daemon_has_not_loaded() {
             )),
         )
     );
+}
+
+// Covers: a list of every session waited for each saved session's file to be
+// compared with the index, minutes on a cold disk. It answers from the index
+// when that takes longer than a moment, here because another process holds the
+// index, and tells who follows the jobs once it knows of a session another
+// process saved.
+// Owner: daemon session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_answers_before_a_slow_look_at_the_disk_and_tells_what_it_lacked() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let ids = |listed: SessionListResponse| -> HashSet<SessionId> {
+        listed.sessions.into_iter().map(|row| row.session).collect()
+    };
+    let every = SessionListParams::default;
+    assert_eq!(
+        ids(list(&client, every()).await),
+        HashSet::from([session.clone()])
+    );
+    let (follower, mut notifications) = sandbox.connect_following().await;
+    call::<JobListQueried>(
+        &follower,
+        &rho_protocol::JobListQuery::following(rho_protocol::FinishedJobs::Include),
+    )
+    .await
+    .unwrap();
+
+    let root = sandbox.isolated.rho_home().join("sessions");
+    let index = rusqlite::Connection::open(root.join("index.sqlite3")).unwrap();
+    index.execute_batch("begin immediate").unwrap();
+    let elsewhere = SessionId::new("0199aaaa-0000-7000-8000-000000000001");
+    save_copy(&root, &session, &elsewhere);
+    let before = ids(list(&client, every()).await);
+    index.execute_batch("rollback").unwrap();
+    // The walk may have given up on the index; this list brings another.
+    list(&client, every()).await;
+    next_notification(&mut notifications, |notification| {
+        matches!(notification, DaemonNotification::RemoteSessionsChanged(_)).then_some(())
+    })
+    .await;
+    let after = ids(list(&client, every()).await);
+
+    assert_eq!(before, HashSet::from([session.clone()]));
+    assert_eq!(after, HashSet::from([session, elsewhere]));
+}
+
+/// Saves a copy of `session` as `copy`, as another process would.
+fn save_copy(root: &Path, session: &SessionId, copy: &SessionId) {
+    let (from, to) = (session.to_string(), copy.to_string());
+    let folder = std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(|workspace| std::fs::read_dir(workspace.unwrap().path()).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir() && path.to_string_lossy().contains(&from))
+        .expect("the session is saved");
+    let name = folder.file_name().unwrap().to_str().unwrap();
+    let copied = folder.with_file_name(name.replace(&from, &to));
+    std::fs::create_dir(&copied).unwrap();
+    let transcript = std::fs::read_to_string(folder.join("session.jsonl")).unwrap();
+    std::fs::write(copied.join("session.jsonl"), transcript.replace(&from, &to)).unwrap();
 }
 
 // Covers: a session whose turn is under way refuses a delete, so a client

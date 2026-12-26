@@ -26,7 +26,7 @@ use rho_protocol::{
     SessionSeenParams, SessionSeenResponse,
 };
 use rho_sdk::SessionId;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{watch, OwnedMutexGuard};
 
 use super::{
     being_deleted,
@@ -46,8 +46,8 @@ use crate::{
     },
     session::{
         catalog::{self, CatalogError},
-        DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin,
-        SessionSummary,
+        DeleteOptions, ExactDelete, ListedLate, NoSessionFound, Session as StoredSession,
+        SessionOrigin, SessionSummary,
     },
     sqlite_support::extended_code,
 };
@@ -91,8 +91,14 @@ impl Sessions {
             (None, Some(children)) => children.listed(cwd.as_deref()),
             _ => (Vec::new(), Vec::new()),
         };
+        let late = self.lists_late();
         let page = store_blocking("list the sessions", move || {
-            Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
+            Ok(catalog::list(
+                cwd.as_deref(),
+                cursor.as_deref(),
+                limit,
+                &late,
+            ))
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
@@ -109,6 +115,25 @@ impl Sessions {
         )
         .with_remote(remote)
         .with_remote_by_holder(remote_by_holder))
+    }
+
+    /// Tells the clients that follow the jobs to read the first page of
+    /// [`Self::list_detailed`] again.
+    fn lists_late(&self) -> ListedLate {
+        let own = self.lists_changed.clone();
+        let children = self.remote_children.get().cloned();
+        Arc::new(move || {
+            own.send_replace(());
+            if let Some(children) = &children {
+                children.lists_changed();
+            }
+        })
+    }
+
+    /// Moves when a list this daemon answered has changed since, for a daemon
+    /// without remote children, whose changes tell it too.
+    pub(in crate::app::daemon_host) fn lists_changed(&self) -> watch::Receiver<()> {
+        self.lists_changed.subscribe()
     }
 
     /// Lists `children`, the sessions this daemon's sessions started on
