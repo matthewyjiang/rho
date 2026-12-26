@@ -39,11 +39,11 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         assert!(host.invoke(call(args)).await.is_err());
     }
     assert!(host.invoke(proposal()).await.is_err());
-    let (sent, mut receipts) = tokio::sync::mpsc::unbounded_channel();
     let mut previous = None;
-    for decision in ["no", "agent", "ended", "yes"] {
-        let sent = sent.clone();
-        let mut owner = Some(chat.owner_turn(|| true, move |link| sent.send(link).unwrap()));
+    for decision in ["no", "agent", "ended", "steered", "forgotten", "yes"] {
+        bots.set_chat(&id("chat")).unwrap();
+        BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
+        let mut owner = Some(chat.owner_turn(|| true));
         let mut run = host.start(proposal()).unwrap();
         while let Some(event) = run.next_event().await {
             let ToolHostEvent::HostInputRequested(mut pending) = event else {
@@ -65,6 +65,14 @@ async fn only_the_confirmed_message_leaves_the_chat() {
             let answer = match decision {
                 "no" => no,
                 "agent" => yes.with_source(HostInputSource::Agent),
+                "steered" => {
+                    chat.steered();
+                    yes
+                }
+                "forgotten" => {
+                    bots.forget_session(&id("chat"));
+                    yes
+                }
                 "ended" => {
                     drop(owner.take());
                     yes
@@ -75,12 +83,11 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         }
         let result = run.outcome().await;
         if decision != "yes" {
-            assert!(result.is_err() && fake.said().is_empty() && receipts.try_recv().is_err());
+            assert!(result.is_err() && fake.said().is_empty());
             continue;
         }
         let link = result.unwrap();
         assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
-        assert!(receipts.try_recv().unwrap().contains(link.content()));
         assert!(host.invoke(proposal()).await.is_err());
     }
     assert_eq!(fake.said(), ["<@3> @everyone hi"]);

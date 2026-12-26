@@ -1,6 +1,9 @@
 //! A linked message prepared for one private decision. Never a channel turn.
 
-use std::{fmt::Write as _, sync::Arc};
+use std::{
+    fmt::Write as _,
+    sync::{Arc, Weak},
+};
 
 use super::{
     discord::api::{Api, Audience},
@@ -13,6 +16,7 @@ pub(super) struct Outbound {
     bots: Bots,
     api: Arc<Api>,
     channel: ChannelId,
+    link: Weak<()>,
     server: ServerId,
     bot: String,
     audience: Audience,
@@ -38,6 +42,7 @@ impl Bots {
         destination: &str,
         mentions: &[String],
         text: &str,
+        current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<Outbound, String> {
         let channel = ChannelId(id(destination)?);
         if text.trim().is_empty() || text.contains("<@") {
@@ -68,23 +73,25 @@ impl Bots {
                 "Discord allows {LONGEST} UTF-16 units including mentions; got {units}."
             ));
         }
-        let (api, server, bot) = {
+        let (api, link, server, bot) = {
             let state = self.state();
             let discord = state.record.discord().map_err(|_| CHANGED)?;
             let room = discord.channels.get(&channel).ok_or(CHANGED)?;
             (
                 state.live.api.clone().ok_or(CHANGED)?,
+                Arc::downgrade(&room.link),
                 room.server.id,
                 state.record.name().map_err(|_| CHANGED)?.to_owned(),
             )
         };
         let audience = api
-            .audience(server, channel, &accounts, &|| true)
+            .audience(server, channel, &accounts, current)
             .await
             .map_err(|why| format!("{CHANGED} {why}"))?;
         let outbound = Outbound {
             bots: self.clone(),
             api,
+            link,
             server,
             channel,
             bot,
@@ -95,7 +102,7 @@ impl Bots {
                 format!("{:024x}", rand::random::<u128>() >> 32),
             ),
         };
-        if !outbound.linked() {
+        if !current() || !outbound.linked() {
             return Err(CHANGED.to_owned());
         }
         Ok(outbound)
@@ -116,6 +123,7 @@ impl Outbound {
         live.api
             .as_ref()
             .is_some_and(|api| Arc::ptr_eq(api, &self.api))
+            && self.link.ptr_eq(&Arc::downgrade(&room.link))
             && live.can_read(self.channel)
             && live.servers.contains_key(&self.server)
             && state.record.name() == Ok(self.bot.as_str())

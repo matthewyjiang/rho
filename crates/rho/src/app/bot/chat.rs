@@ -113,12 +113,8 @@ struct Turn {
     /// Whether it sent a message.
     answered: bool,
     reminder: Reminder,
-    proposal: Option<Proposal>,
-}
-
-struct Proposal {
-    current: Box<dyn Fn() -> bool + Send + Sync>,
-    receipt: Box<dyn FnOnce(String) + Send>,
+    proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    steered: bool,
 }
 
 impl Bots {
@@ -237,18 +233,15 @@ impl ChatSession {
 
     /// Only the daemon running a direct prompt holds the turn open. Neither
     /// the tool nor a pending confirmation keeps that authority alive.
-    pub(crate) fn owner_turn(
-        &self,
-        active: impl Fn() -> bool + Send + Sync + 'static,
-        receipt: impl FnOnce(String) + Send + 'static,
-    ) -> Arc<()> {
+    pub(crate) fn owner_turn(&self, active: impl Fn() -> bool + Send + Sync + 'static) -> Arc<()> {
         let turn = Arc::new(());
         let live = Arc::downgrade(&turn);
-        self.turn().proposal = Some(Proposal {
-            current: Box::new(move || live.upgrade().is_some() && active()),
-            receipt: Box::new(receipt),
-        });
+        self.turn().proposal = Some(Box::new(move || live.upgrade().is_some() && active()));
         turn
+    }
+
+    pub(crate) fn steered(&self) {
+        self.turn().steered = true;
     }
 
     pub(crate) async fn send(
@@ -263,15 +256,24 @@ impl ChatSession {
         }
         // Consume before the first await. Even a lost response must not lead
         // to a second attempt with a new nonce.
-        let Proposal { current, receipt } = self.turn().proposal.take().ok_or(
+        let current = self.turn().proposal.take().ok_or(
             "Ask your owner privately. Only one proposal is possible per direct owner prompt.",
         )?;
-        let current = || current() && !context.cancellation().is_cancelled() && self.is_current();
+        let current = || {
+            current()
+                && !context.cancellation().is_cancelled()
+                && !self.turn().steered
+                && self.is_current()
+        };
         let expired = "The private turn ended. Do not retry.";
         if !current() {
             return Err(expired.into());
         }
-        let post = self.0.bots.outbound(destination, mentions, text).await?;
+        let post = self
+            .0
+            .bots
+            .outbound(destination, mentions, text, &current)
+            .await?;
         let yes = uuid::Uuid::new_v4().to_string();
         let question = HostQuestion::new(
             "send",
@@ -302,7 +304,6 @@ impl ChatSession {
             return Err(expired.into());
         }
         let link = post.send(current).await?;
-        receipt(format!("message sent: {link}"));
         self.turn().answered = true;
         Ok(link)
     }

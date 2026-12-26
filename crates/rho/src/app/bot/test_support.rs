@@ -43,6 +43,7 @@ pub(in crate::app) const TRIPWIRE: Duration = Duration::from_secs(30);
 /// What the fake answers with; tests change it as people would.
 pub(super) struct World {
     pub(super) rate_limit_posts: bool,
+    pub(super) lose_receipt: bool,
     pub(super) member: Value,
     pub(super) app: Value,
     messages: HashMap<ChannelId, Vec<Value>>,
@@ -107,6 +108,7 @@ impl Fake {
         let world = Arc::new(Mutex::new(World {
             app: app("9"),
             rate_limit_posts: false,
+            lose_receipt: false,
             member: json!({ "id": JOHN, "username": name_of(JOHN) }),
             messages: HashMap::new(),
             open: Vec::new(),
@@ -459,6 +461,9 @@ impl World {
                         .find(|to| to["id"] == post["message_reference"]["message_id"]),
                 });
                 messages.insert(0, message.clone());
+                if self.lose_receipt {
+                    return (200, json!({}));
+                }
                 message
             }
             ["channels", id, "messages"] => {

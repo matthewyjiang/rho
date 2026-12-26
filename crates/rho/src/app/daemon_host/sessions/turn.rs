@@ -740,6 +740,10 @@ async fn run_turn(
         return Ok(Ran::Cancelled);
     }
     runtime.begin_reasoning_turn(&scope)?;
+    let turn = Turn {
+        model: context.send().before(turn.model),
+        ..turn
+    };
     let _owner_turn = match &view.session.bot {
         Some(BotSession::Chat(chat))
             if owner
@@ -748,23 +752,11 @@ async fn run_turn(
                 && turn.calls.is_empty()
                 && turn.model == turn.display =>
         {
-            let session = Arc::downgrade(&view.session);
             let cancel = cancel.clone();
             let stopping = stopping.clone();
-            Some(chat.owner_turn(
-                move || !cancel.is_cancelled() && !stopping.is_cancelled(),
-                move |text| {
-                    if let Some(session) = session.upgrade() {
-                        session.feed.publish([wire::SessionEvent::Notice { text }]);
-                    }
-                },
-            ))
+            Some(chat.owner_turn(move || !cancel.is_cancelled() && !stopping.is_cancelled()))
         }
         _ => None,
-    };
-    let turn = Turn {
-        model: context.send().before(turn.model),
-        ..turn
     };
     // The command stays the shown message; the model gets its expansion.
     view.session

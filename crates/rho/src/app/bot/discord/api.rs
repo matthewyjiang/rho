@@ -23,6 +23,12 @@ use super::{
 
 type Current<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 
+#[derive(Clone, Copy)]
+enum Policy<'a> {
+    Ordinary,
+    Once(Current<'a>),
+}
+
 /// Lets the bot read what messages say: the app's setting for a bot on
 /// fewer than 100 servers, and the one Discord grants larger ones.
 const READS_TEXT: u64 = 1 << 19;
@@ -79,6 +85,7 @@ pub(in crate::app::bot) struct Api {
     /// Opens the live connection too, so that one set of proxy and
     /// certificate rules holds for both.
     pub(super) http: reqwest::Client,
+    one_shot: reqwest::Client,
     pub(super) hosts: Hosts,
     pub(super) token: SecretValue,
     /// The header that signs each request as the bot.
@@ -116,20 +123,24 @@ impl Api {
             .map_err(|_| ApiError::BadToken)?;
         // So that no library logs it.
         signed.set_sensitive(true);
-        let http = crate::web_client::upgrade_builder()
-            .user_agent(concat!(
-                "DiscordBot (https://github.com/matthewyjiang/rho, ",
-                env!("CARGO_PKG_VERSION"),
-                ")"
-            ))
-            // Only answer() may repeat a request; an approved write gets one try.
+        let client = || {
+            crate::web_client::upgrade_builder()
+                .user_agent(concat!(
+                    "DiscordBot (https://github.com/matthewyjiang/rho, ",
+                    env!("CARGO_PKG_VERSION"),
+                    ")"
+                ))
+                // Of an answer; a connection that was upgraded has none.
+                .timeout(ANSWER_WITHIN)
+        };
+        let http = client().build().map_err(unreachable)?;
+        let one_shot = client()
             .retry(reqwest::retry::never())
-            // Of an answer; a connection that was upgraded has none.
-            .timeout(ANSWER_WITHIN)
             .build()
             .map_err(unreachable)?;
         Ok(Self {
             http,
+            one_shot,
             hosts,
             token,
             signed,
@@ -243,7 +254,7 @@ impl Api {
     ) -> Result<T, ApiError> {
         let request = self.request(Method::GET, path, "");
         let response = self
-            .answer(&format!("GET {path}"), request, Some(current))
+            .answer(&format!("GET {path}"), request, Policy::Once(current))
             .await?;
         match response.status() {
             status if status.is_success() => read(response).await,
@@ -281,7 +292,7 @@ impl Api {
         place: Place,
         post: &Post,
     ) -> Result<(), ApiError> {
-        self.post_message(place, post, /*current*/ None)
+        self.post_message(place, post, Policy::Ordinary)
             .await
             .map(drop)
     }
@@ -301,7 +312,9 @@ impl Api {
             nonce: String,
             content: String,
         }
-        let response = self.post_message(place, post, Some(current)).await?;
+        let response = self
+            .post_message(place, post, Policy::Once(current))
+            .await?;
         let sent: Receipt = read(response).await?;
         if sent.id.0 == 0
             || sent.channel_id != place.channel
@@ -318,7 +331,7 @@ impl Api {
         &self,
         place: Place,
         post: &Post,
-        current: Option<Current<'_>>,
+        policy: Policy<'_>,
     ) -> Result<Response, ApiError> {
         let route = format!("/channels/{}/messages", place.channel);
         let request = self.request(Method::POST, &route, "");
@@ -330,7 +343,7 @@ impl Api {
                 request.header(CONTENT_TYPE, kind).body(form)
             }
         };
-        self.write(&format!("POST {route}"), request, current).await
+        self.write(&format!("POST {route}"), request, policy).await
     }
 
     /// Reacts to `message` in `place` with `emoji`.
@@ -347,7 +360,7 @@ impl Api {
         self.write(
             "PUT /channels/messages/reactions",
             request,
-            /*current*/ None,
+            Policy::Ordinary,
         )
         .await
         .map(drop)
@@ -357,7 +370,7 @@ impl Api {
     pub(in crate::app::bot) async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
         let route = format!("/channels/{channel}/typing");
         let request = self.bodiless(Method::POST, &route);
-        self.write(&format!("POST {route}"), request, /*current*/ None)
+        self.write(&format!("POST {route}"), request, Policy::Ordinary)
             .await
             .map(drop)
     }
@@ -453,7 +466,7 @@ impl Api {
         route: &str,
         request: RequestBuilder,
     ) -> Result<T, ApiError> {
-        let response = self.answer(route, request, /*current*/ None).await?;
+        let response = self.answer(route, request, Policy::Ordinary).await?;
         match response.status() {
             status if status.is_success() => read(response).await,
             status => Err(refused(status)),
@@ -472,14 +485,14 @@ impl Api {
         &self,
         route: &str,
         request: RequestBuilder,
-        current: Option<Current<'_>>,
+        policy: Policy<'_>,
     ) -> Result<Response, ApiError> {
         #[derive(Deserialize)]
         struct Problem {
             code: u64,
         }
 
-        let response = self.answer(route, request, current).await?;
+        let response = self.answer(route, request, policy).await?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -502,15 +515,15 @@ impl Api {
         &self,
         route: &str,
         request: RequestBuilder,
-        current: Option<Current<'_>>,
+        policy: Policy<'_>,
     ) -> Result<Response, ApiError> {
         // Don't queue an approved message behind another request or wait out
         // a rate limit: the remote identities were just verified.
-        let mut free_at = match current {
-            Some(_) => self.free_at.try_lock().map_err(|_| {
+        let mut free_at = match policy {
+            Policy::Once(_) => self.free_at.try_lock().map_err(|_| {
                 ApiError::Refused("another Discord request is in progress".to_owned())
             })?,
-            None => self.free_at.lock().await,
+            Policy::Ordinary => self.free_at.lock().await,
         };
         for _ in 0..TRIES {
             let now = Instant::now();
@@ -518,7 +531,7 @@ impl Api {
             let free = free_at.get(EVERY_ROUTE).max(free_at.get(route)).copied();
             if let Some(free) = free {
                 let pause = free - now;
-                if current.is_some() || pause > MAX_PAUSE {
+                if matches!(policy, Policy::Once(_)) || pause > MAX_PAUSE {
                     return Err(ApiError::TooSoon(pause));
                 }
                 tokio::time::sleep(pause).await;
@@ -526,16 +539,23 @@ impl Api {
             let request = request
                 .try_clone()
                 .expect("no request here streams its body");
-            let mut sending = std::pin::pin!(async move { request.send().await });
-            let response = std::future::poll_fn(|cx| {
-                if current.is_some_and(|check| !check()) {
-                    return std::task::Poll::Ready(Err(ApiError::Refused(
-                        "the send is no longer authorized".to_owned(),
-                    )));
+            let response = match policy {
+                Policy::Ordinary => request.send().await.map_err(unreachable)?,
+                Policy::Once(current) => {
+                    let request = request.build().map_err(unreachable)?;
+                    let mut sending =
+                        std::pin::pin!(async { self.one_shot.execute(request).await });
+                    std::future::poll_fn(|cx| {
+                        if !current() {
+                            return std::task::Poll::Ready(Err(ApiError::Refused(
+                                "the send is no longer authorized".to_owned(),
+                            )));
+                        }
+                        std::future::Future::poll(sending.as_mut(), cx).map_err(unreachable)
+                    })
+                    .await?
                 }
-                std::future::Future::poll(sending.as_mut(), cx).map_err(unreachable)
-            })
-            .await?;
+            };
             if let Some(pause) = used_up(response.headers()) {
                 free_at.insert(route.to_owned(), Instant::now() + pause);
             }
@@ -549,7 +569,7 @@ impl Api {
                     let key = if slow.global { EVERY_ROUTE } else { route };
                     let pause = Duration::try_from_secs_f64(slow.retry_after).unwrap_or(MAX_PAUSE);
                     free_at.insert(key.to_owned(), Instant::now() + pause);
-                    if current.is_some() {
+                    if matches!(policy, Policy::Once(_)) {
                         return Err(ApiError::TooSoon(pause));
                     }
                 }
