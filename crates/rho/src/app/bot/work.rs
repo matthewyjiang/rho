@@ -440,7 +440,7 @@ impl Bots {
                     approved: false,
                 }),
                 None => Target::Lead {
-                    lead: channel.lead.clone().ok_or(Refused::MayNotStart)?,
+                    lead: channel.lead.clone().ok_or(Refused::NoLead)?,
                     task,
                 },
             };

@@ -159,8 +159,10 @@ impl Channel {
             .as_ref()
             .filter(|turn| turn.ask == *ask && turn.tells.is_none())
             .and_then(|turn| turn.ask.live.as_ref())
-            .filter(|live| live.revision == self.work_approval.revision)
-            .ok_or(Refused::MayNotStart)?;
+            .ok_or(Refused::NotDirect)?;
+        if live.revision != self.work_approval.revision {
+            return Err(Refused::WorkApprovalChanged);
+        }
         if self
             .pending
             .iter()
@@ -179,7 +181,7 @@ impl Channel {
                     || matches!(item.target, Target::Lead { .. })
                     || matches!(target, Target::Lead { .. }))
         }) {
-            return Err(Refused::MayNotStart);
+            return Err(Refused::AlreadyRequested);
         }
         let state = if waiting {
             State::Waiting
