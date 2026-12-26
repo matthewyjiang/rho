@@ -77,6 +77,15 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
         let bots = fake.in_channel().await;
         let sessions = sessions_with(&fake, &bots);
         let session = load(&sessions, &root, Load::Saved).await;
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
         let _code = approved_work(&fake, &bots, session.id.as_str()).await;
         bots.set_level(CHANNEL, JOHN, level).await.unwrap();
         if level == BotLevel::Work {

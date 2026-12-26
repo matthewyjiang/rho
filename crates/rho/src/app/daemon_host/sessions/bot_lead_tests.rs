@@ -190,6 +190,7 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     assert_eq!(sessions.loaded().len(), 5);
     assert!(bots.works().is_empty());
     recipient.cancel_turn();
+    assert!(recipient.feed.until_settled().await);
     fake.require_work_approval(&bots, /*required*/ false);
     Box::pin(fake.propose(&bots, 210, "Check another shipment")).await;
     assert!(bots.open_approvals().is_empty());
@@ -197,7 +198,9 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
     fake.during_message_read(move || owner.set_lead(CHANNEL, /*lead*/ None).unwrap());
     sessions.show_bot_approvals_now(&bots).await;
     assert!(bots.requests(/*required*/ false).is_empty());
+    assert_eq!(status(first.clone()).await.unwrap().session, None);
     assert_eq!(prompts_shown(&recipient), 1);
+    assert_eq!(prompts_shown(&other_lead), 0);
     set(first.clone(), session_to_wire(other_id.clone()))
         .await
         .unwrap();
