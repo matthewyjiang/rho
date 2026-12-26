@@ -103,7 +103,11 @@ impl Bots {
     }
 
     fn connection_is(&self, connection: BotConnection) {
-        self.state().live.connection = connection;
+        {
+            let mut state = self.state();
+            state.live.recent = Default::default();
+            state.live.connection = connection;
+        }
         self.publish();
     }
 
@@ -126,6 +130,7 @@ impl Bots {
             Event::Ready => {
                 tracing::info!("the bot is connected to Discord");
                 live.connection = BotConnection::Connected;
+                live.recent = Default::default();
                 live.servers.clear();
                 live.threads.clear();
                 live.reading.clear();
@@ -159,6 +164,7 @@ impl Bots {
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
+                live.recent = Default::default();
                 live.servers.remove(&server);
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
@@ -237,6 +243,7 @@ impl Bots {
                 .discord()
                 .is_ok_and(|discord| discord.channels.contains_key(&channel))
             {
+                live.recent = Default::default();
                 live.unreadable.insert(channel, why);
             }
         }
@@ -278,6 +285,7 @@ impl Bots {
                 continue;
             }
             let Some(now) = seen.iter().find(|seen| seen.id == *id) else {
+                live.recent = Default::default();
                 live.unreadable.insert(*id, Why::Missing);
                 live.reading.remove(id);
                 continue;

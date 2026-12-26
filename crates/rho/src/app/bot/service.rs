@@ -239,6 +239,7 @@ pub(super) struct State {
 
 /// What Rho knows until it stops.
 pub(super) struct Live {
+    pub(super) recent: super::continuity::Recent,
     /// Asks Discord as the bot, once its token was read.
     pub(super) api: Option<Arc<Api>>,
     pub(super) connection: BotConnection,
@@ -338,6 +339,7 @@ impl Live {
 impl Default for Live {
     fn default() -> Self {
         Self {
+            recent: Default::default(),
             api: None,
             connection: BotConnection::Connecting,
             servers: BTreeMap::new(),
@@ -434,6 +436,14 @@ impl Bots {
             if *record != before {
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                let previous = before.bot.as_ref().and_then(|bot| bot.chat.as_ref());
+                if previous.is_some()
+                    && previous != record.bot.as_ref().and_then(|bot| bot.chat.as_ref())
+                {
+                    live.recent = Default::default();
+                } else {
+                    live.recent.retain_linked(record);
+                }
                 // Told of a change that is taken back, one who retries it
                 // would do so without a pause.
                 self.tell_changed();
