@@ -96,6 +96,12 @@ async fn the_existing_lead_receives_the_approved_channel_request_once() {
                 answer,
             })
         };
+        let linked_send = InputAnswer::Answers {
+            answers: [("send".to_owned(), vec![uuid::Uuid::new_v4().to_string()])].into(),
+        };
+        assert!(Box::pin(sessions.answer(answer(linked_send)))
+            .await
+            .is_err());
         assert_eq!(prompts_shown(&recipient), 0);
         Box::pin(sessions.answer(answer(decision))).await.unwrap();
         assert!(Box::pin(sessions.answer(answer(InputAnswer::AllowOnce)))
