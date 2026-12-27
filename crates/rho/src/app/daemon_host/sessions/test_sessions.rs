@@ -19,12 +19,16 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_host::jobs::{JobId, JobRecord, TurnRecord},
+        daemon_host::{
+            jobs::{JobId, JobRecord, TurnRecord},
+            wire::session_to_wire,
+        },
         session_runtime::{
             idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
             unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
+    caller_context::{Access, CallerContext, Scope, Workspaces},
     config::Config,
     session_environment::SessionEnvironment,
 };
@@ -516,4 +520,35 @@ pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     files
+}
+
+/// Prompts `to` as session `from`'s `sessions` tool does: under a grant one
+/// level down, naming `from`. Returns once the turn began; the provider
+/// never answers, so it runs on.
+pub(super) async fn prompt_from(sessions: &Sessions, from: &LoadedSession, to: &LoadedSession) {
+    let grant = CallerContext {
+        depth: 1,
+        scope: Scope {
+            access: Access::Write,
+            workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
+        },
+    };
+    let mut query = wire::SessionPromptQuery::from(wire::SessionPromptParams {
+        author: wire::PromptAuthor::Person,
+        session: session_to_wire(to.id.clone()),
+        content: vec![wire::ContentBlock::Text {
+            text: "hello".into(),
+        }],
+        timeout_ms: None,
+        environment: std::iter::empty::<(String, String)>().collect(),
+        idempotency_key: None,
+        grant: Some(grant.into()),
+    });
+    query.from = Some(session_to_wire(from.id.clone()));
+    timeout(TEST_BUDGET, sessions.prompt(query))
+        .await
+        .expect("the daemon answers the prompt")
+        .expect("the prompt starts a turn");
 }

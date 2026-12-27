@@ -20,6 +20,21 @@ use crate::git::Reader;
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";
 
+/// Tells whether a session's person is away just now: what would wait for
+/// them is denied instead, never allowed. By default they never are.
+#[derive(Clone, Default)]
+pub(crate) struct Away(Option<Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl Away {
+    pub(crate) fn when(is_away: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(is_away)))
+    }
+
+    pub(crate) fn is_now(&self) -> bool {
+        self.0.as_ref().is_some_and(|is_away| is_away())
+    }
+}
+
 /// Lightweight permission mode that gates the model's most sensitive actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PermissionMode {

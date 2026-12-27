@@ -69,6 +69,8 @@ pub const BOT_CHANNEL_LEVEL: &str = "rho/bot/channel/level";
 pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
 /// Set whether the owner approves each work request in this channel.
 pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
+/// Set whether the owner confirms each post of the private chat to this channel.
+pub const BOT_CHANNEL_POST_APPROVAL: &str = "rho/bot/channel/post_approval";
 
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
@@ -278,12 +280,17 @@ impl BotServer {
     }
 }
 
-/// Whether each new work request needs its own private owner decision.
+/// Whether each new work request, or each post of the private chat to the
+/// channel, needs its own private owner decision.
+///
+/// # Next major
+///
+/// NEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotWorkApproval {
     pub required: bool,
-    /// Opaque, valid only for this bot, channel link and preference.
+    /// Opaque, valid only for this setting, bot, channel link and preference.
     pub revision: String,
 }
 
@@ -293,13 +300,14 @@ impl BotWorkApproval {
     }
 }
 
-/// Params of [`BOT_CHANNEL_WORK_APPROVAL`].
+/// Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotChannelWorkApprovalParams {
     pub bot_id: BotId,
     pub channel: String,
-    /// The current revision from [`BotChannel::work_approval`].
+    /// The current revision from [`BotChannel::work_approval`] or
+    /// [`BotChannel::post_approval`], whichever this changes.
     pub revision: String,
     pub required: bool,
 }
@@ -327,6 +335,10 @@ pub struct BotChannel {
     /// Absent on older daemons: approval is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_approval: Option<BotWorkApproval>,
+    /// Whether the owner confirms what the private chat posts here. Absent on
+    /// older daemons: confirmation is required and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_approval: Option<BotWorkApproval>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -360,6 +372,7 @@ impl BotChannel {
             server,
             folder,
             work_approval: None,
+            post_approval: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,

@@ -41,7 +41,7 @@ impl Mesh {
         } else if !is_whole_project(&path).await {
             BotLinkedWork::NoRepository
         } else {
-            let mode = sessions.opens_in(&limit).await?.into();
+            let mode = sessions.mode_of_linked_work(&limit).await?.into();
             BotLinkedWork::Possible { mode }
         };
         let folder = BotLinkedFolder::new(path, shown, lead, work);

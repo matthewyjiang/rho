@@ -214,7 +214,8 @@ impl BotCall {
             Self::Add(_)
             | Self::Removal(_)
             | Self::ChannelCanRead(_)
-            | Self::ChannelWorkApproval(_) => Answers::Promptly,
+            | Self::ChannelWorkApproval(_)
+            | Self::ChannelPostApproval(_) => Answers::Promptly,
         }
     }
 }

@@ -491,3 +491,19 @@ fn finished_history_reads_name_the_session_not_the_handle() {
         assert_eq!(finished_card(&arguments, &content, true), want, "{case}");
     }
 }
+
+// Covers: a lead's reply to a Discord channel, which nobody approves, whose
+// whole text its owner can't read in the lead's transcript, sent or refused
+// Owner: sessions card presenter.
+#[test]
+fn a_reply_to_a_channel_shows_all_that_was_sent() {
+    let text = "It ships on Monday.\nThe rest waits.";
+    let arguments = json!({"action": "reply", "reply_to": ID, "text": text});
+    let sent = finished_card(&arguments, "Sent.", /*ok*/ true);
+    let body = lines(&["It ships on Monday.", "The rest waits."]);
+    assert_eq!(sent.body, body);
+    assert_eq!(preview_card(&arguments, ToolCardStatus::Running).body, body);
+    let refused = finished_card(&arguments, "closed", /*ok*/ false);
+    let shown = serde_json::to_string(&refused).unwrap();
+    assert!(shown.contains("The rest waits.") && shown.contains("closed"));
+}

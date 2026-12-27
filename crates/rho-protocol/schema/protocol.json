@@ -1641,6 +1641,17 @@
         "name": {
           "type": "string"
         },
+        "post_approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the owner confirms what the private chat posts here. Absent on\nolder daemons: confirmation is required and cannot be changed."
+        },
         "server": {
           "$ref": "#/$defs/BotServer"
         },
@@ -1894,7 +1905,7 @@
       "type": "object"
     },
     "BotChannelWorkApprovalParams": {
-      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`].",
+      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].",
       "properties": {
         "bot_id": {
           "$ref": "#/$defs/BotId"
@@ -1906,7 +1917,7 @@
           "type": "boolean"
         },
         "revision": {
-          "description": "The current revision from [`BotChannel::work_approval`].",
+          "description": "The current revision from [`BotChannel::work_approval`] or\n[`BotChannel::post_approval`], whichever this changes.",
           "type": "string"
         }
       },
@@ -2876,13 +2887,13 @@
       "type": "object"
     },
     "BotWorkApproval": {
-      "description": "Whether each new work request needs its own private owner decision.",
+      "description": "Whether each new work request, or each post of the private chat to the\nchannel, needs its own private owner decision.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.",
       "properties": {
         "required": {
           "type": "boolean"
         },
         "revision": {
-          "description": "Opaque, valid only for this bot, channel link and preference.",
+          "description": "Opaque, valid only for this setting, bot, channel link and preference.",
           "type": "string"
         }
       },
@@ -34704,6 +34715,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChannelOpenResponse"
+      }
+    },
+    "rho/bot/channel/post_approval": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWorkApprovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
       }
     },
     "rho/bot/channel/remove": {

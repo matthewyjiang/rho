@@ -48,6 +48,7 @@ use tokio::sync::Notify;
 use self::reading::Reading;
 use crate::{
     app::{
+        bot::BotRegistry,
         mesh::{addressed::Addressed, store::Unlinker},
         prompt_content::longest_backtick_run,
         starter_report::{Report, ReportId, ReportKind},
@@ -72,6 +73,8 @@ const DETAIL_CHARS: usize = 160;
 #[derive(Clone, Default)]
 pub(crate) struct PeerInbox {
     pub(crate) builtin_lead: bool,
+    /// Takes the lead's replies to what the machine's bots sent it.
+    pub(crate) bots: Option<BotRegistry>,
     shared: Arc<Shared>,
 }
 
@@ -300,6 +303,7 @@ impl PeerInbox {
     pub(crate) fn for_agent(&self, agent: &crate::app::agent_binding::BoundAgent) -> Self {
         Self {
             builtin_lead: agent.builtin_lead(),
+            bots: self.bots.clone(),
             shared: self.shared.clone(),
         }
     }
@@ -881,55 +885,6 @@ impl PeerNotice {
         };
         let Reading { state, said, .. } = self.reading();
         format!("{name}: {state}{said}")
-    }
-
-    /// The final answer, last reply or error the turn ended with, or the
-    /// note of the session that passed a question up, if any.
-    fn text(&self) -> Option<&str> {
-        match &self.event {
-            PeerEvent::TurnEnded(
-                PeerTurnEnd::Answered { answer: text, .. }
-                | PeerTurnEnd::StepLimit { reply: text }
-                | PeerTurnEnd::Failed { error: text },
-            )
-            | PeerEvent::Unreported { answer: text } => {
-                Some(text.as_str()).filter(|text| !text.trim().is_empty())
-            }
-            PeerEvent::WaitingForInput {
-                passed_up: Some(passed),
-                ..
-            } => passed.note.as_deref().filter(|text| !text.is_empty()),
-            PeerEvent::TurnEnded(
-                PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
-            )
-            | PeerEvent::WaitingForInput {
-                passed_up: None, ..
-            }
-            | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Held
-            | PeerEvent::Restarted { .. }
-            | PeerEvent::Detached { .. } => None,
-        }
-    }
-
-    /// The session whose output [`Self::text`] quotes: the one the notice
-    /// is of, but for a question passed up, whose note is its passer's.
-    fn quoted_from(&self) -> String {
-        match &self.event {
-            PeerEvent::WaitingForInput {
-                passed_up: Some(passed),
-                ..
-            } => shown(&passed.by).to_owned(),
-            PeerEvent::TurnEnded(_)
-            | PeerEvent::WaitingForInput {
-                passed_up: None, ..
-            }
-            | PeerEvent::Unreported { .. }
-            | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Held
-            | PeerEvent::Restarted { .. }
-            | PeerEvent::Detached { .. } => self.shown(),
-        }
     }
 
     /// The notice's transcript card, drawn as a subagent's result card is:

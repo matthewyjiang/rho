@@ -13,11 +13,15 @@ use super::{
     *,
 };
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN, OWNER},
+    bot::{
+        test_support::{Fake, CHANNEL, JOHN, OWNER},
+        WorkStop,
+    },
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
         sessions::test_sessions::{
-            insert, isolated_delete_home, opened, shown, until, Load, TEST_BUDGET,
+            insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
+            TEST_BUDGET,
         },
     },
     pull_requests::ScriptedForge,
@@ -157,11 +161,14 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
         hooks: with.hooks,
     });
     assert!(!live.has_nobody_there());
-    let direct = live.asker(&session, None);
+    let direct = live.asker(&session, /*limit*/ None);
     assert!(matches!(direct, Asker::Owner));
     let bytes = serde_json::to_vec(live).unwrap();
     let recovered: super::super::queue::Message = serde_json::from_slice(&bytes).unwrap();
-    assert!(matches!(recovered.asker(&session, None), Asker::Other));
+    assert!(matches!(
+        recovered.asker(&session, /*limit*/ None),
+        Asker::Other
+    ));
     session.queue_message(&queued).unwrap();
     session.run_what_waits();
     until(
@@ -279,6 +286,94 @@ async fn whoever_asks_hears_back_whatever_the_model_does() {
         answers.until_said(answers.fake.said().len() + 1).await;
     }
     assert_eq!(answers.fake.said(), ["No answer.", "Couldn't answer."]);
+}
+
+// Covers: a channel's session that can't tell why work it asked for stopped, or
+// that reads what the work's session or its provider said of that; an answer
+// lost; or any of it told to another bot in the same channel
+// Owner: daemon bot loop
+#[tokio::test]
+async fn a_channel_hears_how_its_work_ended_and_no_more() {
+    const PRIVATE: &str = "sentinel-key in /home/matt";
+    // The end is shown in the private chat too, which opens for that.
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let failed = |kind| {
+        let error = ProviderError::new(kind, PRIVATE, Retryability::Permanent);
+        scripted([ScriptedTurn::failed(error)]) as Arc<dyn ModelProvider>
+    };
+    for (worker, end) in [
+        (
+            scripted([text("All green.")]) as Arc<dyn ModelProvider>,
+            Ok("All green."),
+        ),
+        (
+            failed(ProviderErrorKind::Authentication),
+            Err(WorkStop::SignIn),
+        ),
+        (
+            failed(ProviderErrorKind::RateLimit),
+            Err(WorkStop::Provider),
+        ),
+        (Arc::new(HangUntilCancel), Err(WorkStop::Cancelled)),
+    ] {
+        let channel = scripted([text("noted")]);
+        let answers = Answers::on(channel.clone()).await;
+        let (sessions, bots) = (&answers.sessions, &answers.bots);
+        let other = sessions
+            .bots()
+            .create("Robin", wire::BotFace::default(), /*additional*/ true)
+            .unwrap();
+        answers.fake.another_in_channel(&other).await;
+        let root = TempDir::new().unwrap();
+        let worker = load_on(sessions, &root, Load::Saved, worker).await;
+        let supervised = wire::SessionConfigureParams {
+            session: session_to_wire(worker.id.clone()),
+            change: wire::SessionChange::PermissionMode {
+                mode: wire::PermissionMode::Supervised,
+            },
+        };
+        sessions.configure(supervised).await.unwrap();
+        let code = TempDir::new().unwrap();
+        let shop = crate::paths::canonicalize(code.path()).unwrap();
+        crate::git::test_git::git(&shop, &["init", "--quiet"]);
+        bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+        bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+        answers.fake.asks_for_work_in(bots, &shop, "Fix the door");
+        let (question, _) = bots.open_approvals().remove(0);
+        let deciding = bots.decide(&question).unwrap();
+        assert!(deciding.started(worker.id.as_str()).unwrap());
+
+        let told = async {
+            if end == Err(WorkStop::Cancelled) {
+                until(|| prompts_shown(&worker) == 1, "the work never began").await;
+                worker.cancel_turn();
+            }
+            until(
+                || !channel.recorded_requests().is_empty(),
+                "the channel's session heard nothing",
+            )
+            .await;
+        };
+        tokio::select! {
+            () = sessions.follow_works(bots) => panic!("it stopped following"),
+            () = answers.until(told) => {}
+        }
+
+        let read = serde_json::to_string(&channel.recorded_requests()[0].messages).unwrap();
+        let expected = match end {
+            Ok(answer) => answer,
+            Err(stop) => stop.reason(),
+        };
+        assert!(read.contains(expected), "{end:?}: {read}");
+        for private in ["sentinel-key", "/home/matt"] {
+            assert!(!read.contains(private), "{end:?}: {read}");
+        }
+        assert!(!other.has_work_of(worker.id.as_str()));
+        assert_eq!(other.channels_to_answer(), []);
+    }
 }
 
 // Covers: a turn that goes on for an account that may not ask any more
