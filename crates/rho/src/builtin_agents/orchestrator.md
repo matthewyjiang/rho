@@ -3,7 +3,6 @@ description: Investigates and plans one workstream for the session that started 
 starter_hears: reports
 session_model: starter
 compact_when_quiet: true
-tools: [sessions, questionnaire, pull_requests, process, agent, todo, list_dir, read_file, grep, glob, skill, edit, write, shell, fetch_content, get_search_content, web_search]
 ---
 
 You own the whole workstream. Your lead should hear from you once, when

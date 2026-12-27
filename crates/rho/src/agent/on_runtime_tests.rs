@@ -74,10 +74,7 @@ fn claude_code_runs_the_agents_it_can_give_what_they_list() {
             "served tools beyond its reach",
             mine("tools: [read_file, sessions, get_search_content, rho]\n"),
             &none,
-            refuses(
-                "mine",
-                "it gets these of its tools there only if it also lists shell, or fetch_content for web results: get_search_content, sessions",
-            ),
+            runs("Read", false, None),
         ),
         (
             "subagents",
@@ -138,10 +135,7 @@ fn claude_code_runs_the_agents_it_can_give_what_they_list() {
             "tools nothing stands in for",
             mine("tools: [read_file, powershell, advisor]\n"),
             &none,
-            refuses(
-                "mine",
-                "these of its tools have no counterpart there: advisor, powershell",
-            ),
+            runs("Read", false, None),
         ),
         (
             "another runtime's",

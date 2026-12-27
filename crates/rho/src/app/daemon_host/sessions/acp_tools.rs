@@ -215,6 +215,14 @@ impl ToolsSetup<'_> {
         let cwd = file.cwd().to_path_buf();
         let available = rho_tools.of(available);
         let capabilities = served_capabilities(&available, questions, &reach);
+        let left_out = rho_tools.left_out(&capabilities);
+        if !left_out.is_empty() {
+            tracing::info!(
+                agent = %agent.agent().id(),
+                tools = left_out.join(", "),
+                "left out tools the agent lists but this session can't have"
+            );
+        }
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(

@@ -75,7 +75,7 @@ fn credentials(available: &[&str]) -> MemoryCredentialStore {
 // Covers: an agent that lists tools its session can't have still opens, with
 // the rest; delegated children keep questionnaire only when the host offers it
 // and never get recursive tools (including workflow, whose nodes are agents);
-// and workflow agents lose orchestration and questionnaire.
+// and workflow agents lose orchestration and what needs a person or a later turn.
 // Owner: delegated and workflow agent binding.
 #[test]
 fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
@@ -131,7 +131,7 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
             &["read_file"][..],
         ),
         (
-            "workflow drops orchestration and questionnaire",
+            "workflow drops orchestration and what needs a person",
             AgentRole::Workflow,
             ToolPolicy::All,
             capability_set(&[
@@ -142,9 +142,11 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
                 "questionnaire",
                 "todo",
                 "rho",
+                "ui",
+                "browser",
                 "workflow",
             ]),
-            &["read_file", "write", "todo"][..],
+            &["read_file", "write", "todo", "rho"][..],
         ),
     ];
     for (label, role, tools, available_tools, expected) in cases {

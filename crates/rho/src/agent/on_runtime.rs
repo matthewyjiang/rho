@@ -17,10 +17,10 @@ use crate::{
 };
 
 use super::{
-    builtin_definition, claude_reach, configured_model, served_within, session_agent_runtime,
-    AgentCapabilities, AgentCatalogEntry, AgentDefinition, AgentId, AgentOrigin, AgentRuntime,
-    AgentRuntimeSpec, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, PromptPolicy, Reach,
-    ReasoningLevel, ToolCapability, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
+    builtin_definition, configured_model, session_agent_runtime, AgentCapabilities,
+    AgentCatalogEntry, AgentDefinition, AgentId, AgentOrigin, AgentRuntime, AgentRuntimeSpec,
+    ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, PromptPolicy, ReasoningLevel, ToolCapability,
+    ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 
 /// How a runtime runs an agent.
@@ -66,13 +66,6 @@ pub(crate) enum CannotRun {
     OwnModel,
     #[error("its reasoning level '{0}' has no counterpart there")]
     Reasoning(ReasoningLevel),
-    #[error("these of its tools have no counterpart there: {}", .0.join(", "))]
-    Tools(Vec<String>),
-    #[error(
-        "it gets these of its tools there only if it also lists shell, or fetch_content for web results: {}",
-        .0.join(", ")
-    )]
-    BeyondReach(Vec<String>),
 }
 
 /// The tool that starts Claude's own subagents, as Claude Code names it now;
@@ -113,47 +106,25 @@ fn claude_tool(tool: &ToolCapability) -> Option<&'static str> {
 }
 
 /// Claude's tools for those `listed`; for all of rho's, what Claude Code's
-/// own agent has. Refuses a tool the agent would go without there: neither
-/// Claude has one like it, nor would rho serve it.
-fn claude_tools(listed: &ToolPolicy) -> Result<ClaudeToolPolicy, CannotRun> {
+/// own agent has.
+fn claude_tools(listed: &ToolPolicy) -> ClaudeToolPolicy {
     let listed = match listed {
         ToolPolicy::All => {
             let own = AgentRuntime::ClaudeCli
                 .session_agent()
                 .and_then(builtin_definition);
             return match own.map(|own| own.runtime) {
-                Some(AgentRuntimeSpec::ClaudeCli(own)) => Ok(own.tools),
+                Some(AgentRuntimeSpec::ClaudeCli(own)) => own.tools,
                 _ => unreachable!("Claude Code's own agent is built in"),
             };
         }
         ToolPolicy::Allow(listed) => listed,
     };
     let tools: BTreeSet<&str> = listed.iter().filter_map(claude_tool).collect();
-    let tools: Vec<String> = tools.into_iter().map(str::to_owned).collect();
-    let missing_from = |reach: &[Reach]| -> Vec<String> {
-        let served: Vec<ToolCapability> = served_within(reach).collect();
-        listed
-            .iter()
-            .filter(|tool| {
-                claude_tool(tool).is_none()
-                    && **tool != ToolCapability::Agent
-                    && !served.contains(tool)
-            })
-            .map(ToString::to_string)
-            .collect()
-    };
-    let never = missing_from(&Reach::ALL);
-    if !never.is_empty() {
-        return Err(CannotRun::Tools(never));
-    }
-    let beyond = missing_from(&claude_reach(&tools));
-    if !beyond.is_empty() {
-        return Err(CannotRun::BeyondReach(beyond));
-    }
-    Ok(match tools.is_empty() {
+    match tools.is_empty() {
         true => ClaudeToolPolicy::None,
-        false => ClaudeToolPolicy::Allow(tools),
-    })
+        false => ClaudeToolPolicy::Allow(tools.into_iter().map(str::to_owned).collect()),
+    }
 }
 
 /// Which tools an agent on Claude Code gets besides Claude's own, as its
@@ -179,6 +150,23 @@ impl RhoTools {
                     .cloned()
                     .collect(),
             ),
+        }
+    }
+
+    /// The tools the agent lists that it goes without there, `served` being
+    /// what its session serves it: nothing of Claude's stands in for them.
+    pub(crate) fn left_out(&self, served: &AgentCapabilities) -> Vec<&str> {
+        match self {
+            Self::Every | Self::Listed(ToolPolicy::All) => Vec::new(),
+            Self::Listed(ToolPolicy::Allow(listed)) => listed
+                .iter()
+                .filter(|tool| {
+                    **tool != ToolCapability::Agent
+                        && claude_tool(tool).is_none()
+                        && !served.contains(tool)
+                })
+                .map(ToolCapability::as_str)
+                .collect(),
         }
     }
 
@@ -232,8 +220,8 @@ pub(crate) enum SessionAge {
 ///
 /// A user's own agent on another runtime than rho's runs no session: only
 /// the `agent` tool runs it. Claude Code runs any agent of rho's that adds
-/// instructions to rho's prompt, names no model of its own, and lists only
-/// tools it would have there. Rho's loop and the other runtimes run only
+/// instructions to rho's prompt and names no model of its own, without the
+/// tools it lists that it can't have there. Rho's loop and the other runtimes run only
 /// their own.
 pub(crate) fn on_runtime(
     definition: &AgentDefinition,
@@ -285,7 +273,7 @@ pub(crate) fn on_runtime(
     };
     Ok(OnRuntime::ClaudeCode {
         config: ClaudeAgentConfig {
-            tools: claude_tools(tools).map_err(cannot)?,
+            tools: claude_tools(tools),
             inherit_claude_config: false,
             model: None,
             reasoning,

@@ -122,24 +122,17 @@ fn frozen_capabilities(
     frozen: &crate::workflow::ResolvedAgent,
     current_tools: &AgentCapabilities,
 ) -> AgentCapabilities {
-    let mut tools = crate::agent::ToolCapabilitySet::new();
-    for name in &frozen.capabilities {
-        let capability = ToolCapability::parse(name.clone());
-        if current_tools.contains(&capability) {
-            tools.insert(capability);
-        }
-    }
-    let mut capabilities = AgentCapabilities::new(tools);
-    for forbidden in [
-        ToolCapability::Advisor,
-        ToolCapability::Agent,
-        ToolCapability::Agents,
-        ToolCapability::Questionnaire,
-        ToolCapability::Rho,
-        ToolCapability::Workflow,
-    ] {
-        capabilities.remove(&forbidden);
-    }
+    let planned = frozen
+        .capabilities
+        .iter()
+        .cloned()
+        .map(ToolCapability::parse);
+    let mut capabilities = AgentCapabilities::new(
+        planned
+            .filter(|tool| current_tools.contains(tool))
+            .collect(),
+    );
+    remove_tools_beyond(AgentRole::Workflow, &mut capabilities);
     capabilities
 }
 

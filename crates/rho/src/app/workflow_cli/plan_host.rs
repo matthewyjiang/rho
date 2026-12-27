@@ -469,20 +469,6 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
     BUILTIN_TOOL_CAPABILITIES
         .iter()
         .filter(|capability| capabilities.contains(capability))
-        .filter(|capability| {
-            !matches!(
-                capability,
-                ToolCapability::Advisor
-                    | ToolCapability::Agent
-                    | ToolCapability::Agents
-                    | ToolCapability::Browser
-                    | ToolCapability::PullRequests
-                    | ToolCapability::Questionnaire
-                    | ToolCapability::Rho
-                    | ToolCapability::Triggers
-                    | ToolCapability::Workflow
-            )
-        })
         .map(|capability| capability.as_str().to_owned())
         .collect()
 }
