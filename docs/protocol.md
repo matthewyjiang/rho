@@ -779,6 +779,18 @@ Session control names the sender as `from` on `rho/session/prompt` and `rho/sess
 
 `NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.` Until then, a Rust client sends `from` in a `SessionPromptQuery` (`SessionPromptQuery::sent_by`) with `SessionPromptQueried`, and a steer's in a `SessionSteerQuery` (`SessionSteerQuery::sent_by`) with `SessionSteerQueried`. A Rust client reads `origin` only from `DaemonNotification::SessionEventEnvelope`, once its `Notifications` opt in ([above](#when-events-happened)).
 
+### Links to sessions {#session-links}
+
+An agent with the `sessions` tool mentions a session in its messages as a Markdown link whose target is `rho:session/` and the session's id, with the title it knows as the label:
+
+```markdown
+[Artifacts section](rho:session/292a8711-99ca-4693-a4ce-1a7e40de4ea6) is ready for review.
+```
+
+Show the session's current title, and open the session when the link is chosen. The link names no machine. Session ids are random UUIDs, so look for the id among the sessions of every machine you list: on the message's own machine first, then on the others, if only one of them has it. Show the label as written when you find none, such as for a deleted session. An agent may write the id as its tools name a linked machine's session, `<machine>:<id>`: only what follows the last `:` counts.
+
+Rho's TUI shows the label. The agent wrote the link, so Rho checks neither its id nor its label.
+
 ### Notification cards
 
 A `card` that is a notification, such as a subagent's result, a background process's exit, or news on a watched pull request, carries `notification`, its typed side, beside its `event`:
