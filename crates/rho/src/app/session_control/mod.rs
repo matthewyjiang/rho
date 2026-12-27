@@ -951,18 +951,6 @@ fn workspaces_of(job: &JobSummary) -> [&Path; 2] {
     [job.workspace.as_path(), job.project()]
 }
 
-/// `path`, a workspace on another machine, which resolves it and says
-/// whether it is one: refused here only when no system would take it.
-fn elsewhere(path: &Path) -> Result<&Path, ControlError> {
-    if !crate::paths::may_be_plain_absolute(path) {
-        return Err(ControlError::Invalid(format!(
-            "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
-            path.display()
-        )));
-    }
-    Ok(path)
-}
-
 /// `path`, which must be absolute: a workspace on this machine.
 fn absolute(path: &Path) -> Result<&Path, ControlError> {
     if !path.is_absolute() {

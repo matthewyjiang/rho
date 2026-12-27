@@ -12,9 +12,9 @@ use futures_util::future::join_all;
 use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 
 use super::{
-    canonical, catalog, elsewhere, jobs_of,
+    canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
-    router::{permit_peer, qualified, MachineError, Reached, Target},
+    router::{elsewhere, permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
 use crate::app::{bot::is_saved_chat, mesh::reach::MeshReach};
