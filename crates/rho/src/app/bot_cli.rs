@@ -371,7 +371,7 @@ async fn agreed(client: &Selected<'_>, part: BotPart, question: &str) -> anyhow:
     }
     let kept = match part {
         BotPart::Whole => "Sessions it started, and everything on Discord",
-        _ => "The bot's private chat and memory, sessions it started, and everything on Discord",
+        _ => "The bot's Rho chat and memory, sessions it started, and everything on Discord",
     };
     let mut params = BotRemovalParams::new(part);
     params.bot_id = client.id.clone();
@@ -392,7 +392,7 @@ async fn agreed(client: &Selected<'_>, part: BotPart, question: &str) -> anyhow:
 /// What `removal` deletes, a line for each kind.
 fn removed_lines(removal: &BotRemoval) -> Vec<String> {
     let counted = |count: u64, what| plural(usize::try_from(count).unwrap_or(usize::MAX), what);
-    let chat = removal.chat.then(|| "Its chat".to_owned());
+    let chat = removal.chat.then(|| "Its Rho chat".to_owned());
     let channels = (removal.channel_conversations > 0)
         .then(|| counted(removal.channel_conversations, "channel conversation"));
     let named = removal.files.join(", ");

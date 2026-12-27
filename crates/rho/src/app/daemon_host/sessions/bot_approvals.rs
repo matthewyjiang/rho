@@ -76,7 +76,7 @@ impl Sessions {
             // what is wrong with a hook beside it (see `bot_hooks`).
             let opened = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
             if let Err(error) = opened.await {
-                tracing::warn!(%error, "could not open the private chat, where the bot asks something");
+                tracing::warn!(%error, "could not open the Rho chat, where the bot asks something");
             }
         }
         // As a rename left it: a question names the machine too.

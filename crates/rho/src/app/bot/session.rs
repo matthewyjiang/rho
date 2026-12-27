@@ -291,6 +291,12 @@ impl ChannelSession {
             .is_some_and(|talk| talk.session == self.0.session.as_str())
     }
 
+    /// Its bot's Rho chat, as it is now, which it may look up while it is the
+    /// one that answers in its channel.
+    pub(crate) fn rho_chat(&self) -> Option<String> {
+        self.is_current().then(|| self.0.bots.chat().ok())??
+    }
+
     /// A turn that `asker` asked for begins.
     pub(crate) fn turn_began(&self, asker: Asker) {
         *self.turn() = Turn {
@@ -479,7 +485,7 @@ impl ChannelSession {
                 if !required {
                     return Ok("Message requested. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
                 }
-                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
+                return Ok("Your owner will be asked in your Rho chat when this turn ends. Say only that approval is pending. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
             }
             WorkTarget::Project(folder) => folder,
         };

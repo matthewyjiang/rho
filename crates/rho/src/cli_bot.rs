@@ -20,7 +20,7 @@ pub enum BotCommand {
         #[command(flatten)]
         looks: BotLooks,
     },
-    /// Open your private chat with the bot.
+    /// Open your Rho chat with the bot.
     Chat,
     /// Change the bot's name or face.
     Set {
@@ -29,9 +29,9 @@ pub enum BotCommand {
     },
     /// Delete the bot and everything Rho holds of it.
     ///
-    /// That is its private chat, its memory, its folder, its token and its
+    /// That is its Rho chat, its memory, its folder, its token and its
     /// channels with their conversations. With `discord`, only take it off
-    /// Discord: its private chat and memory stay. Asks first.
+    /// Discord: its Rho chat and memory stay. Asks first.
     Rm {
         #[arg(value_enum)]
         service: Option<BotServiceName>,
@@ -70,7 +70,7 @@ pub enum BotCommand {
     /// Show or change what needs your approval in a channel.
     ///
     /// With `posts off`, the bot posts there without showing you the message
-    /// first when you ask it to in your private chat. It reads what others
+    /// first when you ask it to in your Rho chat. It reads what others
     /// write, so it could post something wrong or private.
     Approval {
         /// An added channel: its name or its id.
@@ -160,7 +160,7 @@ pub enum BotChannelCommand {
 pub enum BotApprovalName {
     /// Requests from people in the channel for work.
     Work,
-    /// Posts there from your private chat.
+    /// Posts there from your Rho chat.
     Posts,
 }
 

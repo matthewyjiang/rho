@@ -191,6 +191,7 @@ fn repo_scope_covers_the_repositories_a_session_works_in() {
             id,
             cwd: &machine.folder(folder),
             added_dirs: &added_dirs,
+            bot_chat: None,
         };
         let owned = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(

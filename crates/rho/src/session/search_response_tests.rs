@@ -18,6 +18,7 @@ fn group(text: &str) -> Group {
             text: text.into(),
             omitted_blocks: 0,
             saved: None,
+            session: None,
         }],
         omitted_matches: 2,
         note: None,

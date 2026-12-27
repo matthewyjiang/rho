@@ -35,6 +35,9 @@ pub(super) struct Excerpt {
     /// When the message was saved, in the machine's time zone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved: Option<String>,
+    /// The handle of its session, in a page of another's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
