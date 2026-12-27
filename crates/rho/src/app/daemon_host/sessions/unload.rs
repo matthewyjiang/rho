@@ -291,10 +291,12 @@ impl Sessions {
             .iter()
             .map(|(id, session)| (id.clone(), Arc::clone(session)))
             .collect();
+        // Asked once: the registry's lock is a busy one.
+        let busy = self.jobs.busy_sessions();
         loaded
             .iter()
             .filter(|(id, session)| {
-                !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
+                !busy.contains(id)
                     && (session.keeps_upgrade_waiting()
                         || self.queue_due(session)
                         || self.has_active_upload(session))

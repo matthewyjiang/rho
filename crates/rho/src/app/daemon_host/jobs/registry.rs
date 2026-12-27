@@ -1,7 +1,7 @@
 //! Every job the daemon knows, in memory and in the store.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{
@@ -365,6 +365,15 @@ impl JobRegistry {
         last.map_or(SessionJob::New, |record| {
             SessionJob::Last(Box::new(record.clone()))
         })
+    }
+
+    /// The sessions a job under way writes, each [`SessionJob::Busy`].
+    pub(in crate::app::daemon_host) fn busy_sessions(&self) -> HashSet<rho_sdk::SessionId> {
+        self.lock()
+            .values()
+            .filter(|record| record.state.in_progress())
+            .filter_map(|record| record.subject.session().cloned())
+            .collect()
     }
 
     /// The root of the git worktree the daemon added for each of
