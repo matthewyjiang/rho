@@ -537,6 +537,7 @@ impl App {
         self.observe_questionnaire_input(&first_event);
         self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);
+        self.end_key_notice(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts.
         self.turn.take_approval_resolved();

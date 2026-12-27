@@ -242,7 +242,8 @@ fn surface_input_waits_for_a_file_that_can_take_it() {
 }
 
 // Covers: history recalled over a message the daemon may have too, so that it
-// runs twice, or leaves the queue with its text gone.
+// runs twice, or leaves the queue with its text gone; or still not once the
+// person cleared the message.
 // Owner: composer drafts
 #[test]
 fn history_is_not_recalled_over_a_message_the_daemon_may_have() {
@@ -262,7 +263,11 @@ fn history_is_not_recalled_over_a_message_the_daemon_may_have() {
         ("typed", &copies)
     );
 
-    app.drafts.copies = DaemonCopies::default();
+    // Cleared, with no daemon to ask.
+    app.input_ui.clear_text();
     app.apply_input_edit_key(ComposerEditKey::Up);
-    assert_eq!(app.input_ui.text(), "earlier");
+    assert_eq!(
+        (app.input_ui.text(), &app.drafts.copies),
+        ("earlier", &DaemonCopies::default())
+    );
 }

@@ -224,6 +224,8 @@ pub(super) enum StatusSource {
     ToolSourcesLoading,
     /// The session follows its restarted daemon again.
     Reconnected,
+    /// It answers the key just pressed, and goes with the next one.
+    UntilNextKey,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

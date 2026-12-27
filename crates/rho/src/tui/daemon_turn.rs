@@ -300,6 +300,8 @@ impl App {
                 }
                 views = self.info.session.daemon.next_views() => {
                     self.show_daemon_views(views, terminal).await?;
+                    // The next message's turn may follow at once.
+                    self.send_unread_steers(terminal).await?;
                     if frame_scheduler.request_background_frame(Instant::now()) {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }

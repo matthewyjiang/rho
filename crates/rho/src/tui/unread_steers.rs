@@ -1,5 +1,6 @@
-//! Steers the running turn never read, which come back into the message box
-//! once the turn ended, and are part of the draft of a session that is left.
+//! Steers the running turn never read. Once it completed they go as messages,
+//! as the person may have walked away; after any other end they come back into
+//! the message box. They are part of the draft of a session that is left.
 
 use std::time::Duration;
 
@@ -13,6 +14,29 @@ use super::{App, DefaultTerminal};
 const TURN_END_WAIT: Duration = Duration::from_secs(1);
 
 impl App {
+    /// The turn completed: what it never read is unsent, for
+    /// [`Self::send_unread_steers`].
+    pub(super) fn keep_unread_steers(&mut self) {
+        self.pending.take_back_accepted_steering();
+        self.pending.clear_input_action();
+        self.pending_input_changed();
+    }
+
+    /// Sends the steers a completed turn never read, each as a message for a
+    /// turn of its own. Returns whether there were any.
+    pub(super) async fn send_unread_steers(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+    ) -> anyhow::Result<bool> {
+        let steers: Vec<_> = self.pending.steering_prompts_mut().drain(..).collect();
+        if steers.is_empty() {
+            return Ok(false);
+        }
+        self.select_pending_recall_target();
+        self.send_messages(steers, terminal).await?;
+        Ok(true)
+    }
+
     /// Puts the steers the turn that ended never read back in the message
     /// box, above what it holds.
     pub(super) fn give_back_unread_steers(&mut self) {

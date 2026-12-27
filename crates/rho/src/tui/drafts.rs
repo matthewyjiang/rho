@@ -321,14 +321,8 @@ impl App {
         let owner = self.draft_owner();
         // The new session was saved.
         let moved = *current != owner;
-        let mut shown = self.message_box();
-        if shown.is_empty() && !self.drafts.copies.is_empty() {
-            // The person cleared it: what still waits stays in the queue. An
-            // undo would bring the text back as if it did not.
-            self.input_ui.clear_text();
-            self.drafts.copies = DaemonCopies::default();
-            shown.message.copies = DaemonCopies::default();
-        }
+        self.message_box_has_copies();
+        let shown = self.message_box();
         let message = match &self.drafts.aside {
             Some(aside) => stacked(aside.clone(), shown.clone()),
             None => shown.clone(),
@@ -344,6 +338,20 @@ impl App {
             self.drafts.saved = draft;
             self.save_draft_as(owner);
         }
+    }
+
+    /// Whether the daemon may have the message box's message too. Not once the
+    /// person cleared it: what still waits then stays in the queue.
+    pub(super) fn message_box_has_copies(&mut self) -> bool {
+        if self.drafts.copies.is_empty() {
+            return false;
+        }
+        if self.message_box().is_empty() {
+            // An undo would bring the text back as if nothing waited.
+            self.input_ui.clear_text();
+            self.drafts.copies = DaemonCopies::default();
+        }
+        !self.drafts.copies.is_empty()
     }
 
     /// Saves the draft on screen and waits until its file has it. Returns

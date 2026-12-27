@@ -219,8 +219,8 @@ impl App {
     /// without asking about it, and may be the same text. Returns whether it
     /// shows.
     pub(super) fn recall_history_entry(&mut self, index: usize) -> bool {
-        if !self.drafts.copies.is_empty() {
-            self.notify_status("send or clear this message first");
+        if self.message_box_has_copies() {
+            self.notify_until_next_key("Send or clear this message first");
             return false;
         }
         if self.input_ui.history_cursor().is_none() {

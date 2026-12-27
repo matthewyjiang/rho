@@ -255,6 +255,7 @@ impl App {
         Box::pin(async move {
             let mut needs_redraw = self.apply_finished_tasks(terminal).await?;
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
+            needs_redraw |= self.send_unread_steers(terminal).await?;
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
             }
@@ -284,6 +285,7 @@ impl App {
         self.observe_questionnaire_input(&event);
         self.notifier.observe_focus(&event);
         self.give_up_wanted(&event);
+        self.end_key_notice(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {

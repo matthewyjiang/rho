@@ -550,8 +550,9 @@ impl App {
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
     ///
-    /// Steers the turn never read go back in the message box. The daemon
-    /// says what became of the messages that waited for the turn's end.
+    /// Steers the turn never read are sent as messages once it completed, and
+    /// otherwise go back in the message box (`unread_steers`). The daemon says
+    /// what became of the messages that waited for the turn's end.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
@@ -594,7 +595,12 @@ impl App {
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
         let took = self.turn.elapsed_at(Instant::now());
-        self.give_back_unread_steers();
+        match rest {
+            Rest::Ready => self.keep_unread_steers(),
+            Rest::Interrupted | Rest::Failed { .. } | Rest::Unfollowed => {
+                self.give_back_unread_steers();
+            }
+        }
         if let Some(end) = end.filter(|_| compact_turn.is_none()) {
             self.show_turn_end(end, took);
         }

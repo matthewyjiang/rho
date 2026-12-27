@@ -12,10 +12,10 @@ fn prompt(text: &str) -> QueuedPrompt {
 }
 
 // Covers: a steer the turn never read is dropped at its end, or replaces what
-// the person typed meanwhile, or comes back out of order.
+// the person typed meanwhile, or is out of order.
 // Owner: unread steers
 #[test]
-fn unread_steers_come_back_above_the_message_box() {
+fn unread_steers_are_kept_to_send_or_come_back_above_the_message_box() {
     let mut app = test_app();
     app.input_ui.set_text("draft".to_string());
     app.input_ui.set_cursor(app.input_char_len());
@@ -29,6 +29,13 @@ fn unread_steers_come_back_above_the_message_box() {
     app.pending
         .steering_prompts_mut()
         .push_back(prompt("local steer"));
+
+    // A completed turn: they wait to be sent, and the message box is the
+    // person's.
+    app.keep_unread_steers();
+    let unsent: Vec<_> = app.pending.unsent().map(|steer| &steer.prompt).collect();
+    assert_eq!(unsent, ["accepted steer", "local steer"]);
+    assert_eq!(app.input_ui.text(), "draft");
 
     app.give_back_unread_steers();
 
