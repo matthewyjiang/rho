@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive, JobState, JobSummary,
-    JobWaiting, ModelRef, PromptedBy, SessionId, SessionSeen,
+    Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobId, JobKind, JobLive,
+    JobState, JobSummary, JobWaiting, ModelRef, PromptedBy, SessionId, SessionSeen,
 };
 
 use super::{calling, state_of, Call, Calling, SessionState};
@@ -62,6 +62,13 @@ fn waiting(job: JobSummary) -> JobSummary {
     JobSummary {
         waiting: Some(JobWaiting::new(/*count*/ 2, /*newest_at_ms*/ 9)),
         ..job
+    }
+}
+
+fn reopened_subagent(job: JobSummary) -> JobSummary {
+    JobSummary {
+        child: Some(ChildInfo::new(ChildRole::Delegated).titled("Map it")),
+        ..child(job)
     }
 }
 
@@ -199,8 +206,9 @@ fn the_bots_sessions_are_counted_only_while_they_ask() {
     }
 }
 
-// Covers: a session is counted once, by its newest job; and a child's
-// turn end is its starter's to read, but its ask is the person's. What waits
+// Covers: a session is counted once, by its newest job; and a child's turn
+// end is its starter's to read, but its ask is the person's, as is the turn
+// end of a subagent's session they reopened, though it has a parent. What waits
 // on a session's surfaces does not hide that its turn finished.
 // Owner: session states (pure)
 #[test]
@@ -220,6 +228,7 @@ fn the_sessions_that_call_the_person() {
             prompted_by: Some(PromptedBy::Agent),
             ..job("woken", JobState::Completed)
         },
+        reopened_subagent(job("subagent-done", JobState::Completed)),
         JobSummary {
             kind: JobKind::Subagent,
             ..job("subagent", JobState::Failed)
@@ -272,6 +281,16 @@ fn the_sessions_that_call_the_person() {
                 ended_at_ms: 5,
                 for_person: false,
             },
+            newest_at_ms: None,
+        },
+        Calling {
+            session: SessionId::new("subagent-done"),
+            name: "Map it".into(),
+            call: Call::Done {
+                ended_at_ms: 5,
+                for_person: true,
+            },
+            counted: true,
             newest_at_ms: None,
         },
     ];

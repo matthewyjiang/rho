@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    Ask, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId, JobKind,
-    JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId, SubagentRef,
+    Ask, ChildInfo, ChildRole, InputAsker, InputRequest, InputRequestId, JobChangedParams, JobId,
+    JobKind, JobListResponse, JobLive, JobState, JobSummary, ModelRef, SessionId, SubagentRef,
 };
 
 use super::{apply_job_change, rail_jobs};
@@ -145,7 +145,8 @@ fn the_rail_takes_the_sessions_live_and_just_ended_runs() {
 // Covers: a session the followed session started shows while its turn is
 // under way or it waits on a person, and for a while once it ended or went
 // idle between turns, but not for good: between turns it otherwise waits on
-// nobody, unlike a run still idle.
+// nobody, unlike a run still idle. A subagent's session the person prompted
+// is not one: its run is listed.
 // Owner: daemon agent rail (pure selection)
 #[test]
 fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
@@ -169,6 +170,10 @@ fn the_rail_takes_the_sessions_it_started_while_their_turns_run() {
             ..started("idle_asking", JobState::Idle, NOW - 60)
         },
         run("idle_run", "mine", JobState::Idle, NOW - 60),
+        JobSummary {
+            child: Some(ChildInfo::new(ChildRole::Delegated)),
+            ..started("reopened", JobState::Running, 0)
+        },
     ];
 
     assert_eq!(

@@ -170,7 +170,9 @@ pub struct JobSummary {
     pub state: JobState,
     /// The workspace the job runs in.
     pub workspace: PathBuf,
-    /// The job that started this one; `None` for a job a client started.
+    /// The job that started this one; `None` for a job a client started. On
+    /// the [`JobKind::Session`] job of a finished subagent's session that a
+    /// client prompted, the job that started the subagent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<JobId>,
     /// The session of another machine that started this one's session, for
@@ -263,7 +265,7 @@ pub struct JobSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree_stale: bool,
     /// What the job is to the job that started it ([`Self::parent`]):
-    /// absent for a job a client started, and for a workflow run's drive.
+    /// absent for a job with no parent, and for a workflow run's drive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child: Option<ChildInfo>,
     /// When a [`JobKind::Session`] job's last turn ended and a person last
@@ -357,7 +359,8 @@ pub struct ChildInfo {
     /// The agent the child runs as, by id, as
     /// [`super::SessionNewParams::agent`] takes it: a subagent's as its run
     /// started, a started session's as it last opened or an `/agent:`
-    /// rebind moved it. Absent when the daemon does not know it, as for a
+    /// rebind moved it, as is that of a subagent's session a client
+    /// prompted. Absent when the daemon does not know it, as for a
     /// job an earlier daemon recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
@@ -375,7 +378,9 @@ pub struct ChildInfo {
     /// out (heading markers, emphasis, code backticks, link syntax), on
     /// one line, cut at a word to 80 characters with an ellipsis. Kept
     /// once the child ends, unloads or the daemon restarts, unlike
-    /// [`JobLive::title`]. Absent until a started session's first prompt,
+    /// [`JobLive::title`]. The job of a subagent's session a client
+    /// prompted has its session's title, as a started session's does.
+    /// Absent until a started session's first prompt,
     /// and for a child whose task or prompt has no text. A child an
     /// earlier daemon recorded has none: a started session's until it
     /// reopens or the daemon renames it, a subagent's for good.
@@ -422,7 +427,10 @@ pub enum ChildRole {
     /// A subagent the `agent` tool of its parent, a session or another
     /// subagent, started: its result returns into the turn that started it,
     /// nobody attends it, and its session is owned, deleted with the
-    /// parent's ([`super::SESSION_OWNED`] lists it).
+    /// parent's ([`super::SESSION_OWNED`] lists it). Also the
+    /// [`JobKind::Session`] job of that session once a client prompted it:
+    /// its turns answer whoever prompts them, and its parent is told
+    /// nothing of them. The run keeps its own job.
     Delegated,
     /// A session its parent session started with session control, the
     /// `sessions` tool: kept and listed on its own, it can be prompted

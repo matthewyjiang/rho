@@ -27,6 +27,17 @@ pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
     }
 }
 
+/// Whether `job` runs the turns of a finished subagent's session that a
+/// client opened again: its parent hears nothing of them, and lists the
+/// subagent by its run.
+pub(super) fn is_reopened_subagent(job: &JobSummary) -> bool {
+    job.kind == JobKind::Session
+        && job
+            .child
+            .as_ref()
+            .is_some_and(|child| child.role == ChildRole::Delegated)
+}
+
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
 pub(super) fn title(job: &JobSummary) -> String {
