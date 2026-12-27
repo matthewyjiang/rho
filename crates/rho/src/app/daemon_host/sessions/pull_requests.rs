@@ -34,6 +34,7 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
+    errors::stopping,
     reopen::{parse_session, saved_workspace},
     store::store_blocking,
     ConfigStore, Sessions,
@@ -96,6 +97,8 @@ impl Sessions {
     /// session asked that is loaded or saved, in the order asked, leased
     /// for the listed cadence. An id that is malformed, or whose lookup
     /// failed, is left out and logged, as one nothing is saved under is.
+    /// Refused once the daemon stops: the lookups only read, and hundreds of
+    /// them would hold up its stop.
     pub(in crate::app::daemon_host) async fn pull_request_list(
         &self,
         params: wire::SessionPullRequestListParams,
@@ -121,6 +124,26 @@ impl Sessions {
                 }
             })
             .collect();
+        let Some(looks) = self.unless_stopping(self.look_at_listed(named)).await else {
+            return Err(stopping());
+        };
+        let service = self.pull_requests.service();
+        let sessions = looks
+            .into_iter()
+            .map(|((named, id), look)| {
+                service.list(&id, look, now);
+                wire::ListedSessionPullRequests::new(named, self.tell_pull_requests(&id, now))
+            })
+            .collect();
+        Ok(wire::SessionPullRequestListResponse::new(sessions))
+    }
+
+    /// What the workspace of each of `named` that is loaded or saved has
+    /// checked out. Only reads, so it may be dropped halfway.
+    async fn look_at_listed(
+        &self,
+        named: Vec<(wire::SessionId, SessionId)>,
+    ) -> Vec<((wire::SessionId, SessionId), Looked)> {
         let ids: Vec<SessionId> = named.iter().map(|(_, id)| id.clone()).collect();
         let workspaces = self.pull_request_workspaces(&ids).await;
         let worktrees = self.jobs.session_worktrees(&ids);
@@ -133,8 +156,7 @@ impl Sessions {
                 Some((named, (workspace, worktree)))
             })
             .unzip();
-        let service = self.pull_requests.service();
-        let forges = service.forges();
+        let forges = self.forges();
         // All at once, so sessions in one folder share its search and ones
         // on a dead disk wait its limit side by side; git then a few at a
         // time.
@@ -149,15 +171,7 @@ impl Sessions {
             .buffered(RESOLVES_AT_ONCE)
             .collect()
             .await;
-        let sessions = found
-            .into_iter()
-            .zip(looks)
-            .map(|((named, id), look)| {
-                service.list(&id, look, now);
-                wire::ListedSessionPullRequests::new(named, self.tell_pull_requests(&id, now))
-            })
-            .collect();
-        Ok(wire::SessionPullRequestListResponse::new(sessions))
+        found.into_iter().zip(looks).collect()
     }
 
     /// `rho/session/pull_request/show` at `now` (unix milliseconds): the

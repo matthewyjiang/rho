@@ -46,6 +46,7 @@ use rho_protocol::{
 };
 
 use super::{
+    errors::stopping,
     keyed_locks::KeyGuard,
     reopen::ReopenGuard,
     worktree::{wire_head, worktree_stale, Removable},
@@ -132,7 +133,9 @@ pub(super) type AtStep = std::sync::Mutex<Option<Box<dyn Fn(Step) + Send>>>;
 
 impl Sessions {
     /// Every folder in the worktree directory, by name, with what deleting
-    /// it loses, and, when asked to `measure`, its size.
+    /// it loses, and, when asked to `measure`, its size. Refused once the
+    /// daemon stops: the checks remove nothing, and those of hundreds of
+    /// folders would hold up its stop.
     pub(in crate::app::daemon_host) async fn list_worktree_folders(
         &self,
         measure: bool,
@@ -154,7 +157,7 @@ impl Sessions {
             }
         }
         names.sort();
-        let folders = join_all(names.into_iter().map(|name| {
+        let checks = join_all(names.into_iter().map(|name| {
             let path = root.join(&name);
             async move {
                 let checking = self.worktrees.checks.acquire().await;
@@ -190,8 +193,10 @@ impl Sessions {
                 }
                 Some(folder)
             }
-        }))
-        .await;
+        }));
+        let Some(folders) = self.unless_stopping(checks).await else {
+            return Err(stopping());
+        };
         Ok(folders.into_iter().flatten().collect())
     }
 
