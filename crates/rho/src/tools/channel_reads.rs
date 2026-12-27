@@ -1,8 +1,7 @@
 //! What a session that answers in a channel of the bot reads with: rho's own
 //! `read_file`, `grep` and `glob`, held to the folders its channel may read.
 //! One of those on a linked machine is named `machine:path`, and read there.
-//! The two that write do so only here, in the bot's memory. Beside them is
-//! `read_pull_request`, held to the same folders.
+//! The two that write do so only here, in the bot's memory.
 
 use std::{path::Path, sync::Arc};
 
@@ -18,11 +17,10 @@ use rho_tools::{coding_tool, CodingToolKind, CodingToolOptions, EditFormat, Seen
 use serde_json::Value;
 
 use super::sdk_registry::StaticToolBundle;
-use crate::app::{bot::ChannelSession, pull_requests::PullRequestInbox};
+use crate::app::bot::ChannelSession;
 
 pub(super) fn bundle(
     channel: &ChannelSession,
-    pull_requests: Option<&PullRequestInbox>,
     max_output_bytes: usize,
     seen_files: SeenFiles,
 ) -> StaticToolBundle {
@@ -47,10 +45,7 @@ pub(super) fn bundle(
             max_output_bytes,
         }) as Arc<dyn Tool>
     });
-    let pull_requests = pull_requests.map(|inbox| {
-        super::channel_pull_request::tool(channel.clone(), inbox.clone(), max_output_bytes)
-    });
-    StaticToolBundle::new(tools.into_iter().chain(pull_requests).collect())
+    StaticToolBundle::new(tools.into())
 }
 
 struct ChannelFiles {

@@ -474,8 +474,59 @@ async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
             if may { &web[..] } else { &[] },
             "{allowed} {level:?}"
         );
-        let refused = fetch().await.unwrap_err();
-        assert_eq!(refused != denied, may, "{refused}");
+        let kept = json!({ "responseId": "0".repeat(32) });
+        for refused in [fetch().await, call(&host, "get_search_content", kept).await] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused != denied, may, "{refused}");
+        }
+    }
+}
+
+// Covers: a channel whose scripts reach none of its tools
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reads_several_shared_files() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let shared = tempfile::tempdir().unwrap();
+    let shared = crate::paths::canonicalize(shared.path()).unwrap();
+    std::fs::write(shared.join("one"), "first").unwrap();
+    std::fs::write(shared.join("two"), "second").unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
+    let paths = json!([shared.join("one"), shared.join("two"), fake.file()]);
+    let script = format!(
+        r#"
+reads = call_tools([("read_file", {{"path": path}}) for path in {paths}])
+result = ["first" in reads[0]["content"], "second" in reads[1]["content"], reads[2]["is_error"]]
+"#
+    );
+    let read = call(&host, "codemode", json!({ "script": script })).await;
+    assert_eq!(read.unwrap(), "[true,true,true]");
+}
+
+// Covers: a script that finds or calls what its channel's owner hasn't allowed
+// or has taken back, or that posts, reacts or asks for work
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reaches_only_what_its_channel_may() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let web = ["fetch_content", "get_search_content", "web_search"];
+    let script = r#"
+asked = ["bash", "fetch_content", "get_search_content", "message_channel", "react", "start_work", "web_search"]
+listed = [tool["name"] for tool in list_tools()]
+called = call_tools([(name, {}) for name in asked])
+result = [
+    name for name, call in zip(asked, called)
+    if name in listed or describe_tool(name) != None or "is not registered" not in call["content"]
+]
+"#;
+    for allowed in [false, true, false] {
+        bots.set_web_access(CHANNEL, allowed).unwrap();
+        let reached = call(&host, "codemode", json!({ "script": script })).await;
+        let expected = if allowed { &web[..] } else { &[] };
+        assert_eq!(reached.unwrap(), json!(expected).to_string(), "{allowed}");
     }
 }
 

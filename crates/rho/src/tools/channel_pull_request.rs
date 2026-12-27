@@ -13,6 +13,7 @@ use rho_sdk::{
 };
 use serde_json::json;
 
+use super::sdk_registry::StaticToolBundle;
 use crate::app::{
     bot::ChannelSession,
     prompt_content::fence_context,
@@ -25,16 +26,21 @@ struct ReadPullRequest {
     max_output_bytes: usize,
 }
 
-pub(super) fn tool(
+/// Reached through `codemode`.
+pub(super) fn bundle(
     channel: ChannelSession,
     inbox: PullRequestInbox,
     max_output_bytes: usize,
-) -> Arc<dyn Tool> {
-    Arc::new(ReadPullRequest {
+) -> StaticToolBundle {
+    let tool = ReadPullRequest {
         channel,
         inbox,
         max_output_bytes,
-    })
+    };
+    StaticToolBundle::script_only(
+        vec![Arc::new(tool)],
+        "`read_pull_request`: read a pull request as it is now, named by `pull_request`, such as `#12`",
+    )
 }
 
 impl Tool for ReadPullRequest {

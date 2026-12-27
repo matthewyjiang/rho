@@ -9,19 +9,20 @@ use rho_sdk::tool::{
 };
 use serde::{de::DeserializeOwned, Deserialize};
 
-use super::{
-    code_mode::ContextExposure,
-    sdk_registry::{StaticToolBundle, ToolBundle},
-};
+use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
 use crate::app::bot::{ChannelSession, ChatSession, WorkTarget, LONGEST, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
 pub(crate) const REACT: &str = "react";
 const START_WORK: &str = "start_work";
 
+/// What the bot does in front of people, each by a call of its own: no
+/// script can post, react or ask for work.
+pub(crate) struct AloneBundle(Vec<Arc<dyn Tool>>);
+
 /// The tools of a session that answers in a channel.
-pub(super) fn bundle(channel: ChannelSession) -> StaticToolBundle {
-    StaticToolBundle::new(vec![
+pub(super) fn bundle(channel: ChannelSession) -> AloneBundle {
+    AloneBundle(vec![
         Arc::new(MessageChannel {
             channel: channel.clone(),
         }),
@@ -218,15 +219,12 @@ impl Tool for StartWork {
     }
 }
 
-/// The tool of the bot's Rho chat. A bundle of its own, as no script
-/// may call it.
-pub(crate) struct ChatBundle([Arc<dyn Tool>; 1]);
-
-pub(crate) fn chat_bundle(chat: ChatSession) -> ChatBundle {
-    ChatBundle([Arc::new(MessageChat { chat })])
+/// The tool of the bot's Rho chat.
+pub(crate) fn chat_bundle(chat: ChatSession) -> AloneBundle {
+    AloneBundle(vec![Arc::new(MessageChat { chat })])
 }
 
-impl ToolBundle for ChatBundle {
+impl ToolBundle for AloneBundle {
     fn tools(&self) -> &[Arc<dyn Tool>] {
         &self.0
     }

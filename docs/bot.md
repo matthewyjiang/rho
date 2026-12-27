@@ -135,6 +135,8 @@ In a channel, the bot can only:
 - change its [memory](#what-it-remembers)
 - ask you for [work](#work), if whoever @ed it can start work
 
+It can do several of the first three in one [script](/tools-workspace/codemode), which gets no more than the bot itself: it can't post, react or ask for work, and the web and commands are in it only while the channel has them.
+
 It can also use the web and run commands in a sandbox, if you allow [the one](#web-access) or [the other](#commands) for that channel. It has no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
 
 A person always hears back, if only by a reaction where no words are needed. `No answer.` means the bot had nothing to say. `Couldn't answer.` means the turn failed, and its session or Rho's log says why.
