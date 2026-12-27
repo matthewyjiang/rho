@@ -11,7 +11,8 @@ under a `responseId`, and `get_search_content` pulls them back by exact
 selectors from the prior tool result.
 
 Do not open web-access cache directories with `read_file`. Use
-`get_search_content` with the returned `responseId`.
+`get_search_content` with the returned `responseId`. Rho's own loop calls it
+through [`codemode`](/tools-workspace/codemode).
 
 ```mermaid
 flowchart TD

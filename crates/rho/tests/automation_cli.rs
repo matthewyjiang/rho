@@ -117,7 +117,6 @@ mode = "off"
         shell_tool_name(),
         "skill",
         "fetch_content",
-        "get_search_content",
     ] {
         assert!(
             names.contains(&expected),
@@ -125,6 +124,8 @@ mode = "off"
         );
     }
     assert!(!names.contains(&"web_search"));
+    // Reached through `codemode`.
+    assert!(!names.contains(&"get_search_content"));
     assert!(!names.contains(&"edit"));
     assert!(!names.contains(&"apply_patch"));
 

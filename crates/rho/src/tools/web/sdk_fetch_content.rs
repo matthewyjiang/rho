@@ -412,7 +412,7 @@ impl Tool for SdkFetchContent {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
         let mut spec = rho_sdk::model::ToolSpec {
             name: FETCH_CONTENT_TOOL.into(),
-            description: "Fetch URLs, GitHub repos/files, YouTube/local videos, PDFs, local files, or web pages. A single successful target returns readable content inline when it fits the tool output limit. Oversized or multi-target results keep a responseId for get_search_content. Do not read_file cache paths.".into(),
+            description: "Fetch URLs, GitHub repos/files, YouTube/local videos, PDFs, local files, or web pages. A single successful target returns readable content inline when it fits the tool output limit. Oversized or multi-target results keep a responseId for get_search_content, called through codemode where it is not declared. Do not read_file cache paths.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -426,7 +426,7 @@ impl Tool for SdkFetchContent {
             }),
         };
         if self.audience == Audience::Channel {
-            spec.description = "Read public web pages, PDFs, and files of public GitHub repositories. A single page that fits the tool output limit is returned inline. Longer or several ones keep a responseId for get_search_content.".into();
+            spec.description = "Read public web pages, PDFs, and files of public GitHub repositories. A single page that fits the tool output limit is returned inline. Longer or several ones keep a responseId for get_search_content, called through codemode.".into();
             spec.input_schema = json!({
                 "type": "object",
                 "properties": {
