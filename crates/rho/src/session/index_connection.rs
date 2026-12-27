@@ -128,6 +128,14 @@ pub(in crate::session) fn open_index(
     Ok(open_spelled(session_root)?.db)
 }
 
+/// The connection for reads, which no save holds. It sees every row whose
+/// save has returned.
+pub(in crate::session) fn open_index_to_read(
+    session_root: &Path,
+) -> anyhow::Result<Arc<Mutex<Connection>>> {
+    Ok(open_spelled(session_root)?.reader)
+}
+
 pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
     let path = database_path(session_root);
     let connections = INDEX_CONNECTIONS.get_or_init(|| Mutex::new(HashMap::new()));

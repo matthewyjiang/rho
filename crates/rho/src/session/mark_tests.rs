@@ -210,3 +210,27 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
         );
     }
 }
+
+// Covers: every turn reads its session's mark and `updated_at` as it starts and
+// ends. A save that waits for a slow disk holds the index's write connection,
+// and must not hold that read up; the read still sees the mark saved last.
+// Owner: session marks.
+#[test]
+fn a_mark_is_read_while_a_save_is_under_way() {
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    save(root.path(), cwd.path(), SAVED_AT, &["prompt"]);
+    listed(root.path(), cwd.path());
+    let made = mark(root.path(), cwd.path(), Some(NewMark::Done)).after;
+    assert!(made.is_some());
+
+    let index = open_index(root.path()).unwrap();
+    let saving = index.lock().unwrap();
+    let (read, answer) = std::sync::mpsc::channel();
+    let (sessions, key) = (root.path().to_owned(), workspace_key(cwd.path()));
+    std::thread::spawn(move || read.send(super::listed(&sessions, &key, ID).unwrap()));
+    // A failure bound: a read that waits for the save never comes.
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(30));
+    drop(saving);
+
+    assert_eq!(answer.ok(), Some(Some((made, SAVED_AT))));
+}
