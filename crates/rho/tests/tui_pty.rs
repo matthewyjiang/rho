@@ -1399,7 +1399,8 @@ fn surface_board_keeps_the_users_place_when_an_item_goes() {
     assert_pass("surface_board");
 }
 
-// Covers: Alt+U must reach a waiting part even when its parent is closed.
+// Covers: Alt+U must reach a waiting part even when its parent is closed, and
+// a waiting part must not cut off a later surface that waits for nothing.
 // Owner: interactive TUI
 #[test]
 fn surface_reveals_the_next_waiting_part() {

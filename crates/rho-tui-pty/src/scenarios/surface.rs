@@ -573,7 +573,7 @@ pub(super) const BOARD: Scenario = Scenario::new(
 
 pub(super) const NEXT_WAITING: Scenario = Scenario::new(
     "surface_next_waiting",
-    "Alt+U reveals hidden questions in order and wraps instead of jumping to the latest control",
+    "Alt+U reveals hidden questions in order, then reaches a later surface that waits for nothing, and wraps",
     DEFAULT_SIZE,
     &[
         Step::WaitText {
@@ -611,6 +611,34 @@ pub(super) const NEXT_WAITING: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::AssertText("▾ Second question"),
+        Step::Key(Key::Esc),
+        // Nothing here waits, and no other key reaches it.
+        Step::SubmitText(concat!(
+            r#"fixture tools call [{"tool":"ui","arguments":{"surface":"notes","express":""#,
+            r#"root = Collapsible(\"Optional notes\", Text(\"More\"))"}}]"#,
+        )),
+        Step::WaitText {
+            text: r#"{"surfaceId":"notes","waiting":0}"#,
+            timeout: STREAM,
+        },
+        Step::Key(Key::Alt('u')),
+        Step::WaitText {
+            text: "▾ First question",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Alt('u')),
+        Step::Key(Key::Alt('u')),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "▾ Optional notes",
+            timeout: STREAM,
+        },
+        Step::Key(Key::Alt('u')),
+        Step::Key(Key::Enter),
+        Step::WaitText {
+            text: "▸ First question",
+            timeout: STREAM,
+        },
         Step::Key(Key::Esc),
         Step::ExitCommand,
     ],

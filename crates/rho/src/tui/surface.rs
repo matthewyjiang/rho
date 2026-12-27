@@ -106,6 +106,8 @@ pub(super) struct Surfaces {
     focus: SurfaceFocus,
     pub(super) waiting: Option<u32>,
     destinations: Vec<waiting::Destination>,
+    /// The latest surface with a control, as of the last sync.
+    latest: Option<waiting::Destination>,
     pictures: SurfacePictures,
     /// Reveal the new stop once, without fighting subsequent manual scrolling.
     reveal: bool,

@@ -25,8 +25,17 @@ use ratatui::{
 #[derive(Clone)]
 pub(super) struct Destination {
     surface: String,
-    // A live call with no marked parts starts at its first control.
+    // Without a marked part, a surface starts at its first control.
     path: Vec<Target>,
+}
+
+impl Destination {
+    pub(super) fn first_control(surface: String) -> Self {
+        Self {
+            surface,
+            path: Vec::new(),
+        }
+    }
 }
 
 impl Surfaces {
@@ -53,10 +62,8 @@ impl Surfaces {
             },
         );
         if seen.is_empty() && live && self.store.drawn_under(surface).is_some() {
-            self.destinations.push(Destination {
-                surface: surface.to_owned(),
-                path: Vec::new(),
-            });
+            self.destinations
+                .push(Destination::first_control(surface.to_owned()));
         }
     }
 
@@ -66,15 +73,18 @@ impl Surfaces {
         });
     }
 
-    /// Every waiting part, in the order `Alt+U` goes to them from here.
-    pub(super) fn waiting_from_here(
-        &self,
-        entries: &[Entry],
-    ) -> impl Iterator<Item = &Destination> {
-        let count = match self.waiting {
-            Some(0) => 0,
-            _ => self.destinations.len(),
-        };
+    /// Where `Alt+U` goes from here, in order, while something waits: every
+    /// waiting part, then the latest surface if it has none, which no other
+    /// key reaches.
+    fn stops_from_here(&self, entries: &[Entry]) -> Vec<&Destination> {
+        if self.waiting == Some(0) || self.destinations.is_empty() {
+            return Vec::new();
+        }
+        let latest = self.latest.iter().filter(|latest| {
+            let mut waiting = self.destinations.iter();
+            waiting.all(|item| item.surface != latest.surface)
+        });
+        let mut stops: Vec<&Destination> = self.destinations.iter().chain(latest).collect();
         let current = self.focus.place().and_then(|(surface, index)| {
             let tree = &self.view(entries, surface)?.tree;
             tree.focusables
@@ -82,7 +92,7 @@ impl Surfaces {
                 .iter()
                 .rev()
                 .find_map(|stop| {
-                    self.destinations.iter().position(|item| {
+                    stops.iter().position(|item| {
                         item.surface == surface
                             && item.path.last().is_none_or(|target| *target == stop.target)
                     })
@@ -91,14 +101,15 @@ impl Surfaces {
         let start = match (current, self.focus.place()) {
             (Some(current), _) => current + 1,
             // No part of this surface comes before the keyboard.
-            (None, Some((surface, _))) => self
-                .destinations
+            (None, Some((surface, _))) => stops
                 .iter()
                 .position(|item| item.surface == surface)
                 .unwrap_or(0),
             (None, None) => 0,
         };
-        (0..count).map(move |step| &self.destinations[(start + step) % count])
+        let count = stops.len();
+        stops.rotate_left(start % count);
+        stops
     }
 
     fn reveal(&mut self, destination: &Destination) -> Option<usize> {
@@ -158,10 +169,8 @@ impl Surfaces {
 
 impl App {
     pub(in crate::tui) fn surface_hint(&self, ctx: &FrameContext) -> Option<(Rect, Line<'static>)> {
-        let next = self
-            .surfaces
-            .waiting_from_here(self.history.entries())
-            .next()?;
+        let stops = self.surfaces.stops_from_here(self.history.entries());
+        let next = *stops.first()?;
         let area = ctx.layout.history_content;
         let start = self.visible_history_start(ctx.history_len, usize::from(area.height));
         let visible = start..start + usize::from(area.height);
@@ -190,6 +199,9 @@ impl App {
             Some((entry, view, top + rows.start..top + rows.end))
         });
         for (entry, view, rows) in entries.chain(live) {
+            if entry.surface == next.surface && rows.start >= visible.end {
+                arrow = "↓";
+            }
             let mut parts = self
                 .surfaces
                 .destinations
@@ -197,9 +209,6 @@ impl App {
                 .filter(|part| part.surface == entry.surface)
                 .peekable();
             let Some(first) = parts.peek() else { continue };
-            if entry.surface == next.surface && rows.start >= visible.end {
-                arrow = "↓";
-            }
             if rows.start >= visible.end || rows.end <= visible.start {
                 continue;
             }
@@ -257,16 +266,16 @@ impl App {
             .then(|| (Rect::new(right - width, y, width, 1), line))
     }
 
-    /// Moves the keyboard to the next waiting part, if there is one. One in a
-    /// list the user has since shortened is passed over.
+    /// Moves the keyboard to the next stop, if anything waits. One in a list
+    /// the user has since shortened is passed over.
     pub(super) fn focus_next_waiting(&mut self) -> bool {
-        let waiting = self.surfaces.waiting_from_here(self.history.entries());
-        let waiting: Vec<Destination> = waiting.cloned().collect();
-        if waiting.is_empty() {
+        let stops = self.surfaces.stops_from_here(self.history.entries());
+        let stops: Vec<Destination> = stops.into_iter().cloned().collect();
+        if stops.is_empty() {
             return false;
         }
         self.leave_surface();
-        let Some((destination, index)) = waiting.into_iter().find_map(|destination| {
+        let Some((destination, index)) = stops.into_iter().find_map(|destination| {
             let index = self.surfaces.reveal(&destination)?;
             Some((destination, index))
         }) else {

@@ -14,6 +14,7 @@ use super::{
     store::SurfaceStore,
     tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target, MAX_NODES},
     unsent::TooLarge,
+    waiting::Destination,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::drafts::DraftOwner;
@@ -88,6 +89,7 @@ impl App {
             self.surfaces.store.begin_replay();
             self.surfaces.live.clear();
             self.surfaces.destinations.clear();
+            self.surfaces.latest = None;
             self.surfaces.focus = SurfaceFocus::Idle;
         } else {
             let session = self.info.session.daemon.id().map(str::to_owned);
@@ -227,6 +229,7 @@ impl App {
             .latest_first()
             .find(|surface| tree_of(surface).is_some_and(|tree| !tree.focusables.is_empty()))
             .map(str::to_owned);
+        self.surfaces.latest = reachable.clone().map(Destination::first_control);
         let picker = self.image_picker.as_ref();
         if picker.is_some() {
             let cwd = &self.info.runtime.cwd;
@@ -359,7 +362,8 @@ impl App {
         changed
     }
 
-    /// Go to the next waiting part, or the latest interactive surface.
+    /// Go to the next stop while something waits, or the latest interactive
+    /// surface.
     pub(in crate::tui) fn handle_surface_focus_chord(&mut self, key: KeyEvent) -> bool {
         if !is_focus_chord(key) {
             return false;
