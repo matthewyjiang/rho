@@ -57,8 +57,10 @@ impl Sender {
                     _ if *approved => {
                         format!("asked for by {name} on Discord ({account}), approved by you")
                     }
-                    // No bot can ask: this is a task the bot wrote for them.
-                    Some(task) if task.bot => format!("asked for by {name} on Discord"),
+                    // A bot can ask too, but then the message has its own name.
+                    Some(task) if task.bot && task.name != *name => {
+                        format!("asked for by {name} on Discord")
+                    }
                     _ => format!("from {name} on Discord ({account})"),
                 },
             }),

@@ -8,8 +8,8 @@ use std::{
 };
 
 use rho_protocol::{
-    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotAsker, BotWork, DaemonId,
-    DaemonIdentity, DiscordMessage, Operation, SessionId,
+    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotAsker, BotChannelName, BotWork,
+    DaemonId, DaemonIdentity, DiscordMessage, Operation, SessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -573,16 +573,7 @@ impl Deciding<'_> {
 
     /// What the lead is told, which can reply to it if it `has_reply`.
     pub(crate) fn sending(&self, has_reply: bool) -> Result<FirstMessage, Refused> {
-        let (asker, bot) = {
-            let state = self.bots.state();
-            let discord = state.record.discord()?;
-            let channel = (discord.channels.get(&self.channel)).ok_or(Refused::NotAdded)?;
-            let mut pending = channel.pending.iter();
-            let item = pending.find(|item| item.id == self.id);
-            let account = item.ok_or(Refused::NotAsked)?.ask.asker;
-            let asker = discord.asker(self.channel, channel, account);
-            (asker, state.record.name()?.to_owned())
-        };
+        let bot = self.bots.name()?;
         let mut told = None;
         self.update(/*session*/ None, |channel, at| {
             let item = &mut channel.pending[at];
@@ -609,6 +600,8 @@ impl Deciding<'_> {
                 ),
                 None => "No result goes back.".to_owned(),
             };
+            let place = BotChannelName::new(id.to_string(), &channel.name);
+            let asker = BotAsker::new(account.to_string(), &item.author, place);
             let shown = DiscordMessage::new(bot, task, /*bot*/ true);
             let task = serde_json::Value::String(task.clone());
             let prompt = format!(
