@@ -509,9 +509,8 @@ async fn a_held_result_starts_no_delivery_turn_until_the_next_turn() {
 }
 
 // Covers: a turn that ends without taking the task a clean restart took, as a
-// prompt cancelled at once, starts no turn for it, and neither does opening
-// the session again; the task still waits for the next turn. A miss answers a
-// cancel with a turn nobody asked for.
+// prompt cancelled at once, starts no turn for it; the task still waits for
+// the next turn. A miss answers a cancel with a turn nobody asked for.
 // Owner: daemon idle wake.
 #[tokio::test]
 async fn lost_work_a_turn_left_wakes_nobody() {
@@ -523,7 +522,6 @@ async fn lost_work_a_turn_left_wakes_nobody() {
         end: LostEnd::ByDaemon { at: None },
     });
     let inbox = LostInbox::new(vec![task], |_| {});
-    inbox.set_may_wake(true);
     let fixture = Fixture::build(Work::Lost(inbox.clone())).await;
     let work = fixture.session.background.awaited().unwrap();
     let before = work.has_result();

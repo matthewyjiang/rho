@@ -51,14 +51,16 @@ impl Sessions {
         }
     }
 
-    /// Lets the work the session was not told of wake it, unless the person
-    /// is through with it. Call before its idle watcher starts.
-    pub(super) async fn let_lost_wake(&self, session: &LoadedSession) {
+    /// Holds the work the session was not told of for its next turn if the
+    /// person is through with it. Call before its idle watcher starts.
+    pub(super) async fn hold_lost_if_through(&self, session: &LoadedSession) {
         if let Some(lost) = session.background.lost_work() {
             // One without a watcher starts no turn for it.
-            if lost.has_waking() && session.idle_wake.is_some() {
-                let may_wake = !self.is_through_with(&session.id).await;
-                lost.set_may_wake(may_wake);
+            if lost.has_waking()
+                && session.idle_wake.is_some()
+                && self.is_through_with(&session.id).await
+            {
+                lost.set_held(true);
             }
         }
     }

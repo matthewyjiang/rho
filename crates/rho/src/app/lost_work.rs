@@ -88,12 +88,10 @@ struct Waiting {
     work: Vec<LostWork>,
     /// Those a turn read, until the conversation is saved with them.
     read: Vec<LostWork>,
-    may_wake: bool,
 }
 
 impl LostInbox {
-    /// `work` waits, and wakes nothing before [`Self::set_may_wake`].
-    /// `told` runs with those a turn read, once that is saved.
+    /// `work` waits. `told` runs with those a turn read, once that is saved.
     pub(crate) fn new(
         work: Vec<LostWork>,
         told: impl Fn(&[LostWork]) + Send + Sync + 'static,
@@ -102,7 +100,6 @@ impl LostInbox {
             waiting: Mutex::new(Waiting {
                 work,
                 read: Vec::new(),
-                may_wake: false,
             }),
             told: Box::new(told),
         }))
@@ -121,21 +118,9 @@ impl LostInbox {
         !self.waiting().work.is_empty()
     }
 
-    /// Whether something waits whose end would have woken the session.
+    /// Whether what waits wakes the idle session.
     pub(crate) fn has_waking(&self) -> bool {
         self.waiting().work.iter().any(LostWork::wakes)
-    }
-
-    /// Whether the session may be woken for what it lost: not one the
-    /// person is through with.
-    pub(crate) fn set_may_wake(&self, may_wake: bool) {
-        self.waiting().may_wake = may_wake;
-    }
-
-    /// Whether what waits wakes the idle session.
-    pub(crate) fn wakes(&self) -> bool {
-        let waiting = self.waiting();
-        waiting.may_wake && waiting.work.iter().any(LostWork::wakes)
     }
 
     /// Takes what waits, for a turn to read.
@@ -188,7 +173,8 @@ impl LostInbox {
     }
 
     /// Whether what waits is left for the session's next turn, waking nobody:
-    /// a client asked that, or a turn ended without taking it.
+    /// a client asked that, the person is through with the session, or a turn
+    /// ended without taking it.
     pub(crate) fn set_held(&self, held: bool) {
         for work in &mut self.waiting().work {
             work.set_held(held);
