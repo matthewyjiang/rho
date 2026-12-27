@@ -387,6 +387,13 @@ impl Record {
         matches!(&self.trigger.target, TriggerTarget::Session { session: to } if to == session)
     }
 
+    /// Whether it is a one-time trigger that has its result, the only one it
+    /// takes. A run given up lost it.
+    pub(super) fn has_once_result(&self) -> bool {
+        let has_result = |run: &Pending| !run.is_given_up();
+        self.once.is_some() && self.pending.as_ref().is_some_and(has_result)
+    }
+
     /// The schedule it runs on by itself now. What was saved had a valid
     /// one.
     pub(super) fn schedule(&self) -> Option<Schedule> {

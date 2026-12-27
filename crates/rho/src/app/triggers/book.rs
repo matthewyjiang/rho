@@ -344,7 +344,7 @@ impl Book {
             }
             self.started = Some(now);
             // One tried again has its lines already.
-            let due = due.filter(|_| record.once.is_none() || record.pending.is_none());
+            let due = due.filter(|_| !record.has_once_result());
             let check = due.and_then(|due| record.check(Some(due)));
             step = Some(match check {
                 Some(check) => {
@@ -382,12 +382,12 @@ impl Book {
     ) -> Result<Step, Refused> {
         let record = self.get_mut(name)?;
         record.admit(now)?;
-        let once_waits = record.pending.as_ref().filter(|_| record.once.is_some());
-        if once_waits.is_some_and(|run| !run.is_held()) {
+        let has_result = record.has_once_result();
+        if has_result && !record.pending.as_ref().is_some_and(Pending::is_held) {
             return Err(Refused::AlreadyWaiting);
         }
         // One that is held starts again with the result it has.
-        let check = record.check(/*due*/ None).filter(|_| once_waits.is_none());
+        let check = record.check(/*due*/ None).filter(|_| !has_result);
         let text = match (text, check) {
             (None, Some(check)) => return Ok(Step::Check(check)),
             (None, None) => String::new(),
@@ -426,11 +426,11 @@ impl Book {
         max_bytes: usize,
         now: u64,
     ) -> Result<Checked, Refused> {
-        let record = self.get_mut(&check.name)?;
+        let Ok(record) = self.get_mut(&check.name) else {
+            return Ok(Checked::Nothing);
+        };
         // Changed or moved meanwhile: this is the output of another check.
-        if record.check(check.due).as_ref() != Some(check)
-            || (record.once.is_some() && record.pending.is_some())
-        {
+        if record.check(check.due).as_ref() != Some(check) || record.has_once_result() {
             return Ok(Checked::Nothing);
         }
         let printed = printed.map_err(|message| {

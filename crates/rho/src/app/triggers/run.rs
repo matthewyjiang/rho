@@ -156,6 +156,11 @@ impl Pending {
         }
     }
 
+    /// Whether it was given up, and its text with it.
+    pub(super) fn is_given_up(&self) -> bool {
+        self.place == Place::GivenUp
+    }
+
     /// The unix second its next try waits for, if that is after `now`.
     pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
         // One further off was set by a clock since set back.

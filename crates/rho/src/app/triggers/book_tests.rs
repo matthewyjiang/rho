@@ -1196,3 +1196,24 @@ fn a_result_no_turn_read_reopens_with_the_same_bounded_output() {
     restored.opened("ci", open, Opened::Session(session("home")), NOW);
     assert_eq!(taken(&mut restored), [super::fitted(&large, MAX_BYTES)]);
 }
+
+// Covers: a one-time run given up after Rho stopped three times sent by hand
+// without the result it lost, or never again
+// Owner: pure unit
+#[test]
+fn a_one_time_run_given_up_checks_again_by_hand() {
+    let mut once = checked("ci");
+    once.when = Some(TriggerTime::Once {
+        at: None,
+        every_seconds: Some(60),
+    });
+    let mut book = book_of([once]);
+    check(&mut book, "ci", "lost\n").unwrap();
+    for _ in 0..3 {
+        assert_eq!(taken(&mut book), ["lost\n"]);
+        book = restarted(&book);
+    }
+    assert!(!book.waits_for(&session("home")));
+    assert_eq!(check(&mut book, "ci", "again\n"), Ok(Checked::Waits));
+    assert_eq!(taken(&mut book), ["again\n"]);
+}
