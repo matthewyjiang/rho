@@ -12,6 +12,8 @@ pub(super) struct AcceptedSteering {
     pub(super) id: rho_sdk::SteeringId,
     pub(super) prompt: QueuedPrompt,
     pub(super) delivered: bool,
+    /// It may have applied among events the TUI missed.
+    pub(super) in_doubt: bool,
 }
 
 #[derive(Debug, Default)]
@@ -175,6 +177,10 @@ impl App {
             }
             Ok(rho_sdk::SteeringRetraction::AlreadyApplied) => {
                 // SteeringApplied, not this receipt, inserts the steer into the transcript.
+                // One in doubt applied among the missed events, so none follows.
+                self.pending
+                    .accepted_steering_mut()
+                    .retain(|steer| steer.id != id || !steer.in_doubt);
                 self.notify_status("steer can no longer be changed");
             }
             // Not the running turn's: the end of the one that had it, which is

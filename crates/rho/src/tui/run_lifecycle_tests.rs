@@ -25,6 +25,7 @@ fn unread_steers_are_kept_to_send_or_come_back_above_the_message_box() {
             id: rho_sdk::SteeringId::new(),
             prompt: prompt("accepted steer"),
             delivered: false,
+            in_doubt: false,
         });
     app.pending
         .steering_prompts_mut()
@@ -45,6 +46,32 @@ fn unread_steers_are_kept_to_send_or_come_back_above_the_message_box() {
     );
     assert!(app.pending.is_empty());
     assert_eq!(app.input_ui.cursor(), app.input_char_len());
+}
+
+// Covers: a steer the turn may have read unseen is sent again, or takes a
+// later one, which the TUI followed throughout, back with it.
+// Owner: unread steers (PTY `steer_after_reset` covers the reset itself)
+#[test]
+fn only_a_steer_that_may_have_been_read_unseen_comes_back_after_a_completed_turn() {
+    let mut app = test_app();
+    let accept = |app: &mut crate::tui::App, text: &str| {
+        let steer = AcceptedSteering {
+            id: rho_sdk::SteeringId::new(),
+            prompt: prompt(text),
+            delivered: false,
+            in_doubt: false,
+        };
+        app.pending.accepted_steering_mut().push_back(steer);
+    };
+    accept(&mut app, "before the gap");
+    app.pending.doubt_accepted_steering();
+    accept(&mut app, "after the gap");
+
+    app.keep_unread_steers();
+
+    let unsent: Vec<_> = app.pending.unsent().map(|steer| &steer.prompt).collect();
+    assert_eq!(unsent, ["after the gap"]);
+    assert_eq!(app.input_ui.text(), "before the gap");
 }
 
 // Covers: a turn that finishes while the user is scrolled up flags the jump

@@ -580,6 +580,15 @@ fn cancel_keeps_delivered_steer() {
     assert_pass("cancel_keeps_delivered_steer");
 }
 
+// Covers: a TUI stopped past what the daemon buffers sent a steer the turn had
+// read again, as a new message
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn steer_read_while_the_tui_was_stopped_is_not_sent_again() {
+    assert_pass("steer_after_reset");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
