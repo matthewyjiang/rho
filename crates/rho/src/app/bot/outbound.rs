@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    discord::api::{Api, Audience},
+    discord::api::{Api, ApiError, Audience},
     ids::{AccountId, ChannelId, ServerId},
     post::{name, Place, Post, LONGEST},
     record::Approval,
@@ -83,6 +83,13 @@ impl Bots {
             let state = self.state();
             let discord = state.record.discord().map_err(|_| CHANGED)?;
             let room = discord.channels.get(&channel).ok_or(CHANGED)?;
+            // Discord notifies nobody of their own message.
+            if accounts.contains(&discord.account) {
+                return Err(format!(
+                    "Member {} is you. Mention only others.",
+                    discord.account
+                ));
+            }
             (
                 state.live.api.clone().ok_or(CHANGED)?,
                 Arc::downgrade(&room.link),
@@ -94,7 +101,10 @@ impl Bots {
         let audience = api
             .audience(server, channel, &accounts, current)
             .await
-            .map_err(|why| format!("{CHANGED} {why}"))?;
+            .map_err(|why| match why {
+                ApiError::NoMember(_) => format!("Check that member ID. {why}."),
+                why => format!("{CHANGED} {why}"),
+            })?;
         let outbound = Outbound {
             bots: self.clone(),
             api,
@@ -164,11 +174,13 @@ impl Outbound {
         if audience.members.is_empty() {
             preview.push_str("No mentions.\n");
         }
-        for (id, name) in &audience.members {
+        for member in &audience.members {
             writeln!(
                 preview,
-                "Mention and possibly notify {} ({id})",
-                quote(name)
+                "Mention and possibly notify {}{} ({})",
+                if member.bot { "bot " } else { "" },
+                quote(&member.name),
+                member.id
             )
             .unwrap();
         }

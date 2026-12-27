@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::{super::test_support::Fake, *};
 use crate::app::bot::{
     removal::Part,
-    test_support::{CHANNEL, OTHER},
+    test_support::{CHANNEL, OTHER, ROBOT},
 };
 
 use crate::tools::{
@@ -43,7 +43,8 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     };
     let (host, other) = (client(), client());
     let call = |args| ToolHostCall::new(TOOL_NAME, args);
-    let proposal = || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3"]}));
+    let proposal =
+        || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3", ROBOT]}));
     host.invoke(call(json!({"text":"Example: tell John hi"})))
         .await
         .unwrap();
@@ -120,12 +121,12 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         assert!(session.reminder().is_some() && session.may_end());
         refused_without_asking(&host, proposal()).await;
     }
-    assert_eq!(fake.said(), ["<@3> @everyone hi"]);
+    assert_eq!(fake.said(), ["<@3> <@8> @everyone hi"]);
     let (channel, body) = fake.world().posted[0].clone();
     assert_eq!(channel, CHANNEL);
     assert_eq!(
         body["allowed_mentions"],
-        json!({"parse":[], "users":["3"], "replied_user":false})
+        json!({"parse":[], "users":["3", "8"], "replied_user":false})
     );
     assert!(body.get("message_reference").is_none());
     assert_eq!(body["enforce_nonce"], true);
