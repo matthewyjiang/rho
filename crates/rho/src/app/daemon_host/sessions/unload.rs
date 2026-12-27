@@ -30,7 +30,11 @@
 //! and looks it up again: that reopens an unloaded session, and finds
 //! nothing saved for a discarded one.
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, TryLockError},
+    time::Duration,
+};
 
 use rho_sdk::SessionId;
 use tokio::time::Instant;
@@ -301,9 +305,16 @@ impl Sessions {
 
 impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
-    /// own; see [`Sessions::upgrade_blockers`].
+    /// own; see [`Sessions::upgrade_blockers`]. Waits for no lock: a client
+    /// of another build gets its hello answered only after this count, and a
+    /// turn's end holds the turn lock while it saves the session's mark.
     fn keeps_upgrade_waiting(&self) -> bool {
-        let turn = self.turn();
+        let turn = match self.turn.try_lock() {
+            Ok(turn) => turn,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // Whoever holds it starts, ends or changes something there.
+            Err(TryLockError::WouldBlock) => return true,
+        };
         if turn.hold.is_some() || turn.is_settling() {
             return true;
         }
