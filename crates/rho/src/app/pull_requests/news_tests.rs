@@ -293,11 +293,11 @@ fn an_unreadable_watchs_item_is_one_line() {
     );
 }
 
-// Covers: news that tells a session nothing wakes to use a watch tool, which
-// it doesn't have.
+// Covers: news that tells a session nothing wakes to call
+// `watch_pull_request`, which it doesn't have.
 // Owner: news rendering.
 #[test]
-fn news_names_no_watch_tool_to_a_session_that_cannot_watch() {
+fn news_tells_no_session_that_cannot_watch_to_watch() {
     let ends = [
         End::Closed,
         End::CommentLoop,
@@ -306,7 +306,8 @@ fn news_names_no_watch_tool_to_a_session_that_cannot_watch() {
     for end in ends {
         let all = [news(12, vec![], Some(end))];
         let names = [true, false].map(|may_watch| {
-            prompt(&all, /*dropped*/ 0, may_watch).contains("watch_pull_request")
+            let news = prompt(&all, /*dropped*/ 0, may_watch).to_lowercase();
+            news.contains("call watch_pull_request")
         });
         assert_eq!(names, [true, false], "{all:?}");
     }
