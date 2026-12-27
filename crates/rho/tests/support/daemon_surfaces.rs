@@ -4,8 +4,8 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAttachQueried, SessionCancel, SessionSurfaceAction},
-    Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
+    methods::{BotOpen, SessionAttachQueried, SessionCancel, SessionSurfaceAction},
+    BotOpenParams, Client, DaemonNotification, IdleWake, JobState, PromptedBy, ReplayWindow, Seq,
     SessionAttachParams, SessionAttachQuery, SessionAttachResponse, SessionCancelParams,
     SessionEvent, SessionId, SessionSetup, SessionSurfaceActionParams, Surfaces, ToolCallId,
     ToolContent, ToolStatus,
@@ -280,6 +280,33 @@ async fn a_waiting_call_returns_the_users_action() {
     );
 }
 
+/// What Rho itself told the model of `session`, as the session saved it.
+fn told(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
+    let records = sandbox.session_records(session);
+    let mut messages = Vec::new();
+    for record in &records {
+        let transition = &record["transition"];
+        // The first save after a reopen is the whole history.
+        if let Some(whole) = transition["snapshot"]["history"].as_array() {
+            messages = whole.iter().collect();
+        }
+        let appended = transition["delta"]["appended_history"].as_array();
+        messages.extend(appended.into_iter().flatten());
+    }
+    messages
+        .into_iter()
+        .filter_map(|message| message["BoundaryInput"][0]["Text"].as_str())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The surface actions among what the model was [`told`].
+fn delivered_actions(told: &[String]) -> Vec<Value> {
+    told.iter()
+        .filter_map(|text| serde_json::from_str(text.rsplit_once("\n\n")?.1).ok())
+        .collect()
+}
+
 // Covers: an action on a surface whose call returned must start a turn on
 // an idle session that wakes for results, and reach the model there; the
 // turn is the person's who acted, so a client alerts them when it ends
@@ -309,25 +336,66 @@ async fn a_later_action_wakes_the_idle_session_with_the_action_for_the_model() {
     follower.read_until(is_state(JobState::Running)).await;
     follower.read_until(is_state(JobState::Completed)).await;
 
-    // What the delivery turn gave the model, as the session saved it.
-    let delivered: Vec<Value> = sandbox
-        .session_records(&session)
-        .iter()
-        .flat_map(|record| {
-            record["transition"]["delta"]["appended_history"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter_map(|message| {
-            let text = message["BoundaryInput"][0]["Text"].as_str()?;
-            serde_json::from_str(text.rsplit_once("\n\n")?.1).ok()
-        })
-        .collect();
+    let delivered = delivered_actions(&told(&sandbox, &session));
     let prompted_by = settled_job(&sandbox, &client, &session).await.prompted_by;
     assert_eq!(
         (delivered, prompted_by),
         (vec![action["action"].clone()], Some(PromptedBy::Person)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: the bot's private chat, which the daemon opens itself, without the
+// `ui` tool, also once it is reopened; a turn there held open on a surface; the
+// bot reminded to answer after it showed one; an answer given after a restart
+// lost
+// Owner: daemon session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bots_private_chat_shows_surfaces_and_never_waits_on_one() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let mut add = sandbox.rho("tool-call");
+    let added = add.args(["bot", "add", "--name", "Pip"]).output().unwrap();
+    assert!(added.status.success(), "{added:?}");
+    let opened = client.request::<BotOpen>(&BotOpenParams::default()).await;
+    let chat = opened.unwrap().session;
+    let (mut follower, _) = follow(&sandbox, &chat).await;
+
+    let mut waits = confirm(true);
+    waits["id"] = json!("waits");
+    sandbox.prompt_tool_call(&client, &chat, &waits).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    let (status, content) = shown_of("waits", &follower.events);
+    assert_eq!(
+        (status, surface(&content)),
+        (Some(ToolStatus::Failed), None)
+    );
+    // Its owner saw nothing of that turn, and sees the next one's surface.
+    assert_eq!(told(&sandbox, &chat).len(), 1);
+    sandbox
+        .prompt_tool_call(&client, &chat, &confirm(false))
+        .await;
+    follower.read_until(is_state(JobState::Running)).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    let (_, live) = shown(&follower.events);
+    assert!(surface(&live).is_some(), "{live:?}");
+    assert_eq!(told(&sandbox, &chat).len(), 1);
+
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    let client = sandbox.start_daemon("tool-call").await;
+    let (mut follower, _) = follow(&sandbox, &chat).await;
+    follower.read_until(call_is(ToolStatus::Completed)).await;
+    let (_, replayed) = shown(&follower.events);
+    assert_eq!(surface(&replayed), surface(&live));
+    let action = pressed(surface(&replayed).unwrap());
+    act(&client, &chat, action.clone()).await;
+    follower.read_until(is_state(JobState::Running)).await;
+    follower.read_until(is_state(JobState::Completed)).await;
+    assert_eq!(
+        delivered_actions(&told(&sandbox, &chat)),
+        [action["action"].clone()],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

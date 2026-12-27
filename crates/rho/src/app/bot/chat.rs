@@ -1,6 +1,7 @@
 //! The bot's private chat with the machine's person: a session like any
 //! other of theirs, but that they see what the bot sends with
-//! `message_channel`, as people in a channel do. Only a direct turn can ask to post elsewhere.
+//! `message_channel`, as people in a channel do, and the surfaces it shows.
+//! Only a direct turn can ask to post elsewhere.
 
 use std::{
     path::PathBuf,
@@ -119,7 +120,7 @@ struct Inner {
 /// The turn under way, or the last one.
 #[derive(Default)]
 struct Turn {
-    /// Whether it sent a message.
+    /// Whether it sent a message or showed a surface.
     answered: bool,
     reminder: Reminder,
     proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
@@ -244,6 +245,11 @@ impl ChatSession {
         Ok(())
     }
 
+    /// The `ui` tool showed a surface, which clients show as they do a message.
+    pub(crate) fn showed_surface(&self) {
+        self.turn().answered = true;
+    }
+
     /// Only the daemon running a direct prompt holds the turn open. Neither
     /// the tool nor a pending confirmation keeps that authority alive.
     pub(crate) fn owner_turn(&self, active: impl Fn() -> bool + Send + Sync + 'static) -> Arc<()> {
@@ -251,6 +257,14 @@ impl ChatSession {
         let live = Arc::downgrade(&turn);
         self.turn().proposal = Some(Box::new(move || live.upgrade().is_some() && active()));
         turn
+    }
+
+    /// The owner acts on a surface, which may change what they asked for as a
+    /// steer does, and is owed an answer.
+    pub(crate) fn acted_on(&self) {
+        let mut turn = self.turn();
+        turn.steered = true;
+        turn.answered = false;
     }
 
     pub(crate) fn steered(&self) {

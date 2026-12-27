@@ -78,8 +78,8 @@ fn a_message_shows_once_it_is_sent() {
 }
 
 // Covers: a turn that sent nothing and says nothing of it, or shows an earlier
-// step's or turn's text; a sent answer, a reaction, a command or a failed turn noted as silent; and
-// a channel's text shown as if someone there had read it
+// step's or turn's text; a sent answer, a reaction, a surface, a command or a
+// failed turn noted as silent; and a channel's text shown as if someone there had read it
 // Owner: tui bot talk
 #[test]
 fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
@@ -119,6 +119,18 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     let shown = Some(vec![message("👍", Speaker::Reaction)]);
     assert_eq!(talk.call(&react), shown);
     assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    let silent = Some(message("", Speaker::Unsent));
+    for (does, ends) in [("createSurface", None), ("deleteSurface", silent)] {
+        let card = ToolCallUpdate {
+            content: Some(vec![ToolContent::Surface {
+                surface: "plan".into(),
+                messages: vec![json!({ does: { "surfaceId": "plan" } })],
+            }]),
+            ..call("3", None, ToolStatus::Completed)
+        };
+        assert_eq!(talk.call(&card), None);
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{does}");
+    }
 
     let whole = SessionEvent::TurnEnded {
         turn: TurnId::new("t"),

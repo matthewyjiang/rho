@@ -1,6 +1,7 @@
 //! A talk with the machine's bot, in its private chat or as it goes on in a
-//! channel. The person sees what they and the others wrote, and what the bot
-//! sent with `message_channel`; its work shows only with the details.
+//! channel. The person sees what they and the others wrote, what the bot
+//! sent with `message_channel`, and its surfaces; its work shows only with the
+//! details.
 
 use std::{collections::HashMap, path::Path};
 
@@ -94,7 +95,8 @@ pub(super) struct BotTalk {
     shown: SavedTalk,
     /// The `message_channel` and `react` calls under way, with what each says.
     calls: HashMap<ToolCallId, Pending>,
-    /// Whether the turn under way sent a message or a reaction.
+    /// Whether the turn under way sent a message or a reaction, or showed a
+    /// surface.
     sent: bool,
     /// The last message the model wrote in the turn under way.
     wrote: Option<(MessageId, String)>,
@@ -127,6 +129,11 @@ impl BotTalk {
     /// What `update` shows, if it is of a call that sends a message or a
     /// reaction: nothing until it is sent. One that failed is a call like any other.
     pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
+        // One that is deleted shows nothing.
+        self.sent |= update.content.iter().flatten().any(|item| {
+            matches!(item, ToolContent::Surface { messages, .. }
+                if messages.last().is_none_or(|last| last.get("deleteSurface").is_none()))
+        });
         let by = match update.title.as_deref() {
             Some(TOOL_NAME) => Some(Speaker::Bot),
             Some(REACT) => Some(Speaker::Reaction),
