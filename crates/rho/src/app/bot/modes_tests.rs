@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::{
     super::{
         test_support::{Fake, CHANNEL, JOHN},
-        Bots, Part,
+        Bots, Part, Refused,
     },
     *,
 };
