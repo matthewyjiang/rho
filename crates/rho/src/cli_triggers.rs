@@ -41,6 +41,12 @@ pub enum TriggersCommand {
         /// sent. Repeating checks count their first output as seen.
         #[arg(long, value_name = "COMMAND")]
         check: Option<String>,
+        /// Open one session for each item. The first word of each line that
+        /// --check prints says which item it is, so `4211 build failed` and
+        /// later `4211 passed` go to the same session. Without --check, pipe
+        /// the lines to `rho triggers run NAME --stdin`.
+        #[arg(long, conflicts_with_all = ["session", "once"])]
+        per_item: bool,
         /// Send to this session each time: its UUID or a unique prefix.
         #[arg(long, value_name = "ID")]
         session: Option<String>,

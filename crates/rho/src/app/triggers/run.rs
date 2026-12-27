@@ -131,6 +131,40 @@ impl Pending {
         self.counts_from = due.or(self.counts_from);
     }
 
+    /// More lines of its item join it. The session opened for it reads them
+    /// with the rest, so they start no run of their own.
+    pub(super) fn join_unread(&mut self, text: &str, due: Option<u64>) {
+        self.add(text, due);
+        if self.place == Place::Opened {
+            // Opened again should it have left, and not counted again.
+            self.place = Place::Waiting;
+        }
+    }
+
+    /// Whether what [`Self::join_unread`] adds goes with a run that counts
+    /// already, or will.
+    pub(super) fn takes_more(&self, now: u64) -> bool {
+        self.is_unheard()
+            || self.place == Place::Opened
+            || self.waits_until(now).is_some()
+            || self.is_owed()
+    }
+
+    /// Whether a run is to come of it that doesn't count yet: what came
+    /// while a turn had the rest.
+    pub(super) fn is_owed(&self) -> bool {
+        match self.place {
+            Place::Taken { bytes, .. } => self.text.len() > bytes,
+            Place::Waiting | Place::Opening => !self.counted,
+            Place::Opened | Place::Failed(_) | Place::Left | Place::GivenUp => false,
+        }
+    }
+
+    /// Whether the session opened for it alone is gone.
+    pub(super) fn is_left(&self) -> bool {
+        self.place == Place::Left
+    }
+
     /// It waits for a session again, if it was held.
     pub(super) fn start_again(&mut self) {
         if self.is_held() {
@@ -410,6 +444,8 @@ impl LastRun {
 pub(crate) struct Run {
     pub(super) once: Option<String>,
     pub(super) name: String,
+    /// Of its lines; empty for a trigger without `per_item`.
+    pub(super) item: String,
     pub(super) prompt: String,
     pub(super) text: String,
     /// When the turn took it.

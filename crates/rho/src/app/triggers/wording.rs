@@ -5,11 +5,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeZone};
 use rho_protocol::{
-    ClientError, JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerRunAnswer,
-    TriggerTarget, TriggerTime,
+    ClientError, JobState, ListedTrigger, SessionId, Trigger, TriggerHold, TriggerItems,
+    TriggerRunAnswer, TriggerTarget, TriggerTime,
 };
 
-use super::limits::{runs_a_day, LimitReached, RUNS_A_DAY};
+use super::{
+    lane::item_of,
+    limits::{runs_a_day, LimitReached, RUNS_A_DAY},
+};
 use crate::{
     control_chars::{escape_controls, LineBreaks},
     permission::PermissionMode,
@@ -95,11 +98,15 @@ pub(crate) fn when(time: Option<&TriggerTime>) -> String {
 }
 
 /// When `trigger` runs, which it is, and what its new sessions open as if it
-/// says so: `Every hour, as trigger ci-main, with agent reviewer, in Plan`.
+/// says so: `Every hour, as trigger ci-main, with agent reviewer, in Plan, a
+/// session for each item`.
 pub(crate) fn as_trigger(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let agent = agent(trigger).map(|agent| format!("with {agent}"));
-    let opens = [agent, mode(trigger)].into_iter().flatten();
+    let items = trigger
+        .per_item
+        .then(|| "a session for each item".to_owned());
+    let opens = [agent, mode(trigger), items].into_iter().flatten();
     let opens: String = opens.map(|part| format!(", {part}")).collect();
     format!("{time}, as trigger {}{opens}", trigger.name)
 }
@@ -240,7 +247,7 @@ impl<'a> Standing<'a> {
 /// Whether the turn of its last run is the one that failed last.
 fn last_run_failed(listed: &ListedTrigger) -> bool {
     match (&listed.last_run, &listed.last_failure) {
-        (Some(last), Some(failure)) => last.at == failure.at,
+        (Some(last), Some(failure)) => (last.at, &last.session) == (failure.at, &failure.session),
         _ => false,
     }
 }
@@ -251,14 +258,18 @@ fn daily_limit(trigger: &Trigger) -> Option<String> {
     (limit != RUNS_A_DAY).then(|| format!("up to {limit} a day"))
 }
 
-/// When a trigger runs next and did last, when an earlier run failed, its own
-/// limit, agent and mode, where, and whose agent added it. What a narrow list may cut comes
-/// last.
+/// What its items have, when a trigger runs next and did last, when an earlier
+/// run failed, its own limit, agent and mode, where, and whose agent added it.
+/// What a narrow list may cut comes last.
 pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> Vec<String> {
     let place = match &listed.trigger.target {
         TriggerTarget::Session { session } => format!("session {}", short(session)),
         TriggerTarget::Workspace { path } => {
-            format!("new sessions in {}", crate::paths::display(path))
+            let new = match listed.trigger.per_item {
+                true => "a session for each item",
+                false => "new sessions",
+            };
+            format!("{new} in {}", crate::paths::display(path))
         }
         _ => "elsewhere".to_owned(),
     };
@@ -285,7 +296,8 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         }
         _ => None,
     };
-    [
+    let items = listed.items.iter().flat_map(items_shown);
+    let facts = [
         start,
         next,
         last,
@@ -295,10 +307,54 @@ pub(crate) fn facts<Z: TimeZone>(listed: &ListedTrigger, now: u64, zone: &Z) -> 
         mode(&listed.trigger),
         Some(place),
         added_by,
+    ];
+    items.chain(facts.into_iter().flatten()).collect()
+}
+
+/// `30 items: 4211, 4207, 4199, …`, `2 need you` and `12 lines waiting`, each if
+/// there are any.
+fn items_shown(items: &TriggerItems) -> impl Iterator<Item = String> {
+    let need = if items.need_you == 1 { "needs" } else { "need" };
+    let lines = if items.waiting_lines == 1 {
+        "line"
+    } else {
+        "lines"
+    };
+    [
+        (items.total, named(items.total as usize, &items.latest)),
+        (items.need_you, format!("{} {need} you", items.need_you)),
+        (
+            items.waiting_lines,
+            format!("{} {lines} waiting", items.waiting_lines),
+        ),
     ]
     .into_iter()
-    .flatten()
-    .collect()
+    .filter(|(count, _)| *count > 0)
+    .map(|(_, shown)| shown)
+}
+
+/// How many items there are, and the first three by name, so that a check whose
+/// lines start with another word than an id is noticed.
+fn named(total: usize, items: &[String]) -> String {
+    let noun = if total == 1 { "item" } else { "items" };
+    let more = if total > 3 { ", …" } else { "" };
+    let first = items.iter().take(3).map(String::as_str);
+    format!(
+        "{total} {noun}: {}{more}",
+        first.collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// The items `printed` names, each once.
+fn items_in(printed: &str) -> String {
+    let lines = printed.lines().filter(|line| !line.trim().is_empty());
+    let mut items: Vec<String> = Vec::new();
+    for item in lines.map(item_of) {
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    named(items.len(), &items)
 }
 
 fn short(session: &SessionId) -> String {
@@ -310,7 +366,10 @@ fn short(session: &SessionId) -> String {
 pub(crate) fn added_line(trigger: &Trigger) -> String {
     let time = when(trigger.when.as_ref());
     let paused = if trigger.paused { " · Paused" } else { "" };
-    let own = [daily_limit(trigger), agent(trigger), mode(trigger)];
+    let items = trigger
+        .per_item
+        .then(|| "a session for each item".to_owned());
+    let own = [daily_limit(trigger), agent(trigger), mode(trigger), items];
     let own: String = own
         .iter()
         .flatten()
@@ -327,6 +386,10 @@ pub(crate) fn added(trigger: &Trigger, printed: Option<&str>) -> String {
         Some("") => format!("{added}\nIts check printed nothing."),
         Some(printed) if matches!(trigger.when, Some(TriggerTime::Once { .. })) => {
             format!("{added}\nFirst result:\n{printed}")
+        }
+        Some(printed) if trigger.per_item => {
+            let items = items_in(printed);
+            format!("{added}\nIts check printed {items}. Nothing is sent for these lines. The next new line opens a session for its item:\n{printed}")
         }
         Some(printed) => {
             format!("{added}\nIts check printed this, which counts as seen:\n{printed}")
@@ -355,9 +418,7 @@ pub(crate) fn ran(answer: &TriggerRunAnswer) -> String {
         TriggerRunAnswer::Waiting { session: None } => {
             "The run waits for a new session.".to_owned()
         }
-        TriggerRunAnswer::NothingNew => {
-            "Its check printed nothing new, so nothing was sent.".to_owned()
-        }
+        TriggerRunAnswer::NothingNew => "There was nothing new, so nothing was sent.".to_owned(),
         _ => "It ran.".to_owned(),
     }
 }

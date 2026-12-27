@@ -4,19 +4,21 @@ use std::path::PathBuf;
 
 use chrono::{NaiveTime, TimeZone};
 use rho_protocol::{
-    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerRun,
-    TriggerTarget, TriggerTime, TurnId,
+    JobState, ListedTrigger, SessionId, Trigger, TriggerFailure, TriggerHold, TriggerItems,
+    TriggerRun, TriggerTarget, TriggerTime,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{app::session_control::Refusal, caller_context::ModeCap, permission::PermissionMode};
 
 use super::{
+    book::Checked,
     due::{Look, Schedule, Since},
+    lane::{item_of, Lane, Lanes, ITEMS},
     limits::{runs_a_day, LimitReached, RecentRuns, DAY, MAY_RUN_A_DAY, SHORTEST_EVERY},
     rights::Rights,
-    run::{LastRun, Opened, Opening, Pending, Run, RunTurn, LATE},
-    seen::Seen,
+    run::{LastRun, Opened, Opening, Pending, Run, LATE},
+    seen::{fitted, lines_of, Room, Seen},
     told::{Problem, Told},
 };
 
@@ -43,6 +45,13 @@ pub(crate) enum Refused {
         session: PermissionMode,
         asked: PermissionMode,
     },
+    #[error("each item gets a new session, so this can't send to session {}: give a folder to open them in instead, as `workspace`, or leave out `per_item`", .0.as_str())]
+    ItemsInOneSession(SessionId),
+    #[error("a session for each item needs a check, a command that prints one line for each item; to send the lines yourself, leave out the time and use `rho triggers run NAME --stdin`")]
+    NoItems,
+    /// Nothing of a text for a trigger with items is sent, unless all is.
+    #[error("nothing was sent: {0}")]
+    NoRoom(NoRoom),
     #[error("this Rho does not know that permission mode")]
     UnknownMode,
     /// The agent of its new sessions can't be found, and why.
@@ -52,7 +61,7 @@ pub(crate) enum Refused {
     TimeOfDay(String),
     #[error("this Rho does not know that kind of trigger")]
     UnknownKind,
-    #[error("once needs a future timestamp, or a check and interval, and no daily limit")]
+    #[error("once needs a future timestamp, or a check and interval, and no daily limit or sessions for each item")]
     Once,
     #[error("this one-time trigger already has a result waiting for delivery")]
     AlreadyWaiting,
@@ -87,6 +96,17 @@ pub(crate) enum Refused {
     Unreadable(String),
     #[error("could not save the triggers: {0}")]
     NotSaved(String),
+}
+
+/// Why a line for a trigger with items has to wait.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum NoRoom {
+    #[error("with what waits already, it is longer than {max_bytes} bytes")]
+    Size { max_bytes: usize },
+    #[error("it needs more runs than are left of its limit in 24 hours; send fewer items, or raise the limit")]
+    Limit(LimitReached),
+    #[error("each of its {ITEMS} sessions has work, so there is none for another item")]
+    Sessions,
 }
 
 /// Who adds, changes or runs a trigger.
@@ -143,15 +163,11 @@ pub(super) struct Record {
     pub(super) since: Since,
     pub(super) seen: Seen,
     pub(super) runs: RecentRuns,
-    /// The run no turn has read yet.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) pending: Option<Pending>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) last_run: Option<LastRun>,
-    /// The last run before that one whose turn did not finish. It takes the
-    /// place of the one before it for good, also when Rho then continues it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) last_failure: Option<LastRun>,
+    #[serde(flatten)]
+    pub(super) lanes: Lanes,
+    /// How many new lines of its last check found no room.
+    #[serde(skip)]
+    pub(super) without_room: u32,
     /// While the check the clock started runs: where its clock stands once
     /// that ends. Until then it is due, should Rho stop.
     #[serde(skip)]
@@ -224,9 +240,19 @@ pub(super) fn parse(trigger: &Trigger) -> Result<Option<Schedule>, Refused> {
         return Err(Refused::DailyLimit);
     }
     if matches!(trigger.when, Some(TriggerTime::Once { every_seconds, .. })
-        if trigger.daily_limit.is_some() || trigger.check.is_some() != every_seconds.is_some())
+        if trigger.daily_limit.is_some()
+            || trigger.per_item
+            || trigger.check.is_some() != every_seconds.is_some())
     {
         return Err(Refused::Once);
+    }
+    if trigger.per_item {
+        if let TriggerTarget::Session { session } = &trigger.target {
+            return Err(Refused::ItemsInOneSession(session.clone()));
+        }
+        if trigger.when.is_some() && trigger.check.is_none() {
+            return Err(Refused::NoItems);
+        }
     }
     schedule(trigger.when.as_ref())
 }
@@ -284,9 +310,8 @@ impl Record {
             since: Since::new(now),
             seen: Seen::default(),
             runs: RecentRuns::default(),
-            pending: None,
-            last_run: None,
-            last_failure: None,
+            lanes: Lanes::default(),
+            without_room: 0,
             checking: None,
             check_failed: None,
             told: Told::default(),
@@ -310,13 +335,15 @@ impl Record {
             && !matches!(trigger.when, Some(TriggerTime::Once { .. }))
             && self.trigger.check == trigger.check
             && self.trigger.target == trigger.target
+            && self.trigger.per_item == trigger.per_item
     }
 
     /// What this one keeps of the `old` it replaces: its runs, which count
     /// towards its limit, and, while its check and where it runs stay, what
     /// that has seen and the run no turn has read yet, though not the session
-    /// opened for that under another limit. What no hook heard yet is still
-    /// to be told while it is a problem.
+    /// opened for that under another limit. With items, no session opened for
+    /// something else goes on: they are forgotten. What no hook heard yet is
+    /// still to be told while it is a problem.
     pub(super) fn replace(&mut self, old: Self, now: u64) {
         let checks_as_before = old.checks_as(&self.trigger);
         self.told = old.told;
@@ -328,22 +355,32 @@ impl Record {
         if !same_target {
             self.told.run_read();
         }
-        if checks_as_before {
-            // Who added it and the mode kept with it limit the new sessions.
-            let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
-            let same_sessions = (same_limit
-                && old.trigger.agent == self.trigger.agent
-                && old.trigger.permission_mode == self.trigger.permission_mode)
-                || matches!(self.trigger.target, TriggerTarget::Session { .. });
-            self.seen = old.seen;
-            self.pending = old.pending;
-            if let Some(pending) = self.pending.as_mut().filter(|_| !same_sessions) {
+        // Who added it and the mode kept with it limit the new sessions.
+        let same_limit = old.added_by == self.added_by && old.max_mode == self.max_mode;
+        let same_sessions = (same_target
+            && same_limit
+            && old.trigger.agent == self.trigger.agent
+            && old.trigger.permission_mode == self.trigger.permission_mode)
+            || matches!(self.trigger.target, TriggerTarget::Session { .. });
+        if old.trigger.per_item == self.trigger.per_item {
+            self.lanes = old.lanes;
+        }
+        for lane in self.lanes.iter_mut() {
+            if !checks_as_before {
+                lane.pending = None;
+            } else if let Some(pending) = lane.pending.as_mut().filter(|_| !same_sessions) {
                 pending.leave_session();
             }
+            if self.trigger.per_item && !same_sessions {
+                (lane.last_run, lane.last_failure) = (None, None);
+            }
+        }
+        self.lanes.drop_empty();
+        if checks_as_before {
+            self.seen = old.seen;
+            self.without_room = old.without_room;
         }
         self.runs = old.runs;
-        self.last_run = old.last_run;
-        self.last_failure = old.last_failure;
         for held in old.to_tell {
             match held {
                 TriggerHold::CheckFailed { .. } if !checks_as_before => {}
@@ -364,22 +401,24 @@ impl Record {
 
     /// The trigger as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
-        self.pending = self.pending.map(Pending::after_restart);
+        for lane in self.lanes.iter_mut() {
+            lane.pending = lane.pending.take().map(Pending::after_restart);
+        }
         // Every other run waits again.
-        self.tell_not_opened(Problem::GivenUp);
+        self.tell_not_opened(Problem::GivenUp, self.not_opened());
         self
     }
 
     /// Whether it is `session`'s too, whose agent then pauses and removes it
     /// unasked: it runs there, that agent added it, or a run of it is, or was
-    /// last, that session's.
+    /// last, that session's. One with items is no item's session's, as that
+    /// would stop the others too.
     pub(super) fn belongs_to(&self, session: &SessionId) -> bool {
-        self.destination() == Some(session)
-            || self.added_by.as_ref() == Some(session)
-            || self
-                .last_run
-                .as_ref()
-                .is_some_and(|run| run.session == *session)
+        let lane = self.lanes.shared();
+        let last = lane.last_run.as_ref().map(|run| &run.session);
+        self.added_by.as_ref() == Some(session)
+            || lane.destination(&self.trigger) == Some(session)
+            || last == Some(session)
     }
 
     /// Whether it sends to `session` each time.
@@ -391,13 +430,31 @@ impl Record {
     /// takes. A run given up lost it.
     pub(super) fn has_once_result(&self) -> bool {
         let has_result = |run: &Pending| !run.is_given_up();
-        self.once.is_some() && self.pending.as_ref().is_some_and(has_result)
+        self.once.is_some() && self.lanes.shared().pending.as_ref().is_some_and(has_result)
+    }
+
+    /// Whether what is new may go to `session` after a run it read: it is the
+    /// trigger's one session, or an item's.
+    pub(super) fn returns_to(&self, session: &SessionId) -> bool {
+        self.targets(session) || (self.trigger.per_item && self.lane_of(session).is_some())
+    }
+
+    /// The lane whose run goes to `session`.
+    fn lane_of(&self, session: &SessionId) -> Option<&Lane> {
+        let mut lanes = self.lanes.iter();
+        lanes.find(|lane| lane.destination(&self.trigger) == Some(session))
+    }
+
+    /// Whether a run waits for `session` to take it.
+    pub(super) fn waits_for(&self, session: &SessionId) -> bool {
+        self.lane_of(session).is_some_and(Lane::waits)
     }
 
     /// The schedule it runs on by itself now. What was saved had a valid
     /// one.
     pub(super) fn schedule(&self) -> Option<Schedule> {
-        if self.once.is_some() && self.pending.as_ref().is_some_and(|run| !run.is_to_retry()) {
+        let waiting = self.lanes.shared().pending.as_ref();
+        if self.once.is_some() && waiting.is_some_and(|run| !run.is_to_retry()) {
             return None;
         }
         let when = self.trigger.when.as_ref().filter(|_| !self.trigger.paused);
@@ -417,69 +474,231 @@ impl Record {
 
     /// A run with `text`, due at `due`, waits from now on, or joins the one
     /// that already does.
-    pub(super) fn wait_with(&mut self, text: String, due: Option<u64>, now: u64) {
-        match &mut self.pending {
-            Some(pending) => pending.join(&text, due),
-            None => self.pending = Some(Pending::new(text, due)),
-        }
-        self.count(now);
+    pub(super) fn wait_with(&mut self, text: &str, due: Option<u64>, now: u64) {
+        let lane = self.lanes.shared_mut();
+        lane.wait_with(text, due, &mut self.runs, now);
     }
 
-    /// The pending run, whose session could not be opened, waits for one again.
+    /// Its check went through and `printed` that. What is new waits for a
+    /// session, `max_bytes` of it at most.
+    ///
+    /// # Errors
+    ///
+    /// When it ran as often as it may, or all it found has to wait for room.
+    pub(super) fn checked(
+        &mut self,
+        printed: &str,
+        due: Option<u64>,
+        max_bytes: usize,
+        now: u64,
+    ) -> Result<Checked, Refused> {
+        self.check_went(/*failed*/ None);
+        // Before the lines count as seen, which a run refused must not do.
+        if self.lanes.shared().waits_until(now).is_none() {
+            if let Err(refused) = self.admit(now) {
+                // Who runs it by hand reads that in the answer.
+                if due.is_some() {
+                    self.held_back(&refused, now);
+                }
+                return Err(refused);
+            }
+        }
+        if self.once.is_some() {
+            if printed.trim().is_empty() {
+                return Ok(Checked::Nothing);
+            }
+            self.wait_with(&fitted(printed, max_bytes), due, now);
+            return Ok(Checked::Waits {
+                item: String::new(),
+            });
+        }
+        let mut seen = std::mem::take(&mut self.seen);
+        let mut room = Room::new(self.lanes.waiting_bytes(), max_bytes);
+        let (mut first, mut without_room, mut why) = (None, 0, None);
+        seen.take_new(printed, |line| {
+            let fits = room.fits_cut(line).then_some(());
+            let taken = fits.ok_or(NoRoom::Size { max_bytes });
+            match taken.and_then(|()| self.take_line(line, due, &mut room, now)) {
+                Ok(item) => {
+                    first.get_or_insert(item);
+                    true
+                }
+                Err(no_room) => {
+                    without_room += 1;
+                    if let (NoRoom::Limit(reached), Some(_)) = (&no_room, due) {
+                        self.held_back(&Refused::Limit(reached.clone()), now);
+                    }
+                    why.get_or_insert(no_room);
+                    false
+                }
+            }
+        });
+        self.seen = seen;
+        let per_item = self.trigger.per_item;
+        self.without_room = if per_item { without_room } else { 0 };
+        let retried = self.retry_waiting(due, now);
+        match (first.or(retried), why) {
+            (Some(item), _) => Ok(Checked::Waits { item }),
+            (None, Some(NoRoom::Limit(reached))) => Err(reached.into()),
+            (None, Some(no_room)) if per_item => Err(Refused::NoRoom(no_room)),
+            (None, _) => Ok(Checked::Nothing),
+        }
+    }
+
+    /// All the lines of `text` wait for the sessions of their items, and the
+    /// first one's item; `None` when it has no lines.
+    ///
+    /// # Errors
+    ///
+    /// Why not all of them can. Some may wait already, so drop the change.
+    pub(super) fn take_text(
+        &mut self,
+        text: &str,
+        max_bytes: usize,
+        now: u64,
+    ) -> Result<Option<String>, Refused> {
+        let mut room = Room::new(self.lanes.waiting_bytes(), max_bytes);
+        let mut first = None;
+        for line in lines_of(text) {
+            if !room.fits(line) {
+                return Err(Refused::NoRoom(NoRoom::Size { max_bytes }));
+            }
+            let taken = self.take_line(line, /*due*/ None, &mut room, now);
+            first.get_or_insert(taken.map_err(Refused::NoRoom)?);
+        }
+        Ok(first)
+    }
+
+    /// `line`, for which there is `room`, waits for the session of its item,
+    /// which this returns.
+    fn take_line(
+        &mut self,
+        line: &str,
+        due: Option<u64>,
+        room: &mut Room,
+        now: u64,
+    ) -> Result<String, NoRoom> {
+        let mut text = String::new();
+        if !self.trigger.per_item {
+            room.push(line, &mut text);
+            self.wait_or_add(&text, due, now);
+            return Ok(String::new());
+        }
+        let item = item_of(line);
+        let lane = self.lanes.get_mut(&item);
+        let is_new = lane.is_none();
+        let waiting = lane.and_then(|lane| lane.pending.as_mut());
+        if let Some(pending) = waiting.filter(|run| run.takes_more(now)) {
+            room.push(line, &mut text);
+            pending.join_unread(&text, due);
+            return Ok(item);
+        }
+        let limit = runs_a_day(&self.trigger);
+        self.runs
+            .admit_beside(self.lanes.owed(), now, limit)
+            .map_err(NoRoom::Limit)?;
+        if is_new && !self.lanes.make_room() {
+            return Err(NoRoom::Sessions);
+        }
+        room.push(line, &mut text);
+        let lane = self.lanes.for_news(&item);
+        lane.wait_with(&text, due, &mut self.runs, now);
+        Ok(item)
+    }
+
+    /// `text` waits as in [`Self::wait_with`], but starts the run that waits
+    /// no sooner than its next try.
+    fn wait_or_add(&mut self, text: &str, due: Option<u64>, now: u64) {
+        let pending = self.lanes.shared_mut().pending.as_mut();
+        match pending.filter(|run| run.waits_until(now).is_some()) {
+            Some(pending) => pending.add(text, due),
+            None => self.wait_with(text, due, now),
+        }
+    }
+
+    /// With nothing new, a run no session has read yet is tried again, but
+    /// not one given up, whose text is gone. One with an item only once it has
+    /// no session: else that reads it, and trying again would count each time.
+    /// The item of the first.
+    fn retry_waiting(&mut self, due: Option<u64>, now: u64) -> Option<String> {
+        if !self.trigger.per_item {
+            let waits = self.lanes.shared().waits();
+            return waits.then(|| {
+                self.wait_or_add("", due, now);
+                String::new()
+            });
+        }
+        let limit = runs_a_day(&self.trigger);
+        let (owed, mut first) = (self.lanes.owed(), None);
+        for lane in self.lanes.iter_mut() {
+            let left = lane.pending.as_ref().is_some_and(Pending::is_left);
+            if !(left || lane.is_to_retry(now)) {
+                continue;
+            }
+            if self.runs.admit_beside(owed, now, limit).is_err() {
+                break;
+            }
+            lane.wait_with("", due, &mut self.runs, now);
+            first.get_or_insert_with(|| lane.item.clone());
+        }
+        first
+    }
+
+    /// Each pending run whose session could not be opened, and may be tried
+    /// again at `now`, waits for one again.
     pub(super) fn try_again(&mut self, now: u64) {
-        if let Some(pending) = &mut self.pending {
-            pending.start_again();
-        }
-        self.count(now);
-    }
-
-    /// Counts the pending run towards the limit, once.
-    fn count(&mut self, now: u64) {
-        if let Some(pending) = self.pending.as_mut().filter(|run| !run.counted) {
-            pending.counted = true;
-            self.runs.record(pending.counts_from(now), now);
+        let (limit, owed) = (runs_a_day(&self.trigger), self.lanes.owed());
+        for lane in self.lanes.iter_mut().filter(|lane| lane.is_to_retry(now)) {
+            if self.runs.admit_beside(owed, now, limit).is_ok() {
+                lane.try_again(&mut self.runs, now);
+            }
         }
     }
 
-    /// The session of the pending run is about to be opened.
-    pub(super) fn opening(&mut self, opening: Opening, now: u64) {
-        self.count(now);
-        if let Some(pending) = &mut self.pending {
+    /// The session of the pending run of `item` is about to be opened.
+    pub(super) fn opening(&mut self, item: &str, opening: Opening, now: u64) {
+        let Some(lane) = self.lanes.get_mut(item) else {
+            return;
+        };
+        lane.count(&mut self.runs, now);
+        if let Some(pending) = &mut lane.pending {
             pending.opening(opening);
         }
     }
 
-    /// What came of opening the session of the pending run, which doesn't
-    /// count when that failed.
-    pub(super) fn opened(&mut self, opened: Opened, now: u64) {
-        let Some(pending) = &mut self.pending else {
-            return;
+    /// What came of `opening`, the session of a pending run, which doesn't
+    /// count when that failed. Whether a run still waited to hear.
+    pub(super) fn opened(&mut self, opening: Opening, opened: Opened, now: u64) -> bool {
+        let pending = self.lanes.waiting_on(opening);
+        let Some(pending) = pending.and_then(|lane| lane.pending.as_mut()) else {
+            return false;
         };
         pending.opened(opened, now);
         if pending.waits_until(now).is_none() {
-            return;
+            return true;
         }
         if std::mem::take(&mut pending.counted) {
             self.runs.take_back();
         }
+        let (longest, message) = (pending.waits_longest(now), pending.not_opened());
         // Until then it may still open at one of the next tries.
-        if pending.waits_longest(now) || self.schedule().is_none() {
-            self.tell_not_opened(Problem::NotOpened);
+        if longest || self.schedule().is_none() {
+            self.tell_not_opened(Problem::NotOpened, message);
         }
+        true
     }
 
     /// `session` is gone.
     pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
         let retry = self.once.is_some().then_some(now);
-        if self
-            .pending
-            .as_mut()
-            .is_some_and(|run| run.forget(session, retry))
-        {
-            self.tell_not_opened(Problem::Left);
+        let mut left = None;
+        for lane in self.lanes.iter_mut() {
+            if lane.forget(session, retry) {
+                left = lane.not_opened();
+            }
         }
-        self.last_run.take_if(|run| &run.session == session);
-        self.last_failure.take_if(|run| &run.session == session);
+        self.lanes.drop_empty();
+        self.tell_not_opened(Problem::Left, left);
     }
 
     /// Its check failed with `message`, or went through.
@@ -504,8 +723,12 @@ impl Record {
         }
     }
 
-    fn tell_not_opened(&mut self, problem: Problem) {
-        if let Some(message) = self.pending.as_ref().and_then(Pending::not_opened) {
+    fn not_opened(&self) -> Option<String> {
+        self.lanes.iter().find_map(Lane::not_opened)
+    }
+
+    fn tell_not_opened(&mut self, problem: Problem, message: Option<String>) {
+        if let Some(message) = message {
             self.tell(problem, TriggerHold::NotOpened { message });
         }
     }
@@ -526,21 +749,28 @@ impl Record {
         })
     }
 
-    /// The pending run, for a turn that is about to read it.
-    pub(super) fn take(&mut self, now: u64) -> Option<Run> {
-        self.pending.as_ref().filter(|run| run.waits())?;
-        self.count(now);
+    /// The run that waits for `session`, for a turn that is about to read it.
+    pub(super) fn take(&mut self, session: &SessionId, now: u64) -> Option<Run> {
+        let item = self
+            .lane_of(session)
+            .filter(|lane| lane.waits())?
+            .item
+            .clone();
+        let lane = self.lanes.get_mut(&item)?;
+        lane.count(&mut self.runs, now);
         let unfinished = match &self.trigger.target {
-            TriggerTarget::Workspace { .. } => {
-                let last = self.last_run.as_ref().filter(|run| run.failed());
+            // With items, it is this session itself.
+            TriggerTarget::Workspace { .. } if !self.trigger.per_item => {
+                let last = lane.last_run.as_ref().filter(|run| run.failed());
                 last.map(|run| run.session.clone())
             }
             _ => None,
         };
-        let pending = self.pending.as_mut()?;
+        let pending = lane.pending.as_mut()?;
         Some(Run {
             once: self.once.clone(),
             name: self.trigger.name.clone(),
+            item,
             prompt: self.trigger.prompt.clone(),
             text: pending.take(),
             at: now,
@@ -549,78 +779,63 @@ impl Record {
         })
     }
 
-    /// A turn read `run`, which is the last one now.
-    pub(super) fn taken(&mut self, run: LastRun) {
-        self.told.run_read();
-        let before = self.last_run.replace(run);
-        if let Some(failure) = before.filter(LastRun::failed) {
-            self.last_failure = Some(failure);
+    /// A turn of `run`'s session read its run of `item`, which is that item's
+    /// last one now.
+    pub(super) fn taken(&mut self, item: &str, run: LastRun) {
+        let Some(lane) = self.lanes.get_mut(item) else {
+            return;
+        };
+        // Its item was forgotten meanwhile, as the trigger changed.
+        let forgotten =
+            self.trigger.per_item && lane.destination(&self.trigger) != Some(&run.session);
+        lane.pending = lane.pending.take().and_then(Pending::read);
+        if !forgotten {
+            lane.taken(run);
         }
-    }
-
-    /// The last run, and the one before it that failed last.
-    pub(super) fn read_runs(&self) -> impl Iterator<Item = &LastRun> {
-        [&self.last_run, &self.last_failure].into_iter().flatten()
-    }
-
-    fn read_runs_mut(&mut self) -> impl Iterator<Item = &mut LastRun> {
-        [&mut self.last_run, &mut self.last_failure]
-            .into_iter()
-            .flatten()
-    }
-
-    /// The turn of `session` under way ended so.
-    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
-        for run in self.read_runs_mut() {
-            if run.is_under_way_in(session) {
-                run.turn = turn.clone();
-            }
-        }
-        // Cut off by a stop of Rho, then continued and finished.
-        self.last_failure.take_if(|run| run.turn == RunTurn::Done);
-    }
-
-    /// Rho continues `turn`, which its stop cut off.
-    pub(super) fn continued(&mut self, turn: &TurnId) {
-        for run in self.read_runs_mut() {
-            if matches!(&run.turn, RunTurn::CutOff(cut_off) if cut_off == turn) {
-                run.turn = RunTurn::UnderWay;
-            }
+        self.lanes.drop_empty();
+        if self.not_opened().is_none() {
+            self.told.run_read();
         }
     }
 
     /// Until when no run starts by itself, as the session of the last one
-    /// could not be opened.
+    /// could not be opened. With items, the others go on.
     pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
-        self.pending.as_ref()?.waits_until(now)
+        self.lanes.shared().waits_until(now)
+    }
+
+    /// When an item's session that could not be opened is tried again.
+    pub(super) fn next_try(&self, now: u64) -> Option<u64> {
+        let lanes = self.lanes.iter();
+        lanes.filter_map(|lane| lane.waits_until(now)).min()
     }
 
     /// Whether a run may start at `now`. One that joins a pending run always
     /// may, unless that starts it again, as one that fails each time must
     /// not go on for ever, or a turn has that one, as this is then the next.
+    /// With items, each line is asked for ([`Self::take_line`]).
     pub(super) fn admit(&self, now: u64) -> Result<(), Refused> {
+        if self.trigger.per_item {
+            return Ok(());
+        }
         if let Some(until) = self.waits_until(now) {
             let seconds = until - now;
             return Err(Refused::TriedLater { seconds });
         }
-        match &self.pending {
+        match &self.lanes.shared().pending {
             Some(pending) if pending.is_unheard() => Ok(()),
             Some(_) | None => Ok(self.runs.admit(now, runs_a_day(&self.trigger))?),
         }
     }
 
-    /// Whether the pending run, whose session could not be opened, may be
+    /// Whether a pending run, whose session could not be opened, may be
     /// tried again at `now`.
     pub(super) fn may_retry(&self, now: u64) -> bool {
-        self.pending.as_ref().is_some_and(Pending::is_to_retry) && self.admit(now).is_ok()
-    }
-
-    /// The session that is to take the pending run, once there is one.
-    pub(super) fn destination(&self) -> Option<&SessionId> {
-        match &self.trigger.target {
-            TriggerTarget::Session { session } => Some(session),
-            _ => self.pending.as_ref()?.session.as_ref(),
-        }
+        self.lanes.iter().any(|lane| lane.is_to_retry(now))
+            && self
+                .runs
+                .admit_beside(self.lanes.owed(), now, runs_a_day(&self.trigger))
+                .is_ok()
     }
 
     pub(super) fn listed<Z: TimeZone>(
@@ -638,25 +853,42 @@ impl Record {
                 Look::At(next) => next,
             })
             .map(|next| self.waits_until(now).unwrap_or(next));
-        let last_run = self.last_run.as_ref().and_then(|run| {
-            // Unknown once its job is forgotten.
-            Some(TriggerRun::new(
-                run.at,
-                run.due,
-                run.session.clone(),
-                state(&run.session)?,
-            ))
-        });
-        ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
+        let last_runs = self.lanes.iter().filter_map(|lane| lane.last_run.as_ref());
+        // Unknown once its job is forgotten.
+        let runs: Vec<(&LastRun, JobState)> = last_runs
+            .filter_map(|run| Some((run, state(&run.session)?)))
+            .collect();
+        let last_run = runs
+            .iter()
+            .max_by_key(|(run, state)| (pressing(run, *state, now), run.at))
+            .map(|(run, state)| TriggerRun::new(run.at, run.due, run.session.clone(), *state));
+        let listed = ListedTrigger::new(self.trigger.clone(), next, last_run, self.held(now))
             .added_by(self.added_by.clone())
-            .last_failure(self.shown_failure(now))
+            .last_failure(self.shown_failure(now));
+        if !self.trigger.per_item {
+            return listed;
+        }
+        let asks = |(_, state): &&(&LastRun, JobState)| *state == JobState::WaitingForInput;
+        listed.per_item(TriggerItems::new(
+            count(self.lanes.items()),
+            self.lanes
+                .items()
+                .rev()
+                .take(3)
+                .map(|lane| lane.item.clone())
+                .collect(),
+            count(runs.iter().filter(asks)),
+            self.without_room,
+        ))
     }
 
     /// The last run whose turn did not finish, for a day.
     fn shown_failure(&self, now: u64) -> Option<TriggerFailure> {
-        self.read_runs()
-            .find(|run| run.failed())
-            .filter(|run| now.saturating_sub(run.at) < DAY)
+        self.lanes
+            .iter()
+            .flat_map(Lane::read_runs)
+            .filter(|run| run.failed() && now.saturating_sub(run.at) < DAY)
+            .max_by_key(|run| run.at)
             .map(|run| TriggerFailure::new(run.at, run.session.clone()))
     }
 
@@ -664,10 +896,10 @@ impl Record {
         if let Some(message) = self.check_failed.clone() {
             return Some(TriggerHold::CheckFailed { message });
         }
-        if let Some(message) = self.pending.as_ref().and_then(Pending::not_opened) {
+        if let Some(message) = self.not_opened() {
             return Some(TriggerHold::NotOpened { message });
         }
-        if self.pending.as_ref().is_some_and(Pending::waits) {
+        if self.lanes.iter().any(Lane::waits) {
             return Some(TriggerHold::Waiting);
         }
         match self.runs.admit(now, runs_a_day(&self.trigger)) {
@@ -675,4 +907,19 @@ impl Record {
             Err(LimitReached::Triggers) | Ok(()) => None,
         }
     }
+}
+
+/// How much the last run of an item asks for a look, beside those of others.
+fn pressing(run: &LastRun, state: JobState, now: u64) -> u8 {
+    match state {
+        JobState::WaitingForInput => 3,
+        state if state.in_progress() => 2,
+        // An older one is no news.
+        _ if run.failed() && now.saturating_sub(run.at) < DAY => 1,
+        _ => 0,
+    }
+}
+
+fn count<T>(items: impl Iterator<Item = T>) -> u32 {
+    u32::try_from(items.count()).unwrap_or(u32::MAX)
 }

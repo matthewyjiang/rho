@@ -49,6 +49,7 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             at,
             once,
             check,
+            per_item,
             session,
             daily_limit,
             agent,
@@ -66,6 +67,13 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
                     client,
                     &DaemonFeature::TriggerDailyLimit,
                     "keeps no trigger's own daily limit",
+                )?;
+            }
+            if per_item {
+                needs(
+                    client,
+                    &DaemonFeature::TriggerPerItem,
+                    "can't open one session for each item",
                 )?;
             }
             if agent.is_some() || permission_mode.is_some() {
@@ -90,6 +98,7 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
             )
             .map_err(anyhow::Error::msg)?;
             trigger.check = check;
+            trigger.per_item = per_item;
             trigger.daily_limit = daily_limit;
             (trigger.agent, trigger.permission_mode) = (agent, permission_mode);
             let session = calling_session()?;

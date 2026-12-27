@@ -278,7 +278,7 @@ fn only_a_due_check_tells_the_limit_it_ends_at() {
         let ended = ci
             .book
             .checked(&check, Ok("new\n".into()), MAX_BYTES, ci.now);
-        assert_ne!(ended, Ok(Checked::Waits));
+        assert!(!matches!(ended, Ok(Checked::Waits { .. })));
         assert_eq!(ci.told(), told);
     }
 }

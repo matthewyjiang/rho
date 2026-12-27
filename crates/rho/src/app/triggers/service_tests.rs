@@ -314,7 +314,7 @@ async fn an_unreadable_state_file_is_left_alone() {
 }
 
 // Covers: an older daemon running a paused workspace trigger without its
-// ceiling after restart, or staying locked out after the last limit goes.
+// ceiling, or every item in one session, after restart, or staying locked out after the last limit goes.
 // Owner: service
 #[test]
 fn existing_workspace_limits_are_protected_before_any_edit() {
@@ -322,11 +322,21 @@ fn existing_workspace_limits_are_protected_before_any_edit() {
     let daemon = Daemon::new();
     let read =
         || serde_json::from_slice::<Value>(&std::fs::read(daemon.state_file()).unwrap()).unwrap();
-    for (agent, mode, added_by, limit) in [
-        (None, None, Some(home()), None),
-        (None, None, Some(home()), Some(PermissionMode::Supervised)),
-        (Some("critic"), None, None, None),
-        (None, Some(PermissionMode::Plan), None, None),
+    let limits = "trigger_limits";
+    let supervised = Some(PermissionMode::Supervised);
+    for (agent, mode, added_by, limit, per_item, requires) in [
+        (None, None, Some(home()), None, false, json!([limits])),
+        (None, None, Some(home()), supervised, false, json!([limits])),
+        (Some("critic"), None, None, None, false, json!([limits])),
+        (
+            None,
+            Some(PermissionMode::Plan),
+            None,
+            None,
+            true,
+            json!([limits, "per_item"]),
+        ),
+        (None, None, None, None, true, json!(["per_item"])),
     ] {
         let mut spec = trigger(None);
         spec.target = TriggerTarget::Workspace {
@@ -335,6 +345,7 @@ fn existing_workspace_limits_are_protected_before_any_edit() {
         spec.paused = true;
         spec.agent = agent.map(str::to_owned);
         spec.permission_mode = mode;
+        spec.per_item = per_item;
         let file = json!({"version":1,"triggers":[{
             "trigger":spec,"folder":"/work","since":1,"seen":[],"runs":[],
             "added_by":added_by,"max_mode":limit
@@ -343,7 +354,7 @@ fn existing_workspace_limits_are_protected_before_any_edit() {
         let triggers = daemon.start();
         let protected = read();
         assert_eq!(protected["version"], 2);
-        assert_eq!(protected["requires"], json!(["trigger_limits"]));
+        assert_eq!(protected["requires"], requires);
         triggers.remove("ci").unwrap();
         assert_eq!(read(), json!({"version":1,"triggers":[]}));
     }
@@ -379,7 +390,8 @@ async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
     let mut runs = inbox.take();
     assert!(runs.prompt().contains("first"));
     inbox.commit(&mut runs);
-    let heard = triggers.session_of_run("ci", /*since*/ 0, /*busy*/ false);
+    let heard =
+        triggers.session_of_run("ci", /*item*/ "", /*since*/ 0, /*busy*/ &[]);
     assert_eq!(heard.await, started());
     let triggers = daemon.start();
     assert_eq!(triggers.list().triggers, []);

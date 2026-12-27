@@ -57,7 +57,17 @@ pub(super) struct RecentRuns(Vec<u64>);
 impl RecentRuns {
     /// Whether one that may run `limit` times a day may at `now`.
     pub(super) fn admit(&self, now: u64, limit: u32) -> Result<(), LimitReached> {
-        let mut recent: Vec<u64> = self.recent(now).collect();
+        self.admit_beside(/*owed*/ 0, now, limit)
+    }
+
+    /// [`Self::admit`], beside `owed` runs that are to count too.
+    pub(super) fn admit_beside(
+        &self,
+        owed: usize,
+        now: u64,
+        limit: u32,
+    ) -> Result<(), LimitReached> {
+        let mut recent: Vec<u64> = self.recent(now).chain((0..owed).map(|_| now)).collect();
         recent.sort_unstable();
         match recent.len().checked_sub(limit as usize) {
             None => Ok(()),

@@ -22,51 +22,79 @@ impl Seen {
     /// The memory of a check that printed `output`, none of it new.
     pub(super) fn all(output: &str) -> Self {
         let mut seen = Self::default();
-        seen.take_new(output, "", usize::MAX);
+        seen.take_new(output, |_| true);
         seen
     }
 
-    /// The lines of `output` that are new, each once and in order, to follow
-    /// `waiting`, the new lines no turn has taken yet; remembered from now on.
-    ///
-    /// Both together stay within `max_bytes`. New lines past it are not
-    /// remembered, so a later output brings them again; only a line too long
-    /// to ever fit is cut. An output without lines clears the memory: what
-    /// was wrong is over, and is new when it comes back.
-    pub(super) fn take_new(&mut self, output: &str, waiting: &str, max_bytes: usize) -> String {
+    /// Has `take` take the lines of `output` that are new, each once and in
+    /// order. Those it takes are remembered from now on; one it leaves is
+    /// not, so a later output brings it again. An output without lines clears
+    /// the memory: what was wrong is over, and is new when it comes back.
+    pub(super) fn take_new(&mut self, output: &str, mut take: impl FnMut(&str) -> bool) {
         let mut printed = HashSet::new();
-        let lines: Vec<(u64, &str)> = output
-            .lines()
-            .map(str::trim_end)
-            .filter(|line| !line.is_empty())
+        let lines: Vec<(u64, &str)> = lines_of(output)
             .map(|line| (hash(line), line))
             .filter(|(hash, _)| printed.insert(*hash))
             .collect();
         if lines.is_empty() {
             self.0.clear();
-            return String::new();
+            return;
         }
         let known: HashSet<u64> = self.0.iter().copied().collect();
-        let mut new = String::new();
         let mut kept = Vec::with_capacity(lines.len());
-        let mut full = false;
         for (hash, line) in lines {
-            if !known.contains(&hash) {
-                let used = waiting.len() + new.len();
-                // Each line with the newline that ends it.
-                full = full || (used > 0 && used + line.len() + 1 > max_bytes);
-                if full {
-                    continue;
-                }
-                push_line(&mut new, line, max_bytes);
+            if known.contains(&hash) || take(line) {
+                kept.push(hash);
             }
-            kept.push(hash);
         }
         self.0.retain(|hash| !printed.contains(hash));
         let remembered = REMEMBERED.max(kept.len());
         self.0.append(&mut kept);
         self.0.drain(..self.0.len().saturating_sub(remembered));
-        new
+    }
+}
+
+/// The lines of `text` that say something.
+pub(super) fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+}
+
+/// The bytes that new lines may take beside what waits already.
+pub(super) struct Room {
+    used: usize,
+    max_bytes: usize,
+    full: bool,
+}
+
+impl Room {
+    pub(super) fn new(used: usize, max_bytes: usize) -> Self {
+        Self {
+            used,
+            max_bytes,
+            full: false,
+        }
+    }
+
+    /// Whether `line` may still come, whole. Once one may not, none after it
+    /// may, so that they come in order.
+    pub(super) fn fits(&mut self, line: &str) -> bool {
+        // Each line with the newline that ends it.
+        self.full = self.full || self.used + line.len() + 1 > self.max_bytes;
+        !self.full
+    }
+
+    /// [`Self::fits`], or it is alone and too long to ever fit, so comes cut.
+    pub(super) fn fits_cut(&mut self, line: &str) -> bool {
+        (self.used == 0 && !self.full) || self.fits(line)
+    }
+
+    /// Adds `line`, which fits, to `text`.
+    pub(super) fn push(&mut self, line: &str, text: &mut String) {
+        let before = text.len();
+        push_line(text, line, self.max_bytes);
+        self.used += text.len() - before;
     }
 }
 

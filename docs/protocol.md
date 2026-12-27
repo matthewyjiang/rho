@@ -1666,6 +1666,7 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 - `target`, by `kind`: `session` with the `session`, or `workspace` with the `path` each run gets a new session in.
 - `paused`.
 - `daily_limit`, the most it runs in 24 hours, from 1 to 1440. Absent for the normal 50. Only a person sets it: a save with it that also names a `session` is refused, and any save without it puts the trigger back to 50. A client sends it only to a daemon that names `trigger_daily_limit`, as an earlier one ignores it.
+- `per_item`, whether each item, named by the first word of a line, [gets one session](/tools-workspace/triggers#open-one-session-for-each-item). Only for a `workspace` target, and with `when` only beside a `check`. A client sends it only to a daemon that names `trigger_per_item`, as an earlier one ignores it.
 - `agent` and `permission_mode`, what each new session runs as and opens in. Absent for the usual ones. Only for a `workspace` target, and an agent's trigger names no mode more permissive than its session's. A client sends either only to a daemon that names `trigger_agent_and_mode`, as an earlier one ignores both.
 
 `rho/triggers/list` answers `triggers` by name, each item with its `trigger` and:
@@ -1676,9 +1677,11 @@ A daemon that names the feature `triggers` sends a prompt to a session on a cloc
 - `added_by`, the session whose agent added it. Absent for a person's, and for one added before the daemon recorded it.
 - `last_failure`, the last run whose turn failed, ran past its limit, or was cut off as the daemon stopped: `at`, as in `last_run`, and its `session`. A turn the daemon continues after a restart ends as the continuation does. It stays for a day, also when a later run went well.
 
+- `items`, only for a trigger with `per_item`: how many items there are in `total`, the names of the `latest` few, how many of their sessions `need_you`, and how many `waiting_lines` of the last check found no room. `last_run` is then that of the session that most needs a look.
+
 From then on the connection gets `rho/triggers/changed`, with the whole list, whenever it changes. A client ignores a `kind` it does not know.
 
-`rho/triggers/save` runs a new check once before it answers, for up to a minute: one that fails is refused, and what it printed counts as seen. `rho/triggers/run` answers once the run's session is known, so after the check too. Each refusal is `InvalidParams` with a message for the person.
+`rho/triggers/save` runs a new check once before it answers, for up to a minute: one that fails is refused, and what it printed counts as seen. `rho/triggers/run` answers once the run's session is known, so after the check too. With `per_item`, that is the session of the first new line. Each refusal is `InvalidParams` with a message for the person.
 
 `rho/triggers/save` and `rho/triggers/pause` take the `session` whose agent asks, which `rho triggers` reads from its `RHO_SESSION_ID`. The daemon then holds the request to [what that session's agent may do](/tools-workspace/triggers#what-an-agent-may-do), and refuses a session it doesn't know. Without `session`, a person asks. An earlier daemon ignores the field.
 

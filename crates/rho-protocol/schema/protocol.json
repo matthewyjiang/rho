@@ -6642,6 +6642,11 @@
           "type": "string"
         },
         {
+          "const": "trigger_per_item",
+          "description": "It keeps a session for each item of a trigger's lines\n([`super::Trigger::per_item`]). An earlier daemon ignores that, so a\nclient sends it only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerPerItem feature gate; every daemon keeps a session for each item.\n\nA daemon of an earlier minor ignores the field, so a client tells one\nthat takes it by this name until then.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -13433,6 +13438,17 @@
           ],
           "description": "What keeps it from running, or kept its last run from a session."
         },
+        "items": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TriggerItems"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its items have; absent without [`Trigger::per_item`]."
+        },
         "last_failure": {
           "anyOf": [
             {
@@ -13453,7 +13469,7 @@
               "type": "null"
             }
           ],
-          "description": "The last run a session took."
+          "description": "The last run a session took; with [`Trigger::per_item`], that of the\nsession that most needs a look."
         },
         "next_run": {
           "description": "When it next runs by itself, in Unix seconds; absent for one that is\npaused or runs only by hand.",
@@ -31621,6 +31637,10 @@
         "paused": {
           "type": "boolean"
         },
+        "per_item": {
+          "description": "Whether each item keeps one session, which gets every line of that item.\nA line's item is its first word. Only for a\n[`TriggerTarget::Workspace`], and with [`Self::when`] only beside a\n[`Self::check`]. A daemon that does not name\n[`super::DaemonFeature::TriggerPerItem`] ignores it.",
+          "type": "boolean"
+        },
         "permission_mode": {
           "anyOf": [
             {
@@ -31761,6 +31781,43 @@
       ],
       "description": "What keeps a trigger from running. Protocol minors may add kinds."
     },
+    "TriggerItems": {
+      "description": "What the items of a trigger with [`Trigger::per_item`] have.",
+      "properties": {
+        "latest": {
+          "description": "The last few that started a run, by name, the latest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "need_you": {
+          "description": "How many of their sessions wait for a person.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "description": "How many there are.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting_lines": {
+          "description": "How many new lines of the last check wait for room: for the daily\nlimit, for an item's session to end its work, or for lines that wait to\nbe read. A later check brings them if it still prints them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "latest",
+        "need_you",
+        "waiting_lines"
+      ],
+      "type": "object"
+    },
     "TriggerList": {
       "description": "Every trigger, by name: the result of [`TRIGGERS_LIST`] and the params\nof [`TRIGGERS_CHANGED`].",
       "properties": {
@@ -31889,7 +31946,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Result of [`TRIGGERS_RUN`]. Protocol minors may add kinds."
+      "description": "Result of [`TRIGGERS_RUN`], for the first new line with\n[`Trigger::per_item`]. Protocol minors may add kinds."
     },
     "TriggerTarget": {
       "anyOf": [
@@ -32087,7 +32144,7 @@
           "type": "string"
         },
         "text": {
-          "description": "Goes with the prompt in place of what the check prints, which then\ndoes not run.",
+          "description": "Goes with the prompt in place of what the check prints, which then\ndoes not run. With [`Trigger::per_item`], all of it is sent or the run\nis refused.",
           "type": [
             "string",
             "null"

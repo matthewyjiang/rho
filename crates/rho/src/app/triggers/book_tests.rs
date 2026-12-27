@@ -22,6 +22,17 @@ use crate::{
 
 const NOW: u64 = 1_800_000_000;
 const MAX_BYTES: usize = 1_000;
+const WAITS: Result<Checked, Refused> = Ok(Checked::Waits {
+    item: String::new(),
+});
+
+/// A run of the trigger `name`, which has no items.
+fn waits(name: &str) -> Step {
+    Step::Waits {
+        name: name.to_owned(),
+        item: String::new(),
+    }
+}
 
 fn session(name: &str) -> SessionId {
     SessionId::new(name)
@@ -115,16 +126,13 @@ fn taken(book: &mut Book) -> Vec<String> {
 fn a_run_no_turn_read_waits_on_with_what_came_since() {
     let mut book = book_of([checked("ci")]);
     let home = session("home");
-    assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
+    assert_eq!(check(&mut book, "ci", "one\n"), WAITS);
     let runs = book.take(&home, NOW);
-    assert_eq!(check(&mut book, "ci", "one\ntwo\n"), Ok(Checked::Waits));
+    assert_eq!(check(&mut book, "ci", "one\ntwo\n"), WAITS);
     book.give_back(&runs);
     let runs = book.take(&home, NOW);
     assert_eq!(runs[0].text, "one\ntwo\n");
-    assert_eq!(
-        check(&mut book, "ci", "one\ntwo\nthree\n"),
-        Ok(Checked::Waits)
-    );
+    assert_eq!(check(&mut book, "ci", "one\ntwo\nthree\n"), WAITS);
     book.taken(&home, &runs);
     assert_eq!(taken(&mut book), ["three\n"]);
 }
@@ -274,7 +282,7 @@ fn only_new_lines_of_a_check_that_worked_make_a_run() {
     let home = session("home");
     for run in 0..RUNS_A_DAY {
         let line = format!("line {run}\n");
-        assert_eq!(check(&mut book, "ci", &line), Ok(Checked::Waits));
+        assert_eq!(check(&mut book, "ci", &line), WAITS);
         let runs = book.take(&home, NOW);
         book.taken(&home, &runs);
         // At the limit nothing runs, new or not.
@@ -290,10 +298,7 @@ fn only_new_lines_of_a_check_that_worked_make_a_run() {
     assert_eq!(check(&mut book, "ci", "late\n"), Err(limit));
     let printed = Ok("late\n".to_owned());
     let checked = book.checked(&failing, printed, MAX_BYTES, tomorrow);
-    assert_eq!(
-        (checked, taken(&mut book)),
-        (Ok(Checked::Waits), vec!["late\n".into()])
-    );
+    assert_eq!((checked, taken(&mut book)), (WAITS, vec!["late\n".into()]));
 }
 
 // Covers: a session that can't take its run opened over and over, and a new
@@ -483,7 +488,7 @@ fn a_run_not_opened_is_tried_again_though_its_check_finds_nothing_new() {
     book.opened("ci", under_way, Opened::Failed("no config".into()), NOW);
     assert_eq!(book.undelivered(), []);
     book.end_wait("ci");
-    assert_eq!(check(&mut book, "ci", "one\n"), Ok(Checked::Waits));
+    assert_eq!(check(&mut book, "ci", "one\n"), WAITS);
     assert_eq!(book.undelivered().len(), 1);
     assert_eq!(taken(&mut book), ["one\n"]);
     // A turn has it: nothing to try.
@@ -504,7 +509,7 @@ fn a_check_that_ends_after_a_failed_opening_adds_to_the_run_that_waits() {
     book.opened("ci", under_way, Opened::Failed("no config".into()), NOW);
     let printed = Ok("one\ntwo\n".to_owned());
     let found = book.checked(&running, printed, MAX_BYTES, NOW);
-    assert_eq!(found, Ok(Checked::Waits));
+    assert_eq!(found, WAITS);
     assert_eq!(book.undelivered(), []);
     let again = book.run("ci", None, MAX_BYTES, NOW);
     assert_eq!(again, Err(Refused::TriedLater { seconds: 60 }));
@@ -684,10 +689,7 @@ fn starts(book: &mut Book, now: u64) -> Vec<u64> {
         if let (Some(Step::Check(check)), _) = book.look(now, &chrono::Utc) {
             book.check_ended(&check);
             let printed = Ok("new\n".to_owned());
-            assert_eq!(
-                book.checked(&check, printed, MAX_BYTES, now),
-                Ok(Checked::Waits)
-            );
+            assert_eq!(book.checked(&check, printed, MAX_BYTES, now), WAITS);
         }
         if book.started != before {
             starts.push(now);
@@ -776,11 +778,11 @@ fn a_run_that_brings_rho_down_is_given_up() {
         book = restarted(&book);
     }
     for _ in 0..TRIES {
-        assert!(book.waits("ci"));
+        assert!(book.waits("ci", ""));
         book.take(&home, NOW);
         book = restarted(&book);
     }
-    assert!(!book.waits("ci"));
+    assert!(!book.waits("ci", ""));
     let list = book.listed(NOW, &chrono::Utc, |_| None);
     let held = &list.triggers[0].held;
     assert!(
@@ -817,7 +819,7 @@ fn a_trigger_runs_as_often_as_a_person_lets_it() {
     let look = |book: &Book| book.clone().look(NOW + 60, &chrono::Utc).0;
     assert_eq!(look(&book), None);
     add(&mut book, limited(Some(70)), By::Person).unwrap();
-    assert_eq!(look(&book), Some(Step::Waits("ci".to_owned())));
+    assert_eq!(look(&book), Some(waits("ci")));
     assert_eq!(ran(&mut book, 100), 10);
     add(&mut book, limited(Some(80)), By::Person).unwrap();
     add(&mut book, limited(Some(65)), By::Person).unwrap();
@@ -844,7 +846,7 @@ fn runs_at(book: &mut Book, now: u64) -> bool {
     };
     book.check_ended(&check);
     let printed = Ok(format!("at {now}\n"));
-    book.checked(&check, printed, MAX_BYTES, now + 5) == Ok(Checked::Waits)
+    book.checked(&check, printed, MAX_BYTES, now + 5) == WAITS
 }
 
 // Covers: a daily run skipped because the one of the day before was late, by
@@ -862,7 +864,7 @@ fn a_late_run_does_not_hold_the_next_one() {
         if day == 2 {
             book.opened("ci", under_way, Opened::Failed("no config".into()), now + 5);
             let retried = book.look(now + 6 * HOUR, &chrono::Utc).0;
-            assert_eq!(retried, Some(Step::Waits("ci".into())));
+            assert_eq!(retried, Some(waits("ci")));
             under_way = opening(&mut book, "ci", now + 6 * HOUR);
         }
         book.opened(
@@ -1013,7 +1015,7 @@ fn a_replaced_triggers_run_gets_a_session_opened_for_what_it_is_now() {
         let mut reworded = fresh("ci");
         reworded.prompt = "Look again.".to_owned();
         add(&mut book, reworded, first).unwrap();
-        assert_eq!(book.destination("ci"), Some(&before));
+        assert_eq!(book.destinations("ci"), std::slice::from_ref(&before));
 
         add(&mut book, fresh("ci"), second).unwrap();
         assert_eq!(book.take(&before, NOW), []);
@@ -1022,7 +1024,7 @@ fn a_replaced_triggers_run_gets_a_session_opened_for_what_it_is_now() {
             ..
         } = &book.undelivered()[0].to
         else {
-            panic!("it goes to {:?}", book.destination("ci"));
+            panic!("it goes to {:?}", book.destinations("ci"));
         };
         assert_eq!(parent.as_ref(), second.agent());
     }
@@ -1092,7 +1094,7 @@ fn a_turn_that_has_the_run_of_a_replaced_trigger_ends_it_or_gives_it_back() {
     let list = read.listed(NOW, &chrono::Utc, |_| Some(JobState::Running));
     let last = TriggerRun::new(NOW, /*due*/ None, before.clone(), JobState::Running);
     assert_eq!(list.triggers[0].last_run, Some(last));
-    assert_eq!((read.waits("ci"), read.undelivered()), (false, vec![]));
+    assert_eq!((read.waits("ci", ""), read.undelivered()), (false, vec![]));
 
     let limited = Destination::New {
         session: NewSession {
@@ -1183,7 +1185,7 @@ fn a_result_no_turn_read_reopens_with_the_same_bounded_output() {
     assert!(deleted.undelivered().is_empty());
     assert!(matches!(
         deleted.look(NOW + 60, &chrono::Utc).0,
-        Some(Step::Waits(_))
+        Some(Step::Waits { .. })
     ));
     let mut restored = serde_json::from_slice::<Book>(&serde_json::to_vec(&book).unwrap())
         .unwrap()
@@ -1214,7 +1216,7 @@ fn a_one_time_run_given_up_checks_again_by_hand() {
         book = restarted(&book);
     }
     assert!(!book.waits_for(&session("home")));
-    assert_eq!(check(&mut book, "ci", "again\n"), Ok(Checked::Waits));
+    assert_eq!(check(&mut book, "ci", "again\n"), WAITS);
     assert_eq!(taken(&mut book), ["again\n"]);
 }
 
@@ -1235,5 +1237,5 @@ fn a_one_time_trigger_held_by_the_limit_waits_until_that_lifts() {
     let lifts = NOW + 24 * 60 * 60;
     assert_eq!(book.look(NOW + 10, &chrono::Utc), (None, Some(lifts)));
     let step = book.look(lifts, &chrono::Utc).0;
-    assert_eq!(step, Some(Step::Waits("ci".into())));
+    assert!(matches!(step, Some(Step::Waits { .. })), "{step:?}");
 }

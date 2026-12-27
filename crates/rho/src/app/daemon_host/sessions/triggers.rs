@@ -235,7 +235,7 @@ fn held_to(max_mode: ModeCap) -> SessionGrant {
     context.into()
 }
 
-/// A new session, to be named after its trigger.
+/// A new session, and what it is to be named, after its trigger.
 type Unnamed = (wire::SessionId, String);
 
 impl Sessions {
@@ -363,7 +363,7 @@ impl Sessions {
 
     /// Whether a session is to be opened for `run` now. A loaded one hears
     /// of the run itself, and a trigger whose every run gets a new session
-    /// waits for the one before to end its turn.
+    /// waits for the one before to end its turn, unless each item has its own.
     fn session_can_take(&self, run: &Undelivered) -> bool {
         match &run.to {
             Destination::Session(session) => {
@@ -391,14 +391,17 @@ impl Sessions {
     /// Opens the session `run` goes to, whose idle watcher then starts the
     /// turn that takes it. Returns a new one, to be named.
     async fn open_for_run(self: Arc<Self>, run: Undelivered, opening: Opening) -> Option<Unnamed> {
-        let Undelivered { name, to } = run;
+        let title = run.title();
+        let Undelivered { name, to, .. } = run;
         let (opened, is_new) = match to {
             Destination::Session(session) => (self.wake_for_run(session).await, false),
-            Destination::New { session, last: _ } => (self.new_for_run(&name, session).await, true),
+            Destination::New { session, last: _ } => {
+                (self.new_for_run(&title, session).await, true)
+            }
         };
         match opened {
             Ok(session) => {
-                let new = is_new.then(|| (session.clone(), name.clone()));
+                let new = is_new.then(|| (session.clone(), title));
                 self.triggers
                     .opened(&name, opening, Opened::Session(session));
                 new
@@ -429,12 +432,12 @@ impl Sessions {
         }
     }
 
-    /// The session `new`, named after the trigger `name`. One an agent's
+    /// The session `new`, named `title` after its trigger. One an agent's
     /// trigger starts is its session's child, so the agent gives it no right
     /// its own `sessions new` could not, and opens in no mode more permissive
     /// than `max_mode`, the one its session was in then, nor in a named one
     /// more permissive than a person chose for the sessions that one starts.
-    async fn new_for_run(&self, name: &str, new: NewSession) -> Result<wire::SessionId, RpcError> {
+    async fn new_for_run(&self, title: &str, new: NewSession) -> Result<wire::SessionId, RpcError> {
         let NewSession {
             folder,
             agent,
@@ -488,7 +491,7 @@ impl Sessions {
             .ok()
             .and_then(|id| self.loaded().get(&id).cloned());
         if let Some(loaded) = loaded {
-            loaded.retitle(name.to_owned());
+            loaded.retitle(title.to_owned());
         }
         Ok(session)
     }

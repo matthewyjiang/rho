@@ -68,6 +68,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
         DaemonFeature::TriggerAgentAndMode,
+        DaemonFeature::TriggerPerItem,
         DaemonFeature::TriggerDailyLimit,
         DaemonFeature::TriggerOnce,
         DaemonFeature::Triggers,

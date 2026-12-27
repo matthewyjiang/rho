@@ -39,8 +39,8 @@ pub(crate) const CLOCK_LOOK: Duration = Duration::from_secs(30);
 const HEAR_OF_OPENING: Duration = Duration::from_secs(10);
 
 /// How many arrivals a session's watcher may be behind on before it looks
-/// without having heard of its own: more than triggers there may be.
-const ARRIVALS: usize = 64;
+/// without having heard of its own: more than items a trigger may have.
+const ARRIVALS: usize = 256;
 
 /// What the triggers ask of the daemon that runs them. An implementor
 /// answers from what it holds, without waiting on a session's turn.
@@ -166,10 +166,10 @@ impl Triggers {
         self.0.changed.notify_waiters();
     }
 
-    /// The run of `name` waits: tells its session, if it has one yet.
+    /// Runs of `name` wait: tells their sessions, of those there are.
     fn tell_arrived(&self, name: &str) {
-        let to = self.book().destination(name).cloned();
-        if let Some(to) = to {
+        let to = self.book().destinations(name);
+        for to in to {
             // Nobody hears it when no session is loaded.
             let _ = self.0.arrivals.send(to);
         }
@@ -436,8 +436,8 @@ impl Triggers {
         name: &str,
         text: Option<&str>,
     ) -> Result<TriggerRunAnswer, Refused> {
-        let target = self.get(name)?.trigger.target;
-        self.run_with(name, &target, |book, max_bytes, now| {
+        self.readable()?;
+        self.run_with(name, |book, max_bytes, now| {
             book.end_wait(name);
             book.run(name, text, max_bytes, now)
         })
@@ -446,38 +446,39 @@ impl Triggers {
 
     /// Runs the trigger a person `allowed` a run of, unless it changed since.
     pub(crate) async fn run_allowed(&self, allowed: &Saved) -> Result<TriggerRunAnswer, Refused> {
-        let Trigger { name, target, .. } = &allowed.trigger;
-        self.run_with(name, target, |book, max_bytes, now| {
+        let name = &allowed.trigger.name;
+        self.run_with(name, |book, max_bytes, now| {
             book.is_still(allowed)?;
             book.run(name, /*text*/ None, max_bytes, now)
         })
         .await
     }
 
-    /// Has `start` start a run of the trigger `name`, which sends to
-    /// `target`, given the most bytes it may bring and the time.
+    /// Has `start` start a run of the trigger `name`, given the most bytes it
+    /// may bring and the time.
     async fn run_with(
         &self,
         name: &str,
-        target: &TriggerTarget,
         start: impl FnOnce(&mut Book, usize, u64) -> Result<Step, Refused>,
     ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
         // Asked before a session may hear of the run, whose own turn would
         // make it busy.
-        let busy = match target {
-            TriggerTarget::Session { session } => self.is_busy(session),
-            _ => false,
-        };
-        match self.change(|book| start(book, max_bytes, started))? {
-            Step::Waits(name) => self.tell_arrived(&name),
+        let mut busy = self.book().returns_to(name);
+        busy.retain(|session| self.is_busy(session));
+        let item = match self.change(|book| start(book, max_bytes, started))? {
+            Step::Waits { name, item } => {
+                self.tell_arrived(&name);
+                item
+            }
+            Step::Nothing => return Ok(TriggerRunAnswer::NothingNew),
             Step::Check(check) => match self.check(check).await? {
-                Checked::Waits => {}
+                Checked::Waits { item } => item,
                 Checked::Nothing => return Ok(TriggerRunAnswer::NothingNew),
             },
-        }
-        self.session_of_run(name, started, busy).await
+        };
+        self.session_of_run(name, &item, started, &busy).await
     }
 
     fn is_busy(&self, session: &SessionId) -> bool {
@@ -485,27 +486,28 @@ impl Triggers {
         state.is_some_and(JobState::in_progress)
     }
 
-    /// The session that has the run of `name` started at `since`, waiting
-    /// for one to be opened for it. `busy` says whether the one it always
-    /// goes to was in a turn then.
+    /// The session that has the run of `name` for `item` started at `since`,
+    /// waiting for one to be opened for it. `busy` are those the trigger goes
+    /// back to that were in a turn then.
     async fn session_of_run(
         &self,
         name: &str,
+        item: &str,
         since: u64,
-        busy: bool,
+        busy: &[SessionId],
     ) -> Result<TriggerRunAnswer, Refused> {
         let given_up = tokio::time::sleep(HEAR_OF_OPENING);
         tokio::pin!(given_up);
         loop {
             let changed = self.changed();
-            let placed = self.book().placed(name, since)?;
+            let placed = self.book().placed(name, item, since)?;
             let placed = match placed {
                 Placed::Unheard(session) if self.0.host.is_loaded(&session) => Placed::In(session),
                 placed => placed,
             };
             let session = match placed {
                 Placed::NotOpened(message) => return Err(Refused::Session(message)),
-                Placed::In(session) if busy && self.book().waits(name) => {
+                Placed::In(session) if busy.contains(&session) && self.book().waits(name, item) => {
                     let session = Some(session);
                     return Ok(TriggerRunAnswer::Waiting { session });
                 }
@@ -548,7 +550,7 @@ impl Triggers {
         self.book().check_ended(&check);
         self.tell_changed();
         let checked = self.record(|book| book.checked(&check, printed, max_bytes, unix_now_secs()));
-        if checked == Ok(Checked::Waits) {
+        if matches!(checked, Ok(Checked::Waits { .. })) {
             self.tell_arrived(&check.name);
         }
         checked
@@ -560,18 +562,18 @@ impl Triggers {
         let now = unix_now_secs();
         let mut book = self.book();
         let (step, next) = book.look(now, &chrono::Local);
-        if matches!(step, Some(Step::Waits(_))) || book.has_held() {
+        if matches!(step, Some(Step::Waits { .. })) || book.has_held() {
             self.save_or_warn(&book);
         }
         drop(book);
         let check = match step {
             Some(Step::Check(check)) => Some(check),
-            Some(Step::Waits(name)) => {
+            Some(Step::Waits { name, .. }) => {
                 self.tell_arrived(&name);
                 self.tell_changed();
                 None
             }
-            None => None,
+            Some(Step::Nothing) | None => None,
         };
         let wait = next.map(|next| Duration::from_secs(next.saturating_sub(now)).min(CLOCK_LOOK));
         (check, wait)
@@ -605,10 +607,13 @@ impl Triggers {
 
     /// What came of `opening`, for the run of `name`.
     pub(crate) fn opened(&self, name: &str, opening: Opening, opened: Opened) {
-        let is_there = matches!(opened, Opened::Session(_));
+        let to = match &opened {
+            Opened::Session(session) => Some(session.clone()),
+            Opened::Failed(_) | Opened::Busy => None,
+        };
         let heard = self.record(|book| book.opened(name, opening, opened, unix_now_secs()));
-        if is_there && heard {
-            self.tell_arrived(name);
+        if let Some(to) = to.filter(|_| heard) {
+            let _ = self.0.arrivals.send(to);
         }
     }
 

@@ -884,6 +884,7 @@ pub use crate::methods::TreeTurnEnd;
 pub use crate::methods::Trigger;
 pub use crate::methods::TriggerFailure;
 pub use crate::methods::TriggerHold;
+pub use crate::methods::TriggerItems;
 pub use crate::methods::TriggerList;
 pub use crate::methods::TriggerRun;
 pub use crate::methods::TriggerRunAnswer;

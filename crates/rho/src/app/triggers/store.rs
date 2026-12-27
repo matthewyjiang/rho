@@ -22,6 +22,17 @@ const PROTECTED: u32 = 2;
 enum Requirement {
     TriggerLimits,
     TriggerOnce,
+    PerItem,
+}
+
+fn requirements(book: &Book) -> Vec<Requirement> {
+    let needed = [
+        (book.requires_trigger_limits(), Requirement::TriggerLimits),
+        (book.has_once(), Requirement::TriggerOnce),
+        (book.has_items(), Requirement::PerItem),
+    ];
+    let needed = needed.into_iter().filter(|(needed, _)| *needed);
+    needed.map(|(_, requirement)| requirement).collect()
 }
 
 pub(super) struct Store {
@@ -91,7 +102,7 @@ impl Store {
             ));
         }
         // Upgrade before publishing any work, even if no trigger runs or changes.
-        if file.version == ORIGINAL && file.book.requires_trigger_limits() {
+        if file.version == ORIGINAL && !requirements(&file.book).is_empty() {
             self.save(&file.book)?;
         }
         Ok(file.book.after_restart())
@@ -100,13 +111,7 @@ impl Store {
     /// Replaces the file. Flushed, as a run no session took yet must survive
     /// a crash.
     pub(super) fn save(&self, book: &Book) -> io::Result<()> {
-        let mut requires = Vec::new();
-        if book.requires_trigger_limits() {
-            requires.push(Requirement::TriggerLimits);
-        }
-        if book.has_once() {
-            requires.push(Requirement::TriggerOnce);
-        }
+        let requires = requirements(book);
         let protected = !requires.is_empty();
         let file = FileOut {
             version: if protected { PROTECTED } else { ORIGINAL },

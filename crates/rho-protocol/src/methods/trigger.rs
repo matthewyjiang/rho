@@ -45,6 +45,13 @@ pub struct Trigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
     pub target: TriggerTarget,
+    /// Whether each item keeps one session, which gets every line of that item.
+    /// A line's item is its first word. Only for a
+    /// [`TriggerTarget::Workspace`], and with [`Self::when`] only beside a
+    /// [`Self::check`]. A daemon that does not name
+    /// [`super::DaemonFeature::TriggerPerItem`] ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_item: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
     /// The most it runs in 24 hours, from 1 to 1440; absent for the normal
@@ -78,6 +85,7 @@ impl Trigger {
             when: None,
             check: None,
             target,
+            per_item: false,
             paused: false,
             daily_limit: None,
             agent: None,
@@ -136,7 +144,8 @@ pub struct ListedTrigger {
     /// paused or runs only by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run: Option<u64>,
-    /// The last run a session took.
+    /// The last run a session took; with [`Trigger::per_item`], that of the
+    /// session that most needs a look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<TriggerRun>,
     /// What keeps it from running, or kept its last run from a session.
@@ -150,6 +159,9 @@ pub struct ListedTrigger {
     /// well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_failure: Option<TriggerFailure>,
+    /// What its items have; absent without [`Trigger::per_item`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<TriggerItems>,
 }
 
 impl ListedTrigger {
@@ -158,7 +170,7 @@ impl ListedTrigger {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): take `added_by` and `last_failure` in ListedTrigger::new and remove ListedTrigger::added_by and ListedTrigger::last_failure.
+    /// NEXT_MAJOR(rho-protocol): take `added_by`, `last_failure` and `items` in ListedTrigger::new and remove ListedTrigger::added_by, ListedTrigger::last_failure and ListedTrigger::per_item.
     pub fn new(
         trigger: Trigger,
         next_run: Option<u64>,
@@ -172,6 +184,7 @@ impl ListedTrigger {
             held,
             added_by: None,
             last_failure: None,
+            items: None,
         }
     }
 
@@ -190,6 +203,43 @@ impl ListedTrigger {
         Self {
             last_failure: failure,
             ..self
+        }
+    }
+
+    /// This, with what its items have.
+    #[must_use]
+    pub fn per_item(self, items: TriggerItems) -> Self {
+        Self {
+            items: Some(items),
+            ..self
+        }
+    }
+}
+
+/// What the items of a trigger with [`Trigger::per_item`] have.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct TriggerItems {
+    /// How many there are.
+    pub total: u32,
+    /// The last few that started a run, by name, the latest first.
+    pub latest: Vec<String>,
+    /// How many of their sessions wait for a person.
+    pub need_you: u32,
+    /// How many new lines of the last check wait for room: for the daily
+    /// limit, for an item's session to end its work, or for lines that wait to
+    /// be read. A later check brings them if it still prints them.
+    pub waiting_lines: u32,
+}
+
+impl TriggerItems {
+    /// Builds it from each of its fields.
+    pub fn new(total: u32, latest: Vec<String>, need_you: u32, waiting_lines: u32) -> Self {
+        Self {
+            total,
+            latest,
+            need_you,
+            waiting_lines,
         }
     }
 }
@@ -407,7 +457,8 @@ pub struct TriggersPauseResponse {}
 pub struct TriggersRunParams {
     pub name: String,
     /// Goes with the prompt in place of what the check prints, which then
-    /// does not run.
+    /// does not run. With [`Trigger::per_item`], all of it is sent or the run
+    /// is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }
@@ -422,7 +473,8 @@ impl TriggersRunParams {
     }
 }
 
-/// Result of [`TRIGGERS_RUN`]. Protocol minors may add kinds.
+/// Result of [`TRIGGERS_RUN`], for the first new line with
+/// [`Trigger::per_item`]. Protocol minors may add kinds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]

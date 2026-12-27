@@ -394,6 +394,11 @@ mod grants;
 #[path = "support/daemon_trigger_mode.rs"]
 mod trigger_mode;
 
+// Unix: a session it needs busy runs a shell command.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_items.rs"]
+mod trigger_items;
+
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
 #[path = "support/daemon_trigger_shell.rs"]

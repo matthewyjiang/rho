@@ -55,9 +55,10 @@ impl TriggerInbox {
         self.triggers.book().belongs_to(name, &self.session)
     }
 
-    /// Whether a trigger runs in the session, if only by hand.
+    /// Whether a trigger runs in the session, if only by hand, or keeps it for
+    /// an item.
     pub(crate) fn may_get_runs(&self) -> bool {
-        self.triggers.book().targets(&self.session)
+        self.triggers.book().may_go_to(&self.session)
     }
 
     /// Whether a trigger runs in the session on a schedule, so runs come

@@ -74,6 +74,8 @@ struct Arguments {
     check: Option<String>,
     session: Option<String>,
     workspace: Option<PathBuf>,
+    #[serde(default)]
+    per_item: bool,
     agent: Option<String>,
     permission_mode: Option<PermissionMode>,
 }
@@ -153,6 +155,9 @@ fn refused(refused: Refused) -> ToolError {
         | Refused::DailyLimit
         | Refused::PersonSetsLimit
         | Refused::KeepsItsOwn(_)
+        | Refused::ItemsInOneSession(_)
+        | Refused::NoItems
+        | Refused::NoRoom(_)
         | Refused::UnknownMode
         | Refused::Agent(_)
         | Refused::TimeOfDay(_)
@@ -243,6 +248,7 @@ impl TriggerTool {
         trigger.when =
             time_of(arguments.every.as_deref(), arguments.at.as_deref(), once).map_err(invalid)?;
         trigger.check = arguments.check;
+        trigger.per_item = arguments.per_item;
         (trigger.agent, trigger.permission_mode) = (arguments.agent, arguments.permission_mode);
         // One a person paused stays so.
         trigger.paused = self
@@ -450,6 +456,10 @@ impl Tool for TriggerTool {
                     "workspace": {
                         "type": "string",
                         "description": "For `add`: an absolute folder; each run gets a new session there, in place of `session`.",
+                    },
+                    "per_item": {
+                        "type": "boolean",
+                        "description": "For `add` with `workspace` and `check`: open one session for each item, not for each run. The first word of each line the check prints says which item it is, so `4211 build failed` and later `4211 passed` go to the same session. Not with `once`.",
                     },
                     "agent": {
                         "type": "string",

@@ -644,6 +644,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the fields, so a client tells one
     /// that takes them by this name until then.
     TriggerAgentAndMode,
+    /// It keeps a session for each item of a trigger's lines
+    /// ([`super::Trigger::per_item`]). An earlier daemon ignores that, so a
+    /// client sends it only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the TriggerPerItem feature gate; every daemon keeps a session for each item.
+    ///
+    /// A daemon of an earlier minor ignores the field, so a client tells one
+    /// that takes it by this name until then.
+    TriggerPerItem,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

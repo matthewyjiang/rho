@@ -5,6 +5,7 @@
 //! - [`seen`]: which lines of a check's output are new.
 //! - [`limits`]: how many triggers there may be, and how often one runs.
 //! - [`run`]: one run, until a turn read it.
+//! - [`lane`]: what a trigger keeps for each item of its lines.
 //! - [`record`]: one trigger as it was set, and where it stands.
 //! - [`told`]: which of its problems the user's hooks heard of.
 //! - [`rights`]: what an agent may do with one that sends beyond its session.
@@ -26,6 +27,7 @@ mod book;
 mod check;
 mod delivery;
 mod due;
+mod lane;
 mod limits;
 mod record;
 mod rights;

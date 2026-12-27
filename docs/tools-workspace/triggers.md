@@ -52,6 +52,35 @@ rho triggers add issues "Read each new issue and say what you'd do about it. Cha
   --check 'gh issue list --limit 50 --json url,title --jq ".[] | .url + \" \" + .title"'
 ```
 
+## Open one session for each item
+
+Use `--per-item` when your check reports on several things, such as pull requests, builds or issues, and later news on one should go to the session that already knows it. The first word of each line says which item it is, so `4211 build failed` and later `4211 passed` go to the same session:
+
+```bash
+rho triggers add prs "This pull request changed. Say what is new and what it needs." \
+  --every 10m --per-item \
+  --check 'gh pr list --state all --limit 100 --json number,state,headRefOid,title \
+    --jq ".[] | \"\(.number) \(.state) at \(.headRefOid[:7]): \(.title)\""'
+```
+
+This check prints lines such as:
+
+```text
+4211 OPEN at 3f2a91c: Fix the login page
+4207 MERGED at 90be1d4: Add dark mode
+```
+
+As with any check, what it prints when you add the trigger only counts as seen. When someone then pushes to 4211, its new line opens a session named `prs · 4211`. Its later news goes there too, such as when it is merged. Sessions of different items work side by side.
+
+- **Start each line with an id you control.** If your lines start with `The` or `Build`, that is the item, and all of them go to one session. Rho shows the items when you add the trigger and in the list, such as `2 items: 4211, 4207`. If they are wrong, fix the check, then remove the trigger and add it again. Take line breaks out of text others wrote, or its second line counts as an item of its own.
+- **All items share the [daily limit](#let-one-run-more-often).** Each time a session gets news, that is one run. Lines beyond the limit wait, and the list says how many, such as `12 lines waiting`. They are sent once there are runs again, if the check still prints them, so let it print more than a busy day brings.
+- **Rho keeps up to 200 items.** After that, the one that was quiet for longest makes room. Its session stays, but its next line opens a new one.
+- **Changing the folder, agent or permission mode starts over** with new sessions for all items.
+
+To send the lines yourself, leave out the check and the schedule, and pipe them to `rho triggers run prs --stdin`. Then all of them are sent or none.
+
+`--per-item` doesn't go with `--session` or [`--once`](#run-once).
+
 ## Write a check
 
 - **Print one line for each thing worth telling, with an id in it**, such as a URL. A line is new if the check hasn't printed it lately: Rho remembers the last 2,000 different lines. A line with the current time in it is always new.
@@ -102,11 +131,11 @@ rho triggers add morning "Summarize what changed in this repository since yester
 
 Both are only for a trigger whose runs get a new session, and the list shows them, such as `in Plan`. An agent that a project defines itself can't be named. A mode holds Rho's own tools, not [those of MCP servers](/integrations/mcp#what-holds-these-tools): Plan doesn't keep a server's tool from changing something.
 
-Older versions of Rho can't run or edit **any** triggers while one names an agent or mode, or was added by an agent for new sessions. Pausing it keeps this protection. Use the newer Rho to remove or replace those triggers before downgrading.
+Older versions of Rho can't run or edit **any** triggers while one names an agent or mode, [opens one session for each item](#open-one-session-for-each-item), or was added by an agent for new sessions. Pausing it keeps this protection. Use the newer Rho to remove or replace those triggers before downgrading.
 
 ## Watch them
 
-`/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started, `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list. A trigger an agent added says so last, such as `added by session 3f2a91c0`. One that an agent added from its shell before Rho recorded this shows nothing, as yours do.
+`/triggers` lists the triggers of every project. `Enter` opens the selected one's session, or the one its last run started. For one with a [session for each item](#open-one-session-for-each-item), the list shows how many items it has, the latest three, and how many need you, and `Enter` opens the session that most needs a look. `r` runs it, `p` pauses or resumes it, and `d` deletes it once you confirm. `rho triggers` prints the same list. A trigger an agent added says so last, such as `added by session 3f2a91c0`. One that an agent added from its shell before Rho recorded this shows nothing, as yours do.
 
 | Shown | Meaning |
 | --- | --- |
@@ -132,7 +161,7 @@ Deleting a session deletes the triggers that run in it and those its agent added
 
 A check asks for the same permission as running its command would, when the trigger is added or changed, so plan mode refuses it. A trigger that runs in another session, or in new ones, asks for what [starting or prompting a session](/sessions#starting-and-driving-other-sessions) does, by the same rules. Either request says when the trigger runs and its name, such as `Every hour, as trigger issues`, and shows its prompt: as the text to send, or, for a check, in quotes at the end. Allowing the same command or prompt for the session doesn't allow the trigger. Running or resuming one asks again.
 
-An agent may always pause or remove a trigger that runs in its session, that it added, or whose latest run went to its session, so "until CI is green" works. Pausing or removing any other asks for permission to act on the session it runs in, or on sessions in its folder, and plan mode refuses it. The request says that nothing is sent or started. Allowing that doesn't allow a run.
+An agent may always pause or remove a trigger that runs in its session, that it added, or whose latest run went to its session, so "until CI is green" works. The last doesn't count for a trigger with a [session for each item](#open-one-session-for-each-item), as stopping it would stop the other items too. Pausing or removing any other asks for permission to act on the session it runs in, or on sessions in its folder, and plan mode refuses it. The request says that nothing is sent or started. Allowing that doesn't allow a run.
 
 A trigger an agent adds with `rho triggers` in its shell is that agent's too. Rho names the session to the commands of every session the [daemon](/daemon) runs, as `RHO_SESSION_ID`, and `rho triggers` passes that on. So adding, changing, pausing or resuming a trigger there has the limits the session has: the folders it may work in, how deep it may start sessions, and whether it may reach others. The same goes for the check of a trigger an agent added. The commands you run yourself, with `!` or in a terminal, have no `RHO_SESSION_ID`, and count as yours. So does what the agent of a `rho run` without `--detach` adds, which runs in your own terminal.
 
