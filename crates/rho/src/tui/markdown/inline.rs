@@ -20,6 +20,10 @@ use super::{
 
 const STRIKE: &str = "~~";
 
+/// Starts the target of a link to a session, which its id follows (see
+/// `docs/protocol.md`, "Links to sessions").
+const SESSION_LINK: &str = "rho:session/";
+
 /// `line`'s inline Markdown as styled segments. `linker` links workspace
 /// paths in prose and in code spans that hold nothing but a path; links,
 /// images, emphasis, and math stay as they are.
@@ -84,9 +88,14 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                 if start > 0 {
                     push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
-                segments.push(LinkedRun::plain(label, Theme::text()));
-                segments.push(LinkedRun::plain(": ".to_string(), Theme::text()));
-                segments.push(LinkedRun::plain(target, Theme::markdown_link()));
+                if target.starts_with(SESSION_LINK) {
+                    // Its id says nothing to a person.
+                    segments.push(LinkedRun::plain(label, Theme::markdown_link()));
+                } else {
+                    segments.push(LinkedRun::plain(label, Theme::text()));
+                    segments.push(LinkedRun::plain(": ".to_string(), Theme::text()));
+                    segments.push(LinkedRun::plain(target, Theme::markdown_link()));
+                }
                 rest = &rest[end..];
             }
             Some(MarkdownSpan::RawUrl { start, end }) => {

@@ -33,6 +33,10 @@ fn escape_aware_inline_spans() {
             r"[a\]b](c\)d)",
             vec![("a]b", plain), (": ", plain), ("c)d", link)],
         ),
+        (
+            "[Fix login](rho:session/292a8711) is done",
+            vec![("Fix login", link), (" is done", plain)],
+        ),
         (r"![a\]b](c\)d)", vec![("a]b", plain)]),
         (
             r"\![label](target)",
