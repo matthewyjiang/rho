@@ -12,6 +12,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::Instant,
@@ -163,7 +164,11 @@ where
         .collect::<HashSet<_>>();
 
     let mut before_transaction = Some(before_transaction);
-    let (mut records, mut stale_keys) = (records.into_iter(), stale_keys.into_iter());
+    let mut records = records.into_iter();
+    // A row holds the title and mark, which its transcript may not.
+    let mut stale_keys = stale_keys
+        .into_iter()
+        .filter(|key| !is_unreadable(Path::new(&indexed_files[key].path)));
     loop {
         let mut records: Vec<_> = records.by_ref().take(BATCH).collect();
         let stale_keys: HashSet<_> = stale_keys.by_ref().take(BATCH).collect();
@@ -277,17 +282,27 @@ fn scan_sessions(
                 else {
                     continue;
                 };
-                scan_workspace_dir(
+                let read = scan_workspace_dir(
                     &workspace_dir,
                     &workspace_key,
                     |_| true,
                     is_current,
                     &mut scanned,
-                )?;
+                );
+                // One folder must not keep the others from being listed.
+                if let Err(error) = read {
+                    tracing::warn!("could not read the sessions of {workspace_key}: {error:#}");
+                }
             }
         }
     }
     Ok(scanned)
+}
+
+/// Whether something other than its absence keeps `transcript` from being read.
+fn is_unreadable(transcript: &Path) -> bool {
+    fs::File::open(transcript)
+        .is_err_and(|error| !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
 }
 
 /// Which of `keys` have a transcript on disk, reading only those sessions'

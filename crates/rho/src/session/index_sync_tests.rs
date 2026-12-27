@@ -20,7 +20,9 @@ use super::{
     list::{one_row_per_file, read_unsorted, SQL_SORTS},
     list_all_sessions, list_workspace_sessions, matching_session_paths,
     matching_sessions_any_workspace, migrate_index, open_index, open_spelled,
-    reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
+    reconcile::{
+        apply_reconciliation_updates, fill, is_filled, reconcile_sessions_with_hook, ReconcileScope,
+    },
     summaries_matching_id_prefix, sync_workspace, RootSpelling, BEFORE_FILE_CHECK,
 };
 
@@ -840,6 +842,85 @@ fn a_home_moved_under_an_open_index_keeps_its_titles() {
         .map(|session| session.title)
         .collect::<Vec<_>>();
     assert_eq!(titles, [Some("kept".to_owned())]);
+}
+
+// Covers: what can't be read is no evidence that a session was deleted, whose
+// title only the row holds, and keeps no other session from being listed, also
+// in an index not filled yet. What is gone loses its row.
+// Owner: session index reconciliation
+#[cfg(unix)]
+#[test]
+fn only_a_session_that_is_gone_loses_its_row() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // SAFETY: geteuid takes nothing and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        // Root reads every file.
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let set_mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let saved = [
+        "shut workspace",
+        "shut session",
+        "shut file",
+        "gone",
+        "gone workspace",
+    ]
+    .map(|id| {
+        let cwd = TempDir::new().unwrap();
+        let legacy = write_test_session(root.path(), cwd.path(), id, 10, "prompt");
+        let dir = legacy.with_extension("");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        fs::rename(legacy, &file).unwrap();
+        sync_workspace(root.path(), cwd.path()).unwrap();
+        super::set_title(root.path(), cwd.path(), id, id).unwrap();
+        (cwd, dir, file)
+    });
+    let [(_, in_shut, _), (_, shut_session, _), (_, _, shut_file), (_, gone, _), (_, in_gone, _)] =
+        &saved;
+    let locked = [in_shut.parent().unwrap(), shut_session, shut_file];
+    // Its row is behind, so the check wants to read it.
+    fs::write(shut_file, "changed").unwrap();
+    fs::remove_dir_all(gone).unwrap();
+    fs::remove_dir_all(in_gone.parent().unwrap()).unwrap();
+    let new = TempDir::new().unwrap();
+    write_test_session(root.path(), new.path(), "new", 20, "prompt");
+
+    for path in locked {
+        set_mode(path, 0o000);
+    }
+    let checked = fill(root.path());
+    // So the temporary folder can be removed.
+    for path in locked {
+        set_mode(path, 0o700);
+    }
+
+    assert!(checked.unwrap());
+    assert!(is_filled(&open_spelled(root.path()).unwrap()).unwrap());
+    let index = open_index(root.path()).unwrap();
+    let connection = index.lock().unwrap();
+    let mut rows = connection
+        .prepare("select id, title from sessions order by id")
+        .unwrap();
+    let rows = rows
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()
+        .unwrap();
+    let kept = |id: &str| (id.to_owned(), Some(id.to_owned()));
+    let new = ("new".to_owned(), None);
+    assert_eq!(
+        rows,
+        [
+            new,
+            kept("shut file"),
+            kept("shut session"),
+            kept("shut workspace")
+        ]
+    );
 }
 
 // Covers: cross-project list must index never-synced workspace dirs
