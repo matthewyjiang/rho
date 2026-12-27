@@ -85,16 +85,72 @@ pub(super) async fn collect(
     cancellation: &CancellationToken,
     events: &mpsc::Sender<RunEvent>,
 ) -> Result<Collected, Error> {
-    let session_id = core.id();
-    let Some(source) = &runtime.boundary_inputs else {
-        return Ok(Collected::Empty);
-    };
+    let reply = ask(runtime, core, run_id, boundary, cancellation, events).await?;
+    take(reply, core, run_id, history, cancellation, events).await
+}
+
+/// Asks before an end-turn response commits. The host may hold this checkpoint
+/// open while background work the turn waits for still runs, so a steer makes
+/// the run leave it. The steer applies at once: withdrawn later, it would leave
+/// the next step nothing new to send.
+pub(super) async fn collect_before_completion(
+    runtime: &Rho,
+    core: &SessionCore,
+    run_id: &RunId,
+    history: &mut Vec<Message>,
+    control: &mut RunControl<'_>,
+) -> Result<Collected, Error> {
+    let boundary = crate::InputBoundary::BeforeCompletion;
+    let (cancellation, events) = (control.cancellation, control.events);
     let reply = tokio::select! {
         biased;
-        () = cancellation.cancelled() => return Err(Error::Cancelled),
-        () = events.closed() => return Err(Error::Interrupted { message: "run event consumer disconnected".into(), source: None }),
-        reply = source.request(session_id, run_id, boundary) => reply?,
+        reply = ask(runtime, core, run_id, boundary, cancellation, events) => Some(reply?),
+        () = accept_until_staged(control.commands, control.steering) => None,
     };
+    if let Some(reply) = reply {
+        let taken = take(reply, core, run_id, history, cancellation, events);
+        let taken = accepting_commands(control.commands, control.steering, taken).await?;
+        // A steer that arrived with the reply applies too.
+        drain_commands(control.commands, control.steering);
+        if !control.steering.has_staged() {
+            return Ok(taken);
+        }
+    }
+    apply_staged_steering(control.steering, history, events, cancellation).await?;
+    Ok(Collected::Applied)
+}
+
+async fn ask(
+    runtime: &Rho,
+    core: &SessionCore,
+    run_id: &RunId,
+    boundary: crate::InputBoundary,
+    cancellation: &CancellationToken,
+    events: &mpsc::Sender<RunEvent>,
+) -> Result<BoundaryReply, Error> {
+    let Some(source) = &runtime.boundary_inputs else {
+        let (accepted, _) = tokio::sync::oneshot::channel();
+        return Ok(BoundaryReply::Respond {
+            input: None,
+            accepted,
+        });
+    };
+    tokio::select! {
+        biased;
+        () = cancellation.cancelled() => Err(Error::Cancelled),
+        () = events.closed() => Err(Error::Interrupted { message: "run event consumer disconnected".into(), source: None }),
+        reply = source.request(core.id(), run_id, boundary) => reply,
+    }
+}
+
+async fn take(
+    reply: BoundaryReply,
+    core: &SessionCore,
+    run_id: &RunId,
+    history: &mut Vec<Message>,
+    cancellation: &CancellationToken,
+    events: &mpsc::Sender<RunEvent>,
+) -> Result<Collected, Error> {
     let (input, accepted) = match reply {
         BoundaryReply::Respond { input, accepted } => (input, accepted),
         BoundaryReply::FinishAfterTool(id) => return Ok(Collected::FinishAfterTool(id)),
@@ -117,7 +173,7 @@ pub(super) async fn collect(
         events,
         cancellation,
         RunEvent::BoundaryInputApplied {
-            session_id: session_id.clone(),
+            session_id: core.id().clone(),
             run_id: run_id.clone(),
             input,
         },

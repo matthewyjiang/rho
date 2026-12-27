@@ -10,9 +10,10 @@ pub enum InputBoundary {
     /// Before a provider request, after the preceding tool batch has settled.
     BeforeProvider,
     /// Before committing an end-turn response. An empty reply closes this run's
-    /// delivery window; later arrivals belong to the host's idle queue. The run
-    /// takes steering while the host holds this checkpoint open, and a steer it
-    /// took there still applies, at one more provider step.
+    /// delivery window; later arrivals belong to the host's idle queue. A steer
+    /// makes the run leave this checkpoint, unanswered, for one more provider
+    /// step. A host that holds it open for work of its own must therefore also
+    /// wait for the run's next request.
     BeforeCompletion,
 }
 
@@ -103,7 +104,8 @@ impl BoundaryInputRequest {
     /// This lets a host hold its publication gate through the reply send, then
     /// release that gate before awaiting acceptance.
     ///
-    /// Returns false if the run disappeared or was cancelled before acceptance.
+    /// Returns false if the run disappeared, was cancelled or left the checkpoint
+    /// for a steer before acceptance.
     /// Keep the drained batch reserved until this returns; restore it on false.
     /// Do not race this future against other host work after sending the reply.
     /// The runtime checkpoints nonempty input into `Session::history` before
@@ -114,8 +116,8 @@ impl BoundaryInputRequest {
     ///
     /// For `BeforeCompletion`, sending `None` is the finalization handoff. The
     /// host must leave arrivals after its collection snapshot for the next run.
-    /// A steer the run took while the host held this checkpoint open still
-    /// applies at one more provider step, so keep serving until the run ends.
+    /// A steer that comes with the reply still applies at one more provider step,
+    /// so keep serving until the run ends.
     ///
     /// Accepted input enters history as
     /// [`crate::model::Message::BoundaryInput`], not human input, and the run
