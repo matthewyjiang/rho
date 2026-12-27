@@ -349,8 +349,8 @@ It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and 
 
 ### Regenerate the docs TUI proof plate
 
-Dark and light proof plates are captured from one matrix-mode PTY session (not
-hand-drawn), then rendered with two SVG palettes:
+Dark and light proof plates are captured from matrix-mode PTY sessions (not
+hand-drawn), the dark one in the `rho-blue` theme:
 
 - dark (README + site): `docs/assets/rho-ui-demo.svg` and `docs/public/assets/rho-ui-demo.svg`
 - light (site only): `docs/public/assets/rho-ui-demo-light.svg`

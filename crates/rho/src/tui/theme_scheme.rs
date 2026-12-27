@@ -364,6 +364,18 @@ const BUILTIN_SCHEMES: &[BuiltinSpec] = &[
             "#4f525e", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2", "#ffffff",
         ],
     },
+    // The website's dark palette, `docs/src/theme/tokens.css`. Cyan is its
+    // periwinkle, as Rho draws its accent in cyan.
+    BuiltinSpec {
+        id: "rho-blue",
+        name: "Rho Blue",
+        background: "#1e1e2d",
+        foreground: "#fffaf3",
+        ansi: [
+            "#393949", "#ff8f94", "#8adcb0", "#ffca9c", "#8fb0ff", "#cbb0fa", "#a8bcff", "#dedcec",
+            "#a09eb8", "#ffb3b5", "#aee8c9", "#ffdcbd", "#b9caff", "#dfcdfd", "#c6d3ff", "#fffaf3",
+        ],
+    },
 ];
 
 fn builtin_schemes() -> Vec<ColorScheme> {
