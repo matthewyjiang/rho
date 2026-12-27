@@ -32,7 +32,7 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 
 A daemon keeps a connection up with each machine linked with it, dialing the other's bridge whenever the two aren't connected, and takes the connections a linked machine dials through its own bridge ([Staying connected](/mesh#staying-connected)). Its log says when each linked machine comes online and goes offline. When it stops, and on Linux and macOS before its machine sleeps, it tells each linked machine it is connected to, which then lists it asleep or stopped rather than unreachable. The bridge hands the daemon each connection a linked machine dialed with a key the daemon mints each time it starts, in `daemon/reverse.key` in the rho home.
 
-Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
+Stopping the daemon also ends the commands and background processes your sessions started, with [what those started](/tools-workspace/background-processes#what-ends-with-a-command). If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
 On Linux and macOS, a stop or restart waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before the next daemon starts. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
 
