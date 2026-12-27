@@ -146,6 +146,19 @@ impl PairWith {
     }
 }
 
+/// The `Host` names the bridge whose own service rho wrote as `text` allows.
+/// Each manager's file sets its arguments apart by quotes, spaces or tags.
+pub(super) fn allowed_hosts(text: &str) -> Vec<String> {
+    let mut words = text
+        .split(|c: char| c.is_whitespace() || "\"<>&;".contains(c))
+        .filter(|word| !matches!(*word, "" | "string" | "/string" | "quot"));
+    let mut hosts = Vec::new();
+    while words.by_ref().any(|word| word == "--allow-host") {
+        hosts.extend(words.next().map(str::to_owned));
+    }
+    hosts
+}
+
 /// What the service runs `rho daemon start` with: the `rho` program and the
 /// variables it sets.
 #[derive(Clone, Debug, PartialEq, Eq)]

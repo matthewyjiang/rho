@@ -601,23 +601,36 @@ fn remove_service(service: &ServiceFiles, installed: &Installed) -> anyhow::Resu
 }
 
 /// `rho daemon service on` and `off`.
-pub(crate) fn service(command: &DaemonServiceCommand) -> anyhow::Result<()> {
+pub(crate) async fn service(command: DaemonServiceCommand) -> anyhow::Result<()> {
     let (service, home) = bridge_service()?;
     let installed = Installed::of(&service)?;
     let unit = service.unit;
     match (command, &installed) {
         (_, Installed::ByHand) => Err(InstallFailed::ByHand(service.definition.clone()))?,
-        (_, Installed::Bridge(_)) => anyhow::bail!(
-            "{unit} runs the bridge alone, as an earlier rho set it up; `rho daemon bridge setup`, with the flags you gave it then, replaces it with the service that keeps all of Rho running, and `rho daemon bridge remove` removes it"
-        ),
-        (DaemonServiceCommand::On, Installed::Absent | Installed::Rho) => {
-            let text = service_text(&service, &home)?;
-            keep_running(&service, &text)?;
+        (DaemonServiceCommand::On, _) => {
+            if let Installed::Bridge(text) = &installed {
+                let PairWith { url, listen } = installed.pair_with()?;
+                let plan = Plan {
+                    listen,
+                    allow_hosts: setup_service::allowed_hosts(text),
+                    url,
+                };
+                // Its tokens' store, whether or not it runs now.
+                let ran = bridge_store::recorded(&DaemonPaths::of_this_process()?.state_dir)?;
+                let store = store_to_name(ran.map(|bridge| bridge.backend)).await?;
+                turn_on(&service, &home, &plan, store).await?;
+                println!("the daemon serves the bridge on {listen} now, in place of a process of its own; devices and linked machines connect again by themselves");
+            } else {
+                keep_running(&service, &service_text(&service, &home)?)?;
+            }
             if let Some(note) = keep_running_after_logout(&service).note() {
                 eprintln!("{note}");
             }
             println!("{unit} keeps Rho running: it starts the daemon after a reboot, and checks every minute that it runs");
         }
+        (DaemonServiceCommand::Off, Installed::Bridge(_)) => anyhow::bail!(
+            "{unit} runs the bridge an earlier rho set up; `rho daemon bridge remove` removes it"
+        ),
         (DaemonServiceCommand::Off, Installed::Absent) => println!("no service to turn off"),
         (DaemonServiceCommand::Off, Installed::Rho) => {
             remove_service(&service, &installed)?;

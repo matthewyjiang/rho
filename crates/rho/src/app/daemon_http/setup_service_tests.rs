@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
+use super::{allowed_hosts, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
@@ -169,4 +169,21 @@ fn an_earlier_bridges_service_says_where_clients_pair() {
         });
         assert_eq!(pairs, expected, "{text:?}");
     }
+}
+
+// Covers: the `Host` names a moved bridge allows are those its own service
+// had, from the file of each manager as an earlier rho wrote it.
+// Owner: service file (pure).
+#[test]
+fn an_earlier_bridges_hosts_are_read_from_its_service() {
+    let files = [
+        r#"ExecStart="/usr/bin/rho" "daemon" "serve" "--http" "[::1]:8766" "--allow-host" "devbox" "--allow-host" "[fd00::1]:443""#,
+        "<string>--allow-host</string>\n    <string>devbox</string>\n    <string>--allow-host</string>\n    <string>[fd00::1]:443</string>\n  </array>",
+        "<Arguments>--headless cmd.exe /s /c &quot;rho daemon serve --allow-host devbox --allow-host [fd00::1]:443&quot;</Arguments>",
+    ];
+    assert_eq!(
+        files.map(allowed_hosts),
+        [(); 3].map(|()| vec!["devbox".to_owned(), "[fd00::1]:443".to_owned()])
+    );
+    assert!(allowed_hosts("ExecStart=\"rho\" \"daemon\" \"serve\"").is_empty());
 }
