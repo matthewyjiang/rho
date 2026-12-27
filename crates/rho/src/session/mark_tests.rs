@@ -37,8 +37,8 @@ fn listed(root: &Path, cwd: &Path) -> SessionSummary {
 
 /// Asks for `asked` as session [`ID`]'s mark; `None` clears it.
 fn mark(root: &Path, cwd: &Path, asked: Option<NewMark>) -> MarkChange {
-    change_mark(root, &workspace_key(cwd), ID, |_, now| {
-        asked.map(|mark| mark.at(now))
+    change_mark(root, &workspace_key(cwd), ID, |before, now| {
+        asked.map(|mark| mark.at(before.as_ref(), now))
     })
     .unwrap()
 }
@@ -100,16 +100,16 @@ fn a_mark_is_listed_and_leaves_the_rest_of_the_session_as_it_was() {
             (
                 None,
                 SessionSummary {
-                    mark: done.after,
+                    mark: done.after.clone(),
                     ..saved
                 }
             ),
             MarkChange {
                 before: done.after,
-                after: snooze,
+                after: snooze.clone(),
             },
             SessionSummary {
-                mark: snooze,
+                mark: snooze.clone(),
                 ..later.clone()
             },
             MarkChange {
@@ -117,6 +117,47 @@ fn a_mark_is_listed_and_leaves_the_rest_of_the_session_as_it_was() {
                 after: None,
             },
             later,
+        )
+    );
+}
+
+// Covers: moving a pinned session taken for pinning it again, which puts it
+// on top for an older client; and one pinned again after the person put it
+// away going back to its old place instead of on top.
+// Owner: session store.
+#[test]
+fn a_moved_session_stays_pinned_since_then_until_it_is_pinned_anew() {
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (root, cwd) = (root.path(), cwd.path());
+    save(root, cwd, SAVED_AT, &["first"]);
+    listed(root, cwd);
+    let place = Some(Place::since(SAVED_AT, ID));
+    let long_pinned = SessionMark::Pinned {
+        at: SAVED_AT,
+        place: None,
+    };
+    change_mark(root, &workspace_key(cwd), ID, |_, _| Some(long_pinned)).unwrap();
+
+    let moved = NewMark::Pinned {
+        place: place.clone(),
+    };
+    mark(root, cwd, Some(moved));
+    let after_move = listed(root, cwd).mark;
+    mark(root, cwd, Some(NewMark::Done));
+    mark(root, cwd, Some(NewMark::Pinned { place: None }));
+    let Some(SessionMark::Pinned { at, place: anew }) = listed(root, cwd).mark else {
+        panic!("the session is pinned");
+    };
+
+    assert_eq!(
+        (after_move, at > SAVED_AT, anew),
+        (
+            Some(SessionMark::Pinned {
+                at: SAVED_AT,
+                place
+            }),
+            true,
+            None
         )
     );
 }
@@ -187,7 +228,12 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
     // (mark, last turn moved at, put away, done)
     let cases = [
         (None, SAVED_AT, false, false),
-        (Some(NewMark::Pinned), SAVED_AT, false, false),
+        (
+            Some(NewMark::Pinned { place: None }),
+            SAVED_AT,
+            false,
+            false,
+        ),
         (Some(NewMark::Snoozed { until: later }), later, true, false),
         (
             Some(NewMark::Snoozed { until: SAVED_AT }),
@@ -199,7 +245,7 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
         (Some(NewMark::Done), later, false, false),
     ];
     for (asked, moved_at, put_away, done) in cases {
-        mark(&root, cwd, asked);
+        mark(&root, cwd, asked.clone());
         assert_eq!(
             (
                 Session::is_put_away(home.path(), ID, moved_at, None).unwrap(),
@@ -247,20 +293,27 @@ fn a_finished_session_shows_as_done_unless_the_person_set_it_apart() {
     const ACTIVE_AT: u64 = 1_030;
     let finished = Some(1_000_500);
     let done = Some(Done { at: ACTIVE_AT });
+    let pinned = Some(Pinned {
+        at: 900,
+        place: Some(Place::since(900, ID)),
+    });
     let cases = [
-        (None, done),
-        (Some(Done { at: 900 }), done),
-        (Some(Kept { at: 999 }), done),
+        (None, done.clone()),
+        (Some(Done { at: 900 }), done.clone()),
+        (Some(Kept { at: 999 }), done.clone()),
         (Some(Kept { at: 1_000 }), Some(Kept { at: 1_000 })),
         (Some(Snoozed { until: 999 }), done),
         (
             Some(Snoozed { until: 1_001 }),
             Some(Snoozed { until: 1_001 }),
         ),
-        (Some(Pinned { at: 900 }), Some(Pinned { at: 900 })),
+        (pinned.clone(), pinned),
     ];
     for (saved, expected) in cases {
-        assert_eq!(SessionMark::shown(saved, finished, ACTIVE_AT), expected);
-        assert_eq!(SessionMark::shown(saved, None, ACTIVE_AT), saved);
+        assert_eq!(
+            SessionMark::shown(saved.clone(), finished, ACTIVE_AT),
+            expected
+        );
+        assert_eq!(SessionMark::shown(saved.clone(), None, ACTIVE_AT), saved);
     }
 }

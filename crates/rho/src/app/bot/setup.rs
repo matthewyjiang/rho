@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
 use rho_protocol::{
-    BotAccount, BotFace, BotLevel, BotServer, BotState, BotVisibleChannel, SecretValue,
+    BotAccount, BotFace, BotLevel, BotServer, BotState, BotVisibleChannel, Place, SecretValue,
 };
 
 use super::{
@@ -67,7 +67,7 @@ impl Bots {
 
     /// Adds a bot that lives in Rho alone.
     pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
-        let bot = Bot::new(name_of_bot(name)?, known(face)?);
+        let bot = Bot::new(name_of_bot(name)?, known(face)?, self.id());
         let directory = self.directory();
         let _creating = directory
             .as_ref()
@@ -85,8 +85,14 @@ impl Bots {
         Ok(self.shown())
     }
 
-    /// Gives the bot `name`, `face` or both.
-    pub(crate) fn set(&self, name: Option<&str>, face: Option<BotFace>) -> Result<(), Refused> {
+    /// Gives the bot what is there of `name`, `face` and its `place` among
+    /// the bots.
+    pub(crate) fn set(
+        &self,
+        name: Option<&str>,
+        face: Option<BotFace>,
+        place: Option<Place>,
+    ) -> Result<(), Refused> {
         let name = name.map(name_of_bot).transpose()?;
         let face = face.map(known).transpose()?;
         self.change(|record, _| {
@@ -96,6 +102,9 @@ impl Bots {
             }
             if let Some(face) = face {
                 bot.face = face;
+            }
+            if place.is_some() {
+                bot.place = place;
             }
             Ok(())
         })
@@ -150,9 +159,9 @@ impl Bots {
             .and_then(|saved| saved)
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
         let saved = self.change(|record, _| {
-            let bot = record
-                .bot
-                .get_or_insert_with(|| Bot::new(cleaned(&account.username), BotFace::default()));
+            let bot = record.bot.get_or_insert_with(|| {
+                Bot::new(cleaned(&account.username), BotFace::default(), self.id())
+            });
             let discord = bot.discord.get_or_insert_with(|| Discord {
                 application: app.id,
                 account: account.id,

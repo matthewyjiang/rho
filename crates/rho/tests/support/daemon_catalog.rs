@@ -23,7 +23,7 @@ use rho_protocol::{
         SessionListDetailed, SessionMarkMethod, SessionNew, SessionRename,
     },
     Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobKind, JobListParams,
-    NewSessionMark, Notifications, RpcError, SessionAttachParams, SessionCancelParams,
+    NewSessionMark, Notifications, Place, RpcError, SessionAttachParams, SessionCancelParams,
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
     SessionRenameParams, SessionRenameResponse, SessionSetup, SessionSummary,
@@ -248,6 +248,55 @@ async fn the_list_holds_every_workspace_or_one() {
             ErrorCode::InvalidParams,
             "limit 1001 is over the session list's page limit (MAX_PAGE_SIZE = 1000)",
         ))
+    );
+}
+
+// Covers: an attached client that never hears a pinned session was moved, as
+// its mark reads the same; a place left out of the list; and a place sent
+// with another mark dropped without a word rather than refused.
+// Owner: daemon session catalog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pinned_sessions_place_is_listed_and_only_a_pinned_one_has_one() {
+    let sandbox = Sandbox::new();
+    let (_daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let place = Place::since(1_792_133_980, session.as_str());
+    let pin = SessionMarkParams::new(session.clone(), Some(NewSessionMark::Pinned));
+    let pinned = call::<SessionMarkMethod>(&client, &pin).await.unwrap();
+    let (_watcher, mut notifications) = follow(&sandbox, &session).await;
+
+    let to_place = SessionMarkParams::pinned_at(session.clone(), place.clone());
+    let moved = call::<SessionMarkMethod>(&client, &to_place).await.unwrap();
+    let told = next_notification(&mut notifications, |notification| match notification {
+        DaemonNotification::SessionEvent(params) => match params.event {
+            SessionEvent::MarkChanged { mark } => Some(mark),
+            _ => None,
+        },
+        notification => panic!("expected the session's events, got {notification:?}"),
+    })
+    .await;
+    let mut refused = Vec::new();
+    for mark in [Some(NewSessionMark::Kept), None] {
+        let mut params = to_place.clone();
+        params.mark = mark;
+        let error = call::<SessionMarkMethod>(&client, &params).await.err();
+        refused.push(error.and_then(|error| error.error_code()));
+    }
+    let listed = call::<SessionListDetailed>(&client, &SessionListParams::default())
+        .await
+        .unwrap();
+    let listed: Vec<_> = (listed.sessions.into_iter())
+        .map(|row| (row.mark, row.place))
+        .collect();
+
+    assert_eq!(
+        (&moved.mark, &told, refused, listed),
+        (
+            &pinned.mark,
+            &pinned.mark,
+            vec![Some(ErrorCode::InvalidParams); 2],
+            vec![(pinned.mark.clone(), Some(place))]
+        )
     );
 }
 

@@ -644,6 +644,15 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor ignores the fields, so a client tells one
     /// that takes them by this name until then.
     TriggerAgentAndMode,
+    /// It keeps where the person put a pinned session among the pinned ones
+    /// ([`super::SessionMarkParams::place`]) and a bot among the bots
+    /// ([`super::BotSetParams::place`]). An earlier daemon ignores both, so a
+    /// client sends either only once the daemon names this.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the CustomOrder feature gate; every daemon keeps the person's order.
+    CustomOrder,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

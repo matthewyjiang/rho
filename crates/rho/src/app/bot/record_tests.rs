@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
+use uuid::Uuid;
 
 use super::{
     Account, AccountId, ApplicationId, Ask, At, Bot, BotFace, BotPlace, Channel, ChannelId,
@@ -132,7 +133,7 @@ fn only_its_own_session_is_a_talk() {
         session: "channel".to_owned(),
         ..Default::default()
     });
-    let mut pip = Bot::new("Pip".to_owned(), BotFace::default());
+    let mut pip = Bot::new("Pip".to_owned(), BotFace::default(), Uuid::new_v4());
     pip.chat = Some("chat".to_owned());
     pip.discord = Some(discord);
     let record = Record {

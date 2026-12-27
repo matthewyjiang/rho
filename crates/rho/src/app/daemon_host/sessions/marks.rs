@@ -55,18 +55,18 @@ impl Sessions {
         let id = parse_session(&params.session)?;
         let _telling = self.telling_marks.lock(&id).await;
         // Clearing the mark of a finished session puts it back.
-        let asked = match params.mark.map(new_mark).transpose()? {
+        let asked = match new_mark(params.mark, params.place)? {
             None => self.finished_at(&id).map(|_| NewMark::Kept),
             asked => asked,
         };
         let (rho_home, saved) = (self.rho_home.clone(), id.clone());
         let change = store_blocking("save the session's mark", move || {
-            let mark = |_, now| asked.map(|mark| mark.at(now));
+            let mark = |before: Option<_>, now| asked.map(|mark| mark.at(before.as_ref(), now));
             StoredSession::change_mark_of(&rho_home, saved.as_str(), mark)
         });
         let change = change.await?.ok_or_else(|| not_found(&id))?;
         if change.before != change.after {
-            self.tell_mark(&id, change.after);
+            self.tell_mark(&id, change.after.clone());
         }
         Ok(wire::SessionMarkResponse::new(
             change.after.map(mark_to_wire),
@@ -371,27 +371,35 @@ pub(super) fn lists_changed() {
 }
 
 /// The mark `rho/session/mark` asks for, which the store stamps.
-fn new_mark(mark: wire::NewSessionMark) -> Result<NewMark, RpcError> {
-    match mark {
-        wire::NewSessionMark::Done => Ok(NewMark::Done),
-        wire::NewSessionMark::Snoozed { until } => Ok(NewMark::Snoozed { until }),
-        wire::NewSessionMark::Pinned => Ok(NewMark::Pinned),
-        wire::NewSessionMark::Kept => Ok(NewMark::Kept),
+/// Only a pinned session has a place.
+fn new_mark(
+    mark: Option<wire::NewSessionMark>,
+    place: Option<wire::Place>,
+) -> Result<Option<NewMark>, RpcError> {
+    let refuse = |why: &str| Err(RpcError::new(ErrorCode::InvalidParams, why));
+    let mark = match (mark, place) {
+        (Some(wire::NewSessionMark::Pinned), place) => NewMark::Pinned { place },
+        (_, Some(_)) => {
+            return refuse("only a pinned session has a place: send `place` with the mark `pinned`")
+        }
+        (None, None) => return Ok(None),
+        (Some(wire::NewSessionMark::Done), None) => NewMark::Done,
+        (Some(wire::NewSessionMark::Snoozed { until }), None) => NewMark::Snoozed { until },
+        (Some(wire::NewSessionMark::Kept), None) => NewMark::Kept,
         // Unreachable: this build's protocol crate decoded it, so it knows
         // every kind; the enum is non-exhaustive for clients.
-        _ => Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "this daemon does not know that kind of mark",
-        )),
-    }
+        (Some(_), None) => return refuse("this daemon does not know that kind of mark"),
+    };
+    Ok(Some(mark))
 }
 
-/// `mark` as `rho/session/list_detailed` and `mark_changed` send it.
+/// `mark` as `rho/session/list_detailed` and `mark_changed` send it, which
+/// leaves out a pinned session's place.
 pub(super) fn mark_to_wire(mark: SessionMark) -> wire::SessionMark {
     match mark {
         SessionMark::Done { at } => wire::SessionMark::Done { at },
         SessionMark::Snoozed { until } => wire::SessionMark::Snoozed { until },
-        SessionMark::Pinned { at } => wire::SessionMark::Pinned { at },
+        SessionMark::Pinned { at, .. } => wire::SessionMark::Pinned { at },
         SessionMark::Kept { at } => wire::SessionMark::Kept { at },
     }
 }

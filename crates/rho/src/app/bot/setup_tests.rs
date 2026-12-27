@@ -179,14 +179,14 @@ async fn a_bot_is_what_its_person_makes_it() {
     assert_eq!(bots.add(&long, BotFace::Cat), Err(too_long));
     let unknown = Err(Refused::UnknownFace);
     assert_eq!(bots.add("Pip", BotFace::Unknown), unknown);
-    assert_eq!(bots.set(Some("Pip"), None), Err(Refused::NoBot));
+    assert_eq!(bots.set(Some("Pip"), None, None), Err(Refused::NoBot));
     assert!(!fake.file().exists());
 
     bots.add(" Pip ", BotFace::Cat).unwrap();
     let another = Err(Refused::AnotherBot("Pip".to_owned()));
     assert_eq!(bots.add("Pop", BotFace::Cat), another);
-    bots.set(None, Some(BotFace::Cloud)).unwrap();
-    let refused = bots.set(Some("Pop"), Some(BotFace::Unknown));
+    bots.set(None, Some(BotFace::Cloud), None).unwrap();
+    let refused = bots.set(Some("Pop"), Some(BotFace::Unknown), None);
     assert_eq!(refused, Err(Refused::UnknownFace));
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     bots.read_app(&bots.api().await.unwrap()).await.unwrap();

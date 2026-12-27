@@ -66,7 +66,7 @@ impl Bots {
         let bot = record.bot.as_ref().map(|bot| {
             let discord = bot.discord.as_ref().map(on_discord);
             let chat = bot.chat.clone().map(SessionId::new);
-            Bot::new(&bot.name, bot.face, chat, discord)
+            Bot::new(&bot.name, bot.face, chat, discord).at_place(bot.place.clone())
         });
         let removal_waits = record.removal.as_ref();
         let removal_waits = removal_waits.and_then(|_| live.removal_failed.clone());

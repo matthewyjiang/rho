@@ -754,7 +754,12 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
+    let place = match &mark {
+        Some(SessionMark::Pinned { place, .. }) => place.clone(),
+        _ => None,
+    };
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
+        .with_place(place)
         .on_engine(engine)
         .with_seen(job.seen)
         .with_parent_address(job.parent_address)

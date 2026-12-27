@@ -342,7 +342,7 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
             let answer =
                 HostInputResponse::new().answer(question.id(), [question.choices()[1].value()]);
             match change {
-                "rename" => first.set(Some("Finch"), None).unwrap(),
+                "rename" => first.set(Some("Finch"), None, None).unwrap(),
                 "relink" => {
                     fake.remove(&first, Part::Channel(CHANNEL)).await;
                     first.add_channel(CHANNEL).await.unwrap();
@@ -351,7 +351,7 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
                 "sibling" => registry
                     .get(other.id())
                     .unwrap()
-                    .set(Some("Finch"), None)
+                    .set(Some("Finch"), None, None)
                     .unwrap(),
                 _ => fake.remove(&first, Part::Whole).await,
             }
