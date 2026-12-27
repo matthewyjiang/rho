@@ -313,9 +313,12 @@ impl Sessions {
             end => end?,
         };
         // The next daemon goes on with one that this one's stop ended.
-        if !self.stopping.is_cancelled() {
-            self.end_work(bot, session, end).await?;
+        if self.stopping.is_cancelled() {
+            bot.work_goes_on(session);
+            return Ok(());
         }
+        let recorded = self.end_work(bot, session, end).await;
+        recorded.inspect_err(|_| bot.work_goes_on(session))?;
         Ok(())
     }
 

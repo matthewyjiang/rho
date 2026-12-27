@@ -936,7 +936,7 @@ fn warn_unsaved<T>(session: &str, told: Result<T, Refused>) {
 impl Started {
     /// How it goes, for the channel's session.
     pub(super) fn state(&self) -> &'static str {
-        match (self.is_over(), self.stop, self.told) {
+        match (self.end_is_settled(), self.stop, self.told) {
             (true, ..) => "ended; you are told how next",
             (false, true, _) => "being stopped",
             (false, false, Told::Yes) => "at work",
@@ -944,7 +944,9 @@ impl Started {
         }
     }
 
-    pub(super) fn is_over(&self) -> bool {
+    /// Whether it takes no stop any more, though its end may not be recorded
+    /// yet.
+    pub(super) fn end_is_settled(&self) -> bool {
         self.ending || self.over.is_some()
     }
 

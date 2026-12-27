@@ -307,37 +307,57 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
 }
 
 // Covers: a stop taken once it was settled how the work ended, which nobody acts
-// on: the channel hears that it is being stopped, and its watches stay
+// on, so its watches stay; or one refused as Rho stops, though the next Rho goes
+// on with the work
 // Owner: daemon bot work
 #[tokio::test]
-async fn work_takes_no_stop_once_it_is_settled_how_it_ended() {
-    let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start().await;
-    let bots = fake.in_channel().await;
-    let sessions = sessions_with(&fake, &bots);
-    let session = load(&sessions, &root, Load::Waking).await;
-    let id = session.id.as_str();
-    sessions
-        .configure(wire::SessionConfigureParams {
-            session: session_to_wire(session.id.clone()),
-            change: wire::SessionChange::PermissionMode {
-                mode: wire::PermissionMode::Supervised,
-            },
-        })
-        .await
-        .unwrap();
-    let _code = approved_work(&fake, &bots, id).await;
-    let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
-    tokio::select! {
-        _ = &mut end => panic!("it ended by itself"),
-        () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
-    }
-    session.cancel_turn();
-    end.await.unwrap();
+async fn work_takes_a_stop_only_while_someone_acts_on_it() {
+    for rho_stops in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let sessions = sessions_with(&fake, &bots);
+        let session = load(&sessions, &root, Load::Waking).await;
+        let id = session.id.as_str();
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
+        let _code = approved_work(&fake, &bots, id).await;
+        let mut end = Box::pin(async {
+            match rho_stops {
+                true => {
+                    sessions
+                        .follow_to_the_end(&bots, id, /*earlier*/ None)
+                        .await
+                }
+                // Up to where its end is to be recorded.
+                false => sessions
+                    .work_ended(&bots, id, /*earlier*/ None)
+                    .await
+                    .map(drop),
+            }
+        });
+        tokio::select! {
+            _ = &mut end => panic!("it ended by itself"),
+            () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+        }
+        match rho_stops {
+            true => sessions.begin_stop(wire::DetachReason::Restarting),
+            false => session.cancel_turn(),
+        }
+        let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+        ended.expect("it goes on").unwrap();
 
-    let late = fake.answering(&bots, 202).stop_work(id);
-    assert!(late.is_err(), "{late:?}");
-    assert!(!bots.work_of(id).unwrap().stop);
+        let stopped = fake.answering(&bots, 202).stop_work(id);
+        assert_eq!(stopped.is_ok(), rho_stops, "{stopped:?}");
+        assert_eq!(bots.work_of(id).unwrap().stop, rho_stops);
+    }
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and
