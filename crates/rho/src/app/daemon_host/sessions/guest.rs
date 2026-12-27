@@ -341,7 +341,6 @@ impl Grant {
             else {
                 return Err(Busy);
             };
-            sessions.background_history.prompted(&session.id);
             session.show_until_titled(&content);
             session.feed.person_prompt(&content);
             (started, message)

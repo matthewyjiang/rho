@@ -8,7 +8,9 @@ use tempfile::TempDir;
 use super::{BackgroundHistory, Sighting};
 use crate::app::lost_processes::LostKind;
 
-// Covers: even the first startup after a crash must wait for a prompt.
+// Covers: work a crash took wakes nobody, in the first daemon after it or a
+// later one, and goes with the turn that newer work a clean restart took
+// starts.
 // Owner: daemon ended-work record.
 #[test]
 fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
@@ -37,12 +39,11 @@ fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
         let next = BackgroundHistory::open(dir.path());
         let inbox = next.lost(&id);
         assert!(!inbox.has_waking());
-        assert!(inbox.take().is_empty());
+        assert_eq!(inbox.subagents().len(), 2);
         let _load = next.load(&id);
         next.begin_stop();
         next.hand_off();
     }
-    // New work in the same session can wake it, without releasing the old results.
     let restarted = BackgroundHistory::open(dir.path());
     let current = restarted.load(&id);
     current.observe(&[child("123abc", BackgroundStatus::Running)]);
@@ -52,15 +53,7 @@ fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
     let next = BackgroundHistory::open(dir.path());
     let inbox = next.lost(&id);
     assert!(inbox.has_waking());
-    let mut fresh = inbox.take();
-    assert_eq!(fresh.subagents().len(), 1);
-    assert_eq!(fresh.subagents()[0].run, "123abc");
-    inbox.commit(&mut fresh);
-    next.prompted(&id);
-    let mut batch = inbox.take();
-    assert_eq!(batch.subagents().len(), 2);
-    inbox.commit(&mut batch);
-    assert!(inbox.take().is_empty());
+    assert_eq!(inbox.take().subagents().len(), 3);
 }
 
 /// A session that lost a task with an earlier daemon.
@@ -98,7 +91,6 @@ fn restart_hands_off_once() {
     assert!(next.sessions_with_lost_tasks().is_empty());
     let inbox = next.lost(&id);
     assert!(!inbox.has_waking());
-    next.prompted(&id);
     assert_eq!(inbox.take().processes().len(), 1);
 }
 

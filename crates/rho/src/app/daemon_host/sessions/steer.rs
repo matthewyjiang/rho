@@ -152,9 +152,6 @@ impl Sessions {
             steer: response,
             turn,
         } = stage(&session, input, written_by, staging).await?;
-        if by_person {
-            self.background_history.prompted(&session.id);
-        }
         tally.count(&self.jobs, &session);
         if let (Some(prompter), Some(turn)) = (&prompter, turn) {
             // A turn that ended since, as one cancelled, owes nothing.

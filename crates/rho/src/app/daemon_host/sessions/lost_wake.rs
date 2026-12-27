@@ -16,7 +16,8 @@
 //! nothing since. A turn the daemon's end cut off is no cancelled one: it is
 //! recorded as interrupted (see `turn`).
 //!
-//! Without a clean handoff the work waits for a person's prompt.
+//! Without a clean handoff the work waits for the session's next turn, as
+//! does what a turn ended without taking.
 
 use std::time::Duration;
 

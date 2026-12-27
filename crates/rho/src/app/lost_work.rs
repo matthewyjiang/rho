@@ -6,9 +6,9 @@
 //! be told of (see `daemon_host::sessions::background_history`). What an
 //! earlier daemon left there waits in the session's [`LostInbox`], and goes
 //! the way every result of a session's background work does (see
-//! `app::boundary_sources`): the next turn takes it at its first boundary,
-//! except that crash and stop results wait for a person's prompt. A clean
-//! restart may wake the session for a task or subagent. Work leaves the
+//! `app::boundary_sources`): the next turn, whoever starts it, takes it at
+//! its first boundary. Only a clean restart may wake the session for a task
+//! or subagent; after a crash or a stop the work is held. Work leaves the
 //! disk once the conversation is saved with it (see [`ReadEnds`]), so a
 //! daemon that ends before then tells it after all.
 //!
@@ -48,7 +48,7 @@ impl LostWork {
         }
     }
 
-    fn set_held(&mut self, value: bool) {
+    pub(crate) fn set_held(&mut self, value: bool) {
         match self {
             Self::Process(process) => process.held = value,
             Self::Subagent(subagent) => subagent.held = value,
@@ -86,7 +86,6 @@ struct Shared {
 #[derive(Default)]
 struct Waiting {
     work: Vec<LostWork>,
-    deferred: Vec<LostWork>,
     /// Those a turn read, until the conversation is saved with them.
     read: Vec<LostWork>,
     may_wake: bool,
@@ -102,7 +101,6 @@ impl LostInbox {
         Self(Arc::new(Shared {
             waiting: Mutex::new(Waiting {
                 work,
-                deferred: Vec::new(),
                 read: Vec::new(),
                 may_wake: false,
             }),
@@ -116,17 +114,6 @@ impl LostInbox {
             .waiting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn defer_until_prompt(&self, work: Vec<LostWork>) {
-        self.waiting().deferred = work;
-    }
-
-    pub(crate) fn prompted(&self) {
-        let mut waiting = self.waiting();
-        let deferred = std::mem::take(&mut waiting.deferred);
-        waiting.work.extend(deferred);
-        waiting.may_wake = false;
     }
 
     /// Whether anything waits for the session's next turn.
@@ -164,15 +151,10 @@ impl LostInbox {
     /// The subagents that wait.
     pub(crate) fn subagents(&self) -> Vec<LostSubagent> {
         let waiting = self.waiting();
-        let subagents =
-            waiting
-                .work
-                .iter()
-                .chain(&waiting.deferred)
-                .filter_map(|work| match work {
-                    LostWork::Subagent(subagent) => Some((**subagent).clone()),
-                    LostWork::Process(_) => None,
-                });
+        let subagents = waiting.work.iter().filter_map(|work| match work {
+            LostWork::Subagent(subagent) => Some((**subagent).clone()),
+            LostWork::Process(_) => None,
+        });
         subagents.collect()
     }
 
@@ -180,9 +162,8 @@ impl LostInbox {
     /// wait.
     pub(crate) fn set_read(&self, subagents: Vec<LostSubagent>) {
         let mut waiting = self.waiting();
-        let Waiting { work, deferred, .. } = &mut *waiting;
         for read in subagents {
-            for work in work.iter_mut().chain(deferred.iter_mut()) {
+            for work in &mut waiting.work {
                 if let LostWork::Subagent(subagent) = work {
                     if subagent.run == read.run {
                         let held = subagent.held;
@@ -206,8 +187,8 @@ impl LostInbox {
         self.waiting().read.append(&mut batch.0);
     }
 
-    /// Whether a client asked that the session's results wait for its next
-    /// turn.
+    /// Whether what waits is left for the session's next turn, waking nobody:
+    /// a client asked that, or a turn ended without taking it.
     pub(crate) fn set_held(&self, held: bool) {
         for work in &mut self.waiting().work {
             work.set_held(held);

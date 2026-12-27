@@ -637,6 +637,10 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Lost work this turn left, as a cancelled one does, starts no turn.
+        if let Some(lost) = self.background.lost_work() {
+            lost.set_held(true);
+        }
         // Before the job says it ended, which lets a trigger's next run start.
         self.background.tell_triggers(&turn, &end);
         // First, so a client that hears of the end has the count that stays.
