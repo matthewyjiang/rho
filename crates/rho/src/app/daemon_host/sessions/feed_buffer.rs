@@ -21,6 +21,9 @@ pub(super) const REPLAY_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 /// replays saved turns from the transcript, so these only let a client that
 /// was away briefly resume from its cursor, and fetch what the transcript
 /// does not keep, such as a `diff`'s whole files.
+//
+// Chosen, not measured. Less only sends more returning clients to their saved
+// entry or a reset, and drops those whole files sooner.
 pub(super) const SAVED_REPLAY_BUFFER_BYTES: usize = 1024 * 1024;
 
 pub(super) struct Buffered {
