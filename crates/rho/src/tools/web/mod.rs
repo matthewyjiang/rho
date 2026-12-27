@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rho_sdk::tool::{Tool as SdkTool, ToolError, ToolErrorKind};
+use rho_sdk::tool::Tool as SdkTool;
 
 mod adapters;
 mod fetch;
@@ -43,20 +43,6 @@ impl Audience {
                 &text,
             ),
         }
-    }
-
-    /// `error` as the model reads it. What went wrong on the way can name the
-    /// owner's search server or an address in their network, or quote a page,
-    /// so a channel hears only that it failed.
-    fn failed(self, error: ToolError) -> ToolError {
-        if self == Self::Owner || error.kind() != ToolErrorKind::Execution {
-            return error;
-        }
-        tracing::warn!(%error, "a web tool failed in a bot channel");
-        ToolError::new(
-            ToolErrorKind::Execution,
-            "That didn't work. Rho's log on the owner's machine says why.",
-        )
     }
 }
 

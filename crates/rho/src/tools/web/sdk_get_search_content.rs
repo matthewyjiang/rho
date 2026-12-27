@@ -26,7 +26,7 @@ impl SdkGetSearchContent {
         let result = self
             .inner
             .execute(args, self.max_output_bytes, String::new())
-            .map_err(|error| self.audience.failed(map_legacy_error(error)))?;
+            .map_err(map_legacy_error)?;
         if result.is_failure() {
             return Err(ToolError::new(ToolErrorKind::Execution, result.content));
         }

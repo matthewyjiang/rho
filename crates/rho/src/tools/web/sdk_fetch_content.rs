@@ -211,14 +211,7 @@ impl FetchPlan {
         let mut items = Vec::with_capacity(self.targets.len());
         for target in self.targets {
             let requested = target.requested().to_owned();
-            // The pages before took time, in which a channel can lose the web.
-            if self.audience == Audience::Channel {
-                target.authorize(context).await?;
-            }
-            let fetched = target
-                .execute(github_client, github_token, context)
-                .await
-                .map_err(|error| self.audience.failed(error))?;
+            let fetched = target.execute(github_client, github_token, context).await?;
             items.push(StoredItem {
                 url: Some(requested),
                 query: self.prompt.clone(),

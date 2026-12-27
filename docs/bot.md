@@ -173,7 +173,7 @@ rho bot web agents on    # let the bot use the web in this channel
 rho bot web agents off
 ```
 
-It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a page or a call to search already under way isn't called back. One such call can hold several searches. What it read stays in the conversation.
+It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a call already under way finishes, which can hold several searches or pages. What it read stays in the conversation.
 
 **What it risks**
 
@@ -187,7 +187,6 @@ It is off for each bot and channel until you turn it on, also after you remove a
 - The bot opens only `http` and `https` pages. It reads no files, folders or videos this way, and clones no repositories.
 - It isn't signed in anywhere as you. From GitHub it reads only what is public.
 - It can't open [private or local addresses](/tools-workspace/web-access#network-safety), also not by a name that leads to one or a redirect. If you set `RHO_SSRF_ALLOW_RANGES`, those addresses are open to it too. An address of this machine that is public isn't recognized as local.
-- When a search or page fails, the bot learns only that it did, so it can't repeat an address in your network. Rho's log says why.
 
 **What the bot is only told**
 
