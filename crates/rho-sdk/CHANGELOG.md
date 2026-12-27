@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.13.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.12.0...rho-sdk-v6.13.0) (2026-12-27)
+
+
+### Features
+
+* **sdk:** add `HostInputRefusal::Unattended`, for a question nobody is there to answer ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+
+
+### Bug Fixes
+
+* **bot:** finish channel work in Auto when nobody is there ([#3175](https://github.com/matthewyjiang/rho/issues/3175)) ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+* **sdk:** keep serving a run after `BoundaryInputRequest::respond` returns false, which can now mean the run left the checkpoint for a steer ([ce1d917](https://github.com/matthewyjiang/rho/commit/ce1d91749e527358ce444d8ed29020a280dc1cdf))
+* **sdk:** let a steer end a turn's wait for background work ([#3152](https://github.com/matthewyjiang/rho/issues/3152)) ([ce1d917](https://github.com/matthewyjiang/rho/commit/ce1d91749e527358ce444d8ed29020a280dc1cdf))
+
 ## [6.12.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.11.0...rho-sdk-v6.12.0) (2026-12-26)
 
 

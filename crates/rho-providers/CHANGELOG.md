@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.23.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.22.1...rho-providers-v3.23.0) (2026-12-27)
+
+
+### Features
+
+* **sdk:** add `HostInputRefusal::Unattended`, for a question nobody is there to answer ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+
+
+### Bug Fixes
+
+* **bot:** finish channel work in Auto when nobody is there ([#3175](https://github.com/matthewyjiang/rho/issues/3175)) ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+* **tui:** never send a steer again that the turn may have read ([#3211](https://github.com/matthewyjiang/rho/issues/3211)) ([56babff](https://github.com/matthewyjiang/rho/commit/56babffe39962ac445e054cf28fb9973986b033b))
+
 ## [3.22.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.22.0...rho-providers-v3.22.1) (2026-12-26)
 
 
