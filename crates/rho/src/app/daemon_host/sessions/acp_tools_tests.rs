@@ -136,10 +136,7 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
     let options = ToolSetOptions::new(capabilities)
         .caller(ToolCaller::ExternalAgent(idle))
         .surfaces(Some(SurfaceHost::default()))
-        .pull_requests(Some(match idle {
-            IdleDelivery::WakeTurn => inbox,
-            IdleDelivery::NextPrompt => inbox.without_wakes(),
-        }))
+        .pull_requests(Some(inbox_for(idle, inbox)))
         // A daemon's browser, which starts nothing until a tool runs.
         .browser(Browsers::session(
             Browsers::for_daemon(root, Box::new(|| Box::pin(async { Default::default() })))

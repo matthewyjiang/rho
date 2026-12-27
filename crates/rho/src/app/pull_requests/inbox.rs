@@ -53,9 +53,9 @@ impl NewsBatch {
         self.news.is_empty()
     }
 
-    /// The wake's text for the model; see [`news::prompt`].
-    pub(crate) fn prompt(&self) -> String {
-        news::prompt(&self.news, self.dropped)
+    /// Its text for the model of `inbox`'s session; see [`news::prompt`].
+    pub(crate) fn prompt(&self, inbox: &PullRequestInbox) -> String {
+        news::prompt(&self.news, self.dropped, inbox.may_watch())
     }
 
     /// The seqs of its news.

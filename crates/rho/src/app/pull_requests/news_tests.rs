@@ -304,7 +304,7 @@ fn many_updates_fit_the_budget_and_count_what_is_left_out() {
         })
         .collect();
 
-    let model = prompt(&all, /*dropped*/ 0);
+    let model = prompt(&all, /*dropped*/ 0, /*may_watch*/ true);
 
     assert!(
         model.len() <= MODEL_NOTIFICATION_BYTES,

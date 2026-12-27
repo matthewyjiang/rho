@@ -35,13 +35,18 @@ const SNIPPET_CHARS: usize = 200;
 /// otherwise wait in the shell (t3's `evals/mcp-tool-use` cases).
 const CLOSING: &str = "The watch stays on. Act on what needs it, then end your turn; rho wakes you on the next change. Don't watch again or poll (no sleep, `gh pr checks --watch` or background waits). Call unwatch_pull_request before you hand the work back.";
 
+/// What it ends with instead for a session nothing wakes, which has no watch
+/// tools: its news is of a watch from when the daemon woke it.
+const CLOSING_WITHOUT_WAKES: &str = "This session can't watch pull requests, because nothing wakes it: later news comes only with its next prompt. For the state now, call read_pull_request through codemode. unlink_pull_request ends a watch.";
+
 /// The text of one wake for a session's queued `news`, oldest first: each
 /// pull request's changes and end, then [`CLOSING`] once if any watch is
-/// still on. `dropped` counts older news the queue let go (see
+/// still on, or [`CLOSING_WITHOUT_WAKES`] unless the session `may_watch`.
+/// `dropped` counts older news the queue let go (see
 /// [`NEWS_PER_SESSION`]); the text opens by saying so when it isn't 0. The
 /// text fits [`MODEL_NOTIFICATION_BYTES`], and says how many updates it
 /// left out to fit.
-pub(crate) fn prompt(news: &[News], dropped: u32) -> String {
+pub(crate) fn prompt(news: &[News], dropped: u32, may_watch: bool) -> String {
     let preface = if dropped == 0 {
         String::new()
     } else {
@@ -50,7 +55,9 @@ pub(crate) fn prompt(news: &[News], dropped: u32) -> String {
             "rho dropped {dropped} older {updates} for this session (it keeps {NEWS_PER_SESSION}). Read each pull request's current state.\n\n"
         )
     };
-    let closing = if news.iter().any(|news| !news.is_end()) {
+    let closing = if !may_watch {
+        format!("\n\n{CLOSING_WITHOUT_WAKES}")
+    } else if news.iter().any(|news| !news.is_end()) {
         format!("\n\n{CLOSING}")
     } else {
         String::new()

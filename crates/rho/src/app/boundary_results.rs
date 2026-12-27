@@ -129,8 +129,8 @@ impl BoundaryResults<'_> {
                         crate::tools::ui::answered_row(actions),
                     )));
                 }
-                Reserved::PullRequests(_, news) => {
-                    model.push(news.prompt());
+                Reserved::PullRequests(inbox, news) => {
+                    model.push(news.prompt(inbox));
                     rows.extend(
                         news.news
                             .iter()

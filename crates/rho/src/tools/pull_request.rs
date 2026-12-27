@@ -73,7 +73,7 @@ impl Action {
                 "Link a pull request to this session without watching it, so clients show its \
                  state beside the session. rho marks the session done once every pull request \
                  linked to it has merged, so link only this session's own work. To be woken on \
-                 changes, call `watch_pull_request` instead."
+                 changes, call `watch_pull_request` instead, if you have it."
             }
             Self::Unlink => {
                 "Remove a pull request's link from this session, and its watch if it has one. \

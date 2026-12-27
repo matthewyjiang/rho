@@ -82,6 +82,7 @@ use crate::{
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
+        pull_requests::PullRequestInbox,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -235,10 +236,7 @@ impl ToolsSetup<'_> {
             .environment(environment.clone())
             .surfaces(surfaces)
             .result_limit(client.result_limit())
-            .pull_requests(Some(match idle {
-                IdleDelivery::WakeTurn => inbox,
-                IdleDelivery::NextPrompt => inbox.without_wakes(),
-            }))
+            .pull_requests(Some(inbox_for(idle, inbox)))
             .triggers(match idle {
                 IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
                 // Nothing would start a turn for a trigger's run.
@@ -503,6 +501,14 @@ struct Wired {
     session: Option<ApprovalSession>,
     /// The approvals a person answers, in a mode that asks them.
     receiver: Option<ApprovalRequestReceiver>,
+}
+
+/// `inbox` as the tools of a session woken as `idle` says hold it.
+fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
+    match idle {
+        IdleDelivery::WakeTurn => inbox,
+        IdleDelivery::NextPrompt => inbox.without_wakes(),
+    }
 }
 
 impl ServedTools {

@@ -623,12 +623,11 @@ async fn a_prompt_that_tells_of_an_earlier_merge_marks_nothing() {
 // stays active until it merges, which settles it though no tick read it
 // open. An active worker's lead turn, which no end could mark again, asks
 // the forge nothing. The worker rows open as a lead's `sessions new` does,
-// with no idle wake, so their tools hold no inbox. A daemon that reads every
+// with no idle wake. A daemon that reads every
 // prompt as the person's leaves the first active; one that marks again
 // whatever the session read as hides the third; one that marks again
 // without the lookup hides the fifth, and one that keeps what the lookup
-// read unread leaves it active once its pull request merged; one that reads
-// the links through the session's tools leaves the fourth active; one that
+// read unread leaves it active once its pull request merged; one that
 // looks the branch up on every lead turn reads the forge for the last; one
 // that takes a git that fails for no repository marks the sixth done, whose
 // new pull request nothing linked.

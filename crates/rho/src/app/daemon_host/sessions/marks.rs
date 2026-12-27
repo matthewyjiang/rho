@@ -597,8 +597,8 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
 /// first, for a session in a worktree of its own, or a folder of them, a
 /// lookup of its branch now links a pull request the turn opened there, as a
 /// worker's `gh pr create` does, which no client may have listed it for. Read
-/// from the service, not the session's tools: a session a lead opens through
-/// session control has no inbox there, as its client asked for no idle wake.
+/// from the service, not the session's tools: one whose agent leaves out the pull
+/// request tools, or that a T3 Code thread opened, has no inbox there.
 /// When not every branch could be read, or the forge didn't answer for one, a
 /// pull request may be missing, so the work is not known to be over.
 async fn work_over(session: &LoadedSession, pull_requests: &AtTurnEnd, over: WorkOver) -> bool {
