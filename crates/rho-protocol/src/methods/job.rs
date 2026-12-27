@@ -11,7 +11,7 @@ use std::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{InputRequest, ModelRef, SessionId};
+use super::{InputRequest, ModelRef, SessionActivity, SessionId};
 
 /// List every job the daemon knows, and with [`JobListQuery::following`]
 /// subscribe this connection to [`JOB_CHANGED`].
@@ -502,6 +502,13 @@ pub struct JobLive {
     /// [`super::SessionEvent::Usage`] said; absent before the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<JobUsage>,
+    /// Whether the session is settled, as its last
+    /// [`super::SessionEvent::Activity`] said. A job whose turn ended while
+    /// this is active has more to come: background work it waits on, or a
+    /// message about to run. Absent for a subagent
+    /// run, and from a daemon that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<SessionActivity>,
     /// The input requests open on the session, oldest first, each answered
     /// with [`super::SESSION_ANSWER`]: the turn's own, which put the job in
     /// [`JobState::WaitingForInput`], and its subagents' questions, which
@@ -567,7 +574,7 @@ pub struct JobListParams {}
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
+/// NEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.
 ///
 /// [`JobListParams`] is a public struct with no private field, so a minor
 /// cannot add fields to it; until the major, send this through
@@ -598,6 +605,11 @@ pub struct JobListQuery {
     /// false: a running turn's job is sent about every half second.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub counts_turn_time: bool,
+    /// List only the jobs that write one of these sessions; empty for every
+    /// job. Not read with `follow`. An older daemon lists every job, so look
+    /// for the session's own in the answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<SessionId>,
 }
 
 impl JobListQuery {
@@ -609,6 +621,7 @@ impl JobListQuery {
             follow: true,
             finished: Some(finished),
             counts_turn_time: false,
+            sessions: Vec::new(),
         }
     }
 
@@ -627,7 +640,27 @@ impl JobListQuery {
             follow: false,
             finished: Some(finished),
             counts_turn_time: false,
+            sessions: Vec::new(),
         }
+    }
+
+    /// A query that reads the jobs that write one of `sessions` once.
+    pub fn of_sessions(sessions: Vec<SessionId>) -> Self {
+        Self {
+            sessions,
+            ..Self::once(FinishedJobs::Include)
+        }
+    }
+
+    /// The jobs of `list` that a query which doesn't follow lists.
+    pub fn read_once(&self, list: JobListResponse) -> JobListResponse {
+        let mut list = list.listed(self.finished_jobs());
+        if !self.sessions.is_empty() {
+            let asked =
+                |job: &JobSummary| job.session.as_ref().map(|id| self.sessions.contains(id));
+            list.jobs.retain(|job| asked(job) == Some(true));
+        }
+        list
     }
 
     /// What the query lists of finished jobs, its default applied.

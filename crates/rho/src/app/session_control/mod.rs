@@ -83,10 +83,10 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionPromptQueried},
+    methods::{SessionCancel, SessionPromptQueried},
     ClientEnvironment, ClientError, ContentBlock, ControlFailureKind, DaemonId, ErrorCode, JobKind,
-    JobListParams, JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId,
-    SessionPromptParams, SessionPromptQuery,
+    JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId, SessionPromptParams,
+    SessionPromptQuery,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -122,6 +122,7 @@ mod new;
 mod params;
 mod policy;
 mod prompt;
+mod read;
 mod router;
 mod transcript;
 
@@ -359,7 +360,7 @@ impl SessionControl {
         let result = match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
             CheckedCall::Read { params, at } => {
-                let read = self.read(&at, params).await?;
+                let read = self.read(caller, &at, params).await?;
                 self.titled(&at, read).await
             }
             CheckedCall::New {
@@ -426,7 +427,7 @@ impl SessionControl {
         let session = &at.session;
         let looked_up = async {
             let reached = self.reached(&at.target)?;
-            let jobs = jobs_of(&reached).await?;
+            let jobs = reached.jobs_of([session.clone()]).await?;
             let job = jobs
                 .into_iter()
                 .find(|job| job.session.as_ref() == Some(session));
@@ -438,11 +439,9 @@ impl SessionControl {
                 Some(job) => catalog::titles(&reached, [(session, job.workspace.as_path())])
                     .await
                     .remove(session),
-                None => catalog::scan(&reached, /*cwd*/ None, |saved| {
-                    (&saved.session == session).then_some(saved.title)
-                })
-                .await?
-                .flatten(),
+                None => catalog::find(&reached, session)
+                    .await?
+                    .and_then(|(title, _)| title),
             };
             reached.heard(session, title.clone(), state);
             Ok::<_, ControlError>((title, state))
@@ -454,22 +453,6 @@ impl SessionControl {
                 (None, None)
             }
         }
-    }
-
-    /// A window of the session's transcript as text, its turn in progress
-    /// included.
-    async fn read(&self, at: &Routed, params: ReadParams) -> Result<ReadResult, ControlError> {
-        let window = params.window()?;
-        let reached = self.reached(&at.target)?;
-        let text = follow::transcript(Via::of(&reached), &at.session).await?;
-        let is_channels = jobs_of(&reached)
-            .await?
-            .iter()
-            .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
-        Ok(ReadResult {
-            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
-            ..ReadResult::window(at.shown(), &text, window)
-        })
     }
 
     /// Cancels the session's turn in progress, if any.
@@ -673,7 +656,7 @@ impl SessionControl {
         let core = shared();
         debug_assert!(std::ptr::eq(self, core), "the one session-control core");
         tokio::spawn(async move {
-            let _pruning = Pruning(&core.pruning);
+            let _pruning = driven::Pruning(&core.pruning);
             let sessions: HashSet<Addressed> = seen
                 .iter()
                 .flat_map(|seen| seen.sessions.iter().cloned())
@@ -704,7 +687,17 @@ impl SessionControl {
                 .filter_map(|job| job.session)
                 .collect()
         };
-        let here = in_progress(self.jobs().await?);
+        // Those of linked machine `at`, or of this one.
+        let on = |at: Option<&DaemonId>| -> Vec<SessionId> {
+            let on = driven.iter().filter_map(|session| match session {
+                Addressed::Here(id) => at.is_none().then(|| SessionId::new(id.as_str())),
+                Addressed::There(there) => {
+                    (at == Some(&there.machine)).then(|| there.session.clone())
+                }
+            });
+            on.collect()
+        };
+        let here = in_progress(Reached::Local(&self.daemon).jobs_of(on(None)).await?);
         let machines: HashSet<&DaemonId> = driven
             .iter()
             .filter_map(|session| match session {
@@ -716,7 +709,8 @@ impl SessionControl {
         // `PEER_TIMEOUT` at most.
         let there: HashMap<&DaemonId, Option<HashSet<SessionId>>> =
             join_all(machines.into_iter().map(async |machine| {
-                let running = self.running_on(machine).await?.map(in_progress);
+                let jobs = self.running_on(machine, on(Some(machine))).await?;
+                let running = jobs.map(in_progress);
                 Ok::<_, ControlError>((machine, running))
             }))
             .await
@@ -735,11 +729,12 @@ impl SessionControl {
             .collect())
     }
 
-    /// Linked machine `machine`'s jobs, none once it is no longer linked,
-    /// or `None` while it cannot be asked. Fails only as this daemon stops.
+    /// Linked machine `machine`'s jobs of `sessions`, none once it is no longer
+    /// linked, or `None` while it cannot be asked. Fails only as this daemon stops.
     async fn running_on(
         &self,
         machine: &DaemonId,
+        sessions: Vec<SessionId>,
     ) -> Result<Option<Vec<JobSummary>>, ControlError> {
         let Some(reach) = MeshReach::get() else {
             return Ok(None);
@@ -750,7 +745,7 @@ impl SessionControl {
         let Ok(reached) = self.reached(&Target::Peer(peer)) else {
             return Ok(None);
         };
-        match jobs_of(&reached).await {
+        match reached.jobs_of(sessions).await {
             Ok(jobs) => Ok(Some(jobs)),
             Err(ControlError::Stopping) => Err(ControlError::Stopping),
             Err(_) => Ok(None),
@@ -763,10 +758,6 @@ impl SessionControl {
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
         let reached = self.reached(&at.target)?;
         reach_session_on(&reached, &caller.on(&at.target), &at.session).await
-    }
-
-    async fn jobs(&self) -> Result<Vec<JobSummary>, ControlError> {
-        jobs_of(&Reached::Local(&self.daemon)).await
     }
 
     /// The environment a session `caller` starts or prompts runs with: the
@@ -790,16 +781,6 @@ impl SessionControl {
                     .map(|(name, value)| (name.to_owned(), value)),
             )
             .collect()
-    }
-}
-
-/// A prune of other holders' sessions running, until dropped
-/// ([`SessionControl::prune_others`]), however its task ends.
-struct Pruning(&'static AtomicBool);
-
-impl Drop for Pruning {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -885,7 +866,7 @@ async fn reach_session_on(
 /// Where `session` works: its job's workspace and project, or, for a
 /// saved session no daemon has run, the catalog's workspace.
 async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, ControlError> {
-    let jobs = jobs_of(daemon).await?;
+    let jobs = daemon.jobs_of([session.clone()]).await?;
     if let Some(job) = jobs
         .iter()
         .find(|job| job.session.as_ref() == Some(session))
@@ -895,14 +876,12 @@ async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, Co
             project: job.project().to_path_buf(),
         });
     }
-    catalog::scan(daemon, /*cwd*/ None, |saved| {
-        (&saved.session == session).then(|| Place {
-            workspace: saved.cwd.clone(),
-            project: saved.cwd,
-        })
-    })
-    .await?
-    .ok_or_else(|| {
+    let saved = catalog::find(daemon, session).await?;
+    let place = saved.map(|(_, cwd)| Place {
+        workspace: cwd.clone(),
+        project: cwd,
+    });
+    place.ok_or_else(|| {
         let shown = Routed {
             target: daemon.target(),
             session: session.clone(),
@@ -918,7 +897,7 @@ async fn placed(daemon: &Reached<'_>, mut waited: WaitResult) -> WaitResult {
     if waited.state != JobState::Queued {
         return waited;
     }
-    match jobs_of(daemon).await {
+    match daemon.jobs_of([waited.session.clone()]).await {
         Ok(jobs) => waited.queue = session_job(jobs, &waited.session).and_then(|job| job.queue),
         Err(error) => {
             tracing::warn!(%error, session = %waited.session, "could not read a queued turn's place; waiting without it");
@@ -931,10 +910,6 @@ async fn placed(daemon: &Reached<'_>, mut waited: WaitResult) -> WaitResult {
 fn session_job(jobs: Vec<JobSummary>, session: &SessionId) -> Option<JobSummary> {
     jobs.into_iter()
         .find(|job| job.kind == JobKind::Session && job.session.as_ref() == Some(session))
-}
-
-async fn jobs_of(daemon: &Reached<'_>) -> Result<Vec<JobSummary>, ControlError> {
-    Ok(daemon.read::<JobList>(&JobListParams {}).await?.jobs)
 }
 
 /// Where a session works: its workspace, and the project it works for,

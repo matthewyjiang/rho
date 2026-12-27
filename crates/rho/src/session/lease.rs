@@ -35,7 +35,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use super::layout;
+use super::{index::RootSpelling, layout};
 use crate::presentation::label::short_id;
 
 /// The session locks this process holds, by lock file path.
@@ -71,11 +71,10 @@ impl FollowingRows {
     }
 
     /// Whether they include session `id` of the workspace `workspace_key`
-    /// names. `session_root` is spelled as this process opens sessions by
-    /// it; under another name of it, none is found.
-    pub(super) fn contains(&self, session_root: &Path, workspace_key: &str, id: &str) -> bool {
+    /// names, under `stored_root`, a [`RootSpelling::stored_root`].
+    pub(super) fn contains(&self, stored_root: &Path, workspace_key: &str, id: &str) -> bool {
         self.0
-            .contains(&session_root.join(workspace_key).join(lock_file_name(id)))
+            .contains(&stored_root.join(workspace_key).join(lock_file_name(id)))
     }
 }
 
@@ -204,8 +203,9 @@ pub(crate) fn is_held_alone(cwd: &Path, id: &str) -> anyhow::Result<bool> {
 /// for a subagent's run, but not for a person who reopened the subagent's
 /// session.
 pub(super) fn is_held_shared(session_root: &Path, cwd: &Path, id: &str) -> bool {
+    let path = lock_path(session_root, cwd, id);
     let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    let lock = held.get(&lock_path(session_root, cwd, id));
+    let lock = held.get(&path);
     lock.is_some_and(|lock| {
         matches!(
             lock.hold,
@@ -217,9 +217,11 @@ pub(super) fn is_held_shared(session_root: &Path, cwd: &Path, id: &str) -> bool 
     })
 }
 
-/// The lock file of session `id` saved under `cwd`'s workspace.
+/// The lock file of session `id` saved under `cwd`'s workspace, the same for
+/// every name of `session_root`, which a process may use two of.
 fn lock_path(session_root: &Path, cwd: &Path, id: &str) -> PathBuf {
-    layout::session_dir_in_root(session_root, cwd).join(lock_file_name(id))
+    let root = RootSpelling::of(session_root);
+    layout::session_dir_in_root(root.stored_root(), cwd).join(lock_file_name(id))
 }
 
 /// Recovery may only observe a store that is still present. Never create

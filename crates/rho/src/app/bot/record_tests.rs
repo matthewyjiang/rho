@@ -130,7 +130,7 @@ fn only_its_own_session_is_a_talk() {
     let mut discord = bot();
     discord.channels.get_mut(&CHANNEL).unwrap().talk = Some(Talk {
         session: "channel".to_owned(),
-        read: BTreeMap::new(),
+        ..Default::default()
     });
     let mut pip = Bot::new("Pip".to_owned(), BotFace::default());
     pip.chat = Some("chat".to_owned());

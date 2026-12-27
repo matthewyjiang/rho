@@ -347,22 +347,24 @@ fn an_open_waiting_for_the_disk_holds_up_no_list_or_save() {
     assert_eq!(*steps.borrow(), vec![Ok("listed"), Ok("saved")]);
 }
 
-// Covers: rows name the home by its real path, and the process may have
-// opened its sessions through a link to it.
-// Owner: session index reconciliation
-#[cfg(unix)]
+// Covers: a process may name its home two ways, as a daemon whose RHO_HOME is a
+// link does. A write under one name must not cost a save under the other its
+// row, nor a check under it take each open session for one behind its file.
+// Owner: session index
 #[test]
-fn an_open_session_is_found_when_the_home_is_a_symlink() {
+fn two_names_of_the_home_share_its_writer_and_open_sessions() {
     let base = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
-    fs::create_dir(base.path().join("home")).unwrap();
-    std::os::unix::fs::symlink(base.path().join("home"), base.path().join("link")).unwrap();
-    let root = base.path().join("link/sessions");
+    fs::create_dir(base.path().join("other")).unwrap();
+    let root = base.path().join("home/sessions");
+    let other_name = base.path().join("other/../home/sessions");
     let session = Session::create_in_root(&root, cwd.path()).unwrap();
+    save(&session, "first");
+
+    execute(&other_name, "begin immediate");
     save(&session, "saved");
     write_ahead(&session, "ahead");
-
-    list_all_sessions(&root).unwrap();
+    list_all_sessions(&other_name).unwrap();
 
     assert_eq!(row_prompt(&root).as_deref(), Some("saved"));
 }

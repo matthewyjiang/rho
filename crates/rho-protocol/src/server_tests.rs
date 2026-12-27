@@ -3481,6 +3481,7 @@ async fn only_a_client_that_counts_the_turns_time_is_spared_it() {
             },
             turn_elapsed_ms: Some(elapsed),
             usage: None,
+            activity: None,
             inputs: Vec::new(),
         }),
         ..job("a", JobState::Running)

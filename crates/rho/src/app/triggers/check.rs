@@ -4,8 +4,7 @@
 use std::{path::Path, process::Output, time::Duration};
 
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessOutputLimits};
-use rho_tools::{apply_process_environment, shell_invocation};
-use tokio::process::Command;
+use rho_tools::{apply_process_environment, program_command, shell_invocation};
 
 use crate::process_tree::{supervised_output_capped, CappedError, OutputCaps};
 
@@ -44,7 +43,7 @@ pub(super) fn execution(
 /// past [`DEADLINE`], or printed more than [`PRINTS`].
 pub(super) async fn run(check: &ProcessExecution) -> Result<String, String> {
     let invocation = check.invocation();
-    let mut shell = Command::new(invocation.executable_path());
+    let mut shell = program_command(invocation.executable_path(), check);
     shell
         .args(invocation.arguments())
         .args(invocation.shell_command())

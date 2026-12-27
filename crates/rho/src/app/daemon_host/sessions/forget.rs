@@ -37,6 +37,7 @@ impl Sessions {
     /// [`Self::forget_session`], for a caller that tries again when the
     /// job's or the queue's file could not be cleared.
     pub(super) fn try_forget_session(&self, id: &SessionId) -> std::io::Result<()> {
+        super::marks::lists_changed();
         let watched = self.forget_watched(id);
         self.jobs.forget_session(id).and(watched)
     }

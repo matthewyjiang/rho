@@ -6695,7 +6695,7 @@
       "type": "object"
     },
     "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -6719,7 +6719,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
@@ -6742,7 +6742,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "pid": {
           "format": "uint32",
@@ -6751,6 +6751,17 @@
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote or\none that keeps another rho home's daemon running, and from a daemon\nthat predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "socket": {
           "description": "The socket the daemon listens on.",
@@ -11979,7 +11990,7 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
       "properties": {
         "counts_turn_time": {
           "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
@@ -11999,6 +12010,13 @@
         "follow": {
           "description": "Subscribe this connection to [`JOB_CHANGED`] for the jobs the\nanswer lists, replacing an earlier follow, until the connection\nends.",
           "type": "boolean"
+        },
+        "sessions": {
+          "description": "List only the jobs that write one of these sessions; empty for every\njob. Not read with `follow`. An older daemon lists every job, so look\nfor the session's own in the answer.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -12022,6 +12040,17 @@
     "JobLive": {
       "description": "What the daemon follows of a job whose session's events it streams: the\nlast its stream said of each. A client lists jobs to show these without\nattaching to every session.",
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionActivity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the session is settled, as its last\n[`super::SessionEvent::Activity`] said. A job whose turn ended while\nthis is active has more to come: background work it waits on, or a\nmessage about to run. Absent for a subagent\nrun, and from a daemon that does not send it."
+        },
         "inputs": {
           "description": "The input requests open on the session, oldest first, each answered\nwith [`super::SESSION_ANSWER`]: the turn's own, which put the job in\n[`JobState::WaitingForInput`], and its subagents' questions, which\ndo not.",
           "items": {
@@ -21097,7 +21126,7 @@
       "type": "object"
     },
     "RemoteSessionsChangedParams": {
-      "description": "Reread the first page of [`SESSION_LIST_DETAILED`] for the latest\n`remote` and `remote_by_holder` rows.",
+      "description": "Reread [`SESSION_LIST_DETAILED`]: the first page has the latest `remote`\nand `remote_by_holder` rows, and any page may have changed.",
       "type": "object"
     },
     "ReplaceParams": {
@@ -22495,6 +22524,36 @@
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
+    },
+    "ServiceState": {
+      "anyOf": [
+        {
+          "const": "on",
+          "description": "It starts the daemon at login or boot, and again within a minute of a\nstop.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "There is none, or it is disabled: the daemon runs until it stops, and\nstarts once a client on its machine needs it.",
+          "type": "string"
+        },
+        {
+          "const": "program_gone",
+          "description": "It starts a rho that is gone, as after an update that installed rho\nat another path.",
+          "type": "string"
+        },
+        {
+          "const": "earlier_bridge",
+          "description": "An earlier rho's, which runs that rho's bridge and not the daemon.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The service `rho daemon service on` installs, which keeps the daemon\nrunning. That command puts every state but [`Self::On`] right."
     },
     "SessionActivity": {
       "anyOf": [

@@ -132,6 +132,12 @@ pub(crate) fn command_workflows(workspace: &Path) -> Vec<DiscoveredWorkflow> {
     workflows
 }
 
+/// Whether the slash token `name` (without `/`) starts a workflow, whatever
+/// [`resolve_launch`] then says of it.
+pub(crate) fn is_launch(name: &str) -> bool {
+    command_target(name).is_some()
+}
+
 /// Whether the command `name` starts a saved plan or resumes a run, which no
 /// session lists.
 pub(crate) fn names_saved_workflow(name: &str) -> bool {

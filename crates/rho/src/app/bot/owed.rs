@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
+    news::Unread,
     record::{Ask, Channel, Discord, Level},
 };
 use crate::permission::PermissionMode;
@@ -20,11 +21,25 @@ use crate::permission::PermissionMode;
 const BOT_TURNS: u32 = 5;
 
 /// The session that answers in a channel.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Talk {
     pub(super) session: String,
     /// How far it read the channel and each thread it was @ed in.
     pub(super) read: BTreeMap<ChannelId, MessageId>,
+    /// What the Rho chat was not told of yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unread: Option<Unread>,
+    /// The owner wrote in the Rho chat since he last asked here.
+    #[serde(default)]
+    pub(super) chat_moved: bool,
+}
+
+impl Talk {
+    /// It read `place` up to `message`.
+    pub(super) fn has_read(&mut self, place: ChannelId, message: MessageId) {
+        let read = self.read.entry(place).or_insert(message);
+        *read = message.max(*read);
+    }
 }
 
 /// The @ a turn answers.
@@ -252,9 +267,7 @@ impl Channel {
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);
         if let (true, Some(talk)) = (read, talk) {
-            let place = ask.thread.unwrap_or(channel);
-            let read = talk.read.entry(place).or_insert(ask.message);
-            *read = ask.message.max(*read);
+            talk.has_read(ask.thread.unwrap_or(channel), ask.message);
         }
         self.finish_requests(&ask, !owed && was == TurnWas::Finished, modes);
         if owed || pending && was != TurnWas::Finished {

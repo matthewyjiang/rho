@@ -9,9 +9,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::super::id_match::prefer_exact;
 use super::{
-    open_spelled, reconcile_all_workspaces, still_saved, summary_from_row, workspace_key,
-    RootSpelling, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs, ID_PREFIX_MATCH,
-    SUMMARY_COLUMNS,
+    decode_origin, open_spelled,
+    reconcile::{fill, is_filled},
+    reconcile_all_workspaces, still_saved, summary_from_row, sync_workspace, workspace_key,
+    RootSpelling, SessionOrigin, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
+    ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
 
 /// Where a saved session works, and which session it works for.
@@ -129,6 +131,54 @@ pub(in crate::session) fn list_all_sessions(
     Ok(one_row_per_file(summaries))
 }
 
+/// The next `limit` person-facing rows with messages after the row `after`
+/// names by `updated_at`, id and workspace, in the order the catalog pages them:
+/// of workspace `cwd`, or of every one. Reads the index and no file: every save
+/// writes its row. Only while no [`reconcile_all_workspaces`] has filled the
+/// index, what is asked for is filled first.
+pub(in crate::session) fn newest_rows(
+    session_root: &Path,
+    cwd: Option<&Path>,
+    after: Option<&(u64, String, String)>,
+    limit: usize,
+) -> anyhow::Result<Vec<SessionSummary>> {
+    let index = open_spelled(session_root)?;
+    if !is_filled(&index)? {
+        match cwd {
+            Some(cwd) => sync_workspace(session_root, cwd)?,
+            None => {
+                fill(session_root)?;
+            }
+        }
+    }
+    let (workspace, workspace_key) = match cwd {
+        Some(cwd) => ("workspace_key = ?1", workspace_key(cwd)),
+        None => ("?1 = ''", String::new()),
+    };
+    let newest = (i64::MAX as u64, String::new(), String::new());
+    let (updated_at, id, cwd) = after.unwrap_or(&newest);
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let mut statement = connection.prepare_cached(&format!(
+        "select {SUMMARY_COLUMNS} from sessions
+         where {workspace} and message_count > 0 and updated_at <= ?2
+           and (updated_at < ?2 or (id, cwd) > (?3, ?4))
+         order by updated_at desc, id, cwd"
+    ))?;
+    let rows = statement.query_map(params![workspace_key, *updated_at as i64, id, cwd], |row| {
+        // First: most rows may be such, and each holds whole messages.
+        let origin = row.get::<_, Option<String>>(10)?.and_then(decode_origin);
+        let is_shown = origin.is_none_or(SessionOrigin::is_person_facing);
+        is_shown
+            .then(|| summary_from_row(&index.spelling, row))
+            .transpose()
+    })?;
+    let shown = rows.filter_map(Result::transpose).take(limit);
+    Ok(shown.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The saved sessions `parent` owns, oldest first: those whose header names
 /// it as their parent, in any workspace, the rows a delete of it follows;
 /// those whose file is gone are skipped. Reads the index only: a caller
@@ -172,7 +222,10 @@ pub(in crate::session) fn summaries_matching_id_prefix(
     id_prefix: &str,
 ) -> anyhow::Result<Vec<SessionSummary>> {
     let index = open_spelled(session_root)?;
-    let connection = index.db.lock().expect("session index connection poisoned");
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
     let mut statement = connection.prepare(&format!(
         "select {SUMMARY_COLUMNS}
          from (

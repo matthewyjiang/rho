@@ -34,12 +34,15 @@ what scripts can call.
 | `codemode`, `tool_search` | declared | declared |
 | `ui` | declared | declared |
 | Native tools | declared | script-only |
-| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `read_pull_request`, `request_secret`, `mcp_reload` | script-only | script-only |
+| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `read_pull_request`, `request_secret`, `mcp_reload`, `get_search_content` | script-only | script-only |
 | MCP and OpenAPI tools | script-only | script-only |
 
 - `on`: the model can call native tools directly or through a script.
 - `only`: other tools are hidden, so the model reaches them through `codemode`.
   Calling an undeclared tool directly returns an unavailable-tool error.
+
+`unwatch_pull_request` is script-only too in a session that
+[can't watch pull requests](/tools-workspace#pull-requests).
 
 The tools list the model sees changes only when the mode, plan mode, or advisor
 mode changes. Searching, connecting an MCP server later, or reloading one never

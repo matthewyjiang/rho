@@ -82,6 +82,7 @@ fn asking(id: &str, title: Option<&str>, requests: &[(u64, Option<&str>)]) -> Jo
             },
             turn_elapsed_ms: None,
             usage: None,
+            activity: None,
             inputs: requests
                 .iter()
                 .map(|(id, held_by)| InputRequest {

@@ -56,15 +56,17 @@ fn heard(session: &LoadedSession) -> Vec<Heard> {
         .collect()
 }
 
-/// The activity the session's clients heard last.
+/// The activity the session's clients heard last, which its job shows too.
 fn activity(session: &LoadedSession) -> Option<wire::SessionActivity> {
-    heard(session)
+    let last = heard(session)
         .into_iter()
         .rev()
         .find_map(|heard| match heard {
             Heard::Activity(state) => Some(state),
             Heard::State(_) => None,
-        })
+        });
+    assert_eq!(session.feed.live().activity, last);
+    last
 }
 
 /// Where a fixture session's background work is read from.

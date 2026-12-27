@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
     agent::PromptPolicy,
+    app::prompt_content::PromptContext,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
 };
@@ -79,11 +80,19 @@ impl BotSession {
     }
 
     /// What reminds the model, once in a turn that is about to end, that
-    /// nobody has its answer yet.
+    /// nobody has its answer yet. It stays due until [`Self::reminded`].
     pub(crate) fn reminder(&self) -> Option<String> {
         match self {
             Self::Chat(chat) => chat.reminder(),
             Self::Channel(channel) => channel.reminder(),
+        }
+    }
+
+    /// The model was given the [`Self::reminder`].
+    pub(crate) fn reminded(&self) {
+        match self {
+            Self::Chat(chat) => chat.reminded(),
+            Self::Channel(channel) => channel.reminded(),
         }
     }
 
@@ -228,8 +237,9 @@ impl Bots {
 }
 
 impl ChatSession {
-    pub(crate) fn take_exchanges(&self) -> Option<rho_sdk::model::Message> {
-        self.0.bots.take_exchanges(&self.0.session)
+    /// What a prompt of its owner is told first (see [`super::news`]).
+    pub(crate) fn news(&self) -> PromptContext {
+        self.0.bots.chat_news(&self.0.session)
     }
 
     fn turn(&self) -> MutexGuard<'_, Turn> {
@@ -325,6 +335,11 @@ impl ChatSession {
         due.then(|| {
             "[Rho] Your owner has no answer yet, and doesn't see what you write here. Answer with message_channel.".to_owned()
         })
+    }
+
+    fn reminded(&self) {
+        let tally = &self.0.bots.0.reminded.chat;
+        self.turn().reminder.given(tally, "chat");
     }
 
     fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {

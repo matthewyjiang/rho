@@ -722,6 +722,7 @@ impl Feed {
                 .turn_since
                 .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
             usage: state.usage.context,
+            activity: state.activity,
             inputs: state.inputs.values().cloned().collect(),
         }
     }

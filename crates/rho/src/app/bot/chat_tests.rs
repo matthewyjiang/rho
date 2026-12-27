@@ -129,13 +129,6 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     );
     assert!(body.get("message_reference").is_none());
     assert_eq!(body["enforce_nonce"], true);
-
-    fake.owner_exchange(&bots, &id("channel")).await;
-    let before = fake.said();
-    BotSession::Chat(chat.clone()).turn_began(Asker::Other);
-    assert!(chat.take_exchanges().is_some());
-    refused_without_asking(&host, proposal()).await;
-    assert_eq!(fake.said(), before);
 }
 
 // Covers: turning the question off for one channel letting anything but the
@@ -249,12 +242,14 @@ async fn a_silent_turn_is_reminded_once() {
 
     assert!(chat.say(" \n").is_err());
     assert!(chat.reminder().is_some());
+    chat.reminded();
     chat.say("Hello").unwrap();
     assert!(chat.reminder().is_none());
     assert_eq!(count(), (1, 0));
 
     session.turn_began(Asker::Owner);
     assert!(session.reminder().is_some());
+    session.reminded();
     assert_eq!(count(), (2, 0));
     assert!(session.reminder().is_none() && session.reminder().is_none());
     assert_eq!(count(), (2, 1));

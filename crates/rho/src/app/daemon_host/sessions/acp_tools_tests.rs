@@ -245,9 +245,9 @@ fn the_ui_notation_fits_the_results_each_runtime_keeps() {
     }
 }
 
-// Covers: `watch_pull_request` (and its `unwatch_pull_request`) is served
-// only to an agent whose session the daemon wakes, whose news a turn the
-// daemon starts delivers; the pull request links are served either way.
+// Covers: `watch_pull_request` is served only to an agent whose session the
+// daemon wakes, whose news a turn the daemon starts delivers; the pull
+// request links, and the end of an earlier watch, are served either way.
 // Kills: the watch served where nothing would deliver its news (the agent
 // waits on news that never comes while idle), or withheld where a wake
 // would deliver it.
@@ -258,8 +258,8 @@ fn watch_pull_request_is_served_only_where_the_daemon_wakes_the_session() {
         "link_pull_request",
         "list_session_pull_requests",
         "unlink_pull_request",
+        "unwatch_pull_request",
     ];
-    let watches = ["unwatch_pull_request", "watch_pull_request"];
     let mut seen = Vec::new();
     for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
         let root = tempfile::tempdir().unwrap();
@@ -284,7 +284,7 @@ fn watch_pull_request_is_served_only_where_the_daemon_wakes_the_session() {
         vec![
             (
                 IdleDelivery::WakeTurn,
-                names(&[&links[..], &watches].concat())
+                names(&[&links[..], &["watch_pull_request"]].concat())
             ),
             (IdleDelivery::NextPrompt, names(&links)),
         ]

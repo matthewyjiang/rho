@@ -404,6 +404,7 @@ async fn a_post_that_failed_can_be_tried_again() {
     }
     fake.world().down = None;
     assert!(session.reminder().is_some());
+    session.reminded();
     assert!(session.reminder().is_none());
     session.turn_began(asked(&bots));
     let owner = [OWNER.to_string()];
@@ -446,7 +447,7 @@ async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
     let tools = channel_tools(&session, /*pull_requests*/ None);
-    let web = ["fetch_content", "get_search_content", "web_search"];
+    let web = ["fetch_content", "web_search"];
     // A provider searches by itself only when it is offered `web_search`.
     let offered = || {
         let mut names: Vec<_> = tools.specs().into_iter().map(|spec| spec.name).collect();

@@ -3,8 +3,8 @@
 //!
 //! Each call goes to the session's [`PullRequestInbox`]; the daemon's PR
 //! service reads the pull requests and wakes the session. Only a daemon
-//! session gets an inbox, so only it gets these tools, and it gets the watch
-//! only where the daemon wakes it ([`PullRequestInbox::may_watch`]).
+//! session gets an inbox, so only it gets these tools, and it can start a
+//! watch only where the daemon wakes it ([`PullRequestInbox::may_watch`]).
 
 use std::{sync::Arc, time::Duration};
 
@@ -182,8 +182,16 @@ pub(super) fn bundles(
     caller: ToolCaller,
     max_output_bytes: usize,
 ) -> impl Iterator<Item = StaticToolBundle> {
-    // A watch's news needs a turn the daemon starts to deliver it.
-    let watch = inbox.may_watch().then(|| watch_bundle(inbox));
+    // A watch's news needs a turn the daemon starts to deliver it; without
+    // one, a session can still end a watch from when the daemon woke it.
+    let watch = if inbox.may_watch() {
+        watch_bundle(inbox)
+    } else {
+        StaticToolBundle::script_only(
+            tools(inbox, &[Action::Unwatch]),
+            "`unwatch_pull_request`: end an earlier watch of a pull request, which stays linked",
+        )
+    };
     // External agents have no `codemode` to keep it out of their context.
     let read = match caller {
         ToolCaller::RhoLoop => Some(super::read_pull_request::bundle(
@@ -192,7 +200,7 @@ pub(super) fn bundles(
         )),
         ToolCaller::ExternalAgent(_) => None,
     };
-    watch.into_iter().chain([link_bundle(inbox)]).chain(read)
+    [watch, link_bundle(inbox)].into_iter().chain(read)
 }
 
 /// `watch_pull_request` and `unwatch_pull_request` over one session's

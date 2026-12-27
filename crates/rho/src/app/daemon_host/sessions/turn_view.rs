@@ -3,7 +3,7 @@
 use std::{future::Future, sync::Arc, time::SystemTime};
 
 use rho_protocol as wire;
-use rho_sdk::{CancellationToken, RunEvent};
+use rho_sdk::{CancellationToken, RunEvent, UserInput};
 use tokio::sync::{mpsc, watch};
 
 use super::{
@@ -13,19 +13,21 @@ use super::{
         inputs::{Asker, Inputs},
         options::available_auths,
         prompt_keys::PromptMessage,
-        queue::Message,
+        queue::{Message, Owner},
         titling, LoadedSession,
     },
     failed, PromptStart, UNEXPECTED_STOP,
 };
 use crate::{
     app::{
+        session_commands,
         session_events::FeedEvent,
         session_runtime::{
             PlanReport, SessionEvent, SessionRuntime, TitleJob, TurnControl, TurnIo, TurnView,
         },
     },
     config::Config,
+    session::tree::MessageKey,
 };
 
 /// Why a turn that must wait did not accept its prompt first
@@ -221,10 +223,73 @@ impl DaemonView {
     /// a workflow run: recorded before the turn starts it, a daemon that
     /// ends right after starts it no second time.
     pub(in crate::app::daemon_host::sessions) fn runs_from_now(&self) {
+        self.message.saves();
         self.session
             .jobs
             .turn_began(&self.session.job, &self.turn, /*message*/ None);
         self.session.leave_queue(&self.turn);
+    }
+
+    /// Whether the turn may save its prompt, which it does right after. A
+    /// stop that came before refuses the prompt; after, its request waits
+    /// until the turn told it how that went, or it would send a saved prompt
+    /// again.
+    pub(in crate::app::daemon_host::sessions) fn may_save_prompt(&self) -> bool {
+        // In this order, so a request that sees the stop sees the save too.
+        self.message.saves();
+        !self.stopping.is_cancelled()
+    }
+
+    /// Whether the person's prompt was accepted and the turn has yet to
+    /// begin it. Not so for a message its client asked to keep, which waits
+    /// again, nor for the bot's, which tells its people that nothing began.
+    pub(in crate::app::daemon_host::sessions) fn owes_prompt(&self) -> bool {
+        let person = |prompt: &Arc<Message>| {
+            prompt.author == wire::PromptAuthor::Person
+                && prompt.owner != Owner::Bot
+                && !prompt.kept
+        };
+        !self.stopping.is_cancelled()
+            && self.prompt.as_ref().is_some_and(person)
+            && (self.waited || *self.start.borrow() == PromptStart::Began)
+            && self.message.is_pending()
+    }
+
+    /// Saves and shows the prompt the turn owes, cut short before it ran it:
+    /// its sender was told yes, and sends it no second time.
+    pub(in crate::app::daemon_host::sessions) fn keep_owed(
+        &mut self,
+        runtime: &mut SessionRuntime,
+        person: &UserInput,
+        key: Option<MessageKey>,
+    ) {
+        let written_by = self
+            .prompt
+            .as_ref()
+            .and_then(|prompt| prompt.written_by.clone());
+        // What people write in a channel is no command.
+        let is_message = matches!(written_by, Some(wire::MessageOrigin::Discord { .. }))
+            || session_commands::is_message(person, self.session.commands());
+        if !self.owes_prompt() || !is_message {
+            return;
+        }
+        match runtime.keep_prompt(person, written_by.clone(), key) {
+            Ok(inserted) => {
+                let shown = {
+                    let mut live = self.session.live();
+                    live.prompt(person, written_by);
+                    live.map(&SessionEvent::MessageInserted(inserted))
+                };
+                self.inserted(shown.iter().map(|shown| &shown.event));
+                self.session.feed.publish_conversation(shown);
+                self.began();
+            }
+            Err(error) => tracing::error!(
+                job = %self.session.job,
+                error = format!("{error:#}"),
+                "could not save a prompt whose turn was cut short"
+            ),
+        }
     }
 
     /// Tells the request that sent the prompt that the turn began, though

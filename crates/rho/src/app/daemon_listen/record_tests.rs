@@ -144,9 +144,13 @@ fn one_service_changes_beside_the_other() {
         }
     );
     let taken = Some(on("10.0.0.1:8765", bridge));
-    assert!(record.replace(bridge, taken, None).is_err());
+    assert!(record
+        .replace(bridge, taken, /*credential_store*/ None)
+        .is_err());
 
-    record.replace(mcp, None, None).unwrap();
+    record
+        .replace(mcp, /*new*/ None, /*credential_store*/ None)
+        .unwrap();
     record.save(state.path()).unwrap();
     assert_eq!(read(state.path()), Ok(None));
 }

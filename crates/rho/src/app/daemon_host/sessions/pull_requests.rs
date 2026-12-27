@@ -25,7 +25,7 @@
 //! that differs from the last.
 
 use std::{
-    collections::HashMap,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -293,25 +293,34 @@ impl Sessions {
     /// Tells each loaded session's clients its pull requests whenever they
     /// may have changed, as of `clock` (unix milliseconds), until the
     /// daemon starts stopping. A session loaded since the last change is
-    /// told at the next.
+    /// told at the next. A merge may finish a session that is not loaded too,
+    /// which only those who list the sessions show.
     pub(super) async fn report_pull_requests(&self, clock: impl Fn() -> u64) {
         let service = self.pull_requests.service();
-        let mut stood = HashMap::new();
+        let mut stood = service.standings();
         loop {
             // Before the reads, so a change during them wakes the next pass.
             let changed = service.changes();
             // Copied out, so the daemon-wide map is not held under a feed.
             let loaded = self.loaded().clone();
-            stood.retain(|id, _| loaded.contains_key(id));
-            for (id, session) in loaded {
+            for (id, session) in &loaded {
                 session
                     .feed
-                    .update_pull_requests(|| service.view(&id, clock()));
-                let standing = service.standing(&id);
-                if stood.insert(id, standing).unwrap_or_default() != standing {
-                    self.jobs.work_moved(&session.job);
-                }
+                    .update_pull_requests(|| service.view(id, clock()));
             }
+            let stand = service.standings();
+            let ids: HashSet<_> = stood.keys().chain(stand.keys()).collect();
+            let (here, elsewhere): (Vec<_>, Vec<_>) = ids
+                .into_iter()
+                .filter(|id| stood.get(*id) != stand.get(*id))
+                .partition(|id| loaded.contains_key(*id));
+            for id in here {
+                self.jobs.work_moved(&loaded[id].job);
+            }
+            if !elsewhere.is_empty() {
+                self.tell_lists_changed();
+            }
+            stood = stand;
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}

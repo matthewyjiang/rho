@@ -38,6 +38,7 @@ impl Watch {
             prompt: format!("[Rho] News of a pull request you watch for someone here. Post only if it is what they asked for: else end your turn without a post.\n\n{news}"),
             images: Vec::new(),
             origin: MessageOrigin::rho(RhoNotice::Notification),
+            brings: None,
         }
     }
 }

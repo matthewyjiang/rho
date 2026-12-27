@@ -201,7 +201,7 @@ impl Sessions {
             };
             let session = wire::SessionId::new(session);
             match self.session(&session, &with, FirstTurn::Daemon).await {
-                // It was deleted, or had saved nothing as Rho stopped.
+                // It was deleted, or an earlier Rho never saved it.
                 Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}
                 Ok(opened)
                     if opened.bot.as_ref().is_some_and(|owner| {
@@ -232,13 +232,17 @@ impl Sessions {
         let opened = Box::pin(self.open_new_for(query, Opener::Bot(bot.root(), place))).await?;
         let id = parse_session(&opened.session)?;
         let session = self.loaded().get(&id).cloned().ok_or_else(stopping)?;
-        session.retitle(bot.title_in(place)?);
+        // The bot's record names it from now on, so it has to be found, also
+        // before anyone writes there.
+        let saved = session.choice.ensure_file();
+        saved.map_err(|error| Refused::NotSaved(format!("{error:#}")))?;
         bot.set_talks_in(place, &id)?;
+        self.name_bot_session(bot, place, opened.session).await;
         Ok(session)
     }
 
     /// Saves the title of `session`, the one in `place`, as that is called
-    /// now.
+    /// now, unless it has that title.
     pub(super) async fn name_bot_session(
         &self,
         bot: &Bots,
@@ -248,9 +252,12 @@ impl Sessions {
         let Ok(title) = bot.title_in(place) else {
             return;
         };
+        let loaded = parse_session(&session).ok();
+        let loaded = loaded.and_then(|id| self.loaded().get(&id).cloned());
+        if loaded.is_some_and(|loaded| loaded.feed.title().as_ref() == Some(&title)) {
+            return;
+        }
         if let Err(error) = self.rename(SessionRenameParams { session, title }).await {
-            // As of one that has saved nothing yet, whose next turn or
-            // opening names it.
             tracing::debug!(?place, %error, "could not name a session of the bot");
         }
     }

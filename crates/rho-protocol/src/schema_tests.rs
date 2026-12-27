@@ -520,6 +520,7 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
         ),
         ("SecretItem", reads_as(unseen_tag(), SecretItem::Unknown)),
         ("Selection", reads_as(unseen(), Selection::Unknown)),
+        ("ServiceState", reads_as(unseen(), ServiceState::Unknown)),
         (
             "SessionActivity",
             reads_as(unseen(), SessionActivity::Unknown),

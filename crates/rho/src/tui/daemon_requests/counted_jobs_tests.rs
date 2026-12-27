@@ -38,6 +38,7 @@ pub(in crate::tui::daemon_requests) fn job(
             },
             turn_elapsed_ms: turn,
             usage: None,
+            activity: None,
             inputs: Vec::new(),
         }),
         grant: None,

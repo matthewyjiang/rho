@@ -188,13 +188,22 @@ impl Sessions {
     }
 
     /// Tells the clients attached to session `id`, if it is loaded, that its
-    /// mark is `mark`.
+    /// mark is `mark`, and those who follow the jobs to list the sessions
+    /// again.
     fn tell_mark(&self, id: &SessionId, mark: Option<SessionMark>) {
         let loaded = self.loaded().get(id).cloned();
         if let Some(session) = loaded {
             session.feed.publish([wire::SessionEvent::MarkChanged {
                 mark: mark.map(mark_to_wire),
             }]);
+        }
+        self.tell_lists_changed();
+    }
+
+    /// As [`lists_changed`].
+    pub(super) fn tell_lists_changed(&self) {
+        if let Some(children) = self.remote_children.get() {
+            children.lists_changed();
         }
     }
 }
@@ -351,6 +360,13 @@ impl OwnBranches {
         let inbox = service.inbox(&self.session, workspace);
         let answered = inbox.look_up_own_branches(looked.checkout, unix_ms()).await;
         looked.cut_short.is_none() && !left_out && answered
+    }
+}
+
+/// Tells those who follow the jobs to list the sessions again.
+pub(super) fn lists_changed() {
+    if let Some(reach) = crate::app::mesh::reach::MeshReach::get() {
+        reach.children.lists_changed();
     }
 }
 

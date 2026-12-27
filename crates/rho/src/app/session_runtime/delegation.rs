@@ -204,15 +204,18 @@ impl Delegation {
             return None;
         }
         if boundary == InputBoundary::BeforeCompletion {
-            let reminder = self.bot.as_ref().and_then(BotSession::reminder);
-            if let Some(reminder) = reminder {
+            let owing = self.bot.as_ref();
+            let owing = owing.and_then(|bot| Some((bot, bot.reminder()?)));
+            if let Some((bot, reminder)) = owing {
                 let input = UserInput::text(reminder);
                 if let Some(sink) = &self.displays {
                     let shown =
                         DisplayRow::Notice("Reminded to answer with message_channel".to_owned());
                     let _ = sink.send((input.clone(), DisplayTranscript(vec![shown])));
                 }
-                let _ = request.respond(Some(input)).await;
+                if request.respond(Some(input)).await {
+                    bot.reminded();
+                }
                 return None;
             }
         }

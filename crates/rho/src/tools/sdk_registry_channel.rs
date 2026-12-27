@@ -44,14 +44,16 @@ impl AppToolSet {
         ));
         self.add_bundle(message_channel::bundle(channel.clone()));
         self.add_bundle(channel_shell::bundle(channel.clone(), max_output_bytes));
-        self.add_bundle(web::sdk_bundle(
+        for bundle in web::sdk_bundles(
             config,
             &AgentCapabilities::all_host_tools(),
             rho_sdk::ProcessEnvironment::Empty.into(),
             self.web_access.clone(),
             self.credentials(),
             web::Audience::Channel,
-        ));
+        ) {
+            self.add_bundle(bundle);
+        }
         let code_mode = self.code_mode().clone();
         code_mode.set_mode(config.codemode.mode);
         // A provider's own search is asked for by offering `web_search`, so

@@ -234,6 +234,11 @@ pub(crate) struct ReadParams {
     /// `next_start` to page on.
     #[serde(default)]
     pub(crate) start: usize,
+    /// The message to start at, instead of `start`: its id, or a few
+    /// characters it ends in.
+    /// Page on with `next_start` alone.
+    #[serde(default)]
+    pub(crate) from: Option<String>,
     /// How many characters to return: 4096 when absent, at most 64000.
     #[serde(default)]
     pub(crate) chars: Option<NonZeroUsize>,
@@ -242,7 +247,7 @@ pub(crate) struct ReadParams {
 /// Which characters of a transcript `read` returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
-    start: usize,
+    pub(super) start: usize,
     chars: usize,
 }
 
@@ -253,6 +258,11 @@ impl ReadParams {
             return Err(ControlError::Invalid(format!(
                 "read window: limit {MAX_READ_CHARS} characters, asked {chars}"
             )));
+        }
+        if self.from.is_some() && self.start > 0 {
+            return Err(ControlError::Invalid(
+                "a read takes `start` or `from`, not both".to_owned(),
+            ));
         }
         Ok(Window {
             start: self.start,

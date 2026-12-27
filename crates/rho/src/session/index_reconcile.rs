@@ -1,6 +1,7 @@
 //! Brings the index in line with the transcripts on disk.
 //!
-//! Every session list does this first, in every Rho process that shares the
+//! A daemon does this behind its session lists, and `rho sessions list`,
+//! searches and deletes do it first, in every Rho process that shares the
 //! index, and SQLite allows one writer at a time. So the scan, which reads
 //! the header of each transcript whose size or time differs from its row's,
 //! runs without the write lock, and the lock is taken only to write rows that
@@ -12,6 +13,8 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    time::Instant,
 };
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -22,11 +25,16 @@ use super::super::{
         read_session_cwd, session_dir_in_root, session_file_stats, summarize_session_file,
         workspace_key, SessionUnit,
     },
-    SessionIndexRecord,
+    SessionIndexRecord, SessionSummary,
 };
 use super::{
     indexed_file, indexed_file_from_row, open_spelled, upsert_record, IndexedFile, OpenIndex,
 };
+
+/// How many rows one transaction writes, for a save waits for all of it. More
+/// outgrow the connection's page cache, and SQLite then writes pages again
+/// under the lock, each time waiting for a busy disk.
+const BATCH: usize = 20;
 
 pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> anyhow::Result<()> {
     reconcile_sessions(
@@ -38,7 +46,39 @@ pub(in crate::session) fn sync_workspace(session_root: &Path, cwd: &Path) -> any
 }
 
 pub(in crate::session) fn reconcile_all_workspaces(session_root: &Path) -> anyhow::Result<()> {
-    reconcile_sessions(session_root, ReconcileScope::All)
+    reconcile_sessions(session_root, ReconcileScope::All)?;
+    let index = open_spelled(session_root)?;
+    let root = index.spelling.stored_root();
+    if root.is_dir() && !is_filled(&index)? {
+        let connection = index.db.lock().expect("session index connection poisoned");
+        connection.execute("insert or ignore into filled values (?1)", [root.to_str()])?;
+    }
+    Ok(())
+}
+
+/// [`reconcile_all_workspaces`] for an index not filled yet, once for all who
+/// ask meanwhile; whether this did it.
+pub(in crate::session) fn fill(session_root: &Path) -> anyhow::Result<bool> {
+    static FILLING: Mutex<()> = Mutex::new(());
+    let _filling = FILLING.lock().unwrap_or_else(PoisonError::into_inner);
+    let is_new = !is_filled(&open_spelled(session_root)?)?;
+    if is_new {
+        reconcile_all_workspaces(session_root)?;
+    }
+    Ok(is_new)
+}
+
+/// Whether every session saved under this root was in the index once. One just
+/// made, or copied here with its home, has rows and still lacks most.
+pub(super) fn is_filled(index: &OpenIndex) -> rusqlite::Result<bool> {
+    let root = index.spelling.stored_root().to_str();
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let mut statement =
+        connection.prepare_cached("select exists(select 1 from filled where root = ?1)")?;
+    statement.query_row([root], |row| row.get(0))
 }
 
 /// `(workspace_key, id)`: one index row.
@@ -79,7 +119,6 @@ where
         spelling,
         ..
     } = open_spelled(session_root)?;
-    let opened_root = session_root;
     // Everything below compares with rows and writes them, so it reads the
     // transcripts under the name rows give the root.
     let session_root = spelling.stored_root();
@@ -95,7 +134,7 @@ where
 
     let following = FollowingRows::now();
     let scanned = scan_sessions(session_root, &scope, &indexed_files, |(workspace, id)| {
-        following.contains(opened_root, workspace, id)
+        following.contains(session_root, workspace, id)
     })?;
     let seen = scanned
         .iter()
@@ -123,54 +162,75 @@ where
         .map(|(key, _)| key.clone())
         .collect::<HashSet<_>>();
 
-    // Most lists find nothing to write. They must not wait for, or make
-    // others wait for, the one write lock every Rho process shares.
-    if records.is_empty() && stale_keys.is_empty() {
-        return Ok(());
-    }
-
-    before_transaction()?;
-    let mut connection = connection
-        .lock()
-        .expect("session index connection poisoned");
-    // IMMEDIATE excludes writers from other Rho processes too. Check again
-    // under it, so a stale scan cannot undo a concurrent sync, but only the
-    // sessions about to be written: whatever else changed since the scan is
-    // the next reconciliation's.
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut upserts = Vec::with_capacity(records.len());
-    for (key, record) in records {
-        let path = &record.summary.path;
-        let (file_size, file_mtime) = session_file_stats(path);
-        let write = match indexed_file(&transaction, &key.0, &key.1)? {
-            // Even an older record: a session that grows during every read
-            // would otherwise never be listed.
-            None => true,
-            Some(indexed) => {
-                let unchanged = record.file_size == file_size && record.file_mtime == file_mtime;
-                let already_synced = indexed.cwd == record.summary.cwd.to_string_lossy()
-                    && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
-                    && indexed.is_current(path, file_size, file_mtime);
-                unchanged && !already_synced
+    let mut before_transaction = Some(before_transaction);
+    let (mut records, mut stale_keys) = (records.into_iter(), stale_keys.into_iter());
+    loop {
+        let mut records: Vec<_> = records.by_ref().take(BATCH).collect();
+        let stale_keys: HashSet<_> = stale_keys.by_ref().take(BATCH).collect();
+        // Most find nothing to write. They must not wait for, or make others
+        // wait for, the one write lock every Rho process shares.
+        if records.is_empty() && stale_keys.is_empty() {
+            return Ok(());
+        }
+        // Read before the lock: on a slow disk every save would wait for these.
+        records.retain(|(key, record)| {
+            let SessionSummary { path, cwd, .. } = &record.summary;
+            transcript_matches_workspace(session_root, key, path, cwd)
+        });
+        let row_file = |key: &IndexKey| session_file_stats(Path::new(&indexed_files[key].path));
+        let files: HashMap<_, _> = stale_keys.iter().map(|key| (key, row_file(key))).collect();
+        let on_disk = sessions_on_disk(session_root, &stale_keys)?;
+        if let Some(before_transaction) = before_transaction.take() {
+            before_transaction()?;
+        }
+        let mut connection = connection
+            .lock()
+            .expect("session index connection poisoned");
+        // IMMEDIATE excludes writers from other Rho processes too. Check again
+        // under it, so a stale scan cannot undo a concurrent sync, but only the
+        // sessions about to be written: whatever else changed since the scan is
+        // the next reconciliation's.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let locked = Instant::now();
+        let mut upserts = Vec::with_capacity(records.len());
+        for (key, record) in records {
+            let path = &record.summary.path;
+            let (file_size, file_mtime) = session_file_stats(path);
+            let write = match indexed_file(&transaction, &key.0, &key.1)? {
+                // Even an older record: a session that grows during every read
+                // would otherwise never be listed. But not one deleted since,
+                // whose text must not come back.
+                None => file_size.is_some(),
+                Some(indexed) => {
+                    let unchanged =
+                        record.file_size == file_size && record.file_mtime == file_mtime;
+                    let already_synced = indexed.cwd == record.summary.cwd.to_string_lossy()
+                        && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
+                        && indexed.is_current(path, file_size, file_mtime);
+                    unchanged && !already_synced
+                }
+            };
+            if write {
+                upserts.push((key, record));
             }
-        };
-        if write && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd) {
-            upserts.push((key, record));
         }
-    }
-    let on_disk = sessions_on_disk(session_root, &stale_keys)?;
-    let mut deletes = Vec::with_capacity(stale_keys.len());
-    for key in stale_keys {
-        let scanned_row = &indexed_files[&key];
-        let still_stale = !on_disk.contains(&key)
-            || !indexed_record_belongs_to_workspace(session_root, &key, scanned_row);
-        if still_stale && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
-        {
-            deletes.push(key);
+        let mut deletes = Vec::with_capacity(stale_keys.len());
+        for key in &stale_keys {
+            let scanned_row = &indexed_files[key];
+            let still_stale = !on_disk.contains(key) && files[key] == row_file(key)
+                || !indexed_record_belongs_to_workspace(session_root, key, scanned_row);
+            if still_stale
+                && indexed_file(&transaction, &key.0, &key.1)?.as_ref() == Some(scanned_row)
+            {
+                deletes.push(key.clone());
+            }
         }
+        apply_reconciliation_transaction(transaction, &upserts, &deletes)?;
+        drop(connection);
+        // A save elsewhere asks for the lock now and then, so it would miss a
+        // short gap, and after `BUSY_TIMEOUT` its row is lost.
+        std::thread::sleep(locked.elapsed());
     }
-
-    apply_reconciliation_transaction(transaction, &upserts, &deletes)
 }
 
 fn scan_sessions(
@@ -281,7 +341,7 @@ fn scan_workspace_dir(
             scanned.push(ScannedSession { key, to_read: None });
             continue;
         }
-        let Ok(cwd) = read_session_cwd(&transcript) else {
+        let Ok(cwd) = header_cwd(&transcript) else {
             continue;
         };
         if workspace_key(&cwd) != expected_workspace_key {
@@ -343,7 +403,15 @@ fn transcript_matches_workspace(
     let expected_dir = session_root.join(&key.0);
     session_dir_in_root(session_root, expected_cwd) == expected_dir
         && path.starts_with(expected_dir)
-        && read_session_cwd(path).is_ok_and(|cwd| cwd == expected_cwd)
+        && header_cwd(path).is_ok_and(|cwd| cwd == expected_cwd)
+}
+
+/// [`read_session_cwd`], which can wait for the disk: not under a connection's
+/// lock.
+fn header_cwd(path: &Path) -> anyhow::Result<PathBuf> {
+    #[cfg(test)]
+    super::before_file_check();
+    read_session_cwd(path)
 }
 
 /// Applies upserts and stale deletes in one SQLite transaction.

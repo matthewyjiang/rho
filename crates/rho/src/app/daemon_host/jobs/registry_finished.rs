@@ -107,11 +107,11 @@ impl Work {
         }
     }
 
-    /// When the session's work was over, in unix milliseconds; `None` while
-    /// it is not. It is over once its linked pull requests all merged with
-    /// nothing it started still running, or once it reported so with none
-    /// left unmerged, and nothing running that a later turn, which reported
-    /// nothing, may have started; never while something of it waits. A person who wrote
+    /// When the session's work was over, in unix milliseconds; `None` while it
+    /// is not. It is over once its linked pull requests all merged with nothing
+    /// it started still running, or once it reported so with none left
+    /// unmerged, and nothing running that a later turn, which reported nothing,
+    /// may have started; never while something of it waits. A person who wrote
     /// since, a turn that failed or was cut short since with none completed
     /// after, or one that asked for something makes it active again.
     pub(in crate::app::daemon_host) fn finished_at(&self, links: Standing) -> Option<u64> {

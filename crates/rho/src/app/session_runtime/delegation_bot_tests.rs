@@ -1,9 +1,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
 use rho_sdk::{
-    model::ModelIdentity,
+    model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ScriptedProvider, ScriptedTurn},
-    ProviderError, Rho, SessionOptions, UserInput,
+    InputBoundary, ProviderError, Rho, Session, SessionOptions, UserInput,
 };
 
 use super::{BackgroundWait, Delegation};
@@ -28,6 +28,30 @@ enum Did {
     Posted,
     Reacted,
     AskedForWork,
+}
+
+/// What serves `session` a turn as `bot`, with no work in the background.
+fn answering(session: &Session, bot: BotSession) -> Delegation {
+    Delegation::attach(
+        session,
+        BackgroundSources {
+            surfaces: None,
+            pull_requests: None,
+            triggers: None,
+            lost_work: None,
+            subagents: None,
+            processes: None,
+            workflows: &WorkflowRunTracker::new(),
+            peer_sessions: None,
+            answers: None,
+        },
+        BackgroundWait::HostTurns,
+        /*storage*/ None,
+        SessionPersistence::Saved,
+        /*held*/ &mut None,
+    )
+    .unwrap()
+    .answering(Some(bot))
 }
 
 // Covers: an owner asked for work, and the next one who @s the bot answered,
@@ -91,27 +115,7 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
             }
         }
 
-        let workflows = WorkflowRunTracker::new();
-        let mut host = Delegation::attach(
-            &session,
-            BackgroundSources {
-                surfaces: None,
-                pull_requests: None,
-                triggers: None,
-                lost_work: None,
-                subagents: None,
-                processes: None,
-                workflows: &workflows,
-                peer_sessions: None,
-                answers: None,
-            },
-            BackgroundWait::HostTurns,
-            /*storage*/ None,
-            SessionPersistence::Saved,
-            /*held*/ &mut None,
-        )
-        .unwrap()
-        .answering(Some(bot));
+        let mut host = answering(&session, bot);
         let mut run = session.start(UserInput::text("look")).await.unwrap();
         Delegation::drive(&mut host, async {
             while run.next_event().await.is_some() {}
@@ -123,4 +127,52 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
         let got = if ended { Ok(made) } else { Err(made) };
         assert_eq!(got, requests, "{place:?}, {did:?}");
     }
+}
+
+// Covers: a steer that arrives while the reminder is on its way must not lose
+// it: the model is reminded at the turn's next end, and only once
+// Owner: session runtime
+#[tokio::test]
+async fn a_reminder_refused_for_a_steer_is_given_once() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("scripted", "test", "model"),
+        ["silent", "steered", "reminded"].map(|text| {
+            let text = ContentBlock::Text(text.into());
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![text]))
+        }),
+    );
+    let runtime = Rho::builder().provider(provider.clone()).build().unwrap();
+    let session = runtime.session(SessionOptions::new()).await.unwrap();
+    let bot = bots.session_in(BotPlace::Chat, session.id());
+    bot.turn_began(Asker::Owner);
+    let mut host = answering(&session, bot);
+    let mut run = session.start(UserInput::text("look")).await.unwrap();
+    let request = loop {
+        tokio::select! {
+            Some(request) = host.requests.recv() => {
+                if request.boundary() == InputBoundary::BeforeCompletion {
+                    break request;
+                }
+                host.respond(request).await;
+            }
+            Some(_) = run.next_event() => {}
+        }
+    };
+    run.steer(UserInput::text("change course")).await.unwrap();
+    assert!(host.respond(request).await.is_none());
+    Delegation::drive(&mut host, async {
+        while run.next_event().await.is_some() {}
+    })
+    .await;
+
+    assert_eq!(run.outcome().await.unwrap().text(), "reminded");
+    let told: Vec<_> = provider
+        .recorded_requests()
+        .into_iter()
+        .map(|request| request.messages.last().cloned().unwrap())
+        .collect();
+    assert_eq!(told[..2], ["look", "change course"].map(Message::user_text));
+    assert!(matches!(told[2..], [Message::BoundaryInput(_)]));
 }

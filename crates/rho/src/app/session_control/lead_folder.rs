@@ -94,8 +94,8 @@ impl SessionControl {
         // A starter that runs outside the daemon, as a foreground `rho run`
         // does, has no job there to tell its agent, so the folder it names
         // is taken as meant.
-        let here = self
-            .jobs()
+        let here = Reached::Local(&self.daemon)
+            .jobs_of([starter.clone()])
             .await?
             .iter()
             .filter(|job| job.session.as_ref() == Some(starter))

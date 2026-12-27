@@ -236,6 +236,7 @@ impl From<FirstMessage> for AskedTurn {
             prompt,
             images: Vec::new(),
             origin,
+            brings: None,
         }
     }
 }
@@ -785,6 +786,7 @@ impl Bots {
             prompt: over.prompt(),
             images: Vec::new(),
             origin: over.origin(),
+            brings: None,
         })
     }
 

@@ -101,14 +101,17 @@ pub(crate) fn access_tools_with_store(
     WebSearch::with_client(config, util::http_client(), store, credentials)
 }
 
-pub(super) fn sdk_bundle(
+/// The web tools `capabilities` name. `get_search_content`, which few sessions
+/// need, is reached through `codemode`.
+pub(super) fn sdk_bundles(
     config: &crate::config::Config,
     capabilities: &crate::agent::AgentCapabilities,
     process_environment: rho_tools::SharedProcessEnvironment,
     store: WebAccessStore,
     credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
     audience: Audience,
-) -> super::sdk_registry::StaticToolBundle {
+) -> Vec<super::sdk_registry::StaticToolBundle> {
+    use super::sdk_registry::StaticToolBundle;
     use crate::agent::ToolCapability;
 
     let mut tools = Vec::<Arc<dyn SdkTool>>::new();
@@ -132,14 +135,18 @@ pub(super) fn sdk_bundle(
             audience,
         )));
     }
+    let mut bundles = vec![StaticToolBundle::new(tools)];
     if capabilities.contains(&ToolCapability::GetSearchContent) {
-        tools.push(Arc::new(sdk_get_search_content::SdkGetSearchContent::new(
-            config.max_output_bytes,
-            store,
-            audience,
-        )));
+        bundles.push(StaticToolBundle::script_only(
+            vec![Arc::new(sdk_get_search_content::SdkGetSearchContent::new(
+                config.max_output_bytes,
+                store,
+                audience,
+            ))],
+            "`get_search_content`: read what a `responseId` from `web_search` or `fetch_content` stored",
+        ));
     }
-    super::sdk_registry::StaticToolBundle::new(tools)
+    bundles
 }
 
 #[cfg(test)]
