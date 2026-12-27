@@ -76,11 +76,9 @@ fn write_agent(sandbox: &Sandbox, id: &str, front_matter: &str) {
     .unwrap();
 }
 
-/// What the refusal of a `new` that names `names` must name: a tool with no
-/// counterpart, or else the agent.
+/// The agent the refusal of a `new` that names `names` must name.
 fn why(names: Names) -> &'static str {
     match names {
-        Names::Agent("follower") => "advisor",
         Names::Agent(agent) | Names::AgentOnRho(agent) => agent,
         Names::Nothing | Names::Claude => "",
     }
@@ -169,7 +167,7 @@ async fn what_a_lead_starts_opens_where_its_agent_and_the_choice_say() {
     write_agent(
         sandbox,
         "follower",
-        "session_model: starter\ntools: [advisor]\n",
+        "session_model: starter\nprompt: replace\n",
     );
     let client = sandbox.start_daemon("tool-call").await;
     let default = || Opened::Claude("default".to_owned());
