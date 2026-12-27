@@ -1,12 +1,16 @@
+use std::num::NonZeroUsize;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::SessionPromptQueried, BotLevel, ClientEnvironment, ContentBlock, InputAnswer,
     PromptAuthor, SessionAnswerParams, SessionAnswerQuery, SessionPromptParams, SessionPromptQuery,
 };
+use rho_sdk::CancellationToken;
 
 use super::*;
 use crate::{
     app::{
+        agent_binding::CapacityClass,
         bot::test_support::{Fake, CHANNEL, JOHN, OWNER},
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
@@ -14,12 +18,15 @@ use crate::{
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
+                prompt_keys::KeyDigest,
                 pull_request_wake::watch_for_tests,
                 queue::{tests::message, Owner},
                 test_connection::connect_person,
                 test_sessions::{
-                    isolated_delete_home, load, load_on, prompts_shown, until, Load, TEST_BUDGET,
+                    isolated_delete_home, load, load_budgeted, load_on, prompts_shown, until, Load,
+                    TEST_BUDGET,
                 },
+                turn::PromptStart,
             },
         },
         pull_requests::ScriptedForge,
@@ -165,17 +172,34 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Work {
         WaitsToBegin,
+        WaitsForSlot,
         Runs,
         IsBetweenTurns,
     }
-    for work in [Work::WaitsToBegin, Work::Runs, Work::IsBetweenTurns] {
+    for work in [
+        Work::WaitsToBegin,
+        Work::WaitsForSlot,
+        Work::Runs,
+        Work::IsBetweenTurns,
+    ] {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
         let forge = ScriptedForge::new();
         let sessions = Sessions::with_bot(jobs, fake.home(), forge.clone(), bots.clone());
-        let session = load(&sessions, &root, Load::Waking).await;
+        let budget = sessions.subagents.concurrency();
+        budget.set_total(Some(NonZeroUsize::MIN));
+        let never = CancellationToken::new();
+        let (session, _only_slot) = match work {
+            Work::WaitsForSlot => (
+                load_budgeted(&sessions, &root).await,
+                budget.join(CapacityClass::Rho).acquire(&never).await,
+            ),
+            Work::WaitsToBegin | Work::Runs | Work::IsBetweenTurns => {
+                (load(&sessions, &root, Load::Waking).await, None)
+            }
+        };
         let id = session.id.as_str();
         sessions
             .configure(wire::SessionConfigureParams {
@@ -190,9 +214,9 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         // A turn begins once it has the engine.
         let held = match work {
             Work::WaitsToBegin => Some(session.engine.lock().await),
-            Work::Runs | Work::IsBetweenTurns => None,
+            Work::WaitsForSlot | Work::Runs | Work::IsBetweenTurns => None,
         };
-        let processes = session.background.processes().unwrap();
+        let processes = || session.background.processes().unwrap();
         let watches = || sessions.pull_requests.service().watches(&session.id);
         let is_left = || session.background.awaited().unwrap().outstanding();
         let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
@@ -201,12 +225,22 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
                 let sent = || bots.work_of(id).unwrap().told == Told::Sent;
                 return until(sent, "it was sent nothing").await;
             }
+            if work == Work::WaitsForSlot {
+                let key = KeyDigest::of(&session.id, &IdempotencyKey::new(id));
+                // With no slot free, only a turn that waits for one says so.
+                let accepted = || {
+                    let sent = session.turn().keys.sent_before(&key);
+                    sent.is_some_and(|sent| *sent.start.borrow() == PromptStart::Began)
+                };
+                return until(accepted, "it waits for no slot").await;
+            }
             until(|| prompts_shown(&session) == 1, "it was told nothing").await;
             let inbox = sessions.pull_requests.inbox(&session.id, root.path());
             watch_for_tests(&forge, &inbox).await;
             let task = ProcessRole::Task {
                 keep_warm: KeepWarm::Off,
             };
+            let processes = processes();
             let left =
                 processes.start_as("sleep 300".into(), root.path(), /*timeout*/ None, task);
             left.await.unwrap();
@@ -243,14 +277,14 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
 
         let ended = tokio::time::timeout(TEST_BUDGET, end).await;
         let ended = ended.expect("it goes on").unwrap();
-        if work == Work::WaitsToBegin {
+        if matches!(work, Work::WaitsToBegin | Work::WaitsForSlot) {
             assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
             assert_eq!(prompts_shown(&session), 0);
             continue;
         }
         assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled), "{work:?}");
         assert_eq!(prompts_shown(&session), 1);
-        let live = processes.has_live_task();
+        let live = processes().has_live_task();
         assert_eq!((live, watches()), (false, false), "{work:?}");
         let has_news = sessions.pull_requests.service().has_news(&session.id);
         let triggers = sessions.triggers().list().triggers.len();

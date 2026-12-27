@@ -2,17 +2,19 @@ use std::{sync::Arc, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ContentBlock, DetachReason, ErrorCode, IdempotencyKey, SessionPromptParams, TurnId,
+    ContentBlock, DetachReason, ErrorCode, IdempotencyKey, MessageId, SessionPromptParams, TurnId,
 };
 use tempfile::TempDir;
-use tokio::time::timeout;
+use tokio::{sync::watch, time::timeout};
 
 use crate::app::daemon_host::{
     jobs::{JobRegistry, JobStore},
     sessions::{
         engine::Engine,
         feed::ResumeFrom,
+        prompt_keys::{PromptMessage, SentBefore},
         test_sessions::{insert, load, opened_waking, prompts_shown, Load},
+        turn::PromptStart,
         LoadedSession, Sessions,
     },
     wire::session_to_wire,
@@ -164,6 +166,49 @@ async fn a_prompt_refused_by_a_stop_is_not_saved() {
             "{told:?}"
         );
         clock::on_pause(|_| {});
+    }
+}
+
+// Covers: a prompt whose turn saves it, or saved it and has yet to say so, as
+// the daemon begins to stop is answered with how that went, not refused: its
+// client would send again what the conversation has.
+// Owner: daemon session turn start.
+#[tokio::test]
+async fn a_prompt_being_saved_as_the_daemon_stops_is_not_refused() {
+    for (saved, began, answer) in [
+        (false, true, None),
+        (true, true, None),
+        (false, false, Some(ErrorCode::DaemonStopping)),
+    ] {
+        let home = TempDir::new().unwrap();
+        let sessions = Sessions::new(
+            Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
+            home.path(),
+            ScriptedForge::new(),
+        );
+        let (turn, start) = watch::channel(PromptStart::Pending);
+        let message = PromptMessage::default();
+        message.saves();
+        if saved {
+            message.set(MessageId::new("saved"));
+        }
+        let sent = SentBefore {
+            id: TurnId::new("turn"),
+            start,
+            message,
+        };
+        sessions.begin_stop(DetachReason::DaemonStopping);
+
+        let answered = sessions.answer_prompt(sent, /*sent_again*/ false);
+        tokio::pin!(answered);
+        assert!(futures_util::poll!(answered.as_mut()).is_pending());
+        if began {
+            turn.send_replace(PromptStart::Began);
+        }
+        drop(turn);
+
+        let refused = answered.await.err().and_then(|error| error.error_code());
+        assert_eq!(refused, answer);
     }
 }
 

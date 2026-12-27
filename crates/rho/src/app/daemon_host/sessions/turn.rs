@@ -231,6 +231,10 @@ impl TurnTask {
                 let turn = async {
                     let slot = match budget::admit(&mut view, budget, &cancel, &stopping).await {
                         Ok(slot) => slot,
+                        // Its prompt is saved, and starts no agent.
+                        Err(NotAccepted::Cancelled) if view.owes_prompt() => {
+                            budget::Slot::Unbudgeted
+                        }
                         Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
                         Err(NotAccepted::Unsaved(error)) => {
                             return Err(wire::TurnError {
@@ -301,6 +305,12 @@ impl TurnTask {
                 within_limit(&session, limit, &cancel, turn).await
             }
             Some(Engine::Rho(runtime)) => {
+                let person = match &input {
+                    TurnInput::Prompt {
+                        input, user_key, ..
+                    } => Some((input.person.clone(), user_key.clone())),
+                    TurnInput::Daemon(_) => None,
+                };
                 let (fresh, wake_prompt) = match &input {
                     TurnInput::Prompt {
                         admitted, input, ..
@@ -324,7 +334,15 @@ impl TurnTask {
                         let admitted = budget::admit(&mut view, budget, &cancel, &stopping);
                         let slot = match admitted.await {
                             Ok(slot) => slot,
-                            Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
+                            Err(NotAccepted::Cancelled) => {
+                                if let (true, TurnInput::Prompt { input, .. }) =
+                                    (view.owes_prompt(), input)
+                                {
+                                    // Back to the session, for its next prompt.
+                                    drop(UnsentContext::take(&session, input.context));
+                                }
+                                return Ok(Ran::Cancelled);
+                            }
                             Err(NotAccepted::Unsaved(error)) => return Err(error),
                         };
                         if matches!(slot, budget::Slot::Budgeted { .. }) {
@@ -381,6 +399,9 @@ impl TurnTask {
                 };
                 if blocked {
                     session.hold_wake();
+                }
+                if let Some((person, key)) = person.filter(|_| cancel.is_cancelled()) {
+                    view.keep_owed(runtime, &person, key);
                 }
                 // Before the end is recorded, so the state event that
                 // reports it follows the transcript's cut: a client reset
@@ -745,6 +766,9 @@ async fn run_turn(
     if let Gate::Cancelled = super::handoff::before_turn(view, runtime, &scope, config).await? {
         return Ok(Ran::Cancelled);
     }
+    if !view.may_save_prompt() {
+        return Ok(Ran::Cancelled);
+    }
     runtime.begin_reasoning_turn(&scope)?;
     let turn = Turn {
         model: context.send().before(turn.model),
@@ -869,6 +893,10 @@ pub(super) use view::{DaemonView, NotAccepted};
 
 #[path = "turn_wake.rs"]
 mod wake;
+
+#[cfg(test)]
+#[path = "turn_accepted_tests.rs"]
+mod accepted_tests;
 
 #[cfg(test)]
 #[path = "turn_tests.rs"]

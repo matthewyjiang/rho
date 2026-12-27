@@ -397,10 +397,14 @@ impl Sessions {
             message,
         } = sent;
         // Once the daemon stops, the turn goes on until the stop drains it.
+        let answered = |start: &PromptStart| *start != PromptStart::Pending;
         tokio::select! {
             biased;
-            _ = start.wait_for(|start| *start != PromptStart::Pending) => {}
+            _ = start.wait_for(answered) => {}
             () = self.stopping.cancelled() => {}
+        }
+        if message.is_past_refusing() {
+            let _ = start.wait_for(answered).await;
         }
         // Read again: the turn may have answered as the stop came, and
         // accepts nothing from here on (see `DaemonView::accept`).
