@@ -105,8 +105,8 @@ you do not re-read the same chunks.
 
 ### `stop`
 
-Requests termination of the managed process tree (process group on Unix, job
-object on Windows), not only the direct child. On Unix, Rho waits a short grace
+Requests termination of the process and
+[what it started](#what-ends-with-a-command), not only the direct child. On Unix, Rho waits a short grace
 period, then force-kills if needed. Windows terminates the job immediately.
 
 For a task, `stop` waits for the end and answers with it: the final state, the
@@ -118,8 +118,8 @@ task that exited by itself just before the stop reached it is `exited`, not
 
 Once the task ended, Rho reads its output for up to 2 more seconds, as it does
 after a [command that took long](#commands-that-take-long) ended by itself. A
-program that left the process group can hold it open longer; `detail` then says
-that Rho stopped reading.
+program that keeps running, such as one with a session of its own, can hold it
+open longer; `detail` then says that Rho stopped reading.
 
 If the task still runs after 7 seconds, the answer says so, and the exit is
 delivered when it comes. The same goes for a call cancelled while it waits: the
@@ -128,6 +128,17 @@ stop goes on.
 For a service, `stop` answers `stop requested` at once, as its exit never wakes
 the session. A stop from the activity rail or another client doesn't wait
 either; the model gets that exit as any other.
+
+## What ends with a command
+
+When you cancel a `bash` or `process` command, it reaches its time limit, or the
+daemon stops, Rho also ends what the command started: its process group, on
+Linux also what `timeout` or job control moved to another group, and on Windows
+its job object. When a command ends by itself, only its group or job object is
+ended.
+
+`nohup server &` stays in the group, so it ends with its command. Use a
+`service`, or on Linux `setsid` if the server must outlive Rho.
 
 ## Snapshot fields
 

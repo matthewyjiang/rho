@@ -112,7 +112,9 @@ impl ProcessSupervisor for ProcessGroupGuard {
     }
 
     fn kill(&mut self) {
-        kill_process_group(self.pid.take());
+        if let Some(pid) = self.pid.take().and_then(|pid| i32::try_from(pid).ok()) {
+            crate::process_tree::kill(pid);
+        }
     }
 
     fn let_go(mut self) {
@@ -124,15 +126,6 @@ impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
         self.kill();
     }
-}
-
-#[cfg(unix)]
-fn kill_process_group(pid: Option<u32>) {
-    let Some(pid) = pid.and_then(|pid| i32::try_from(pid).ok()) else {
-        return;
-    };
-    // A negative PID targets the process group created by `start_new_session`.
-    let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
 }
 
 #[cfg(all(test, unix))]
