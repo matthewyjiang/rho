@@ -155,7 +155,7 @@ impl RhoTools {
 
     /// The tools the agent lists that it goes without there, `served` being
     /// what its session serves it: nothing of Claude's stands in for them.
-    pub(crate) fn left_out(&self, served: &AgentCapabilities) -> Vec<&str> {
+    pub(crate) fn left_out(&self, served: &AgentCapabilities) -> Vec<String> {
         match self {
             Self::Every | Self::Listed(ToolPolicy::All) => Vec::new(),
             Self::Listed(ToolPolicy::Allow(listed)) => listed
@@ -165,7 +165,7 @@ impl RhoTools {
                         && claude_tool(tool).is_none()
                         && !served.contains(tool)
                 })
-                .map(ToolCapability::as_str)
+                .map(ToString::to_string)
                 .collect(),
         }
     }

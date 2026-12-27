@@ -83,6 +83,8 @@ pub(crate) struct ServedToolGuide {
     /// Claude's own tool in place of each of rho's that has one, for an
     /// agent whose definition names rho's tools.
     pub(crate) claude_names: Option<ClaudeNames>,
+    /// The tools the definition lists that the session can't have.
+    pub(crate) left_out: Vec<String>,
 }
 
 impl ServedToolGuide {
@@ -128,13 +130,19 @@ fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
         let name = format!("`{}`", served.naming.name_of(tool));
         names.entry(tool).or_default().push(name);
     }
-    let mut text = "
-# Tool names in this session
-
-The instructions above use rho's names for tools. Use these for them:
-
-"
-    .to_owned();
+    let mut text =
+        "\n# Tool names in this session\n\nThe instructions above use rho's names for tools."
+            .to_owned();
+    if !served.left_out.is_empty() {
+        text.push_str(&format!(
+            " This session doesn't have these: `{}`.",
+            served.left_out.join("`, `")
+        ));
+    }
+    if !names.is_empty() {
+        text.push_str(" Use these for them:\n");
+    }
+    text.push('\n');
     for (rho, here) in names {
         text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
     }

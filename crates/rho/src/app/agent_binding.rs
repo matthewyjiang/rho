@@ -477,33 +477,29 @@ impl AgentBinder {
 /// Takes out of `capabilities` the tools that can't work in a run of `role`,
 /// or would escape what holds it.
 fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
-    let beyond: &[ToolCapability] = match role {
-        AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => &[],
+    match role {
+        AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => return,
+        AgentRole::Delegated => {}
+        // A node has no parent session to answer for it.
+        AgentRole::Workflow => capabilities.remove(&ToolCapability::Questionnaire),
+    }
+    for tool in [
         // A workflow run's agent nodes are agents too, which would take
         // capacity outside the budget and job tree of the session that
-        // started this child (#1658). The advisor reviews the root session.
-        AgentRole::Delegated => &[
-            ToolCapability::Agent,
-            ToolCapability::Agents,
-            ToolCapability::Workflow,
-            ToolCapability::Advisor,
-        ],
-        // Nor does a node have a person to ask or show anything, or a turn
-        // after its own for news to start.
-        AgentRole::Workflow => &[
-            ToolCapability::Agent,
-            ToolCapability::Agents,
-            ToolCapability::Workflow,
-            ToolCapability::Advisor,
-            ToolCapability::Browser,
-            ToolCapability::PullRequests,
-            ToolCapability::Questionnaire,
-            ToolCapability::Triggers,
-            ToolCapability::Ui,
-        ],
-    };
-    for tool in beyond {
-        capabilities.remove(tool);
+        // started this child (#1658).
+        ToolCapability::Agent,
+        ToolCapability::Agents,
+        ToolCapability::Workflow,
+        // It reviews the root session.
+        ToolCapability::Advisor,
+        // The daemon gives them to the sessions it runs, not to their
+        // children.
+        ToolCapability::Browser,
+        ToolCapability::PullRequests,
+        ToolCapability::Triggers,
+        ToolCapability::Ui,
+    ] {
+        capabilities.remove(&tool);
     }
 }
 

@@ -39,10 +39,10 @@ fn on_claude(
 }
 
 // Covers: which agents Claude Code runs, each with Claude's tools in place
-// of those it lists, and why it refuses each other one, naming the reason.
+// of those it lists that have one, and why it refuses each other one.
 // Owner: an agent's runtimes (on_runtime).
 #[test]
-fn claude_code_runs_the_agents_it_can_give_what_they_list() {
+fn claude_code_runs_the_agents_that_add_to_its_prompt() {
     let none = BTreeMap::new();
     let own_model: BTreeMap<_, _> = [(
         "mine".to_owned(),

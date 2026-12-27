@@ -324,8 +324,8 @@ pub(crate) struct NewParams {
     /// own agent, with its own tools, model and conversation, when `agent`
     /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
     /// runs an `agent` that adds instructions to rho's, names no model of its
-    /// own, and lists only tools Claude Code or rho can give it there, such
-    /// as `lead`. `model` is then left out.
+    /// own, such as `lead`, without the tools it lists that it can't have
+    /// there. `model` is then left out.
     // A plain string in the schema, so that it holds nobody to the runtimes
     // this text names: text for models leaves Kiro out while it is a
     // preview, so no agent starts it unasked, and one told to use it still

@@ -348,6 +348,7 @@ impl ToolsSetup<'_> {
             report,
             client,
             claude_names: rho_tools.claude_names(),
+            left_out,
         }))
     }
 }
@@ -496,6 +497,8 @@ pub(super) struct ServedTools {
     client: McpClient,
     /// Claude's tools for those of rho's its instructions name.
     claude_names: Option<ClaudeNames>,
+    /// The tools the agent lists that the session can't have.
+    left_out: Vec<String>,
 }
 
 /// The served tools' wiring for one mode.
@@ -528,6 +531,7 @@ impl ServedTools {
             idle: self.idle,
             naming: self.client.naming(),
             claude_names: self.claude_names.clone(),
+            left_out: self.left_out.clone(),
         }
     }
 
