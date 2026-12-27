@@ -35,10 +35,11 @@ pub(crate) enum WriteDurability {
 /// Atomically replace `path` with `contents` via a unique temp file, flushing
 /// the temp file to disk first.
 ///
-/// A reader meanwhile finds the old contents or the new, on Windows too. The
-/// file there gets its folder's access control list, not the replaced file's,
-/// and the write fails, keeping the old file, while a program has that open
-/// without sharing its deletion.
+/// A reader meanwhile finds the old contents or the new. On Windows it can
+/// also, rarely, be refused or find no file until the rename is done, unless
+/// a lock keeps it out. The file there gets its folder's access control list,
+/// not the replaced file's, and the write fails, keeping the old file, while a
+/// program has that open without sharing its deletion.
 pub(crate) fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_bytes_atomically_with_durability(path, contents, WriteDurability::Durable)
 }
