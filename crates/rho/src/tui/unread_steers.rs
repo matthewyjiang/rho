@@ -1,22 +1,34 @@
 //! Steers the running turn never read. Once it completed they go as messages,
-//! as the person may have walked away; after any other end they come back into
-//! the message box. They are part of the draft of a session that is left.
+//! as the person may have walked away; after any other end, or when the turn
+//! may have read one unseen, they come back into the message box. They are
+//! part of the draft of a session that is left.
 
 use std::time::Duration;
 
 use rho_protocol::UnsteerOutcome;
 use tokio::time::{timeout_at, Instant};
 
-use super::{App, DefaultTerminal};
+use super::{App, DefaultTerminal, Entry};
 
 /// How long leaving a session or quitting waits for the end of a turn that is
 /// ending: far longer than one takes, and short enough to sit through.
 const TURN_END_WAIT: Duration = Duration::from_secs(1);
 
+const MAYBE_READ: &str =
+    "rho missed part of this turn, which may have read your steer, so it is back in the message box";
+
 impl App {
     /// The turn completed: what it never read is unsent, for
-    /// [`Self::send_unread_steers`].
+    /// [`Self::send_unread_steers`]. One it may have read unseen comes back
+    /// instead: sent again, it could be carried out twice.
     pub(super) fn keep_unread_steers(&mut self) {
+        let doubted = self.pending.take_doubted_steering();
+        if !doubted.is_empty() {
+            self.insert_entry(&Entry::Notice(MAYBE_READ.into()));
+        }
+        for steer in doubted.into_iter().rev() {
+            self.give_back_prompt(steer.prompt);
+        }
         self.pending.take_back_accepted_steering();
         self.pending.clear_input_action();
         self.pending_input_changed();

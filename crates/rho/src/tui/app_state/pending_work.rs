@@ -99,6 +99,24 @@ impl PendingWorkUi {
         self.input_action = None;
     }
 
+    /// The TUI missed events that may have said the accepted steers applied.
+    /// Those the model took do apply.
+    pub(in crate::tui) fn doubt_accepted_steering(&mut self) {
+        self.accepted_steering.retain(|steer| !steer.delivered);
+        for steer in &mut self.accepted_steering {
+            steer.in_doubt = true;
+        }
+    }
+
+    /// Takes out the steers that may have applied unseen, oldest first.
+    pub(in crate::tui) fn take_doubted_steering(&mut self) -> VecDeque<AcceptedSteering> {
+        let (doubted, followed) = std::mem::take(&mut self.accepted_steering)
+            .into_iter()
+            .partition(|steer| steer.in_doubt);
+        self.accepted_steering = followed;
+        doubted
+    }
+
     /// Counts the accepted steers, which no turn has any more, as unsent
     /// again, ahead of the others.
     pub(in crate::tui) fn take_back_accepted_steering(&mut self) {

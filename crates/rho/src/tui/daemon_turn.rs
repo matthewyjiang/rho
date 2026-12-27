@@ -359,6 +359,7 @@ impl App {
                         id,
                         prompt,
                         delivered: false,
+                        in_doubt: false,
                     };
                     self.pending.accepted_steering_mut().push_back(steer);
                     self.select_pending_recall_target();

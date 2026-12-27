@@ -288,6 +288,7 @@ impl App {
                     let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
                     self.take_accepted_steering(&ids);
                 }
+                DaemonView::EventsSkipped => self.pending.doubt_accepted_steering(),
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     self.show_pull_request_list(&jobs);

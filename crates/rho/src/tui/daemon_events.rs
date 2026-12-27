@@ -279,6 +279,8 @@ pub(super) enum DaemonView {
     /// The daemon stops or restarts: it saves the steers the model took as
     /// their turn ends, and tells nobody by then.
     DeliveredSteersSaved,
+    /// The TUI fell so far behind that a reset skips events it never saw.
+    EventsSkipped,
     /// An input request to put to the person: opened live, or still open
     /// when the replay ended.
     InputOpened(Box<InputRequest>),
