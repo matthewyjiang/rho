@@ -34,7 +34,7 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
-On Linux and macOS, a stop waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before another daemon can start. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
+On Linux and macOS, a stop or restart waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before the next daemon starts. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
 
 If another process is renewing the same saved sign-in, rho waits up to 45 seconds for it instead of spending the same token twice. A turn stops waiting after 30 seconds. Check for a keychain prompt on the machine named in the message, then retry. If a daemon isn't responding, `rho daemon stop` stops its running turns too. It needs a working connection to the daemon. With a shared home, this protection requires file locks that work across machines.
 
