@@ -851,7 +851,8 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
 /// directory, or a rebuilt `rho` sits at another path. So is a daemon
 /// outside the user's GUI login, as one started from an ssh login on macOS,
 /// when one started now would run in it: a restart in place keeps the
-/// daemon's login session.
+/// daemon's login session. One that exits instead of coming back, as when its
+/// sessions don't close in time, is followed by a new one.
 async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
     let daemon::Connection {
         client,
@@ -890,44 +891,64 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         daemon::connect_restarting(paths, ConnectAs::Command.hello()).await
     })
     .await;
-    match restarted {
-        Ok(Ok(restarted)) => {
-            let daemon::Connection { hello, .. } = restarted;
-            let daemon = hello.daemon;
-            let still = if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version)
-            {
-                Some(daemon.version.clone())
-            } else {
-                hello.skew.map(|_| format!("another build ({})", daemon.build))
-            };
-            if let Some(still) = still {
-                let started = replace(paths).await?;
-                println!(
-                    "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
-                    started.hello.daemon.pid, started.hello.daemon.version,
-                );
-                return Ok(());
-            }
-            // A daemon from before it recorded its login session records it
-            // only now.
-            if moves_into_gui(paths, daemon.pid) {
-                return move_into_gui(paths).await;
-            }
-            println!(
-                "rho daemon restarted (pid {}, version {})",
-                daemon.pid, daemon.version
-            );
-            Ok(())
+    let (daemon::Connection { hello, .. }, came_back) = match restarted {
+        Ok(Ok(restarted)) => (restarted, true),
+        Ok(Err(error)) if error.daemon_exited() => (connect_after_exit(paths, pid).await?, false),
+        // On Windows a daemon that exits looks like one that is not back yet.
+        Err(_) if daemon::lock_holder(paths) == daemon::LockHolder::Nobody => {
+            (connect_after_exit(paths, pid).await?, false)
         }
-        Ok(Err(error)) => Err(anyhow::Error::new(error).context(format!(
-            "rho daemon (pid {pid}) did not come back after restarting; see {}",
-            paths.log_file.display()
-        ))),
+        Ok(Err(error)) => {
+            return Err(anyhow::Error::new(error).context(format!(
+                "rho daemon (pid {pid}) did not come back after restarting; see {}",
+                paths.log_file.display()
+            )))
+        }
         Err(_) => anyhow::bail!(
             "rho daemon (pid {pid}) did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting; see {}",
             paths.log_file.display()
         ),
+    };
+    let daemon = hello.daemon;
+    let still = if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version) {
+        Some(daemon.version.clone())
+    } else {
+        hello
+            .skew
+            .map(|_| format!("another build ({})", daemon.build))
+    };
+    if let Some(still) = still {
+        let started = replace(paths).await?;
+        println!(
+            "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
+            started.hello.daemon.pid, started.hello.daemon.version,
+        );
+        return Ok(());
     }
+    // A daemon from before it recorded its login session records it
+    // only now.
+    if moves_into_gui(paths, daemon.pid) {
+        return move_into_gui(paths).await;
+    }
+    let (new, version) = (daemon.pid, daemon.version);
+    if came_back || new == pid {
+        println!("rho daemon restarted (pid {new}, version {version})");
+    } else {
+        println!("the old rho daemon (pid {pid}) exited instead of coming back, as it does when sessions don't close in time (see {}); a new one is running (pid {new}, version {version})", paths.log_file.display());
+    }
+    Ok(())
+}
+
+/// Connects to the daemon that follows the one that ran as `pid` and exited
+/// instead of coming back: this rho's, unless another client, such as an open
+/// TUI, started one first.
+async fn connect_after_exit(paths: &DaemonPaths, pid: u32) -> anyhow::Result<daemon::Connection> {
+    connect().await.with_context(|| {
+        format!(
+            "rho daemon (pid {pid}) exited instead of coming back, and no new one answered; see {}",
+            paths.log_file.display()
+        )
+    })
 }
 
 /// Whether the daemon running as `pid` is outside the user's GUI login

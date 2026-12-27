@@ -56,6 +56,17 @@ impl ConnectError {
         matches!(self, Self::Handshake(error) if is_incompatible_handshake(error))
     }
 
+    /// Whether a daemon that was to come back exited instead: nothing listens
+    /// any more, or its exit closed the connection that waited for it, at
+    /// whichever step that was.
+    pub(crate) fn daemon_exited(&self) -> bool {
+        match self {
+            Self::NotRunning => true,
+            Self::Io { source, .. } => source.kind() == io::ErrorKind::ConnectionReset,
+            Self::Handshake(error) => matches!(error, ClientError::Closed | ClientError::Frame(_)),
+        }
+    }
+
     /// The handshake's failure, if that is what this is.
     pub(crate) fn into_handshake(self) -> Option<ClientError> {
         match self {
