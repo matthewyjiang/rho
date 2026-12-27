@@ -268,6 +268,12 @@ impl RemoteChildren {
         self.0.changed.subscribe()
     }
 
+    /// Tells those who follow [`Self::changes`] that the list these rows are
+    /// answered with changed.
+    pub(crate) fn lists_changed(&self) {
+        self.0.changed.send_replace(());
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<RemoteChild>> {
         self.0
             .children

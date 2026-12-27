@@ -168,13 +168,10 @@ impl Sessions {
         .await
     }
 
-    /// Tells the clients attached to session `id`, if it is loaded, the
-    /// mark `change` left, if it changed it.
+    /// [`tell_mark`] for session `id`, loaded or not.
     fn tell_mark(&self, id: &SessionId, change: MarkChange) {
         let loaded = self.loaded().get(id).cloned();
-        if let Some(session) = loaded {
-            tell_mark(&session, change);
-        }
+        tell_mark(loaded.as_deref(), change);
     }
 }
 
@@ -581,7 +578,7 @@ fn remark_saved(session: &LoadedSession, marked: Marked<'_>, remark: Remark) {
         .map(|file| file.change_mark(|mark, now| remark.mark(mark, now)))
         .transpose();
     match changed {
-        Ok(Some(change)) => tell_mark(session, change),
+        Ok(Some(change)) => tell_mark(Some(session), change),
         // It keeps no file.
         Ok(None) => {}
         Err(error) => tracing::warn!(
@@ -691,12 +688,23 @@ fn finished(mark: Option<SessionMark>, finished_at: u64, now: u64) -> Option<Ses
 }
 
 /// Tells `session`'s attached clients the mark `change` left, if it
-/// changed it.
-fn tell_mark(session: &LoadedSession, change: MarkChange) {
-    if change.before != change.after {
+/// changed it, and those who follow the jobs to list the sessions again.
+fn tell_mark(session: Option<&LoadedSession>, change: MarkChange) {
+    if change.before == change.after {
+        return;
+    }
+    if let Some(session) = session {
         session.feed.publish([wire::SessionEvent::MarkChanged {
             mark: change.after.map(mark_to_wire),
         }]);
+    }
+    lists_changed();
+}
+
+/// Tells those who follow the jobs to list the sessions again.
+pub(super) fn lists_changed() {
+    if let Some(reach) = crate::app::mesh::reach::MeshReach::get() {
+        reach.children.lists_changed();
     }
 }
 

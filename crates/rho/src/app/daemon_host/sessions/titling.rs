@@ -48,6 +48,9 @@ async fn report(session: Weak<LoadedSession>, jobs: Arc<JobRegistry>, job: JobId
     };
     match session.upgrade() {
         Some(session) => session.retitle(title),
-        None => jobs.set_title(&job, &title),
+        None => {
+            jobs.set_title(&job, &title);
+            super::marks::lists_changed();
+        }
     }
 }

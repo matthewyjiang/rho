@@ -144,6 +144,24 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notification
     (client, notifications)
 }
 
+/// A client that follows only the jobs.
+async fn follow_jobs(sandbox: &Sandbox) -> (Client, Notifications) {
+    let (client, heard) = sandbox.connect_following().await;
+    let query = rho_protocol::JobListQuery::following(rho_protocol::FinishedJobs::Include);
+    call::<rho_protocol::methods::JobListQueried>(&client, &query)
+        .await
+        .unwrap();
+    (client, heard)
+}
+
+/// Waits until such a client hears that the list changed.
+async fn list_changed(heard: &mut Notifications) {
+    next_notification(heard, |notification| {
+        matches!(notification, DaemonNotification::RemoteSessionsChanged(_)).then_some(())
+    })
+    .await;
+}
+
 /// Reads notifications until one satisfies `done`, and returns what it
 /// found.
 async fn next_notification<T>(
@@ -343,7 +361,8 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
 }
 
 // Covers: a rename saves the trimmed title, which an attached client
-// receives as `title_changed` and the list reports; a blank title, one
+// receives as `title_changed`, the list reports and a client that follows
+// only the jobs is told to read; a blank title, one
 // with a control character, and one over the store's budget are refused,
 // naming why (#1667).
 // Owner: daemon session catalog.
@@ -353,6 +372,7 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
     let client = sandbox.start_daemon("fixed").await;
     let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
     let (_watcher, mut notifications) = follow(&sandbox, &session).await;
+    let (_viewer, mut heard) = follow_jobs(&sandbox).await;
     let rename = |title: String| {
         let params = SessionRenameParams {
             session: session.clone(),
@@ -368,6 +388,7 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
         rename("t".repeat(501)).await,
     ];
     rename("  Release notes \n".into()).await.unwrap();
+    list_changed(&mut heard).await;
 
     let told = next_notification(&mut notifications, |notification| match notification {
         DaemonNotification::SessionEvent(params) => match params.event {
@@ -416,8 +437,10 @@ async fn marks(client: &Client) -> Vec<(SessionSummary, Option<SessionMark>)> {
 // daemon stamps its time and answers with it, an attached client hears it
 // as `mark_changed`, and the detailed list reports it beside an
 // `updated_at` the mark did not move; a daemon started later still lists
-// it, and clears it on a session it has not loaded; a deleted session has
-// no mark to set. Owner: daemon session catalog.
+// it, and clears it on a session it has not loaded, which a client that
+// follows only the jobs hears, as it does a rename and a delete; a deleted
+// session has no mark to set.
+// Owner: daemon session catalog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mark_reaches_attached_clients_and_the_list_and_outlives_the_daemon() {
     let sandbox = Sandbox::new();
@@ -469,8 +492,22 @@ async fn a_mark_reaches_attached_clients_and_the_list_and_outlives_the_daemon() 
     daemon.wait().unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let after_restart = marks(&client).await;
+    let (_viewer, mut heard) = follow_jobs(&sandbox).await;
     let cleared = mark(&client, &session, None).await;
+    list_changed(&mut heard).await;
     let after_clear = marks(&client).await;
+    let rename = SessionRenameParams {
+        session: session.clone(),
+        title: "Release notes".into(),
+    };
+    call::<SessionRename>(&client, &rename).await.unwrap();
+    list_changed(&mut heard).await;
+    let delete = SessionDeleteParams {
+        session: session.clone(),
+        ..delete
+    };
+    call::<SessionDelete>(&client, &delete).await.unwrap();
+    list_changed(&mut heard).await;
 
     let Some(SessionMark::Pinned { at }) = pinned.mark else {
         panic!("the session is pinned, not {:?}", pinned.mark);
