@@ -59,8 +59,11 @@ const STAND_INS: [(&str, &str); 6] = [
     eval "set -- $exec_start"
     "$@" >"$here/bridge.log" 2>&1 </dev/null &
     echo $! >"$here/bridge.pid"
+    wants="$HOME/.config/systemd/user/default.target.wants"
+    mkdir -p "$wants" && ln -sf ../rho-daemon-http.service "$wants/"
     ;;
   "--user disable --now rho-daemon-http.service")
+    rm -f "$HOME/.config/systemd/user/default.target.wants/rho-daemon-http.service"
     kill "$(cat "$here/bridge.pid")" && tail --pid="$(cat "$here/bridge.pid")" -f /dev/null
     ;;
 esac"#,
@@ -684,7 +687,10 @@ mod listening {
     use std::path::Path;
 
     use pretty_assertions::assert_eq;
-    use rho_protocol::{methods::MeshListen, ListenRefusal, MeshListenParams, MeshListenResponse};
+    use rho_protocol::{
+        methods::{MeshListen, StatusAnswered},
+        ListenRefusal, MeshListenParams, MeshListenResponse, ServiceState, StatusParams,
+    };
 
     use serde_json::json;
     use tokio::net::TcpStream;
@@ -870,7 +876,8 @@ mod listening {
     // paired before signs in as it did, and the service keeps the daemon
     // running from then on. A setup that fails, on a port another program has
     // or as systemd refuses the new service, leaves the earlier bridge
-    // serving. Remove closes the address and deletes the service.
+    // serving. Remove closes the address and deletes the service. The
+    // daemon's status names the service's state at each step.
     // Owner: bridge setup, against a stand-in systemd.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_service_moves_an_earlier_bridge_and_keeps_its_devices() {
@@ -914,7 +921,13 @@ mod listening {
             let ran = lab.sandbox_command(&args).output().await.unwrap();
             ran.status.success()
         };
+        let state = async || {
+            let mut client = lab.sandbox.connect().await;
+            let status = client.request::<StatusAnswered>(&StatusParams::default());
+            status.await.unwrap().service
+        };
         assert!(serves().await);
+        let before = state().await;
 
         let refuse = lab.bin.join("refuse");
         let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
@@ -934,6 +947,7 @@ mod listening {
             std::fs::read_to_string(&unit).unwrap().contains("serve"),
             serves().await,
         );
+        let on = state().await;
         let removed = bridge(&["remove"]).await;
         lab.sandbox
             .poll_until("the address to close", async || {
@@ -950,6 +964,14 @@ mod listening {
                 true,
                 false
             )
+        );
+        assert_eq!(
+            [before, on, state().await],
+            [
+                Some(ServiceState::EarlierBridge),
+                Some(ServiceState::On),
+                Some(ServiceState::Off)
+            ]
         );
     }
 

@@ -58,6 +58,21 @@ pub(crate) fn xml_escape(value: &str) -> String {
     escaped
 }
 
+/// What [`xml_escape`] made `escaped` of.
+pub(crate) fn xml_unescape(escaped: &str) -> String {
+    [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+    ]
+    .iter()
+    .fold(escaped.to_owned(), |text, (from, to)| {
+        text.replace(from, to)
+    })
+    .replace("&amp;", "&")
+}
+
 /// What runs a saved service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ServiceManager {

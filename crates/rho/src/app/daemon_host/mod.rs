@@ -390,6 +390,7 @@ impl Service for DaemonHost {
         let now = self.network.as_ref();
         let network = now.and_then(|now| now.borrow().clone());
         answer.network = network.map(|network| network.report());
+        answer.service = crate::app::daemon_http::setup::service_state().await;
         answer
     }
 

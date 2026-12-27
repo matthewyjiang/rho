@@ -2,8 +2,13 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{allowed_hosts, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
-use crate::daemon::{ServiceFiles, ServiceManager};
+use super::{
+    allowed_hosts, program, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable,
+};
+use crate::{
+    app::daemon_http::setup_task::scheduled_task,
+    daemon::{ServiceFiles, ServiceManager},
+};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)
@@ -186,4 +191,42 @@ fn an_earlier_bridges_hosts_are_read_from_its_service() {
         [(); 3].map(|()| vec!["devbox".to_owned(), "[fd00::1]:443".to_owned()])
     );
     assert!(allowed_hosts("ExecStart=\"rho\" \"daemon\" \"serve\"").is_empty());
+}
+
+// Covers: the program a service runs is read back as it was, from each
+// manager's file, with the characters that file escapes, so a rho at such a
+// path isn't taken for another one.
+// Owner: service file (pure).
+#[test]
+fn the_program_reads_back_from_each_managers_file() {
+    let environment = [("RHO_HOME", "/home/me/R&D")];
+    let unix = spec("/home/me/50% <R&D>'s $x/rho", &environment);
+    let windows = spec(r"C:\Users\me\R&D's\rho.exe", &environment);
+    let rendered = |manager| {
+        render(&service(manager), &unix, Path::new("/home/me")).expect("a service's file")
+    };
+    let cases = [
+        (
+            ServiceManager::Systemd,
+            rendered(ServiceManager::Systemd),
+            &unix,
+        ),
+        (
+            ServiceManager::Launchd,
+            rendered(ServiceManager::Launchd),
+            &unix,
+        ),
+        (
+            ServiceManager::TaskScheduler,
+            scheduled_task(&windows, "S-1-5-21-1-2-3-1001").expect("a task"),
+            &windows,
+        ),
+    ];
+    for (manager, text, spec) in cases {
+        assert_eq!(
+            program(manager, &text).as_ref(),
+            Some(&spec.program),
+            "{manager:?}"
+        );
+    }
 }

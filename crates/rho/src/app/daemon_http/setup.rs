@@ -25,7 +25,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use rho_protocol::{methods::StatusAnswered, BridgeUrl, Pairing, StatusParams};
+use rho_protocol::{methods::StatusAnswered, BridgeUrl, Pairing, ServiceState, StatusParams};
 use rho_providers::credentials::CredentialStoreBackend;
 
 use super::{
@@ -46,7 +46,8 @@ use crate::{
     },
     cli::{BridgeSetupArgs, Cli, DaemonServiceCommand},
     daemon::{
-        find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
+        find_services, started_path, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL,
+        SYSTEMD_UNIT,
     },
 };
 
@@ -674,6 +675,47 @@ pub(crate) fn mcp_service_note() -> Option<String> {
 pub(crate) fn kept_running_by() -> Option<&'static str> {
     let (service, _home) = bridge_service().ok()?;
     matches!(Installed::of(&service), Ok(Installed::Rho)).then_some(service.unit)
+}
+
+/// The state of the service that keeps this process, the daemon, running, for
+/// its status: `None` when it can't tell. It reads files only and asks no
+/// service manager, as apps ask for the status whenever a session's work
+/// changes.
+pub(crate) async fn service_state() -> Option<ServiceState> {
+    let read = || {
+        let (service, _home) = bridge_service()?;
+        let copies = DaemonPaths::of_this_process()?.copies_dir();
+        state_of(&service, &started_path()?, &copies)
+    };
+    run_blocking(read).await.ok().flatten()
+}
+
+/// The state of `service` for a daemon that runs from `daemon`, which in
+/// `copies` is a copy of the installed rho.
+fn state_of(
+    service: &ServiceFiles,
+    daemon: &Path,
+    copies: &Path,
+) -> anyhow::Result<Option<ServiceState>> {
+    let disabled = service.manager == ServiceManager::Systemd && service.enabled_by.is_empty();
+    Ok(Some(match Installed::of(service)? {
+        Installed::ByHand => return Ok(None),
+        Installed::Bridge(_) => ServiceState::EarlierBridge,
+        Installed::Absent => ServiceState::Off,
+        Installed::Rho if disabled => ServiceState::Off,
+        Installed::Rho => {
+            let program = setup_service::program(service.manager, &service.read()?)
+                .context("the service names no program")?;
+            // An update may have removed the daemon's own file.
+            let any = daemon.starts_with(copies) || !daemon.exists();
+            let same = same_file::is_same_file(&program, daemon).unwrap_or(false);
+            if same || any && program.exists() {
+                ServiceState::On
+            } else {
+                ServiceState::OtherRho
+            }
+        }
+    }))
 }
 
 /// Stops `service`, and the bridge its manager's stop leaves running where
