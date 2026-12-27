@@ -110,12 +110,15 @@ impl Work {
     /// When the session's work was over, in unix milliseconds; `None` while
     /// it is not. It is over once its linked pull requests all merged with
     /// nothing it started still running, or once it reported so with none
-    /// left unmerged; never while something of it waits. A person who wrote
+    /// left unmerged, and nothing running that a later turn, which reported
+    /// nothing, may have started; never while something of it waits. A person who wrote
     /// since, a turn that failed or was cut short since with none completed
     /// after, or one that asked for something makes it active again.
     pub(in crate::app::daemon_host) fn finished_at(&self, links: Standing) -> Option<u64> {
         let merged = links.all_merged_at.filter(|_| !self.started_runs);
-        let reported = self.facts.reported_at.filter(|_| !links.unmerged);
+        let begun_since = self.started_runs && self.facts.silent_at.is_some();
+        let reported = self.facts.reported_at;
+        let reported = reported.filter(|_| !links.unmerged && !begun_since);
         let at = merged.max(reported)?;
         let since = [
             self.facts.person_at,

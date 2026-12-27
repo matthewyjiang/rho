@@ -9,7 +9,8 @@ use crate::{
 
 // Covers: when a session's work was over, from the facts kept: its linked
 // pull requests merged and nothing it started runs, or it reported so with
-// none left unmerged, the later of the two; and no turn runs, no person wrote,
+// none left unmerged, the later of the two, and nothing runs that a later
+// silent turn may have started; and no turn runs, no person wrote,
 // no turn failed or asked for something, and no branch waits to be read since;
 // nor while something of it waits.
 // Owner: job registry (finished work)
@@ -41,6 +42,10 @@ fn the_work_is_over_as_the_kept_facts_say() {
     let reported = WorkFacts {
         reported_at: Some(AT + 5),
         ..nothing
+    };
+    let silent = WorkFacts {
+        silent_at: Some(AT + 6),
+        ..reported
     };
     let unread = WorkFacts {
         unread_at: Some(AT + 5),
@@ -93,6 +98,13 @@ fn the_work_is_over_as_the_kept_facts_say() {
             started(reported),
             none,
             Some(AT + 5),
+        ),
+        ("reported, then silent", work(silent), none, Some(AT + 5)),
+        (
+            "reported, then silent, started work runs",
+            started(silent),
+            none,
+            None,
         ),
         (
             "reported after the merge",
