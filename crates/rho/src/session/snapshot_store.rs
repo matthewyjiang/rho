@@ -1,7 +1,7 @@
 use rho_providers::model::{Message, ModelIdentity};
 use rho_sdk::{SessionId, SessionSnapshot};
 
-use super::append_cursor::AppendCursor;
+use super::append_cursor::{AppendCursor, CacheStamp};
 use super::display_rows::StoredDisplayRow;
 use super::lease::Saving;
 use super::loaded_history::insert_interrupted_tool_placeholders;
@@ -155,7 +155,7 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut tree = load_cached_tree(&mut cursor, &self.path)?;
+        let mut tree = cursor.take_tree(&self.path)?;
         let parent_id = tree.active_leaf_id().cloned();
         // Borrowed from the cached tree, which after a previous save is still a
         // pending replay: building the base copies no history.
@@ -320,12 +320,12 @@ impl Session {
     }
 
     /// Adopts a tree parsed elsewhere (e.g. session open) as the cache seed.
-    pub(super) fn cache_loaded_tree(&self, tree: SessionTree) {
+    pub(super) fn cache_loaded_tree(&self, tree: SessionTree, stamp: CacheStamp) {
         let mut cursor = self
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        cursor.seed_loaded_tree(tree, &self.path);
+        cursor.seed_loaded_tree(tree, stamp, &self.path);
     }
 
     /// Runs `visit` on the cached tree when the file still matches the state
@@ -399,13 +399,13 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut tree = load_cached_tree(&mut cursor, &self.path)?;
+        let mut tree = cursor.take_tree(&self.path)?;
         if tree.node(target_id).is_none() {
-            restore_cached_tree(&mut cursor, &self.path, tree);
+            cursor.keep_tree(tree);
             anyhow::bail!("cannot select missing session node '{target_id}'");
         }
         if tree.active_leaf_id() == Some(target_id) {
-            restore_cached_tree(&mut cursor, &self.path, tree);
+            cursor.keep_tree(tree);
             return Ok(None);
         }
         let ts = timestamp();
@@ -445,7 +445,7 @@ impl Session {
             .write_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let tree = load_cached_tree(&mut cursor, &self.path)?;
+        let tree = cursor.take_tree(&self.path)?;
         let Some(newest) = tree.nodes_in_storage_order().last() else {
             return Ok(false);
         };
@@ -697,24 +697,10 @@ pub(super) fn read_cached_tree<R>(
     let mut cursor = cursor
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let tree = load_cached_tree(&mut cursor, path)?;
+    let tree = cursor.take_tree(path)?;
     let result = visit(&tree);
-    cursor.store_tree(tree, path);
+    cursor.keep_tree(tree);
     result
-}
-
-fn load_cached_tree(
-    cursor: &mut AppendCursor,
-    path: &std::path::Path,
-) -> anyhow::Result<SessionTree> {
-    if let Some(tree) = cursor.take_tree(path) {
-        return Ok(tree);
-    }
-    SessionTree::load(path)
-}
-
-fn restore_cached_tree(cursor: &mut AppendCursor, path: &std::path::Path, tree: SessionTree) {
-    cursor.store_tree(tree, path);
 }
 
 fn store_cached_tree(cursor: &mut AppendCursor, path: &std::path::Path, tree: SessionTree) {

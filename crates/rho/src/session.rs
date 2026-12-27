@@ -44,6 +44,7 @@ mod search_evidence;
 pub(crate) mod search_index;
 mod search_journal;
 pub(crate) mod search_page;
+pub(crate) mod search_refresh;
 mod search_scope;
 mod search_window;
 pub(crate) mod seen_files;
@@ -410,6 +411,7 @@ impl Session {
             &resolved.id,
             LeasePurpose::Open,
         )?;
+        let stamp = append_cursor::CacheStamp::of(&resolved.path);
         let tree = tree::SessionTree::load(&resolved.path)?;
         let history = loaded_history::history_from_tree(&tree)?;
         let session = Self::from_parts_with_lease(
@@ -419,7 +421,7 @@ impl Session {
             resolved.path,
             active_lease,
         );
-        session.cache_loaded_tree(tree);
+        session.cache_loaded_tree(tree, stamp);
         Ok((session, history))
     }
 
@@ -924,13 +926,15 @@ impl Session {
         path: PathBuf,
         lease: SessionLease,
     ) -> Self {
+        let write_lock = Arc::new(Mutex::new(AppendCursor::default()));
+        tree_reader::opened(&path, &write_lock);
         Self {
             workspace_key: workspace_key(&cwd),
             id,
             path,
             session_root: session_root.to_path_buf(),
             cwd,
-            write_lock: Arc::new(Mutex::new(AppendCursor::default())),
+            write_lock,
             prepared_instructions: Default::default(),
             lease,
         }

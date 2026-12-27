@@ -30,9 +30,8 @@ async fn ask(sessions: &Sessions, arguments: Value) -> Result<Value, Option<Erro
 
 // Covers: a linked machine gets, by search or by the anchor of a passage, a
 // session the asked machine's bot, a channel or a subagent had, whatever
-// scope it names; a limit this rho doesn't know is dropped, or the call is
-// passed on to a third machine; and a call given up while the index is first
-// built leaves it unbuilt.
+// scope it names; or a limit this rho doesn't know is dropped, or the call is
+// passed on to a third machine.
 // Owner: daemon, what a linked machine reads of its history.
 #[tokio::test]
 async fn a_linked_machine_reads_only_a_persons_sessions() {
@@ -55,10 +54,6 @@ async fn a_linked_machine_reads_only_a_persons_sessions() {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let search = json!({"action": "search", "query": "needle"});
-
-    let building = ask(&sessions, search.clone()).await.unwrap();
-    assert_eq!(building["index"]["indexing"], json!(true));
-    sessions.index_build.finish();
 
     for scope in ["repo", "current", "all"] {
         let mut search = search.clone();

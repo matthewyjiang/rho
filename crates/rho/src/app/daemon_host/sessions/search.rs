@@ -3,36 +3,24 @@
 //! store's search index, the one the agent's `sessions` tool searches
 //! (`session::search_index`).
 //!
-//! A search never waits for a full read of the transcripts. Until the index
-//! has read every one, as on a daemon's first search or after an upgrade
-//! changed the index's layout, a background thread builds it, committing a
-//! file at a time, and each search answers from what it holds so far with
-//! `indexing` set. Once it is built, a search first reads the transcripts
-//! changed since the last one, on its own blocking thread, retrying those
-//! whose read failed, and says `indexing` while one of those has not
-//! failed [`search_index::MAX_COUNTED_ATTEMPTS`] times yet.
+//! A search waits a moment for the index to take in what changed
+//! ([`search_refresh`]). While the index lacks transcripts, as on a daemon's
+//! first search, or that takes longer, it answers from what the index holds
+//! with `indexing` set.
 
-use std::{
-    num::{NonZeroU32, NonZeroUsize},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    thread::JoinHandle,
-    time::Instant,
-};
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use rho_protocol::{
     ErrorCode, RpcError, SessionSearchHit, SessionSearchParams, SessionSearchResponse,
 };
-use rho_sdk::CancellationToken;
-use rusqlite::Connection;
 
 use super::{catalog::summary_to_wire, Sessions};
 use crate::{
     app::row_locations,
     session::{
         catalog,
-        search_index::{self, Refresh},
         search_page::{self, SearchError, SearchRequest},
+        search_refresh,
     },
 };
 
@@ -43,110 +31,6 @@ const DEFAULT_PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(20).unwrap();
 /// The most sessions one page holds: what a client shows at once, ~75 KB.
 /// A client that wants more follows `next_cursor`.
 const MAX_PAGE_SIZE: usize = 100;
-
-/// The daemon's background build of the search index, so searches start
-/// at most one at a time.
-#[derive(Clone, Default)]
-pub(super) struct IndexBuild(Arc<Mutex<Option<JoinHandle<()>>>>);
-
-impl IndexBuild {
-    fn running(&self) -> bool {
-        self.lock()
-            .as_ref()
-            .is_some_and(|build| !build.is_finished())
-    }
-
-    /// Builds the index of session root `root` on a thread of its own,
-    /// unless a build runs already; `stopping` cancels it between files.
-    fn start(&self, root: PathBuf, stopping: CancellationToken) {
-        let mut build = self.lock();
-        if build.as_ref().is_some_and(|build| !build.is_finished()) {
-            return;
-        }
-        let spawned = std::thread::Builder::new()
-            .name("session-search-index".into())
-            .spawn(move || {
-                let started = Instant::now();
-                let built = search_index::open(&root).and_then(|mut connection| {
-                    search_index::refresh(
-                        &mut connection,
-                        &root,
-                        /*reconcile*/ false,
-                        row_locations,
-                        &stopping,
-                    )
-                });
-                match built {
-                    Ok(report) => tracing::info!(
-                        elapsed = ?started.elapsed(),
-                        files = report.files_updated,
-                        bytes = report.bytes_read,
-                        skipped = report.skipped_files,
-                        "built the sessions search index"
-                    ),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not build the sessions search index");
-                    }
-                }
-            });
-        match spawned {
-            Ok(spawned) => *build = Some(spawned),
-            Err(error) => {
-                tracing::warn!(%error, "could not start building the sessions search index");
-            }
-        }
-    }
-
-    /// The search index of session root `root`, holding every change since
-    /// the last search, or every transcript there is with `reconcile`; or
-    /// while its first build runs, or another process holds it, what it
-    /// holds so far, with `indexing` set. Blocking.
-    pub(super) fn up_to_date(
-        &self,
-        root: &Path,
-        reconcile: bool,
-        stopping: &CancellationToken,
-    ) -> anyhow::Result<(Connection, Refresh)> {
-        let mut connection = search_index::open(root)?;
-        let so_far = Refresh {
-            indexing: true,
-            ..Refresh::default()
-        };
-        // Only the first read of every transcript is left to the build;
-        // afterwards a search reads changes itself.
-        if self.running() || !search_index::bootstrapped(&connection)? {
-            self.start(root.to_owned(), stopping.clone());
-            return Ok((connection, so_far));
-        }
-        let refreshed =
-            search_index::refresh(&mut connection, root, reconcile, row_locations, stopping);
-        let refresh = match refreshed {
-            Ok(refresh) => Refresh {
-                indexing: !search_index::complete(&connection)?,
-                ..refresh
-            },
-            Err(error) => {
-                tracing::warn!(%error, "could not refresh the sessions search index");
-                so_far
-            }
-        };
-        Ok((connection, refresh))
-    }
-
-    /// Waits for the build under way, if one is.
-    #[cfg(test)]
-    pub(super) fn finish(&self) {
-        if let Some(build) = self.lock().take() {
-            build.join().unwrap();
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
 
 impl Sessions {
     /// One page of the listed sessions whose conversation matches
@@ -164,7 +48,6 @@ impl Sessions {
         })
         .map_err(refused)?;
         let root = crate::session::session_root_in(&self.rho_home);
-        let build = self.index_build.clone();
         let stopping = self.stopping.clone();
         let jobs = self.jobs.clone();
         let searched = tokio::task::spawn_blocking(move || {
@@ -172,11 +55,21 @@ impl Sessions {
             // transcripts for the refresh below to read.
             let listed =
                 search_page::listed(&root, params.cwd.as_deref(), &jobs.pruned_worktrees())?;
-            let (connection, refresh) = build
-                .up_to_date(&root, /*reconcile*/ false, &stopping)
-                .map_err(SearchError::Store)?;
-            let page = search_page::search(&connection, listed, request)?;
-            Ok::<_, SearchError>((page, refresh.indexing))
+            let (connection, refresh) = search_refresh::up_to_date(
+                &root,
+                /*reconcile*/ false,
+                row_locations,
+                &stopping,
+            )
+            .map_err(SearchError::Store)?;
+            let page =
+                search_page::search(&connection, listed, request).map_err(|error| match error {
+                    SearchError::Store(error) => {
+                        SearchError::Store(search_refresh::why_ended(error))
+                    }
+                    refused => refused,
+                })?;
+            Ok::<_, SearchError>((page, refresh.indexing || refresh.may_miss_recent))
         })
         .await
         .map_err(|error| failed(&error.into()))?;

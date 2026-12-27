@@ -6,12 +6,11 @@
 //! refresh never a half-read file.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Instant, UNIX_EPOCH},
 };
 
 use rho_protocol::SearchLocation;
@@ -22,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     paths::{BotPlace, BotRoot},
-    sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy, BUSY_TIMEOUT},
+    sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy},
     tools::todo::RESTATEMENT_TITLE,
 };
 
@@ -32,7 +31,9 @@ use super::{
     layout::{self, SessionUnit},
     loaded_history::active_display_from_tree,
     search_evidence::{self, Evidence},
-    tree::{ProjectedMessage, SessionTree},
+    search_refresh::{take_turn, turn_patience, turns_of},
+    tree::ProjectedMessage,
+    tree_reader::with_tree_at,
     workspace_scope::Workspace,
     SessionOrigin,
 };
@@ -408,6 +409,7 @@ const OMITTED_SQL: &str = "select coalesce(sum(omitted),0) from files where omit
 /// has, so an interrupted refresh resumes where it stopped: files it
 /// indexed keep their stamps and are not read again. After the last
 /// commit, a best-effort `VACUUM` reclaims space left by deletes.
+/// `cancellation` ends only its wait for the refresh under way.
 ///
 /// Paths are indexed as the catalog's rows spell them, whichever name of the
 /// root this process was given. Any indexed under another is a reason to
@@ -422,8 +424,18 @@ pub(crate) fn refresh(
     let spelling = RootSpelling::of(root);
     // Before the cursor is read, so one that waited finds what the refresh
     // before it did.
+    let asked = Instant::now();
     let turns = turns_of(spelling.stored_root());
-    let _turn = take_turn(&turns, BUSY_TIMEOUT, cancellation)?;
+    let patience = turn_patience(connection, reconcile)?;
+    let mut last_began = take_turn(&turns, patience, cancellation)?;
+    let began = Instant::now();
+    if last_began.covers(asked, reconcile) {
+        return Ok(Refresh {
+            reconciled: reconcile,
+            omitted_records: connection.query_row(OMITTED_SQL, [], |row| row.get(0))?,
+            ..Refresh::default()
+        });
+    }
     let cursor = connection
         .query_row("select identity,seq from cursor", [], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -467,8 +479,7 @@ pub(crate) fn refresh(
     for path in inside.into_iter().chain(outside) {
         #[cfg(test)]
         tests::before_file();
-        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-        refresh_file(connection, root, &path, locate, cancellation, &mut report)?;
+        refresh_file(connection, root, &path, locate, &mut report)?;
     }
     let transaction = begin(connection)?;
     // Another process's refresh may run beside this one, so one that read the
@@ -494,6 +505,7 @@ pub(crate) fn refresh(
          create index if not exists files_omitted on files(omitted) where omitted>0;",
     )?;
     transaction.commit()?;
+    last_began.ended(began, reconcile);
     report.omitted_records = connection.query_row(OMITTED_SQL, [], |row| row.get(0))?;
     if let Err(error) = vacuum_if_bloated(connection, VACUUM_MIN_FREE_BYTES) {
         // Compaction is an optimization; the committed index is still valid.
@@ -510,17 +522,9 @@ pub(crate) fn refresh(
 /// may miss matches. Such a transcript is still tried on every refresh.
 pub(crate) const MAX_COUNTED_ATTEMPTS: u32 = 3;
 
-/// Whether a refresh has read every transcript once: false before the first
-/// finishes, as after a schema change. Until then searches leave reading
-/// to the background build.
-pub(crate) fn bootstrapped(connection: &Connection) -> rusqlite::Result<bool> {
-    connection.query_row("select exists(select 1 from cursor)", [], |row| row.get(0))
-}
-
-/// Whether the index holds every transcript it can: [`bootstrapped`], with
-/// no transcript waiting to be read again (`pending`) that has failed fewer
-/// than [`MAX_COUNTED_ATTEMPTS`] times. Until then a search may miss
-/// sessions.
+/// Whether the index holds every transcript it can: a refresh has read them
+/// all once, with none waiting to be read again (`pending`) that has failed
+/// fewer than [`MAX_COUNTED_ATTEMPTS`] times.
 pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
     connection.query_row(
         "select exists(select 1 from cursor)
@@ -530,57 +534,15 @@ pub(crate) fn complete(connection: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-/// The lock this process's refresh of the index of `root`, a
-/// [`RootSpelling::stored_root`], holds to its end. Searches at once refresh
-/// the same files: in turn, the first reads them and the rest find them
-/// indexed. Were it let go between files, each newcomer could take it from
-/// the refresh under way, which might then never move the cursor.
-fn turns_of(root: &Path) -> Arc<Mutex<()>> {
-    static TURNS: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
-    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(turns.entry(root.to_path_buf()).or_default())
-}
-
-/// Waits up to `patience` for one of the [`turns_of`] an index, then fails as
-/// SQLite does on a lock it cannot get ([`is_lock_contention`]).
-///
-/// [`is_lock_contention`]: crate::sqlite_support::is_lock_contention
-fn take_turn<'t>(
-    turns: &'t Mutex<()>,
-    patience: Duration,
-    cancellation: &CancellationToken,
-) -> anyhow::Result<MutexGuard<'t, ()>> {
-    const POLL: Duration = Duration::from_millis(10);
-    let waiting = Instant::now();
-    loop {
-        anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-        match turns.try_lock() {
-            Ok(turn) => return Ok(turn),
-            Err(TryLockError::Poisoned(turn)) => return Ok(turn.into_inner()),
-            Err(TryLockError::WouldBlock) => {}
-        }
-        let left = patience.saturating_sub(waiting.elapsed());
-        if left.is_zero() {
-            return Err(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                Some("another search is still refreshing the index".into()),
-            )
-            .into());
-        }
-        std::thread::sleep(POLL.min(left));
-    }
-}
-
 /// Starts a write, waiting for another refresh's.
 fn begin(connection: &mut Connection) -> rusqlite::Result<Transaction<'_>> {
     connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
 }
 
 /// Brings one transcript's evidence up to date, or drops it when the file is
-/// gone or outside `root`. One whose read failed is left out, and one that
-/// changed while it was read keeps the evidence it had; both are read again
-/// next refresh (`pending`). A path that is no session transcript is left
-/// out for good.
+/// gone or outside `root`. One whose read failed is left out; it and one that
+/// changed while it was read are read again next refresh (`pending`). A path
+/// that is no session transcript is left out for good.
 ///
 /// Another process may index the file, or it may change, until the write
 /// lock is held, so what was read before is checked against the disk under it.
@@ -589,7 +551,6 @@ fn refresh_file(
     root: &Path,
     path: &Path,
     locate: Locate,
-    cancellation: &CancellationToken,
     report: &mut Refresh,
 ) -> anyhow::Result<()> {
     let path_string = path.to_string_lossy();
@@ -599,6 +560,7 @@ fn refresh_file(
     let listed = path.starts_with(root);
     let mut scope = None;
     let mut read = Err(ChangedWhileRead.into());
+    let mut replaces = None;
     if listed && path.try_exists()? {
         let indexed = IndexedFile::find(connection, &path_string)?;
         let stamp = Stamp::read(path);
@@ -611,17 +573,14 @@ fn refresh_file(
             _ => {
                 read = stamp
                     .and_then(|stamp| Reading::of(root, path, stamp, indexed.as_ref(), locate));
+                replaces = indexed.map(|indexed| indexed.stamp);
             }
         }
     }
-    // A cancel during a long read writes nothing of that file; the files
-    // committed before it stay.
-    anyhow::ensure!(!cancellation.is_cancelled(), "sessions indexing cancelled");
-
     let transaction = begin(connection)?;
     let clear_pending = || transaction.execute("delete from pending where path=?1", [&path_string]);
     // Not counted as missing: its messages are read.
-    let await_scope = || {
+    let read_again = || {
         transaction.execute(
             "insert or replace into pending(path,attempts) values(?1,?2)",
             params![path_string, MAX_COUNTED_ATTEMPTS],
@@ -636,11 +595,16 @@ fn refresh_file(
     let on_disk = Stamp::read(path).ok();
     let stored = IndexedFile::find(&transaction, &path_string)?.map(|indexed| indexed.stamp);
     match read {
-        Ok(read) if Some(&read.stamp) == on_disk.as_ref() => {
+        // One that a session saves to all the time changes under every read.
+        // What was read of it holds, unless another process has read more.
+        Ok(read)
+            if Some(&read.stamp) == on_disk.as_ref()
+                || (read.omitted == 0 && stored == replaces) =>
+        {
             clear_pending()?;
             read.write(&transaction, &path_string)?;
-            if !read.scope.answered {
-                await_scope()?;
+            if !read.scope.answered || Some(&read.stamp) != on_disk.as_ref() {
+                read_again()?;
             }
             report.files_updated += 1;
             report.bytes_read += read.stamp.size;
@@ -662,7 +626,7 @@ fn refresh_file(
                     ],
                 )?;
                 if !answered {
-                    await_scope()?;
+                    read_again()?;
                 }
             }
             // Another process read it, and may have left its scope to resolve.
@@ -923,7 +887,7 @@ impl Transcript {
         let person_facing = serde_json::from_value::<SessionOrigin>(header["origin"].clone())
             .ok()
             .is_none_or(SessionOrigin::is_person_facing);
-        let rows = active_display_from_tree(&SessionTree::load(path)?)?;
+        let rows = with_tree_at(path, active_display_from_tree)?;
         // A load skips a last record still being written, which the index
         // reports as omitted until it ends.
         let torn = torn_tail(&mut reader.into_inner(), stamp.size)?;
