@@ -430,6 +430,37 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     );
 }
 
+// Covers: a Windows folder named for a linked machine reaches that machine,
+// whose refusal the caller reads, instead of being refused here because
+// this machine's paths start at `/`; a list held to one is answered too. One
+// no system takes is refused before it is sent.
+// Owner: session control's folders on a linked machine, through two linked
+// daemons.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_machine_judges_a_folder_named_there() {
+    let linked = Linked::start(LinkGrant::default()).await;
+    let start = async |folder: &str| {
+        linked
+            .ask(json!({"action": "new", "machine": "b", "workspace": folder, "prompt": "hello"}))
+            .await
+    };
+
+    let windows = start(r"C:\Users\name").await;
+    let relative = start(r"Users\name").await;
+    let listed = linked
+        .ask(json!({"action": "list", "machine": "b", "workspace": r"C:\Users\name"}))
+        .await;
+
+    assert_eq!(
+        (windows, relative, listed.map(|listed| listed["sessions"].clone())),
+        (
+            Err(r"rho daemon rejected rho/session/new: invalid cwd C:\Users\name: not an absolute path (code -32602)".to_owned()),
+            Err(r"workspace Users\name is not a plain absolute path; name the folder on that machine from its root, with no `..`".to_owned()),
+            Ok(json!([])),
+        )
+    );
+}
+
 // Covers: a list of every machine lists this machine's sessions and the
 // linked machine's, qualified; with the linked machine's daemon stopped it
 // lists this machine's, naming the other machine with why it can't be
