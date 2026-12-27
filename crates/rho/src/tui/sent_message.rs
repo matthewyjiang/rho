@@ -48,13 +48,18 @@ impl Sender {
                 account,
                 name,
                 channel,
+                messages,
                 approved,
                 ..
             } => Some(Self {
                 name: format!("{name} in #{channel}"),
-                from: match approved {
-                    true => format!("asked for by {name} on Discord ({account}), approved by you"),
-                    false => format!("from {name} on Discord ({account})"),
+                from: match messages.last() {
+                    _ if *approved => {
+                        format!("asked for by {name} on Discord ({account}), approved by you")
+                    }
+                    // No bot can ask: this is a task the bot wrote for them.
+                    Some(task) if task.bot => format!("asked for by {name} on Discord"),
+                    _ => format!("from {name} on Discord ({account})"),
                 },
             }),
             // A notification, or a notice a newer daemon sends: rho's.

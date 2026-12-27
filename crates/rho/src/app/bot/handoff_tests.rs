@@ -5,10 +5,10 @@ use crate::app::bot::{
     session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
     work::MOST_OPEN_APPROVALS,
-    Asker, Bots, Refused, TurnWas,
+    AskedTurn, Asker, Bots, Refused, TurnWas,
 };
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotLevel, SessionId};
+use rho_protocol::{BotLevel, DiscordMessage, MessageOrigin, SessionId};
 use serde_json::{json, Value};
 
 // Covers: malformed targets, bots, history and stale decisions borrowing a human's work access.
@@ -169,7 +169,8 @@ async fn a_refused_message_to_the_lead_says_what_is_missing() {
 }
 
 // Covers: an active and a waiting mention from one writer displacing each other's authority,
-// revocation while queued, and an ambiguous delivery replayed after a restart.
+// revocation while queued, an ambiguous delivery replayed after a restart, and
+// people shown the prompt made for the lead's model.
 // Owner: bot record and Discord outbox
 #[tokio::test]
 async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
@@ -200,12 +201,19 @@ async fn each_mention_keeps_its_own_task_until_withdrawn_or_sent() {
     fake.require_work_approval(&bots, /*required*/ false);
     assert!(claim.sending(/*has_reply*/ true).is_err());
     assert!(bots.requests(/*waiting*/ false).is_empty());
-    Box::pin(fake.propose(&bots, 203, "three")).await;
+    let task = "Please:\n1. check \"three\"";
+    Box::pin(fake.propose(&bots, 203, task)).await;
     let id = bots.requests(/*waiting*/ false).remove(0).0;
     let claim = bots
         .claim_request(&id, /*waiting*/ false, bots.chat().unwrap())
         .unwrap();
-    assert!(claim.sending(/*has_reply*/ true).unwrap().contains("three"));
+    let told = AskedTurn::from(claim.sending(/*has_reply*/ true).unwrap());
+    assert!(told.prompt.contains(&json!(task).to_string()));
+    // People see the task as the bot wrote it, and none of what frames it.
+    let shown = vec![DiscordMessage::new("matt-rho", task, /*bot*/ true)];
+    let older_left_out = false;
+    let expected = MessageOrigin::discord("3", "john", "agents", shown, older_left_out);
+    assert_eq!(told.origin, expected);
     let reopened = fake.bots();
     reopened.no_turn_runs();
     fake.connect(&reopened);
