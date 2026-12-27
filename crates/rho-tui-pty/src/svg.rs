@@ -7,9 +7,10 @@ use crate::screen::{CellColor, ScreenCell, ScreenModel};
 
 /// Full color contract for one static proof-plate render.
 ///
-/// Matrix captures use ANSI indexed colors for most chrome so light/dark plates
-/// remap through this palette. Truecolor diff washes are re-anchored onto the
-/// plate well (dark RGB fills would otherwise land on the light plate).
+/// Matrix captures in the `terminal` theme use ANSI indexed colors for most
+/// chrome, which remap through this palette. Truecolor diff washes are
+/// re-anchored onto the plate well (dark RGB fills would otherwise land on the
+/// light plate).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvgPalette {
     pub default_fg: Rgb,
@@ -20,7 +21,7 @@ pub struct SvgPalette {
 }
 
 impl SvgPalette {
-    /// GitHub-dark terminal well used by the README and dark docs proof plate.
+    /// GitHub-dark terminal well the matrix capture samples.
     pub const fn github_dark() -> Self {
         Self {
             default_fg: Rgb::new(0xc9, 0xd1, 0xd9),
@@ -45,6 +46,19 @@ impl SvgPalette {
                 Rgb::new(0x56, 0xd4, 0xdd), // 14 bright cyan
                 Rgb::new(0xf0, 0xf3, 0xf6), // 15 bright white
             ],
+        }
+    }
+
+    /// Well of Rho's `rho-blue` theme, for the README and dark docs proof
+    /// plate. The theme paints its cells in RGB, so only the well and its
+    /// frame differ.
+    pub const fn rho_blue() -> Self {
+        Self {
+            default_fg: Rgb::new(0xff, 0xfa, 0xf3),
+            default_bg: Rgb::new(0x1e, 0x1e, 0x2d),
+            frame_bg: Rgb::new(0x19, 0x19, 0x27),
+            frame_stroke: Rgb::new(0x39, 0x39, 0x49),
+            ..Self::github_dark()
         }
     }
 
@@ -85,9 +99,9 @@ impl SvgPalette {
     }
 }
 
-/// GitHub-dark terminal well used by the docs proof plate.
+/// The default palette's terminal well.
 pub const DEFAULT_BG: Rgb = SvgPalette::github_dark().default_bg;
-/// Default body text on the docs proof plate.
+/// The default palette's body text.
 pub const DEFAULT_FG: Rgb = SvgPalette::github_dark().default_fg;
 /// Outer plate behind the terminal well.
 pub const FRAME_BG: Rgb = SvgPalette::github_dark().frame_bg;

@@ -112,18 +112,19 @@ fn run() -> Result<()> {
         None => resolve_rho_binary()?,
     };
 
-    let capture = capture_demo(&binary)?;
+    let (dark_svg, screen_text) = capture_demo(&binary, "rho-blue", SvgPalette::rho_blue())?;
+    let (light_svg, _) = capture_demo(&binary, "terminal", SvgPalette::primer_light())?;
 
     if let Some(path) = &args.screen_text {
-        write_text(path, &capture.screen_text)?;
+        write_text(path, &screen_text)?;
         println!("wrote {}", path.display());
     }
 
     if args.check {
         let mut failed = false;
-        failed |= check_outputs(&args.outputs, &capture.dark_svg, "dark")?;
+        failed |= check_outputs(&args.outputs, &dark_svg, "dark")?;
         if !args.light_outputs.is_empty() {
-            failed |= check_outputs(&args.light_outputs, &capture.light_svg, "light")?;
+            failed |= check_outputs(&args.light_outputs, &light_svg, "light")?;
         }
         if failed {
             bail!("one or more SVG outputs drifted from the live PTY capture");
@@ -131,8 +132,8 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    write_outputs(&args.outputs, &capture.dark_svg)?;
-    write_outputs(&args.light_outputs, &capture.light_svg)?;
+    write_outputs(&args.outputs, &dark_svg)?;
+    write_outputs(&args.light_outputs, &light_svg)?;
     Ok(())
 }
 
@@ -174,13 +175,9 @@ fn write_text(path: &Path, contents: &str) -> Result<()> {
     fs::write(path, contents).with_context(|| format!("failed to write {}", path.display()))
 }
 
-struct DemoCapture {
-    dark_svg: String,
-    light_svg: String,
-    screen_text: String,
-}
-
-fn capture_demo(binary: &Path) -> Result<DemoCapture> {
+/// Runs the demo turn in `theme`, and returns its SVG in `palette` and its
+/// screen as text.
+fn capture_demo(binary: &Path, theme: &str, palette: SvgPalette) -> Result<(String, String)> {
     let home = IsolatedHome::new()?;
     // Keep the statusline cwd under HOME so the plate shows a stable `~/rho`.
     let workspace = home.home.join("rho");
@@ -189,6 +186,8 @@ fn capture_demo(binary: &Path) -> Result<DemoCapture> {
     // Demo-only model label for the statusline; leave shared PTY defaults alone.
     fs::write(&home.config_path, DEMO_CONFIG)
         .with_context(|| format!("failed to write demo config {}", home.config_path.display()))?;
+    fs::write(&home.tui_path, format!("theme = \"{theme}\"\n"))
+        .with_context(|| format!("failed to write {}", home.tui_path.display()))?;
     let models_path = home.home.join(".rho/models.toml");
     fs::write(&models_path, DEMO_MODELS)
         .with_context(|| format!("failed to write demo models {}", models_path.display()))?;
@@ -202,7 +201,7 @@ fn capture_demo(binary: &Path) -> Result<DemoCapture> {
     plan = plan
         .with_env("RHO_TUI_DISPLAY_VERSION", DEMO_DISPLAY_VERSION)
         // Matrix PTYs have no OSC sample; this seeds GitHub-dark green/red so
-        // the proof plate can paint RGB add/remove washes.
+        // the light plate, in the terminal's colors, has RGB add/remove washes.
         .with_env("RHO_TUI_MATRIX_PALETTE", "github-dark");
     // Set the model in config only. A CLI `--model` flag forces a credentialed
     // catalog refresh and exits before matrix fixture mode can attach.
@@ -254,25 +253,16 @@ fn capture_demo(binary: &Path) -> Result<DemoCapture> {
     let description: String =
         "Rho interactive TUI captured from the deterministic PTY harness after a request-ID middleware turn."
             .into();
-    let dark_options = SvgOptions {
-        description: description.clone(),
-        ..SvgOptions::with_palette(SvgPalette::github_dark())
-    };
-    let light_options = SvgOptions {
+    let options = SvgOptions {
         description,
-        ..SvgOptions::with_palette(SvgPalette::primer_light())
+        ..SvgOptions::with_palette(palette)
     };
-    let dark_svg = stabilize_demo_svg(&render_screen_svg(screen, &dark_options));
-    let light_svg = stabilize_demo_svg(&render_screen_svg(screen, &light_options));
+    let svg = stabilize_demo_svg(&render_screen_svg(screen, &options));
     let screen_text = screen.debug_dump();
 
     // Leave cleanly so the child does not linger under the generator.
     let _ = harness.quit_with_exit_command();
-    Ok(DemoCapture {
-        dark_svg,
-        light_svg,
-        screen_text,
-    })
+    Ok((svg, screen_text))
 }
 
 /// Pin load-volatile status and duration fragments so CI matches local captures.
