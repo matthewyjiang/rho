@@ -286,6 +286,52 @@ async fn a_task_a_restart_ended_wakes_its_session_once() {
     );
 }
 
+// Covers: a session only another session prompts hears of the task a crash
+// took from it with that prompt. Before this it waited for a person's prompt,
+// which a lead's worker may never get.
+// Owner: daemon ended background work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_sessions_prompt_tells_of_a_task_a_crash_took() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let setup = || SessionSetup {
+        idle_wake: IdleWake::Turn,
+        ..SessionSetup::default()
+    };
+    let lead = sandbox.new_session_with_setup(&client, setup()).await;
+    let worker = sandbox.new_session_with_setup(&client, setup()).await;
+    // It outlives the killed daemon, and ends with the sandbox's workspace.
+    std::fs::write(sandbox.workspace.join("alive"), "").unwrap();
+    let command = "while [ -e alive ]; do sleep 0.05; done";
+    sandbox
+        .prompt_tool_call(&client, &worker, &process("start", command))
+        .await;
+    settled_job(&sandbox, &client, &worker).await;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    let client = sandbox.start_daemon(MODE).await;
+    let prompt = json!({
+        "id": "prompt",
+        "name": "sessions",
+        "arguments": {"action": "prompt", "session": worker, "prompt": "hello"},
+    });
+    sandbox.prompt_tool_call(&client, &lead, &prompt).await;
+
+    sandbox
+        .poll_until("the worker to hear of its lost task", async || {
+            let records = sandbox.session_records(&worker);
+            let told = records.iter().any(|record| {
+                // The card is saved as JSON in a string, its quotes escaped.
+                let record = record.to_string().replace('\\', "");
+                record.contains(command) && record.contains(r#""outcome":"interrupted""#)
+            });
+            told.then_some(())
+        })
+        .await;
+}
+
 // Covers: a restart that cuts off a turn, inside a script whose poll already
 // had a process's exit, loses that answer with the script, so the next
 // daemon wakes the session to tell it, though nothing ran any more. A turn
