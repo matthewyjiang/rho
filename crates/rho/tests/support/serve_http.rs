@@ -210,12 +210,17 @@ fn rename_once_free(from: &Path, to: &Path) {
 /// The status the server at `address` answers a WebSocket upgrade without
 /// a token with: 401 once it serves.
 pub(super) async fn status_without_token(address: &str) -> u16 {
+    status_of(&format!("http://{address}/ws")).await
+}
+
+/// The status a plain request for `url` is answered with.
+pub(super) async fn status_of(url: &str) -> u16 {
     rho_providers::ensure_rustls_ring_provider();
     reqwest::Client::builder()
         .no_proxy()
         .build()
         .unwrap()
-        .get(format!("http://{address}/ws"))
+        .get(url)
         .send()
         .await
         .unwrap()

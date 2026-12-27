@@ -45,7 +45,9 @@ use crate::{
         mcp_server::token_store,
     },
     cli::{BridgeSetupArgs, Cli, DaemonServiceCommand},
-    daemon::{DaemonPaths, ServiceFiles, ServiceManager},
+    daemon::{
+        find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
+    },
 };
 
 /// The bridge's port when setup picks its address: the one `docs/daemon.md`
@@ -627,6 +629,9 @@ pub(crate) async fn service(command: DaemonServiceCommand) -> anyhow::Result<()>
                 eprintln!("{note}");
             }
             println!("{unit} keeps Rho running: it starts the daemon after a reboot, and checks every minute that it runs");
+            if let Some(note) = mcp_service_note() {
+                eprintln!("{note}");
+            }
         }
         (DaemonServiceCommand::Off, Installed::Bridge(_)) => anyhow::bail!(
             "{unit} runs the bridge an earlier rho set up; `rho daemon bridge remove` removes it"
@@ -638,6 +643,24 @@ pub(crate) async fn service(command: DaemonServiceCommand) -> anyhow::Result<()>
         }
     }
     Ok(())
+}
+
+/// What to say of an MCP server that runs as a service of its own, which a
+/// person saved: rho leaves it alone.
+pub(crate) fn mcp_service_note() -> Option<String> {
+    let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let services = find_services(&crate::paths::home_dir()?, xdg_config_home);
+    let mut services = services.into_iter();
+    let service = services.find(|service| [SYSTEMD_UNIT, LAUNCHD_LABEL].contains(&service.unit))?;
+    let (unit, file) = (service.unit, service.definition.display());
+    let stop = if service.manager == ServiceManager::Launchd {
+        format!("launchctl bootout gui/$(id -u)/{unit}")
+    } else {
+        format!("systemctl --user disable --now {unit}")
+    };
+    Some(format!(
+        "{unit} runs an MCP server of its own, which Rho does itself now. Look up the options of its `rho mcp serve` in {file}, remove it with `{stop}; rm '{file}'`, then run `rho mcp setup` with those options"
+    ))
 }
 
 /// The service that starts the daemon again once it stopped, if one does.
