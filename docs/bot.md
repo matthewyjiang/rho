@@ -190,7 +190,7 @@ It is off for each bot and channel until you turn it on, also after you remove a
 **What it risks**
 
 - **A page can try to steer the bot.** It may tell it to change its memory, ask for work, or post something. The bot's memory counts in your private chat too.
-- **What the bot can read can get out.** Text from shared folders, its memory or the channel can end up in a search or a web address, where the search service and the site see it.
+- **What the bot can read can get out.** Text from shared folders, their pull requests, its memory or the channel can end up in a search or a web address, where the search service and the site see it.
 - **It costs you money or quota.** Everyone who can ask there can cause searches, and Rho sets no limit on them.
 
 **What Rho enforces**
@@ -202,7 +202,7 @@ It is off for each bot and channel until you turn it on, also after you remove a
 
 **What the bot is only told**
 
-It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders hold anything that must not get out, and keep [approval for work](#work) on.
+It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders or pull requests hold anything that must not get out, and keep [approval for work](#work) on.
 
 Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 
