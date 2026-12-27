@@ -290,8 +290,9 @@ fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
 }
 
 /// SQL predicate over `files f` binding ?2 to the scope value and ?3 to the
-/// current session id. Only `Current` admits the current session; its search
-/// filters by session handle instead (see `search_current`), reads use this.
+/// current session id. Only `Current` admits the current session, and with it
+/// [`Caller::bot_chat`], its scope value; its search filters by session handle
+/// instead (see `search_current`), reads use this.
 ///
 /// The other scopes keep to person-facing sessions (see
 /// [`super::SessionOrigin::is_person_facing`]): whoever ran a `rho run`,
@@ -512,8 +513,9 @@ pub(super) fn current_matches(period: Option<Period>) -> String {
     )
 }
 
-/// Pages the current session's matching messages rather than session groups:
-/// there is only one session, so a two-excerpt group would hide the rest.
+/// Pages the matching messages of the current session and
+/// [`Caller::bot_chat`] rather than session groups: with so few sessions, a
+/// two-excerpt group would hide the rest.
 /// Each saved display message is one hit; repeated text is a repeated turn.
 fn search_current(
     connection: &Connection,

@@ -77,7 +77,7 @@ When someone in a channel asks, the bot can look things up in this chat and tell
 
 The bot is told never to post passwords, keys or other secrets, and to take care with other people's personal details. Nothing else keeps them out of an answer, so don't show it anything here that people in its channels must not learn.
 
-What it finds is background and gives nobody in a channel a permission. From a channel it can't change or start anything in this chat, and it reaches none of your other sessions, no other bot's chat and no other channel.
+What it finds is background and gives nobody in a channel a permission. From a channel it can't change or start anything in this chat. It can't open your other sessions, another bot's chat or another channel, but it can find what this chat already brought in from them.
 
 ## Discord
 

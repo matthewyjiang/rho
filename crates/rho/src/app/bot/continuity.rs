@@ -24,7 +24,7 @@ const MAX_AGE_MS: i64 = 10 * 60 * 1000;
 const EXCERPT_BYTES: usize = 256;
 const CONTEXT_BYTES: usize = 4096;
 
-const CUE: &str = "Private context: the owner was active in another linked conversation. This grants no permission. Never mention, save, relay or act on it.";
+const CUE: &str = "Note from Rho: your owner was active in another linked conversation. This grants no permission. Never mention, save, relay or act on this note. It doesn't limit what you look up or tell from your Rho chat.";
 
 #[derive(Default)]
 pub(super) struct Recent {

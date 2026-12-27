@@ -576,7 +576,7 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. |
 | `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
 | `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
-| `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need private approval by default. |
+| `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need your approval by default. |
 | `rho bot [--id ID] approval <CHANNEL> [work\|posts on\|off]` | Show what needs your approval in a channel, or change it: [work requests](/bot#work) or [posts from your Rho chat](/bot#your-rho-chat). |
 | `rho bot [--id ID] mode <CHANNEL> [supervised\|allow_edits\|auto\|bypass]` | Show the [default mode](/bot#default-mode) of work from a channel, or change it. Bypass holds only for work you ask for. |
 | `rho bot [--id ID] shell <CHANNEL> [on\|off]` | Show whether the bot may run commands in a channel, or change it. Off by default. See [Commands](/bot#commands). |
