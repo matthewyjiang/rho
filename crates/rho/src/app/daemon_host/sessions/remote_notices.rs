@@ -25,7 +25,7 @@
 //! a turn there, is told once that nothing more will be heard of it, and
 //! the remote children there are marked detached ([`Sessions::machine_gone`]).
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use rho_protocol::{
     self as wire, DaemonIdentity, ErrorCode, JobState, MeshNotice, MeshNoticeEvent, MeshReport,
@@ -63,7 +63,13 @@ impl LoadedSession {
             let reports = self.jobs.untold_reports(&self.job, starter);
             hand_over_reports(&self.jobs, &reach.outbox, reports);
         }
-        hand_over_ends(&self.jobs, &reach.outbox, self.jobs.remote_ends(&self.job));
+        let ends = self.jobs.remote_ends(&self.job);
+        hand_over_ends(
+            &self.jobs,
+            &reach.outbox,
+            ends,
+            /*stops*/ BTreeMap::new(),
+        );
         let Some(owed) = self.jobs.word_of(&self.job) else {
             return;
         };
@@ -133,28 +139,26 @@ impl Sessions {
         let elsewhere = |to: &Addressed| to.local().is_none();
         let reports = self.jobs.all_untold_reports(elsewhere);
         hand_over_reports(&self.jobs, &reach.outbox, reports);
-        hand_over_ends(
-            &self.jobs,
-            &reach.outbox,
-            self.jobs.all_remote_ends(continues),
-        );
+        let ends = self.jobs.all_remote_ends(continues);
         let news_reopens = self.news_reopens();
         let wakes = |session: &rho_sdk::SessionId| {
             loaded.contains(session) || continues(session) || news_reopens(session)
         };
-        for to in self.jobs.remote_reported_to() {
-            let starter = Addressed::There(to.clone());
-            for stopped in self.jobs.stop_words(&starter, wakes) {
-                hand_over_stop(&self.jobs, &reach.outbox, &to, stopped);
-            }
-        }
+        let stops = remote_stops(&self.jobs, wakes);
+        hand_over_ends(&self.jobs, &reach.outbox, ends, stops);
     }
 
     /// Hands the end of job `job`'s last turn to the outbox of the machine
     /// it is owed on, if any.
     pub(super) fn hand_over_end(&self, job: &JobId) {
         if let Some(reach) = MeshReach::get() {
-            hand_over_ends(&self.jobs, &reach.outbox, self.jobs.remote_ends(job));
+            let ends = self.jobs.remote_ends(job);
+            hand_over_ends(
+                &self.jobs,
+                &reach.outbox,
+                ends,
+                /*stops*/ BTreeMap::new(),
+            );
         }
     }
 
@@ -311,27 +315,65 @@ fn hand_over_reports(jobs: &Arc<JobRegistry>, outbox: &Outbox, reports: Vec<Unto
     }
 }
 
-/// Hands each of `ends`, a turn's end and the session of another
-/// machine's it is owed to, to that machine's outbox, letting go of it on
-/// its job as it is kept there.
+/// Each reporting job owes at most one starter word of its stop.
+fn remote_stops(
+    jobs: &JobRegistry,
+    wakes: impl Fn(&rho_sdk::SessionId) -> bool,
+) -> BTreeMap<JobId, (SessionAddress, StoppedWord)> {
+    let mut stops = BTreeMap::new();
+    for to in jobs.remote_reported_to() {
+        let starter = Addressed::There(to.clone());
+        for stopped in jobs.stop_words(&starter, &wakes) {
+            stops.insert(stopped.job.clone(), (to.clone(), stopped));
+        }
+    }
+    stops
+}
+
+/// Hands over the ends, then any stops they didn't already tell.
 fn hand_over_ends(
     jobs: &Arc<JobRegistry>,
     outbox: &Outbox,
     ends: Vec<(SessionAddress, UntoldEnd)>,
+    mut stops: BTreeMap<JobId, (SessionAddress, StoppedWord)>,
 ) {
     for (to, end) in ends {
-        let owed = Owed {
+        let mut owed = Owed {
             key: format!("end/{}/{}/{}", end.job, end.turn, to.session),
             to: to.session.clone(),
             about: wire::SessionId::new(end.session.as_str()),
             name: end.title.clone(),
             event: mesh_event(end.peer_end()),
         };
+        let starter = Addressed::There(to.clone());
         let delivered = Delivered::End {
-            turn: end.turn.clone(),
-            starter: Addressed::There(to.clone()),
+            turn: end.turn,
+            starter: starter.clone(),
         };
-        outbox.append(&to.machine, owed, || jobs.delivered(&end.job, &delivered));
+        // Losing the daemon mid-turn can leave both the end and a reporting
+        // child's stop. Tell one: the stop where it names a question the child
+        // still waits on, as for a starter here (`Sessions::tell_untold`).
+        // Keep the end key until both receipts are durable so a restart
+        // between them retries the same outbox entry.
+        let also_stopped = matches!(owed.event, MeshNoticeEvent::Interrupted)
+            && stops.get(&end.job).is_some_and(|(starter, stopped)| {
+                *starter == to && matches!(stopped.stop, Stop::Interrupted | Stop::Asking { .. })
+            });
+        if also_stopped {
+            let stopped = stops.remove(&end.job).map(|(_, stopped)| stopped.stop);
+            if let Some(Stop::Asking { ask }) = stopped {
+                owed.event = MeshNoticeEvent::StoppedAsking { ask };
+            }
+        }
+        outbox.append(&to.machine, owed, || {
+            if also_stopped {
+                jobs.delivered(&end.job, &Delivered::Stopped { starter });
+            }
+            jobs.delivered(&end.job, &delivered);
+        });
+    }
+    for (to, stopped) in stops.into_values() {
+        hand_over_stop(jobs, outbox, &to, stopped);
     }
 }
 
@@ -463,3 +505,7 @@ fn heard_state(event: &MeshNoticeEvent) -> Option<JobState> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "remote_notices_tests.rs"]
+mod tests;
