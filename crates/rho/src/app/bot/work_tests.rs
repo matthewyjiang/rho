@@ -418,7 +418,14 @@ async fn work_that_went_with_its_channel_moves_nowhere() {
     assert_eq!(bots.works(), ["another"]);
     // Also the next daemon knows that this one may have it already.
     bots.telling_work("another").unwrap();
-    assert_eq!(fake.bots().work_of("another").unwrap().told, Told::Sending);
+    assert_eq!(fake.bots().work_of("another").unwrap().told, Told::Sent);
+    assert!(bots.telling_work("another").is_err());
+    // As an older Rho saved it once the work began.
+    let saved = std::fs::read_to_string(fake.file()).unwrap();
+    let older = saved.replace("\"sending\"", "\"yes\"");
+    assert_ne!(older, saved);
+    std::fs::write(fake.file(), older).unwrap();
+    assert_eq!(fake.bots().work_of("another").unwrap().told, Told::Sent);
     fake.remove(&bots, Part::Channel(CHANNEL)).await;
     let moved = bots.work_moved("another", "third");
     assert!(matches!(moved, Err(Refused::NotAsked)));
@@ -602,28 +609,22 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
 
 // Covers: a revoked grant resurrecting a prepared first prompt, or cancelling an unrelated project.
 // Owner: bot record at first-prompt admission
+
+// Covers: a lost session opened anew in a folder the channel no longer has
+// Owner: bot record
 #[tokio::test]
-async fn a_prepared_worker_needs_its_own_uninterrupted_grant() {
+async fn work_opens_again_only_in_a_folder_still_shared() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     may(&bots, BotLevel::Work).await;
-    let left = tempfile::tempdir().unwrap();
-    let right = tempfile::tempdir().unwrap();
-    for (folder, session) in [(&left, "left"), (&right, "right")] {
-        let path = project(&bots, folder);
-        fake.asks_for_work_in(&bots, &path, session);
-        let question = bots.open_approvals().remove(0).0;
-        assert!(bots.decide(&question).unwrap().started(session).unwrap());
-        bots.may_still_start(session).await.unwrap();
-        bots.first_message(session).unwrap();
-    }
-    for allowed in [false, true] {
-        bots.set_can_read(CHANNEL, left.path(), allowed).unwrap();
-    }
-    assert!(matches!(
-        bots.telling_work("left"),
-        Err(Refused::MayNotStart)
-    ));
-    bots.telling_work("right").unwrap();
-    assert!(bots.telling_work("right").is_err());
+    let folder = tempfile::tempdir().unwrap();
+    let path = project(&bots, &folder);
+    fake.asks_for_work_in(&bots, &path, "Fix the door");
+    let question = bots.open_approvals().remove(0).0;
+    assert!(bots.decide(&question).unwrap().started("work").unwrap());
+    bots.may_open_again("work").await.unwrap();
+    bots.set_can_read(CHANNEL, folder.path(), /*allowed*/ false)
+        .unwrap();
+    let again = bots.may_open_again("work").await;
+    assert!(matches!(again, Err(Refused::Folder(_))));
 }

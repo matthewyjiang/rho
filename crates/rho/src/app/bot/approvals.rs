@@ -120,7 +120,6 @@ impl Work {
 impl Channel {
     pub(super) fn invalidate_requests(&mut self) {
         self.withdraw(|_, _| true);
-        self.invalidate_unstarted(|_, _| true);
     }
 
     pub(super) fn invalidate_lead(&mut self) {
@@ -132,12 +131,10 @@ impl Channel {
         self.withdraw(
             |channel, item| matches!(&item.target, Target::Project(work) if !channel.shares(work)),
         );
-        self.invalidate_unstarted(|channel, started| !channel.shares(&started.work));
     }
 
     pub(super) fn withdraw_work(&mut self, account: AccountId) {
         self.withdraw(|_, item| item.ask.asker == account);
-        self.invalidate_unstarted(|_, started| started.ask.asker == account);
     }
 
     fn withdraw(&mut self, affected: impl Fn(&Self, &Pending) -> bool) {
@@ -510,7 +507,6 @@ impl Bots {
             bots: self,
             id: id.clone(),
             channel,
-            asker: item.ask.asker,
             target: item.target.clone(),
             chat,
         })
@@ -530,7 +526,6 @@ pub(crate) struct Deciding<'a> {
     bots: &'a Bots,
     id: QuestionId,
     pub(crate) channel: ChannelId,
-    pub(crate) asker: AccountId,
     pub(crate) target: Target,
     chat: Option<String>,
 }

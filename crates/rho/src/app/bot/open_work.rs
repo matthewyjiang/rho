@@ -6,6 +6,7 @@ use super::{
     ids::ChannelId,
     record::Ask,
     service::{Bots, Refused},
+    work::Told,
 };
 
 /// The most characters of a task that tell one work from another.
@@ -48,7 +49,7 @@ impl Bots {
             let started = works.find(|it| it.session == session && !it.end_is_settled());
             let started = started.ok_or(Refused::NoOpenWork)?;
             // Rho can end a turn there, but not keep the next from starting.
-            if started.work.there.is_some() {
+            if started.work.there.is_some() && started.told == Told::Sent {
                 return Err(Refused::OnLinkedMachine);
             }
             started.stop = true;

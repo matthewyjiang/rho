@@ -99,17 +99,29 @@ fn sessions_with(fake: &Fake, bots: &Bots) -> Arc<Sessions> {
 }
 
 // Covers: work never told to a session that has its file before its first
-// turn, as one on another runtime; or told though whoever asked for it lost
-// their level after the yes
+// turn, as one on another runtime; or a yes undone by a later change of the
+// asker's level, the folder or the approval setting
 // Owner: daemon bot work
 #[tokio::test]
-async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
-    for level in [BotLevel::Work, BotLevel::None] {
+async fn approved_work_begins_whatever_is_set_afterwards() {
+    enum Then {
+        Nothing,
+        NoLevel,
+        NoFolder,
+        OtherApproval,
+    }
+    for then in [
+        Then::Nothing,
+        Then::NoLevel,
+        Then::NoFolder,
+        Then::OtherApproval,
+    ] {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let sessions = sessions_with(&fake, &bots);
         let session = load(&sessions, &root, Load::Saved).await;
+        let id = session.id.as_str();
         sessions
             .configure(wire::SessionConfigureParams {
                 session: session_to_wire(session.id.clone()),
@@ -119,84 +131,27 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
             })
             .await
             .unwrap();
-        let _code = approved_work(&fake, &bots, session.id.as_str()).await;
-        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
-        if level == BotLevel::Work {
-            let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
-            tokio::select! {
-                () = sessions.follow_works(&bots) => panic!("it stopped following"),
-                () = begun => {}
-            }
-            continue;
-        }
-        let id = session.id.as_str();
-        let end = sessions.work_ended(&bots, id, /*earlier*/ None).await;
-        assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
-        assert_eq!(prompts_shown(&session), 0);
-        // By the account alone, not by the name of the bot's person.
-        let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
-        assert!(line.starts_with("3 asked for work"), "{line}");
-    }
-}
-
-// Covers: work whose turn waited for others beginning though its level or its
-// folder was taken away meanwhile; or a later turn of its session cancelled,
-// the work being over
-// Owner: daemon bot work
-#[tokio::test]
-async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
-    enum Taken {
-        Nothing,
-        Level,
-        Folder,
-    }
-    for (taken, told) in [(Taken::Nothing, 1), (Taken::Level, 0), (Taken::Folder, 0)] {
-        let root = tempfile::tempdir().unwrap();
-        let fake = Fake::start().await;
-        let bots = fake.in_channel().await;
-        let sessions = sessions_with(&fake, &bots);
-        let session = load(&sessions, &root, Load::Saved).await;
-        let id = session.id.as_str();
         let code = approved_work(&fake, &bots, id).await;
-        *session.works_for() = Some(bots.clone());
-        let first = bots.first_message(id).unwrap();
-        // The turn is spawned, and runs once this task waits.
-        let started =
-            sessions.start_bot_turn(
-                &session,
-                Asker::Other,
-                /*key*/ None,
-                || Ok(Some(first.into())),
-            );
-        let (turn, _) = started.unwrap().unwrap();
-        match taken {
-            Taken::Nothing => {
-                until(|| prompts_shown(&session) == 1, "it was told nothing").await;
-                let later = bots.first_message(id).unwrap();
-                bots.work_is_over(id, Err(WorkStop::Unknown)).unwrap();
-                session.cancel_turn();
-                turn.await.unwrap();
-                let again =
-                    sessions.start_bot_turn(&session, Asker::Other, /*key*/ None, || {
-                        Ok(Some(later.into()))
-                    });
-                assert!(again.unwrap().is_some());
-                until(
-                    || prompts_shown(&session) == 2,
-                    "a later turn was cancelled",
-                )
-                .await;
-                continue;
+        match then {
+            Then::Nothing => {}
+            Then::NoLevel => {
+                let level = BotLevel::None;
+                bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+                // By the account alone, not by the name of the bot's person.
+                let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
+                assert!(line.starts_with("3 asked for work"), "{line}");
             }
-            Taken::Level => bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap(),
-            Taken::Folder => {
+            Then::NoFolder => {
                 let shop = crate::paths::canonicalize(code.path()).unwrap();
                 bots.set_can_read(CHANNEL, &shop, /*allowed*/ false)
                     .unwrap();
             }
-        };
-        turn.await.unwrap();
-        assert_eq!(prompts_shown(&session), told);
+            Then::OtherApproval => fake.require_work_approval(&bots, /*required*/ false),
+        }
+        tokio::select! {
+            () = sessions.follow_works(&bots) => panic!("it stopped following"),
+            () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+        }
     }
 }
 
@@ -243,7 +198,7 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
         let ready = async {
             if work == Work::WaitsToBegin {
-                let sent = || bots.work_of(id).unwrap().told == Told::Sending;
+                let sent = || bots.work_of(id).unwrap().told == Told::Sent;
                 return until(sent, "it was sent nothing").await;
             }
             until(|| prompts_shown(&session) == 1, "it was told nothing").await;
