@@ -622,34 +622,37 @@ fn serve_once_reporting_host(
 async fn fetch_url_text_pins_the_connection_to_the_vetted_address() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    let (address, server) = serve_once_reporting_host("pinned body");
-    let lookups = std::sync::Arc::new(AtomicUsize::new(0));
-    let answers = lookups.clone();
-    let url = format!("http://pinned.invalid:{}/page", address.port());
-    let loopback = vec![super::ssrf::Cidr::parse("127.0.0.0/8").unwrap()];
+    // The same name to DNS, but not to a client that compares the text.
+    for name in ["pinned.invalid", "pinned.invalid."] {
+        let (address, server) = serve_once_reporting_host("pinned body");
+        let lookups = std::sync::Arc::new(AtomicUsize::new(0));
+        let answers = lookups.clone();
+        let url = format!("http://{name}:{}/page", address.port());
+        let loopback = vec![super::ssrf::Cidr::parse("127.0.0.0/8").unwrap()];
 
-    let content = super::ssrf::with_resolver(
-        move |_hostname| {
-            if answers.fetch_add(1, Ordering::SeqCst) == 0 {
-                vec![address.ip()]
-            } else {
-                vec!["169.254.169.254".parse().unwrap()]
-            }
-        },
-        super::ssrf::with_allow_ranges(loopback, async {
-            super::fetch::fetch_url_text(&url).await
-        }),
-    )
-    .await
-    .expect("fetch must reach the vetted address");
-    let host = server.join().unwrap();
+        let content = super::ssrf::with_resolver(
+            move |_hostname| {
+                if answers.fetch_add(1, Ordering::SeqCst) == 0 {
+                    vec![address.ip()]
+                } else {
+                    vec!["169.254.169.254".parse().unwrap()]
+                }
+            },
+            super::ssrf::with_allow_ranges(loopback, async {
+                super::fetch::fetch_url_text(&url).await
+            }),
+        )
+        .await
+        .expect("fetch must reach the vetted address");
+        let host = server.join().unwrap();
 
-    assert_eq!(content, "pinned body");
-    assert_eq!(lookups.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        host.as_deref(),
-        Some(format!("pinned.invalid:{}", address.port()).as_str())
-    );
+        assert_eq!(content, "pinned body");
+        assert_eq!(lookups.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            host.as_deref(),
+            Some(format!("{name}:{}", address.port()).as_str())
+        );
+    }
 }
 
 /// Every connection candidate comes from the validated answer set: the first

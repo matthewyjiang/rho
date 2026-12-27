@@ -223,6 +223,7 @@ impl Channel {
         Self {
             work_approval: Approval::default(),
             post_approval: Approval::default(),
+            web_access: false,
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -400,6 +401,9 @@ pub(super) struct Channel {
     /// Before the private chat posts here. A change ends a post that waits.
     #[serde(default)]
     pub(super) post_approval: Approval,
+    /// Whether its session may search the web and read public pages.
+    #[serde(default)]
+    pub(super) web_access: bool,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -514,6 +518,7 @@ impl Discord {
                 channel.invalidate_requests();
                 channel.work_approval = Approval::default();
                 channel.post_approval = Approval::default();
+                channel.web_access = false;
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

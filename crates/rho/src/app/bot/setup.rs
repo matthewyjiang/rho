@@ -446,6 +446,16 @@ impl Bots {
         })
     }
 
+    /// Lets the bot use the web in `channel`, or no longer.
+    pub(crate) fn set_web_access(&self, channel: ChannelId, allowed: bool) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.web_access = allowed;
+            Ok(())
+        })
+    }
+
     /// Lets the bot read the folder `path` for `channel`, or no longer.
     pub(crate) fn set_can_read(
         &self,

@@ -6,10 +6,13 @@ use std::{path::PathBuf, sync::Arc};
 mod bundle;
 #[path = "sdk_registry_caller.rs"]
 mod caller;
+#[path = "sdk_registry_channel.rs"]
+mod channel;
 #[path = "sdk_registry_inventory.rs"]
 mod inventory;
 pub(crate) use bundle::{StaticToolBundle, ToolBundle};
 pub(crate) use caller::{IdleDelivery, ToolCaller};
+use channel::ChannelTools;
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -287,6 +290,9 @@ pub struct AppToolSet {
     /// What the tools see of the session's secrets, which the runtime and
     /// processes mask in tool text.
     secrets: crate::session_environment::SecretsView,
+    /// The bot channel the session answers in, which decides whether its web
+    /// tools are offered.
+    channel: Option<crate::app::bot::ChannelSession>,
 }
 
 impl AppToolSet {
@@ -329,6 +335,7 @@ impl AppToolSet {
             triggers: None,
             credentials,
             secrets: Default::default(),
+            channel: None,
         }
     }
 
@@ -500,6 +507,7 @@ impl AppToolSet {
             process_environment,
             web_access,
             tool_set.credentials(),
+            super::web::Audience::Owner,
         ));
 
         let delegation_tools = DelegationToolSelection::from_capabilities(&capabilities);
@@ -658,29 +666,6 @@ impl AppToolSet {
         self.bundles.push(Box::new(bundle));
     }
 
-    /// Adds the tools of a session that answers in `channel`, to a set with
-    /// no others: what they reach is `channel`'s to say.
-    pub(crate) fn add_channel_tools(
-        &mut self,
-        channel: &crate::app::bot::ChannelSession,
-        max_output_bytes: usize,
-    ) {
-        let recall = crate::session::recall::RecallStore::default();
-        self.recall = Some(recall.clone());
-        self.add_bundle(super::channel_reads::bundle(
-            channel,
-            max_output_bytes,
-            self.seen_files.clone(),
-        ));
-        self.add_bundle(super::sessions::own_bundle(
-            channel.clone(),
-            self.session_search.clone(),
-            recall,
-            max_output_bytes,
-        ));
-        self.add_bundle(super::message_channel::bundle(channel.clone()));
-    }
-
     pub(crate) fn bind_session_search(&self, id: &str) {
         self.session_search.bind(id);
     }
@@ -797,7 +782,13 @@ impl AppToolSet {
 
     /// Live per-request model advertisement, installed by the runtime builder.
     pub fn tool_visibility(&self) -> Arc<dyn rho_sdk::tool::ToolVisibility> {
-        self.code_mode().clone()
+        match &self.channel {
+            Some(channel) => Arc::new(ChannelTools {
+                tools: self.code_mode().clone(),
+                channel: channel.clone(),
+            }),
+            None => self.code_mode().clone(),
+        }
     }
 
     /// What every tool call's text passes through, installed by the runtime

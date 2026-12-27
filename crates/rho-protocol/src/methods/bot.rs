@@ -72,6 +72,10 @@ pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
 /// Set whether the owner confirms each post of the private chat to this channel.
 pub const BOT_CHANNEL_POST_APPROVAL: &str = "rho/bot/channel/post_approval";
 
+/// Let the bot search the web and read public pages in an added channel, or
+/// no longer.
+pub const BOT_CHANNEL_WEB_ACCESS: &str = "rho/bot/channel/web_access";
+
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
 
@@ -339,6 +343,10 @@ pub struct BotChannel {
     /// older daemons: confirmation is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_approval: Option<BotWorkApproval>,
+    /// Whether the bot may use the web here. Absent on older daemons: it may
+    /// not, and that cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_access: Option<bool>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -373,6 +381,7 @@ impl BotChannel {
             folder,
             work_approval: None,
             post_approval: None,
+            web_access: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,
@@ -905,6 +914,28 @@ pub struct BotChannelLeadResponse {
 impl BotChannelLeadResponse {
     pub fn new(session: Option<SessionId>) -> Self {
         Self { session }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_WEB_ACCESS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelWebAccessParams {
+    pub bot_id: BotId,
+    /// The channel's id.
+    pub channel: String,
+    /// Whether the bot may use the web there from now on.
+    pub allowed: bool,
+}
+
+impl BotChannelWebAccessParams {
+    /// Builds it from each of its fields.
+    pub fn new(bot_id: BotId, channel: impl Into<String>, allowed: bool) -> Self {
+        Self {
+            bot_id,
+            channel: channel.into(),
+            allowed,
+        }
     }
 }
 

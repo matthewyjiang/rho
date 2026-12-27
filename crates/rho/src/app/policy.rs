@@ -11,8 +11,8 @@ pub(crate) enum AppPolicy {
     Allow,
     Mode(ModePolicy),
     /// A bot channel's session, in whatever mode: it reads what its channel
-    /// may and its own conversation, writes the bot's `MEMORY.md`, and asks nobody
-    /// for more.
+    /// may and its own conversation, writes the bot's `MEMORY.md`, uses the web if
+    /// its owner lets it, and asks nobody for more.
     Channel(ChannelSession),
 }
 
@@ -52,12 +52,13 @@ impl WorkspacePolicy for AppPolicy {
                     }
                     CapabilityOperation::ReadPath { path, .. } => session.allows(path),
                     CapabilityOperation::WritePath { path, .. } => session.allows_write(path),
+                    CapabilityOperation::NetworkAccess(_) => session.may_browse(),
                     _ => false,
                 };
                 match allowed {
                     true => PolicyDecision::Allow,
                     false => PolicyDecision::Deny {
-                        reason: "This session can only read what its channel may, and write the bot's MEMORY.md.".to_owned(),
+                        reason: "This session can only read what its channel may, write the bot's MEMORY.md, and use the web if its owner allows it.".to_owned(),
                     },
                 }
             }
