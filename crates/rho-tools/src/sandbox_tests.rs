@@ -336,7 +336,8 @@ END"#,
     assert_eq!(by_port.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
 
-// Covers: a command goes past a limit, or stops at one that isn't named.
+// Covers: a command goes past a limit, stops at one that isn't named, or stops
+// below it.
 // Owner: OS or process
 #[tokio::test]
 async fn names_the_limit_it_reached() {
@@ -380,6 +381,9 @@ async fn names_the_limit_it_reached() {
         let (text, succeeded) = ran(limits, script, &[]).await;
         assert!(!succeeded && text.contains(named), "{script}: {text}");
     }
+    // Nor do other programs count, which macOS runs many of in sandboxes.
+    let (text, succeeded) = ran(small, "sleep 1", &[]).await;
+    assert!(succeeded, "{text}");
 }
 
 // Covers: what a command started goes on once it ended, was cancelled, or Rho

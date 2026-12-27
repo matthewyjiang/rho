@@ -95,12 +95,13 @@ impl Watch {
         }
         let path = |path: &Path| CString::new(path.as_os_str().as_bytes()).unwrap_or_default();
         let scratch = path(&self.scratch);
-        let beside = path(&self.scratch.with_extension("beside"));
+        let around = path(self.scratch.parent().unwrap_or(&self.scratch));
         let (mut tasks, mut memory) = (0, 0);
         for pid in pids.into_iter().take(count as usize) {
             // One is the command's, whatever session or parent it gave itself,
             // if its sandbox lets it write to the command's folder and not to
-            // one beside that, as other programs' sandboxes may.
+            // the one around that, as other programs' sandboxes may. Both exist:
+            // of a path that doesn't, the answer is no.
             // SAFETY: the strings end in a zero, the filter takes a path, and
             // `used` is plain numbers, which this version of the call fills in.
             unsafe {
@@ -109,7 +110,7 @@ impl Watch {
                 };
                 if sandbox_check(pid, std::ptr::null(), 0) == 1
                     && may_write(&scratch)
-                    && !may_write(&beside)
+                    && !may_write(&around)
                 {
                     let mut used: libc::rusage_info_v0 = std::mem::zeroed();
                     libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, (&raw mut used).cast());
