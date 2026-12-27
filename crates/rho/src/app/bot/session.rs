@@ -327,6 +327,12 @@ impl ChannelSession {
         })
     }
 
+    /// The model was given the [`Self::reminder`].
+    pub(super) fn reminded(&self) {
+        let tally = &self.0.bots.0.reminded.channels;
+        self.turn().reminder.given(tally, "channel");
+    }
+
     /// Whether the turn sent something, or has its owner asked for work.
     pub(super) fn may_end(&self) -> bool {
         let turn = self.turn();

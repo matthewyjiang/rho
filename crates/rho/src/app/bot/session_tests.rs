@@ -404,6 +404,7 @@ async fn a_post_that_failed_can_be_tried_again() {
     }
     fake.world().down = None;
     assert!(session.reminder().is_some());
+    session.reminded();
     assert!(session.reminder().is_none());
     session.turn_began(asked(&bots));
     let owner = [OWNER.to_string()];

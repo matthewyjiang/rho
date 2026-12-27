@@ -15,19 +15,20 @@ pub(super) enum Reminder {
 
 impl Reminder {
     /// The turn is about to end and owes an answer. Returns whether to
-    /// remind it, and counts in `tally`, the one of `place`.
+    /// remind it, which [`Self::given`] records once the model has it. A
+    /// reminder that didn't help counts in `tally`, the one of `place`.
     pub(super) fn due(&mut self, tally: &Tally, place: &'static str) -> bool {
-        let (next, count) = match self {
-            Self::NotNeeded => (Self::Given, &tally.needed),
-            Self::Given => (Self::InVain, &tally.failed),
-            Self::InVain => return false,
-        };
-        *self = next;
-        count.fetch_add(1, Ordering::Relaxed);
-        let needed = tally.needed.load(Ordering::Relaxed);
-        let failed = tally.failed.load(Ordering::Relaxed);
-        tracing::info!(place, needed, failed, "a turn of the bot had no answer");
-        next == Self::Given
+        if *self == Self::Given {
+            *self = Self::InVain;
+            tally.count(&tally.failed, place);
+        }
+        *self == Self::NotNeeded
+    }
+
+    /// The model was reminded, which counts in `tally`, the one of `place`.
+    pub(super) fn given(&mut self, tally: &Tally, place: &'static str) {
+        *self = Self::Given;
+        tally.count(&tally.needed, place);
     }
 }
 
@@ -44,4 +45,13 @@ pub(super) struct Tally {
     pub(super) needed: AtomicU64,
     /// Those of them that then ended without an answer all the same.
     pub(super) failed: AtomicU64,
+}
+
+impl Tally {
+    fn count(&self, turns: &AtomicU64, place: &'static str) {
+        turns.fetch_add(1, Ordering::Relaxed);
+        let needed = self.needed.load(Ordering::Relaxed);
+        let failed = self.failed.load(Ordering::Relaxed);
+        tracing::info!(place, needed, failed, "a turn of the bot had no answer");
+    }
 }

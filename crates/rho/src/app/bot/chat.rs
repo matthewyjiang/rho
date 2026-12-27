@@ -79,11 +79,19 @@ impl BotSession {
     }
 
     /// What reminds the model, once in a turn that is about to end, that
-    /// nobody has its answer yet.
+    /// nobody has its answer yet. It stays due until [`Self::reminded`].
     pub(crate) fn reminder(&self) -> Option<String> {
         match self {
             Self::Chat(chat) => chat.reminder(),
             Self::Channel(channel) => channel.reminder(),
+        }
+    }
+
+    /// The model was given the [`Self::reminder`].
+    pub(crate) fn reminded(&self) {
+        match self {
+            Self::Chat(chat) => chat.reminded(),
+            Self::Channel(channel) => channel.reminded(),
         }
     }
 
@@ -324,6 +332,11 @@ impl ChatSession {
         due.then(|| {
             "[Rho] Your owner has no answer yet, and doesn't see what you write here. Answer with message_channel.".to_owned()
         })
+    }
+
+    fn reminded(&self) {
+        let tally = &self.0.bots.0.reminded.chat;
+        self.turn().reminder.given(tally, "chat");
     }
 
     fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
