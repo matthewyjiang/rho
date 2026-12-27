@@ -501,7 +501,8 @@ impl AcpTurns {
             }
             None => PromptRecord::Shown,
         };
-        if cancel.is_cancelled() {
+        // One it owes is saved first; the run then starts no agent.
+        if (cancel.is_cancelled() && !view.owes_prompt()) || !view.may_save_prompt() {
             return Ok(Ran::Cancelled);
         }
         let asked = TurnPrompt {
@@ -569,7 +570,7 @@ impl AcpTurns {
             return Err(error);
         }
         // A person's prompt, saved: the session's name comes from its first.
-        if matches!(save, PromptSave::First(..)) {
+        if matches!(save, PromptSave::First(..)) && !cancel.is_cancelled() {
             if let Some(title) = self.request_title(&view.session).await {
                 view.name_session(title);
             }

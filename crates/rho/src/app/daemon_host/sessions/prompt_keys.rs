@@ -95,9 +95,17 @@ pub(super) struct PromptMessage(Arc<watch::Sender<Inserting>>);
 enum Inserting {
     /// It may yet insert one.
     Pending,
+    /// It is about to save one.
+    Saving,
     Inserted(MessageId),
     /// It began, or ended, inserting none the daemon knew.
     None,
+}
+
+impl Inserting {
+    fn is_pending(&self) -> bool {
+        matches!(self, Self::Pending | Self::Saving)
+    }
 }
 
 impl Default for PromptMessage {
@@ -116,7 +124,7 @@ impl PromptMessage {
     /// Records the turn's user message, unless it settled already.
     pub(super) fn set(&self, message: MessageId) {
         self.0.send_if_modified(|inserting| {
-            let pending = *inserting == Inserting::Pending;
+            let pending = inserting.is_pending();
             if pending {
                 *inserting = Inserting::Inserted(message);
             }
@@ -128,7 +136,7 @@ impl PromptMessage {
     /// never inserts.
     pub(super) fn settle(&self) {
         self.0.send_if_modified(|inserting| {
-            let pending = *inserting == Inserting::Pending;
+            let pending = inserting.is_pending();
             if pending {
                 *inserting = Inserting::None;
             }
@@ -136,11 +144,33 @@ impl PromptMessage {
         });
     }
 
+    /// Whether the turn may yet insert it.
+    pub(super) fn is_pending(&self) -> bool {
+        self.0.borrow().is_pending()
+    }
+
+    /// The turn saves it now.
+    pub(super) fn saves(&self) {
+        self.0.send_if_modified(|inserting| {
+            let pending = *inserting == Inserting::Pending;
+            if pending {
+                *inserting = Inserting::Saving;
+            }
+            pending
+        });
+    }
+
+    /// Whether a stop can no longer refuse the prompt: its turn saves it,
+    /// saved it, began without it, or ended.
+    pub(super) fn is_past_refusing(&self) -> bool {
+        *self.0.borrow() != Inserting::Pending
+    }
+
     /// The message, if the turn inserted one by now.
     pub(super) fn get(&self) -> Option<MessageId> {
         match &*self.0.borrow() {
             Inserting::Inserted(message) => Some(message.clone()),
-            Inserting::Pending | Inserting::None => None,
+            Inserting::Pending | Inserting::Saving | Inserting::None => None,
         }
     }
 
@@ -149,7 +179,7 @@ impl PromptMessage {
         let mut inserting = self.0.subscribe();
         // The sender lives as long as `self`.
         let _ = inserting
-            .wait_for(|inserting| *inserting != Inserting::Pending)
+            .wait_for(|inserting| !inserting.is_pending())
             .await;
         self.get()
     }
