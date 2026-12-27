@@ -7864,6 +7864,35 @@
       "description": "Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge\nserves the pull request's host, the call gets\n[`crate::ErrorCode::HostCallFailed`] saying why, for people.",
       "type": "object"
     },
+    "ForgeArtifactsParams": {
+      "description": "Params of [`FORGE_ARTIFACTS`].",
+      "properties": {
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it."
+        }
+      },
+      "required": [
+        "pull_request"
+      ],
+      "type": "object"
+    },
+    "ForgeArtifactsResponse": {
+      "description": "Result of [`FORGE_ARTIFACTS`]. When the forge fails, or none serves the\npull request's host, the call gets [`crate::ErrorCode::HostCallFailed`]\nsaying why, for people. Artifacts too long for one message get\n[`crate::ErrorCode::InternalError`].",
+      "properties": {
+        "artifacts": {
+          "description": "In the forge's order, those of earlier commits among them: at most the\nfirst 100. Empty for a forge that has no artifacts.",
+          "items": {
+            "$ref": "#/$defs/PullRequestArtifact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "artifacts"
+      ],
+      "type": "object"
+    },
     "ForgeDiff": {
       "anyOf": [
         {
@@ -19656,6 +19685,38 @@
         }
       ],
       "description": "An action a forge can do to a pull request: the `kind` of a\n[`super::ForgePullRequestAction`]. Protocol minors may add values."
+    },
+    "PullRequestArtifact": {
+      "description": "The newest version of one artifact of a pull request.",
+      "properties": {
+        "body": {
+          "description": "Its Markdown. Absent for one of another kind, such as an HTML\ndocument, which only its page shows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit_oid": {
+          "description": "The commit it was made for. Absent when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Two people's artifacts may have the same one.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page on the forge, which no other artifact has.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
     },
     "PullRequestCheck": {
       "description": "One check run on a pull request's head.",
@@ -35220,6 +35281,14 @@
       },
       "result": {
         "$ref": "#/$defs/ForgeActResponse"
+      }
+    },
+    "rho/forge/artifacts": {
+      "params": {
+        "$ref": "#/$defs/ForgeArtifactsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeArtifactsResponse"
       }
     },
     "rho/forge/diff": {

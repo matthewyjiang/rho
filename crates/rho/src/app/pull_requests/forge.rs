@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use rho_protocol::{
-    methods::{ForgePullRequestAction, ForgeSource, ListedForge, PullRequestId},
+    methods::{
+        ForgePullRequestAction, ForgeSource, ListedForge, PullRequestArtifact, PullRequestId,
+    },
     ClientEnvironment, RpcError,
 };
 use tokio::time::Instant;
@@ -85,6 +87,15 @@ pub(crate) trait MachineForge {
         pr: &'a PullRequestId,
         limit: u64,
     ) -> BoxFuture<'a, Result<Option<Changes>, RpcError>>;
+
+    /// The artifacts of `pr`: none, for a provider without them.
+    fn artifacts<'a>(
+        &'a self,
+        _login: &'a ForgeLogin,
+        _pr: &'a PullRequestId,
+    ) -> BoxFuture<'a, Result<Vec<PullRequestArtifact>, RpcError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     fn list<'a>(
         &'a self,

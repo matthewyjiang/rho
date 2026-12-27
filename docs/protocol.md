@@ -51,6 +51,7 @@ A hello also declares what the connection is for and what it does ([#1780](https
   - `rho/device/revokes/dismiss`: revoking a device on every linked machine ([below](#revoking-a-device-everywhere))
   - `rho/device/vouch`: pairing with a linked machine through this one ([below](#vouching-for-a-device))
   - `rho/forge/act`: source control forges ([below](#source-control-forges))
+  - `rho/forge/artifacts`: source control forges ([below](#source-control-forges))
   - `rho/forge/diff`: source control forges ([below](#source-control-forges))
   - `rho/forge/fetch`: source control forges ([below](#source-control-forges))
   - `rho/forge/list`: source control forges ([below](#source-control-forges))
@@ -348,6 +349,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/forge/list` | | Every forge of the daemon's machine: `forges`, each with its `host`, `label`, `kind`, `source`, `state`, `accounts`? and `actions`? ([below](#source-control-forges)). Needs the `answer` capability. |
 | `rho/forge/act` | `pull_request`, `action`, `seen`? | Comments on, marks ready or draft, or merges a pull request through the forge that serves its host, and returns `{}`. Needs the `answer` capability. |
 | `rho/forge/diff` | `pull_request`, `limit` | What a pull request changes, read through the forge that serves its host: `patch` with its `head_oid`, `files`, `left_out` and a `stream`, or `unsupported` ([below](#source-control-forges)). Needs the `answer` capability. |
+| `rho/forge/artifacts` | `pull_request` | A pull request's `artifacts`, each with its `name`, `url`, `commit_oid`? and `body`? ([below](#source-control-forges)). Needs the `answer` capability. |
 | `rho/forge/status` | `gh`? | Finds `gh` and says whether it runs and which accounts it is signed in to: `missing`, or `found` with `found_by`, `path` and `state` ([below](#source-control-forges)). Needs the `answer` capability. |
 | `rho/forge/pull_request/act` | `gh`, `pull_request`, `action` | As `rho/forge/act`, through the `gh` it names, and returns `{}`. Needs the `answer` capability. |
 | `rho/forge/fetch` | `url`, `host`, `gh`?, `max_bytes` | Fetches a forge's picture, signed in where it is the forge's own: a `stream` of its bytes. Needs the `answer` capability. |
@@ -2115,6 +2117,14 @@ A daemon that names the `forge_diff` feature serves `rho/forge/diff`, which read
 - `files` is how many files the pull request changes. Those in neither the patch nor `left_out` are files nothing names: GitHub's list ends at 3,000 files, and `left_out` at 8 MiB of JSON. Count a path once: git writes a file that turns into a link, or back, as two patches.
 
 On GitHub the daemon reads the diff of the pull request's own base and head commits. When GitHub refuses that, as for a diff that takes it too long, or gives fewer or more files than the pull request changes, the daemon makes the patch from the pull request's list of files, which doesn't say everything: the list doesn't tell a binary file from one whose text did not change, so a binary file, one that only moved and one whose mode alone changed are in `left_out` as `no_text` (a moved one without its old path), an added or deleted file has the mode `100644`, another file's changed mode isn't said, there is no `index` or `similarity index` line, and text that is not UTF-8 reads as U+FFFD. For a pull request whose summary has `repos`, an adapter answers for its own repository, at `head_oid` there. A client that closes its connection before the answer ends the read.
+
+`rho/forge/artifacts` lists the `artifacts` of the `pull_request`: the reports people and tools attach to it, as in GitHub's Artifacts tab. Each is at its newest version, and those made for an earlier commit are listed too. An earlier daemon answers it `MethodNotFound`; no feature names it, since a client then shows none, as when the call fails. Each artifact has:
+
+- `name`, which two people's artifacts may share, and `url`, its page on the forge.
+- `commit_oid`, the commit it was made for, if it names one.
+- `body`, its Markdown. An artifact of another kind, such as an HTML document, has none: open its `url`.
+
+It reads at most the first 100 artifacts. A forge other than GitHub has none, so the list is empty. GitHub's artifacts are in public preview: a host without them gets `HostCallFailed`. Artifacts too long for one message get `InternalError`.
 
 A daemon that names the `host_forge` feature serves `rho/forge/fetch`, and two calls for clients older than `forges`, which run the program a call names as `gh`:
 
