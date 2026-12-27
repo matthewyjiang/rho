@@ -182,16 +182,12 @@ pub(crate) enum TurnWas {
 }
 
 impl Channel {
-    /// Its session answers here no more, and the next @ gets another.
+    /// Its session answers here no more, and the next @ gets another, which
+    /// watches nothing yet.
     pub(super) fn end_talk(&mut self) {
+        self.watches.clear();
         self.earlier
             .extend(self.talk.take().map(|talk| talk.session));
-    }
-
-    /// Whether `session` answers here, or did.
-    pub(super) fn has_session(&self, session: &str) -> bool {
-        let talk = self.talk.iter().map(|talk| &talk.session);
-        talk.chain(&self.earlier).any(|id| id == session)
     }
 
     /// `account` is owed no answer any more, nor work.

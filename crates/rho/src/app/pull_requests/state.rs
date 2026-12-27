@@ -273,7 +273,10 @@ impl News {
                 remarks.retain(|remark| !remark.restricted);
                 !remarks.is_empty()
             }
-            _ => true,
+            Change::ChecksFailed { .. }
+            | Change::ChecksPassed { .. }
+            | Change::ChecksFinished { .. }
+            | Change::Conflicting => true,
         });
         if let Some(End::Unreadable(why)) = &mut self.end {
             *why = "the forge gave no answer".to_owned();

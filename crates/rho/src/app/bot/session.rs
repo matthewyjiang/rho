@@ -294,7 +294,7 @@ impl ChannelSession {
     /// News of `pr` is told to `watcher` from now on.
     pub(crate) fn watch(&self, watcher: &Ask, pr: PrId) -> Result<(), String> {
         let watched = self.0.bots.watch(self.0.channel, watcher, pr);
-        watched.map_err(|why| why.to_string())
+        watched.map_err(why_not)
     }
 
     /// News of `pr` is told to nobody here any more.

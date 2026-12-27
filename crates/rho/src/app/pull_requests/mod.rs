@@ -70,12 +70,13 @@ pub(crate) use self::{
     },
     interest::LISTED_LEASE,
     model::{Mergeable, PrId, PrState, Rollup, GITHUB},
+    news::updates as news_updates,
     patch::{quoted, Changes, Cut, Cutter},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
-    state::Gate,
+    state::{Gate, News},
     target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]

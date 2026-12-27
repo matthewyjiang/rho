@@ -129,10 +129,11 @@ impl Sessions {
                 () = self.stopping.cancelled() => return,
                 else => return,
             };
-            // The bot's chat lasts, whatever work it did.
+            // The bot's sessions last, whatever work they did or watched.
             if self.jobs.session_started_in_progress(&session)
                 || working_elsewhere(&session)
-                || self.bots.all().iter().any(|bot| bot.is_chat(&session))
+                || (self.bots.all().iter())
+                    .any(|bot| bot.is_chat(&session) || bot.has_session(session.as_str()))
             {
                 continue;
             }

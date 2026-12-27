@@ -261,8 +261,10 @@ impl Bots {
         let state = self.state();
         let mut channels = state.record.discord().into_iter();
         channels.any(|discord| {
-            let mut channels = discord.channels.values();
-            channels.any(|channel| channel.has_session(session))
+            discord.channels.values().any(|channel| {
+                let talk = channel.talk.iter().map(|talk| &talk.session);
+                talk.chain(&channel.earlier).any(|id| id == session)
+            })
         })
     }
 

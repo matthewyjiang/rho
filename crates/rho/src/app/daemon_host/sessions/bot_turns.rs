@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, OverWork, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -254,12 +254,11 @@ impl Sessions {
         let Some(mut next) = next else {
             return Ok(false);
         };
-        let (ask, asker) = match &next {
-            NextTurn::Ask(ask) => (ask, Asker::At(ask.clone())),
-            NextTurn::Over(over) => (&over.ask, Asker::At(over.ask.clone())),
-            NextTurn::News(watch) => (&watch.ask, Asker::Watcher(watch.ask.clone())),
+        let asker = match &next {
+            NextTurn::Ask(ask) => Asker::At(ask.clone()),
+            NextTurn::Over(over) => Asker::At(over.ask.clone()),
+            NextTurn::News(watch) => Asker::Watcher(watch.ask.clone()),
         };
-        let ask = ask.clone();
         let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
             Err(error) if cannot_open(&error) => {
@@ -321,7 +320,9 @@ impl Sessions {
         let ended = match &next {
             // It may post nothing, and goes on whatever they may do by now.
             NextTurn::News(_) => turn.await,
-            _ => self.follow_answer(bot, channel, &session, &ask, turn).await,
+            NextTurn::Ask(ask) | NextTurn::Over(OverWork { ask, .. }) => {
+                self.follow_answer(bot, channel, &session, ask, turn).await
+            }
         };
         let was = match ended {
             // The next daemon says so.

@@ -19,8 +19,8 @@ use crate::{
 };
 
 // Covers: news told in another place than where it was asked for, twice, to
-// nobody because whoever asked may not ask any more, or after someone had it
-// stopped
+// nobody because whoever asked may not ask any more or its turn began another
+// watch, or after someone had it stopped
 // Owner: the tools of a channel and the bot's record
 #[tokio::test]
 async fn news_is_told_once_in_each_place_that_asked() {
@@ -44,6 +44,7 @@ async fn news_is_told_once_in_each_place_that_asked() {
         let news = inbox.take_news();
         bots.tell_news(id.as_str(), &news).unwrap();
         inbox.acknowledge(&news);
+        news
     };
     let next = || match bots.next_turn(CHANNEL).unwrap() {
         Some(NextTurn::News(watch)) => Some(watch),
@@ -71,8 +72,18 @@ async fn news_is_told_once_in_each_place_that_asked() {
     let places: Vec<_> = posted.into_iter().map(|(place, _)| place).collect();
     assert_eq!(places, [CHANNEL, thread]);
 
-    tool("unwatch_pull_request").await.unwrap();
+    // Its turn has it watched anew, as after too many comments.
     forge.set_merged("acme/shop#12");
-    polled(4).await;
+    let ended = polled(4).await;
+    let watch = next().unwrap();
+    bots.watch(CHANNEL, &watch.ask, watch.pr.clone()).unwrap();
+    bots.news_was_told(CHANNEL, &watch, /*finished*/ true);
+    let place = watch.ask.thread;
+    bots.tell_news(id.as_str(), &ended).unwrap();
+    let discord = bots.state().record.discord().unwrap().channels[&CHANNEL].clone();
+    let renewed = discord.watches.iter().find(|it| it.ask.thread == place);
+    assert!(renewed.unwrap().news_since().is_some());
+
+    tool("unwatch_pull_request").await.unwrap();
     assert!(next().is_none());
 }

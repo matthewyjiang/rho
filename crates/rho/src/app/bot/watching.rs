@@ -12,7 +12,7 @@ use super::{
     record::{Ask, Channel},
     service::{Bots, Refused},
 };
-use crate::app::pull_requests::{NewsBatch, PrId};
+use crate::app::pull_requests::{news_updates, News, NewsBatch, PrId};
 
 /// A pull request that is watched, and for whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,18 +22,18 @@ pub(crate) struct Watch {
     pub(crate) ask: Ask,
     /// What is still to be told.
     #[serde(default)]
-    news: NewsBatch,
+    news: Vec<News>,
 }
 
 impl Watch {
     /// When its first news came, in unix milliseconds; `None` without any.
     pub(super) fn news_since(&self) -> Option<u64> {
-        self.news.news.first().map(|news| news.at)
+        self.news.first().map(|news| news.at)
     }
 
     /// What the turn that tells of its news reads.
     pub(crate) fn turn(&self) -> AskedTurn {
-        let news = self.news.prompt();
+        let news = news_updates(&self.news);
         AskedTurn {
             prompt: format!("[Rho] News of a pull request you watch for someone here. Post only if it is what they asked for: else end your turn without a post.\n\n{news}"),
             images: Vec::new(),
@@ -53,7 +53,7 @@ impl Bots {
             watches.push(Watch {
                 pr,
                 ask: ask.for_its_end(),
-                news: NewsBatch::default(),
+                news: Vec::new(),
             });
             Ok(())
         })
@@ -70,11 +70,14 @@ impl Bots {
     pub(crate) fn tell_news(&self, session: &str, news: &NewsBatch) -> Result<(), Refused> {
         self.change(|record, _| {
             let channels = record.discord_mut()?.channels.values_mut();
-            let of_session = |channel: &&mut Channel| channel.has_session(session);
+            let of_session = |channel: &&mut Channel| {
+                let talk = channel.talk.as_ref();
+                talk.is_some_and(|talk| talk.session == session)
+            };
             for watch in channels.filter(of_session).flat_map(|it| &mut it.watches) {
                 let of = news.news.iter().filter(|news| news.pr == watch.pr);
                 let shown = of.filter_map(|news| news.clone().for_others());
-                watch.news.news.extend(shown);
+                watch.news.extend(shown);
             }
             Ok(())
         })
@@ -94,17 +97,17 @@ impl Bots {
     /// get to its end, Rho says so.
     pub(crate) fn news_was_told(&self, channel: ChannelId, watch: &Watch, finished: bool) {
         self.change_channel(channel, |channel| {
-            let read = &watch.news.news;
-            let same = |it: &&mut Watch| it.pr == watch.pr && it.ask == watch.ask;
-            if let Some(watch) = channel.watches.iter_mut().find(same) {
-                watch.news.news.retain(|news| !read.contains(news));
-            }
-            // Each waits for the end of its pull request.
-            if read.iter().any(|news| news.is_end()) {
-                channel
-                    .watches
-                    .retain(|it| !(it.pr == watch.pr && it.ask == watch.ask));
-            }
+            let read = &watch.news;
+            channel.watches.retain_mut(|it| {
+                if (&it.pr, &it.ask) != (&watch.pr, &watch.ask) {
+                    return true;
+                }
+                // The turn may have begun another, which holds none of it.
+                let mut news = it.news.iter();
+                let over = news.any(|news| news.is_end() && read.contains(news));
+                it.news.retain(|news| !read.contains(news));
+                !over
+            });
             if !finished {
                 let (ask, what) = (watch.ask.clone(), Sentence::NotAnswered);
                 let say = Say::instead_of_telling(ask, what, /*after*/ None);

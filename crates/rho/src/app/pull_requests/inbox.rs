@@ -7,7 +7,6 @@
 use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use rho_sdk::SessionId;
-use serde::{Deserialize, Serialize};
 
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
@@ -39,7 +38,7 @@ pub(crate) struct PullRequestInbox {
 
 /// News a turn took: [`Self::prompt`] for the model, and each item's
 /// `News::card` for clients.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NewsBatch {
     /// Oldest first.
     pub(crate) news: Vec<News>,
