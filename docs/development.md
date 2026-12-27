@@ -69,6 +69,8 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, bubblewrap 0.8 or later, systemd 254 or later and a systemd user session. Without them they print why and pass; with `CI` set they fail.
+
 ## Local validation
 
 Use the fast workflow while editing. It always checks formatting and architecture, then checks one package without compiling every target:

@@ -98,7 +98,7 @@ pub(super) async fn execute_process(
         .await
 }
 
-struct ProcessGroupGuard {
+pub(crate) struct ProcessGroupGuard {
     pid: Option<u32>,
 }
 
