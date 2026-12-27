@@ -55,6 +55,20 @@ Useful flags:
 - `--timing` prints wait latency samples and p50/p95/p99
 - `--artifacts <dir>` writes failure bundles
 - `--bin <path>` selects the Rho binary
+- `--shots <dir>` writes pictures of the screen to a new or empty directory (below)
+
+## Take pictures
+
+`--shots <dir>` writes an SVG of the reconstructed screen each time a phase of the
+scenario ends: at the next `Step::Phase` (`set_phase` in a custom step), when Rho is
+told to exit, or where the scenario fails. The file is numbered and named after the
+phase it shows, such as `03-open_context.svg`. A frame that equals the last one is
+left out but keeps its number, so names match between two binaries.
+
+To get a picture at some point, end a phase there. Wait for the finished frame
+first, as for an assertion, or the picture catches it half-way.
+
+`file-pr` says when a pull request needs pictures, and how to take and publish them.
 
 ## Regenerate the docs TUI proof plate
 
