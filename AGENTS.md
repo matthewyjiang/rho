@@ -81,6 +81,7 @@ or review. That skill is the source of truth for:
 - If a file is subject to a custom legacy line budget, refactor cohesive behavior into appropriate modules to reduce the legacy file size. Do not satisfy the budget with formatting tricks, shortened names, compressed code, or other line-count workarounds.
 - Design reusable components around stable concepts rather than current UI text or provider names, so new features provide data instead of adding component conditionals.
 - A new daemon method, notification or session event needs a line in `scripts/protocol_in_terminal.txt` saying what the terminal does with it; CI checks. Change the line when the terminal changes.
+- Every session that runs Rho's own loop gets every tool that can work there. Don't leave out one that is rarely needed: hide it behind `tool_search` and `codemode` (`ContextExposure::Hidden`), where it costs almost no context. Leave a tool out only where it can't work, where the user chose the agent's tools, or where other people do the asking, as in a bot's channel.
 - Avoid broad abstractions before boundaries are clear. Once a pattern repeats, extract shared mechanics and leave differing policy at call sites.
 
 ## Rust tests

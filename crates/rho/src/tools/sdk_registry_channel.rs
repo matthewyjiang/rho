@@ -3,8 +3,8 @@
 
 use super::{
     super::{
-        channel_pull_request, channel_reads, channel_shell, code_mode::ContextExposure,
-        message_channel, pull_request, sessions, web,
+        channel_reads, channel_shell, code_mode::ContextExposure, message_channel, pull_request,
+        read_pull_request, sessions, web,
     },
     AppToolSet,
 };
@@ -32,13 +32,9 @@ impl AppToolSet {
             self.seen_files.clone(),
         ));
         if let Some(inbox) = pull_requests {
-            self.add_bundle(channel_pull_request::bundle(
-                channel.clone(),
-                inbox.clone(),
-                max_output_bytes,
-            ));
             let inbox = inbox.clone().in_channel(channel.clone());
             self.add_bundle(pull_request::watch_bundle(&inbox));
+            self.add_bundle(read_pull_request::bundle(inbox, max_output_bytes));
         }
         self.add_bundle(sessions::own_bundle(
             channel.clone(),

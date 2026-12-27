@@ -438,7 +438,7 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            for bundle in super::pull_request::bundles(&inbox, caller) {
+            for bundle in super::pull_request::bundles(&inbox, caller, config.max_output_bytes) {
                 tool_set.add_bundle(bundle);
             }
             tool_set.pull_requests = Some(inbox);
