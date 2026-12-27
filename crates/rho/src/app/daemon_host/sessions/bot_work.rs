@@ -191,7 +191,7 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent: Some(session_to_wire(chat.id.clone())),
-            // Nobody approves what Auto lets it do, so it starts, prompts and
+            // Nobody approves what its mode lets it do, so it starts, prompts and
             // steers no session in a looser mode, as one on a linked machine.
             grant: Some(at_most(work.mode).into()),
             worktree: true,

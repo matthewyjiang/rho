@@ -38,15 +38,17 @@ fn a_path_is_in_the_folder_or_is_not_its() {
     }
 }
 
-// Covers: work approved in Auto starting on a machine that lost its
-// classifier since, or saved Supervised work refused by one that has one
+// Covers: work approved in Auto or Allow edits starting on a machine that is
+// stricter or lost its classifier since, or saved Supervised work refused by one that has one
 // Owner: the bot's check of a linked machine
 #[test]
-fn only_work_in_auto_needs_the_machine_to_say_so_again() {
+fn work_looser_than_supervised_needs_the_machine_to_say_auto_again() {
     use rho_protocol::PermissionMode as Now;
     for (approved, now, runs) in [
         (PermissionMode::Auto, Now::Auto, true),
         (PermissionMode::Auto, Now::Supervised, false),
+        (PermissionMode::AllowEdits, Now::Auto, true),
+        (PermissionMode::AllowEdits, Now::Supervised, false),
         (PermissionMode::Supervised, Now::Auto, true),
         (PermissionMode::Supervised, Now::Bypass, true),
     ] {

@@ -86,15 +86,12 @@ impl Modes {
                 let there = Self::mode_of_work(there, there == PermissionMode::Auto);
                 ModeCap(there).lower(ModeCap(limit)).0
             }
-            None => {
-                let opens_in = self.chosen.unwrap_or(self.otherwise);
-                match (Self::mode_of_work(opens_in, self.runs_auto), limit) {
-                    (PermissionMode::Plan, _) => PermissionMode::Plan,
-                    (auto_or_supervised, PermissionMode::Auto) => auto_or_supervised,
-                    // Only Auto needs a classifier.
-                    (_, limit) => limit,
-                }
-            }
+            None => match (self.chosen.unwrap_or(self.otherwise), limit) {
+                (PermissionMode::Plan, _) => PermissionMode::Plan,
+                // Only Auto needs a classifier.
+                (_, PermissionMode::Auto) if !self.runs_auto => PermissionMode::Supervised,
+                (_, limit) => limit,
+            },
         }
     }
 }
