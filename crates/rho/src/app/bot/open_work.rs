@@ -56,6 +56,19 @@ impl Bots {
         })
     }
 
+    /// It is settled how the work of `session` ends, so it takes no stop from
+    /// here on. Whether it took one before: then whoever follows the work ends
+    /// what it left. In one step, so that no stop is taken that nobody acts on.
+    pub(crate) fn work_ends(&self, session: &str) -> bool {
+        let mut state = self.state();
+        let discord = state.record.discord_mut().ok();
+        let started = discord.and_then(|discord| discord.started_mut(session));
+        started.is_some_and(|started| {
+            started.ending = true;
+            started.stop
+        })
+    }
+
     /// Resolves once the work of `session` is to stop.
     pub(crate) async fn stop_wanted(&self, session: &str) {
         loop {

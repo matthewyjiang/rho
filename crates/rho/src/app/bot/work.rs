@@ -109,6 +109,10 @@ pub(super) struct Started {
     /// it said isn't the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     went_on_after: Option<String>,
+    /// Whether it is settled how it ends, so a stop comes too late (see
+    /// [`Bots::work_ends`]). Not saved: the next Rho settles it anew.
+    #[serde(skip)]
+    pub(super) ending: bool,
     /// Set once nothing of it runs any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     over: Option<Over>,
@@ -427,7 +431,7 @@ impl Discord {
         }
     }
 
-    fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
+    pub(super) fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
         let mut works = self.channels.values_mut().flat_map(|it| &mut it.works);
         works.find(|started| started.session == session)
     }
@@ -941,7 +945,7 @@ impl Started {
     }
 
     pub(super) fn is_over(&self) -> bool {
-        self.over.is_some()
+        self.ending || self.over.is_some()
     }
 
     /// `work`, approved for `ask`, which `session` does.
@@ -953,6 +957,7 @@ impl Started {
             told: Told::Not,
             stop: false,
             went_on_after: None,
+            ending: false,
             over: None,
         }
     }

@@ -252,7 +252,8 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             let task = ProcessRole::Task {
                 keep_warm: KeepWarm::Off,
             };
-            let left = processes.start_as("sleep 300".into(), root.path(), None, task);
+            let left =
+                processes.start_as("sleep 300".into(), root.path(), /*timeout*/ None, task);
             left.await.unwrap();
             assert!(watches() && is_left());
             let own = session_to_wire(session.id.clone());
@@ -303,6 +304,40 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         assert_eq!(session.queue.holds_any(), work == Work::Runs);
         assert!(!session.queue.runs_on(), "{work:?}");
     }
+}
+
+// Covers: a stop taken once it was settled how the work ended, which nobody acts
+// on: the channel hears that it is being stopped, and its watches stay
+// Owner: daemon bot work
+#[tokio::test]
+async fn work_takes_no_stop_once_it_is_settled_how_it_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let session = load(&sessions, &root, Load::Waking).await;
+    let id = session.id.as_str();
+    sessions
+        .configure(wire::SessionConfigureParams {
+            session: session_to_wire(session.id.clone()),
+            change: wire::SessionChange::PermissionMode {
+                mode: wire::PermissionMode::Supervised,
+            },
+        })
+        .await
+        .unwrap();
+    let _code = approved_work(&fake, &bots, id).await;
+    let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
+    tokio::select! {
+        _ = &mut end => panic!("it ended by itself"),
+        () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+    }
+    session.cancel_turn();
+    end.await.unwrap();
+
+    let late = fake.answering(&bots, 202).stop_work(id);
+    assert!(late.is_err(), "{late:?}");
+    assert!(!bots.work_of(id).unwrap().stop);
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and
