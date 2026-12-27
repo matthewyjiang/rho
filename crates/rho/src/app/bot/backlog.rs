@@ -122,6 +122,8 @@ pub(super) struct Backlog {
     lines: Vec<(String, Option<DiscordMessage>)>,
     bytes: usize,
     left_out: bool,
+    /// How many of those of the span others wrote.
+    pub(super) others: usize,
 }
 
 /// Which messages a turn reads.
@@ -151,6 +153,7 @@ impl Backlog {
             avatars,
             lines: Vec::new(),
             left_out: false,
+            others: 0,
         };
         let mut before = span.ask;
         for _ in 0..PAGES {
@@ -168,6 +171,7 @@ impl Backlog {
                     backlog.left_out = true;
                     return Ok(backlog);
                 }
+                backlog.others += usize::from(message.author.id != me);
                 backlog.add(files, &message, me).await;
             }
             if is_last {

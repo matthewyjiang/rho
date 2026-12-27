@@ -298,35 +298,6 @@ impl Fake {
         bots.hear(self.with_picture(self.at(id, JOHN, CHANNEL), "/attachments/1"));
     }
 
-    pub(in crate::app) fn later_message(&self) -> u64 {
-        let now = chrono::Utc::now().timestamp_millis();
-        u64::try_from(now + 1000 - MessageId(0).at_ms()).unwrap() << 22
-    }
-
-    pub(in crate::app) async fn owner_exchange(&self, bots: &Bots, id: &rho_sdk::SessionId) {
-        bots.set_session(CHANNEL, id.as_str()).unwrap();
-        let now = chrono::Utc::now().timestamp_millis();
-        let message = u64::try_from(now - MessageId(0).at_ms()).unwrap() << 22;
-        bots.hear(self.wrote(
-            message,
-            OWNER,
-            CHANNEL,
-            &format!("<@{BOT}> Which should I try, the ferry or the train?"),
-        ));
-        let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
-        bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
-        assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
-        let session = bots.channel_session(CHANNEL, id);
-        session.turn_began(super::Asker::At(ask));
-        session
-            .post(
-                "First: the ferry is scenic. Second: the train takes 45 minutes.",
-                &[],
-            )
-            .await
-            .unwrap();
-    }
-
     /// A live human mention answered through the real channel tool with a
     /// scripted provider, not by constructing a pending approval.
     pub(in crate::app) async fn propose(&self, bots: &Bots, id: u64, task: &str) {

@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
     agent::PromptPolicy,
+    app::prompt_content::PromptContext,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
 };
@@ -228,8 +229,9 @@ impl Bots {
 }
 
 impl ChatSession {
-    pub(crate) fn take_exchanges(&self) -> Option<rho_sdk::model::Message> {
-        self.0.bots.take_exchanges(&self.0.session)
+    /// What a prompt of its owner is told first (see [`super::news`]).
+    pub(crate) fn news(&self) -> PromptContext {
+        self.0.bots.chat_news(&self.0.session)
     }
 
     fn turn(&self) -> MutexGuard<'_, Turn> {

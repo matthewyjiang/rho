@@ -43,7 +43,6 @@ impl Bots {
         tokio::select! {
             () = stopped => {}
             () = connected => {}
-            () = self.expire_exchanges() => {}
         }
         self.save_noticed();
     }
@@ -105,9 +104,7 @@ impl Bots {
 
     fn connection_is(&self, connection: BotConnection) {
         {
-            let mut state = self.state();
-            state.live.recent = Default::default();
-            state.live.connection = connection;
+            self.state().live.connection = connection;
         }
         self.publish();
     }
@@ -131,7 +128,6 @@ impl Bots {
             Event::Ready => {
                 tracing::info!("the bot is connected to Discord");
                 live.connection = BotConnection::Connected;
-                live.recent = Default::default();
                 live.refreshing = None;
                 live.servers.clear();
                 live.threads.clear();
@@ -174,20 +170,15 @@ impl Bots {
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
-                live.recent.forget_server(server, discord);
                 live.servers.remove(&server);
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }
             }
             Event::ThreadGone(thread) => {
-                if let Some(parent) = live.threads.remove(&thread) {
-                    live.recent.last.remove(&parent.place());
-                }
-                live.recent.forget_place(thread);
+                live.threads.remove(&thread);
             }
             Event::ServerChanged(server) => {
-                live.recent.forget_server(server, discord);
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }
@@ -268,7 +259,6 @@ impl Bots {
                 .discord()
                 .is_ok_and(|discord| discord.channels.contains_key(&channel))
             {
-                live.recent.forget_place(channel);
                 live.unreadable.insert(channel, why);
             }
         }
@@ -310,7 +300,6 @@ impl Bots {
                 continue;
             }
             let Some(now) = seen.iter().find(|seen| seen.id == *id) else {
-                live.recent.forget_place(*id);
                 live.unreadable.insert(*id, Why::Missing);
                 live.reading.remove(id);
                 continue;

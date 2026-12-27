@@ -275,7 +275,7 @@ impl Sessions {
             NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
             NextTurn::News(watch) => Ok(Some(watch.turn())),
         };
-        let asked = match read {
+        let mut asked = match read {
             Ok(Some(asked)) => asked,
             Ok(None) => return Ok(true),
             Err(error) if error.is_lasting() => {
@@ -285,6 +285,7 @@ impl Sessions {
             }
             Err(error) => return Err(error.into()),
         };
+        let brings = asked.brings.take();
         let (moved, changed) = (session.queue.moved(), bot.changed());
         let started = self.start_bot_turn(&session, asker, /*key*/ None, || {
             let answers = session.id.as_str();
@@ -317,13 +318,23 @@ impl Sessions {
                 return not_started.map(|_| true);
             }
         };
-        let ended = match &next {
-            // It may post nothing, and goes on whatever they may do by now.
-            NextTurn::News(_) => turn.await,
-            NextTurn::Ask(ask) | NextTurn::Over(OverWork { ask, .. }) => {
-                self.follow_answer(bot, channel, &session, ask, turn).await
+        // As soon as the session has them: the owner may write in the Rho chat
+        // before the turn ends.
+        let brought = async {
+            if let (Some(message), Some(brings)) = (prompt.settled().await, brings) {
+                bot.brought(channel, &session.id, message, &brings);
             }
         };
+        let answered = async {
+            match &next {
+                // It may post nothing, and goes on whatever they may do by now.
+                NextTurn::News(_) => turn.await,
+                NextTurn::Ask(ask) | NextTurn::Over(OverWork { ask, .. }) => {
+                    self.follow_answer(bot, channel, &session, ask, turn).await
+                }
+            }
+        };
+        let (ended, ()) = tokio::join!(answered, brought);
         let was = match ended {
             // The next daemon says so.
             Ok(TurnEnd::Interrupted) => return Ok(false),
@@ -396,6 +407,7 @@ impl Sessions {
                 prompt,
                 images,
                 origin,
+                brings: _,
             } = asked;
             let mut content = vec![wire::ContentBlock::Text { text: prompt }];
             content.extend(images);

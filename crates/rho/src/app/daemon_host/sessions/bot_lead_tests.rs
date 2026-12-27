@@ -305,6 +305,7 @@ fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
             Ok(Some(crate::app::bot::AskedTurn {
                 prompt: "earlier task".to_owned(),
                 images: Vec::new(),
+                brings: None,
                 origin: rho_protocol::MessageOrigin::discord(
                     "",
                     "Discord",

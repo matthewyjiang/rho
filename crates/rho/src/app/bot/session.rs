@@ -326,13 +326,6 @@ impl ChannelSession {
         };
     }
 
-    pub(crate) fn owner_activity(&self) -> Option<rho_sdk::model::Message> {
-        let ask = super::continuity::identity(self.turn().asker.ask()?);
-        self.0
-            .bots
-            .channel_request(self.0.channel, &self.0.session, &ask)
-    }
-
     /// What reminds the model, once in a turn that is about to end, that a
     /// person has no answer yet.
     pub(crate) fn reminder(&self) -> Option<String> {
@@ -467,7 +460,6 @@ impl ChannelSession {
         let left = POSTS - turn.posts;
         drop(turn);
         if let Some(ask) = ask {
-            bots.delivered(*channel, &self.0.session, ask, &post.text);
             bots.answered(*channel, ask);
         }
         let whole = match post.whole {

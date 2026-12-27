@@ -33,7 +33,7 @@ fn bot() -> Discord {
     }
     channel.talk = Some(Talk {
         session: SESSION.to_owned(),
-        read: BTreeMap::new(),
+        ..Default::default()
     });
     Discord {
         application: ApplicationId(3),
