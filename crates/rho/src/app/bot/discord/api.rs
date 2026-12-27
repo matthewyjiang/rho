@@ -423,8 +423,7 @@ impl Api {
             .map(drop)
     }
 
-    /// What `attachment` says, if it is text of at most `room` bytes. Asked
-    /// of Discord's own file hosts, without the token.
+    /// What `attachment` says, if it is text of at most `room` bytes.
     pub(in crate::app::bot) async fn text_of(
         &self,
         attachment: &Attachment,
@@ -436,20 +435,30 @@ impl Api {
         if !is_small || NO_TEXT.iter().any(|no_text| kind.starts_with(no_text)) {
             return None;
         }
-        let url = super::file(&attachment.url)?;
+        String::from_utf8(self.download(attachment, room).await?).ok()
+    }
+
+    /// The bytes of `attachment`, if there are at most `room`. Asked of
+    /// Discord's own file hosts, without the token.
+    pub(in crate::app::bot) async fn download(
+        &self,
+        attachment: &Attachment,
+        room: usize,
+    ) -> Option<Vec<u8>> {
+        let url = self.hosts.file(&attachment.url)?;
         let mut response = self.http.get(url).send().await.ok()?;
         if !response.status().is_success() {
             return None;
         }
-        let mut text = Vec::new();
+        let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.ok()? {
             // Its size is only what the message says.
-            if text.len() + chunk.len() > room {
+            if bytes.len() + chunk.len() > room {
                 return None;
             }
-            text.extend_from_slice(&chunk);
+            bytes.extend_from_slice(&chunk);
         }
-        String::from_utf8(text).ok()
+        Some(bytes)
     }
 
     /// The threads of `server` that are open.

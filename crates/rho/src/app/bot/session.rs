@@ -30,6 +30,7 @@ use super::{
 use crate::{
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
+    worktree::is_whole_project,
 };
 
 /// The most messages of one turn.
@@ -254,6 +255,26 @@ impl ChannelSession {
     pub(crate) fn goes_before(&self, sent_ms: u64) -> bool {
         let since = self.0.bots.waits_since(self.0.channel);
         since.is_some_and(|since| since <= sent_ms) && self.is_current()
+    }
+
+    /// The folders its channel may read that are a Git project each, whose
+    /// pull requests it may read too. A part of a project isn't one: its pull
+    /// requests tell of the rest.
+    pub(crate) async fn projects(&self) -> Vec<PathBuf> {
+        if !self.is_current() {
+            return Vec::new();
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        let (bots, channel) = (bots.clone(), *channel);
+        // One on a dead share holds this up.
+        let folders = tokio::task::spawn_blocking(move || bots.folders(channel)).await;
+        let mut projects = Vec::new();
+        for folder in folders.unwrap_or_default() {
+            if is_whole_project(&folder).await {
+                projects.push(folder);
+            }
+        }
+        projects
     }
 
     /// Whether it is the one that answers in its channel, which another may
@@ -713,3 +734,7 @@ fn why_not(why: Refused) -> String {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "projects_tests.rs"]
+mod projects_tests;

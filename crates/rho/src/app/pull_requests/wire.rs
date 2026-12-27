@@ -370,6 +370,7 @@ impl From<&Post> for wire::PullRequestPost {
             body,
             verdict,
             url,
+            restricted: _,
         } = post;
         let mut sent = Self::new(id, author, *at, body, url);
         sent.author_association.clone_from(author_association);

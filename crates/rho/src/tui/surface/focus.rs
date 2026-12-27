@@ -106,8 +106,7 @@ impl SurfaceFocus {
     }
 }
 
-/// Whether `key` is the chord that moves the keyboard from the composer
-/// to the latest surface.
+/// Whether `key` moves the keyboard to a surface.
 pub(super) fn is_focus_chord(key: KeyEvent) -> bool {
     key.modifiers == KeyModifiers::ALT && key.code == KeyCode::Char('u')
 }

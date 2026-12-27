@@ -37,7 +37,7 @@ use crate::session::tree::ShownSurface;
 
 #[path = "waiting.rs"]
 mod waiting;
-pub(crate) use waiting::{Found, WaitingItem, WaitingItemId};
+pub(crate) use waiting::{walk_surface_parts, Found, WaitingItem, WaitingItemId};
 
 /// The messages a `ui` call may compile to. Calls to renderer functions are
 /// left out: no client answers them yet.

@@ -44,8 +44,11 @@ Look through open and recently merged pull requests as well. If one covers the s
 - One change per pull request. A second fix, a cleanup or reformatted lines go in their own.
 - It fixes the cause, where it is. Rho finds out by itself what it can, instead of asking for it in a setting.
 - It is the smallest version that works. For each cache, limit, thread, flag and new type, name the case that needs it today. If you can't, leave it out. [#2830](https://github.com/matthewyjiang/rho/pull/2830) replaced two new modules with one call.
+- A user-facing feature or setting needs its [Rho UI](https://github.com/matthewyjiang/rho-ui) pull request too, and isn't done until both are merged. Rho UI can pin `rho-protocol` to a commit on Rho's `main`, so it needn't wait for a release.
 
 **When things go wrong**
+
+Before you handle a rare failure, say what happens if we don't. If that is minor or fixes itself, leave it out. For everything else:
 
 - A program, disk or network that hangs has a time limit, and holds up only the request that needs it. Stopping a program stops its children too.
 - A failed or cancelled change leaves what was there before. Save new settings after they worked, not before.

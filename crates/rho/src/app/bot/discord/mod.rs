@@ -27,14 +27,6 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(30);
 /// The hosts of the files people attach to messages.
 const FILES: [&str; 2] = ["cdn.discordapp.com", "media.discordapp.net"];
 
-/// The address `said`, which a message gave for its file, if it is one of
-/// Discord's own.
-fn file(said: &str) -> Option<Url> {
-    let url = Url::parse(said).ok()?;
-    let is_discords = is_plain(&url, "https") && FILES.contains(&url.host_str()?);
-    is_discords.then_some(url)
-}
-
 /// Whether `url` names a host by `scheme` and nothing about how to sign in
 /// or where to knock.
 fn is_plain(url: &Url, scheme: &str) -> bool {
@@ -49,12 +41,17 @@ fn is_plain(url: &Url, scheme: &str) -> bool {
 pub(super) struct Hosts {
     /// The HTTP API, with no slash at its end.
     api: String,
+    /// Stands in for [`FILES`].
+    #[cfg(test)]
+    fake_files: Option<std::net::SocketAddr>,
 }
 
 impl Hosts {
     pub(super) fn discord() -> Self {
         Self {
             api: "https://discord.com/api/v10".to_owned(),
+            #[cfg(test)]
+            fake_files: None,
         }
     }
 
@@ -62,7 +59,22 @@ impl Hosts {
     pub(super) fn fake(address: std::net::SocketAddr) -> Self {
         Self {
             api: format!("http://{address}/api/v10"),
+            fake_files: Some(address),
         }
+    }
+
+    /// The address `said`, which a message gave for its file, if it is one of
+    /// Discord's own.
+    fn file(&self, said: &str) -> Option<Url> {
+        let url = Url::parse(said).ok()?;
+        if !is_plain(&url, "https") || !FILES.contains(&url.host_str()?) {
+            return None;
+        }
+        #[cfg(test)]
+        if let Some(address) = self.fake_files {
+            return Url::parse(&format!("http://{address}{}", url.path())).ok();
+        }
+        Some(url)
     }
 
     /// The gateway to connect to at the address `said`, which Discord sent,

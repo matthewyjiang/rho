@@ -563,7 +563,7 @@ async fn run_foreground(
                     reverse,
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
-                    // end. A restart is back within seconds, and dials
+                    // end. A restart is soon back, and dials
                     // them again; a replaced daemon's successor is a
                     // client's to start, so it may be a while.
                     |ending| async move {
@@ -615,12 +615,10 @@ async fn run_foreground(
     if let Some(upgrades) = upgrades {
         upgrades.abort();
     }
-    // Keep the lock until the rotated sign-in is saved. An in-place restart
-    // has a separate client deadline and hands the lock to its successor.
+    // Keep the lock until the rotated sign-in is saved: the next daemon, also
+    // the one a restart re-executes as, would else read the spent one.
     #[cfg(not(windows))]
-    if shutdown.ending() != Ending::Restart
-        && crate::credential_store::renewals::finish().await.is_err()
-    {
+    if crate::credential_store::renewals::finish().await.is_err() {
         tracing::warn!(limit = ?rho_providers::auth::RENEWAL_TIMEOUT, "sign-in renewal did not finish before exit; you may need to sign in again");
     }
     // An abort doesn't interrupt a save already under way. Wait for it while

@@ -15,7 +15,7 @@ use crate::process_stream::{capture_failure_notice, StreamKind, StreamTail};
 use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
-    ProcessInvocation,
+    ProcessInvocation, ProcessOutputLimits,
 };
 use serde::Deserialize;
 use std::{ffi::OsString, process::Stdio, time::Duration, time::Instant};
@@ -227,7 +227,19 @@ pub(crate) async fn run<S: ProcessSupervisor>(
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
     hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
-    let mut command = build_command(&execution, tool_name)?;
+    let command = build_command(&execution, tool_name)?;
+    let limits = execution.output_limits();
+    run_command::<S>(command, &limits, cancellation, on_update, hand_over).await
+}
+
+/// [`run`] for a command that is ready to start, with its streams piped.
+pub(crate) async fn run_command<S: ProcessSupervisor>(
+    mut command: Command,
+    limits: &ProcessOutputLimits,
+    cancellation: RunCancellation,
+    on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
+) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
     S::prepare(&mut command);
     let mut child = command.spawn()?;
     let mut supervisor = match S::attach(&child) {
@@ -241,8 +253,8 @@ pub(crate) async fn run<S: ProcessSupervisor>(
     };
 
     let start = Instant::now();
-    let max_output_bytes = execution.output_limits().max_output_bytes();
-    let timeout = execution.output_limits().timeout();
+    let max_output_bytes = limits.max_output_bytes();
+    let timeout = limits.timeout();
     // A timeout that comes no later than the hand-over ends the command first.
     let mut hand_over =
         hand_over.filter(|to| timeout.is_none_or(|timeout| timeout > to.rule.after));

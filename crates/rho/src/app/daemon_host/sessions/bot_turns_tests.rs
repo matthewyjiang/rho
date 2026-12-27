@@ -4,7 +4,7 @@ use rho_protocol::{SessionNewParams, SessionNewQuery};
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
-    ProviderError, ProviderErrorKind, Retryability,
+    ProviderError, ProviderErrorKind, Retryability, UserInput,
 };
 use tempfile::TempDir;
 
@@ -376,6 +376,28 @@ async fn a_channel_hears_how_its_work_ended_and_no_more() {
     }
 }
 
+// Covers: an image that is read from Discord but never gets to the model
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_image_with_an_ask_reaches_the_model() {
+    let provider = scripted([text("ok")]);
+    let answers = Answers::on(provider.clone()).await;
+    answers.fake.asks_with_picture(&answers.bots, 201);
+    answers.until_said(1).await;
+    let requests = provider.recorded_requests();
+    let Some(Message::User(blocks)) = requests[0]
+        .messages
+        .iter()
+        .rfind(|message| matches!(message, Message::User(_)))
+    else {
+        panic!("no prompt")
+    };
+    assert!(matches!(
+        blocks[..],
+        [ContentBlock::Text(_), ContentBlock::Image(_)]
+    ));
+}
+
 // Covers: a turn that goes on for an account that may not ask any more
 // Owner: daemon bot loop
 #[tokio::test]
@@ -549,6 +571,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "message_channel",
         "react",
         "read_file",
+        "read_pull_request",
         "sessions",
         "start_work",
         "str_replace",

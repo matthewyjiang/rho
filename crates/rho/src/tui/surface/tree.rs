@@ -489,7 +489,7 @@ impl<'a> Properties<'a> {
             .unwrap_or(false)
     }
 
-    fn child(&self, name: &str) -> Option<&'a ChildRef> {
+    pub(super) fn child(&self, name: &str) -> Option<&'a ChildRef> {
         match self.0.get(name)? {
             Resolved::Child(child) => Some(child),
             _ => None,

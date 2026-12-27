@@ -42,6 +42,7 @@ fn a_cut_timeline_has_no_holes() {
         body: "c".to_owned(),
         created_at: at.to_owned(),
         published_at: None,
+        state: None,
         url: String::new(),
     };
     let review = |at: &str| GhReview {

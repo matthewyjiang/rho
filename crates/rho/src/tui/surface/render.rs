@@ -48,6 +48,9 @@ pub(super) const MAX_WIDTH: usize = 80;
 pub(in crate::tui) struct Block {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
+    /// The control and rows of each part drawn that opens: sections, tabs
+    /// and modals, with what they opened to.
+    pub(super) sections: Vec<(usize, std::ops::Range<usize>)>,
     pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
 }
 
@@ -327,6 +330,7 @@ impl Painter<'_> {
                 if let Some(body) = body {
                     tabs.append(self.block(body, outer));
                 }
+                tabs.sections.push((*focus, 0..tabs.lines.len()));
                 return tabs;
             }
             Node::Modal {
@@ -347,6 +351,7 @@ impl Painter<'_> {
                     let inside = Painter { margin: 0, ..*self };
                     modal.append(inside.card(content, width).indented(self.gutter()));
                 }
+                modal.sections.push((*focus, 0..modal.lines.len()));
                 return modal;
             }
             Node::Collapsible { .. } => {

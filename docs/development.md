@@ -69,6 +69,8 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, bubblewrap 0.8 or later, systemd 254 or later and a systemd user session. Without them they print why and pass; with `CI` set they fail.
+
 ## Local validation
 
 Use the fast workflow while editing. It always checks formatting and architecture, then checks one package without compiling every target:
@@ -91,7 +93,7 @@ Run the full workflow before opening or updating a pull request:
 python3 scripts/validate.py full
 ```
 
-The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes cap Cargo at 8 jobs. A lower `CARGO_BUILD_JOBS` value remains in effect. They also set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
+The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes cap Cargo's build jobs. A lower `CARGO_BUILD_JOBS` value remains in effect. They also set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
 
 Development and test profiles use reduced debug information to keep artifacts and link times smaller while retaining line-number backtraces. Set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2` when a debugging session needs full symbols.
 
@@ -337,7 +339,7 @@ On Linux, the startup smoke test launches Rho with a 1 MiB main-thread stack, ma
 The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the [macOS checks](#macos-checks):
 
 ```bash
-cargo test -p rho-coding-agent --test tui_pty_native --jobs 8
+cargo test -p rho-coding-agent --test tui_pty_native
 ```
 
 Windows uses [ConPTY](https://learn.microsoft.com/en-us/windows/console/createpseudoconsole), which requires Windows 10 version 1809 or later. This focused test does not replace the Unix scenario suite or prove every Windows terminal interaction.
@@ -489,8 +491,8 @@ workspace's dependency graph (and some individual crates such as `hashbrown`,
 as SIGSEGV plus `RUST_MIN_STACK=16777216`, or as a query ICE (`active query
 job entry` / `DepNodeIndex` pack assert). `.cargo/config.toml` sets
 `RUST_MIN_STACK` to 16 MiB when the variable is unset. `validate.py` raises
-any smaller value to that floor and caps Cargo at 8 jobs. Override the job
-cap with `CARGO_BUILD_JOBS` or `cargo -j`.
+any smaller value to that floor and caps Cargo's build jobs. Set
+`CARGO_BUILD_JOBS` to lower that cap.
 
 When either MSRV changes, update the matching Cargo manifest, this section, and
 CI together. An MSRV increase must not ship as a patch release. On a stable

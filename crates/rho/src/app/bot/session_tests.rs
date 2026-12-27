@@ -11,7 +11,11 @@ use super::{
     },
     *,
 };
-use crate::{app::policy::AppPolicy, permission::PermissionMode, tools::sdk_registry::AppToolSet};
+use crate::{
+    app::{policy::AppPolicy, pull_requests::PullRequestInbox},
+    permission::PermissionMode,
+    tools::sdk_registry::AppToolSet,
+};
 
 const SESSION: &str = "session";
 
@@ -31,12 +35,12 @@ pub(in crate::app::bot) async fn obeying(fake: &Fake) -> (Bots, ChannelSession, 
     let id = SessionId::from_string(SESSION).unwrap();
     let session = bots.channel_session(CHANNEL, &id);
     session.turn_began(asked(&bots));
-    let (host, _) = tools_of(&session, &folder);
+    let (host, _) = tools_of(&session, /*pull_requests*/ None, &folder);
     (bots, session, host)
 }
 
 /// The tools of `session` on a model that searches by itself.
-fn channel_tools(session: &ChannelSession) -> AppToolSet {
+fn channel_tools(session: &ChannelSession, pull_requests: Option<&PullRequestInbox>) -> AppToolSet {
     let config = crate::config::Config {
         conversation_model: Some(crate::config::ConversationModel::new(
             "openai",
@@ -47,7 +51,7 @@ fn channel_tools(session: &ChannelSession) -> AppToolSet {
         ..Default::default()
     };
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(session, &config);
+    tools.add_channel_tools(session, pull_requests, &config);
     tools.bind_session_search(SESSION);
     tools
 }
@@ -56,9 +60,10 @@ fn channel_tools(session: &ChannelSession) -> AppToolSet {
 /// own, and what it saw of files.
 pub(in crate::app::bot) fn tools_of(
     session: &ChannelSession,
+    pull_requests: Option<&PullRequestInbox>,
     folder: &Path,
 ) -> (ToolHost, SeenFiles) {
-    let tools = channel_tools(session);
+    let tools = channel_tools(session, pull_requests);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
     let policy = AppPolicy::for_mode(
@@ -427,7 +432,7 @@ async fn only_an_ask_or_the_owner_can_have_it_post() {
 async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
-    let tools = channel_tools(&session);
+    let tools = channel_tools(&session, /*pull_requests*/ None);
     let web = ["fetch_content", "get_search_content", "web_search"];
     // A provider searches by itself only when it is offered `web_search`.
     let offered = || {

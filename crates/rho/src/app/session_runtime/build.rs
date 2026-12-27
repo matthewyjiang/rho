@@ -491,7 +491,7 @@ pub(super) async fn build_session(
         extend_tools: |mut tools: AppToolSet| {
             match &build.host.bot {
                 Some(BotSession::Channel(channel)) => {
-                    tools.add_channel_tools(channel, config);
+                    tools.add_channel_tools(channel, build.host.pull_requests.as_ref(), config);
                     return tools;
                 }
                 Some(BotSession::Chat(chat)) => {

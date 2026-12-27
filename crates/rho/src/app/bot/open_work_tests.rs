@@ -26,7 +26,7 @@ async fn with_work(fake: &Fake) -> Bots {
 
 async fn on_work(channel: &ChannelSession, arguments: serde_json::Value) -> Result<String, String> {
     let folder = tempfile::tempdir().unwrap();
-    let (host, _) = tools_of(channel, folder.path());
+    let (host, _) = tools_of(channel, /*pull_requests*/ None, folder.path());
     call(&host, "sessions", arguments).await
 }
 
