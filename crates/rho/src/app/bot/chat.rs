@@ -270,6 +270,7 @@ impl ChatSession {
         let mut turn = self.turn();
         turn.steered = true;
         turn.answered = false;
+        turn.posted = false;
     }
 
     pub(crate) fn steered(&self) {
