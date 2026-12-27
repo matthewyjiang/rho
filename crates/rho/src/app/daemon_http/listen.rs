@@ -194,10 +194,13 @@ mod with_service_manager {
                         })),
                     };
                 }
-                let starting = service.clone();
-                run_blocking(move || Ok(starting.start()?))
-                    .await
-                    .map_err(not_started)?;
+                // With the service off, the daemon listens by itself soon.
+                if service.definition.exists() {
+                    let starting = service.clone();
+                    run_blocking(move || Ok(starting.start()?))
+                        .await
+                        .map_err(not_started)?;
+                }
                 let serving = started(&service, &home, &rho_home, listen).await?;
                 answer(&service, serving, url).await
             }

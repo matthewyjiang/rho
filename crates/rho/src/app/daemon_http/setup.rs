@@ -346,7 +346,9 @@ pub(crate) async fn setup(args: &BridgeSetupArgs, cli: &Cli) -> anyhow::Result<(
     {
         eprintln!("{warning}");
     }
-    let bridge = accepting(serving, store, "rho daemon bridge setup")?;
+    let bridge = accepting(serving, store, "rho daemon bridge setup").context(
+        "the bridge is on, but nothing was paired; `rho daemon bridge remove` turns it off",
+    )?;
     issue_pairing(&bridge, &plan.url, &args.token)?;
     eprintln!(
         "the daemon serves {}, and {} keeps it running; paste the line above in Rho UI. It holds token {:?} and is shown only this once: running setup again replaces it. Pair more devices with `rho machines pair`.",
@@ -512,7 +514,12 @@ pub(super) async fn turn_on(
             }
         }
         let serving = serve(&paths, plan, store).await?;
-        run_blocking(move || keep_running(&keeping, &text)).await?;
+        let kept = run_blocking(move || keep_running(&keeping, &text)).await;
+        if installed == Installed::Rho {
+            kept.context("the service may be off now; `rho daemon service on` turns it on again")?;
+        } else {
+            kept?;
+        }
         Ok(serving)
     };
     let failed: InstallFailed = match served.await {
