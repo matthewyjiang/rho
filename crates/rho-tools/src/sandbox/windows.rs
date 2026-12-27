@@ -96,10 +96,10 @@ pub(super) fn policy(request: &Request, scratch: &Path) -> Result<ContainerReque
     ]);
     let script = include_str!("checkout.ps1").replace("<checkouts>", &checkouts)
         + &crate::powershell::wrapped_command(&request.command);
-    let script: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let script = base64::engine::general_purpose::STANDARD.encode(script);
+    // Not with `-EncodedCommand`, which has PowerShell print errors as XML.
     let command = format!(
-        r#""{shell}\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand {script}"#
+        r#""{shell}\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ". ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script}'))))""#
     );
     if command.len() >= MAX_COMMAND_LINE {
         return Err(format!(

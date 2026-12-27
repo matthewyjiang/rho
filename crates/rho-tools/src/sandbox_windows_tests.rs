@@ -119,7 +119,8 @@ fn powershell_takes_any_name_as_it_is() {
     assert_eq!(String::from_utf8(said.stdout).unwrap().trim_end(), name);
 }
 
-// Covers: a command reads what its channel may not, or not what it may.
+// Covers: a command reads what its channel may not, or not what it may, or the
+// bot can't read what went wrong.
 // Owner: OS or process
 #[tokio::test]
 #[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
@@ -152,6 +153,11 @@ async fn reads_only_what_it_was_given() {
     let text = printed(read, &[&app]).await;
     let lines: Vec<_> = text.lines().take(4).collect();
     assert_eq!(lines, ["stdout:", "code", "first", ""], "{text}");
+    let wrong = "Write-Error 'went wrong'; cmd /c 'echo said so 1>&2'; [Console]::Out.Write('Ü')";
+    let text = printed(wrong, &[]).await;
+    for said in ["went wrong", "said so", "Ü"] {
+        assert!(text.contains(said) && !text.contains("CLIXML"), "{text}");
+    }
     let names = printed("(Get-ChildItem Env:).Name", &[]).await;
     for name in names.lines().skip(1).take_while(|line| !line.is_empty()) {
         let own = [
