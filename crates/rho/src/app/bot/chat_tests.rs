@@ -242,12 +242,14 @@ async fn a_silent_turn_is_reminded_once() {
 
     assert!(chat.say(" \n").is_err());
     assert!(chat.reminder().is_some());
+    chat.reminded();
     chat.say("Hello").unwrap();
     assert!(chat.reminder().is_none());
     assert_eq!(count(), (1, 0));
 
     session.turn_began(Asker::Owner);
     assert!(session.reminder().is_some());
+    session.reminded();
     assert_eq!(count(), (2, 0));
     assert!(session.reminder().is_none() && session.reminder().is_none());
     assert_eq!(count(), (2, 1));

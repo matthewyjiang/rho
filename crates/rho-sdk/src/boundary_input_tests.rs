@@ -140,6 +140,7 @@ async fn a_steer_takes_the_run_off_a_held_completion_checkpoint() {
     let finding = || UserInput::text("finding");
     // The provider requests made before each completion checkpoint.
     let mut held = Vec::new();
+    let (mut steered, mut applied) = (Vec::new(), Vec::new());
     loop {
         tokio::select! {
             Some(request) = requests.recv() => {
@@ -153,6 +154,7 @@ async fn a_steer_takes_the_run_off_a_held_completion_checkpoint() {
                         let withdrawn = tokio::time::timeout(TEST_BUDGET, async {
                             let steer = UserInput::text("change course");
                             let id = run.steer_retractable(steer).await.unwrap();
+                            steered.push(id.clone());
                             run.retract_steering(id).await.unwrap()
                         })
                         .await
@@ -170,12 +172,17 @@ async fn a_steer_takes_the_run_off_a_held_completion_checkpoint() {
                 });
                 assert_eq!(request.respond(input).await, taken);
                 if let Some(steer) = with_answer {
-                    steer.await.unwrap();
+                    steered.push(steer.await.unwrap());
                 }
             }
-            event = run.next_event() => if event.is_none() { break; },
+            event = run.next_event() => match event {
+                Some(RunEvent::SteeringApplied { ids }) => applied.extend(ids),
+                Some(_) => {}
+                None => break,
+            },
         }
     }
+    assert_eq!(applied, steered);
     let request_tails = provider
         .recorded_requests()
         .into_iter()
