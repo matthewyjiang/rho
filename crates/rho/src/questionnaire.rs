@@ -239,39 +239,37 @@ struct RawDetailedChoice {
 /// as `expiry` says; with expiry off the spec leaves `if_unanswered` and
 /// `assumption` out, so the model never offers fallbacks nobody uses.
 pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
-    let mut description = "Ask a concise selection form only when missing input blocks correctness, safety, or requested preferences. Use concrete choice or multi_select questions, with allow_other when needed. Avoid free-text fields unless truly unavoidable. Defaults only preselect.".to_owned();
+    let mut description = "Ask a concise selection form only when missing input blocks correctness, safety, or requested preferences. Use concrete choice or multi_select questions, with allow_other when needed, and avoid free text. Defaults only preselect.".to_owned();
     let mut form = json!({
         "title": {
-            "type": "string",
-            "description": "Optional short form title."
+            "type": "string"
         },
         "reason": {
             "type": "string",
-            "description": "Optional brief explanation of why these answers are needed."
+            "description": "Why these answers are needed."
         }
     });
     let mut question = json!({
         "id": {
             "type": "string",
-            "description": "Stable key for the answer. Omitted ids become q1, q2, etc."
+            "description": "Key for the answer; q1, q2, etc. when absent."
         },
         "question": {
             "type": "string",
-            "description": "The concise question or field label to show the user."
+            "description": "The concise question or field label."
         },
         "header": {
             "type": "string",
             "maxLength": 16,
-            "description": "Very short label (max 16 chars, e.g. Branch, Test suites) shown on this question's tab in multi-question forms. Defaults to the question text."
+            "description": "Very short tab label for a form of several questions, e.g. Test suites."
         },
         "help": {
-            "type": "string",
-            "description": "Optional short per-question help text."
+            "type": "string"
         },
         "type": {
             "type": "string",
             "enum": ["choice", "multi_select", "confirm"],
-            "description": "Question type. Use choice for one answer, multi_select for several, confirm for yes/no. Defaults to choice when choices are provided."
+            "description": "choice takes one answer, multi_select several, confirm yes or no."
         },
         "choices": {
             "type": "array",
@@ -284,25 +282,24 @@ pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
                         "required": ["label"],
                         "properties": {
                             "label": {
-                                "type": "string",
-                                "description": "The concise choice label returned as the answer."
+                                "type": "string"
                             },
                             "description": {
                                 "type": "string",
-                                "description": "Optional short detail shown below the label."
+                                "description": "Short detail below the label."
                             }
                         }
                     }
                 ]
             },
-            "description": "Concrete answers the user can select from. Use {label, description} objects when a choice needs more detail. Plain strings remain supported. Required for choice and multi_select."
+            "description": "Required for choice and multi_select: labels, or objects when a choice needs more detail."
         },
         "allow_other": {
             "type": "boolean",
-            "description": "Add an Other option so the user only types when none of the concrete choices fit."
+            "description": "Add an Other option the user types into, for when no choice fits."
         },
         "default": {
-            "description": "Optional default answer. For multi_select, use an array of selected choices. For confirm, use true/false or yes/no.",
+            "description": "A choice label, a list of labels for multi_select, true or false for confirm.",
             "oneOf": [
                 { "type": "string" },
                 { "type": "boolean" },
@@ -313,11 +310,11 @@ pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
         "default_selection": {
             "type": "string",
             "enum": ["selected", "focused"],
-            "description": "How to apply default. selected pre-selects it. focused only moves the cursor and may mark the choice recommended, so the user still confirms. Requires default. Defaults to selected."
+            "description": "How default applies: selected, when absent, preselects it; focused only recommends it, so the user still confirms. Needs default."
         },
         "required": {
             "type": "boolean",
-            "description": "Whether a non-empty answer is required. Defaults to true."
+            "description": "True when absent."
         }
     });
     if let Some(after) = expiry.duration() {
@@ -330,7 +327,7 @@ pub fn tool_spec(expiry: QuestionnaireExpiry) -> ToolSpec {
         "type": "array",
         "minItems": 1,
         "maxItems": MAX_QUESTIONS,
-        "description": "The main form. Include every related missing input here. Use a one-item array only when exactly one answer is needed.",
+        "description": "Every related missing input, in one form.",
         "items": {
             "type": "object",
             "additionalProperties": false,

@@ -493,14 +493,16 @@ impl AppToolSet {
             }
         }
         let web_access = tool_set.web_access.clone();
-        tool_set.add_bundle(super::web::sdk_bundle(
+        for bundle in super::web::sdk_bundles(
             config,
             &capabilities,
             process_environment,
             web_access,
             tool_set.credentials(),
             super::web::Audience::Owner,
-        ));
+        ) {
+            tool_set.add_bundle(bundle);
+        }
 
         let delegation_tools = DelegationToolSelection::from_capabilities(&capabilities);
         if let (Some(selection), Some(delegation)) = (delegation_tools, delegation) {
