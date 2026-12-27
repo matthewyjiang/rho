@@ -69,7 +69,7 @@ pub(super) struct World {
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-pub(in crate::app) struct Fake {
+pub(crate) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,
     pub(super) credentials: Arc<MemoryCredentialStore>,
@@ -93,6 +93,16 @@ pub(super) fn thread(id: u64, last: u64, archived_at: &str) -> Value {
         "last_message_id": last.to_string(),
         "thread_metadata": { "archive_timestamp": archived_at },
     })
+}
+
+/// A session that answers one who may start work in a channel with none.
+pub(crate) async fn channel_session() -> (Fake, super::ChannelSession) {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let work = rho_protocol::BotLevel::Work;
+    bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+    let session = fake.answering(&bots, 201);
+    (fake, session)
 }
 
 impl Fake {
@@ -334,7 +344,7 @@ impl Fake {
         let channel = bots.channel_session(CHANNEL, &session);
         channel.turn_began(super::Asker::At(ask.clone()));
         let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
-        tools.add_channel_tools(&channel, 64 * 1024);
+        tools.add_channel_tools(&channel, &Default::default());
         let call = ToolCall::new("proposal".into(), "start_work".into(), arguments);
         let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
         let provider = ScriptedProvider::new(
@@ -414,6 +424,15 @@ impl Fake {
         let ask = bots.next_ask(CHANNEL).unwrap().expect("an @ waits");
         assert!(bots.take_ask(CHANNEL, &ask, session).unwrap());
         ask
+    }
+
+    /// A session of the channel in a turn that answers John's @ `id`.
+    pub(in crate::app) fn answering(&self, bots: &Bots, id: u64) -> super::ChannelSession {
+        let ask = self.turn_on(bots, self.at(id, JOHN, CHANNEL), "channel");
+        let session = rho_sdk::SessionId::from_string("channel").unwrap();
+        let session = bots.channel_session(CHANNEL, &session);
+        session.turn_began(super::Asker::At(ask));
+        session
     }
 
     /// What the bot posted, by its text.

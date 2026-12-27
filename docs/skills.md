@@ -133,7 +133,7 @@ choose them:
   `rho run` and frontends of the daemon, `/skill:<name>` is plain text: start the
   prompt with `/$<name>` instead.
 
-Mentions load only for prompts you send, including queued follow-ups. A
+Mentions load only for prompts you send, including queued messages. A
 steering message sent during a turn and the prompts that
 `/init` and the agent creator write leave `$` text as prose. ACP hosts follow
 the same rule; see [Agent Client Protocol](/integrations/acp/reference#skills).

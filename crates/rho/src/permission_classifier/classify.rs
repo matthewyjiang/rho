@@ -1,18 +1,19 @@
 use std::{path::Path, sync::Arc};
 
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use rho_providers::{
     model::{
         models_dev::{cached_model_metadata, ModelMetadata},
         Message,
     },
     provider::ProviderId,
+    providers::sdk_contract::provider_error_from_model_error,
     reasoning::ReasoningLevel,
 };
 use rho_sdk::model::context::estimate_text_tokens;
 use rho_sdk::{
-    provider::ModelProvider, ApprovalRequest, CancellationToken, ProviderRequestUsageRecording,
-    SessionId,
+    provider::ModelProvider, ApprovalRequest, CancellationToken, ProviderError, ProviderErrorKind,
+    ProviderRequestUsageRecording, SessionId,
 };
 
 use crate::{
@@ -44,6 +45,12 @@ pub(crate) const DECISION_SCREEN_ID: &str = "permission-classifier-screen";
 /// Usage ledger receipt: 398 review calls peaked at 5,348 output tokens
 /// (p99 954); screens peaked at 924. 8,192 covers the observed peak.
 const CLASSIFIER_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
+
+/// Deny reasons for a classifier whose provider refused it or did not
+/// answer, so the denial does not read as a verdict on the request.
+pub(super) const SIGN_IN_FAILED: &str = "the classifier could not sign in to its model provider, so Auto cannot approve anything until the user fixes that sign-in, such as with /login";
+pub(super) const PROVIDER_UNAVAILABLE: &str =
+    "the classifier's model provider is unavailable or did not answer";
 
 pub(crate) struct ClassifyRequest<'a> {
     pub history: &'a [Message],
@@ -179,12 +186,13 @@ impl ClassifierModel {
             &selection.provider,
             &selection.model,
             reasoning,
-            &selection.auth_for(credentials.as_ref()),
+            &selection.auth_for(&config.providers, credentials.as_ref()),
             credentials,
         )
         .await
-        .map_err(|_| {
-            anyhow!(
+        .map_err(provider_error_from_model_error)
+        .with_context(|| {
+            format!(
                 "failed to build {PERMISSION_CLASSIFIER_AGENT_ID} provider; check configured credentials"
             )
         })?;
@@ -240,7 +248,7 @@ async fn resolve_screen(
         &selection.provider,
         &selection.model,
         ReasoningLevel::Low,
-        &selection.auth_for(credentials.as_ref()),
+        &selection.auth_for(&config.providers, credentials.as_ref()),
         Arc::clone(credentials),
     )
     .await
@@ -548,8 +556,17 @@ fn classifier_unavailable(error: anyhow::Error) -> ClassifierVerdict {
     }
     // Keep other details out of the executor-facing deny reason; credential
     // and provider response bodies can show up in Display output.
-    tracing::warn!(error = %error, "permission classifier unavailable");
+    let failure = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ProviderError>())
+        .map(ProviderError::kind);
+    tracing::warn!(error = %error, ?failure, "permission classifier unavailable");
+    let reason = match failure {
+        Some(ProviderErrorKind::Authentication) => SIGN_IN_FAILED,
+        Some(ProviderErrorKind::Unavailable | ProviderErrorKind::Timeout) => PROVIDER_UNAVAILABLE,
+        _ => "classifier unavailable",
+    };
     ClassifierVerdict::Deny {
-        reason: "classifier unavailable".into(),
+        reason: reason.into(),
     }
 }

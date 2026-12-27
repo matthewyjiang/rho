@@ -19,7 +19,7 @@ use rho_sdk::{
 };
 
 use crate::{
-    app::peer_sessions::PeerInbox,
+    app::{bot::ChannelSession, peer_sessions::PeerInbox},
     session::{
         recall::{self, RecallRequest, RecallStore},
         search::{Caller, Request, Scope},
@@ -31,6 +31,8 @@ mod answer;
 mod control;
 mod linked;
 mod reply;
+
+use control::OpenWork;
 
 pub(crate) use answer::listed;
 pub(crate) use control::queue_in_agent_budget;
@@ -182,14 +184,16 @@ impl SessionBinding {
     }
 }
 
-/// The tool for a session that may read only its own conversation.
+/// The tool for a session that may read only its own conversation, and see and
+/// stop the work it had started for `channel`.
 pub(super) fn own_bundle(
+    channel: ChannelSession,
     binding: SessionBinding,
     recall: RecallStore,
     max_output_bytes: usize,
 ) -> super::sdk_registry::StaticToolBundle {
     super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
-        reach: Reach::Own,
+        reach: Reach::Own(channel),
         binding,
         recall: Some(recall),
         max_output_bytes,
@@ -227,11 +231,11 @@ pub(super) fn sdk_bundle(
 }
 
 /// Which sessions the tool reaches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reach {
     All,
-    /// The session's own conversation, whatever a call names.
-    Own,
+    /// The session's own conversation, whatever a call names, and the open work
+    /// of its channel.
+    Own(ChannelSession),
 }
 
 struct Sessions {
@@ -258,7 +262,7 @@ struct Sessions {
 
 impl Tool for Sessions {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        if self.reach == Reach::Own {
+        if matches!(self.reach, Reach::Own(_)) {
             return own_spec(self.recall.as_ref());
         }
         rho_sdk::model::ToolSpec {
@@ -334,12 +338,12 @@ impl Tool for Sessions {
             let request = match Action::parse(invocation.into_arguments())
                 .map_err(|error| invalid(error.to_string()))?
             {
-                Action::Index(request) => match self.reach {
+                Action::Index(request) => match &self.reach {
                     Reach::All => request,
-                    Reach::Own if linked::names_machine(&request) => {
+                    Reach::Own(_) if linked::names_machine(&request) => {
                         return Err(invalid(OWN_ONLY.to_owned()))
                     }
-                    Reach::Own => request.in_scope(Scope::Current),
+                    Reach::Own(_) => request.in_scope(Scope::Current),
                 },
                 Action::Recall(request) => {
                     let Some(recall) = &self.recall else {
@@ -353,10 +357,12 @@ impl Tool for Sessions {
                         .map_err(|error| invalid(error.to_string()))?;
                     return Ok(self.prepare_recall(recall, request));
                 }
-                Action::Control(_) if self.reach == Reach::Own => {
-                    return Err(invalid(OWN_ONLY.to_owned()));
-                }
                 Action::Control(mut call) => {
+                    if let Reach::Own(channel) = &self.reach {
+                        let wanted = call.on_open_work();
+                        let wanted = wanted.ok_or_else(|| invalid(OWN_ONLY.to_owned()))?;
+                        return Ok(prepare_open_work(channel, wanted, call.start_metadata()));
+                    }
                     call.handoff = handoff;
                     let peers = self.binding.peers.get().cloned();
                     return control::prepare(
@@ -443,6 +449,24 @@ impl Tool for Sessions {
     }
 }
 
+/// It reads and changes only the bot's record, as the channel's own tools do.
+fn prepare_open_work(
+    channel: &ChannelSession,
+    wanted: OpenWork,
+    metadata: ToolMetadata,
+) -> PreparedToolInvocation<'_> {
+    PreparedToolInvocation::resource_aware([], [], metadata, move |_| {
+        Box::pin(async move {
+            let said = match wanted {
+                OpenWork::List => channel.open_work(),
+                OpenWork::Cancel { session } => channel.stop_work(&session),
+            };
+            said.map(ToolOutput::text)
+                .map_err(|why| ToolError::new(ToolErrorKind::Execution, why))
+        })
+    })
+}
+
 impl Sessions {
     fn lead_replies(&self) -> Option<&crate::app::bot::BotRegistry> {
         let inbox = self.binding.peers.get()?;
@@ -507,7 +531,7 @@ impl Sessions {
 
 /// Refuses a session that reaches only its own conversation another's.
 const OWN_ONLY: &str =
-    "This session reaches only its own conversation: search, read with an anchor, or recall.";
+    "This session reaches only its own conversation (search, read with an anchor, or recall) and the open work of its channel (list, or cancel with its session).";
 
 /// What the history actions do.
 const HISTORY_SEARCH: &str = "History: `search` finds literal terms (all must match, stemmed, not regex) in earlier sessions of your repos, leaving out subagent and workflow sessions; `scope` is `repo` by default, `worktree`, `all`, or `current` for this conversation's own earlier turns. `machine` searches a linked machine instead, or `\"*\"` this one and every linked one, always over `all`; `read` takes such a hit's `session` as it is. `read` expands a result's `anchor`, one of this conversation's with `scope` `current`; page with `next_start` or `next_anchor`.";
@@ -526,10 +550,15 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
         properties.remove("scope");
         properties.remove("machine");
         properties.remove("refresh");
+        properties["session"]["description"] =
+            "For read: the handle from search. For cancel: the work's session, from list".into();
+        if let Some(actions) = properties["action"]["enum"].as_array_mut() {
+            actions.extend(["list".into(), "cancel".into()]);
+        }
     }
     rho_sdk::model::ToolSpec {
         name: crate::session::search::TOOL_NAME.into(),
-        description: format!("Read back this conversation, also what a summary replaced. `search` finds literal terms (all must match, stemmed, not regex) in its earlier turns; `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ}"),
+        description: format!("Read back this conversation, also what a summary replaced. `search` finds literal terms (all must match, stemmed, not regex) in its earlier turns; `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ} `list` says how the work you had started goes, until you are told how it ended; `cancel` stops one, only when the current human asks for that."),
         input_schema: schema,
     }
 }

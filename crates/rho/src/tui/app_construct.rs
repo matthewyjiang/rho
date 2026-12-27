@@ -110,7 +110,6 @@ impl App {
             left_side_chats: Default::default(),
             suggestion: None,
             held_turns: std::collections::VecDeque::new(),
-            start_follow_ups: false,
             model_picker_scope_override: None,
             internal_agent_model_target: None,
             pending_auto_classifier_demote: false,

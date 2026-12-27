@@ -1,10 +1,10 @@
 //! The work a person approved for whoever asked the bot (see
 //! `crate::app::bot`): an ordinary session of the person's, in a new worktree,
 //! started by the private chat and in the mode the question named. The
-//! channel's session can't reach it. The one thing that comes back is its
-//! last answer, or of what kind its end was without one, once the session is
-//! settled (see `settle`): what is over for its clients is over for the
-//! channel.
+//! channel's session can see how it goes and have it stopped, but neither read
+//! it nor prompt it. What comes back is its last answer, or of what kind its
+//! end was without one, once the session is settled (see `settle`): what is
+//! over for its clients is over for the channel.
 //!
 //! The record has each until its asker heard of the end, so a restart loses
 //! none: a turn it interrupted goes on here, with no client needed.
@@ -297,14 +297,28 @@ impl Sessions {
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                WorkEnd::Stopped(WorkStop::Unknown)
+                if bot.work_ends(session) {
+                    let id = parse_session(&wire::SessionId::new(session))?;
+                    self.end_wakes(&id);
+                    self.hold_queue_of(&id, /*problem*/ None);
+                    match self.has_begun(&id) {
+                        true => WorkEnd::Stopped(WorkStop::Cancelled),
+                        // Stopped as it was about to begin.
+                        false => WorkEnd::no_longer(&Refused::HadStopped),
+                    }
+                } else {
+                    WorkEnd::Stopped(WorkStop::Unknown)
+                }
             }
             end => end?,
         };
         // The next daemon goes on with one that this one's stop ended.
-        if !self.stopping.is_cancelled() {
-            self.end_work(bot, session, end).await?;
+        if self.stopping.is_cancelled() {
+            bot.work_goes_on(session);
+            return Ok(());
         }
+        let recorded = self.end_work(bot, session, end).await;
+        recorded.inspect_err(|_| bot.work_goes_on(session))?;
         Ok(())
     }
 
@@ -456,19 +470,31 @@ impl Sessions {
                 Ok(Some(first.into()))
             })?;
         }
-        let settled = loaded.feed.until_settled().await;
+        let settled = tokio::select! {
+            biased;
+            settled = loaded.feed.until_settled() => settled,
+            () = bot.stop_wanted(session) => {
+                // Neither what it waits on nor a message that waits may start
+                // another turn.
+                loaded.stop_and_hold_wake();
+                loaded.feed.until_settled().await
+            }
+        };
         // A client can have it settle though something of it still runs.
         let is_left = || {
             let work = loaded.background.awaited();
             work.is_some_and(|work| work.outstanding())
         };
-        // Taken away while its first turn waited to begin.
-        if bot.work_of(session).is_ok_and(|on| on.told != Told::Yes) {
+        // Taken away while its first turn waited to begin. One that began has
+        // `told` behind if that couldn't be saved.
+        let is_untold = bot.work_of(session).is_ok_and(|on| on.told != Told::Yes);
+        if is_untold && !self.has_begun(&id) {
             if let Err(why) = bot.still_allowed(session) {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
-        Ok(match self.end_of_work(&id, earlier) {
+        let stopped = bot.work_ends(session);
+        let end = match self.end_of_work(&id, earlier) {
             // More of it was still to come.
             WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
                 if !settled || is_left() =>
@@ -476,7 +502,24 @@ impl Sessions {
                 WorkEnd::Stopped(WorkStop::Unknown)
             }
             end => end,
+        };
+        if !stopped {
+            return Ok(end);
+        }
+        self.end_wakes(&id);
+        loaded.background.end_children().await;
+        Ok(match end {
+            // Also if a restart, or an error of its own, came first.
+            WorkEnd::Stopped(_) => WorkEnd::Stopped(WorkStop::Cancelled),
+            end => end,
         })
+    }
+
+    /// Ends what the stopped work of session `id` had set to wake it later,
+    /// when nobody follows it: its own triggers and its pull request watches.
+    fn end_wakes(&self, id: &SessionId) {
+        self.triggers.end_added_by(&session_to_wire(id.clone()));
+        self.pull_requests.service().end_watches(id);
     }
 
     /// Whether session `id` had a turn. By its turns, as one on another

@@ -20,7 +20,7 @@ use super::{
     check_screen_config,
     classify::{
         classify_capability_request_with_provider, text_screen_budget, transcript_budget,
-        ClassifyRequest, Screen,
+        ClassifyRequest, Screen, PROVIDER_UNAVAILABLE, SIGN_IN_FAILED,
     },
     classify_capability_request, render_classifier_transcript, ClassifierVerdict, TranscriptBudget,
     TranscriptOverBudget, DECISION_SCREEN_ID, DEFAULT_SCREEN_ALLOW_PERCENT, REVIEW_QUESTION,
@@ -65,9 +65,9 @@ fn text_turn(text: &str) -> ScriptedTurn {
     )]))
 }
 
-fn failed_turn() -> ScriptedTurn {
+fn failed_turn(kind: ProviderErrorKind) -> ScriptedTurn {
     ScriptedTurn::failed(ProviderError::new(
-        ProviderErrorKind::Unavailable,
+        kind,
         "provider down",
         Retryability::Permanent,
     ))
@@ -170,7 +170,10 @@ async fn screen_result_decides_whether_review_runs() {
         ),
         (
             "screen provider error still reaches review",
-            vec![failed_turn(), text_turn(REVIEW_ALLOW)],
+            vec![
+                failed_turn(ProviderErrorKind::Unavailable),
+                text_turn(REVIEW_ALLOW),
+            ],
             ClassifierVerdict::Allow,
             2,
         ),
@@ -193,9 +196,25 @@ async fn screen_result_decides_whether_review_runs() {
             2,
         ),
         (
-            "review provider error fails closed",
-            vec![text_turn(SCREEN_ESCALATE), failed_turn()],
-            unavailable(),
+            "an unreachable provider fails closed and says so",
+            vec![
+                text_turn(SCREEN_ESCALATE),
+                failed_turn(ProviderErrorKind::Unavailable),
+            ],
+            ClassifierVerdict::Deny {
+                reason: PROVIDER_UNAVAILABLE.into(),
+            },
+            2,
+        ),
+        (
+            "a refused sign-in fails closed and says so",
+            vec![
+                failed_turn(ProviderErrorKind::Authentication),
+                failed_turn(ProviderErrorKind::Authentication),
+            ],
+            ClassifierVerdict::Deny {
+                reason: SIGN_IN_FAILED.into(),
+            },
             2,
         ),
     ];

@@ -50,3 +50,28 @@ fn a_failure_never_names_the_method_or_the_code() {
         );
     }
 }
+
+// Covers: a request the daemon may have done before it went away is taken for
+// refused, so a prompt sent again runs twice, or a message taken out of the
+// queue is lost.
+// Owner: pure error mapping.
+#[test]
+fn only_a_daemon_that_goes_on_refuses_for_good() {
+    let refused = |code| ClientError::Rpc {
+        method: "rho/session/prompt",
+        error: RpcError::new(code, "refused"),
+    };
+    for (error, for_good) in [
+        (ClientError::Closed, false),
+        (refused(ErrorCode::DaemonStopping), false),
+        (refused(ErrorCode::SessionBusy), true),
+    ] {
+        let case = error.to_string();
+        let failure = DaemonFailure::from(error);
+        assert_eq!(
+            (failure.refused_for_good(), failure.may_have_applied()),
+            (for_good, !for_good),
+            "{case}"
+        );
+    }
+}

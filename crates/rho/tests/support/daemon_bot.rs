@@ -33,6 +33,8 @@ async fn an_agents_shell_gives_nobody_access() {
         &["can-read", "agents", "."],
         &["approval", "agents", "posts", "off"],
         &["approval", "agents", "work", "on"],
+        &["web", "agents", "on"],
+        &["web", "agents", "off"],
         &["lead", "agents"],
         &["lead", "agents", "3f2a91c0"],
         &["lead", "agents", "--rm"],
@@ -51,6 +53,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["channel"],
         &["access", "agents"],
         &["approval", "agents"],
+        &["web", "agents"],
         &["access", "agents", "sam", "none"],
         &["can-read", "agents", ".", "--rm"],
     ];
@@ -165,7 +168,7 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
 // withdrawing what waits for an answer
 // Owner: `rho bot`, with a daemon that never signs in to Discord
 #[tokio::test]
-async fn the_terminal_changes_one_approval_setting() {
+async fn the_terminal_changes_one_setting_of_a_channel() {
     let sandbox = Sandbox::new();
     // One daemon makes the private folder that the next finds the bot in.
     let (mut first, _) = sandbox.spawn_daemon(sandbox.rho("echo"), &[]).await;
@@ -194,11 +197,14 @@ async fn the_terminal_changes_one_approval_setting() {
         assert!(done.status.success(), "{args:?}: {why}");
         done.stdout
     };
-    let settings = || {
+    let agents = || {
         let state: rho_protocol::BotState =
             serde_json::from_slice(&run(&["list", "--json"])).unwrap();
         let bot = state.bots[0].bot.clone().unwrap();
-        let channel = bot.discord.unwrap().channels.remove(0);
+        bot.discord.unwrap().channels.remove(0)
+    };
+    let settings = || {
+        let channel = agents();
         [channel.work_approval, channel.post_approval].map(Option::unwrap)
     };
     let [work, posts] = settings();
@@ -211,5 +217,15 @@ async fn the_terminal_changes_one_approval_setting() {
     assert!(same == posts && !work.required);
     run(&["approval", "agents", "work", "off"]);
     run(&["approval", "agents"]);
+    assert_eq!(settings(), [work.clone(), posts.clone()]);
+    for (args, allowed) in [
+        (&["web", "agents"][..], false),
+        (&["web", "agents", "on"], true),
+        (&["web", "agents"], true),
+        (&["web", "agents", "off"], false),
+    ] {
+        run(args);
+        assert_eq!(agents().web_access, Some(allowed), "{args:?}");
+    }
     assert_eq!(settings(), [work, posts]);
 }

@@ -469,6 +469,26 @@ impl ChannelSession {
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
     }
 
+    /// The work it had started whose end it wasn't told yet, for the model.
+    pub(crate) fn open_work(&self) -> Result<String, String> {
+        if !self.is_current() {
+            return Err("This session no longer answers in the channel.".to_owned());
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        bots.open_work(*channel).map_err(why_not)
+    }
+
+    /// Has the work of `session` stopped, for the @ it answers.
+    pub(crate) fn stop_work(&self, session: &str) -> Result<String, String> {
+        let asker = self.turn().asker.clone();
+        self.may_post(&asker)?;
+        let ask = asker.ask().ok_or("Nobody asked for this in this turn.")?;
+        let Inner { bots, channel, .. } = &*self.0;
+        let stopped = bots.stop_work(*channel, ask, session.trim());
+        stopped.map_err(|why| format!("Not stopped: {}.", why_not(why)))?;
+        Ok("It is being stopped, and you are told once it has. If it had started workflows or other sessions, those go on: say so, and don't say that everything stopped.".to_owned())
+    }
+
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
     /// Says what came of it, for the model.
     pub(crate) async fn react(&self, emoji: &str) -> Result<String, String> {
@@ -512,6 +532,20 @@ impl ChannelSession {
             }
         }
         sent.map_err(not_sent)
+    }
+
+    /// Whether the turn under way may use the web: only here is that decided,
+    /// for what its model is offered and for each call.
+    pub(crate) fn may_browse(&self) -> bool {
+        let asker = self.turn().asker.clone();
+        let is_allowed = {
+            let state = self.0.bots.state();
+            let discord = state.record.discord().ok();
+            discord
+                .and_then(|discord| discord.channels.get(&self.0.channel))
+                .is_some_and(|channel| channel.web_access)
+        };
+        is_allowed && self.may_post(&asker).is_ok()
     }
 
     fn may_post(&self, asker: &Asker) -> Result<(), String> {
@@ -617,10 +651,17 @@ fn not_sent(error: impl std::fmt::Display) -> String {
 /// what is worded for a channel. The log has the rest, which can name a path
 /// of this machine.
 fn not_asked_for(why: Refused) -> String {
-    let why = match why {
+    format!("Not asked for: {}.", why_not(why))
+}
+
+/// Why nothing came of what a channel's turn wants of work, for its model.
+fn why_not(why: Refused) -> String {
+    match why {
         Refused::MayNotStart
         | Refused::NoLead
         | Refused::NotDirect
+        | Refused::NoOpenWork
+        | Refused::OnLinkedMachine
         | Refused::AlreadyRequested
         | Refused::TooManyOpen
         | Refused::NotAdded
@@ -650,6 +691,7 @@ fn not_asked_for(why: Refused) -> String {
         | Refused::NoAccount
         | Refused::LevelChanged
         | Refused::OtherWork
+        | Refused::HadStopped
         | Refused::NotAsked
         | Refused::Deciding
         | Refused::NotReadable
@@ -662,11 +704,10 @@ fn not_asked_for(why: Refused) -> String {
         | Refused::TokenNotRead(_)
         | Refused::NotSaved(_)
         | Refused::Unreadable(_) => {
-            tracing::warn!(%why, "could not ask for work a channel wants");
+            tracing::warn!(%why, "could not do what a channel wants of work");
             "Rho could not do that now, and its log says why".to_owned()
         }
-    };
-    format!("Not asked for: {why}.")
+    }
 }
 
 #[cfg(test)]

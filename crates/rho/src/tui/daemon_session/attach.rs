@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use rho_protocol::{
-    methods::SessionAttachQueried, ClientEnvironment, JobState, ModelRef, SessionAttachAnswer,
-    SessionAttachParams, SessionChange, SessionId, SessionNewParams,
+    methods::SessionAttachQueried, ClientEnvironment, JobState, ModelRef, SessionAttachParams,
+    SessionAttachQuery, SessionChange, SessionId, SessionNewParams,
 };
 use tokio::sync::mpsc;
 
@@ -82,17 +82,13 @@ impl DaemonSession {
         // Routed before the attach, so the replay that follows its
         // response is not dropped.
         let routed = daemon.route_channel(&id);
-        let params = SessionAttachParams {
+        let query = SessionAttachQuery::new(SessionAttachParams {
             session: id.clone(),
             after: None,
             environment: ClientEnvironment::of_this_process(),
             setup: launch.setup.clone(),
-        };
-        let SessionAttachAnswer {
-            mut response,
-            missing,
-            ..
-        } = match daemon.ask::<SessionAttachQueried>(&params.into()).await {
+        });
+        let mut answer = match daemon.ask::<SessionAttachQueried>(&query).await {
             Ok(answer) => answer,
             Err(error) => {
                 daemon.unroute(&id);
@@ -100,6 +96,7 @@ impl DaemonSession {
                     .context(format!("could not attach to daemon session {id}")));
             }
         };
+        let response = &mut answer.response;
         let link = daemon.current().await.context(LOST)?;
         // After the attach, which loads a saved session. The daemon
         // also sends each change's options on the session's stream.
@@ -147,8 +144,9 @@ impl DaemonSession {
         }
         let tool_sources = ToolSources::read(&link, &id).await;
         let tool_source_watch = tool_sources::Watch::of(tool_sources, &link, &id);
-        let mut events = DaemonEvents::of(&id, &response.workspace);
-        let views = begin_replay(&mut events, &response, missing, launch);
+        let mut events = DaemonEvents::of(&id, &answer.response.workspace);
+        let views = begin_replay(&mut events, &answer, launch);
+        let response = answer.response;
         let attachment = Attachment {
             position: StreamPosition::attached(&response),
             saved: opened.is_none() || response.title.is_some(),

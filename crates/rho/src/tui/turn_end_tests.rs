@@ -2,33 +2,19 @@ use pretty_assertions::assert_eq;
 
 use super::{TurnEnd, TurnReceipt};
 use crate::subagent::{RunState, RunStatus};
-use crate::tui::{tests::test_app, Entry, QueuedPrompt};
+use crate::tui::{tests::test_app, Entry};
 
 // Covers: a failed turn offers Up only when Up brings that prompt back, not
-// one another client sent, nor one that failed before its row showed, nor
-// while a queued message comes back first.
+// one another client sent, nor one that failed before its row showed.
 // Owner: turn receipts (a PTY has no second client's prompt to fail)
 #[test]
 fn a_failed_turn_offers_up_only_for_its_own_prompt() {
     let cases = [
-        ("sent here", "add tests", Some("add tests"), false, true),
-        (
-            "sent by another client",
-            "fix it",
-            Some("add tests"),
-            false,
-            false,
-        ),
-        ("failed before its row", "fix it", None, false, false),
-        (
-            "with a message queued",
-            "add tests",
-            Some("add tests"),
-            true,
-            false,
-        ),
+        ("sent here", "add tests", Some("add tests"), true),
+        ("sent by another client", "fix it", Some("add tests"), false),
+        ("failed before its row", "fix it", None, false),
     ];
-    for (name, sent_here, prompt, queued, offers) in cases {
+    for (name, sent_here, prompt, offers) in cases {
         let mut app = test_app();
         app.input_ui.push_history_if_new(sent_here);
         app.insert_entry(&Entry::User("fix it".into()));
@@ -36,14 +22,6 @@ fn a_failed_turn_offers_up_only_for_its_own_prompt() {
         app.turn.set_current_turn_start(Some(app.history.len()));
         if let Some(prompt) = prompt {
             app.insert_entry(&Entry::User(prompt.into()));
-        }
-        if queued {
-            app.pending.push_follow_up(QueuedPrompt {
-                prompt: "next".into(),
-                display_prompt: "next".into(),
-                paste_segments: Vec::new(),
-                media: Vec::new(),
-            });
         }
 
         app.show_turn_end(TurnEnd::Failed, /*took*/ None);

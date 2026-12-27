@@ -770,6 +770,14 @@ impl Book {
         self.triggered.insert(session.clone());
     }
 
+    /// The triggers the agent of `session` added end. Unlike in
+    /// [`Self::forget`], the session is still there, and so is what a person
+    /// has run in it.
+    pub(super) fn end_added_by(&mut self, session: &SessionId) {
+        self.triggers
+            .retain(|record| record.added_by.as_ref() != Some(session));
+    }
+
     /// `session` was deleted: the triggers that run in it, and those its
     /// agent added, go with it.
     pub(super) fn forget(&mut self, session: &SessionId, now: u64) {

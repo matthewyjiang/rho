@@ -194,7 +194,9 @@ fn custom_openai_compatible_resolves_configured_endpoint() {
     );
 }
 
-// Covers: a stored custom key must promote `auth = "none"` so restart sends it
+// Covers: a stored custom key must win over a saved `auth = "none"`, for the
+// conversation at restart and for an internal agent at each run, while a host
+// with no stored key stays keyless
 // Owner: provider config
 #[test]
 fn custom_openai_compatible_promotes_stored_key_over_keyless() {
@@ -206,18 +208,67 @@ fn custom_openai_compatible_promotes_stored_key_over_keyless() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "[model]\nprovider = \"composer\"\nmodel = \"composer-2.5\"\nauth = \"none\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\n",
+        "[model]\nprovider = \"composer\"\nmodel = \"composer-2.5\"\nauth = \"none\"\n[internal_agents.permission-classifier]\nprovider = \"composer\"\nmodel = \"judge\"\nauth = \"none\"\n[providers.custom.composer]\nbase_url = \"http://127.0.0.1:8787/v1\"\n",
     )
     .unwrap();
 
     let store = MemoryCredentialStore::default();
+    let mut config = Config::load(Some(path)).unwrap();
+    let classifier = config
+        .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+        .unwrap()
+        .expect_rho()
+        .clone();
+    assert!(!config.promote_stored_custom_auth(&store));
+    assert_eq!(classifier.auth_for(&config.providers, &store), "none");
+
     store
         .set_secret("provider:composer:api-key", "composer-secret")
         .unwrap();
-    let mut config = Config::load(Some(path)).unwrap();
-    assert_eq!(config.expect_conversation_model().auth, "none");
     assert!(config.promote_stored_custom_auth(&store));
     assert_eq!(config.expect_conversation_model().auth, "composer-api-key");
+    assert_eq!(
+        classifier.auth_for(&config.providers, &store),
+        "composer-api-key"
+    );
+}
+
+// Covers: an internal agent takes the stored key of its own config's
+// CLIProxyAPI endpoint, whichever endpoint the process has active, so a
+// session that saw the endpoint change neither misses its key nor asks for
+// the other endpoint's
+// Owner: provider config
+#[test]
+fn an_internal_agent_uses_the_key_of_its_own_endpoint() {
+    use rho_providers::credentials::{save_provider_api_key, MemoryCredentialStore};
+
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+    let config = |port: u16| {
+        Config::parse_settings(&format!(
+            "[internal_agents.permission-classifier]\nprovider = \"cliproxyapi\"\nmodel = \"judge\"\nauth = \"none\"\n[providers.cliproxyapi]\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
+        ))
+        .unwrap()
+    };
+    let (keyed, keyless) = (config(1), config(2));
+    let store = MemoryCredentialStore::default();
+    {
+        let _scope = keyed.providers.thread_scope().unwrap();
+        save_provider_api_key(&store, "cliproxyapi", "secret").unwrap();
+    }
+    let sends_key = |config: &Config| {
+        config
+            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+            .unwrap()
+            .expect_rho()
+            .auth_for(&config.providers, &store)
+            != "none"
+    };
+    for active in [&keyed, &keyless] {
+        active.providers.activate().unwrap();
+        assert_eq!((sends_key(&keyed), sends_key(&keyless)), (true, false));
+    }
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
 }
 
 // Covers: startup must not write keyed custom auth back to `none`

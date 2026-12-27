@@ -244,6 +244,7 @@ impl ResolvedRhoModel {
     /// [`crate::config::RhoInternalAgentModel::auth_for`]).
     pub(crate) fn auth_for(&self, store: &dyn rho_providers::CredentialStore) -> String {
         crate::config::auth_to_run(
+            &self.providers,
             &self.provider,
             &self.model,
             &self.auth,

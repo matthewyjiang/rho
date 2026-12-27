@@ -466,7 +466,8 @@ impl Snapshot {
 
         // Unlike the login picker, available modes include keyless access.
         // An inferred auth is settled as a session or run settles it; a
-        // configured one is used as it is.
+        // configured one is used as it is, but for a custom host's `none`,
+        // which is always available and gives way to a stored key at each run.
         let available = self
             .auths
             .get_or_try_init(|| async {

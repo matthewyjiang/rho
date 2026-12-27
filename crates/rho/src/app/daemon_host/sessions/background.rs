@@ -226,6 +226,27 @@ impl SessionBackground {
             .map_or(WorkLeft::Nothing, |awaited| awaited.left())
     }
 
+    /// Ends the session's processes and subagents: those that run as this is
+    /// first polled, not what a later turn starts.
+    pub(super) async fn end_children(&self) {
+        let Sources {
+            processes,
+            subagents,
+            ..
+        } = self.sources();
+        let processes = async {
+            if let Some(processes) = processes {
+                processes.shutdown().await;
+            }
+        };
+        let subagents = async {
+            if let Some(subagents) = subagents {
+                subagents.shutdown().await;
+            }
+        };
+        tokio::join!(processes, subagents);
+    }
+
     fn sources(&self) -> Sources {
         self.sources
             .lock()
