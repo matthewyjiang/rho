@@ -25,6 +25,7 @@
 //! that differs from the last.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -295,19 +296,21 @@ impl Sessions {
     /// told at the next.
     pub(super) async fn report_pull_requests(&self, clock: impl Fn() -> u64) {
         let service = self.pull_requests.service();
+        let mut stood = HashMap::new();
         loop {
             // Before the reads, so a change during them wakes the next pass.
             let changed = service.changes();
             // Copied out, so the daemon-wide map is not held under a feed.
-            let loaded: Vec<_> = self
-                .loaded()
-                .iter()
-                .map(|(id, session)| (id.clone(), Arc::clone(session)))
-                .collect();
+            let loaded = self.loaded().clone();
+            stood.retain(|id, _| loaded.contains_key(id));
             for (id, session) in loaded {
                 session
                     .feed
                     .update_pull_requests(|| service.view(&id, clock()));
+                let standing = service.standing(&id);
+                if stood.insert(id, standing).unwrap_or_default() != standing {
+                    self.jobs.work_moved(&session.job);
+                }
             }
             tokio::select! {
                 () = self.stopping.cancelled() => return,

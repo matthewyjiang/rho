@@ -75,7 +75,7 @@ pub(crate) use self::{
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Served},
-    service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
+    service::{unix_ms, PullRequests, ShowRead, ShowTarget, Standing},
     state::{Gate, News},
     target::adapter_url as url_on_adapter,
 };

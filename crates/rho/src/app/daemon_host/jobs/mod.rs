@@ -41,6 +41,7 @@ pub(super) use registry::{
 pub(super) use registry::{Grace, Pushes, WaitingOnSurfaces};
 pub(super) use registry::{HeldBy, QuestionState, SavedQuestion};
 pub(super) use registry::{KeptReport, UntoldReport};
+pub(super) use registry::{Left, WorkFacts};
 pub(super) use state::{JobEvent, JobState, TurnEnd};
 pub(super) use store::JobStore;
 
@@ -343,6 +344,10 @@ pub(super) struct JobRecord {
     /// `registry_waiting.rs`.
     #[serde(default, skip_serializing_if = "WaitingOnSurfaces::is_empty")]
     pub(super) waiting: WaitingOnSurfaces,
+    /// What says when a session job's session was finished; empty for other
+    /// jobs. See `registry_finished.rs`.
+    #[serde(default, skip_serializing_if = "WorkFacts::is_empty")]
+    pub(super) work: WorkFacts,
     /// How many hops a session job's session sent each peer it converses
     /// with since a person last prompted either of them (see
     /// `sessions/peer_hops.rs`), kept so a restart does not start the
@@ -472,6 +477,11 @@ pub(super) struct TurnRecord {
     /// daemon recorded reads as unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prompted_by: Option<rho_protocol::PromptedBy>,
+    /// Whether it runs a prompt of a person's, or of an agent's outside every
+    /// session, which hands the session work as a person does
+    /// (`Sender::Person`): once it begins, a finished session is active again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) written: bool,
 }
 
 /// A steer sent to a turn under an idempotency key, as its record keeps
@@ -507,6 +517,7 @@ impl TurnRecord {
             prompter: None,
             steer_keys: Vec::new(),
             prompted_by: None,
+            written: false,
         }
     }
 }
@@ -744,6 +755,7 @@ impl JobRecord {
             seen: rho_protocol::SessionSeen::default(),
             person_waits: PersonWaits::No,
             waiting: WaitingOnSurfaces::default(),
+            work: WorkFacts::default(),
             peer_hops: Vec::new(),
             opening: None,
             queue_ran: Vec::new(),

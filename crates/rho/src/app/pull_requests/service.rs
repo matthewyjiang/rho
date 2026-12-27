@@ -73,29 +73,15 @@ pub(super) struct Shared {
     poke: Notify,
     wakes: mpsc::UnboundedSender<SessionId>,
     wake_requests: Mutex<Option<mpsc::UnboundedReceiver<SessionId>>>,
-    merges: mpsc::UnboundedSender<AllMerged>,
-    merge_requests: Mutex<Option<mpsc::UnboundedReceiver<AllMerged>>>,
 }
 
-/// A read found the last of a session's linked pull requests merged:
-/// every one linked to it has now, watched or not.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AllMerged {
-    pub(crate) session: SessionId,
-    /// When rho found the merge, or, for a pull request of the session's
-    /// own branch first found already merged, when it merged; in unix
-    /// milliseconds.
-    pub(crate) at: u64,
-}
-
-/// What a tick has to tell.
-#[derive(Default)]
-pub(super) struct Applied {
-    /// The sessions it queued news for.
-    pub(super) told: Vec<Told>,
-    /// The sessions whose last unmerged linked pull request it found
-    /// merged.
-    pub(super) all_merged: Vec<AllMerged>,
+/// How the linked pull requests a session's work waits on stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// See [`SessionRecord::all_merged_at`].
+    pub(crate) all_merged_at: Option<u64>,
+    /// Whether one is left unmerged.
+    pub(crate) unmerged: bool,
 }
 
 /// A session a tick queued news for.
@@ -241,11 +227,6 @@ pub(super) struct Entry {
     pub(super) in_flight: Vec<u64>,
     /// Told when news arrives or is put back.
     pub(super) notify: Arc<Notify>,
-    /// When rho found the newest merge a turn has told the session's agent
-    /// of, in unix milliseconds, until
-    /// [`PullRequestInbox::take_merge_told`] takes it. In memory only: a
-    /// daemon that stops first forgets it.
-    pub(super) merge_told: Option<u64>,
 }
 
 impl Entry {
@@ -254,7 +235,6 @@ impl Entry {
             record,
             in_flight: Vec::new(),
             notify: Arc::new(Notify::new()),
-            merge_told: None,
         }
     }
 
@@ -472,17 +452,10 @@ impl Shared {
         })
     }
 
-    /// Tells what a tick `applied`. Each session whose linked pull requests
-    /// have all merged is told to the daemon, which marks the session on
-    /// its own task: before, during or after the turn its news starts, if
-    /// it has any. Each session with news is told it arrived: its inbox's
-    /// waiters, and the daemon's waker for unloaded sessions.
-    pub(super) fn tell(&self, applied: Applied) {
-        let Applied { told, all_merged } = applied;
-        for merged in all_merged {
-            // A closed channel means the daemon takes no merges.
-            let _ = self.merges.send(merged);
-        }
+    /// Tells each session of `told`, which a tick queued news for, that it
+    /// arrived, its inbox's waiters and the daemon's waker for unloaded
+    /// sessions.
+    pub(super) fn tell(&self, told: Vec<Told>) {
         for Told { session, notify } in told {
             notify.notify_waiters();
             // A closed channel means no waker runs: the news waits, queued,
@@ -535,7 +508,6 @@ impl PullRequests {
             .map(|(session, record)| (session, Entry::new(record)))
             .collect();
         let (wakes, wake_requests) = mpsc::unbounded_channel();
-        let (merges, merge_requests) = mpsc::unbounded_channel();
         Self(Arc::new(Shared {
             store,
             state: Mutex::new(State {
@@ -549,8 +521,6 @@ impl PullRequests {
             poke: Notify::new(),
             wakes,
             wake_requests: Mutex::new(Some(wake_requests)),
-            merges,
-            merge_requests: Mutex::new(Some(merge_requests)),
         }))
     }
 
@@ -604,19 +574,16 @@ impl PullRequests {
             .take()
     }
 
-    /// Each session a tick found the last unmerged linked pull request of
-    /// merged, watched or not, once, as that tick ends. A merge that leaves
-    /// another of the session's linked pull requests unmerged is not told,
-    /// nor a pull request first read after it merged, but for one of the
-    /// branch of the session's own worktree that opened after the worktree
-    /// was added (see `poller::link_branch_pull_requests`). `Some` only the
-    /// first time.
-    pub(crate) fn take_all_merged(&self) -> Option<mpsc::UnboundedReceiver<AllMerged>> {
-        self.0
-            .merge_requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    /// How session `session`'s linked pull requests stand.
+    pub(crate) fn standing(&self, session: &SessionId) -> Standing {
+        let state = self.0.state();
+        state
+            .sessions
+            .get(session)
+            .map_or(Standing::default(), |entry| Standing {
+                all_merged_at: entry.record.all_merged_at(),
+                unmerged: !entry.record.none_unmerged(),
+            })
     }
 
     /// Asks the daemon's waker to wake `session`, on the channel

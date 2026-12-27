@@ -462,13 +462,12 @@ async fn a_folder_of_its_own_worktrees_links_the_pull_request_of_each() {
         forge.set_branch(pull_request, "made");
     }
     let service = sessions.pull_requests.service();
-    let mut merges = service.take_all_merged().unwrap();
     let id = session_to_wire(session.id.clone());
-    let mut list_and_poll = async |now: u64| {
+    let list_and_poll = async |now: u64| {
         let list = wire::SessionPullRequestListParams::new(vec![id.clone()]);
         sessions.pull_request_list(list, now).await.unwrap();
         service.tick(now).await;
-        merges.try_recv().is_ok()
+        service.standing(&session.id).all_merged_at.is_some()
     };
 
     let mut merged = vec![list_and_poll(NOW).await];

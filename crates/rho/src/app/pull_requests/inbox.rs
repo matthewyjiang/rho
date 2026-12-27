@@ -18,7 +18,7 @@ use super::{
     record::{LinkOrigin, Stood},
     service::{Entry, Shared},
     shared_read::{shared, NotShared},
-    state::{CheckTally, End, Gate, News, WatchState},
+    state::{CheckTally, Gate, News, WatchState},
     target::{self, Named},
     watch,
 };
@@ -289,52 +289,7 @@ impl PullRequestInbox {
         let seqs = batch.seqs();
         entry.release(&seqs);
         entry.record.acknowledge(&seqs);
-        let merged = batch
-            .news
-            .iter()
-            .filter(|news| matches!(news.end, Some(End::Merged { .. })))
-            .map(|news| news.at)
-            .max();
-        if merged.is_some() {
-            entry.merge_told = merged;
-        }
         let _ = self.shared.save(&self.session, &entry.record);
-    }
-
-    /// When rho found the newest merge that acknowledged news told the
-    /// session's agent of, in unix milliseconds, taken: `None` until a turn
-    /// delivers news that a watch ended merged, and again once taken. Also
-    /// `None`, and still taken, while a pull request linked to the session
-    /// has not merged, as one its agent linked in that turn: its work is
-    /// not over.
-    pub(crate) fn take_merge_told(&self) -> Option<u64> {
-        let mut state = self.shared.state();
-        let entry = state.sessions.get_mut(&self.session)?;
-        let told = entry.merge_told.take()?;
-        entry.record.all_merged().then_some(told)
-    }
-
-    /// Whether every linked pull request the session's work waits on has
-    /// merged, and one has, as the daemon marks a session done when they
-    /// have ([`super::record::SessionRecord::all_merged`]).
-    pub(crate) fn all_merged(&self) -> bool {
-        self.shared
-            .state()
-            .sessions
-            .get(&self.session)
-            .is_some_and(|entry| entry.record.all_merged())
-    }
-
-    /// Whether no linked pull request the session's work waits on is left
-    /// unmerged, as of a session with none, which is how a session that
-    /// reports to its starter settles on its report that it is done
-    /// ([`super::record::SessionRecord::none_unmerged`]).
-    pub(crate) fn none_unmerged(&self) -> bool {
-        self.shared
-            .state()
-            .sessions
-            .get(&self.session)
-            .is_none_or(|entry| entry.record.none_unmerged())
     }
 
     /// Looks up at `now` (unix milliseconds) the branch that `checkout`,

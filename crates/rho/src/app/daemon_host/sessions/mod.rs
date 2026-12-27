@@ -223,6 +223,7 @@ use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
+use keyed_locks::KeyedLocks;
 pub(super) use limit::SessionLimit;
 pub(super) use new::{Opener, RemoteStarter};
 use open::OpenedSession;
@@ -261,6 +262,9 @@ pub(super) struct Sessions {
     /// delete holds a session's until its files are gone, so a reopen then
     /// finds nothing saved.
     reopening: ReopenLocks,
+    /// Held from the read or save of a session's mark until its clients are
+    /// told, so the last one told is the last one saved.
+    telling_marks: KeyedLocks<SessionId>,
     /// Reads of unloaded sessions' trees, one at a time each; no other
     /// session lock is taken under one.
     tree_reads: tree::FileReads,
@@ -587,7 +591,6 @@ impl LoadedSession {
                 active: None,
                 cancel: CancellationToken::new(),
                 stopped: false,
-                settling: None,
                 kind: TurnKind::Prompt,
                 keys,
                 residency: Residency::InUse,
@@ -758,6 +761,7 @@ impl Sessions {
             choices: choices::Transactions::default(),
             open_count: open_count::OpenCount::default(),
             reopening: ReopenLocks::default(),
+            telling_marks: KeyedLocks::default(),
             tree_reads: Default::default(),
             uploads: uploads::Batches::default(),
             sharing: guest::Sharing::default(),

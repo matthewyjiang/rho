@@ -559,6 +559,7 @@ async fn watch(session: Weak<LoadedSession>) {
             session.report_background();
             session.background.record();
             session.report_activity();
+            session.jobs.work_moved(&session.job);
             changes
         };
         changes.await;

@@ -13,11 +13,14 @@
 //! so each time it shows the session, but for the first time after a push
 //! about its surfaces, which lets the next one go (`registry_waiting.rs`).
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use rho_protocol::SessionSeen;
 
-use super::{persist, starter::latest_session_jobs, JobRegistry};
+use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry};
 use crate::app::{
     daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject},
     mesh::addressed::Addressed,
@@ -96,7 +99,7 @@ impl JobRegistry {
     /// session's turns says ([`Self::session_job`]). One pass over the jobs.
     pub(in crate::app::daemon_host) fn pruned_worktrees(&self) -> HashMap<String, PathBuf> {
         let jobs = self.lock();
-        latest_session_jobs(&jobs)
+        latest_session_jobs(jobs.values())
             .into_iter()
             .filter_map(|(id, record)| {
                 record.worktree.as_ref()?;
@@ -115,21 +118,30 @@ impl JobRegistry {
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Vec<JobListing> {
         let jobs = self.lock();
-        let latest: HashMap<&str, &JobRecord> = latest_session_jobs(&jobs)
+        // The sessions that started a job still in progress.
+        let mut waited_on = HashSet::new();
+        let each = jobs.values().inspect(|record| {
+            let parent = record.parent.as_ref();
+            if let Some(parent) = parent.filter(|_| record.state.in_progress()) {
+                waited_on.extend(jobs.get(parent).and_then(|parent| parent.subject.session()));
+            }
+        });
+        let latest: HashMap<&str, (&rho_sdk::SessionId, &JobRecord)> = latest_session_jobs(each)
             .into_iter()
-            .map(|(id, record)| (id.as_str(), record))
+            .map(|(id, record)| (id.as_str(), (id, record)))
             .collect();
         ids.into_iter()
             .map(|id| {
                 latest
                     .get(id)
-                    .map(|record| JobListing {
+                    .map(|(id, record)| JobListing {
                         seen: record.seen,
                         parent_address: record
                             .parent_address
                             .clone()
                             .and_then(Addressed::into_remote),
                         started_by_machine: record.started_by_machine.clone(),
+                        work: Work::of(record, waited_on.contains(id)),
                     })
                     .unwrap_or_default()
             })
@@ -148,4 +160,6 @@ pub(in crate::app::daemon_host) struct JobListing {
     /// The linked machine that started it with no session of its own, if
     /// one did.
     pub(in crate::app::daemon_host) started_by_machine: Option<rho_protocol::MachineStarter>,
+    /// What says whether its work is over.
+    pub(in crate::app::daemon_host) work: Work,
 }

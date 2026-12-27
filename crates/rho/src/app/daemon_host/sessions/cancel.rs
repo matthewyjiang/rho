@@ -11,8 +11,6 @@ use super::{
     super::jobs::TurnEnd,
     engine::Engine,
     held_context::UnsentContext,
-    marks,
-    pull_request_wake::AtTurnEnd,
     queued::Queued,
     reopen::parse_session,
     turn::{DaemonView, TurnInput},
@@ -46,27 +44,16 @@ pub(super) async fn runtime_unless_cancelled(
 
 /// Ends the turn of `input`, which `view` shows, cancelled while it still
 /// waited at `place` for the runtime: it saved nothing and ran nothing. Its
-/// context goes back to the session for the next prompt, and the end of the
-/// turn before it that this one cut short is settled now.
-pub(super) async fn end_waiting(
-    place: Place,
-    view: DaemonView,
-    input: TurnInput,
-    pull_requests: &AtTurnEnd,
-    stopping: &CancellationToken,
-) -> TurnEnd {
+/// context goes back to the session for the next prompt.
+pub(super) fn end_waiting(place: Place, view: DaemonView, input: TurnInput) -> TurnEnd {
     let session = Arc::clone(&view.session);
     if let TurnInput::Prompt { input, .. } = input {
         drop(UnsentContext::take(&session, input.context));
     }
-    let settling = marks::cut_short(&session).map(|settle| settle.begin(&session));
     view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
     // Only now: the daemon's stop may be next in line, and takes the runtime
     // as a sign that the end is recorded.
     drop(place);
-    if let Some(settling) = settling {
-        settling.run(&session, pull_requests, stopping).await;
-    }
     TurnEnd::Cancelled
 }
 
