@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -20,6 +21,7 @@ use rho_sdk::{CompactionState, Revision, SessionSnapshot};
 
 use super::agent_identity::{SavedAgent, SessionAgentRole};
 use super::append_cursor::AppendCursor;
+use super::left_on_disk::{left_on_disk, unread};
 use super::tree::{MessageKey, NodeId, SessionNode, SubagentLink};
 use super::{
     index, Session, SessionEngine, SessionIndexRecord, SessionOrigin, SessionProvenance,
@@ -33,8 +35,8 @@ use super::id_match::{matching_session_files, session_id, single_match, single_w
 pub(super) use super::layout::{
     ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
     session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, unix_timestamp_secs, workspace_key, SessionUnit,
-    SESSION_TRANSCRIPT_FILE_NAME,
+    set_private_file_permissions, timestamp, transcripts_in, unix_timestamp_secs, workspace_key,
+    SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
 /// Oldest session version this binary opens: the first whose files hold only
@@ -126,7 +128,8 @@ impl SessionStore {
     /// The workspace of the session saved under exactly `id`, in whichever
     /// workspace it is, or `None` when nothing is. The index is reconciled
     /// once on a miss, so a session another process saved before indexing it
-    /// is still found.
+    /// is still found. One that is saved but cannot be read is a failure, not
+    /// `None`: callers forget what they keep for a session that is gone.
     pub(super) fn workspace_of(root: &Path, id: &str) -> anyhow::Result<Option<PathBuf>> {
         Ok(find_indexed(root, id)?.map(|found| found.cwd))
     }
@@ -163,13 +166,45 @@ impl SessionStore {
                 )),
             };
         }
+        let gone: HashSet<_> = ids
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| missing(found))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if gone.is_empty() {
+            return found;
+        }
+        let left = left_on_disk(root, &gone).map_err(|error| format!("{error:#}"));
+        for (id, found) in ids.iter().zip(&mut found) {
+            if !missing(found) {
+                continue;
+            }
+            match &left {
+                Ok(left) => {
+                    if let Some(transcript) = left.get(id) {
+                        *found = Err(unread(id, transcript));
+                    }
+                }
+                Err(why) => *found = Err(anyhow::anyhow!("{why}")),
+            }
+        }
         found
     }
 
     /// The session saved under exactly `id` in this workspace, if any. Unlike
-    /// [`Self::resolve_local`], `id` is never read as a prefix.
+    /// [`Self::resolve_local`], `id` is never read as a prefix, and a session
+    /// that is saved but cannot be read is a failure.
     pub(super) fn resolve_exact_local(&self, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
-        self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))
+        let found =
+            self.resolve_local_where(id, |path| session_id_from_path(path).as_deref() == Some(id))?;
+        if found.is_none() {
+            let dir = session_dir_in_root(&self.root, &self.cwd);
+            if let Some((_, transcript)) = transcripts_in(&dir, |saved| saved == id)?.first() {
+                return Err(unread(id, transcript));
+            }
+        }
+        Ok(found)
     }
 
     /// The one session in this workspace whose id `id_prefix` prefixes and
@@ -638,7 +673,13 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
         return Ok(Some(found));
     }
     index::reconcile_all_workspaces(root)?;
-    indexed(root, id)
+    if let Some(found) = indexed(root, id)? {
+        return Ok(Some(found));
+    }
+    match left_on_disk(root, &HashSet::from([id]))?.get(id) {
+        Some(transcript) => Err(unread(id, transcript)),
+        None => Ok(None),
+    }
 }
 
 /// The session indexed under exactly `id`, in whichever workspace it is.

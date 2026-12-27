@@ -181,7 +181,26 @@ pub(super) fn write_atomically(path: &Path, contents: &str) -> anyhow::Result<()
 /// A free name beside `path`, short whatever the file's: a name as long as
 /// the filesystem takes leaves no room to add to it.
 fn unique_temp_path(path: &Path) -> PathBuf {
-    path.with_file_name(format!(".rho-{}.tmp", uuid::Uuid::new_v4().simple()))
+    path.with_file_name(format!(
+        "{STAGED_PREFIX}{}{STAGED_SUFFIX}",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+const STAGED_PREFIX: &str = ".rho-";
+const STAGED_SUFFIX: &str = ".tmp";
+
+/// Whether `path` is named as a [`StagedFile`] is: a write under way, or
+/// what one left behind when its process was killed. Only a folder's sole
+/// writer can tell which.
+pub(crate) fn is_staged(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| {
+            name.to_str()?
+                .strip_prefix(STAGED_PREFIX)?
+                .strip_suffix(STAGED_SUFFIX)
+        })
+        .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
 }
 
 #[cfg_attr(not(any(unix, windows)), expect(unused_variables))]

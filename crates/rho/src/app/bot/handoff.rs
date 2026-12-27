@@ -9,7 +9,7 @@ use super::{
     work::shortened,
     Bots, ChannelId, Refused,
 };
-use crate::app::self_questions::QuestionId;
+use crate::app::{pull_requests::unix_ms, self_questions::QuestionId};
 use rho_protocol::SessionId;
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,10 @@ pub(super) struct Handed {
     pub(super) task: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reply: Option<String>,
+    /// When the reply came, in unix milliseconds. An older Rho saved none, so
+    /// its replies are told first.
+    #[serde(default)]
+    pub(super) replied_ms: u64,
 }
 
 impl Channel {
@@ -101,7 +105,10 @@ impl Bots {
                 .flat_map(|channel| &mut channel.handed)
                 .find(|handed| handed.id.as_str() == id && handed.reply.is_none());
             Ok(handed
-                .map(|handed| handed.reply = Some(shortened(reply.to_owned())))
+                .map(|handed| {
+                    handed.reply = Some(shortened(reply.to_owned()));
+                    handed.replied_ms = unix_ms();
+                })
                 .is_some())
         })
     }

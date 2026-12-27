@@ -1,14 +1,10 @@
 //! Context a host adds to a session between its turns: text the model
 //! reads from its next turn on, saved with a row that shows what was added.
-//! So is a prompt whose turn could not run it.
 
 use rho_protocol::MessageOrigin;
-use rho_sdk::{
-    model::{Message, MessageTime},
-    UserInput,
-};
+use rho_sdk::model::Message;
 
-use super::{origin_stamp::stamp_origin, InsertedMessage, SessionRuntime};
+use super::{InsertedMessage, SessionRuntime};
 use crate::session::{
     settled_turn::UserRow,
     tree::{DisplayMarks, DisplayRowOrigin, MessageKey},
@@ -37,22 +33,6 @@ impl SessionRuntime {
             display_key,
             following,
         )
-    }
-
-    /// Saves `prompt`, which `origin` wrote when the person did not, under
-    /// `key`, for a turn that ends before it could run it. The next turn's
-    /// model reads it as one sent before that turn's own, as it was typed: no
-    /// command in it runs, and the context sent with it is dropped.
-    pub(crate) fn keep_prompt(
-        &mut self,
-        prompt: &UserInput,
-        origin: Option<MessageOrigin>,
-        key: Option<MessageKey>,
-    ) -> anyhow::Result<()> {
-        let model = stamp_origin(prompt.clone(), origin.as_ref()).stamped(MessageTime::now());
-        let [model, display] = [&model, prompt].map(|input| Message::User(input.blocks().into()));
-        self.append_user(UserRow::Prompt, model, display, origin, key, [])?;
-        Ok(())
     }
 
     fn append_user<const N: usize>(

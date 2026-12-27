@@ -43,8 +43,10 @@ use rho_protocol::{McpServer, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
-    super::machine_git::FolderRepos, grant::OpenWith, unattended::NotUnattended, LoadedSession,
-    Sessions,
+    super::machine_git::FolderRepos,
+    grant::OpenWith,
+    unattended::{NotUnattended, OpenedFor},
+    LoadedSession, Sessions,
 };
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
@@ -266,7 +268,7 @@ impl Sessions {
             .collect();
         let reopened: HashSet<SessionId> = kept
             .into_iter()
-            .filter(|id| !self.waits_for_hooks_setting(id))
+            .filter(|id| !self.waits_for_hooks_setting(id, OpenedFor::DaemonTurn))
             .collect();
         move |id| reopened.contains(id)
     }
@@ -315,14 +317,17 @@ impl Sessions {
             return;
         }
         self.drop_unneeded_openings();
-        if self.still_waits_for_hooks_setting(id).await {
+        if self
+            .still_waits_for_hooks_setting(id, OpenedFor::DaemonTurn)
+            .await
+        {
             tracing::info!(session = %id, "{}", NotUnattended::HooksUndecided);
             return;
         }
         if !self.pull_requests.try_news(id) || self.takes_no_daemon_turns(id) {
             return;
         }
-        match self.session_unattended(id).await {
+        match self.session_unattended(id, OpenedFor::DaemonTurn).await {
             Ok(_) => {
                 tracing::info!(session = %id, "opened an unloaded session for its pull request news");
             }

@@ -13,7 +13,6 @@ use crate::{
         pull_requests::ScriptedForge,
         triggers::By,
     },
-    daemon::DaemonPaths,
     permission::PermissionMode,
     workspace::ProjectTrusts,
 };
@@ -82,6 +81,7 @@ async fn a_run_opens_its_closed_session_once_clients_had_time_to_come_back() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_users_hook_runs_when_a_trigger_is_held() {
+    use crate::daemon::DaemonPaths;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());

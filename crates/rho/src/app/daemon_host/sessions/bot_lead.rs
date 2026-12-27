@@ -3,7 +3,8 @@
 use rho_protocol::{AgentRuntime, DiscordMessage, ErrorCode, MessageOrigin, RpcError, SessionId};
 
 use super::{
-    super::jobs::SessionJob, engine::Engine, reopen::parse_session, LoadedSession, Sessions,
+    super::jobs::SessionJob, engine::Engine, reopen::parse_session, unattended::OpenedFor,
+    LoadedSession, Sessions,
 };
 use crate::{
     agent::LEAD_AGENT_ID,
@@ -84,7 +85,7 @@ impl Sessions {
         if self.takes_no_daemon_turns(&id) {
             return Err(not_lead());
         }
-        self.session_unattended(&id).await
+        self.session_unattended(&id, OpenedFor::DaemonTurn).await
     }
 
     /// No await between the final authority check and starting the turn.

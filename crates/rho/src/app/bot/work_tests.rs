@@ -505,9 +505,10 @@ async fn why_work_stopped_outlives_a_restart() {
     let saved = std::fs::read_to_string(fake.file()).unwrap();
     let mut record: serde_json::Value = serde_json::from_str(&saved).unwrap();
     let over = format!("/bot/discord/channels/{CHANNEL}/works/0/over");
+    let ended = record.pointer(&over).unwrap();
     assert_eq!(
-        record.pointer(&over),
-        Some(&json!({ "answer": null, "stop": "sign_in" }))
+        (&ended["answer"], &ended["stop"]),
+        (&json!(null), &json!("sign_in"))
     );
     for (stop, told) in [
         (Some("sign_in"), WorkStop::SignIn),

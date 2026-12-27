@@ -167,6 +167,8 @@ pub(super) fn job_summary(
         reports: _,
         // Not on the wire: only the daemon opens a session with it.
         opening: _,
+        // Not on the wire: a removal answers from it.
+        queue_ran: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, parent_job).map(|role| {

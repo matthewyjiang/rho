@@ -198,10 +198,11 @@ impl LoadedSession {
         }
     }
 
-    /// Whether something has the session, or a result waits for a turn to
-    /// take it, which is about to start. `turn` is its turn lock, held.
+    /// Whether something has the session, or a message or a result waits for
+    /// a turn, which is about to start. `turn` is its turn lock, held.
     fn held_back(&self, turn: &TurnSlot) -> bool {
         self.taken(turn)
+            || self.queue.runs_on()
             || self
                 .background
                 .awaited()

@@ -10,7 +10,8 @@ use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
         sessions::{
-            marks,
+            prompt_keys::KeyDigest,
+            queue::{Message, Owner},
             start::{Entered, StartedTurn},
             suggestion::PersonTurn,
             test_sessions::{insert, opened_waking},
@@ -19,7 +20,7 @@ use crate::app::{
         },
     },
     prompt_content::Prompt,
-    pull_requests::ScriptedForge,
+    pull_requests::{unix_ms, ScriptedForge},
 };
 use crate::caller_context::CallerContext;
 
@@ -56,10 +57,27 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 person: UserInput::text("hi"),
                 context: Default::default(),
             },
-            author: wire::PromptAuthor::Person,
-            sender: marks::Sender::Person,
+            message: Arc::new(Message {
+                turn: id.clone(),
+                earlier: Vec::new(),
+                key: KeyDigest::random(),
+                content: vec![wire::ContentBlock::Text { text: "hi".into() }],
+                author: wire::PromptAuthor::Person,
+                owner: Owner::Person,
+                shell_of: None,
+                triggered: false,
+                written_by: None,
+                grant: CallerContext::ROOT,
+                timeout_ms: None,
+                answers: true,
+                unattended: false,
+                kept: false,
+                owed: false,
+                sent_ms: unix_ms(),
+                brought: None,
+                claim: None,
+            }),
             admitted: rho_sdk::provider::PersistentReasoningTurn::start(),
-            written_by: None,
             user_key: None,
             asker: Asker::Owner,
         };

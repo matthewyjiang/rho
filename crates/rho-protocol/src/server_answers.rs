@@ -13,6 +13,7 @@ use crate::{
     server_host::HostCall,
     server_host_forge::ForgeCall,
     server_host_git::GitCall,
+    server_queue::QueueCall,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
     server_triggers::TriggerCall,
@@ -115,6 +116,7 @@ impl ServiceCall {
             Self::Host(call) => call.answers(),
             Self::Triggers(call) => call.answers(),
             Self::Bot(call) => call.answers(),
+            Self::Queue(call) => call.answers(),
             // Opening a session that is not loaded can hold up the reads among
             // these, credential store included, and ends by itself; they count
             // as their answers are the largest.
@@ -167,6 +169,15 @@ impl ServiceCall {
             | Self::SetConfigTable(_)
             | Self::GlobalFiles(_)
             | Self::Skills(_) => Answers::Promptly,
+        }
+    }
+}
+
+impl QueueCall {
+    fn answers(&self) -> Answers {
+        match self {
+            // The queue's own file and memory, whatever the session's turn does.
+            Self::Read(_) | Self::Remove(_) => Answers::Promptly,
         }
     }
 }

@@ -161,6 +161,9 @@ pub(crate) enum PeerEvent {
     /// with nothing left to wake it; its last turn ended with `answer` (see
     /// `app::starter_report`).
     Unreported { answer: String },
+    /// A daemon's end stopped it before it began this session's message,
+    /// which waits in its queue (see [`Stop::Held`]).
+    Held,
     /// A session that reports to its starter stopped, a daemon's end
     /// having unloaded it, while it waited for the answer to the question
     /// it asked without waiting, which asks `ask` (see
@@ -188,6 +191,9 @@ pub(crate) enum Stop {
     /// A daemon's end stopped it while it waited for the answer to its
     /// question, which asks `ask`.
     Asking { ask: String },
+    /// A daemon's end stopped it before it began the starter's message,
+    /// which waits in its queue.
+    Held,
 }
 
 /// How a started session's turn ended.
@@ -583,6 +589,7 @@ impl PeerInbox {
             Stop::Unreported { answer } => PeerEvent::Unreported { answer },
             Stop::Interrupted => PeerEvent::TurnEnded(PeerTurnEnd::Interrupted),
             Stop::Asking { ask } => PeerEvent::StoppedAsking { ask },
+            Stop::Held => PeerEvent::Held,
         };
         self.queue(
             PeerNotice {
@@ -878,53 +885,6 @@ impl PeerNotice {
         };
         let Reading { state, said, .. } = self.reading();
         format!("{name}: {state}{said}")
-    }
-
-    /// The final answer, last reply or error the turn ended with, or the
-    /// note of the session that passed a question up, if any.
-    fn text(&self) -> Option<&str> {
-        match &self.event {
-            PeerEvent::TurnEnded(
-                PeerTurnEnd::Answered { answer: text, .. }
-                | PeerTurnEnd::StepLimit { reply: text }
-                | PeerTurnEnd::Failed { error: text },
-            )
-            | PeerEvent::Unreported { answer: text } => {
-                Some(text.as_str()).filter(|text| !text.trim().is_empty())
-            }
-            PeerEvent::WaitingForInput {
-                passed_up: Some(passed),
-                ..
-            } => passed.note.as_deref().filter(|text| !text.is_empty()),
-            PeerEvent::TurnEnded(
-                PeerTurnEnd::Cancelled | PeerTurnEnd::TimedOut { .. } | PeerTurnEnd::Interrupted,
-            )
-            | PeerEvent::WaitingForInput {
-                passed_up: None, ..
-            }
-            | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Restarted { .. }
-            | PeerEvent::Detached { .. } => None,
-        }
-    }
-
-    /// The session whose output [`Self::text`] quotes: the one the notice
-    /// is of, but for a question passed up, whose note is its passer's.
-    fn quoted_from(&self) -> String {
-        match &self.event {
-            PeerEvent::WaitingForInput {
-                passed_up: Some(passed),
-                ..
-            } => shown(&passed.by).to_owned(),
-            PeerEvent::TurnEnded(_)
-            | PeerEvent::WaitingForInput {
-                passed_up: None, ..
-            }
-            | PeerEvent::Unreported { .. }
-            | PeerEvent::StoppedAsking { .. }
-            | PeerEvent::Restarted { .. }
-            | PeerEvent::Detached { .. } => self.shown(),
-        }
     }
 
     /// The notice's transcript card, drawn as a subagent's result card is:

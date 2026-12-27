@@ -25,7 +25,10 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::{machines_cli::shown_folder, prompt_content::fence_context, self_questions::QuestionId},
+    app::{
+        machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms,
+        self_questions::QuestionId,
+    },
     control_chars::{escape_controls, LineBreaks},
     paths::{home_dir, is_within},
     permission::PermissionMode,
@@ -129,6 +132,9 @@ impl Told {
 struct Over {
     /// What it ended with; `None` if it failed or was stopped.
     answer: Option<String>,
+    /// When, in unix milliseconds.
+    #[serde(default)]
+    at_ms: u64,
     /// Why there is no answer. An older Rho saved none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stop: Option<WorkStop>,
@@ -140,7 +146,11 @@ impl Over {
             Ok(answer) => (Some(shortened(answer)), None),
             Err(stop) => (None, Some(stop)),
         };
-        Self { answer, stop }
+        Self {
+            answer,
+            at_ms: unix_ms(),
+            stop,
+        }
     }
 
     fn end(self) -> Result<String, WorkStop> {
@@ -159,6 +169,8 @@ pub(crate) struct OverWork {
     handed: Option<QuestionId>,
     task: String,
     end: Result<String, WorkStop>,
+    /// When it ended, or the lead replied, in unix milliseconds.
+    pub(super) at_ms: u64,
     /// As [`Say::after`], once [`Bots::read_over`] found it.
     after: Option<MessageId>,
 }
@@ -322,6 +334,18 @@ impl Channel {
         let of = |started: &Started| started.session == over.session;
         let found = self.works.iter().position(of);
         found.map(|at| self.works.remove(at)).is_some()
+    }
+
+    /// When each work or reply of the lead that is still to be told of came.
+    pub(super) fn work_over_since(&self) -> impl Iterator<Item = u64> + '_ {
+        let works = self
+            .works
+            .iter()
+            .filter_map(|started| started.over.as_ref());
+        let replies = self.handed.iter().filter(|handed| handed.reply.is_some());
+        works
+            .map(|over| over.at_ms)
+            .chain(replies.map(|handed| handed.replied_ms))
     }
 
     pub(super) fn finish_requests(&mut self, ask: &Ask, answered: bool, modes: Option<Modes>) {
@@ -758,7 +782,7 @@ impl Bots {
             };
             let works = &mut added.works;
             works.retain(|started| started.over.is_none() || hears.contains(&started.ask.asker));
-            let work = works.iter().find_map(|started| {
+            let works = works.iter().filter_map(|started| {
                 let over = started.over.clone()?;
                 Some(OverWork {
                     ask: started.ask.clone(),
@@ -766,25 +790,25 @@ impl Bots {
                     session: started.session.clone(),
                     handed: None,
                     task: started.work.task.clone(),
+                    at_ms: over.at_ms,
                     end: over.end(),
                     after: None,
                 })
             });
-            let reply = || {
-                let lead = added.lead.as_ref()?;
-                added.handed.iter().find_map(|handed| {
-                    Some(OverWork {
-                        ask: handed.ask.clone(),
-                        machine: None,
-                        session: lead.to_string(),
-                        handed: Some(handed.id.clone()),
-                        task: handed.task.clone(),
-                        end: Ok(handed.reply.clone()?),
-                        after: None,
-                    })
+            let lead = added.lead.as_ref();
+            let replies = added.handed.iter().filter_map(|handed| {
+                Some(OverWork {
+                    ask: handed.ask.clone(),
+                    machine: None,
+                    session: lead?.to_string(),
+                    handed: Some(handed.id.clone()),
+                    task: handed.task.clone(),
+                    at_ms: handed.replied_ms,
+                    end: Ok(handed.reply.clone()?),
+                    after: None,
                 })
-            };
-            Ok(work.or_else(reply))
+            });
+            Ok(works.chain(replies).min_by_key(|over| over.at_ms))
         })
     }
 

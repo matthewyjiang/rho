@@ -1,7 +1,9 @@
-//! The turn a job's record keeps: its start, that it began, the steers it
-//! took, and whether the daemon's stop cut it off.
+//! The turn a job's record keeps: its start, that its message waits or that
+//! it began, the steers it took, and whether the daemon's stop cut it off.
 
 use std::sync::atomic::Ordering;
+
+use rho_protocol::{MessageId, TurnId};
 
 use super::{persist, prompted, JobRegistry, Moved, StartTurnError, UnknownJob, Word};
 use crate::{
@@ -53,6 +55,17 @@ impl JobRegistry {
         Ok((self.wrote(record, was_in_progress), grant))
     }
 
+    /// Notes that the message of job `id`'s turn `turn` waits in the queue
+    /// from now on, as [`Self::turn_began`] then records. Not written: until
+    /// the turn began the message is in the queue's own file.
+    pub(in crate::app::daemon_host) fn turn_waits(&self, id: &JobId, turn: &TurnId) {
+        let mut jobs = self.lock();
+        let current = jobs.get_mut(id).and_then(|record| record.turn.as_mut());
+        if let Some(current) = current.filter(|current| current.id == *turn) {
+            current.waited_as.push(turn.clone());
+        }
+    }
+
     /// Records that job `id`'s turn `turn` began, inserting `message` if
     /// it is known, so a later daemon still answers a prompt sent again
     /// with the turn's key instead of running it. Does nothing once it is
@@ -60,8 +73,8 @@ impl JobRegistry {
     pub(in crate::app::daemon_host) fn turn_began(
         &self,
         id: &JobId,
-        turn: &rho_protocol::TurnId,
-        message: Option<rho_protocol::MessageId>,
+        turn: &TurnId,
+        message: Option<MessageId>,
     ) {
         let mut jobs = self.lock();
         if let Some(record) = jobs.get_mut(id) {
@@ -69,6 +82,7 @@ impl JobRegistry {
             if let Some(turn) = current.filter(|current| current.id == *turn && !current.began) {
                 turn.began = true;
                 turn.message = message;
+                record.queue_ran.append(&mut turn.waited_as);
                 persist(&self.store, record);
             }
         }
@@ -76,10 +90,7 @@ impl JobRegistry {
 
     /// Job `id`'s last turn, if the daemon stopped, or died, during it and
     /// none started since.
-    pub(in crate::app::daemon_host) fn interrupted_turn(
-        &self,
-        id: &JobId,
-    ) -> Option<rho_protocol::TurnId> {
+    pub(in crate::app::daemon_host) fn interrupted_turn(&self, id: &JobId) -> Option<TurnId> {
         let jobs = self.lock();
         let record = jobs.get(id)?;
         match record.state.ended()? {

@@ -575,6 +575,7 @@ impl Deciding<'_> {
                 ask: item.ask.for_its_end(),
                 task: task.clone(),
                 reply: None,
+                replied_ms: 0,
             });
             let result = match &handed {
                 Some(Handed { id, .. }) => format!(

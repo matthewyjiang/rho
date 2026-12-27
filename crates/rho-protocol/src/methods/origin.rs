@@ -235,6 +235,22 @@ pub struct SessionPromptQuery {
     /// NEXT_MAJOR(rho-protocol): make SessionPromptQuery::from a SessionAddress and remove from_address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_address: Option<super::SessionAddress>,
+    /// Keep the prompt when the session has a turn under way, instead of
+    /// refusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves
+    /// it in the session's queue ([`super::SessionQueue`]) before it
+    /// answers, with [`super::SessionPromptAnswer::queued`] set. In a
+    /// session with no turn under way, nor a setting still to apply, its
+    /// turn starts at once. A daemon that does not name
+    /// [`super::DaemonFeature::PromptQueue`] ignores it.
+    ///
+    /// A prompt that starts with a [`super::CommandKind::Slash`] command the
+    /// session lists ([`super::SessionOptions::commands`]) is never kept:
+    /// while a turn is under way it is refused with `SessionBusy` all the
+    /// same. Keep its text, and say that it can run once the turn ends.
+    ///
+    /// NEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
     /// As [`super::SessionNewQuery::unattended`], for a session this prompt
     /// reopens. One that is loaded runs as it is, and one another session
     /// prompts follows that session instead.
@@ -275,10 +291,21 @@ impl SessionPromptQuery {
             params,
             from: None,
             from_address: None,
+            queue: false,
             unattended: false,
             for_bot: None,
             frontend: false,
             role: None,
+        }
+    }
+
+    /// The prompt, kept while the session has a turn under way
+    /// ([`Self::queue`]).
+    #[must_use]
+    pub fn queued(self) -> Self {
+        Self {
+            queue: true,
+            ..self
         }
     }
 
