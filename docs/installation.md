@@ -96,6 +96,8 @@ If your platform has no prebuilt binary, such as Intel macOS, install from crate
 cargo install rho-coding-agent
 ```
 
+On Linux, that needs `pkg-config` and OpenSSL's development files, such as `pkg-config libssl-dev` on Debian and Ubuntu or `openssl-devel` on Fedora. The prebuilt Rho doesn't need them.
+
 Run Rho directly:
 
 ```bash

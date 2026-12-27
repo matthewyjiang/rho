@@ -58,3 +58,12 @@ tokio = { version = "1", features = ["full", "test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# On Windows its release builds report to Microsoft unless
+# MXC_TELEMETRY_COMPONENT_PATH is set and empty, which `cargo install` can't be
+# held to. It has nothing to report with on these two. On Linux it needs OpenSSL
+# to build, for a cloud client nothing here uses. microsoft/mxc#1805 asks to make
+# that optional: once it is, OpenSSL can go here and from the packages, the
+# release workflow and docs/installation.md.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+mxc-sdk = "1.3.0"
