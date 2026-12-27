@@ -113,7 +113,6 @@ Out of the box, Rho runs commands and edits files without asking. [Permission mo
 - **Automate:** [triggers](https://matthewyjiang.github.io/rho/tools-workspace/triggers) run a prompt on a schedule or when something changes, [hooks](https://matthewyjiang.github.io/rho/hooks) run your own programs, and [workflows](https://matthewyjiang.github.io/rho/workflows) run a fixed set of steps.
 - **Use your editor:** Rho runs in Zed and other editors [over ACP](https://matthewyjiang.github.io/rho/integrations/acp).
 - **Build on it:** the [Rust SDK](https://matthewyjiang.github.io/rho/sdk/) runs agents inside your own program.
-- **Already using them?** Rho works with [RTK](https://matthewyjiang.github.io/rho/integrations/rtk) and [Herdr](https://matthewyjiang.github.io/rho/integrations/herdr) without any setup.
 
 ## Docs
 
