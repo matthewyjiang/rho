@@ -955,7 +955,7 @@ fn workspaces_of(job: &JobSummary) -> [&Path; 2] {
 fn absolute(path: &Path) -> Result<&Path, ControlError> {
     if !path.is_absolute() {
         return Err(ControlError::Invalid(format!(
-            "workspace {} is not an absolute path",
+            "{} is not an absolute path",
             path.display()
         )));
     }
@@ -978,11 +978,11 @@ fn resolved(path: &Path) -> Result<PathBuf, ControlError> {
     match absolute(path)?.canonicalize() {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Ok(_) => Err(ControlError::Invalid(format!(
-            "workspace {} is not a directory",
+            "{} is not a directory",
             path.display()
         ))),
         Err(error) => Err(ControlError::Invalid(format!(
-            "workspace {}: {error}",
+            "{}: {error}",
             path.display()
         ))),
     }

@@ -956,6 +956,13 @@ async fn http_refuses_what_its_tokens_do_not_allow() {
     )
     .await;
 
+    let outside_project = call(
+        &write,
+        "new",
+        json!({"workspace": sandbox.workspace, "agent": "lead", "projects": [outside], "prompt": "hello"}),
+    )
+    .await;
+    assert_eq!(outside_project, outside_new);
     assert_eq!(
         (statuses, listed, read_only_new, outside_new),
         (
