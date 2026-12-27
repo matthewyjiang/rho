@@ -20,6 +20,7 @@ mod cli_runtime;
 mod client_variables;
 mod clipboard;
 mod commands;
+mod commit_queue;
 mod compaction;
 mod compaction_metrics;
 mod config;

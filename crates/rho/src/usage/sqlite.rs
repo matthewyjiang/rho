@@ -1,6 +1,11 @@
-use rusqlite::params;
+use std::sync::Arc;
 
-use crate::sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy};
+use rusqlite::{params, Connection};
+
+use crate::{
+    commit_queue::CommitQueue,
+    sqlite_support::{OwnerOnlySqlite, ParentDirectoryPrivacy},
+};
 
 use super::{
     migrations::{self, EVENT_SCHEMA_VERSION},
@@ -12,6 +17,7 @@ use super::{
 #[derive(Clone, Debug)]
 pub struct SqliteUsageRecorder {
     pub(super) db: OwnerOnlySqlite,
+    pub(super) waiting: Arc<CommitQueue<UsageEvent, RecordOutcome>>,
 }
 
 impl SqliteUsageRecorder {
@@ -34,6 +40,7 @@ impl SqliteUsageRecorder {
     ) -> Result<Self, UsageLedgerError> {
         Ok(Self {
             db: OwnerOnlySqlite::open(path, parent_privacy, migrations::migrate)?,
+            waiting: Arc::default(),
         })
     }
 
@@ -45,19 +52,29 @@ impl SqliteUsageRecorder {
 
 impl UsageRecorder for SqliteUsageRecorder {
     fn record(&self, event: &UsageEvent) -> Result<RecordOutcome, UsageLedgerError> {
-        let step_index = sqlite_integer("step_index", event.step_index)?;
-        let attempt_index = sqlite_integer("attempt_index", event.attempt_index)?;
-        let input_tokens = sqlite_integer("input_tokens", event.usage.input_tokens)?;
-        let output_tokens = sqlite_integer("output_tokens", event.usage.output_tokens)?;
-        let cache_read_tokens = sqlite_integer("cache_read_tokens", event.usage.cache_read_tokens)?;
-        let cache_write_tokens =
-            sqlite_integer("cache_write_tokens", event.usage.cache_write_tokens)?;
-        let total_tokens = sqlite_integer("total_tokens", event.usage.total_tokens)?;
-        let cost_usd_micros = sqlite_integer("cost_usd_micros", event.usage.cost_usd_micros)?;
+        self.waiting
+            .write(self.db.writer(), event.clone(), insert)
+            .map_err(|error| {
+                error
+                    .downcast()
+                    .unwrap_or_else(UsageLedgerError::SharedWrite)
+            })
+    }
+}
 
-        self.db.with_immediate_transaction(|transaction| {
-            let changed = transaction.execute(
-                "INSERT OR IGNORE INTO usage_events (
+pub(super) fn insert(event: &UsageEvent, connection: &Connection) -> anyhow::Result<RecordOutcome> {
+    let step_index = sqlite_integer("step_index", event.step_index)?;
+    let attempt_index = sqlite_integer("attempt_index", event.attempt_index)?;
+    let input_tokens = sqlite_integer("input_tokens", event.usage.input_tokens)?;
+    let output_tokens = sqlite_integer("output_tokens", event.usage.output_tokens)?;
+    let cache_read_tokens = sqlite_integer("cache_read_tokens", event.usage.cache_read_tokens)?;
+    let cache_write_tokens = sqlite_integer("cache_write_tokens", event.usage.cache_write_tokens)?;
+    let total_tokens = sqlite_integer("total_tokens", event.usage.total_tokens)?;
+    let cost_usd_micros = sqlite_integer("cost_usd_micros", event.usage.cost_usd_micros)?;
+
+    let changed = connection
+        .execute(
+            "INSERT OR IGNORE INTO usage_events (
                     event_id, schema_version, occurred_at_ms, session_id, parent_session_id,
                     run_id, step_index, attempt_index, workspace_path, provider, model,
                     purpose, request_outcome, input_tokens, output_tokens, cache_read_tokens,
@@ -66,36 +83,35 @@ impl UsageRecorder for SqliteUsageRecorder {
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                     ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20
                  )",
-                params![
-                    event.event_id,
-                    EVENT_SCHEMA_VERSION,
-                    event.occurred_at_ms,
-                    event.session_id,
-                    event.parent_session_id,
-                    event.run_id,
-                    step_index,
-                    attempt_index,
-                    event.workspace_path,
-                    event.provider,
-                    event.model,
-                    event.purpose,
-                    event.outcome.as_str(),
-                    input_tokens,
-                    output_tokens,
-                    cache_read_tokens,
-                    cache_write_tokens,
-                    total_tokens,
-                    cost_usd_micros,
-                    event.rho_version,
-                ],
-            )?;
-            Ok(if changed == 1 {
-                RecordOutcome::Inserted
-            } else {
-                RecordOutcome::Duplicate
-            })
-        })
-    }
+            params![
+                event.event_id,
+                EVENT_SCHEMA_VERSION,
+                event.occurred_at_ms,
+                event.session_id,
+                event.parent_session_id,
+                event.run_id,
+                step_index,
+                attempt_index,
+                event.workspace_path,
+                event.provider,
+                event.model,
+                event.purpose,
+                event.outcome.as_str(),
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                total_tokens,
+                cost_usd_micros,
+                event.rho_version,
+            ],
+        )
+        .map_err(UsageLedgerError::from)?;
+    Ok(if changed == 1 {
+        RecordOutcome::Inserted
+    } else {
+        RecordOutcome::Duplicate
+    })
 }
 
 pub(super) fn sqlite_integer(

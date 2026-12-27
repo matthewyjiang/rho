@@ -31,6 +31,9 @@ pub enum UsageLedgerError {
     Io(#[from] std::io::Error),
     #[error("usage ledger SQLite operation failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// The transaction this write shared with others failed as a whole.
+    #[error("usage ledger write failed: {0:#}")]
+    SharedWrite(anyhow::Error),
     #[error("usage field {field} value {value} exceeds SQLite's signed integer range")]
     IntegerOverflow { field: &'static str, value: u64 },
     #[error("usage ledger schema version {found} is newer than supported version {supported}")]
