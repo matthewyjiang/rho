@@ -16,6 +16,8 @@ use crate::{
 /// One bounded action or assertion inside a scenario.
 #[derive(Clone, Debug)]
 pub enum Step {
+    /// Names what follows, and is where `--shots` takes its pictures. See
+    /// [`PtyHarness::set_phase`].
     Phase(&'static str),
     WaitText {
         text: &'static str,

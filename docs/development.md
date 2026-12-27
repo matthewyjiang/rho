@@ -333,7 +333,7 @@ cargo run -p rho-tui-pty --bin rho-pty-scenario -- --bin target/debug/rho --timi
 
 `--timing` records wait latency samples. For first-frame paint, compare the named `wait_for_text:rho` sample rather than mixed p50/p95/p99 across unrelated waits. Do not treat those milliseconds as a CI budget.
 
-Failure artifacts default to a temp directory (or `--artifacts <dir>`). Successful runs do not retain artifacts.
+Failure artifacts default to a temp directory (or `--artifacts <dir>`). Successful runs do not retain artifacts. `--shots <dir>` writes an SVG picture of the screen at the end of each phase, whether the scenario passes or not.
 
 ### Docs site
 

@@ -4,12 +4,13 @@
 //!   cargo run -p rho-tui-pty --bin rho-pty-scenario -- startup_stream_exit
 //!   cargo run -p rho-tui-pty --bin rho-pty-scenario -- --list
 //!   cargo run -p rho-tui-pty --bin rho-pty-scenario -- --timing startup_stream_exit
+//!   cargo run -p rho-tui-pty --bin rho-pty-scenario -- --shots <dir> todo_card
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use rho_tui_pty::{all_scenarios, run_named, ScenarioRunner};
+use rho_tui_pty::{all_scenarios, run_named, shots, ScenarioRunner};
 
 #[derive(Debug, Parser)]
 #[command(name = "rho-pty-scenario", about = "Run a Rho TUI PTY scenario")]
@@ -32,6 +33,11 @@ struct Args {
     /// Directory for failure artifacts.
     #[arg(long)]
     artifacts: Option<PathBuf>,
+
+    /// Write an SVG picture of the screen at the end of each phase to this
+    /// new or empty directory.
+    #[arg(long, conflicts_with = "smoke")]
+    shots: Option<PathBuf>,
 
     /// Override the Rho binary path.
     #[arg(long)]
@@ -86,6 +92,13 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
+    if let Some(dir) = &args.shots {
+        if let Err(error) = shots::start(dir) {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    }
+
     let mut failed = 0usize;
     for name in names {
         match run_named(&runner, &name) {
@@ -105,6 +118,18 @@ fn main() -> ExitCode {
                 failed += 1;
                 eprintln!("FAIL {name}\n{error:#}");
             }
+        }
+    }
+
+    match shots::finish() {
+        Ok(paths) => {
+            for path in paths {
+                println!("wrote {}", path.display());
+            }
+        }
+        Err(error) => {
+            failed += 1;
+            eprintln!("error: {error:#}");
         }
     }
 

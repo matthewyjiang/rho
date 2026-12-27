@@ -4,6 +4,7 @@
 //! - [`pty`]: spawn a binary in a pseudo-terminal, inject input, resize, drain
 //! - [`screen`]: reconstruct the visible terminal via a VT parser
 //! - [`svg`]: render a reconstructed screen to a static SVG proof plate
+//! - [`shots`]: write a picture of each scenario phase
 //! - [`harness`]: high-level waits, assertions, and failure artifacts
 //! - [`scenario`]: named scripted flows over the fixture matrix
 //!
@@ -23,6 +24,7 @@ pub mod pty;
 pub mod scenario;
 pub mod scenarios;
 pub mod screen;
+pub mod shots;
 pub mod svg;
 pub mod timing;
 
