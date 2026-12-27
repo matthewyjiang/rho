@@ -177,7 +177,7 @@ Notes:
 
 - `shell` resolves at bind time to the platform shell (`bash` or `powershell`) when that capability is available
 - an unknown name makes the file invalid
-- the list is a limit, not a requirement: a listed tool that a session can't have, such as `agent` with `--no-subagents`, is left out, and the log names it
+- the list is a limit, not a requirement: a listed tool that a session can't have, such as `agent` with `--no-subagents`, is left out. What the launch flags or the agent's role take away is logged at `info`: in the daemon's log, or on stderr of a `rho run` with `RHO_LOG=info`
 - delegated agents never receive `agent` / `agents` / `advisor` / `workflow`
 - `questionnaire` is offered on delegated Rho runs when a parent session can answer
 - `ui` is offered only to a daemon session whose client draws [surfaces](/tools-workspace#surfaces), never to a delegated run

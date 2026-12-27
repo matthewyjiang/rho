@@ -425,14 +425,13 @@ impl AgentExecutor {
         model_override: Option<&str>,
     ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
-        let capabilities = AgentCapabilities::all_host_tools();
-        // web_search is gated after bind against the agent provider/model.
         let parent_answers_questions = self.host_input.is_bound();
         let bound = AgentBinder::bind_with_credentials(
             definition,
             AgentInvocation {
                 role: AgentRole::Delegated,
-                available_tools: capabilities,
+                // `web_search` is gated after bind against the agent's model.
+                available_tools: AgentCapabilities::all_host_tools(),
             },
             &config,
             model_override.map(super::agent_binding::ModelOverride::Reference),
@@ -842,7 +841,7 @@ struct BoundLaunchRequest {
     persistence: SessionPersistence,
     output_file: PathBuf,
     /// Whether a parent session listens for this child's questionnaires.
-    /// `false` removes the capability before bind.
+    /// `false` makes session assembly leave the tool out.
     parent_answers_questions: bool,
     /// Parent session that can receive this child's notices, when one is
     /// listening. `None` withholds both child notice tools.
