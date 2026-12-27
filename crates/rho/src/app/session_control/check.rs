@@ -15,6 +15,7 @@ use super::{
     answer::{by_choice_values, not_open, Answerer},
     canonical,
     dispatch::parse_arguments,
+    elsewhere,
     lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
     router::{starts_nothing_there, MachineError, Routed, Target},
@@ -192,12 +193,7 @@ impl SessionControl {
                     // folders it lets this machine use and those the
                     // caller reaches there, which it is held to here first.
                     (Asked::Named(workspace), Target::Peer(_)) => {
-                        if !crate::paths::is_plain_absolute(workspace) {
-                            return Err(ControlError::Invalid(format!(
-                                "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
-                                workspace.display()
-                            )));
-                        }
+                        let workspace = elsewhere(workspace)?;
                         caller.on(&target).grant.reach(workspace)?;
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
