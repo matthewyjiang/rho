@@ -174,8 +174,19 @@ pub(super) fn open_spelled(session_root: &Path) -> anyhow::Result<OpenIndex> {
         spelling: Arc::new(RootSpelling::of(session_root)),
         saves: Arc::default(),
     };
-    // A racing opener may have won; keep its connection so every caller shares one.
+    // A racing opener may have won, or the root is open under another name of
+    // it. Keep that connection, so every caller shares one: a save waits for
+    // it, but loses its row when another holds the write lock too long.
     let mut connections = connections.lock().expect("session index cache poisoned");
+    let root = opened.spelling.stored_root();
+    let same = |open: &&OpenIndex| open.spelling.stored_root() == root;
+    let opened = match connections.values().find(same) {
+        Some(open) => OpenIndex {
+            spelling: Arc::clone(&opened.spelling),
+            ..open.clone()
+        },
+        None => opened,
+    };
     Ok(connections.entry(path).or_insert(opened).clone())
 }
 

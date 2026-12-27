@@ -10,13 +10,18 @@ use std::{
     collections::HashMap,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{self, AtomicBool},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 use super::{
     folder_check::{self, Presence},
     index,
     layout::session_dir_in_root,
-    session_root, Session, SessionSummary, SessionTarget,
+    person_facing, session_root, Session, SessionSummary, SessionTarget,
 };
 
 /// Sessions per page unless a caller asks for another size. Zed's thread
@@ -57,7 +62,8 @@ pub(crate) enum CatalogError {
 /// none are, as it may be a symlink to a workspace that has some.
 /// `pruned` gives, by session id, the workspaces whose worktree the daemon
 /// removed and adds back on attach: without `cwd`, their sessions are listed
-/// too. Blocking: reads SQLite and walks session directories.
+/// too. Reads the index only: what no save wrote there is listed once
+/// [`reconcile_behind`] ended. Blocking.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
@@ -66,6 +72,87 @@ pub(crate) fn list(
 ) -> Result<CatalogPage, CatalogError> {
     let root = session_root().map_err(CatalogError::Store)?;
     list_in_root(&root, cwd, cursor, limit, pruned)
+}
+
+/// The least rest between two looks of [`reconcile_behind`].
+const REST: Duration = Duration::from_secs(60);
+
+/// Brings the index in line with the files on disk, for what no save wrote, on
+/// a thread of its own: it looks at every session. One at a time, and then not
+/// for ten times as long as that took, or [`REST`], so that a slow disk is not
+/// read all day; but at once after a save here could not write its row.
+pub(crate) fn reconcile_behind() {
+    static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+    let reconcile = || {
+        let root = session_root();
+        let done = root
+            .and_then(|root| reconcile_when_due(&root, &DUE, &index::ROW_MISSED, Instant::now()));
+        if let Err(error) = done {
+            tracing::warn!("could not bring the session index in line: {error:#}");
+        }
+    };
+    let thread = std::thread::Builder::new().name("session-index".into());
+    if let Err(error) = thread.spawn(reconcile) {
+        tracing::warn!("could not start to bring the session index in line: {error}");
+    }
+}
+
+fn reconcile_when_due(
+    root: &Path,
+    due: &Mutex<Option<Instant>>,
+    row_missed: &AtomicBool,
+    now: Instant,
+) -> anyhow::Result<()> {
+    // Opened, the index would be made, also under `--no-save`; a list fills it.
+    if !index::database_path(root).exists() {
+        return Ok(());
+    }
+    let Ok(mut due) = due.try_lock() else {
+        return Ok(());
+    };
+    if !row_missed.swap(false, atomic::Ordering::Relaxed) && due.is_some_and(|due| now < due) {
+        return Ok(());
+    }
+    // Also when it fails.
+    *due = Some(now + REST);
+    let began = Instant::now();
+    if !index::fill(root)? {
+        index::reconcile_all_workspaces(root)?;
+    }
+    let took = began.elapsed();
+    *due = Some(now + took + REST.max(took * 10));
+    Ok(())
+}
+
+/// The session [`list`] lists first of those saved under exactly `id`, by its
+/// row; without one, once the index is in line with the files on disk.
+/// Blocking.
+pub(crate) fn find(id: &str) -> Result<Option<SessionSummary>, CatalogError> {
+    let root = session_root().map_err(CatalogError::Store)?;
+    find_in_root(&root, id).map_err(CatalogError::Store)
+}
+
+/// The title in the row of session `id`, saved in `cwd`. Blocking.
+pub(crate) fn title(cwd: &Path, id: &str) -> anyhow::Result<Option<String>> {
+    index::title(&session_root()?, cwd, id)
+}
+
+fn find_in_root(root: &Path, id: &str) -> anyhow::Result<Option<SessionSummary>> {
+    let rows = || -> anyhow::Result<Vec<_>> {
+        let mut rows = index::summaries_matching_id_prefix(root, id)?;
+        // One without messages may lack a save whose row was lost.
+        rows.retain(|row| row.id == id && row.has_messages());
+        Ok(rows)
+    };
+    let mut saved = rows()?;
+    if saved.is_empty() {
+        index::reconcile_all_workspaces(root)?;
+        saved = rows()?;
+    }
+    person_facing::keep(root, &mut saved);
+    retain_listable(&mut saved, /*pruned*/ &HashMap::new());
+    let first = page(saved, /*after*/ None, NonZeroUsize::MIN);
+    Ok(first.sessions.into_iter().next())
 }
 
 /// The id of the newest session [`list`] lists for workspace `cwd`. It
@@ -139,11 +226,47 @@ fn list_in_root(
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    Ok(page(
-        listable_in_root(root, cwd, pruned)?,
-        after.as_ref(),
-        limit,
-    ))
+    // Without an index, a workspace's transcripts are still listed.
+    let summaries = first_listable(root, cwd, after.as_ref(), limit, pruned).or_else(|error| {
+        tracing::warn!(%error, "could not list sessions by their rows");
+        listable_in_root(root, cwd, pruned)
+    })?;
+    Ok(page(summaries, after.as_ref(), limit))
+}
+
+/// The sessions the catalog lists after `after`, newest first, by their rows:
+/// more than `limit` where there are, for [`page`] to tell that a page follows.
+fn first_listable(
+    root: &Path,
+    cwd: Option<&Path>,
+    after: Option<&Cursor<'_>>,
+    limit: NonZeroUsize,
+    pruned: &HashMap<String, PathBuf>,
+) -> Result<Vec<SessionSummary>, CatalogError> {
+    let cwd = match cwd.map(|cwd| saved_as(root, cwd)).transpose()? {
+        Some(None) => return Ok(Vec::new()),
+        Some(cwd) => cwd,
+        None => None,
+    };
+    let wanted = limit.get().saturating_add(1);
+    let mut after = after.map(|at| (at.updated_at, at.id.to_string(), at.cwd.to_string()));
+    let mut listed = Vec::new();
+    loop {
+        let mut rows = index::newest_rows(root, cwd.as_deref(), after.as_ref(), wanted)
+            .map_err(CatalogError::Store)?;
+        let is_last = rows.len() < wanted;
+        after = rows.last().map(|row| {
+            let cwd = row.cwd.to_string_lossy().into_owned();
+            (row.updated_at, row.id.clone(), cwd)
+        });
+        person_facing::keep(root, &mut rows);
+        retain_listable(&mut rows, pruned);
+        let saved = rows.into_iter().filter(|row| row.path.exists());
+        listed.extend(saved.take(wanted - listed.len()));
+        if is_last || listed.len() >= wanted {
+            return Ok(listed);
+        }
+    }
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
@@ -167,7 +290,15 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
     let Some(cwd) = cwd else {
         return Session::list_all_in_root(root).map_err(CatalogError::Store);
     };
-    // In the form a session's workspace is saved under.
+    match saved_as(root, cwd)? {
+        Some(cwd) => Session::list_in_root(root, &cwd).map_err(CatalogError::Store),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Workspace `cwd` in the form its sessions are saved under; `None` when none
+/// can be.
+fn saved_as(root: &Path, cwd: &Path) -> Result<Option<PathBuf>, CatalogError> {
     let presence = folder_check::look_at(cwd);
     let saved_as = match presence {
         Presence::Here => crate::paths::canonicalize(cwd).ok(),
@@ -176,14 +307,12 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
     };
     match saved_as {
         // Listing would create the directory.
-        Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => {
-            Session::list_in_root(root, &cwd).map_err(CatalogError::Store)
-        }
+        Some(cwd) if session_dir_in_root(root, &cwd).is_dir() => Ok(Some(cwd)),
         Some(_) if presence == Presence::Unknown => Err(CatalogError::Store(anyhow::anyhow!(
             "could not look at {}, so the sessions saved in it are not known",
             cwd.display()
         ))),
-        Some(_) | None => Ok(Vec::new()),
+        Some(_) | None => Ok(None),
     }
 }
 

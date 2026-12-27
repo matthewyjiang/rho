@@ -102,6 +102,7 @@ impl Sessions {
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
+        catalog::reconcile_behind();
         let seen = self
             .jobs
             .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));

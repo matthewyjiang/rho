@@ -439,11 +439,9 @@ impl SessionControl {
                 Some(job) => catalog::titles(&reached, [(session, job.workspace.as_path())])
                     .await
                     .remove(session),
-                None => catalog::scan(&reached, /*cwd*/ None, |saved| {
-                    (&saved.session == session).then_some(saved.title)
-                })
-                .await?
-                .flatten(),
+                None => catalog::find(&reached, session)
+                    .await?
+                    .and_then(|(title, _)| title),
             };
             reached.heard(session, title.clone(), state);
             Ok::<_, ControlError>((title, state))
@@ -880,14 +878,12 @@ async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, Co
             project: job.project().to_path_buf(),
         });
     }
-    catalog::scan(daemon, /*cwd*/ None, |saved| {
-        (&saved.session == session).then(|| Place {
-            workspace: saved.cwd.clone(),
-            project: saved.cwd,
-        })
-    })
-    .await?
-    .ok_or_else(|| {
+    let saved = catalog::find(daemon, session).await?;
+    let place = saved.map(|(_, cwd)| Place {
+        workspace: cwd.clone(),
+        project: cwd,
+    });
+    place.ok_or_else(|| {
         let shown = Routed {
             target: daemon.target(),
             session: session.clone(),

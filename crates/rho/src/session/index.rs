@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::MutexGuard;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    MutexGuard,
+};
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
@@ -21,14 +24,14 @@ use connection::{open_spelled, OpenIndex};
 #[path = "index_list.rs"]
 mod list;
 pub(super) use list::{
-    child_summaries, list_all_sessions, summaries_matching_id_prefix, workplace,
+    child_summaries, list_all_sessions, newest_rows, summaries_matching_id_prefix, workplace,
 };
 #[path = "index_paths.rs"]
 mod paths;
 pub(super) use paths::RootSpelling;
 #[path = "index_reconcile.rs"]
 mod reconcile;
-pub(super) use reconcile::{reconcile_all_workspaces, sync_workspace, IndexKey};
+pub(super) use reconcile::{fill, reconcile_all_workspaces, sync_workspace, IndexKey};
 #[path = "index_saves.rs"]
 mod saves;
 use saves::SavedRow;
@@ -181,13 +184,18 @@ fn still_saved<T>(
 ) -> Vec<T> {
     drop(connection);
     #[cfg(test)]
+    before_file_check();
+    found.retain(|item| path(item).exists());
+    found
+}
+
+#[cfg(test)]
+fn before_file_check() {
     BEFORE_FILE_CHECK.with(|hook| {
         if let Some(hook) = &*hook.borrow() {
             hook();
         }
     });
-    found.retain(|item| path(item).exists());
-    found
 }
 
 #[cfg(test)]
@@ -219,7 +227,7 @@ fn sync_session_file_with_hook(
     // Check staleness under the lock, then release it before the expensive
     // transcript parse so other index operations are not blocked during I/O.
     let (file_size, file_mtime) = session_file_stats(path);
-    let followed = FollowingRows::now().contains(session_root, &workspace_key, &id);
+    let followed = FollowingRows::now().contains(index.spelling.stored_root(), &workspace_key, &id);
     let needs_sync = {
         let connection = index.db.lock().expect("session index connection poisoned");
         !indexed_file(&connection, &workspace_key, &id)?.is_some_and(|indexed| {
@@ -329,8 +337,13 @@ pub(super) fn set_title(
 
 /// Returns the stored title for an exact session id in a workspace, if any.
 pub(super) fn title(session_root: &Path, cwd: &Path, id: &str) -> anyhow::Result<Option<String>> {
-    let connection = open_index(session_root)?;
-    let connection = connection
+    // Opened, it would be made, also under `--no-save`.
+    if !database_path(session_root).exists() {
+        return Ok(None);
+    }
+    let index = open_spelled(session_root)?;
+    let connection = index
+        .reader
         .lock()
         .expect("session index connection poisoned");
     let title = connection
@@ -385,17 +398,27 @@ fn update_title(
     Ok(updated)
 }
 
+/// Whether a save here could not write its row since this was last cleared: a
+/// reconcile is due.
+pub(super) static ROW_MISSED: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn record_snapshot_record(
     session: &Session,
     record: &SessionIndexRecord,
 ) -> anyhow::Result<()> {
-    let index = open_spelled(&session.session_root)?;
-    let row = SavedRow {
-        stored_path: index.spelling.to_stored(&session.path).into_owned(),
-        workspace_key: session.workspace_key.clone(),
-        record: record.clone(),
+    let save = || {
+        let index = open_spelled(&session.session_root)?;
+        let row = SavedRow {
+            stored_path: index.spelling.to_stored(&session.path).into_owned(),
+            workspace_key: session.workspace_key.clone(),
+            record: record.clone(),
+        };
+        index.saves.save(&index.db, row)
     };
-    index.saves.save(&index.db, row)
+    save().inspect_err(|error| {
+        ROW_MISSED.store(true, Ordering::Relaxed);
+        tracing::warn!(session = %session.id, "could not write a session's row: {error:#}");
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]

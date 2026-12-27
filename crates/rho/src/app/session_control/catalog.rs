@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use rho_protocol::{
@@ -13,7 +13,7 @@ use rho_protocol::{
 };
 
 use super::{router::Reached, ControlError};
-use crate::app::daemon_client::DaemonError;
+use crate::{app::daemon_client::DaemonError, session::catalog};
 
 /// The catalog page a walk asks for: the daemon's largest
 /// (`rho/session/list` refuses more than 1000).
@@ -23,7 +23,7 @@ const PAGE: u32 = 1000;
 /// without one, newest first, until `visit` answers with a value; `None`
 /// when it never did. Each page is one request, for which the daemon reads
 /// its index of those sessions again.
-pub(super) async fn scan<T>(
+async fn scan<T>(
     daemon: &Reached<'_>,
     cwd: Option<&Path>,
     mut visit: impl FnMut(SessionSummary) -> Option<T>,
@@ -47,12 +47,35 @@ pub(super) async fn scan<T>(
     }
 }
 
+/// The title and workspace of saved session `session`; `None` when the catalog
+/// lists none of that id. On this machine by the session's own row, or its
+/// file: a list has neither one whose row was never written.
+pub(super) async fn find(
+    daemon: &Reached<'_>,
+    session: &SessionId,
+) -> Result<Option<(Option<String>, PathBuf)>, ControlError> {
+    if let Reached::Local(_) = daemon {
+        let id = session.as_str().to_owned();
+        let found = tokio::task::spawn_blocking(move || anyhow::Ok(catalog::find(&id)?)).await;
+        match found.map_err(anyhow::Error::from).flatten() {
+            Ok(Some(saved)) => return Ok(Some((saved.title, saved.cwd))),
+            // Only the daemon knows whose worktree it removed and adds back.
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, %session, "could not look a session up"),
+        }
+    }
+    scan(daemon, /*cwd*/ None, |saved| {
+        (&saved.session == session).then_some((saved.title, saved.cwd))
+    })
+    .await
+}
+
 /// The saved titles of the `wanted` sessions that have one, each named
-/// with the workspace it is saved in. Asks each workspace's catalog, so a
-/// title never comes from another workspace's session of the same id, and
-/// a session the catalog does not list, as one with nothing saved is not,
-/// costs a walk of its own workspace's sessions only. Those it could not
-/// read are left out, and logged.
+/// with the workspace it is saved in, so a title never comes from another
+/// workspace's session of the same id. Those it could not read are left out,
+/// and logged. On this machine it reads their rows. A linked one it asks for
+/// each workspace's catalog, where a session the catalog does not list, as one
+/// with nothing saved is not, costs a walk of its own workspace's sessions.
 //
 // One request a workspace, unless one holds over `PAGE` sessions. Measured
 // on a workstation's store of 505 sessions in 55 workspaces: `rho sessions
@@ -62,6 +85,23 @@ pub(super) async fn titles<'a>(
     daemon: &Reached<'_>,
     wanted: impl IntoIterator<Item = (&'a SessionId, &'a Path)>,
 ) -> HashMap<SessionId, String> {
+    if let Reached::Local(_) = daemon {
+        let wanted: Vec<_> = wanted
+            .into_iter()
+            .map(|(session, cwd)| (session.clone(), cwd.to_path_buf()))
+            .collect();
+        let read = move || {
+            let titled = wanted.into_iter().filter_map(|(session, cwd)| {
+                let title = catalog::title(&cwd, session.as_str()).unwrap_or_else(|error| {
+                    tracing::warn!(%error, %session, "could not read a session's title");
+                    None
+                });
+                Some((session, title?))
+            });
+            titled.collect()
+        };
+        return tokio::task::spawn_blocking(read).await.unwrap_or_default();
+    }
     let mut workspaces: HashMap<&Path, HashSet<&SessionId>> = HashMap::new();
     for (session, workspace) in wanted {
         workspaces.entry(workspace).or_default().insert(session);
