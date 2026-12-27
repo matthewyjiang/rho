@@ -35,7 +35,15 @@ async fn has_sandbox() -> bool {
 async fn ran(limits: Limits, script: &str, folders: &[&Path]) -> (String, bool) {
     let folders = folders.iter().map(|folder| folder.to_path_buf()).collect();
     let cancellation = RunCancellation::default();
-    match run_within(limits, script, folders, 64_000, &cancellation).await {
+    match run_within(
+        limits,
+        script,
+        folders,
+        /*max_output_bytes*/ 64_000,
+        &cancellation,
+    )
+    .await
+    {
         Ok(run) => (run.text().to_owned(), !run.is_failure()),
         Err(error) => (error.to_string(), false),
     }
@@ -392,7 +400,13 @@ async fn ends_all_it_started() {
     let cancelled = format!("{own}.5");
     let script = format!("setsid -f sleep {cancelled}; sleep {cancelled}");
     let cancellation = RunCancellation::default();
-    let run = run_within(LIMITS, &script, Vec::new(), 64_000, &cancellation);
+    let run = run_within(
+        LIMITS,
+        &script,
+        Vec::new(),
+        /*max_output_bytes*/ 64_000,
+        &cancellation,
+    );
     let cancel = async {
         until(|| sleeps(&cancelled)).await;
         cancellation.cancel();
