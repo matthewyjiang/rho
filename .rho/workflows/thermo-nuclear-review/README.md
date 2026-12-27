@@ -6,8 +6,8 @@ until it is merge ready.
 
 ## Graph
 
-0. `ship_preflight` - fails fast when `gh` auth, `bunx`/`npx`, or `timeout`
-   is missing, before any review agent runs
+0. `ship_preflight` - fails fast when `gh` auth or `timeout` is missing,
+   before any review agent runs
 1. `collect_context` - writes a git context pack to `target/thermo-nuclear-review/context.md`.
    It opens with an Intent section: the branch PR's title and body (when `gh`
    finds one) and the commit messages since the base. These author-controlled
@@ -34,17 +34,19 @@ until it is merge ready.
    - `babysit_unchanged` (after `no_changes`) - the branch may still have an
      open PR or commits outside the reviewed scope
 
-   The shepherd opens the PR if the branch has none, then follows the
-   `pr-watch` skill until the PR is approved with every required check green
-   and no open review thread. It never merges. With nothing to ship and no
-   PR, it reports `no_pr`. The two nodes share one definition; they are
-   separate only because a template cannot read a skipped node's output.
+   The shepherd opens the PR if the branch has none, then waits for its
+   checks with `gh pr checks --watch` and fixes what they and the reviews
+   find. It is done when the PR is approved with every required check green
+   and no open review thread. If only the approval is missing, it reports
+   `blocked` instead of waiting for a person. It never merges. With nothing
+   to ship and no PR, it reports `no_pr`. The two nodes share one definition;
+   they are separate only because a template cannot read a skipped node's
+   output.
 
-The shepherd pushes code and talks to GitHub, so it also needs the Pullfrog
-GitHub App on the repository (see the `pr-watch` skill). It only acts on
-review requests from verified repository owners, members, or collaborators,
-or from the Pullfrog and CodeRabbit apps; everything else goes to its
-`open_items`. Its node timeout is 6 hours.
+The shepherd pushes code and talks to GitHub. It only acts on review requests
+from verified repository owners, members, or collaborators, or from the
+Pullfrog and CodeRabbit apps; everything else goes to its `open_items`. Its
+node timeout is 6 hours.
 
 ## Result
 

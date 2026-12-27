@@ -150,8 +150,8 @@ def shepherd_node(name, after, situation):
             "Return exactly one JSON value matching your required schema.",
         ]),
         output = SHEPHERD,
-        # Review rounds wait on CI and humans. 6h is a tripwire well past a
-        # normal full CI run plus a few review rounds, under the 24h node cap.
+        # Review rounds wait on CI. 6h is a tripwire well past a normal full
+        # CI run plus a few review rounds, under the 24h node cap.
         timeout_seconds = 21600,
         max_output_bytes = 120000,
     )
@@ -325,10 +325,6 @@ def build(inputs):
         command = """set -euo pipefail
 command -v gh >/dev/null || { echo 'ship_preflight: gh is required' >&2; exit 1; }
 gh auth status
-if ! command -v bunx >/dev/null && ! command -v npx >/dev/null; then
-    echo 'ship_preflight: bunx or npx is required for pr-watch' >&2
-    exit 1
-fi
 command -v timeout >/dev/null || { echo 'ship_preflight: timeout is required for the foreground waiter' >&2; exit 1; }
 """,
         cwd = ".",
