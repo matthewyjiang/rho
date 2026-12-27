@@ -197,6 +197,33 @@ fn a_list_reads_only_the_index_once_it_was_filled() {
     assert_eq!([of_new_index, before, ids()], [known.clone(), known, all]);
 }
 
+// Covers: a home that moved, was listed there and moved back must not list
+// empty, though its index was filled under this name before.
+// Owner: session catalog
+#[cfg(unix)]
+#[test]
+fn a_home_that_moved_away_and_back_lists_its_sessions() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let [home, away] = ["home", "away"].map(|name| base.path().join(name));
+    let saved = saved_session(&home, &cwd);
+    let ids = |root: &Path| -> Vec<_> {
+        let page = list(root, None).unwrap();
+        page.sessions.into_iter().map(|row| row.id).collect()
+    };
+
+    let before = ids(&home);
+    std::fs::rename(&home, &away).unwrap();
+    let moved = ids(&away);
+    std::fs::rename(&away, &home).unwrap();
+
+    assert_eq!(
+        [before, moved, ids(&home)],
+        [(); 3].map(|()| vec![saved.clone()])
+    );
+}
+
 // Covers: a page must not offer a session whose file is gone, but show the next
 // one in its place; and a workspace is listed from its transcripts when the
 // index can't be read.

@@ -225,6 +225,11 @@ where
                 deletes.push(key.clone());
             }
         }
+        // Rows name one root. A home that moved away and back must be filled anew.
+        transaction.execute(
+            "delete from filled where root <> ?1",
+            [session_root.to_str()],
+        )?;
         apply_reconciliation_transaction(transaction, &upserts, &deletes)?;
         drop(connection);
         // A save elsewhere asks for the lock now and then, so it would miss a
