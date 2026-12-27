@@ -140,7 +140,12 @@ fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
         ));
     }
     if !names.is_empty() {
-        text.push_str(" Use these for them:\n");
+        let named = if served.left_out.is_empty() {
+            "them"
+        } else {
+            "the others"
+        };
+        text.push_str(&format!(" Use these for {named}:\n"));
     }
     text.push('\n');
     for (rho, here) in names {
