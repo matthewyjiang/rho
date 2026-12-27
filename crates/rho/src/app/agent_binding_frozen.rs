@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{
     acp::{frozen_antigravity_runtime, frozen_devin_runtime, frozen_kiro_runtime},
-    AgentBinder, AgentRole, BoundAgent, BoundRuntime,
+    remove_tools_beyond, AgentBinder, AgentRole, BoundAgent, BoundRuntime,
 };
 use crate::{
     agent::{

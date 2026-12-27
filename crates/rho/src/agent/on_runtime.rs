@@ -221,8 +221,8 @@ pub(crate) enum SessionAge {
 /// A user's own agent on another runtime than rho's runs no session: only
 /// the `agent` tool runs it. Claude Code runs any agent of rho's that adds
 /// instructions to rho's prompt and names no model of its own, without the
-/// tools it lists that it can't have there. Rho's loop and the other runtimes run only
-/// their own.
+/// tools it lists that it can't have there. Rho's loop and the other runtimes
+/// run only their own.
 pub(crate) fn on_runtime(
     definition: &AgentDefinition,
     runtime: AgentRuntime,

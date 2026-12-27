@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    agent::{AgentOrigin, PromptPolicy, ToolCapability, BUILTIN_TOOL_CAPABILITIES},
+    agent::{AgentOrigin, PromptPolicy, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
     config::{provider_auths_with_credentials, AuthOrigin},
     sdk_config,

@@ -27,7 +27,7 @@ use crate::{
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {
-    AgentCapabilities::new(served_within(&Reach::ALL).collect())
+    AgentCapabilities::new(served_within(&[Reach::Commands, Reach::WebReads]).collect())
 }
 
 /// The reach of a Claude definition with `tools`.
