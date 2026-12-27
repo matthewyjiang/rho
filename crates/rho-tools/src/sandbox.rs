@@ -128,7 +128,7 @@ pub async fn unavailable() -> Option<String> {
         // Which the sandbox needs for its checkouts.
         // On some versions of Windows the shell starts there without its commands.
         if cfg!(windows) {
-            "$ErrorActionPreference = 'Stop'; [void](Get-ChildItem); git --version"
+            "try { [void](Get-ChildItem -ErrorAction Stop) } catch { [Console]::Error.WriteLine('PowerShell does not work in the sandbox of this version of Windows.'); exit 1 }; git --version"
         } else {
             "git --version"
         },
@@ -162,35 +162,17 @@ async fn run_within(
         command: command.to_owned(),
         projects,
         limits,
-        #[cfg(windows)]
-        scratch: scratch().ok_or_else(|| not_run("Your home folder isn't known"))?,
     };
-    let (helper, rho_is_there) = start(&request)?;
+    let (helper, _rho_is_there) = start(&request)?;
     let output = ProcessOutputLimits::new(max_output_bytes, Some(limits.time));
-    let ran = shell_process::run_command::<Guard>(
+    shell_process::run_command::<Guard>(
         helper,
         &output,
         cancellation.clone(),
         &mut |_| {},
         /*hand_over*/ None,
     )
-    .await;
-    drop(rho_is_there);
-    // The helper does it, unless this just ended that.
-    #[cfg(windows)]
-    let _ = tokio::task::spawn_blocking(move || limits::delete(&request.scratch)).await;
-    ran
-}
-
-/// A new folder for a command. Not in the one for temporary files: there Git
-/// can't write in the sandbox (microsoft/mxc#1676).
-#[cfg(windows)]
-fn scratch() -> Option<PathBuf> {
-    let set = std::env::var_os("RHO_HOME").filter(|set| !set.is_empty());
-    let rho = set.map(PathBuf::from);
-    let rho = rho.or_else(|| Some(crate::paths::home_dir()?.join(".rho")))?;
-    let name = uuid::Uuid::new_v4().to_string();
-    Some(std::path::absolute(rho).ok()?.join("sandbox").join(name))
+    .await
 }
 
 /// The helper for `request`, ready to start. It ends the command once what
@@ -211,10 +193,15 @@ fn start(request: &Request) -> Result<(Command, impl Sized), AppToolError> {
     Ok((helper, rho))
 }
 
+/// Rho kills only the `cmd`, and the helper then ends the command and deletes
+/// its folder. Its path is no part of the line, where `cmd` could change it.
 #[cfg(windows)]
 fn command(_limits: Limits) -> std::io::Result<Command> {
-    let mut helper = Command::new(std::env::current_exe()?);
-    helper.arg(HELPER);
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default());
+    let mut helper = Command::new(windows.join(r"System32\cmd.exe"));
+    helper.raw_arg(format!(r#"/d /v:off /s /c ""%RHO_SANDBOX%" {HELPER}""#));
+    helper.env("RHO_SANDBOX", std::env::current_exe()?);
+    helper.current_dir(windows);
     Ok(helper)
 }
 
@@ -255,9 +242,6 @@ struct Request {
     command: String,
     projects: Vec<Project>,
     limits: Limits,
-    /// The command's folder. Rho picks it, to delete it if it ends the helper.
-    #[cfg(windows)]
-    scratch: PathBuf,
 }
 
 /// A Git project, and what of its Git data a command gets.

@@ -252,11 +252,11 @@ Everyone who can ask in the channel can have it run what they like. So each comm
 
 **It can read all the Git history of a shared project.** That includes other branches, commits you never pushed, files you deleted, your stashes, and anything you ever staged, even if you never committed it. So a password that was once in any of these can be read. The project's Git settings, hooks and logs are left out.
 
-Some projects can't be checked out: linked worktrees, submodules, repositories without a commit, those that take objects from another one (`git clone --shared`), partial clones that lack files, and those in Git's SHA-256 or reftable format. The bot is told which one is missing and why, and gets the others. In a checkout, submodules are empty and Git LFS files are only pointers.
+Some projects can't be checked out: linked worktrees, submodules, repositories without a commit, those that take objects from another one (`git clone --shared`), partial clones that lack files, on Windows those on a network drive, and those in Git's SHA-256 or reftable format. The bot is told which one is missing and why, and gets the others. In a checkout, submodules are empty and Git LFS files are only pointers.
 
 What a command prints can end up in the channel and, with [web access](#web-access) on too, in a search or a web address. A flaw in the system's kernel or in the sandbox could let a command out, so leave it off in a channel with people you don't trust.
 
-Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc), which sends nothing to Microsoft here. A second Rho process runs beside each command and ends it when Rho ends. On macOS, if something kills only that process, the command can go on without limits until it ends by itself, and its folder stays in your temporary folder.
+Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc), which sends nothing to Microsoft here. A second Rho process runs beside each command and ends it when Rho ends. On macOS, if something kills only that process, the command can go on without limits until it ends by itself, and its folder stays in your temporary folder. On Windows that ends the command too, but its folder stays in `.rho\sandbox`, which you can empty while no command runs.
 
 | | Needs |
 |---|---|

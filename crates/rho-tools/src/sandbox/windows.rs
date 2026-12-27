@@ -90,6 +90,9 @@ pub(super) fn policy(request: &Request, scratch: &Path) -> Result<ContainerReque
         ("PSModulePath".into(), format!(r"{shell}\Modules")),
         ("TEMP".into(), scratch.clone()),
         ("TMP".into(), scratch.clone()),
+        // The machine's own settings for Git can ask for LFS files, which are
+        // not here, or for other line ends.
+        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
     ]);
     let script = include_str!("checkout.ps1").replace("<checkouts>", &checkouts)
         + &crate::powershell::wrapped_command(&request.command);
@@ -121,7 +124,11 @@ pub(super) fn policy(request: &Request, scratch: &Path) -> Result<ContainerReque
 /// where they are, and returns their folder. Runs no Git, which would follow
 /// the project's settings. As `checkout.sh` does it.
 fn prepare(project: &Project, to: &Path) -> Result<PathBuf, String> {
-    let data = plain(&project.folder).join(".git");
+    let folder = plain(&project.folder);
+    if folder.file_name().is_none() || folder.starts_with(r"\\") {
+        return Err("It is a whole drive or on a network.".into());
+    }
+    let data = folder.join(".git");
     let has = |name: &str| project.data.iter().any(|path| path.ends_with(name));
     if !has("HEAD") || !has("objects") {
         return Err("Its Git data is elsewhere, as for a linked worktree or a submodule, or has links in it.".into());
@@ -136,7 +143,7 @@ fn prepare(project: &Project, to: &Path) -> Result<PathBuf, String> {
         fs::create_dir_all(git.join("objects/info"))?;
         let from = objects.to_string_lossy().replace('\\', "/");
         fs::write(git.join("objects/info/alternates"), from + "\n")?;
-        fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfilemode = false\n\tsymlinks = false\n\tignorecase = true\n")?;
+        fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfilemode = false\n\tsymlinks = false\n\tignorecase = true\n\tlongpaths = true\n")?;
         // `packed-refs` after `refs`, as Git moves branches from there to it.
         for name in ["HEAD", "shallow", "refs", "packed-refs"] {
             if has(name) {
@@ -145,7 +152,11 @@ fn prepare(project: &Project, to: &Path) -> Result<PathBuf, String> {
         }
         Ok(())
     };
-    fill().map_err(|error: io::Error| error.to_string())?;
+    fill().map_err(|error: io::Error| {
+        // Rather than a part of it, which would look like all.
+        let _ = fs::remove_dir_all(to);
+        error.to_string()
+    })?;
     Ok(objects)
 }
 
@@ -192,9 +203,16 @@ fn text(path: &Path) -> Result<String, String> {
     text.ok_or_else(|| format!("{} is not Unicode", path.display()))
 }
 
-/// `text` as PowerShell takes it literally.
-fn quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+/// `text` as PowerShell takes it literally. A typographic quote ends it too.
+pub(super) fn quoted(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for letter in text.chars() {
+        if matches!(letter, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(letter);
+        }
+        quoted.push(letter);
+    }
+    quoted + "'"
 }
 
 /// Gives the command an empty input instead of this process's, whose end is

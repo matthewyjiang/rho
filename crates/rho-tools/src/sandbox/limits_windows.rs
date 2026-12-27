@@ -3,7 +3,7 @@
 
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -25,12 +25,11 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{Limits, Request};
+use super::{helper::say, Limits, Request};
 use crate::{process_supervision::WindowsJob, shell_process::ProcessSupervisor, tool::ToolError};
 
-/// Rho's hold on the helper: none but to end it, which `run_command` does
-/// itself. In a job of Rho's the helper would end with Rho, before it could
-/// delete the command's folder.
+/// Rho's hold on the helper: none. In a job of Rho's the helper would end with
+/// Rho, before it could delete the command's folder.
 pub(super) struct Guard;
 
 impl ProcessSupervisor for Guard {
@@ -65,10 +64,13 @@ impl Watch {
     pub(super) fn new(request: &Request) -> Result<Self, String> {
         let port = hold(request.limits)
             .map_err(|error| format!("Windows can't limit its memory and processes: {error}"))?;
-        fs::create_dir_all(&request.scratch).map_err(|error| error.to_string())?;
+        let scratch = folders()
+            .ok_or("Your home folder isn't known")?
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&scratch).map_err(|error| error.to_string())?;
         Ok(Self {
             limits: request.limits,
-            scratch: request.scratch.clone(),
+            scratch,
             port,
         })
     }
@@ -108,9 +110,30 @@ impl Watch {
 }
 
 impl Drop for Watch {
+    /// Deletes the command's folder, following no links. Windows may take a
+    /// moment to let go of it after the command ended.
     fn drop(&mut self) {
-        delete(&self.scratch);
+        let end = Instant::now() + Duration::from_secs(5);
+        while fs::remove_dir_all(&self.scratch).is_err() && self.scratch.exists() {
+            if Instant::now() > end {
+                say(format_args!(
+                    "Its folder stayed: {}.",
+                    self.scratch.display()
+                ));
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
     }
+}
+
+/// Where the commands' folders are. Not with the temporary files: there Git
+/// can't write in the sandbox (microsoft/mxc#1676).
+pub(super) fn folders() -> Option<PathBuf> {
+    let set = std::env::var_os("RHO_HOME").filter(|set| !set.is_empty());
+    let rho = set.map(PathBuf::from);
+    let rho = rho.or_else(|| Some(crate::paths::home_dir()?.join(".rho")))?;
+    Some(std::path::absolute(rho).ok()?.join("sandbox"))
 }
 
 /// Puts this process in a job with `limits`, whose port it returns. Both stay
@@ -149,14 +172,5 @@ fn hold(limits: Limits) -> io::Result<HANDLE> {
             return Err(io::Error::last_os_error());
         }
         Ok(port)
-    }
-}
-
-/// Deletes a command's folder, following no links. Windows may take a moment
-/// to let go of it after the command ended.
-pub(super) fn delete(scratch: &Path) {
-    let end = Instant::now() + Duration::from_secs(5);
-    while fs::remove_dir_all(scratch).is_err() && scratch.exists() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(50));
     }
 }

@@ -1,3 +1,4 @@
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function CheckOut($name, $project) {
     git -C $name rev-parse --quiet --verify HEAD >$null 2>$null
     if ($LASTEXITCODE -eq 0) {
@@ -9,6 +10,8 @@ function CheckOut($name, $project) {
     }
     # Rather than a part of it, which would look like all.
     Remove-Item -Recurse -Force -LiteralPath $name
+    $why = "$why"
+    $why = $why.Substring(0, [Math]::Min(500, $why.Length))
     [Console]::Error.WriteLine("$project is not here, as it could not be checked out. $why")
 }
 <checkouts>

@@ -1,7 +1,7 @@
 //! As `sandbox_tests.rs`. CI's Windows has no such sandbox, so there they are
 //! ignored, and a change needs them run on a PC: see `docs/development.md`.
 
-use std::{fs, path::Path, process::Command as HostCommand};
+use std::{fs, os::windows::fs::OpenOptionsExt, path::Path, process::Command as HostCommand};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -63,7 +63,7 @@ async fn printed(script: &str, folders: &[&Path]) -> String {
 
 /// A folder beside those of the commands, resolved as a channel's are.
 fn shared() -> (TempDir, PathBuf) {
-    let beside = scratch().unwrap().parent().unwrap().with_extension("tests");
+    let beside = limits::folders().unwrap().with_extension("tests");
     fs::create_dir_all(&beside).unwrap();
     let folder = tempfile::tempdir_in(beside).unwrap();
     let path = folder.path().canonicalize().unwrap();
@@ -73,6 +73,9 @@ fn shared() -> (TempDir, PathBuf) {
 fn git(folder: &Path, arguments: &[&str]) {
     let run = HostCommand::new("git")
         .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        // Keeps `code` as it is, also where Git LFS is set up.
+        .args(["-c", "filter.lfs.clean=", "-c", "filter.lfs.process="])
+        .args(["-c", "filter.lfs.required=false"])
         .args(arguments)
         .current_dir(windows::plain(folder))
         .output()
@@ -80,12 +83,14 @@ fn git(folder: &Path, arguments: &[&str]) {
     assert!(run.status.success(), "git {arguments:?}: {run:?}");
 }
 
-/// A project in `folder` with one commit, whose file `code` says `code`.
+/// A project in `folder` with one commit, whose file `code` says `code`. Git
+/// LFS should have it, which Git for Windows asks for on most machines.
 fn project(folder: &Path, init: &[&str]) {
     fs::create_dir_all(folder).unwrap();
     git(folder, &[&["init", "--quiet"], init].concat());
     fs::write(folder.join("code"), "code\n").unwrap();
-    git(folder, &["add", "code"]);
+    fs::write(folder.join(".gitattributes"), "code filter=lfs\n").unwrap();
+    git(folder, &["add", "."]);
     git(folder, &["commit", "--quiet", "--message", "first"]);
 }
 
@@ -96,6 +101,22 @@ fn junction(at: &Path, to: &Path) {
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
+}
+
+// Covers: a project's name ends the text it is in, and no command runs.
+// Owner: `sandbox/windows.rs`
+#[test]
+fn powershell_takes_any_name_as_it_is() {
+    let name = "Matt\u{2019}s 'a\u{201a} $b `c \u{201b}\u{2018}";
+    let script = format!(
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); {}",
+        windows::quoted(name)
+    );
+    let said = HostCommand::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(said.stdout).unwrap().trim_end(), name);
 }
 
 // Covers: a command reads what its channel may not, or not what it may.
@@ -138,6 +159,7 @@ async fn reads_only_what_it_was_given() {
             "PSModulePath",
             "TEMP",
             "TMP",
+            "GIT_CONFIG_NOSYSTEM",
             "PSExecutionPolicyPreference",
         ];
         assert!(
@@ -167,12 +189,21 @@ async fn names_a_project_it_cannot_check_out() {
     project(&at("linked"), &[]);
     fs::rename(at("linked/.git"), at("moved")).unwrap();
     junction(&at("linked/.git"), &at("moved"));
+    project(&at("locked"), &[]);
+    let _locked = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .share_mode(0)
+        .open(at("locked/.git/refs/heads/locked"))
+        .unwrap();
     // As one whose name another has too.
     fs::create_dir_all(at("bad/good/.git")).unwrap();
 
     for (name, checkout) in [
         ("borrows", "good"),
         ("linked", "good"),
+        ("locked", "good"),
         ("no-commit", "good"),
         ("reftable", "good"),
         ("sha256", "good"),
@@ -325,8 +356,20 @@ async fn ends_all_it_started() {
     printed(&sleeper(&ended), &[]).await;
     until(|| !sleeps(&ended)).await;
 
+    // Each marks its folder, which has to go too.
+    let marked = |seconds: &str| {
+        let sleeper = sleeper(seconds);
+        format!("Set-Content {seconds} here; {sleeper}; Start-Sleep 60")
+    };
+    let folder_of = |seconds: &str| {
+        let all = fs::read_dir(limits::folders().unwrap()).unwrap();
+        let mut all = all.map(|folder| folder.unwrap().path());
+        all.find(|folder| folder.join(seconds).exists())
+    };
+
+    // As a session does it at a cancel, which doesn't wait for the tool.
     let cancelled = format!("{own}2");
-    let script = format!("{}; Start-Sleep 60", sleeper(&cancelled));
+    let script = marked(&cancelled);
     let cancellation = RunCancellation::default();
     let run = run_within(
         LIMITS,
@@ -335,30 +378,27 @@ async fn ends_all_it_started() {
         /*max_output_bytes*/ 64_000,
         &cancellation,
     );
-    let cancel = async {
-        until(|| sleeps(&cancelled)).await;
-        cancellation.cancel();
-    };
-    let (run, ()) = tokio::join!(run, cancel);
-    assert!(matches!(run, Err(AppToolError::Cancelled)), "{run:?}");
+    tokio::select! {
+        run = run => panic!("{run:?}"),
+        () = until(|| sleeps(&cancelled)) => {}
+    }
     until(|| !sleeps(&cancelled)).await;
+    until(|| folder_of(&cancelled).is_none()).await;
 
     // All that the helper sees of Rho's end is that of its input.
     let orphaned = format!("{own}3");
     let request = Request {
-        command: format!("{}; Start-Sleep 60", sleeper(&orphaned)),
+        command: marked(&orphaned),
         projects: Vec::new(),
         limits: LIMITS,
-        scratch: scratch().unwrap(),
     };
     let (mut helper, rho_is_there) = start(&request).unwrap();
     let mut helper = helper.spawn().unwrap();
     until(|| sleeps(&orphaned)).await;
-    assert!(request.scratch.exists());
+    let folder = folder_of(&orphaned).unwrap();
     drop(rho_is_there);
-    until(|| !sleeps(&orphaned)).await;
     helper.wait().await.unwrap();
-    assert!(!request.scratch.exists());
+    assert!(!sleeps(&orphaned) && !folder.exists());
 }
 
 /// Whether a process of this machine, one in a sandbox too, sleeps that long.
