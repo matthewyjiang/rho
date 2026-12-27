@@ -724,13 +724,15 @@ async fn open_runtime(
     // above (`acp_background::idle_delivery`). Likewise, only such a session
     // hears of the turns it starts in other sessions through session
     // control (see `peer_wake`), and takes triggers' runs.
-    // A session that answers in a channel has the channel's tools alone.
+    // A session that answers in a channel has the channel's tools alone, one
+    // of which reads pull requests.
+    let inbox = services.map(|services| services.pull_requests.inbox(&id, cwd));
     let mut peer_inbox = PeerInbox::default();
     peer_inbox.bots = services.map(|services| services.bots.clone());
     let (pull_requests, triggers, peer_sessions) = match background_wait {
-        _ if is_channel => (None, None, None),
+        _ if is_channel => (inbox, None, None),
         BackgroundWait::HostTurns => (
-            services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            inbox,
             services.map(|services| services.trigger_inbox(&id)),
             Some(peer_inbox),
         ),

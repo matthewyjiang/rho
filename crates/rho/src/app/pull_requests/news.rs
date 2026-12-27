@@ -526,12 +526,19 @@ fn snippet(body: &str) -> String {
     format!("{cut}...")
 }
 
-/// `body` with each closed `<!-- ... -->` replaced by a space.
-fn without_html_comments(body: &str) -> String {
+/// `body` with each closed `<!-- ... -->` replaced by a space, and cut at one
+/// left open at the start of a line, which hides the rest on the page.
+pub(super) fn without_html_comments(body: &str) -> String {
     let mut text = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(start) = rest.find("<!--") {
         let Some(end) = rest[start + 4..].find("-->") else {
+            let mut open = rest.match_indices("<!--").map(|(at, _)| at);
+            let hides = open.find(|at| {
+                let indent = rest[..*at].rsplit('\n').next().unwrap_or_default();
+                indent.len() <= 3 && indent.trim_start_matches(' ').is_empty()
+            });
+            rest = &rest[..hides.unwrap_or(rest.len())];
             break;
         };
         text.push_str(&rest[..start]);

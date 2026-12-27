@@ -117,6 +117,7 @@ In a channel, the bot can only:
 
 - read the folders you added, and the channel's own in `~/.rho/bot`
 - look up its own conversation there
+- read the [pull requests](#pull-requests) of the projects you added
 - post in that channel: 5 messages in a turn, with the rest of a long one in a file
 - react once in a turn, with a standard emoji, to the message that @ed it
 - change its [memory](#what-it-remembers)
@@ -164,6 +165,17 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 - That machine has to let this one start sessions, and in that folder (`rho machines allow`).
 - While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
 - The bot can't look at pictures there.
+
+## Pull requests
+
+When you share a Git project with a channel, the bot can also read its pull requests there: draft or ready, checks, conflicts, reviews and comments. Ask it “is #12 ready?”. It reads them as they are now, signed in as you, with the same [forges](/integrations/forge-adapters) as your sessions.
+
+**In a private project, this shares its pull request discussions with the channel.** Everyone who can ask there can have the bot tell them. That holds for the folders you already share, too. Take the folder away to stop it.
+
+- Only the repository that `origin` names counts, and only if the folder is the top of the project's main checkout. Sharing a folder inside a project, a linked worktree or a lead's notes doesn't share its pull requests. Any other repository is refused, whatever your account can see.
+- The bot can't comment, review, merge or rerun anything, and it can't read issues.
+- It leaves out review comments you haven't sent yet and GitLab's internal notes. A [forge adapter](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
+- It doesn't work for folders on a linked machine yet.
 
 ## Web access
 

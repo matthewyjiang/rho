@@ -549,6 +549,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "message_channel",
         "react",
         "read_file",
+        "read_pull_request",
         "sessions",
         "start_work",
         "str_replace",

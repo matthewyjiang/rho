@@ -39,16 +39,20 @@ fn separates_line_replies_from_interleaved_general_comments() {
     resolved["position"] =
         json!({"new_path":"after", "old_line":9, "new_line":10, "head_sha":"head"});
     resolved["resolved"] = json!(true);
+    let mut internal = note(4);
+    internal["internal"] = json!(true);
     let rows = serde_json::from_value(json!([
         {"id":"diff", "notes":[root, reply]},
         {"id":"general", "notes":[note(2), note(5)]},
         {"id":"event", "notes":[system]},
-        {"id":"single", "individual_note":true, "notes":[note(4)]},
+        {"id":"single", "individual_note":true, "notes":[internal]},
         {"id":"fixed", "notes":[resolved]}
     ]))
     .unwrap();
     let result = collect(rows, &mr(6)).unwrap();
     assert_eq!(ids(&result.posts), ["2", "4", "5"]);
+    let restricted: Vec<bool> = result.posts.iter().map(|post| post.restricted).collect();
+    assert_eq!(restricted, [false, true, false]);
     assert_eq!((result.older_posts, result.older_threads), (0, 0));
     let [old, new] = result.threads.as_slice() else {
         panic!("expected two threads")

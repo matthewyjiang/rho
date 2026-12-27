@@ -367,6 +367,7 @@ fn a_full_read_takes_what_the_watch_needs() {
             "authorAssociation": "CONTRIBUTOR", "body": format!("reply {n}"),
             "createdAt": "2026-11-22T00:00:00Z",
             "publishedAt": format!("2026-11-22T01:{n:02}:00Z"),
+            "state": if n == 20 { "PENDING" } else { "SUBMITTED" },
             "url": format!("{url}#discussion_r{n}")
         })
     };
@@ -467,6 +468,7 @@ fn a_full_read_takes_what_the_watch_needs() {
         body: format!("reply {n}"),
         verdict: None,
         url: format!("{url}#discussion_r{n}"),
+        restricted: n == 20,
     };
     let detail = PrDetail {
         summary: PrSummary {
@@ -516,6 +518,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                 body: "nice".to_owned(),
                 verdict: None,
                 url: format!("{url}#issuecomment-1"),
+                restricted: false,
             },
             Post {
                 id: "PRR_1".to_owned(),
@@ -526,6 +529,7 @@ fn a_full_read_takes_what_the_watch_needs() {
                 body: String::new(),
                 verdict: Some(Verdict::Approved),
                 url: format!("{url}#pullrequestreview-1"),
+                restricted: false,
             },
         ],
         older_posts: 0,

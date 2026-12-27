@@ -248,6 +248,10 @@ struct GhComment {
     /// the read didn't ask.
     #[serde(default)]
     published_at: Option<String>,
+    /// For a comment on a line: `PENDING` until its review is sent, when
+    /// only its author can see it.
+    #[serde(default)]
+    state: Option<String>,
     url: String,
 }
 
@@ -307,6 +311,7 @@ impl GhComment {
             body: self.body,
             verdict: None,
             url: self.url,
+            restricted: self.state.as_deref() == Some("PENDING"),
         }
     }
 }
@@ -333,6 +338,7 @@ impl GhReview {
             body: self.body,
             verdict: Some(verdict),
             url: self.url,
+            restricted: false,
         })
     }
 }

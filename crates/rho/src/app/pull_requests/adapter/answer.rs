@@ -495,5 +495,7 @@ fn post(answer: format::Post, page: &str) -> Post {
             _ => Verdict::Commented,
         }),
         url: answer.url.map_or_else(|| page.to_owned(), String::from),
+        // The format has no word for it.
+        restricted: false,
     }
 }

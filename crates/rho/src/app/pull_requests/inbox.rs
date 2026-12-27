@@ -25,7 +25,7 @@ use super::{
 /// One session's handle on the PR service. Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct PullRequestInbox {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     session: SessionId,
     /// The session's workspace, whose `origin` resolves `#N`.
     cwd: PathBuf,
@@ -155,7 +155,7 @@ pub(crate) enum PullRequestError {
     NotInstalled(String),
     #[error("gh on the daemon's machine is not signed in to {host}; run `gh auth login --hostname {host}` there, then try again")]
     SignedOut { host: String },
-    #[error("GitHub allows this account {remaining} more points until {}, at or below rho's floor of {floor}; try again then", reset_time(.resets_at))]
+    #[error("GitHub allows this account {remaining} more points until {}, at or below rho's floor of {floor}; try again then", utc(*.resets_at))]
     Budget {
         remaining: u32,
         floor: u32,
@@ -683,10 +683,10 @@ fn refusal(error: DetailError, host: &str) -> PullRequestError {
     }
 }
 
-/// `resets_at` (unix seconds) as a UTC time.
-fn reset_time(resets_at: &i64) -> String {
-    chrono::DateTime::from_timestamp(*resets_at, 0).map_or_else(
-        || format!("unix time {resets_at}"),
+/// `at` (unix seconds) as a UTC time.
+pub(super) fn utc(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || format!("unix time {at}"),
         |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),
     )
 }
