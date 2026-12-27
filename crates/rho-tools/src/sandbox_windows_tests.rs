@@ -367,23 +367,13 @@ async fn ends_all_it_started() {
         all.find(|folder| folder.join(seconds).exists())
     };
 
-    // As a session does it at a cancel, which doesn't wait for the tool.
     let cancelled = format!("{own}2");
-    let script = marked(&cancelled);
-    let cancellation = RunCancellation::default();
-    let run = run_within(
-        LIMITS,
-        &script,
-        Vec::new(),
-        /*max_output_bytes*/ 64_000,
-        &cancellation,
-    );
-    tokio::select! {
-        run = run => panic!("{run:?}"),
-        () = until(|| sleeps(&cancelled)) => {}
-    }
-    until(|| !sleeps(&cancelled)).await;
-    until(|| folder_of(&cancelled).is_none()).await;
+    let started = async {
+        until(|| sleeps(&cancelled)).await;
+        assert!(folder_of(&cancelled).is_some());
+    };
+    test_session::cancel_once(started, marked(&cancelled)).await;
+    until(|| !sleeps(&cancelled) && folder_of(&cancelled).is_none()).await;
 
     // All that the helper sees of Rho's end is that of its input.
     let orphaned = format!("{own}3");

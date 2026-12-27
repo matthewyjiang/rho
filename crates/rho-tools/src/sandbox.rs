@@ -275,6 +275,10 @@ fn projects(mut folders: Vec<PathBuf>) -> Vec<Project> {
     folders.into_iter().map(project).collect()
 }
 
+#[cfg(test)]
+#[path = "sandbox_test_session.rs"]
+mod test_session;
+
 #[cfg(all(test, unix))]
 #[path = "sandbox_tests.rs"]
 mod tests;
