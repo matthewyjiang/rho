@@ -5240,7 +5240,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.37.0"
+version = "1.38.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",

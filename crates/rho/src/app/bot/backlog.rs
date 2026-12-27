@@ -115,6 +115,7 @@ impl File {
 
 /// What was written before an @, as far as it fits.
 pub(super) struct Backlog {
+    owner: AccountId,
     avatars: MemberAvatars,
     /// The newest first, for the model and for people. Those see what the
     /// bot's session sent where it did, so here only what Rho itself said.
@@ -135,15 +136,17 @@ pub(super) struct Span {
 
 impl Backlog {
     /// Reads `span` back from its @, the newest first, as the messages stand
-    /// now. `me` is the bot. `already` counts towards [`MOST`].
+    /// now. `me` is the bot, `owner` its person. `already` counts towards [`MOST`].
     pub(super) async fn read(
         files: &mut Files<'_>,
         span: &Span,
         me: AccountId,
+        owner: AccountId,
         avatars: MemberAvatars,
         already: usize,
     ) -> Result<Self, ApiError> {
         let mut backlog = Self {
+            owner,
             bytes: already,
             avatars,
             lines: Vec::new(),
@@ -185,8 +188,10 @@ impl Backlog {
         let written = line.with_files(files, message, self.bytes).await;
         self.bytes += written.len();
         let to_show = message.author.id != me || Sentence::is_one(&message.content);
-        self.lines
-            .push((written, to_show.then(|| shown(message, &self.avatars))));
+        self.lines.push((
+            written,
+            to_show.then(|| shown(message, self.owner, &self.avatars)),
+        ));
     }
 
     /// Whether `message` is in it.
@@ -268,11 +273,12 @@ pub(super) struct Asked {
 
 impl Asked {
     /// `message` with its text files, as far as they fit, and its images.
-    /// `me` is the bot.
+    /// `me` is the bot, `owner` its person.
     pub(super) async fn read(
         files: &mut Files<'_>,
         message: &Message,
         me: AccountId,
+        owner: AccountId,
         avatars: &MemberAvatars,
         in_thread: bool,
     ) -> Self {
@@ -282,7 +288,7 @@ impl Asked {
             asker: message.author.id,
             name: cleaned(&message.author.username),
             in_thread,
-            shown: shown(message, avatars),
+            shown: shown(message, owner, avatars),
             line,
         }
     }
@@ -324,8 +330,9 @@ impl MemberAvatars {
     }
 }
 
-/// `message` as people see it on Discord, as far as it is text.
-fn shown(message: &Message, avatars: &MemberAvatars) -> DiscordMessage {
+/// `message` as people see it on Discord, as far as it is text, and whether
+/// `owner` wrote it.
+fn shown(message: &Message, owner: AccountId, avatars: &MemberAvatars) -> DiscordMessage {
     let mut text = message.content.clone();
     for someone in &message.mentions {
         let name = format!("@{}", cleaned(&someone.username));
@@ -339,6 +346,7 @@ fn shown(message: &Message, avatars: &MemberAvatars) -> DiscordMessage {
     let bot = message.author.bot || message.webhook_id.is_some();
     let mut shown = DiscordMessage::new(cleaned(&message.author.username), text.trim_start(), bot);
     let user = message.author.id;
+    shown.owner = !bot && user == owner;
     if message.webhook_id.is_none() && user.0 != 0 {
         shown.avatar_url = message
             .author

@@ -195,11 +195,13 @@ fn a_turn_from_discord_is_listed_by_its_askers_words() -> anyhow::Result<()> {
     john.member_avatar_url = Some(format!(
         "https://cdn.discordapp.com/guilds/50/users/1/avatars/{hash}.png"
     ));
+    let mut matt = said("matt", "it\rbroke\r\nagain");
+    matt.owner = true;
     let origin = MessageOrigin::discord(
         "1",
         "john",
         "agents",
-        vec![said("matt", "it\rbroke\r\nagain"), john],
+        vec![matt, john],
         /*older_left_out*/ false,
     );
     let marks = DisplayMarks {
