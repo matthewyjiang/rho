@@ -283,11 +283,18 @@ async fn a_waiting_call_returns_the_users_action() {
 /// What Rho itself told the model of `session`, as the session saved it.
 fn told(sandbox: &Sandbox, session: &SessionId) -> Vec<String> {
     let records = sandbox.session_records(session);
-    let messages = records.iter().flat_map(|record| {
-        let appended = record["transition"]["delta"]["appended_history"].as_array();
-        appended.into_iter().flatten()
-    });
+    let mut messages = Vec::new();
+    for record in &records {
+        let transition = &record["transition"];
+        // The first save after a reopen is the whole history.
+        if let Some(whole) = transition["snapshot"]["history"].as_array() {
+            messages = whole.iter().collect();
+        }
+        let appended = transition["delta"]["appended_history"].as_array();
+        messages.extend(appended.into_iter().flatten());
+    }
     messages
+        .into_iter()
         .filter_map(|message| message["BoundaryInput"][0]["Text"].as_str())
         .map(str::to_owned)
         .collect()
