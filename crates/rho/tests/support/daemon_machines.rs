@@ -922,7 +922,7 @@ mod listening {
             ran.status.success()
         };
         let state = async || {
-            let mut client = lab.sandbox.connect().await;
+            let client = lab.sandbox.connect().await;
             let status = client.request::<StatusAnswered>(&StatusParams {}).await;
             status.unwrap().service
         };
