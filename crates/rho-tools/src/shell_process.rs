@@ -11,7 +11,7 @@ use crate::long_command::{
 };
 use crate::long_text::{most_start, LongText};
 use crate::process_env::apply_process_environment;
-use crate::process_stream::{capture_failure_notice, StreamKind, StreamTail};
+use crate::process_stream::{read_pipe, StreamKind, StreamTail, FINAL_OUTPUT_GRACE};
 use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
@@ -19,9 +19,8 @@ use rho_sdk::{
 };
 use serde::Deserialize;
 use std::{ffi::OsString, process::Stdio, time::Duration, time::Instant};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::process::Command;
 
-const FINAL_OUTPUT_GRACE: Duration = Duration::from_millis(250);
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Child environment variable carrying the parent process `PATH` into login shells.
@@ -497,11 +496,14 @@ const CHUNK_CHANNEL_CAPACITY: usize = 32;
 /// ([`most_start`]). Readers keep draining
 /// the pipes after that budget is full so a noisy command cannot exhaust memory
 /// before timeout or completion. `finish` is the only graceful shutdown path;
+/// it returns with everything the command wrote.
 /// Drop aborts any still-running readers so cancel/error returns cannot leak
 /// tasks behind a live pipe writer.
 struct StreamSession {
     chunk_rx: tokio::sync::mpsc::Receiver<(StreamKind, Vec<u8>)>,
     readers: Vec<tokio::task::JoinHandle<()>>,
+    /// Has the readers take what their pipes hold, then end.
+    last_read: RunCancellation,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     /// Last bytes past the retained budget.
@@ -528,24 +530,28 @@ struct CollectedOutput {
 impl StreamSession {
     fn attach(child: &mut tokio::process::Child, max_output_bytes: usize) -> Self {
         let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(CHUNK_CHANNEL_CAPACITY);
+        let last_read = RunCancellation::new();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            readers.push(tokio::spawn(read_stream(
+            readers.push(tokio::spawn(read_pipe(
                 StreamKind::Stdout,
                 stdout,
                 chunk_tx.clone(),
+                last_read.clone(),
             )));
         }
         if let Some(stderr) = child.stderr.take() {
-            readers.push(tokio::spawn(read_stream(
+            readers.push(tokio::spawn(read_pipe(
                 StreamKind::Stderr,
                 stderr,
                 chunk_tx,
+                last_read.clone(),
             )));
         }
         Self {
             chunk_rx,
             readers,
+            last_read,
             stdout: Vec::new(),
             stderr: Vec::new(),
             stdout_tail: stream_tail(max_output_bytes),
@@ -595,7 +601,10 @@ impl StreamSession {
             }
         };
         let _ = tokio::time::timeout(FINAL_OUTPUT_GRACE, drain).await;
-        while let Ok(chunk) = self.chunk_rx.try_recv() {
+        // Something still holds a pipe open, or the readers got no turn yet.
+        // No deadline here: each reader ends by itself now, once it runs.
+        self.last_read.cancel();
+        while let Some(chunk) = self.chunk_rx.recv().await {
             self.apply_chunk(Some(chunk));
         }
         self.collected()
@@ -632,39 +641,6 @@ impl StreamSession {
 impl Drop for StreamSession {
     fn drop(&mut self) {
         self.abort_readers();
-    }
-}
-
-async fn read_stream<R>(
-    kind: StreamKind,
-    mut reader: R,
-    chunk_tx: tokio::sync::mpsc::Sender<(StreamKind, Vec<u8>)>,
-) where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let mut buffer = [0; 8192];
-    loop {
-        match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Err(error) => {
-                // Report the truncation instead of returning a silently short
-                // capture that reads like complete command output.
-                let _ = chunk_tx
-                    .send((
-                        StreamKind::Stderr,
-                        capture_failure_notice(kind, &error).into_bytes(),
-                    ))
-                    .await;
-                break;
-            }
-            Ok(n) => {
-                // Stop once the consumer is gone so escaped writers cannot keep
-                // these tasks allocating and discarding output forever.
-                if chunk_tx.send((kind, buffer[..n].to_vec())).await.is_err() {
-                    break;
-                }
-            }
-        }
     }
 }
 
