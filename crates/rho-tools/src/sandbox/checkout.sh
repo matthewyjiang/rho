@@ -46,10 +46,13 @@ command=$1
 shift
 # Or a project from `/tmp` could already have its Git data here.
 cd "$(mktemp -d)" || exit
+# Also the names of those that failed, or another project would pass for one.
+taken=/
 for project; do
     data=$project/.git
     name=${project##*/}
-    while [ -e "./$name" ]; do name=$name-2; done
+    while [ -e "./$name" ] || [[ $taken == *"/$name/"* ]]; do name=$name-2; done
+    taken+=$name/
     why=$(check_out 2>&1) && continue
     # Rather than a part of it, which would look like all.
     rm -rf "./$name"

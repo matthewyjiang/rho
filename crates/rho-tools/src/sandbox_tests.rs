@@ -226,6 +226,12 @@ async fn names_a_project_it_cannot_check_out() {
         let said = format!("{} is not here", bad.display());
         assert!(text.contains(&said), "{name}: {text}");
     }
+
+    // Nor does another project pass for it.
+    let bad = at("bad/good");
+    fs::create_dir_all(bad.join(".git")).unwrap();
+    let text = printed("ls -d */", &[&bad, &good]).await;
+    assert_eq!(text.lines().nth(1), Some("good-2/"), "{text}");
 }
 
 // Covers: a command changes a shared folder, or leaves something behind.
