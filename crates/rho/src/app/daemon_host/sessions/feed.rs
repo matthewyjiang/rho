@@ -51,7 +51,7 @@
 //! activity an attach's replay ends with, carry none.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -65,12 +65,13 @@ use tokio::sync::Notify;
 use crate::{
     app::{
         pull_requests::unix_ms,
-        session_events::{defer, Deferrables, FeedEvent, SavedTranscript, SavedTurn},
+        session_events::{defer, FeedEvent, SavedTranscript, SavedTurn},
     },
     tools::ui::SurfaceViewer,
 };
 
 use self::{
+    buffer::{ReplayBuffer, REPLAY_BUFFER_BYTES},
     replay::{Replayed, ReplayedFrom},
     subscribers::Subscriber,
     usage::FeedUsage,
@@ -84,22 +85,6 @@ use super::capabilities::SessionEngine;
 // 24 in its busiest second, about 104 bytes each, so this covers a client
 // that stops reading for about 170 s of the busiest streaming measured.
 const SUBSCRIBER_BACKLOG: usize = 4096;
-
-/// How many bytes of encoded events the buffer keeps for reattaching
-/// clients.
-//
-// Measured over 1,697 real turns in 229 saved sessions: a turn's saved
-// content was at most 1.57 MB (p99 1.05 MB). Live events add JSON framing
-// per delta, so this keeps the largest turn seen about ten times over.
-// Evicting events of the turn in progress is a tripwire: it is logged, and a
-// reset replay says the turn's start is unavailable until the turn saves.
-const REPLAY_BUFFER_BYTES: usize = 16 * 1024 * 1024;
-
-/// How many of those bytes stay once the turns they show are saved. A reset
-/// replays saved turns from the transcript, so these only let a client that
-/// was away briefly resume from its cursor, and fetch what the transcript
-/// does not keep, such as a `diff`'s whole files.
-const SAVED_REPLAY_BUFFER_BYTES: usize = 1024 * 1024;
 
 /// Tells a client reset into a turn whose start the buffer no longer holds.
 const TURN_START_EVICTED: &str =
@@ -117,8 +102,7 @@ struct FeedState {
     stream: StreamId,
     /// The seq of the last event sent; `Seq(0)` before the first.
     last: Seq,
-    buffer: VecDeque<Buffered>,
-    buffered_bytes: usize,
+    buffer: ReplayBuffer,
     /// The seq the turn in progress began after. Events after it are the
     /// turn's; the transcript holds everything up to it.
     turn_start: Seq,
@@ -198,17 +182,6 @@ struct FeedState {
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
-}
-
-struct Buffered {
-    event: rho_protocol::StreamEvent,
-    bytes: usize,
-    /// What a deferral may leave out of it, with the refs a read finds the
-    /// items by: worked out when it was pushed if a client that defers
-    /// followed the session, else by the first read by ref that searches
-    /// it. Each item costs about 0.8 ms per MB to hash, so a session no
-    /// client defers for pays nothing.
-    deferrables: Option<Deferrables>,
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
@@ -324,8 +297,7 @@ impl Feed {
                 guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
                 last: Seq(0),
-                buffer: VecDeque::new(),
-                buffered_bytes: 0,
+                buffer: ReplayBuffer::default(),
                 turn_start: Seq(0),
                 turn_start_evicted: false,
                 transcript: SavedTranscript::default(),
@@ -560,8 +532,8 @@ impl Feed {
         let state = self.state();
         state
             .buffer
-            .iter()
-            .map(|buffered| buffered.event.event.clone())
+            .events()
+            .map(|event| event.event.clone())
             .collect()
     }
 
@@ -587,16 +559,14 @@ impl Feed {
 
     /// Records that the turns since the last save saved as `saved`: it
     /// joins the transcript, resets stop replaying those turns' live
-    /// events, and the buffer keeps only the newest of them
-    /// ([`SAVED_REPLAY_BUFFER_BYTES`]).
+    /// events, and the buffer keeps only the newest of them.
     pub(super) fn end_turn(&self, saved: SavedTurn) {
         let mut state = self.state();
         state.save(saved);
         state.turn_start = state.last;
         state.turn_start_evicted = false;
         state.saved_usage = state.usage;
-        while state.buffered_bytes > SAVED_REPLAY_BUFFER_BYTES && state.evict_oldest().is_some() {}
-        state.buffer.shrink_to_fit();
+        state.buffer.turns_saved();
     }
 
     /// Replaces the conversation the feed holds with `transcript`, the
@@ -624,8 +594,7 @@ impl Feed {
         if let Some(turn) = transcript {
             state.save(turn);
         }
-        state.buffer.clear();
-        state.buffered_bytes = 0;
+        state.buffer = ReplayBuffer::default();
         state.last = Seq(0);
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
@@ -824,13 +793,6 @@ fn deferred(mut event: StreamEvent, deferral: Option<wire::ToolOutputDeferral>) 
 }
 
 impl FeedState {
-    /// Drops the oldest event the buffer holds; its seq, if there was one.
-    fn evict_oldest(&mut self) -> Option<Seq> {
-        let evicted = self.buffer.pop_front()?;
-        self.buffered_bytes -= evicted.bytes;
-        Some(evicted.event.seq)
-    }
-
     /// Whether the session leaves out tool output a client asks it to: a
     /// session an agent runtime runs defers none, as no read could find
     /// its items once it unloads.
@@ -955,27 +917,19 @@ impl FeedState {
         // Worked out now only if a client thins it, and kept; else the
         // first read by ref works it out, and keeps it.
         let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
-        self.buffer.push_back(Buffered {
-            event,
-            bytes,
-            deferrables,
-        });
-        self.buffered_bytes += bytes;
-        while self.buffered_bytes > REPLAY_BUFFER_BYTES {
-            let Some(evicted) = self.evict_oldest() else {
-                break;
-            };
-            if evicted > self.turn_start && !self.turn_start_evicted {
-                self.turn_start_evicted = true;
-                tracing::warn!(
-                    limit = REPLAY_BUFFER_BYTES,
-                    "a turn outgrew REPLAY_BUFFER_BYTES; clients that reset into it miss its start until it saves"
-                );
-            }
+        let evicted = self.buffer.push(event, bytes, deferrables);
+        if evicted.is_some_and(|seq| seq > self.turn_start) && !self.turn_start_evicted {
+            self.turn_start_evicted = true;
+            tracing::warn!(
+                limit = REPLAY_BUFFER_BYTES,
+                "a turn outgrew REPLAY_BUFFER_BYTES; clients that reset into it miss its start until it saves"
+            );
         }
     }
 }
 
+#[path = "feed_buffer.rs"]
+mod buffer;
 #[path = "feed_guest.rs"]
 mod guest;
 #[path = "feed_history.rs"]

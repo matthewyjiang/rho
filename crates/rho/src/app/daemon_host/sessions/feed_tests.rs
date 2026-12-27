@@ -6,8 +6,8 @@ use rho_sdk::model::Message;
 
 use super::super::cost::Spend;
 use super::{
-    Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, SAVED_REPLAY_BUFFER_BYTES,
-    TURN_START_EVICTED,
+    buffer::{REPLAY_BUFFER_BYTES, SAVED_REPLAY_BUFFER_BYTES},
+    Feed, ReplayedFrom, ResumeFrom, TURN_START_EVICTED,
 };
 use crate::{
     app::{
