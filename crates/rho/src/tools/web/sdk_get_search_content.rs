@@ -3,6 +3,7 @@ use rho_sdk::tool::{
     ToolMetadata, ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolResource,
     ToolResourceAccess, ToolSecurity,
 };
+use rho_sdk::{CapabilityKind, CapabilityRequest, CapabilitySource, NetworkTarget};
 use rho_tools::tool::Tool as LegacyTool;
 
 use super::{adapters::GetSearchContentArgs, storage::WebAccessStore, Audience, GetSearchContent};
@@ -40,7 +41,10 @@ impl Tool for SdkGetSearchContent {
     }
 
     fn security(&self) -> ToolSecurity {
-        ToolSecurity::built_in([])
+        match self.audience {
+            Audience::Owner => ToolSecurity::built_in([]),
+            Audience::Channel => ToolSecurity::built_in([CapabilityKind::Network]),
+        }
     }
 
     fn start_metadata(&self, _arguments: &serde_json::Value) -> ToolMetadata {
@@ -57,9 +61,17 @@ impl Tool for SdkGetSearchContent {
             let args = args?;
             let access =
                 ToolResourceAccess::shared(ToolResource::response_store(&args.response_id));
+            // It touches no network, but a channel has it only with the web.
+            let capability = match self.audience {
+                Audience::Owner => None,
+                Audience::Channel => Some(CapabilityRequest::network(
+                    NetworkTarget::ToolManaged,
+                    CapabilitySource::built_in_tool("get_search_content"),
+                )),
+            };
             Ok(PreparedToolInvocation::resource_aware(
                 [access],
-                [],
+                capability,
                 metadata(),
                 move |_context| Box::pin(async move { self.execute(args) }),
             ))

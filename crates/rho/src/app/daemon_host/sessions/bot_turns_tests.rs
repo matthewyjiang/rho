@@ -635,6 +635,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     // `bash` and those of the web are offered only where the owner allows them.
     let own = [
         "bash",
+        "codemode",
         "fetch_content",
         "get_search_content",
         "glob",
@@ -646,6 +647,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "sessions",
         "start_work",
         "str_replace",
+        "tool_search",
         "unwatch_pull_request",
         "watch_pull_request",
         "write",

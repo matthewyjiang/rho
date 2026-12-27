@@ -12,7 +12,6 @@ mod channel;
 mod inventory;
 pub(crate) use bundle::{StaticToolBundle, ToolBundle};
 pub(crate) use caller::{IdleDelivery, ToolCaller};
-use channel::ChannelTools;
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -290,9 +289,6 @@ pub struct AppToolSet {
     /// What the tools see of the session's secrets, which the runtime and
     /// processes mask in tool text.
     secrets: crate::session_environment::SecretsView,
-    /// The bot channel the session answers in, which decides whether its web
-    /// tools and its shell are offered.
-    channel: Option<crate::app::bot::ChannelSession>,
 }
 
 impl AppToolSet {
@@ -335,7 +331,6 @@ impl AppToolSet {
             triggers: None,
             credentials,
             secrets: Default::default(),
-            channel: None,
         }
     }
 
@@ -782,13 +777,7 @@ impl AppToolSet {
 
     /// Live per-request model advertisement, installed by the runtime builder.
     pub fn tool_visibility(&self) -> Arc<dyn rho_sdk::tool::ToolVisibility> {
-        match &self.channel {
-            Some(channel) => Arc::new(ChannelTools {
-                tools: self.code_mode().clone(),
-                channel: channel.clone(),
-            }),
-            None => self.code_mode().clone(),
-        }
+        self.code_mode().clone()
     }
 
     /// What every tool call's text passes through, installed by the runtime
