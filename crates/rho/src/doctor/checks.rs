@@ -364,9 +364,12 @@ pub(super) fn permission_classifier_check(
         return row(DoctorStatus::Info, format!("{reference}, no key sent"))
             .with_hint(format!("run /login {host} if it needs one"));
     }
+    let label = provider::resolve_auth_mode(&auth).map_or(&*auth, |(_, mode)| mode.login_label);
     match ProviderAuthentication::has_credentials(store, &auth) {
-        Ok(true) if !providers.awaits_config_login(&auth) => row(DoctorStatus::Ok, reference),
-        Ok(_) => row(DoctorStatus::Warn, format!("{reference}, not signed in"))
+        Ok(true) if !providers.awaits_config_login(&auth) => {
+            row(DoctorStatus::Ok, format!("{reference} using {label}"))
+        }
+        Ok(_) => row(DoctorStatus::Warn, format!("{reference}, {label} missing"))
             .with_hint(format!("Auto denies what it reviews; run /login {host}")),
         Err(_) => row(DoctorStatus::Fail, "store unreadable".into()),
     }

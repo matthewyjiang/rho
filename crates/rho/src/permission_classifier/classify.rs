@@ -48,7 +48,7 @@ const CLASSIFIER_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
 
 /// Deny reasons for a classifier whose provider refused it or did not
 /// answer, so the denial does not read as a verdict on the request.
-pub(super) const SIGN_IN_FAILED: &str = "the classifier could not sign in to its model provider, so Auto cannot approve anything until the user fixes that (`rho doctor` shows what it signs in with)";
+pub(super) const SIGN_IN_FAILED: &str = "the classifier could not sign in to its model provider, so Auto cannot approve anything until the user fixes that sign-in, such as with /login";
 pub(super) const PROVIDER_UNAVAILABLE: &str =
     "the classifier's model provider is unavailable or did not answer";
 
