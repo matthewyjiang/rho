@@ -6761,7 +6761,7 @@
               "type": "null"
             }
           ],
-          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote,\nand from a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote or\none that keeps another rho home's daemon running, and from a daemon\nthat predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "socket": {
           "description": "The socket the daemon listens on.",
@@ -22511,7 +22511,7 @@
       "anyOf": [
         {
           "const": "on",
-          "description": "It starts this daemon's rho at login or boot, and again within a\nminute of a stop.",
+          "description": "It starts the daemon at login or boot, and again within a minute of a\nstop.",
           "type": "string"
         },
         {
@@ -22520,8 +22520,8 @@
           "type": "string"
         },
         {
-          "const": "other_rho",
-          "description": "It starts another rho than this daemon's, or one that is gone, as\nafter an update that installed rho at another path.",
+          "const": "program_gone",
+          "description": "It starts a rho that is gone, as after an update that installed rho\nat another path.",
           "type": "string"
         },
         {
