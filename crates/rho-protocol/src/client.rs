@@ -93,7 +93,8 @@ pub enum DaemonNotification {
     /// follows the job list ([`crate::JobListQuery::following`]); apply it with
     /// [`crate::JobListResponse::apply`].
     JobChanged(JobChangedParams),
-    /// The linked sessions in the detailed session list changed.
+    /// The detailed session list changed: its linked sessions, or a mark or
+    /// title in it, or a session of it is deleted.
     RemoteSessionsChanged(RemoteSessionsChangedParams),
     /// `rho/triggers/changed`: every trigger, for a connection that listed
     /// them.

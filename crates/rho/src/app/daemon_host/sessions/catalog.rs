@@ -214,6 +214,7 @@ impl Sessions {
                 if let SessionJob::Last(job) = self.jobs.session_job(&id) {
                     self.jobs.set_title(&job.id, &title);
                 }
+                super::marks::lists_changed();
             }
         }
         Ok(SessionRenameResponse {})
@@ -788,6 +789,7 @@ impl LoadedSession {
         self.jobs.set_title(&self.job, &title);
         self.feed
             .publish([wire::SessionEvent::TitleChanged { title }]);
+        super::marks::lists_changed();
     }
 
     /// Has the session's job show as `prompt`'s placeholder
