@@ -169,53 +169,54 @@ async fn setup_leaves_a_service_saved_by_hand_alone() {
 
 // Covers: which state the daemon's status names for each service it can
 // find, so an app asks for `rho daemon service on` only where that helps:
-// a disabled unit is off, a rho the service doesn't start, or that is gone,
-// is another one, and a daemon that runs from a copy, or whose file an
-// update removed, is not; nothing is said about a service a person wrote.
+// a disabled unit is off, and one whose rho is gone says so; nothing is said
+// about a service a person wrote, or one of another rho home, whose daemon
+// alone it keeps running.
 // Owner: service state (files only).
 #[cfg(unix)]
 #[test]
 fn the_service_state_follows_its_file_and_link() {
-    use rho_protocol::ServiceState::{EarlierBridge, Off, On, OtherRho};
+    use rho_protocol::ServiceState::{EarlierBridge, Off, On, ProgramGone};
 
     let home = tempfile::tempdir().expect("a home");
     let at = |name: &str| home.path().join(name);
-    let (rho, other, gone) = (at("rho"), at("other"), at("gone"));
-    let (copies, wants) = (
-        at("copies"),
-        at(".config/systemd/user/default.target.wants"),
-    );
-    std::fs::create_dir_all(&copies).expect("mkdir");
+    let (rho, gone) = (at("rho"), at("gone"));
+    let (default, other) = (at(".rho"), at("other"));
+    std::fs::write(&rho, "").expect("a program");
+    let wants = at(".config/systemd/user/default.target.wants");
     std::fs::create_dir_all(&wants).expect("mkdir");
-    let copy = copies.join("rho");
-    for program in [&rho, &other, &copy] {
-        std::fs::write(program, "").expect("a program");
-    }
     let locate = || ServiceFiles::daemon_http(ServiceManager::Systemd, home.path(), None);
-    let running = |program: &Path| {
-        let spec = spec(program.to_str().expect("UTF-8"), &[]);
+    let running = |program: &Path, environment: &[(&str, &str)]| {
+        let spec = spec(program.to_str().expect("UTF-8"), environment);
         Some(setup_service::render(&locate(), &spec, home.path()).expect("a unit"))
     };
+    let ours = running(&rho, &[]);
+    let others = running(&rho, &[("RHO_HOME", other.to_str().expect("UTF-8"))]);
     let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n";
     let cases = [
-        ("none", None, true, &rho, Some(Off)),
-        ("by hand", Some("[Unit]\n".to_owned()), true, &rho, None),
+        ("none", None, true, &default, Some(Off)),
+        ("by hand", Some("[Unit]\n".to_owned()), true, &default, None),
         (
             "earlier",
             Some(earlier.to_owned()),
             true,
-            &rho,
+            &default,
             Some(EarlierBridge),
         ),
-        ("ours", running(&rho), true, &rho, Some(On)),
-        ("disabled", running(&rho), false, &rho, Some(Off)),
-        ("another rho", running(&other), true, &rho, Some(OtherRho)),
-        ("a program gone", running(&gone), true, &rho, Some(OtherRho)),
-        ("a daemon's copy", running(&rho), true, &copy, Some(On)),
-        ("a daemon's file gone", running(&rho), true, &gone, Some(On)),
-        ("both gone", running(&gone), true, &gone, Some(OtherRho)),
+        ("ours", ours.clone(), true, &default, Some(On)),
+        ("disabled", ours.clone(), false, &default, Some(Off)),
+        (
+            "its rho gone",
+            running(&gone, &[]),
+            true,
+            &default,
+            Some(ProgramGone),
+        ),
+        ("the default home's", ours, true, &other, None),
+        ("another home's", others.clone(), true, &default, None),
+        ("that home's own", others, true, &other, Some(On)),
     ];
-    for (case, text, enabled, daemon, expected) in cases {
+    for (case, text, enabled, rho_home, expected) in cases {
         let definition = locate().definition;
         let link = wants.join("rho-daemon-http.service");
         let _ = std::fs::remove_file(&definition);
@@ -226,7 +227,7 @@ fn the_service_state_follows_its_file_and_link() {
         if enabled {
             std::os::unix::fs::symlink(&definition, &link).expect("a link");
         }
-        let state = state_of(&locate(), daemon, &copies).expect("a state");
+        let state = state_of(&locate(), home.path(), rho_home).expect("a state");
         assert_eq!(state, expected, "{case}");
     }
 }

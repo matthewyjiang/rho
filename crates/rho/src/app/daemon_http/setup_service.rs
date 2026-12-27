@@ -201,6 +201,25 @@ pub(super) fn program(manager: ServiceManager, text: &str) -> Option<PathBuf> {
     }))
 }
 
+/// Whether `text`, a definition [`render`] wrote for `manager`, sets
+/// `RHO_HOME` to `home`.
+pub(super) fn sets_rho_home(
+    manager: ServiceManager,
+    text: &str,
+    home: &Path,
+) -> anyhow::Result<bool> {
+    let home = utf8(home)?;
+    let assignment = format!("RHO_HOME={home}");
+    Ok(text.contains(&match manager {
+        ServiceManager::Systemd => format!("\"{}\"", systemd_escape(&assignment)),
+        ServiceManager::Launchd => format!(
+            "<key>RHO_HOME</key>\n    <string>{}</string>",
+            xml_escape(home)
+        ),
+        ServiceManager::TaskScheduler => xml_escape(&format!("\"{assignment}\"")),
+    }))
+}
+
 /// Where `service` logs, for a person to read.
 pub(super) fn log_location(service: &ServiceFiles, home: &Path) -> String {
     match service.manager {

@@ -46,8 +46,7 @@ use crate::{
     },
     cli::{BridgeSetupArgs, Cli, DaemonServiceCommand},
     daemon::{
-        find_services, started_path, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL,
-        SYSTEMD_UNIT,
+        find_services, DaemonPaths, ServiceFiles, ServiceManager, LAUNCHD_LABEL, SYSTEMD_UNIT,
     },
 };
 
@@ -683,39 +682,39 @@ pub(crate) fn kept_running_by() -> Option<&'static str> {
 /// changes.
 pub(crate) async fn service_state() -> Option<ServiceState> {
     let read = || {
-        let (service, _home) = bridge_service()?;
-        let copies = DaemonPaths::of_this_process()?.copies_dir();
-        state_of(&service, &started_path()?, &copies)
+        let (service, home) = bridge_service()?;
+        state_of(&service, &home, &DaemonPaths::of_this_process()?.home)
     };
     run_blocking(read).await.ok().flatten()
 }
 
-/// The state of `service` for a daemon that runs from `daemon`, which in
-/// `copies` is a copy of the installed rho.
+/// The state of `service`, of the user whose home is `home`, for the daemon
+/// that serves `rho_home`.
 fn state_of(
     service: &ServiceFiles,
-    daemon: &Path,
-    copies: &Path,
+    home: &Path,
+    rho_home: &Path,
 ) -> anyhow::Result<Option<ServiceState>> {
     let disabled = service.manager == ServiceManager::Systemd && service.enabled_by.is_empty();
-    Ok(Some(match Installed::of(service)? {
-        Installed::ByHand => return Ok(None),
-        Installed::Bridge(_) => ServiceState::EarlierBridge,
-        Installed::Absent => ServiceState::Off,
-        Installed::Rho if disabled => ServiceState::Off,
+    Ok(match Installed::of(service)? {
+        Installed::ByHand => None,
+        Installed::Bridge(_) => Some(ServiceState::EarlierBridge),
+        Installed::Absent => Some(ServiceState::Off),
         Installed::Rho => {
-            let program = setup_service::program(service.manager, &service.read()?)
+            let text = service.read()?;
+            let program = setup_service::program(service.manager, &text)
                 .context("the service names no program")?;
-            // An update may have removed the daemon's own file.
-            let any = daemon.starts_with(copies) || !daemon.exists();
-            let same = same_file::is_same_file(&program, daemon).unwrap_or(false);
-            if same || any && program.exists() {
-                ServiceState::On
-            } else {
-                ServiceState::OtherRho
+            let default_home = home.join(".rho") == rho_home;
+            let serves = setup_service::sets_rho_home(service.manager, &text, rho_home)?
+                || default_home && !text.contains("RHO_HOME");
+            match (serves, disabled, program.exists()) {
+                (false, _, _) => None,
+                (true, true, _) => Some(ServiceState::Off),
+                (true, false, true) => Some(ServiceState::On),
+                (true, false, false) => Some(ServiceState::ProgramGone),
             }
         }
-    }))
+    })
 }
 
 /// Stops `service`, and the bridge its manager's stop leaves running where

@@ -304,8 +304,9 @@ pub struct DaemonStatusAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<super::NetworkStatus>,
     /// Whether a service starts the daemon again after a reboot or a stop.
-    /// Absent where the daemon can't tell, as for a service a person wrote,
-    /// and from a daemon that predates it.
+    /// Absent where the daemon can't tell, as for a service a person wrote or
+    /// one that keeps another rho home's daemon running, and from a daemon
+    /// that predates it.
     ///
     /// # Next major
     ///
@@ -323,15 +324,15 @@ pub struct DaemonStatusAnswer {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ServiceState {
-    /// It starts this daemon's rho at login or boot, and again within a
-    /// minute of a stop.
+    /// It starts the daemon at login or boot, and again within a minute of a
+    /// stop.
     On,
     /// There is none, or it is disabled: the daemon runs until it stops, and
     /// starts once a client on its machine needs it.
     Off,
-    /// It starts another rho than this daemon's, or one that is gone, as
-    /// after an update that installed rho at another path.
-    OtherRho,
+    /// It starts a rho that is gone, as after an update that installed rho
+    /// at another path.
+    ProgramGone,
     /// An earlier rho's, which runs that rho's bridge and not the daemon.
     EarlierBridge,
     /// A state a newer daemon sends that this crate does not know: show
