@@ -272,7 +272,7 @@ impl Pending {
 
     /// `session` was deleted, or left before it saved anything. A run opened
     /// for it alone normally waits for the next run. A one-time trigger has
-    /// no next run, so retry it after the usual delay if still unclaimed.
+    /// no next run, so it is tried again after the usual delay.
     pub(super) fn forget(&mut self, session: &SessionId, retry_from: Option<u64>) -> bool {
         if self.session.as_ref() != Some(session) {
             return false;
