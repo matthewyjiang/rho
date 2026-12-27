@@ -491,6 +491,11 @@ async fn never_runs_without_its_sandbox() {
     }
     let request = request(&["/nowhere/.git/HEAD"]);
     let (mut helper, _rho_is_there) = start(&request).unwrap();
+    // Linux can't show the command that data. On macOS, which would only not
+    // let it read any, there is no place for its folder.
+    if cfg!(target_os = "macos") {
+        helper.env("TMPDIR", "/nowhere");
+    }
     let run = helper.output().await.unwrap();
     assert!(!run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout), HEADER);
