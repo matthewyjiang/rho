@@ -1217,3 +1217,23 @@ fn a_one_time_run_given_up_checks_again_by_hand() {
     assert_eq!(check(&mut book, "ci", "again\n"), Ok(Checked::Waits));
     assert_eq!(taken(&mut book), ["again\n"]);
 }
+
+// Covers: the daemon looking at the clock again and again, without a pause,
+// while a due one-time trigger is held by the limit of the one it replaced
+// Owner: pure unit
+#[test]
+fn a_one_time_trigger_held_by_the_limit_waits_until_that_lifts() {
+    let mut book = book_of([limited(None)]);
+    assert_eq!(ran(&mut book, 60), 50);
+    let mut once = limited(None);
+    once.when = Some(TriggerTime::Once {
+        at: Some(NOW + 10),
+        every_seconds: None,
+    });
+    add(&mut book, once, By::Person).unwrap();
+
+    let lifts = NOW + 24 * 60 * 60;
+    assert_eq!(book.look(NOW + 10, &chrono::Utc), (None, Some(lifts)));
+    let step = book.look(lifts, &chrono::Utc).0;
+    assert_eq!(step, Some(Step::Waits("ci".into())));
+}

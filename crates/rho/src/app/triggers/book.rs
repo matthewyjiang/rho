@@ -14,7 +14,7 @@ use crate::caller_context::ModeCap;
 
 use super::{
     due::{Look, Since},
-    limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
+    limits::{admit_trigger, LimitReached, SHORTEST_EVERY, TRIGGERS},
     record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused, Saved},
     rights::{permit_limit, Rights},
     run::{LastRun, Opened, Opening, Pending, Run, RunTurn},
@@ -335,13 +335,20 @@ impl Book {
                 sooner(now + START_GAP - gone);
                 continue;
             }
-            // Looked at again at once, for when it is due next.
-            sooner(now);
             if let Err(refused) = record.admit(now) {
+                sooner(match refused {
+                    // Its one time stays due.
+                    Refused::Limit(LimitReached::Runs { until, .. }) if record.once.is_some() => {
+                        until
+                    }
+                    _ => now,
+                });
                 record.held_back(&refused, now);
                 record.since = since;
                 continue;
             }
+            // Looked at again at once, for when it is due next.
+            sooner(now);
             self.started = Some(now);
             // One tried again has its lines already.
             let due = due.filter(|_| !record.has_once_result());
