@@ -46,7 +46,7 @@ The next daemon tells each session's agent which background processes and subage
 
 Work that had ended by itself just before, without the agent having heard, is told with its exit code or result.
 
-- After a clean restart or update, a lost task or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
+- After a clean restart or update, even one that ran out of time to close every session, a lost task or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
 - A lost service, such as a dev server, starts no turn: the agent hears of it with the session's next turn. So does an agent whose last turn you cancelled, or whose session you marked done. A turn the stop itself cut off is not a cancelled one.
 - After a crash or `rho daemon stop`, lost tasks, lost subagents and their undelivered results wait for your next prompt. Opening the session, another agent's prompt or a later restart doesn't release them. If a daemon crashes before it can deliver the results from a clean restart, those wait for your prompt too.
 - A session whose client takes no turns from the daemon hears of it with its next prompt, as does one whose client [held its results](/protocol#session-background-work).
