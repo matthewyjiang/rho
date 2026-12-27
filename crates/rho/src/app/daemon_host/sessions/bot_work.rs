@@ -300,6 +300,7 @@ impl Sessions {
                 if bot.work_of(session).is_ok_and(|on| on.stop) {
                     let id = parse_session(&wire::SessionId::new(session))?;
                     self.end_wakes(&id);
+                    self.hold_queue_of(&id, /*problem*/ None);
                     match self.has_begun(&id) {
                         true => WorkEnd::Stopped(WorkStop::Cancelled),
                         // Stopped as it was about to begin.
@@ -470,9 +471,10 @@ impl Sessions {
             biased;
             settled = loaded.feed.until_settled() => settled,
             () = bot.stop_wanted(session) => {
-                // What it waits on may start no other turn.
+                // Neither what it waits on nor a message that waits may start
+                // another turn.
                 loaded.hold_wake();
-                loaded.cancel_turn();
+                loaded.stop(/*only*/ None);
                 loaded.feed.until_settled().await
             }
         };

@@ -99,7 +99,7 @@ impl LoadedSession {
     /// the turn lock, so a message sent from here on is one sent after the
     /// stop. Does nothing when `only` names a turn that is not the one under
     /// way.
-    fn stop(&self, only: Option<&TurnId>) {
+    pub(super) fn stop(&self, only: Option<&TurnId>) {
         let mut turn = self.turn();
         if only.is_some() && turn.active.as_ref() != only {
             return;
