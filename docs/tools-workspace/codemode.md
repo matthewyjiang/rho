@@ -41,6 +41,9 @@ what scripts can call.
 - `only`: other tools are hidden, so the model reaches them through `codemode`.
   Calling an undeclared tool directly returns an unavailable-tool error.
 
+`unwatch_pull_request` is script-only too in a session that
+[can't watch pull requests](/tools-workspace#pull-requests).
+
 The tools list the model sees changes only when the mode, plan mode, or advisor
 mode changes. Searching, connecting an MCP server later, or reloading one never
 changes it, so the provider's prompt cache, which starts at the tools list,
