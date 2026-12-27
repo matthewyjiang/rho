@@ -200,7 +200,7 @@ If an `AGENTS.md` file exists but Rho cannot read it, for example because of its
 Use `/remember <text>` in the [interactive TUI](/interactive-tui#commands) to append one bullet to the Git-root `AGENTS.md` (or the current directory's file outside a repository). Use `/remember global <text>` for an instruction that applies across projects:
 
 ```text
-/remember use max jobs 8
+/remember run the tests before committing
 /remember global keep explanations concise
 ```
 

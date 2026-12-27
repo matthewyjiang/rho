@@ -72,12 +72,6 @@ or review. That skill is the source of truth for:
 - where to put markers (API rustdoc / private comments / host docs)
 - inventory (`rg 'NEXT_MAJOR\('`) and major cutover
 
-Short defaults:
-
-- Code marker is required; a tracking issue alone is not enough.
-- Prefer construct/match helpers that cover every arm until major.
-- Do not mark cleanups that can land in a minor.
-
 ## Architecture and module boundaries
 
 - Separate generic infrastructure from feature policy. Rendering, transport, storage, parsing, and orchestration should consume explicit generic data rather than know individual commands, menus, providers, or features.
@@ -99,15 +93,7 @@ Use the `rho-test-selection` skill when adding, expanding, reviewing, or deletin
 - table-driven style and assertion rules
 - PTY as the interactive TUI product gate
 
-Short defaults:
-
-- Prefer behavior or integration tests for user-visible logic and unit tests for focused pure logic.
-- Put new test modules in sibling `*_tests.rs` files with explicit `#[path = "..."] mod tests;`.
-- Prefer `pretty_assertions::assert_eq` and whole-object comparisons when available.
-- Do not test static constants or removed behavior; do not lock copy behind string-contains tests.
-- Avoid mutating process environment; inject environment-derived values instead.
-- Interactive TUI defaults to PTY (`rho-tui-pty-testing`).
-- When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
+When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
 
 ## SQLite queries
 
