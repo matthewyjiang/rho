@@ -2,7 +2,7 @@
 title: Getting started
 ---
 
-Rho runs coding agents on your own machines, with the model you choose. Use it in the terminal, in the desktop app or from Discord.
+Rho runs coding agents on your own machines, with the model you choose. Use it in the terminal, in the [desktop app](https://matthewyjiang.github.io/rho-ui/) or from [Discord](/bot#discord).
 
 ## Install and sign in
 
