@@ -262,7 +262,7 @@ pub struct DaemonStatus {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+/// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
 ///
 /// `DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so
 /// a field is a major change. Until then the schema publishes
@@ -283,7 +283,7 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so the identity
     /// travels here, optional, until then. [`crate::serve_connection`]
@@ -297,12 +297,49 @@ pub struct DaemonStatusAnswer {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     ///
     /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
     /// until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<super::NetworkStatus>,
+    /// Whether a service starts the daemon again after a reboot or a stop.
+    /// Absent where the daemon can't tell, as for a service a person wrote or
+    /// one that keeps another rho home's daemon running, and from a daemon
+    /// that predates it.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    ///
+    /// [`DaemonStatus`] cannot take a field in a minor, so this travels here
+    /// until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<ServiceState>,
+}
+
+/// The service `rho daemon service on` installs, which keeps the daemon
+/// running. That command puts every state but [`Self::On`] right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ServiceState {
+    /// It starts the daemon at login or boot, and again within a minute of a
+    /// stop.
+    On,
+    /// There is none, or it is disabled: the daemon runs until it stops, and
+    /// starts once a client on its machine needs it.
+    Off,
+    /// It starts a rho that is gone, as after an update that installed rho
+    /// at another path.
+    ProgramGone,
+    /// An earlier rho's, which runs that rho's bridge and not the daemon.
+    EarlierBridge,
+    /// A state a newer daemon sends that this crate does not know: show
+    /// nothing.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 impl DaemonStatusAnswer {
@@ -314,6 +351,7 @@ impl DaemonStatusAnswer {
             clients,
             identity: None,
             network: None,
+            service: None,
         }
     }
 }

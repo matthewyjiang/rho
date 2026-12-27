@@ -18,7 +18,7 @@ use rho_protocol::BridgeUrl;
 use serde::Deserialize;
 
 use super::setup_task;
-use crate::daemon::{xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
+use crate::daemon::{xml_escape, xml_unescape, ServiceFiles, ServiceManager, TASK_FOLDER};
 
 /// What every file rho writes says first, which tells it from a service
 /// saved by hand, which rho leaves alone.
@@ -185,6 +185,43 @@ pub(super) fn render(
                 .context("could not find this user's SID for the task")?,
         ),
     }
+}
+
+/// The program `text`, a definition [`render`] wrote for `manager`, runs.
+pub(super) fn program(manager: ServiceManager, text: &str) -> Option<PathBuf> {
+    let (open, close) = match manager {
+        ServiceManager::Systemd => ("\"", "\" daemon start"),
+        ServiceManager::Launchd => ("<string>", "</string>\n    <string>daemon</string>"),
+        ServiceManager::TaskScheduler => ("&quot;", "&quot; daemon start"),
+    };
+    let (_, program) = text.split_once(close)?.0.rsplit_once(open)?;
+    Some(unescape(manager, program).into())
+}
+
+/// The `RHO_HOME` that `text`, a definition [`render`] wrote for `manager`,
+/// sets, if it sets one: rho takes an empty one as unset.
+pub(super) fn rho_home(manager: ServiceManager, text: &str) -> Option<PathBuf> {
+    let (open, close) = match manager {
+        ServiceManager::Systemd => ("\"RHO_HOME=", "\"\n"),
+        ServiceManager::Launchd => ("<key>RHO_HOME</key>\n    <string>", "</string>"),
+        ServiceManager::TaskScheduler => ("&quot;RHO_HOME=", "&quot;&amp;&amp;"),
+    };
+    let (home, _) = text.split_once(open)?.1.split_once(close)?;
+    (!home.is_empty()).then(|| unescape(manager, home).into())
+}
+
+/// `escaped`, from a definition [`render`] wrote for `manager`, as it was.
+fn unescape(manager: ServiceManager, escaped: &str) -> String {
+    if manager != ServiceManager::Systemd {
+        return xml_unescape(escaped);
+    }
+    // Each `\` and `%` is doubled, and a quote follows a `\`.
+    let mut chars = escaped.chars();
+    std::iter::from_fn(|| match chars.next()? {
+        '\\' | '%' => chars.next(),
+        c => Some(c),
+    })
+    .collect()
 }
 
 /// Where `service` logs, for a person to read.

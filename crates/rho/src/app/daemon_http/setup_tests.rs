@@ -3,6 +3,10 @@ use std::net::{Ipv4Addr, SocketAddr};
 use pretty_assertions::assert_eq;
 
 use super::{plan, Listen, Plan};
+#[cfg(unix)]
+use super::{setup_service, state_of, Path, ServiceFiles, ServiceManager};
+#[cfg(unix)]
+use crate::app::daemon_http::setup_service::tests::spec;
 use crate::{app::daemon_http::setup_overlay::Overlay, cli::BridgeSetupArgs};
 
 fn args(http: Option<&str>, url: Option<&str>, allow_host: &[&str]) -> BridgeSetupArgs {
@@ -161,4 +165,86 @@ async fn setup_leaves_a_service_saved_by_hand_alone() {
         std::fs::read_to_string(&service.definition).expect("the unit"),
         by_hand
     );
+}
+
+// Covers: which state the daemon's status names for each service it can
+// find, so an app asks for `rho daemon service on` only where that helps:
+// a disabled unit is off, and one whose rho is gone says so; nothing is said
+// about a service a person wrote, or one of another rho home, whose daemon
+// alone it keeps running. A home counts as the same through a symlink.
+// Owner: service state (files only).
+#[cfg(unix)]
+#[test]
+fn the_service_state_follows_its_file_and_link() {
+    use rho_protocol::ServiceState::{EarlierBridge, Off, On, ProgramGone};
+
+    let home = tempfile::tempdir().expect("a home");
+    let at = |name: &str| home.path().join(name);
+    let (rho, gone) = (at("rho"), at("gone"));
+    let (default, other, linked) = (at(".rho"), at("other"), at("linked"));
+    std::fs::create_dir(&default).expect("mkdir");
+    std::fs::create_dir(&other).expect("mkdir");
+    std::os::unix::fs::symlink(&other, &linked).expect("a link");
+    std::fs::write(&rho, "").expect("a program");
+    let wants = at(".config/systemd/user/default.target.wants");
+    std::fs::create_dir_all(&wants).expect("mkdir");
+    let locate = || ServiceFiles::daemon_http(ServiceManager::Systemd, home.path(), None);
+    let running = |program: &Path, environment: &[(&str, &str)]| {
+        let spec = spec(program.to_str().expect("UTF-8"), environment);
+        Some(setup_service::render(&locate(), &spec, home.path()).expect("a unit"))
+    };
+    let ours = running(&rho, &[]);
+    let others = running(&rho, &[("RHO_HOME", linked.to_str().expect("UTF-8"))]);
+    let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n";
+    let cases = [
+        ("none", None, true, &default, Some(Off)),
+        ("by hand", Some("[Unit]\n".to_owned()), true, &default, None),
+        (
+            "earlier",
+            Some(earlier.to_owned()),
+            true,
+            &default,
+            Some(EarlierBridge),
+        ),
+        (
+            "another home's earlier",
+            Some(earlier.to_owned()),
+            true,
+            &other,
+            None,
+        ),
+        (
+            "an empty home",
+            running(&rho, &[("RHO_HOME", "")]),
+            true,
+            &default,
+            Some(On),
+        ),
+        ("ours", ours.clone(), true, &default, Some(On)),
+        ("disabled", ours.clone(), false, &default, Some(Off)),
+        (
+            "its rho gone",
+            running(&gone, &[]),
+            true,
+            &default,
+            Some(ProgramGone),
+        ),
+        ("the default home's", ours, true, &other, None),
+        ("another home's", others.clone(), true, &default, None),
+        ("that home's own", others, true, &other, Some(On)),
+    ];
+    for (case, text, enabled, rho_home, expected) in cases {
+        let definition = locate().definition;
+        let link = wants.join("rho-daemon-http.service");
+        let _ = std::fs::remove_file(&definition);
+        let _ = std::fs::remove_file(&link);
+        if let Some(text) = text {
+            std::fs::write(&definition, text).expect("a unit");
+        }
+        if enabled {
+            std::os::unix::fs::symlink(&definition, &link).expect("a link");
+        }
+        let state = state_of(&locate(), home.path(), rho_home).expect("a state");
+        assert_eq!(state, expected, "{case}");
+    }
 }

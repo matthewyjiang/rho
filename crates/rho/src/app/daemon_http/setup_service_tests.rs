@@ -2,8 +2,14 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{allowed_hosts, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
-use crate::daemon::{ServiceFiles, ServiceManager};
+use super::{
+    allowed_hosts, program, render, rho_home, Installed, NoPairWith, PairWith, ServiceSpec,
+    Unpairable,
+};
+use crate::{
+    app::daemon_http::setup_task::scheduled_task,
+    daemon::{ServiceFiles, ServiceManager},
+};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)
@@ -186,4 +192,45 @@ fn an_earlier_bridges_hosts_are_read_from_its_service() {
         [(); 3].map(|()| vec!["devbox".to_owned(), "[fd00::1]:443".to_owned()])
     );
     assert!(allowed_hosts("ExecStart=\"rho\" \"daemon\" \"serve\"").is_empty());
+}
+
+// Covers: the program a service runs and the rho home it serves are read back
+// as they were, from each manager's file, with the characters that file
+// escapes, so a rho at such a path isn't taken for gone, nor another home's
+// service for this one's.
+// Owner: service file (pure).
+#[test]
+fn the_program_and_home_read_back_from_each_managers_file() {
+    let environment = [("RHO_HOME", r"/home/me/R&D's \5")];
+    // systemd runs no program whose path holds a quote.
+    let systemd = spec("/home/me/50% <R&D> $x/rho", &environment);
+    let launchd = spec("/home/me/50% <R&D>'s $x/rho", &environment);
+    let windows = spec(r"C:\Users\me\R&D's\rho.exe", &environment);
+    let rendered = |manager, spec| {
+        render(&service(manager), spec, Path::new("/home/me")).expect("a service's file")
+    };
+    let cases = [
+        (
+            ServiceManager::Systemd,
+            rendered(ServiceManager::Systemd, &systemd),
+            &systemd,
+        ),
+        (
+            ServiceManager::Launchd,
+            rendered(ServiceManager::Launchd, &launchd),
+            &launchd,
+        ),
+        (
+            ServiceManager::TaskScheduler,
+            scheduled_task(&windows, "S-1-5-21-1-2-3-1001").expect("a task"),
+            &windows,
+        ),
+    ];
+    for (manager, text, spec) in cases {
+        assert_eq!(
+            (program(manager, &text), rho_home(manager, &text)),
+            (Some(spec.program.clone()), Some(environment[0].1.into())),
+            "{manager:?}"
+        );
+    }
 }

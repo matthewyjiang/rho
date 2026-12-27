@@ -644,6 +644,7 @@ pub use crate::methods::SecretValue;
 pub use crate::methods::SeenRuntimeOptions;
 pub use crate::methods::Selection;
 pub use crate::methods::Seq;
+pub use crate::methods::ServiceState;
 pub use crate::methods::SessionActivity;
 pub use crate::methods::SessionAddress;
 pub use crate::methods::SessionAnswerParams;
