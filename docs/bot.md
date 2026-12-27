@@ -243,10 +243,12 @@ Everyone who can ask in the channel can have it run what they like. So each comm
 - **It can't read your other files:** no keys, sign-ins, other projects or Rho's own files. It can read the system's programs and settings:
   - On Linux, `/usr` and all of `/etc` that your account can read. So don't keep a password in `/etc` that every account can read.
   - On macOS, `/usr`, `/System`, `/Library`, `/etc` and Apple's developer tools. It can also tell whether a file it can't read exists, and how big it is.
+  - On Windows, the programs that come with it, Git, and settings in the registry. **It can read the environment variables saved for your account**, so keep no keys there.
 - **It reaches nothing else:** no internet, no local network, no service on this machine, no other process, and none of your environment variables. On Linux it can use the kernel's key store of your login session, where a few programs keep keys.
 - **It ends** at 2 minutes, at 4 GiB of memory, or at more than 512 processes and threads at once. One command runs at a time, for all bots and channels. The bot is told which limit it reached.
   - On Linux, the files it writes are in memory and count there.
   - On macOS, Rho checks memory and processes 20 times a second, so a command can go past a limit for a moment. Threads don't count. Its files are on the disk: one file can take 4 GiB, but many files together can take more until the command ends.
+  - On Windows, threads don't count. Its files are on the disk, in `.rho\sandbox` in your home folder, and nothing limits them until the command ends.
 
 **It can read all the Git history of a shared project.** That includes other branches, commits you never pushed, files you deleted, your stashes, and anything you ever staged, even if you never committed it. So a password that was once in any of these can be read. The project's Git settings, hooks and logs are left out.
 
@@ -260,8 +262,9 @@ Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc),
 |---|---|
 | **Linux** | Git in `/usr/bin`, [bubblewrap](https://github.com/containers/bubblewrap), systemd with a user session, and a kernel that lets bubblewrap create user namespaces. Ubuntu 24.04 needs [one more step](#ubuntu-2404). |
 | **macOS** | macOS 15 or later, and Apple's command line tools for Git (`xcode-select --install`). |
+| **Windows** | Windows 11 and Git for Windows. It was tried on version 26H2. On some others it doesn't work, and `rho bot shell` says so. It needs a prebuilt Rho: one from `cargo install` runs no commands, as its sandbox would report to Microsoft. |
 
-Where something is missing, `rho bot shell` says what, and nothing runs. On Windows it says that commands need a machine with Linux or macOS. For folders on a linked machine there is no shell yet.
+Where something is missing, `rho bot shell` says what, and nothing runs. On Windows, commands are PowerShell's rather than `bash`'s. For folders on a linked machine there is no shell yet.
 
 ### Ubuntu 24.04
 

@@ -69,7 +69,7 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
-The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS.
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS. On Windows (`sandbox_windows_tests.rs`) they need Windows 11, which CI doesn't have: there they check only that nothing runs, so run them on a PC after a change.
 
 ## Local validation
 

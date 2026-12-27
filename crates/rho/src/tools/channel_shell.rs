@@ -1,4 +1,4 @@
-//! The `bash` of a session that answers in a channel of the bot: each command
+//! The shell of a session that answers in a channel of the bot: each command
 //! runs in a sandbox (`rho_tools::sandbox`), so nobody is asked. There is none
 //! while its owner doesn't let it run commands.
 
@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use super::sdk_registry::StaticToolBundle;
 use crate::app::bot::ChannelSession;
 
-pub(super) const TOOL_NAME: &str = "bash";
+pub(crate) const TOOL_NAME: &str = if cfg!(windows) { "powershell" } else { "bash" };
 
 /// Held by the one command that runs, whichever channel's it is. What a
 /// command may use is measured for one, and many people can ask for some.
@@ -53,7 +53,7 @@ impl Tool for ChannelShell {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: TOOL_NAME.into(),
-            description: "Runs a bash command in a fresh sandbox and returns what it prints. The command starts in an empty folder of its own. There, each Git project among this machine's folders you can read is checked out anew by its folder's name, so `/home/me/code/app` is `./app`, at the commit it is on, with its whole history as last fetched. Its full path, which your read tools use, doesn't work here. If two have one name, the second is `./app-2`. Uncommitted changes, folders that are no Git project and linked machines' folders are not there: use your read tools for those. A project that can't be checked out is named. The command can write only in that folder, and all of it is gone when it ends, so do a job's steps in one command. It has the system's programs, no internet and nothing else of the home folder. A command can take 2 minutes, 4 GiB of memory, which its files can count in, and 512 processes, with threads counted on Linux. One runs at a time.".into(),
+            description: format!("Runs a {} command in a fresh sandbox and returns what it prints. The command starts in an empty folder of its own. There, each Git project among this machine's folders you can read is checked out anew by its folder's name, so `/home/me/code/app` is `./app`, at the commit it is on, with its whole history as last fetched. Its full path, which your read tools use, doesn't work here. If two have one name, the second is `./app-2`. Uncommitted changes, folders that are no Git project and linked machines' folders are not there: use your read tools for those. A project that can't be checked out is named. The command can write only in that folder, and all of it is gone when it ends, so do a job's steps in one command. It has the system's programs, no internet and nothing else of the home folder. A command can take 2 minutes, 4 GiB of memory, which its files can count in, and 512 processes, with threads counted on Linux. One runs at a time.", if cfg!(windows) { "PowerShell" } else { "bash" }),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -85,9 +85,19 @@ impl Tool for ChannelShell {
                 .map_err(|error| {
                     ToolError::new(ToolErrorKind::InvalidArguments, error.to_string())
                 })?;
+            // As the owner's hooks and policy see it.
+            let (folder, shell, flag) = if cfg!(windows) {
+                (
+                    r"C:\",
+                    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    "-Command",
+                )
+            } else {
+                ("/tmp", "/usr/bin/bash", "-c")
+            };
             let execution = ProcessExecution::new(
-                "/tmp",
-                ProcessInvocation::shell("/usr/bin/bash", vec!["-c".into()], &command),
+                folder,
+                ProcessInvocation::shell(shell, vec![flag.into()], &command),
                 ProcessEnvironment::Empty,
                 ProcessOutputLimits::new(self.max_output_bytes, /*timeout*/ None),
             );
