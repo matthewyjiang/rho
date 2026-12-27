@@ -829,6 +829,41 @@ mod listening {
     );
     }
 
+    // Covers: with the service off, `rho/mesh/listen` right after the daemon
+    // started, before it listens on its recorded address, waits for that
+    // instead of starting a service that is not there.
+    // Owner: daemon mesh listen, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn listening_waits_for_the_daemons_own_bridge_while_the_service_is_off() {
+        let mut lab = Machine::start("lab", &[]).await;
+        let address = HeldAddress::claim();
+        lab.stop_daemon().await;
+        // Has the daemon's first try to listen fail, so it listens only at its
+        // next, a second later.
+        let taken = std::net::TcpListener::bind(&*address).unwrap();
+        std::fs::write(
+            lab.sandbox.isolated.rho_home().join("daemon/network.json"),
+            json!({"version": 1, "addresses": [{"address": &*address, "serves": "bridge"}]})
+                .to_string(),
+        )
+        .unwrap();
+        lab.start_daemon().await;
+        drop(taken);
+
+        let listened = lab
+            .client
+            .request::<MeshListen>(&MeshListenParams::default())
+            .await
+            .map_err(rpc_error);
+
+        assert_eq!(
+            listened.map(|answer| answer.url),
+            Ok(format!("ws://{address}/ws"))
+        );
+        let asked = |call: &String| call.contains("enable --now");
+        assert!(!lab.calls().iter().any(asked), "{:?}", lab.calls());
+    }
+
     // Covers: turning the service on moves the bridge an earlier rho runs as a
     // service of its own to the daemon, on the same address, where a device
     // paired before signs in as it did, and the service keeps the daemon
