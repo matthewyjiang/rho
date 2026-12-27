@@ -193,7 +193,9 @@ impl App {
             return false;
         };
         match step {
-            HistoryStep::Recall { index, .. } => self.recall_history_entry(index),
+            HistoryStep::Recall { index, .. } => {
+                self.recall_history_entry(index);
+            }
             HistoryStep::RestoreDraft => {
                 let draft = self.input_ui.take_history_draft().unwrap_or(InputDraft {
                     input: String::new(),
@@ -213,7 +215,14 @@ impl App {
 
     /// Shows history entry `index` in the composer, as Up/Down would. Leaving
     /// the live draft saves it so stepping past the newest entry restores it.
-    pub(super) fn recall_history_entry(&mut self, index: usize) {
+    /// Not over a message the daemon may have too: the entry would go out
+    /// without asking about it, and may be the same text. Returns whether it
+    /// shows.
+    pub(super) fn recall_history_entry(&mut self, index: usize) -> bool {
+        if self.message_box_has_copies() {
+            self.notify_until_next_key("Send or clear this message first");
+            return false;
+        }
         if self.input_ui.history_cursor().is_none() {
             self.input_ui.set_history_draft(Some(InputDraft {
                 input: self.input_ui.text().to_string(),
@@ -232,6 +241,7 @@ impl App {
         // palettes closed until the next typed edit.
         self.input_ui.set_command_palette_dismissed(true);
         self.input_ui.set_file_palette_dismissed(true);
+        true
     }
 
     /// Apply a shared edit key to the main composer, with its history,

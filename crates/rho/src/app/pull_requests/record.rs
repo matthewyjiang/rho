@@ -198,6 +198,16 @@ impl SessionRecord {
         self.links.iter_mut().find(|link| link.pr == *pr)
     }
 
+    /// Ends every watch and drops the news no turn was given; what was linked
+    /// stays linked.
+    pub(super) fn end_watches(&mut self) {
+        for link in &mut self.links {
+            link.watch = None;
+        }
+        self.news.clear();
+        self.news_dropped = 0;
+    }
+
     /// The links rho watches, each with its watch.
     pub(crate) fn watching(&self) -> impl Iterator<Item = (&Link, &WatchState)> {
         self.links

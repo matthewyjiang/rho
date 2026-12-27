@@ -101,10 +101,18 @@ pub(super) struct Started {
     /// Whether its session has its first message.
     #[serde(default, skip_serializing_if = "Told::is_not")]
     told: Told,
+    /// Whether someone in the channel wants it stopped. An older Rho doesn't
+    /// read this, and lets it go on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) stop: bool,
     /// On a linked machine: a turn that ended while more of it ran, so what
     /// it said isn't the end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     went_on_after: Option<String>,
+    /// Whether it is settled how it ends, so a stop comes too late (see
+    /// [`Bots::work_ends`]). Not saved: the next Rho settles it anew.
+    #[serde(skip)]
+    pub(super) ending: bool,
     /// Set once nothing of it runs any more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     over: Option<Over>,
@@ -180,6 +188,7 @@ pub(crate) struct OnWork {
     pub(crate) work: Work,
     /// As [`Started`] has them.
     pub(crate) told: Told,
+    pub(crate) stop: bool,
     pub(crate) went_on_after: Option<String>,
 }
 
@@ -385,6 +394,14 @@ impl Discord {
         works.any(|started| started.session == session)
     }
 
+    /// Whether whoever wrote `ask` in `channel` may start work, and so stop any.
+    pub(super) fn check_may_work(&self, channel: ChannelId, ask: &Ask) -> Result<(), Refused> {
+        match ask.level.min(self.level(channel, ask.asker)) {
+            Level::Work => Ok(()),
+            Level::Ask | Level::None => Err(Refused::MayNotStart),
+        }
+    }
+
     /// The work of `session` that goes on, and its channel.
     fn started(&self, session: &str) -> Result<(ChannelId, &Channel, &Started), Refused> {
         let of = |started: &&Started| started.session == session && started.over.is_none();
@@ -397,6 +414,9 @@ impl Discord {
     /// The work of `session`, as [`Bots::still_allowed`] has it.
     fn allowed(&self, session: &str) -> Result<(ChannelId, &Started), Refused> {
         let (id, channel, started) = self.started(session)?;
+        if started.stop {
+            return Err(Refused::HadStopped);
+        }
         if started.ask.level == Level::None {
             return Err(Refused::MayNotStart);
         }
@@ -411,7 +431,7 @@ impl Discord {
         }
     }
 
-    fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
+    pub(super) fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
         let mut works = self.channels.values_mut().flat_map(|it| &mut it.works);
         works.find(|started| started.session == session)
     }
@@ -486,9 +506,7 @@ impl Bots {
     ) -> Result<bool, Refused> {
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            if ask.level.min(discord.level(channel, ask.asker)) != Level::Work {
-                return Err(Refused::MayNotStart);
-            }
+            discord.check_may_work(channel, ask)?;
             let channel = discord
                 .channels
                 .get_mut(&channel)
@@ -550,7 +568,7 @@ impl Bots {
     }
 
     /// The work of `session`, for its channel, if whoever asked for it may
-    /// still start some there, in that folder.
+    /// still start some there, in that folder, and nobody had it stopped.
     pub(crate) fn still_allowed(&self, session: &str) -> Result<(ChannelId, Work), Refused> {
         let state = self.state();
         let (channel, started) = state.record.discord()?.allowed(session)?;
@@ -630,6 +648,7 @@ impl Bots {
         Ok(OnWork {
             work: started.work.clone(),
             told: started.told,
+            stop: started.stop,
             went_on_after: started.went_on_after.clone(),
         })
     }
@@ -915,6 +934,22 @@ fn warn_unsaved<T>(session: &str, told: Result<T, Refused>) {
 }
 
 impl Started {
+    /// How it goes, for the channel's session.
+    pub(super) fn state(&self) -> &'static str {
+        match (self.end_is_settled(), self.stop, self.told) {
+            (true, ..) => "ended; you are told how next",
+            (false, true, _) => "being stopped",
+            (false, false, Told::Yes) => "at work",
+            (false, false, Told::Not | Told::Sending) => "waiting to begin",
+        }
+    }
+
+    /// Whether it takes no stop any more, though its end may not be recorded
+    /// yet.
+    pub(super) fn end_is_settled(&self) -> bool {
+        self.ending || self.over.is_some()
+    }
+
     /// `work`, approved for `ask`, which `session` does.
     pub(super) fn new(ask: Ask, work: Work, session: String) -> Self {
         Self {
@@ -922,7 +957,9 @@ impl Started {
             work,
             session,
             told: Told::Not,
+            stop: false,
             went_on_after: None,
+            ending: false,
             over: None,
         }
     }

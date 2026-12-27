@@ -68,7 +68,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             "Esc",
             "Cancel or close",
-            "Abort the current model response and restore queued work, cancel a running inline shell command, leave shell mode, or close an open palette or picker.",
+            "Abort the current model response, cancel a running inline shell command, leave shell mode, or close an open palette or picker.",
         ),
         entry(
             "Shift+Tab",
@@ -103,7 +103,7 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
             queue_prompt.clone(),
             "Queue/newline",
             format!(
-                "While idle, insert a newline. While a model turn is running, queue the current composer contents to run after the turn finishes. {} always works too, for terminals that reserve {queue_prompt} (Windows Terminal, Windows Alacritty, WezTerm).",
+                "While idle, insert a newline. While a model turn is running, queue the composer contents as a message for a turn of its own. {} always works too, for terminals that reserve {queue_prompt} (Windows Terminal, Windows Alacritty, WezTerm).",
                 Keybindings::queue_prompt_fallback().chrome_label()
             ),
         ),
@@ -182,12 +182,12 @@ fn help_items(keybindings: &Keybindings) -> Vec<PickerItem> {
         entry(
             edit_pending,
             "Edit queued",
-            "Pull the most recent queued or steering prompt back into the composer for editing.",
+            "Take a steering or queued message back into the composer: the latest, or the first of those that wait for your next message.",
         ),
         entry(
             manage_pending,
             "Manage queue",
-            "Open the pending-input panel to edit or remove queued prompts.",
+            "Move to the list of steering and queued messages to edit or remove one.",
         ),
         entry(
             undo,

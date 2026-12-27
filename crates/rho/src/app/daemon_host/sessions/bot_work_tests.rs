@@ -14,17 +14,23 @@ use crate::{
                 feed::ResumeFrom,
                 limit::SessionLimit,
                 new::RemoteStarter,
+                pull_request_wake::watch_for_tests,
+                queue::{tests::message, Owner},
                 test_connection::connect_person,
-                test_sessions::{isolated_delete_home, load, load_on, prompts_shown, until, Load},
+                test_sessions::{
+                    isolated_delete_home, load, load_on, prompts_shown, until, Load, TEST_BUDGET,
+                },
             },
         },
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
+        triggers::By,
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
     permission::PermissionMode,
     session::Session as StoredSession,
+    tools::process::{KeepWarm, ProcessRole},
 };
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
@@ -191,6 +197,166 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
         };
         turn.await.unwrap();
         assert_eq!(prompts_shown(&session), told);
+    }
+}
+
+// Covers: a stop from the channel that leaves the work's turn, a process, a
+// trigger, a pull request watch or its news of it going, or runs a message that
+// waits; that waits for that process to end; or that tells work that never
+// began as cancelled part way
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Work {
+        WaitsToBegin,
+        Runs,
+        IsBetweenTurns,
+    }
+    for work in [Work::WaitsToBegin, Work::Runs, Work::IsBetweenTurns] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(fake.home()).unwrap()));
+        let forge = ScriptedForge::new();
+        let sessions = Sessions::with_bot(jobs, fake.home(), forge.clone(), bots.clone());
+        let session = load(&sessions, &root, Load::Waking).await;
+        let id = session.id.as_str();
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
+        let _code = approved_work(&fake, &bots, id).await;
+        // A turn begins once it has the engine.
+        let held = match work {
+            Work::WaitsToBegin => Some(session.engine.lock().await),
+            Work::Runs | Work::IsBetweenTurns => None,
+        };
+        let processes = session.background.processes().unwrap();
+        let watches = || sessions.pull_requests.service().watches(&session.id);
+        let is_left = || session.background.awaited().unwrap().outstanding();
+        let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
+        let ready = async {
+            if work == Work::WaitsToBegin {
+                let sent = || bots.work_of(id).unwrap().told == Told::Sending;
+                return until(sent, "it was sent nothing").await;
+            }
+            until(|| prompts_shown(&session) == 1, "it was told nothing").await;
+            let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+            watch_for_tests(&forge, &inbox).await;
+            let task = ProcessRole::Task {
+                keep_warm: KeepWarm::Off,
+            };
+            let left =
+                processes.start_as("sleep 300".into(), root.path(), /*timeout*/ None, task);
+            left.await.unwrap();
+            assert!(watches() && is_left());
+            let own = session_to_wire(session.id.clone());
+            let target = wire::TriggerTarget::Session {
+                session: own.clone(),
+            };
+            let trigger = wire::Trigger::new("later", "Look again.", target);
+            let saved = sessions.triggers().save(trigger, By::Agent(&own)).await;
+            saved.unwrap();
+            // Between turns, news would begin the next one.
+            if work == Work::Runs {
+                let wakes = &sessions.pull_requests;
+                wakes.fail_checks_for_tests(&forge, &["ci"], 1).await;
+                assert!(wakes.service().has_news(&session.id));
+                let _turn = session.turn();
+                let waits = message("And the window", Owner::Agent);
+                session.queue_message(&waits).unwrap();
+            }
+            if work == Work::IsBetweenTurns {
+                session.cancel_turn();
+                let ended = || !sessions.jobs.get(&session.job).unwrap().state.in_progress();
+                until(ended, "its turn went on").await;
+            }
+        };
+        tokio::select! {
+            _ = &mut end => panic!("{work:?}: it ended by itself"),
+            () = ready => {}
+        }
+
+        fake.answering(&bots, 202).stop_work(id).unwrap();
+        drop(held);
+
+        let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+        let ended = ended.expect("it goes on").unwrap();
+        if work == Work::WaitsToBegin {
+            assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
+            assert_eq!(prompts_shown(&session), 0);
+            continue;
+        }
+        assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled), "{work:?}");
+        assert_eq!(prompts_shown(&session), 1);
+        let live = processes.has_live_task();
+        assert_eq!((live, watches()), (false, false), "{work:?}");
+        let has_news = sessions.pull_requests.service().has_news(&session.id);
+        let triggers = sessions.triggers().list().triggers.len();
+        assert_eq!((has_news, triggers), (false, 0), "{work:?}");
+        // What another agent sent stays, and waits for the owner.
+        assert_eq!(session.queue.holds_any(), work == Work::Runs);
+        assert!(!session.queue.runs_on(), "{work:?}");
+    }
+}
+
+// Covers: a stop taken once it was settled how the work ended, which nobody acts
+// on, so its watches stay; or one refused as Rho stops, though the next Rho goes
+// on with the work
+// Owner: daemon bot work
+#[tokio::test]
+async fn work_takes_a_stop_only_while_someone_acts_on_it() {
+    for rho_stops in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let sessions = sessions_with(&fake, &bots);
+        let session = load(&sessions, &root, Load::Waking).await;
+        let id = session.id.as_str();
+        sessions
+            .configure(wire::SessionConfigureParams {
+                session: session_to_wire(session.id.clone()),
+                change: wire::SessionChange::PermissionMode {
+                    mode: wire::PermissionMode::Supervised,
+                },
+            })
+            .await
+            .unwrap();
+        let _code = approved_work(&fake, &bots, id).await;
+        let mut end = Box::pin(async {
+            match rho_stops {
+                true => {
+                    sessions
+                        .follow_to_the_end(&bots, id, /*earlier*/ None)
+                        .await
+                }
+                // Up to where its end is to be recorded.
+                false => sessions
+                    .work_ended(&bots, id, /*earlier*/ None)
+                    .await
+                    .map(drop),
+            }
+        });
+        tokio::select! {
+            _ = &mut end => panic!("it ended by itself"),
+            () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+        }
+        match rho_stops {
+            true => sessions.begin_stop(wire::DetachReason::Restarting),
+            false => session.cancel_turn(),
+        }
+        let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+        ended.expect("it goes on").unwrap();
+
+        let stopped = fake.answering(&bots, 202).stop_work(id);
+        assert_eq!(stopped.is_ok(), rho_stops, "{stopped:?}");
+        assert_eq!(bots.work_of(id).unwrap().stop, rho_stops);
     }
 }
 

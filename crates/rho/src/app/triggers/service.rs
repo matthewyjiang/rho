@@ -716,6 +716,12 @@ impl Triggers {
         self.record(|book| book.reads_triggered(session));
     }
 
+    /// The triggers the agent of `session` added end; those a person added
+    /// stay.
+    pub(crate) fn end_added_by(&self, session: &SessionId) {
+        self.record(|book| book.end_added_by(session));
+    }
+
     /// `session` was deleted, and its triggers go with it.
     pub(crate) fn forget(&self, session: &SessionId) {
         self.record(|book| book.forget(session, unix_now_secs()));
