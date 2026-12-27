@@ -37,6 +37,17 @@ fn escape_aware_inline_spans() {
             "[Fix login](rho:session/292a8711) is done",
             vec![("Fix login", link), (" is done", plain)],
         ),
+        (
+            "[x] **[[WIP] Menu](rho:session/292a8711)**, *[b](c)*",
+            vec![
+                ("[x] ", plain),
+                ("[WIP] Menu", link.add_modifier(Modifier::BOLD)),
+                (", ", plain),
+                ("b", italic),
+                (": ", italic),
+                ("c", link.add_modifier(Modifier::ITALIC)),
+            ],
+        ),
         (r"![a\]b](c\)d)", vec![("a]b", plain)]),
         (
             r"\![label](target)",
@@ -94,6 +105,7 @@ fn only_open_markers_hold_streamed_prose() {
         (r"\***bold", r"\*"),
         (r"text `code\` tail", r"text `code\` tail"),
         (r"text [a](b\)c", "text "),
+        ("text [[a] b](c", "text "),
         ("text ~", "text "),
         ("text ~~open ~", "text "),
         ("text ~~done *.rs~~ and", "text ~~done *.rs~~ and"),
