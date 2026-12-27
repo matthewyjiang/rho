@@ -12040,6 +12040,17 @@
     "JobLive": {
       "description": "What the daemon follows of a job whose session's events it streams: the\nlast its stream said of each. A client lists jobs to show these without\nattaching to every session.",
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionActivity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the session is settled, as its last\n[`super::SessionEvent::Activity`] said. A job whose turn ended while\nthis is active has more to come: background work it waits on, or a\nmessage about to run. Absent for a subagent\nrun, and from a daemon that does not send it."
+        },
         "inputs": {
           "description": "The input requests open on the session, oldest first, each answered\nwith [`super::SESSION_ANSWER`]: the turn's own, which put the job in\n[`JobState::WaitingForInput`], and its subagents' questions, which\ndo not.",
           "items": {

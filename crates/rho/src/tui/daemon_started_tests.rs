@@ -55,6 +55,7 @@ fn live(turn_ms: Option<u64>) -> JobLive {
         },
         turn_elapsed_ms: turn_ms,
         usage: None,
+        activity: None,
         inputs: Vec::new(),
     }
 }
