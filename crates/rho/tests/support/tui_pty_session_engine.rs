@@ -185,6 +185,12 @@ fn a_session_on_another_runtime_runs_its_agents_commands() {
     tui.type_text("ntext").unwrap();
     tui.wait_for_text("Show current context usage", WAIT)
         .unwrap();
+    tui.wait_for_screen("the typed command", WAIT, |screen| {
+        let screen = screen.contents();
+        screen.lines().any(|line| line.trim() == "> /context")
+    })
+    .unwrap();
+    tui.settle_plain_text_input();
     tui.inject_key(&Key::Enter).unwrap();
     // The turn hangs until the test ends.
     tui.wait_for_screen("the agent to take the command", WAIT, |_| {
