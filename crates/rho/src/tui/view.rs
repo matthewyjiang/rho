@@ -163,6 +163,9 @@ impl App {
             &ctx.live_history,
         );
         self.draw_panels(frame, surface);
+        if let Some((rect, hint)) = self.surface_hint(&ctx) {
+            frame.render_widget(Paragraph::new(hint), rect);
+        }
         if let Some(request) = ctx.request {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }

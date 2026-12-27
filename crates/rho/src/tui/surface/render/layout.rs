@@ -1,6 +1,8 @@
 //! Pack nodes into a known number of cells. A leaf reserves a gutter for
 //! focus; rows and columns share their children's gutters instead of adding one.
 //! Every block keeps the focused control's rows in its own coordinates.
+use std::ops::Range;
+
 use super::{clip_line, Block, Node, Painter, TextRole, Theme, GUTTER};
 use crate::tui::{
     feed_image::RenderedImagePlacement,
@@ -36,7 +38,15 @@ impl Block {
             self.focus = Some(top + range.start..top + range.end);
         }
         self.place(other.pictures, top, /*left*/ 0);
+        self.place_sections(other.sections, top);
         self.lines.extend(other.lines);
+    }
+
+    /// Takes in `sections` of a block whose first row is at `top`.
+    fn place_sections(&mut self, sections: Vec<(usize, Range<usize>)>, top: usize) {
+        let sections = sections.into_iter();
+        self.sections
+            .extend(sections.map(|(stop, rows)| (stop, top + rows.start..top + rows.end)));
     }
 
     /// Takes in `pictures` of a block whose first cell is at `top` and `left`.
@@ -71,6 +81,8 @@ impl Block {
     pub(super) fn framed(mut self, width: usize, border: Style, left: &'static str) -> Self {
         if width >= MIN_FRAMED {
             self.focus = self.focus.map(|range| range.start + 1..range.end + 1);
+            let sections = std::mem::take(&mut self.sections);
+            self.place_sections(sections, /*top*/ 1);
             self.lines = framed(self.lines, width, border, left);
             let pictures = std::mem::take(&mut self.pictures);
             self.place(pictures, /*top*/ 1, left.chars().count());
@@ -91,6 +103,7 @@ impl Block {
                 joined.focus = Some(top + range.start..top + range.end);
             }
             joined.place(block.pictures, top, x);
+            joined.place_sections(block.sections, top);
             for (line, row) in joined.lines.iter_mut().skip(top).zip(block.lines) {
                 let pad = x.saturating_sub(spans_display_width(&line.spans));
                 if pad > 0 {

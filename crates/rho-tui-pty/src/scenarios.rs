@@ -428,6 +428,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::RESET,
     surface::ZEN,
     surface::BOARD,
+    surface::NEXT_WAITING,
     #[cfg(unix)]
     surface_unsent::SCENARIO,
     surface::SENT_CHOICE,
