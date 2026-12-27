@@ -202,7 +202,7 @@ It is off for each bot and channel until you turn it on, also after you remove a
 
 **What the bot is only told**
 
-It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders or pull requests hold anything that must not get out, and keep [approval for work](#work) on.
+It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders, their pull requests and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders or pull requests hold anything that must not get out, and keep [approval for work](#work) on.
 
 Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 
