@@ -67,10 +67,13 @@ pub use file_limit::FileLimit;
 mod rendered;
 mod rtk;
 /// Commands that can read only what they are given, offline.
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-))]
+#[cfg_attr(
+    not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )),
+    path = "sandbox_missing.rs"
+)]
 pub mod sandbox;
 pub use rendered::{json_len, output_schema, Rendered};
 pub mod sdk_adapter;

@@ -1,6 +1,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
-use rho_sdk::{ToolHost, ToolHostCall, Workspace};
+use rho_sdk::{
+    hooks::{AllowAllGate, HookDecision, HookGateFuture, PreToolUseGate, PreToolUseRequest},
+    ToolHost, ToolHostCall, Workspace,
+};
 use serde_json::{json, Value};
 
 use super::{
@@ -63,6 +66,15 @@ pub(in crate::app::bot) fn tools_of(
     pull_requests: Option<&PullRequestInbox>,
     folder: &Path,
 ) -> (ToolHost, SeenFiles) {
+    hooked_tools_of(session, pull_requests, folder, Arc::new(AllowAllGate))
+}
+
+fn hooked_tools_of(
+    session: &ChannelSession,
+    pull_requests: Option<&PullRequestInbox>,
+    folder: &Path,
+    hooks: Arc<dyn PreToolUseGate>,
+) -> (ToolHost, SeenFiles) {
     let tools = channel_tools(session, pull_requests);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
@@ -79,6 +91,7 @@ pub(in crate::app::bot) fn tools_of(
                 .with_unrestricted_file_access(),
         )
         .workspace_policy(policy)
+        .pre_tool_gate_shared(hooks)
         .build()
         .unwrap();
     (host, tools.seen_files().clone())
@@ -491,4 +504,90 @@ async fn its_web_tools_touch_nothing_of_the_machine() {
         refusals.insert(call(&host, "fetch_content", arguments).await.unwrap_err());
     }
     assert_eq!(refusals.len(), 1, "{refusals:?}");
+}
+
+// Covers: a channel that runs commands before its owner allowed that, after he
+// took it back or for someone who may not ask any more, that gets more than
+// its projects with one, that starts any number at once, or that runs what the
+// owner's hooks forbid
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let tools = channel_tools(&session, /*pull_requests*/ None);
+    let is_offered = || tools.specs().iter().any(|spec| spec.name == "bash");
+    let projects = tempfile::tempdir().unwrap();
+    let projects = crate::paths::canonicalize(projects.path()).unwrap();
+    let [shared, other] = ["shared", "other"].map(|name| projects.join(name));
+    let script = format!("cat {}/code; ls {}", shared.display(), projects.display());
+    let run = || call(&host, "bash", json!({ "command": script }));
+
+    let denied = run().await.unwrap_err();
+    assert!(!is_offered());
+    for (allowed, level) in [(false, BotLevel::Ask), (true, BotLevel::None)] {
+        if allowed {
+            let link = bots.shell_link(CHANNEL).unwrap();
+            bots.allow_shell_access(CHANNEL, &link).unwrap();
+        }
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        assert!(!is_offered(), "{allowed} {level:?}");
+        assert_eq!(run().await.unwrap_err(), denied, "{allowed} {level:?}");
+    }
+    bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
+    assert!(is_offered());
+    {
+        let _other = crate::tools::channel_shell::RUNNING.lock().await;
+        let refused = run().await.unwrap_err();
+        assert!(refused.contains("Limit reached: 1 command"), "{refused}");
+    }
+    bots.take_shell_access(CHANNEL).unwrap();
+    assert!(!is_offered());
+    assert_eq!(run().await.unwrap_err(), denied);
+    let link = bots.shell_link(CHANNEL).unwrap();
+    bots.allow_shell_access(CHANNEL, &link).unwrap();
+    struct NoShell;
+    impl PreToolUseGate for NoShell {
+        fn applies_to_tool(&self, tool: &str) -> bool {
+            tool == "bash"
+        }
+        fn evaluate(&self, _: PreToolUseRequest) -> HookGateFuture<'_> {
+            Box::pin(std::future::ready(HookDecision::deny("no shell today")))
+        }
+    }
+    let (hooked, _) = hooked_tools_of(
+        &session,
+        /*pull_requests*/ None,
+        &bots.folder(CHANNEL),
+        Arc::new(NoShell),
+    );
+    let forbidden = call(&hooked, "bash", json!({ "command": script })).await;
+    let forbidden = forbidden.unwrap_err();
+    assert!(forbidden.contains("no shell today"), "{forbidden}");
+    let unavailable = rho_tools::sandbox::unavailable().await;
+    if let Some(why) = unavailable {
+        let must = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
+        assert!(!must, "CI needs the sandbox: {why}");
+        return;
+    }
+    for folder in [&shared, &other] {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("code"), "committed").unwrap();
+        for arguments in ["init -q", "add code", "commit -qm first"] {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+                .args(arguments.split(' '))
+                .current_dir(folder)
+                .status()
+                .unwrap();
+            assert!(done.success(), "{arguments}");
+        }
+    }
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
+    let printed = run().await.unwrap();
+    assert!(
+        printed.contains("committed") && !printed.contains("other"),
+        "{printed}"
+    );
 }

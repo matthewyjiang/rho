@@ -75,6 +75,7 @@ rho/bot/channel/level cli: rho bot access
 rho/bot/channel/open gap: opening a channel's session with the bot
 rho/bot/channel/post_approval cli: rho bot approval
 rho/bot/channel/remove cli: rho bot channel rm
+rho/bot/channel/shell_access cli: rho bot shell
 rho/bot/channel/web_access cli: rho bot web
 rho/bot/channel/work_approval cli: rho bot approval
 rho/bot/channel/writers cli: rho bot access

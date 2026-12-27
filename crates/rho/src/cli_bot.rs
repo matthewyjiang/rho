@@ -96,6 +96,23 @@ pub enum BotCommand {
         #[arg(value_enum)]
         mode: Option<BotModeName>,
     },
+    /// Show or change whether the bot may run commands in a channel.
+    ///
+    /// With `on`, whoever can ask there can have it run commands in a sandbox:
+    /// offline, on fresh checkouts of the Git projects you share, with nothing
+    /// kept. They can read all the history of those, also stashes and anything
+    /// ever staged.
+    Shell {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// Whether it may.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        allowed: Option<bool>,
+    },
     /// Show or change whether the bot may use the web in a channel.
     ///
     /// With `on`, whoever can ask there can have it search the web and read

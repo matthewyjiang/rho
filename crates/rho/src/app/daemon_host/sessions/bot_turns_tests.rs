@@ -562,8 +562,9 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
-    // Those of the web are offered only where the owner allows them.
+    // `bash` and those of the web are offered only where the owner allows them.
     let own = [
+        "bash",
         "fetch_content",
         "get_search_content",
         "glob",

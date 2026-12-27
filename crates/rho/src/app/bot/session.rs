@@ -21,7 +21,7 @@ use super::{
     memory,
     post::{Place, Post, LONGEST},
     prompts,
-    record::{Ask, Level},
+    record::{Ask, Channel, Level},
     reminder::Reminder,
     service::{Bots, Refused},
     shown::cleaned,
@@ -133,21 +133,25 @@ impl Bots {
         }))
     }
 
+    /// The folders added for `channel`, whatever became of them.
+    fn shared_with(&self, channel: ChannelId) -> BTreeSet<PathBuf> {
+        let state = self.state();
+        let discord = state.record.discord().ok();
+        discord
+            .and_then(|discord| Some(discord.channels.get(&channel)?.can_read.clone()))
+            .unwrap_or_default()
+    }
+
     /// The folders `channel` may read now, its own first.
     fn folders(&self, channel: ChannelId) -> Vec<PathBuf> {
         let own = self.folder(channel);
         let own_is_real = crate::paths::canonicalize(&own).is_ok_and(|real| real == own);
-        let can_read = {
-            let state = self.state();
-            let discord = state.record.discord().ok();
-            discord.and_then(|discord| Some(discord.channels.get(&channel)?.can_read.clone()))
-        };
         // One that is gone, or leads elsewhere by now, is not what a person
         // allowed.
         let still = |folder: &PathBuf| {
             folders::readable(folder, &self.0.rho_home).is_ok_and(|real| real == *folder)
         };
-        let can_read = can_read.into_iter().flatten().filter(still);
+        let can_read = self.shared_with(channel).into_iter().filter(still);
         own_is_real
             .then_some(own)
             .into_iter()
@@ -558,15 +562,37 @@ impl ChannelSession {
     /// Whether the turn under way may use the web: only here is that decided,
     /// for what its model is offered and for each call.
     pub(crate) fn may_browse(&self) -> bool {
+        self.may(|channel| channel.web_access)
+    }
+
+    /// Whether the turn under way may run commands.
+    pub(crate) fn may_run_commands(&self) -> bool {
+        self.may(|channel| channel.shell_access)
+    }
+
+    /// Whether the channel's settings allow the turn under way what `allowed`
+    /// reads of them, and who it answers may still ask.
+    fn may(&self, allowed: impl FnOnce(&Channel) -> bool) -> bool {
         let asker = self.turn().asker.clone();
         let is_allowed = {
             let state = self.0.bots.state();
             let discord = state.record.discord().ok();
             discord
                 .and_then(|discord| discord.channels.get(&self.0.channel))
-                .is_some_and(|channel| channel.web_access)
+                .is_some_and(allowed)
         };
         is_allowed && self.may_post(&asker).is_ok()
+    }
+
+    /// The folders added for the channel whose projects a command gets now. It
+    /// looks them up on the disk.
+    pub(crate) fn command_folders(&self) -> Vec<PathBuf> {
+        let Inner { bots, channel, .. } = &*self.0;
+        let mut folders = bots.folders(*channel);
+        // The disk can take a while, and one may be taken back meanwhile.
+        let shared = bots.shared_with(*channel);
+        folders.retain(|folder| shared.contains(folder));
+        folders
     }
 
     fn may_post(&self, asker: &Asker) -> Result<(), String> {

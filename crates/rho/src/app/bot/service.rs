@@ -79,7 +79,7 @@ pub(crate) enum Refused {
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
-    #[error("the channel or its approval setting changed; look at it again, then try again")]
+    #[error("the channel or this setting changed; look at it again, then try again")]
     ApprovalChanged,
     #[error("work from a channel can run in Supervised, Allow edits, Auto or Bypass")]
     NotADefaultMode,

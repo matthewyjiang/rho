@@ -475,6 +475,42 @@ impl Bots {
         })
     }
 
+    /// What [`Self::allow_shell_access`] takes, from before the check whether
+    /// this machine can run commands.
+    pub(crate) fn shell_link(&self, channel: ChannelId) -> Result<Arc<()>, Refused> {
+        let state = self.state();
+        let channel = state.record.discord()?.channels.get(&channel);
+        Ok(channel.ok_or(Refused::NotAdded)?.shell_link.clone())
+    }
+
+    /// Lets the bot run commands in `channel`, unless that was taken away since
+    /// `link` was read.
+    pub(crate) fn allow_shell_access(
+        &self,
+        channel: ChannelId,
+        link: &Arc<()>,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            if !Arc::ptr_eq(&channel.shell_link, link) {
+                return Err(Refused::ApprovalChanged);
+            }
+            channel.shell_access = true;
+            Ok(())
+        })
+    }
+
+    /// Lets the bot run no more commands in `channel`.
+    pub(crate) fn take_shell_access(&self, channel: ChannelId) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.take_shell_access();
+            Ok(())
+        })
+    }
+
     /// Lets the bot read the folder `path` for `channel`, or no longer.
     pub(crate) fn set_can_read(
         &self,

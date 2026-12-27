@@ -5,14 +5,16 @@ use rho_tools::FileLimit as _;
 
 use crate::app::bot::ChannelSession;
 use crate::permission::{ModePolicy, PermissionMode, SessionWriteLog};
+use crate::tools::channel_shell;
 
 #[derive(Clone)]
 pub(crate) enum AppPolicy {
     Allow,
     Mode(ModePolicy),
     /// A bot channel's session, in whatever mode: it reads what its channel
-    /// may and its own conversation, writes the bot's `MEMORY.md`, uses the web if
-    /// its owner lets it, and asks nobody for more.
+    /// may and its own conversation, writes the bot's `MEMORY.md`, uses the web
+    /// and runs commands in their sandbox if its owner lets it, and asks nobody
+    /// for more.
     Channel(ChannelSession),
 }
 
@@ -53,12 +55,17 @@ impl WorkspacePolicy for AppPolicy {
                     CapabilityOperation::ReadPath { path, .. } => session.allows(path),
                     CapabilityOperation::WritePath { path, .. } => session.allows_write(path),
                     CapabilityOperation::NetworkAccess(_) => session.may_browse(),
+                    CapabilityOperation::ExecuteProcess(_)
+                        if *request.source() == channel_shell::source() =>
+                    {
+                        session.may_run_commands()
+                    }
                     _ => false,
                 };
                 match allowed {
                     true => PolicyDecision::Allow,
                     false => PolicyDecision::Deny {
-                        reason: "This session can only read what its channel may, write the bot's MEMORY.md, and use the web if its owner allows it.".to_owned(),
+                        reason: "This session can only read what its channel may, write the bot's MEMORY.md, and use the web or run commands where its owner allows that.".to_owned(),
                     },
                 }
             }

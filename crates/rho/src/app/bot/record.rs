@@ -219,12 +219,19 @@ fn sessions_of(record: &Record) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Channel {
+    pub(super) fn take_shell_access(&mut self) {
+        self.shell_access = false;
+        self.shell_link = std::sync::Arc::new(());
+    }
+
     /// One just added, whose messages up to `noticed` don't count.
     pub(super) fn new(name: String, server: Server, noticed: MessageId) -> Self {
         Self {
             work_approval: Approval::default(),
             post_approval: Approval::default(),
             default_mode: DefaultMode::default(),
+            shell_access: false,
+            shell_link: std::sync::Arc::new(()),
             web_access: false,
             link: std::sync::Arc::new(()),
             name,
@@ -405,6 +412,13 @@ pub(super) struct Channel {
     pub(super) post_approval: Approval,
     #[serde(default)]
     pub(super) default_mode: DefaultMode,
+    /// Whether its session may run commands, in a sandbox.
+    #[serde(default)]
+    pub(super) shell_access: bool,
+    /// Another one whenever that is taken away, which ends a request to allow
+    /// it that still checks whether this machine can.
+    #[serde(skip)]
+    pub(super) shell_link: std::sync::Arc<()>,
     /// Whether its session may search the web and read public pages.
     #[serde(default)]
     pub(super) web_access: bool,
@@ -523,6 +537,7 @@ impl Discord {
                 channel.work_approval = Approval::default();
                 channel.post_approval = Approval::default();
                 channel.default_mode = DefaultMode::default();
+                channel.take_shell_access();
                 channel.web_access = false;
                 channel.owes_nobody(before);
                 channel.end_talk();

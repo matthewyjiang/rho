@@ -34,6 +34,8 @@ async fn an_agents_shell_gives_nobody_access() {
         &["approval", "agents", "posts", "off"],
         &["approval", "agents", "work", "on"],
         &["mode", "agents", "bypass"],
+        &["shell", "agents", "on"],
+        &["shell", "agents", "off"],
         &["web", "agents", "on"],
         &["web", "agents", "off"],
         &["lead", "agents"],
@@ -55,6 +57,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["access", "agents"],
         &["approval", "agents"],
         &["mode", "agents"],
+        &["shell", "agents"],
         &["web", "agents"],
         &["access", "agents", "sam", "none"],
         &["can-read", "agents", ".", "--rm"],
@@ -166,8 +169,9 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     assert_eq!(list().bots, after.bots);
 }
 
-// Covers: the terminal changing the other setting of a channel, or a repeat
-// withdrawing what waits for an answer
+// Covers: the terminal changing another setting of a channel, a repeat
+// withdrawing what waits for an answer, or shell access said to be on where
+// it isn't
 // Owner: `rho bot`, with a daemon that never signs in to Discord
 #[tokio::test]
 async fn the_terminal_changes_one_setting_of_a_channel() {
@@ -187,14 +191,16 @@ async fn the_terminal_changes_one_setting_of_a_channel() {
     }}});
     std::fs::write(state.join("bot.json"), saved.to_string()).unwrap();
     let _daemon = sandbox.start_daemon("echo").await;
-    let run = |args: &[&str]| {
+    let end = |args: &[&str]| {
         let mut rho = sandbox.rho("echo");
         rho.env_remove("RHO_SESSION_ID").arg("bot").args(args);
-        let done = rho
-            .stdout(Stdio::piped())
+        rho.stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let run = |args: &[&str]| {
+        let done = end(args);
         let why = String::from_utf8_lossy(&done.stderr);
         assert!(done.status.success(), "{args:?}: {why}");
         done.stdout
@@ -233,5 +239,15 @@ async fn the_terminal_changes_one_setting_of_a_channel() {
     run(&["mode", "agents"]);
     let mode = rho_protocol::PermissionMode::AllowEdits;
     assert_eq!(agents().default_mode, Some(mode));
+
+    run(&["shell", "agents"]);
+    assert_eq!(agents().shell_access, Some(false));
+    // Refused where there is no sandbox, which CI has on Linux.
+    let allowed = end(&["shell", "agents", "on"]).status.success();
+    let has_to = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
+    assert!(allowed || !has_to);
+    assert_eq!(agents().shell_access, Some(allowed));
+    run(&["shell", "agents", "off"]);
+    assert_eq!(agents().shell_access, Some(false));
     assert_eq!(settings(), [work, posts]);
 }

@@ -128,6 +128,7 @@
 //! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_POST_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_DEFAULT_MODE`] | [`BotChannelDefaultModeParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_SHELL_ACCESS`] | [`BotChannelShellAccessParams`] | [`BotChannelShellAccessResponse`] |
 //! | [`BOT_CHANNEL_WEB_ACCESS`] | [`BotChannelWebAccessParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
@@ -703,6 +704,8 @@ protocol! {
         BotChannelSetPostApproval = BOT_CHANNEL_POST_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
             [MultipleBots if _params => true],
         BotChannelSetDefaultMode = BOT_CHANNEL_DEFAULT_MODE: BotChannelDefaultModeParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetShellAccess = BOT_CHANNEL_SHELL_ACCESS: BotChannelShellAccessParams => BotChannelShellAccessResponse
             [MultipleBots if _params => true],
         BotChannelSetWebAccess = BOT_CHANNEL_WEB_ACCESS: BotChannelWebAccessParams => BotChangeResponse
             [MultipleBots if _params => true],

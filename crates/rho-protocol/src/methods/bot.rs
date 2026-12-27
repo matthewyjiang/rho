@@ -74,6 +74,10 @@ pub const BOT_CHANNEL_POST_APPROVAL: &str = "rho/bot/channel/post_approval";
 /// Set the loosest mode that work started from this channel runs in.
 pub const BOT_CHANNEL_DEFAULT_MODE: &str = "rho/bot/channel/default_mode";
 
+/// Let the bot run commands in a sandbox for an added channel, or no longer,
+/// or only ask whether this machine can.
+pub const BOT_CHANNEL_SHELL_ACCESS: &str = "rho/bot/channel/shell_access";
+
 /// Let the bot search the web and read public pages in an added channel, or
 /// no longer.
 pub const BOT_CHANNEL_WEB_ACCESS: &str = "rho/bot/channel/web_access";
@@ -307,6 +311,10 @@ pub struct BotChannel {
     /// on older daemons: it is `auto` and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_mode: Option<PermissionMode>,
+    /// Whether the bot may run commands here, in a sandbox. Absent on older
+    /// daemons: it may not, and that cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_access: Option<bool>,
     /// Whether the bot may use the web here. Absent on older daemons: it may
     /// not, and that cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -346,6 +354,7 @@ impl BotChannel {
             work_approval: None,
             post_approval: None,
             default_mode: None,
+            shell_access: None,
             web_access: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
