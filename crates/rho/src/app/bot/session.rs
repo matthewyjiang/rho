@@ -28,6 +28,7 @@ use super::{
     work::LONGEST_TASK,
 };
 use crate::{
+    app::pull_requests::PrId,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
     worktree::is_whole_project,
@@ -61,6 +62,8 @@ struct Inner {
 pub(crate) enum Asker {
     /// Whoever wrote the @ it answers.
     At(Ask),
+    /// Whoever had a pull request watched, of whose news it tells them.
+    Watcher(Ask),
     /// The owner, who typed in Rho.
     Owner,
     /// Rho itself, or anyone else: it may read but not post.
@@ -71,7 +74,7 @@ pub(crate) enum Asker {
 impl Asker {
     fn ask(&self) -> Option<&Ask> {
         match self {
-            Self::At(ask) => Some(ask),
+            Self::At(ask) | Self::Watcher(ask) => Some(ask),
             Self::Owner | Self::Other => None,
         }
     }
@@ -279,6 +282,24 @@ impl ChannelSession {
             }
         }
         projects
+    }
+
+    /// Whose turn it is, to be told of a pull request it watches from now on.
+    pub(crate) fn watcher(&self) -> Result<Ask, String> {
+        let asker = self.turn().asker.clone();
+        let ask = asker.ask().cloned();
+        ask.ok_or("Only someone who @s you in the channel can have you watch one.".to_owned())
+    }
+
+    /// News of `pr` is told to `watcher` from now on.
+    pub(crate) fn watch(&self, watcher: &Ask, pr: PrId) -> Result<(), String> {
+        let watched = self.0.bots.watch(self.0.channel, watcher, pr);
+        watched.map_err(why_not)
+    }
+
+    /// News of `pr` is told to nobody here any more.
+    pub(crate) fn unwatch(&self, pr: &PrId) {
+        self.0.bots.unwatch(self.0.channel, pr);
     }
 
     /// Whether it is the one that answers in its channel, which another may
@@ -609,7 +630,7 @@ impl ChannelSession {
             Asker::At(ask) if !self.0.bots.may_still_ask(self.0.channel, ask) => {
                 Err("The account that asked may not ask any more.".to_owned())
             }
-            Asker::At(_) | Asker::Owner => Ok(()),
+            Asker::At(_) | Asker::Watcher(_) | Asker::Owner => Ok(()),
             Asker::Other => Err("Nobody asked for this in the channel.".to_owned()),
         }
     }

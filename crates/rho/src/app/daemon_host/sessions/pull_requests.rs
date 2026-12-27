@@ -412,7 +412,8 @@ fn refusal(error: PullRequestError) -> RpcError {
         PullRequestError::InvalidTarget(_) => ErrorCode::InvalidParams,
         PullRequestError::Store(_) => ErrorCode::InternalError,
         // Only a watch reads the forge before it answers, or counts
-        // watches; a show keeps what it could not read as trouble.
+        // watches; a show keeps what it could not read as trouble. None is
+        // of a channel.
         PullRequestError::AlreadyEnded { .. }
         | PullRequestError::NotInstalled(_)
         | PullRequestError::SignedOut { .. }
@@ -420,7 +421,8 @@ fn refusal(error: PullRequestError) -> RpcError {
         | PullRequestError::Budget { .. }
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)
-        | PullRequestError::Read(_) => ErrorCode::InternalError,
+        | PullRequestError::Read(_)
+        | PullRequestError::NotShared(_) => ErrorCode::InternalError,
     };
     RpcError::new(code, error.to_string())
 }

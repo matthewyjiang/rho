@@ -306,6 +306,25 @@ impl Sessions {
         }
     }
 
+    /// Hands the news of session `id` to the bot if it answers in a channel,
+    /// where a turn for whoever asked tells it. Returns whether it does.
+    fn tell_channel(&self, id: &SessionId) -> bool {
+        let bots = self.bots.all();
+        let Some(bot) = bots.iter().find(|bot| bot.has_session(id.as_str())) else {
+            return false;
+        };
+        let inbox = self.pull_requests.inbox(id, Path::new(""));
+        let news = inbox.take_news();
+        match bot.tell_news(id.as_str(), &news) {
+            Ok(()) => inbox.acknowledge(&news),
+            Err(error) => {
+                tracing::warn!(session = %id, %error, "could not save news of a pull request for a channel");
+                inbox.restore_news(&news);
+            }
+        }
+        true
+    }
+
     /// Wakes session `id`, which got pull request news: an unloaded one is
     /// opened with no client, once per batch of news. A loaded one's idle
     /// watcher hears the news itself. One whose client takes no daemon turns
@@ -313,6 +332,9 @@ impl Sessions {
     /// what the daemon holds to reopen one that waits for the hooks setting
     /// are kept for when it is set.
     async fn wake_for_pull_requests(&self, id: &SessionId) {
+        if self.tell_channel(id) {
+            return;
+        }
         if self.loaded().contains_key(id) {
             return;
         }

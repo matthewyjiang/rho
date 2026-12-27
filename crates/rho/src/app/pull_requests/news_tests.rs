@@ -47,7 +47,28 @@ fn remark(body: &str) -> Remark {
         verdict: None,
         url: "https://github.com/acme/widgets/pull/12#discussion_r1".into(),
         at: 0,
+        restricted: false,
     }
+}
+
+// Covers: people who aren't the user being told of a comment that not everyone
+// who can read the page sees, or why the forge refused the user's sign-in
+// Owner: pull request news
+#[test]
+fn others_hear_no_internal_comment_nor_what_the_forge_said() {
+    let internal = || Remark {
+        restricted: true,
+        ..remark("the secret plan")
+    };
+    let remarks = |remarks| vec![Change::Remarks { remarks }];
+    let mixed = news(12, remarks(vec![internal(), remark("looks good")]), None);
+    let shown = news(12, remarks(vec![remark("looks good")]), None);
+    assert_eq!(mixed.for_others(), Some(shown));
+    assert_eq!(news(12, remarks(vec![internal()]), None).for_others(), None);
+
+    let unread = news(12, Vec::new(), Some(End::Unreadable("bad token".into())));
+    let told = section(&unread.for_others().unwrap());
+    assert!(!told.contains("bad token"), "{told}");
 }
 
 // Covers: a card's color and urgency say the most pressing thing that

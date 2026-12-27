@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, OverWork, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -74,6 +74,7 @@ impl NextTurn {
         match self {
             Self::Ask(ask) => bot.cannot_answer(channel, ask),
             Self::Over(over) => bot.cannot_tell(over),
+            Self::News(watch) => bot.news_was_told(channel, watch, /*finished*/ false),
         }
     }
 }
@@ -253,9 +254,10 @@ impl Sessions {
         let Some(mut next) = next else {
             return Ok(false);
         };
-        let ask = match &next {
-            NextTurn::Ask(ask) => ask.clone(),
-            NextTurn::Over(over) => over.ask.clone(),
+        let asker = match &next {
+            NextTurn::Ask(ask) => Asker::At(ask.clone()),
+            NextTurn::Over(over) => Asker::At(over.ask.clone()),
+            NextTurn::News(watch) => Asker::Watcher(watch.ask.clone()),
         };
         let session = match self.bot_session(bot, place, Presence::NobodyThere).await {
             Ok(session) => session,
@@ -271,6 +273,7 @@ impl Sessions {
         let read = match &mut next {
             NextTurn::Over(over) => bot.read_over(channel, over).await.map(Some),
             NextTurn::Ask(ask) => bot.read_ask(channel, ask).await,
+            NextTurn::News(watch) => Ok(Some(watch.turn())),
         };
         let asked = match read {
             Ok(Some(asked)) => asked,
@@ -283,15 +286,16 @@ impl Sessions {
             Err(error) => return Err(error.into()),
         };
         let (moved, changed) = (session.queue.moved(), bot.changed());
-        let started =
-            self.start_bot_turn(&session, Asker::At(ask.clone()), /*key*/ None, || {
-                let answers = session.id.as_str();
-                let taken = match &next {
-                    NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
-                    NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
-                };
-                Ok(taken.then_some(asked))
-            });
+        let started = self.start_bot_turn(&session, asker, /*key*/ None, || {
+            let answers = session.id.as_str();
+            let taken = match &next {
+                NextTurn::Ask(ask) => bot.take_ask(channel, ask, answers)?,
+                NextTurn::Over(over) => bot.take_over_work(channel, over, answers)?,
+                // It waits until it is told, should Rho end first.
+                NextTurn::News(_) => true,
+            };
+            Ok(taken.then_some(asked))
+        });
         let (turn, prompt) = match started {
             Ok(Some(started)) => started,
             not_started => {
@@ -313,7 +317,13 @@ impl Sessions {
                 return not_started.map(|_| true);
             }
         };
-        let ended = self.follow_answer(bot, channel, &session, &ask, turn).await;
+        let ended = match &next {
+            // It may post nothing, and goes on whatever they may do by now.
+            NextTurn::News(_) => turn.await,
+            NextTurn::Ask(ask) | NextTurn::Over(OverWork { ask, .. }) => {
+                self.follow_answer(bot, channel, &session, ask, turn).await
+            }
+        };
         let was = match ended {
             // The next daemon says so.
             Ok(TurnEnd::Interrupted) => return Ok(false),
@@ -327,6 +337,9 @@ impl Sessions {
                 TurnWas::CutShort
             }
         };
+        if let NextTurn::News(watch) = &next {
+            bot.news_was_told(channel, watch, was == TurnWas::Finished);
+        }
         if bot.wants_work(channel) {
             let modes = self.modes_of_work(bot).await.inspect_err(|error| {
                 tracing::warn!(%channel, %error, "could not tell in which mode work would run");

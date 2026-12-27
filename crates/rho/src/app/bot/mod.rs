@@ -26,6 +26,7 @@
 //! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
 //!   without an answer.
 //! - [`modes`]: what mode work runs in.
+//! - [`watching`]: the pull requests watched for people there.
 //! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
@@ -69,6 +70,7 @@ mod shown;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod there;
+mod watching;
 mod work;
 mod work_stop;
 
@@ -90,5 +92,5 @@ pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused,
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
-pub(crate) use work::{FirstMessage, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work::{FirstMessage, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
 pub(crate) use work_stop::WorkStop;

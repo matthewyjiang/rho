@@ -56,8 +56,17 @@ pub(crate) fn prompt(news: &[News], dropped: u32) -> String {
         String::new()
     };
     let budget = MODEL_NOTIFICATION_BYTES.saturating_sub(preface.len() + closing.len());
-    let body = join_budgeted_sections(news.iter().map(section), "\n\n", budget, omitted);
+    let body = within(budget, news);
     format!("{preface}{body}{closing}")
+}
+
+/// What `news` tells, for a turn that is told itself what to do with it.
+pub(crate) fn updates(news: &[News]) -> String {
+    within(MODEL_NOTIFICATION_BYTES, news)
+}
+
+fn within(budget: usize, news: &[News]) -> String {
+    join_budgeted_sections(news.iter().map(section), "\n\n", budget, omitted)
 }
 
 /// What [`prompt`] says in place of the last `count` updates when they

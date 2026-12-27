@@ -185,6 +185,10 @@ When you share a Git project with a channel, the bot can also read its pull requ
 **In a private project, this shares its pull request discussions with the channel.** Everyone who can ask there can have the bot tell them. That holds for the folders you already share, too. Take the folder away to stop it.
 
 - Only the repository that `origin` names counts, and only if the folder is the top of the project's main checkout. Sharing a folder inside a project, a linked worktree or a lead's notes doesn't share its pull requests. Any other repository is refused, whatever your account can see.
+- **Ask it to watch one:** “tell us when #12 passes”. Everyone who can ask there can. When its checks pass or fail, someone comments, or it conflicts, merges or closes, the bot decides whether that is what they asked for, and if so posts it where they asked.
+- A watch lasts until the pull request merges or closes. It ends sooner after ten updates in a row that are only comments, or eight failed reads in a row, and when you delete the channel's session. Each batch of comments meanwhile starts a turn of the bot, even if it then posts nothing.
+- Asking it to stop watching a pull request stops that for the whole channel.
+- It still posts if whoever asked lost access meanwhile, or you took the folder away.
 - The bot can't comment, review, merge or rerun anything, and it can't read issues.
 - It leaves out review comments you haven't sent yet and GitLab's internal notes. A [forge adapter](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
 - It doesn't work for folders on a linked machine yet.

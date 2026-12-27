@@ -182,8 +182,10 @@ pub(crate) enum TurnWas {
 }
 
 impl Channel {
-    /// Its session answers here no more, and the next @ gets another.
+    /// Its session answers here no more, and the next @ gets another, which
+    /// watches nothing yet.
     pub(super) fn end_talk(&mut self) {
+        self.watches.clear();
         self.earlier
             .extend(self.talk.take().map(|talk| talk.session));
     }

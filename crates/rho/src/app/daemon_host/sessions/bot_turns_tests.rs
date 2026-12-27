@@ -42,12 +42,17 @@ struct Answers {
 
 impl Answers {
     async fn on(provider: Arc<dyn ModelProvider>) -> Self {
+        Self::reading(provider, ScriptedForge::new()).await
+    }
+
+    /// With pull requests read from `forge`.
+    async fn reading(provider: Arc<dyn ModelProvider>, forge: Arc<ScriptedForge>) -> Self {
         let root = TempDir::new().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let home = fake.home();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
-        let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
+        let sessions = Sessions::with_bot(jobs, home, forge, bots.clone());
         let session = open_bot(&sessions, &root, &bots, CHANNEL.place(), provider).await;
         Self {
             sessions,
@@ -376,6 +381,71 @@ async fn a_channel_hears_how_its_work_ended_and_no_more() {
     }
 }
 
+// Covers: news of a watched pull request that never gets from the poller to a
+// turn in the channel, one that must post, or one that fails and says nothing
+// Owner: daemon bot loop
+#[tokio::test]
+async fn news_of_a_pull_request_has_a_turn_that_may_post_nothing() {
+    let failed = ScriptedTurn::failed(ProviderError::new(
+        ProviderErrorKind::Authentication,
+        "no key",
+        Retryability::Permanent,
+    ));
+    let provider = scripted([text("not what they asked for"), failed]);
+    let forge = ScriptedForge::new();
+    let answers = Answers::reading(provider.clone(), Arc::clone(&forge)).await;
+    let Answers { sessions, bots, .. } = &answers;
+    let id = &answers.session.id;
+    let folder = TempDir::new().unwrap();
+    let project = crate::paths::canonicalize(folder.path()).unwrap();
+    let origin = "https://github.com/acme/shop";
+    for args in [
+        &["init", "--quiet"][..],
+        &["remote", "add", "origin", origin],
+    ] {
+        crate::git::test_git::git(&project, args);
+    }
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ true)
+        .unwrap();
+    answers.fake.asks(bots, 201);
+    let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
+    let channel = answers.session.channel().unwrap().clone();
+    forge.set_open("acme/shop#12", &["lint"], &[]);
+    let now = unix_ms();
+    let inbox = sessions.pull_requests.inbox(id, &project);
+    let inbox = inbox.in_channel(channel.clone());
+    let watched = inbox.watch("#12", now).await.unwrap();
+    channel.watch(&ask, watched.pr).unwrap();
+    channel.turn_began(Asker::At(ask));
+    channel.post("I will.", &[]).await.unwrap();
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+
+    let service = sessions.pull_requests.service();
+    let heard = async {
+        forge.set_open("acme/shop#12", &[], &["lint"]);
+        service.tick(now + 120_000).await;
+        until(
+            || provider.recorded_requests().len() == 1,
+            "it heard nothing",
+        )
+        .await;
+        forge.set_merged("acme/shop#12");
+        service.tick(now + 240_000).await;
+        until(|| answers.fake.said().len() > 1, "nothing was said").await;
+    };
+    tokio::select! {
+        () = sessions.poll_pull_requests(Duration::ZERO) => panic!("it stopped polling"),
+        () = answers.until(heard) => {}
+    }
+    let request = serde_json::to_string(&provider.recorded_requests()[0].messages).unwrap();
+    assert!(
+        request.contains("acme/shop#12") && request.contains("lint"),
+        "{request}"
+    );
+    assert_eq!(answers.fake.said(), ["I will.", "Couldn't answer."]);
+}
+
 // Covers: an image that is read from Discord but never gets to the model
 // Owner: daemon bot loop
 #[tokio::test]
@@ -576,6 +646,8 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "sessions",
         "start_work",
         "str_replace",
+        "unwatch_pull_request",
+        "watch_pull_request",
         "write",
     ];
     for opened in ["new", "reopened"] {

@@ -17,9 +17,12 @@ use rho_sdk::{
 use serde_json::{json, Value};
 
 use super::sdk_registry::{IdleDelivery, StaticToolBundle, ToolCaller};
-use crate::app::pull_requests::{
-    CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
-    PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
+use crate::app::{
+    bot::ChannelSession,
+    pull_requests::{
+        CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
+        PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
+    },
 };
 
 /// The tool whose presence adds the pull request block to the system prompt.
@@ -129,20 +132,28 @@ impl Tool for PullRequestTool {
             let now = crate::app::pull_requests::unix_ms();
             let arguments = invocation.arguments();
             let text = match self.action {
-                Action::Watch => watched_text(
-                    &self
-                        .inbox
-                        .watch(target(arguments)?, now)
-                        .await
-                        .map_err(refused)?,
-                ),
-                Action::Unwatch => unwatched_text(
-                    &self
-                        .inbox
-                        .unwatch(target(arguments)?)
-                        .await
-                        .map_err(refused)?,
-                ),
+                Action::Watch => {
+                    let failed = |why| ToolError::new(ToolErrorKind::Execution, why);
+                    let channel = self.inbox.channel();
+                    let watcher = channel.map(ChannelSession::watcher).transpose();
+                    let watcher = watcher.map_err(failed)?;
+                    let watched = self.inbox.watch(target(arguments)?, now).await;
+                    let watched = watched.map_err(refused)?;
+                    if let (Some(channel), Some(watcher)) = (channel, watcher) {
+                        channel
+                            .watch(&watcher, watched.pr.clone())
+                            .map_err(failed)?;
+                    }
+                    watched_text(&watched)
+                }
+                Action::Unwatch => {
+                    let unwatched = self.inbox.unwatch(target(arguments)?).await;
+                    let unwatched = unwatched.map_err(refused)?;
+                    if let Some(channel) = self.inbox.channel() {
+                        channel.unwatch(&unwatched.pr);
+                    }
+                    unwatched_text(&unwatched)
+                }
                 Action::Link => linked_text(
                     &self
                         .inbox
@@ -182,7 +193,7 @@ pub(super) fn bundles(
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
 /// inbox, declared directly: an agent needs them as soon as it opens or
 /// pushes to a pull request.
-fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
     StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
 }
 
@@ -236,7 +247,8 @@ fn refused(error: PullRequestError) -> ToolError {
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)
         | PullRequestError::Read(_)
-        | PullRequestError::Store(_) => ToolErrorKind::Execution,
+        | PullRequestError::Store(_)
+        | PullRequestError::NotShared(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, error.to_string())
 }
