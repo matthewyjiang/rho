@@ -111,6 +111,8 @@ The @s written while Rho was off count once it is back, up to the last 1,000 mes
 
 Each channel has one session that goes on from @ to @, and each @ gets a turn of its own, one after the other. The turn reads what was written in the channel since the bot last read there, with text files, up to the newest 64,000 bytes of the last 1,000 messages. An @ in a thread reads that thread and is answered there.
 
+The bot also sees images (PNG, JPEG, GIF or WebP) on those messages and on the one the @ replies to: up to 10 in a turn, each up to 32 MiB, made smaller if a side is longer than 1,568 pixels. A GIF is a still. When it can't be shown one, or the model takes no images, it is told why. Images stay in the conversation and count towards its cost; compacting it drops most of them. Of other files that aren't text, it gets the name and size.
+
 Most replies need no mention. To notify Matt without putting his name before John's answer, the bot can send `{"text":"John, thanks. @Matt, ready?","mention":["Matt"]}` with `message_channel`. Each whole `@Matt` becomes a mention. If two listed names overlap, the longer match wins. If the name is missing or cut off in a long reply, the mention goes at the start. Text alone never notifies anyone.
 
 In a channel, the bot can only:
