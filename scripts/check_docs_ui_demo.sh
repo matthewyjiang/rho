@@ -13,7 +13,6 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 mode="check"
-jobs="${CARGO_BUILD_JOBS:-12}"
 bin_path=""
 reuse_build=0
 dark_assets=(
@@ -27,7 +26,7 @@ light_assets=(
 
 usage() {
   cat <<'EOF'
-Usage: scripts/check_docs_ui_demo.sh [--check|--write] [--bin PATH|--reuse-build] [--jobs N]
+Usage: scripts/check_docs_ui_demo.sh [--check|--write] [--bin PATH|--reuse-build]
 
   --check   Fail when checked-in SVGs drift from a live PTY capture (default).
   --write   Regenerate dark and light docs asset paths from a live PTY capture.
@@ -38,7 +37,6 @@ Usage: scripts/check_docs_ui_demo.sh [--check|--write] [--bin PATH|--reuse-build
             Pass it right after a workspace test build (`cargo nextest run
             --workspace` or `cargo nextest archive --workspace`), which
             re-copies that binary from the fresh test build.
-  --jobs    Cargo job cap (default: CARGO_BUILD_JOBS or 12).
 EOF
 }
 
@@ -59,10 +57,6 @@ while [[ $# -gt 0 ]]; do
     --reuse-build)
       reuse_build=1
       shift
-      ;;
-    --jobs)
-      jobs="${2:-}"
-      shift 2
       ;;
     -h|--help)
       usage
@@ -101,7 +95,7 @@ else
     # `cargo test --workspace` it recompiles rho-coding-agent; callers that
     # just built those tests pass --reuse-build instead.
     echo "==> Build debug rho for matrix mode"
-    cargo build -j "$jobs" -p rho-coding-agent --bin rho --locked
+    cargo build -p rho-coding-agent --bin rho --locked
   fi
 fi
 
@@ -111,7 +105,7 @@ if [[ ! -x "$bin_path" && ! -f "$bin_path" ]]; then
 fi
 
 demo_args=(
-  run -j "$jobs" -p rho-tui-pty --bin rho-pty-demo --locked --
+  run -p rho-tui-pty --bin rho-pty-demo --locked --
   --bin "$bin_path"
 )
 
