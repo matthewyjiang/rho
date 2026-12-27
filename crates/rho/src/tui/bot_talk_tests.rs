@@ -71,7 +71,7 @@ fn a_message_shows_once_it_is_sent() {
     assert_eq!(
         replay.call(&completed),
         Some(vec![message(
-            &format!("sent to {link}\ndone"),
+            &format!("Posted to Discord: {link}\ndone"),
             Speaker::Bot
         )])
     );
@@ -79,7 +79,8 @@ fn a_message_shows_once_it_is_sent() {
 
 // Covers: a turn that sent nothing and says nothing of it, or shows an earlier
 // step's or turn's text; a sent answer, a reaction, a surface, a command or a
-// failed turn noted as silent; and a channel's text shown as if someone there had read it
+// failed turn noted as silent; a post in a channel taken for an answer; and a
+// channel's text shown as if someone there had read it
 // Owner: tui bot talk
 #[test]
 fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
@@ -119,6 +120,16 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     let shown = Some(vec![message("👍", Speaker::Reaction)]);
     assert_eq!(talk.call(&react), shown);
     assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    for (text, ends) in [
+        ("It's out.", Some(message("It's out.", Speaker::Unsent))),
+        ("", None),
+    ] {
+        let mut post = call("4", Some("hi"), ToolStatus::Completed);
+        post.raw_input = Some(json!({ "destination": "100", "text": "hi" }));
+        talk.call(&post);
+        talk.unsent(&wrote("e", text));
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{text}");
+    }
     let silent = Some(message("", Speaker::Unsent));
     for (does, ends) in [("createSurface", None), ("deleteSurface", silent)] {
         let card = ToolCallUpdate {

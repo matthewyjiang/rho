@@ -36,7 +36,7 @@ pub(super) struct Said {
 pub(super) enum Speaker {
     /// The bot sent it, in Markdown.
     Bot,
-    /// The model wrote it in a turn that sent nothing.
+    /// The model wrote it in a turn that gave no answer.
     Unsent,
     /// The bot put this emoji on the message above it.
     Reaction,
@@ -95,9 +95,12 @@ pub(super) struct BotTalk {
     shown: SavedTalk,
     /// The `message_channel` and `react` calls under way, with what each says.
     calls: HashMap<ToolCallId, Pending>,
-    /// Whether the turn under way sent a message or a reaction, or showed a
-    /// surface.
+    /// Whether the turn under way sent a message or a reaction here, or showed
+    /// a surface.
     sent: bool,
+    /// Whether it posted from the private chat in a channel, which is no
+    /// answer.
+    posted: bool,
     /// The last message the model wrote in the turn under way.
     wrote: Option<(MessageId, String)>,
 }
@@ -113,6 +116,7 @@ impl BotTalk {
             shown,
             calls: HashMap::new(),
             sent: false,
+            posted: false,
             wrote: None,
         }
     }
@@ -168,14 +172,14 @@ impl BotTalk {
                 if linked {
                     // Both live events and saved calls carry the receipt in
                     // the result. Never manufacture a link from the proposal.
-                    said.text = match update.content.as_deref() {
-                        Some([ToolContent::Text { text }]) => {
-                            format!("sent to {text}\n{}", said.text)
-                        }
-                        _ => "external message: receipt unavailable".to_owned(),
+                    let to = match update.content.as_deref() {
+                        Some([ToolContent::Text { text }]) => format!(": {text}"),
+                        _ => String::new(),
                     };
+                    said.text = format!("Posted to Discord{to}\n{}", said.text);
                 }
-                self.sent = true;
+                self.posted |= linked;
+                self.sent |= !linked;
                 Some(vec![DaemonView::Said(said)])
             }
             Some(ToolStatus::Failed | ToolStatus::Cancelled) => {
@@ -186,9 +190,9 @@ impl BotTalk {
         }
     }
 
-    /// What says so if `event` ends a turn that answered and sent nothing: in
-    /// the chat with the model's last text, which in a channel only the
-    /// details show.
+    /// What says so if `event` ends a turn that answered and sent nothing here:
+    /// in the chat with the model's last text, which in a channel only the
+    /// details show. A post in a channel says enough of a turn without text.
     pub(super) fn unsent(&mut self, event: &SessionEvent) -> Option<DaemonView> {
         let mut whole = None;
         let answered = match event {
@@ -219,7 +223,8 @@ impl BotTalk {
         let wrote = whole.or(turn.wrote.map(|(_, text)| text));
         let wrote = wrote.filter(|_| turn.shown.channel.is_none());
         let wrote = wrote.unwrap_or_default();
-        (answered && !turn.sent).then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
+        let silent = answered && !turn.sent && !(turn.posted && wrote.is_empty());
+        silent.then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
     }
 
     fn said(&self, text: String, by: Speaker) -> Said {
