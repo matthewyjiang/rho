@@ -474,35 +474,42 @@ impl AgentBinder {
     }
 }
 
+/// Takes out of `capabilities` the tools that can't work in a run of `role`,
+/// or would escape what holds it.
+fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
+    match role {
+        AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => return,
+        AgentRole::Delegated => {}
+        // A node has no parent session to answer for it.
+        AgentRole::Workflow => capabilities.remove(&ToolCapability::Questionnaire),
+    }
+    for tool in [
+        // A workflow run's agent nodes are agents too, which would take
+        // capacity outside the budget and job tree of the session that
+        // started this child (#1658).
+        ToolCapability::Agent,
+        ToolCapability::Agents,
+        ToolCapability::Workflow,
+        // It reviews the root session.
+        ToolCapability::Advisor,
+        // The daemon gives them to the sessions it runs, not to their
+        // children.
+        ToolCapability::Browser,
+        ToolCapability::PullRequests,
+        ToolCapability::Triggers,
+        ToolCapability::Ui,
+    ] {
+        capabilities.remove(&tool);
+    }
+}
+
 fn bind_rho_capabilities(
     definition: &AgentDefinition,
     tools: &ToolPolicy,
     invocation: &AgentInvocation,
 ) -> AgentCapabilities {
     let mut capabilities = invocation.available_tools.clone();
-    if matches!(invocation.role, AgentRole::Delegated | AgentRole::Workflow) {
-        capabilities.remove(&ToolCapability::Agent);
-        capabilities.remove(&ToolCapability::Agents);
-        // A workflow run's agent nodes are agents too, which would take
-        // capacity outside the budget and job tree of the session that
-        // started this child (#1658).
-        capabilities.remove(&ToolCapability::Workflow);
-        // The advisor reviews the root session. A child run has its own
-        // session and nothing to review.
-        capabilities.remove(&ToolCapability::Advisor);
-    }
-    if invocation.role == AgentRole::Workflow {
-        for capability in [
-            ToolCapability::Advisor,
-            ToolCapability::Agent,
-            ToolCapability::Agents,
-            ToolCapability::Questionnaire,
-            ToolCapability::Rho,
-            ToolCapability::Workflow,
-        ] {
-            capabilities.remove(&capability);
-        }
-    }
+    remove_tools_beyond(invocation.role, &mut capabilities);
 
     match tools {
         ToolPolicy::All => {

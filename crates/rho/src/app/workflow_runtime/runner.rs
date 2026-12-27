@@ -153,22 +153,10 @@ fn validate_agent_access(
             ),
         });
     }
-    const MUTATING: &[&str] = &[
-        "agent",
-        "agents",
-        "bash",
-        "edit",
-        "powershell",
-        "process",
-        "rho",
-        "shell",
-        "workflow",
-        "write",
-    ];
     if let Some(capability) = agent
         .capabilities
         .iter()
-        .find(|capability| MUTATING.contains(&capability.as_str()))
+        .find(|capability| crate::tools::canonical_tool_is_mutating(capability) != Some(false))
     {
         return Err(RuntimeError::ReadOnlyCapability {
             node: node.clone(),
