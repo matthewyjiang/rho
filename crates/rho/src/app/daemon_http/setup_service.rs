@@ -1,10 +1,11 @@
-//! The service file `rho daemon bridge setup` writes to keep
-//! `rho daemon serve --http` running across logouts and reboots: a systemd
-//! user unit on Linux, a launchd agent on macOS, as `docs/daemon.md` shows
-//! them, or on Windows the definition of a scheduled task that starts it
-//! at this user's login and, every minute, again when it stopped
-//! (`docs/bridge.md`; its definition is `setup_task`'s). Pure but for the
-//! task's user: `daemon::ServiceFiles` installs it.
+//! The service that keeps Rho running: at login or boot, and every minute
+//! after, it runs `rho daemon start`, which does nothing while the daemon
+//! runs. So the daemon is started as any client starts it, no service
+//! manager ends its turns, and which of them starts it does not matter. It
+//! is a systemd user unit on Linux, a launchd agent on macOS and a scheduled
+//! task on Windows (`setup_task`), under the name the bridge's service had,
+//! which ran `rho daemon serve --http` and is still read here. Pure but for
+//! the task's user: `daemon::ServiceFiles` installs it.
 
 use std::{
     fmt::Write as _,
@@ -14,24 +15,30 @@ use std::{
 
 use anyhow::Context as _;
 use rho_protocol::BridgeUrl;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::setup_task;
 use crate::daemon::{xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
 
-/// What every file setup writes says first, so setup and remove tell it
-/// from a service saved by hand, which they leave alone.
-pub(super) const WRITTEN_BY_SETUP: &str =
-    "Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.";
+/// What every file rho writes says first, which tells it from a service
+/// saved by hand, which rho leaves alone.
+pub(super) const WRITTEN_BY_RHO: &str =
+    "Written by `rho daemon service on`, which rewrites it; `rho daemon service off` removes it.";
 
-/// What is saved under the bridge's service name.
+/// What setup wrote first into the bridge's own service, before the daemon
+/// served the bridge.
+const WRITTEN_BY_BRIDGE_SETUP: &str = "Written by `rho daemon bridge setup`";
+
+/// What is saved under the service's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Installed {
     Absent,
-    /// A file setup did not write, which setup, pair and remove leave alone.
+    /// A file rho did not write.
     ByHand,
-    /// The file setup wrote, as saved.
-    BySetup(String),
+    /// The bridge's own service, as an earlier setup saved it.
+    Bridge(String),
+    /// The service that keeps Rho running.
+    Rho,
 }
 
 impl Installed {
@@ -39,7 +46,8 @@ impl Installed {
     /// is an error, not an absent one.
     pub(super) fn of(service: &ServiceFiles) -> anyhow::Result<Self> {
         match service.read() {
-            Ok(text) if text.contains(WRITTEN_BY_SETUP) => Ok(Self::BySetup(text)),
+            Ok(text) if text.contains(WRITTEN_BY_RHO) => Ok(Self::Rho),
+            Ok(text) if text.contains(WRITTEN_BY_BRIDGE_SETUP) => Ok(Self::Bridge(text)),
             Ok(_) => Ok(Self::ByHand),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::Absent),
             Err(error) => Err(error)
@@ -47,28 +55,23 @@ impl Installed {
         }
     }
 
-    /// Where `rho daemon bridge pair` pairs with the bridge: refused as
+    /// The definition of the bridge's own service, if it is one.
+    pub(super) fn bridge(&self) -> Option<&str> {
+        match self {
+            Self::Bridge(text) => Some(text),
+            Self::Absent | Self::ByHand | Self::Rho => None,
+        }
+    }
+
+    /// Where clients reach the bridge this is the service of: refused as
     /// [`NoPairWith::Unpairable`] unless setup installed it and recorded
     /// where, and as [`NoPairWith::Unreadable`] when that record does not
     /// parse.
     pub(super) fn pair_with(&self) -> Result<PairWith, NoPairWith> {
         match self {
-            Self::Absent => Err(Unpairable::NotInstalled.into()),
+            Self::Absent | Self::Rho => Err(Unpairable::NotInstalled.into()),
             Self::ByHand => Err(Unpairable::ByHand.into()),
-            Self::BySetup(text) => PairWith::read(text)
-                .map_err(NoPairWith::Unreadable)?
-                .ok_or(Unpairable::Unrecorded.into()),
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Installed {
-    /// The program the launchd agent setup installed runs.
-    pub(super) fn program(&self) -> Option<PathBuf> {
-        match self {
-            Self::BySetup(text) => launchd_program(text),
-            Self::Absent | Self::ByHand => None,
+            Self::Bridge(text) => PairWith::read(text)?.ok_or(Unpairable::Unrecorded.into()),
         }
     }
 }
@@ -79,9 +82,9 @@ pub(super) enum NoPairWith {
     /// What is installed cannot be paired with: what to run instead.
     #[error(transparent)]
     Unpairable(#[from] Unpairable),
-    /// Setup's record in the service file does not parse.
+    /// The record, or an earlier setup's in the service file, does not parse.
     #[error(transparent)]
-    Unreadable(anyhow::Error),
+    Unreadable(#[from] anyhow::Error),
 }
 
 /// Why `rho daemon bridge pair` cannot pair with what is installed.
@@ -99,38 +102,26 @@ pub(super) enum Unpairable {
     Unrecorded,
 }
 
-/// Where a client pairs with the bridge setup installed, and where the
-/// bridge listens, so `rho daemon bridge pair` can check it accepts a new
-/// token. Setup records it in the service file, which pair reads it from.
+/// Where a client pairs with the bridge, and where the bridge listens, so
+/// `rho daemon bridge pair` can check it accepts a new token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PairWith {
     pub(super) url: BridgeUrl,
     pub(super) listen: SocketAddr,
 }
 
-/// What starts the comment that holds a [`PairWith`].
+/// What starts the comment that holds a [`PairWith`] in the bridge's own
+/// service.
 const PAIR_WITH: &str = "rho-bridge-pair ";
 
 /// A [`PairWith`] as its comment holds it.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct PairWithRecord {
     url: String,
     listen: SocketAddr,
 }
 
 impl PairWith {
-    /// The comment's text: JSON with every `-` escaped, so an XML comment,
-    /// which may not hold `--`, can carry any address.
-    pub(super) fn record(&self) -> String {
-        let record = PairWithRecord {
-            url: self.url.to_string(),
-            listen: self.listen,
-        };
-        let json = serde_json::to_string(&record).expect("strings and an address encode");
-        // Only strings hold a `-`: the record has no numbers.
-        format!("{PAIR_WITH}{}", json.replace('-', "\\u002d"))
-    }
-
     /// What setup recorded in `text`, a service file it wrote; `None` for
     /// one written before setup recorded it.
     pub(super) fn read(text: &str) -> anyhow::Result<Option<Self>> {
@@ -155,15 +146,16 @@ impl PairWith {
     }
 }
 
-/// What the service runs: the `rho` program, its arguments, and the
-/// variables it runs with, and where clients pair with it.
+/// What the service runs `rho daemon start` with: the `rho` program and the
+/// variables it sets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ServiceSpec {
     pub(super) program: PathBuf,
-    pub(super) args: Vec<String>,
     pub(super) environment: Vec<(String, String)>,
-    pub(super) pair_with: PairWith,
 }
+
+/// What the service has `rho` do.
+pub(super) const START: [&str; 2] = ["daemon", "start"];
 
 /// The text of `service`'s definition file, which runs `spec`.
 pub(super) fn render(
@@ -187,45 +179,9 @@ pub(super) fn log_location(service: &ServiceFiles, home: &Path) -> String {
     match service.manager {
         ServiceManager::Systemd => format!("`journalctl --user -u {}`", service.unit),
         ServiceManager::Launchd => launchd_log(home).display().to_string(),
-        // conhost --headless shows the bridge's output nowhere.
+        // conhost --headless shows its output nowhere.
         ServiceManager::TaskScheduler => format!(
-            "the task's last result, `schtasks /query /tn {TASK_FOLDER}{} /v /fo list`, and for the bridge's own errors run its command in a terminal",
-            service.unit
-        ),
-    }
-}
-
-/// The command that starts the installed bridge as it is, unlike setup,
-/// which also rotates its token.
-pub(super) fn start_command(service: &ServiceFiles) -> String {
-    match service.manager {
-        ServiceManager::Systemd => format!("`systemctl --user start {}`", service.unit),
-        ServiceManager::Launchd => format!("`launchctl kickstart gui/$UID/{}`", service.unit),
-        ServiceManager::TaskScheduler => {
-            format!("`schtasks /run /tn {TASK_FOLDER}{}`", service.unit)
-        }
-    }
-}
-
-/// The program the launchd agent `text`, as [`render`] writes it, runs:
-/// its first `ProgramArguments` string.
-#[cfg(any(target_os = "macos", test))]
-pub(super) fn launchd_program(text: &str) -> Option<PathBuf> {
-    let (_, arguments) = text.split_once("<key>ProgramArguments</key>")?;
-    let (_, first) = arguments.split_once("<string>")?;
-    let (escaped, _) = first.split_once("</string>")?;
-    Some(PathBuf::from(crate::daemon::xml_unescape(escaped)))
-}
-
-/// The command that restarts the installed bridge as it is, so it reads
-/// the credential store its config names now.
-pub(super) fn restart_command(service: &ServiceFiles) -> String {
-    match service.manager {
-        ServiceManager::Systemd => format!("`systemctl --user restart {}`", service.unit),
-        ServiceManager::Launchd => format!("`launchctl kickstart -k gui/$UID/{}`", service.unit),
-        // Ending the task leaves a bridge that took over from it running.
-        ServiceManager::TaskScheduler => format!(
-            "`taskkill /f /pid <its pid>` and then `schtasks /run /tn {TASK_FOLDER}{}`",
+            "the task's last result, `schtasks /query /tn {TASK_FOLDER}{} /v /fo list`",
             service.unit
         ),
     }
@@ -235,8 +191,8 @@ fn launchd_log(home: &Path) -> PathBuf {
     home.join("Library/Logs/rho-daemon-http.log")
 }
 
-/// A systemd user unit, as `docs/daemon.md` shows it, with every value
-/// quoted so systemd reads it back as written.
+/// The systemd user unit, with every value quoted so systemd reads it back as
+/// written.
 fn systemd_unit(spec: &ServiceSpec) -> anyhow::Result<String> {
     let program = utf8(&spec.program)?;
     // systemd refuses these in the executable's path, escaped or not, and
@@ -246,38 +202,32 @@ fn systemd_unit(spec: &ServiceSpec) -> anyhow::Result<String> {
             "systemd cannot run {program}: its path holds a quote or a backslash; install rho elsewhere"
         );
     }
-    let exec: Vec<String> = std::iter::once(program.replace('%', "%%"))
-        .chain(
-            spec.args
-                .iter()
-                .map(|arg| systemd_escape(arg, /*expands_variables*/ true)),
-        )
-        .map(|arg| format!("\"{arg}\""))
-        .collect();
     let mut unit = format!(
-        "# {WRITTEN_BY_SETUP}\n\
-         # {}\n\
+        "# {WRITTEN_BY_RHO}\n\
          [Unit]\n\
-         Description=rho daemon HTTP WebSocket bridge\n\
-         After=network.target\n\
+         Description=Keeps the rho daemon running\n\
          \n\
-         [Service]\n",
-        spec.pair_with.record()
+         [Service]\n\
+         Type=exec\n\
+         ExecStart=\"{}\" {}\n",
+        program.replace('%', "%%"),
+        START.join(" ")
     );
-    let _ = writeln!(unit, "ExecStart={}", exec.join(" "));
     for (name, value) in &spec.environment {
-        let assignment =
-            systemd_escape(&format!("{name}={value}"), /*expands_variables*/ false);
+        let assignment = systemd_escape(&format!("{name}={value}"));
         let _ = writeln!(unit, "Environment=\"{assignment}\"");
     }
-    // `RestartSec`: an overlay's address can come up after `network.target`,
-    // and systemd's default 100 ms reaches the start limit within a second
-    // (`docs/daemon.md`, Running as a service).
+    // Neither the command's line nor systemd's own fill the journal once a
+    // minute; what the command warns of still shows.
     unit.push_str(
-        "# Stop only the bridge. The daemon keeps running its turns.\n\
+        "StandardOutput=null\n\
+         SyslogLevel=warning\n\
+         LogLevelMax=notice\n\
+         # The daemon it started runs on.\n\
          KillMode=process\n\
+         # Checks again every minute.\n\
          Restart=always\n\
-         RestartSec=10\n\
+         RestartSec=60\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -286,16 +236,14 @@ fn systemd_unit(spec: &ServiceSpec) -> anyhow::Result<String> {
 }
 
 /// Escapes `value` for a double-quoted systemd setting: backslashes and
-/// quotes, `%` specifiers, and, where the setting expands them, `$`
-/// variables.
-fn systemd_escape(value: &str, expands_variables: bool) -> String {
+/// quotes, and `%` specifiers.
+fn systemd_escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
             '\\' => escaped.push_str("\\\\"),
             '"' => escaped.push_str("\\\""),
             '%' => escaped.push_str("%%"),
-            '$' if expands_variables => escaped.push_str("$$"),
             '\n' => escaped.push_str("\\n"),
             c => escaped.push(c),
         }
@@ -303,20 +251,18 @@ fn systemd_escape(value: &str, expands_variables: bool) -> String {
     escaped
 }
 
-/// The launchd agent `label`, as `docs/daemon.md` shows it, logging to `log`.
+/// The launchd agent `label`, logging to `log`.
 fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<String> {
     let mut plist = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <!-- {WRITTEN_BY_SETUP} -->\n\
-         <!-- {} -->\n\
+         <!-- {WRITTEN_BY_RHO} -->\n\
          <plist version=\"1.0\">\n\
-         <dict>\n",
-        spec.pair_with.record()
+         <dict>\n"
     );
     let _ = writeln!(plist, "  <key>Label</key>\n  <string>{label}</string>");
     plist.push_str("  <key>ProgramArguments</key>\n  <array>\n");
-    for arg in std::iter::once(utf8(&spec.program)?).chain(spec.args.iter().map(String::as_str)) {
+    for arg in std::iter::once(utf8(&spec.program)?).chain(START) {
         let _ = writeln!(plist, "    <string>{}</string>", xml_escape(arg));
     }
     plist.push_str("  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n");
@@ -330,10 +276,12 @@ fn launchd_plist(label: &str, spec: &ServiceSpec, log: &Path) -> anyhow::Result<
     }
     plist.push_str(
         "  </dict>\n\
-         \x20 <!-- Stop only the bridge. The daemon keeps running its turns. -->\n\
+         \x20 <!-- The daemon it started runs on. -->\n\
          \x20 <key>AbandonProcessGroup</key>\n  <true/>\n\
          \x20 <key>RunAtLoad</key>\n  <true/>\n\
-         \x20 <key>KeepAlive</key>\n  <true/>\n",
+         \x20 <!-- Checks again every minute. -->\n\
+         \x20 <key>StartInterval</key>\n  <integer>60</integer>\n\
+         \x20 <key>ProcessType</key>\n  <string>Interactive</string>\n",
     );
     let _ = writeln!(
         plist,

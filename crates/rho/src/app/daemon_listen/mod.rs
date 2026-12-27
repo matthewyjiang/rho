@@ -13,7 +13,7 @@
 
 mod follow;
 mod hosted;
-mod record;
+pub(super) mod record;
 mod state;
 pub(crate) mod status_text;
 

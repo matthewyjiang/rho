@@ -91,6 +91,12 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonBridgeCommand,
     },
+    /// Keep Rho running with a service that starts the daemon after a reboot
+    /// or a crash, or stop doing so.
+    Service {
+        #[command(subcommand)]
+        command: DaemonServiceCommand,
+    },
     /// Manage this daemon's independent CLIProxyAPI quota monitor.
     #[command(name = "cliproxyapi")]
     CliProxyApi {
@@ -103,6 +109,17 @@ pub enum DaemonCommand {
         #[command(subcommand)]
         command: DaemonPushCommand,
     },
+}
+
+#[derive(Subcommand, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DaemonServiceCommand {
+    /// Start the daemon at login or boot, and within a minute whenever it
+    /// stopped (systemd on Linux, launchd on macOS, Task Scheduler on
+    /// Windows). Never interrupts a running daemon.
+    On,
+    /// Delete the service. A running daemon runs on, and rho commands start
+    /// it on demand as before.
+    Off,
 }
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
@@ -147,9 +164,8 @@ pub enum DaemonPushCommand {
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum DaemonBridgeCommand {
-    /// Run `rho daemon serve --http` as a service that survives reboots
-    /// (systemd on Linux, launchd on macOS) and print a pairing string for
-    /// rho-ui, once.
+    /// Have the daemon listen for rho-ui, with a service that keeps it
+    /// running after a reboot, and print a pairing string for rho-ui, once.
     ///
     /// Listens on this machine's Tailscale or NetBird address, port 8766,
     /// unless --http or --url says otherwise. Running it again rotates the
@@ -157,7 +173,7 @@ pub enum DaemonBridgeCommand {
     Setup(BridgeSetupArgs),
     // NEXT_MAJOR(cli): remove rho daemon bridge pair; rho machines pair replaces it.
     /// Deprecated, replaced by `rho machines pair`: pair another device with
-    /// the bridge setup installed, giving it token NAME, and print a pairing
+    /// the bridge setup turned on, giving it token NAME, and print a pairing
     /// string for it, once. Leaves the service as it is.
     ///
     /// Use one name per device. Pairing a name again rotates its token, so
@@ -170,7 +186,8 @@ pub enum DaemonBridgeCommand {
         #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Stop and delete the bridge's service, and revoke its token.
+    /// Turn the bridge off, and revoke its token. Deletes the service too once
+    /// Rho listens for nothing else.
     Remove {
         /// The token to revoke.
         #[arg(long, value_name = "NAME", default_value = BRIDGE_TOKEN)]

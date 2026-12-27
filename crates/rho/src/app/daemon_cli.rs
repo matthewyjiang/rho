@@ -48,7 +48,18 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => daemon::stop(&paths, AfterStop::Nothing).await,
+        DaemonCommand::Stop => {
+            daemon::stop(&paths, AfterStop::Nothing).await?;
+            if let Some(unit) = daemon_http::setup::kept_running_by() {
+                eprintln!(
+                    "{unit} starts it again within a minute; `rho daemon service off` ends that"
+                );
+            }
+            Ok(())
+        }
+        DaemonCommand::Service { command } => {
+            tokio::task::spawn_blocking(move || daemon_http::setup::service(&command)).await?
+        }
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),

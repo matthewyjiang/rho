@@ -1,10 +1,9 @@
 //! Which credential store the bridge reads its tokens from, as the bridge
 //! records it for the daemon (`rho/device/*`).
 //!
-//! The bridge picks its store as every rho process does, from its own
-//! `RHO_CREDENTIAL_STORE` and `--config`, which `rho daemon bridge setup`
-//! writes into its service. The daemon does not inherit either (#1779), so
-//! its own store may be another one. Pairing, listing and revoking a device
+//! A bridge of its own picks its store as every rho process does, from its
+//! `RHO_CREDENTIAL_STORE` and `--config`, and one the daemon serves may have
+//! one in `network.json`. So the daemon's own store may be another one. Pairing, listing and revoking a device
 //! act on the bridge's tokens, so the daemon must act on the bridge's
 //! store: a revoke in another store would answer `revoked` while the bridge
 //! still accepted the token.

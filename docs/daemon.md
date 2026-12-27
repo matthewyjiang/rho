@@ -12,12 +12,13 @@ There is one daemon per user and Rho home (`~/.rho`, or `$RHO_HOME`). Rho starts
 | --- | --- |
 | `rho daemon status` | Show whether the daemon runs, which machine it is, its version, its jobs, the other clients connected to it, and a pending update. Add `--json` for JSON. |
 | `rho daemon start` | Start the daemon if none runs. Safe to run again. Add `--json` for JSON, which also reports a daemon that refused this `rho` over its protocol version ([Versions](#versions)). |
-| `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. |
+| `rho daemon stop` | Stop the daemon. Running turns stop and show as `interrupted`. With [the service](#service) on, it starts again within a minute. |
+| `rho daemon service on` | Keep Rho running: start the daemon after a reboot or a crash ([The service](#service)). `rho daemon service off` undoes it. |
 | `rho daemon restart` | Restart the daemon, for example after an update. Running turns stop, then continue once the TUI reattaches ([Updates](#upgrading-in-place)). |
 | `rho daemon` | Run the daemon in the foreground. Same as `rho daemon run`. |
 | `rho daemon serve --http <addr>` | Expose `rho-protocol` over HTTP WebSockets (`GET /ws`) for hosts that cannot use SSH ([Over HTTP](#over-http)). |
 | `rho daemon token` | Create, list, or revoke bearer tokens for `rho daemon serve --http`. |
-| `rho daemon bridge setup` | Run the bridge as a service for Rho UI and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
+| `rho daemon bridge setup` | Have the daemon listen for Rho UI, keep it running, and print a pairing string once ([Bridge setup](/bridge)). `rho daemon bridge remove` undoes it. Pair more devices with [`rho machines pair`](/mesh#devices). |
 | `rho daemon bridge pair <name>` | Deprecated, and removed in the next major release: use [`rho machines pair`](/mesh#devices). Rotates token `<name>` and prints its long-lived pairing string once ([`rho daemon bridge pair`](/bridge#bridge-pair)). |
 | `rho daemon push setup` | Save your APNs key so the daemon notifies registered devices when a session needs you; `push test` sends a test notification and `push remove` undoes it, all without restarting the daemon ([Push notifications](/push)). |
 | `rho attach <id>` | Follow a session's turn from the terminal ([Attaching](/automation-cli#attaching-to-a-daemon-session)). |
@@ -467,7 +468,7 @@ A program that starts the daemon, such as a desktop client over SSH, can run `rh
 | --- | --- |
 | `Daemon` | The daemon's version is different from yours, or can't work with it ([Versions](#versions)). |
 | `Daemon socket` | The socket or its directory is open to other users. |
-| `Service` | A documented systemd unit (`rho-mcp.service` or `rho-daemon-http.service`) is saved but not enabled ([Running as a service](#running-as-a-service)). |
+| `Service` | A systemd unit of Rho's (`rho-daemon-http.service`), or one you saved for an MCP server (`rho-mcp.service`), is there but not enabled ([Running as a service](#running-as-a-service)). |
 | `Daemon environment` | The daemon's proxy settings or `RHO_LOG` differ from your shell's (Linux), or the daemon runs outside your login at the screen, where it can't use the login keychain (macOS). |
 | `Daemon credential store` | The daemon can't reach its credential store ([Credentials](#credentials)). |
 
@@ -481,7 +482,7 @@ On Windows, the daemon listens on a named pipe that only your user can open. `Ct
 
 ## Over HTTP {#over-http}
 
-To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: it installs the bridge as a service and prints a pairing string. By hand:
+To reach the daemon from a host that cannot use SSH, run the HTTP WebSocket bridge beside it. For Rho UI, [`rho daemon bridge setup`](/bridge) does all of this in one command: the daemon then serves the bridge itself, and a service keeps it running. By hand:
 
 ```bash
 rho daemon token rotate laptop
@@ -492,8 +493,8 @@ rho daemon serve --http 127.0.0.1:8766
 
 - **Access level**: a daemon HTTP token grants full user-level `rho-protocol` access (opening sessions in any workspace, answering approvals, editing config, and stopping or restarting the daemon). Treat it like SSH login for that user.
 - **Binding and tunnels**: `--http` accepts only loopback (`127.0.0.1`, `::1`) or a private/overlay network address (`10.x`, `172.16–31.x`, `192.168.x`, `100.64.0.0/10` such as Tailscale or NetBird, or IPv6 ULA). On a non-loopback address traffic travels as plain HTTP/WS, so use an encrypted overlay network or put TLS in front of a loopback bind (`--allow-host <hostname>` for the public `Host` header, matching any port unless it names one, as in `--allow-host rho.example.com:443`). Browsers cannot set `Authorization` on a WebSocket, so a browser client (`--allow-origin <origin>`) needs a proxy in front of the bridge that adds the header. A `--allow-host` or `--allow-origin` value that could never match a request stops the bridge at startup.
-- **Lifecycle and updates**: the bridge starts the local daemon on demand and relays each authenticated WebSocket connection (`GET /ws`) to `daemon.sock` (or the Windows named pipe). Stopping or restarting `rho daemon serve` (SIGINT or SIGTERM, or Ctrl+C on Windows) closes each open WebSocket with `1001` (`Away`) once the daemon has answered the requests it already sent, and leaves the daemon and its running turns untouched; `rho daemon stop` stops only the daemon. Once `rho update` replaces the `rho` binary in place, `rho daemon serve --http` drains active WebSockets and moves onto the new binary. On macOS and Linux it re-executes on the same listening socket, so reconnecting clients wait in the backlog instead of being refused. On Windows it starts the new `rho.exe` with the same arguments, in the same console, and exits; the new one listens on the same address once the old one is gone, so a client that connects in that moment is refused and connects again. In a terminal, the shell then gets its prompt back while the server keeps running in that window until Ctrl+C there or the window closes. A service wrapper that watches the process, such as NSSM or WinSW, sees it exit and loses track of the new one, so restart such a service after updating instead; the scheduled task [`rho daemon bridge setup`](/bridge#on-windows) registers keeps running while the new one serves. A `rho daemon serve --http` started on an address a bridge of the same rho home and credential store already serves says so and exits with success, so a service manager that starts one again records no failure. Keep it running across reboots with [Running as a service](#running-as-a-service). See [Protocol over HTTP](/protocol#over-http-websocket) for the WebSocket framing contract.
-- **Scoop installs**: the bridge runs from a copy under `~/.rho/daemon/bridge-bin`, as the daemon runs from one under `~/.rho/daemon/bin`, so `scoop update` can replace Rho while both run. `rho daemon serve --http` starts that copy with the same arguments, in the same console, and exits. It does so when it starts, and again when an update replaces Scoop's `rho.exe`, which moves the bridge onto a copy of the new one. A service wrapper such as NSSM or WinSW loses track of it at once, so don't run a Scoop install's bridge under one; [`rho daemon bridge setup`](/bridge#on-windows)'s scheduled task keeps up with it.
+- **Lifecycle and updates**: the bridge starts the local daemon on demand and relays each authenticated WebSocket connection (`GET /ws`) to `daemon.sock` (or the Windows named pipe). Stopping or restarting `rho daemon serve` (SIGINT or SIGTERM, or Ctrl+C on Windows) closes each open WebSocket with `1001` (`Away`) once the daemon has answered the requests it already sent, and leaves the daemon and its running turns untouched; `rho daemon stop` stops only the daemon. Once `rho update` replaces the `rho` binary in place, `rho daemon serve --http` drains active WebSockets and moves onto the new binary. On macOS and Linux it re-executes on the same listening socket, so reconnecting clients wait in the backlog instead of being refused. On Windows it starts the new `rho.exe` with the same arguments, in the same console, and exits; the new one listens on the same address once the old one is gone, so a client that connects in that moment is refused and connects again. In a terminal, the shell then gets its prompt back while the server keeps running in that window until Ctrl+C there or the window closes. A service wrapper that watches the process, such as NSSM or WinSW, sees it exit and loses track of the new one, so restart such a service after updating instead. A `rho daemon serve --http` started on an address a bridge of the same rho home and credential store already serves says so and exits with success, so a service manager that starts one again records no failure. Keep it running across reboots with [Running as a service](#running-as-a-service). See [Protocol over HTTP](/protocol#over-http-websocket) for the WebSocket framing contract.
+- **Scoop installs**: the bridge runs from a copy under `~/.rho/daemon/bridge-bin`, as the daemon runs from one under `~/.rho/daemon/bin`, so `scoop update` can replace Rho while both run. `rho daemon serve --http` starts that copy with the same arguments, in the same console, and exits. It does so when it starts, and again when an update replaces Scoop's `rho.exe`, which moves the bridge onto a copy of the new one. A service wrapper such as NSSM or WinSW loses track of it at once, so don't run a Scoop install's bridge under one; use [`rho daemon bridge setup`](/bridge) instead.
 
 ## Logs
 
@@ -505,7 +506,24 @@ The log can contain provider error messages that echo credentials, so keep it pr
 
 The daemon doesn't need a service. Rho starts it on demand. To have it running before anything connects, for example in a script, run `rho daemon start`.
 
-You need a service only for [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http), which have to listen before any client shows up. On Linux, macOS and Windows, [`rho daemon bridge setup`](/bridge) writes and starts the bridge's service for you: on Windows a scheduled task that starts it at your login ([On Windows](/bridge#on-windows)). All examples below:
+### Keeping Rho running {#service}
+
+Other machines and devices can only reach a daemon that runs. `rho daemon service on` installs a small service that runs `rho daemon start` when you log in or the machine boots, and every minute after. While the daemon runs, that does nothing, and turning the service on or off never interrupts it. [`rho daemon bridge setup`](/bridge) and pairing a device turn it on for you.
+
+| System | The service |
+| --- | --- |
+| Linux | the systemd user unit `~/.config/systemd/user/rho-daemon-http.service` |
+| macOS | the launchd agent `~/Library/LaunchAgents/dev.rho.daemon-http.plist` |
+| Windows | the scheduled task `\rho\rho-daemon-http`, registered from `%USERPROFILE%\AppData\Local\rho\rho-daemon-http.xml`; it needs no administrator and opens no window |
+
+- **After a crash, Rho is back within a minute.** The same goes for `rho daemon stop`: the service starts the daemon again, and stop says so. To keep it stopped, run `rho daemon service off` first.
+- **It runs the `rho` you turned it on with.** If an update installs Rho at another path, as mise does, run `rho daemon service on` again from the new one, and then `rho daemon restart`. `rho update` reminds you.
+- **It passes on `PATH`, `RHO_HOME` and `RHO_CREDENTIAL_STORE` only.** A proxy or certificate set in your shell, such as `HTTPS_PROXY`, doesn't reach a daemon the service starts. Set it for the whole login instead, for example in `~/.config/environment.d/` on Linux.
+- **The daemon logs to `~/.rho/logs/daemon.log`**, whoever started it.
+
+### Servers of their own
+
+You need a service only for [`rho mcp serve --http`](/mcp-server#over-http) or [`rho daemon serve --http`](#over-http), which have to listen before any client shows up. For the bridge, [`rho daemon bridge setup`](/bridge) is simpler: it needs no server of its own. All examples below:
 
 - Leave the daemon running when you stop or restart the service. Stop the daemon itself with `rho daemon stop`.
 - Set `PATH`. A service doesn't get your shell's environment, and the sessions it starts for clients that send no environment look up tools, MCP servers, and CLI subagents on this `PATH`. Rho UI and the mobile app send the machine's login environment instead, whose `PATH` your login files build. Add the directories your tools live in, and any variable your sessions need, such as a provider key. On Linux, keep `/usr/bin` in it.
