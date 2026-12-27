@@ -115,21 +115,12 @@ pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
-/// Whether a session's clients draw A2UI surfaces, which `ui` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SurfaceSupport {
-    Available,
-    Unavailable,
-}
-
 /// What the agent of a definition that grants `reach` is served of
 /// `available`, the host tools the session's config leaves it, on clients
-/// that show `questions` and draw `surfaces` or not: no wider grant than
-/// its definition's.
+/// that show `questions` or not: no wider grant than its definition's.
 fn served_capabilities(
     available: &AgentCapabilities,
     questions: QuestionSupport,
-    surfaces: SurfaceSupport,
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
@@ -140,12 +131,6 @@ fn served_capabilities(
                 // A client that shows no questions gets no tool that asks
                 // them.
                 QuestionSupport::Unavailable => *capability != ToolCapability::Questionnaire,
-            })
-            .filter(|capability| match surfaces {
-                SurfaceSupport::Available => true,
-                // Clients that draw no surfaces get no `ui`, as in a Rho
-                // session.
-                SurfaceSupport::Unavailable => *capability != ToolCapability::Ui,
             })
             .collect(),
     )
@@ -228,12 +213,8 @@ impl ToolsSetup<'_> {
             model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
-        let surface_support = match surfaces {
-            Some(_) => SurfaceSupport::Available,
-            None => SurfaceSupport::Unavailable,
-        };
         let available = rho_tools.of(available);
-        let capabilities = served_capabilities(&available, questions, surface_support, &reach);
+        let capabilities = served_capabilities(&available, questions, &reach);
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(

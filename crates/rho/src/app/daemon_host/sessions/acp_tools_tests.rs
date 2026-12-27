@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::{
     super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
-    served_within, McpClient, Reach, SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT,
+    served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
     agent::{AgentCapabilities, AntigravityTool, ToolCapability},
@@ -42,8 +42,7 @@ fn claude(tools: &[&str]) -> Vec<Reach> {
 // one that reads stored web content, and both together the web fetch that
 // also reads GitHub signed in; a scoped `Bash(git *)`, or agy's file tools
 // alone, bring none of them; clients that show no questions get no
-// questionnaire, and clients that draw no surfaces no `ui`; the rest are
-// served either way.
+// questionnaire; the rest are served either way.
 // Owner: daemon sessions on an external runtime (served tools' grant).
 #[test]
 fn a_definitions_tools_bound_what_its_agent_is_served() {
@@ -53,8 +52,8 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
     let available = every_served();
     let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
     let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
-    let shown = (QuestionSupport::Available, SurfaceSupport::Available);
-    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 11] = [
+    let shown = QuestionSupport::Available;
+    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 10] = [
         (
             "Bash WebFetch",
             claude(&["Bash", "WebFetch"]),
@@ -83,14 +82,8 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
         (
             "Read, no questions",
             claude(&["Read"]),
-            (QuestionSupport::Unavailable, SurfaceSupport::Available),
+            QuestionSupport::Unavailable,
             vec![Ui, Rho, Skill, PullRequests, Triggers],
-        ),
-        (
-            "Read, no surfaces",
-            claude(&["Read"]),
-            (QuestionSupport::Available, SurfaceSupport::Unavailable),
-            vec![Questionnaire, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "agy run_command search_web",
@@ -117,9 +110,9 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
             always.to_vec(),
         ),
     ];
-    for (case, reach, (questions, surfaces), expected) in cases {
+    for (case, reach, questions, expected) in cases {
         assert_eq!(
-            served_capabilities(&available, questions, surfaces, &reach),
+            served_capabilities(&available, questions, &reach),
             AgentCapabilities::new(expected.into_iter().collect()),
             "{case}"
         );
@@ -135,7 +128,6 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
     let capabilities = served_capabilities(
         &every_served(),
         QuestionSupport::Available,
-        SurfaceSupport::Available,
         &[Reach::Commands, Reach::WebReads],
     );
     let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));

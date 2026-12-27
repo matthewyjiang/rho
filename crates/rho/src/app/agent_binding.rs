@@ -8,7 +8,6 @@ use crate::{
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
-    cli::Cli,
     config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
@@ -85,11 +84,6 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         LaunchTools::NoSubagents => false,
     };
     let mut tools = AgentCapabilities::all_host_tools();
-    // web_search is gated after bind against the resolved provider/model.
-    #[cfg(windows)]
-    tools.remove(&ToolCapability::Bash);
-    #[cfg(not(windows))]
-    tools.remove(&ToolCapability::Powershell);
     if !subagents {
         tools.remove(&ToolCapability::Agent);
         tools.remove(&ToolCapability::Agents);
@@ -101,19 +95,6 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         tools.insert(ToolCapability::Extension(
             crate::tools::tui_fixture::NAME.into(),
         ));
-    }
-    tools
-}
-
-/// The host tools a session of `role` gets under the launch flags in `cli`.
-pub(super) fn host_capabilities(cli: &Cli, config: &Config, role: AgentRole) -> AgentCapabilities {
-    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
-    if launch == LaunchTools::None {
-        return AgentCapabilities::default();
-    }
-    let mut tools = root_host_tools(config, launch);
-    if role != AgentRole::InteractiveRoot {
-        tools.remove(&ToolCapability::Questionnaire);
     }
     tools
 }
@@ -419,7 +400,7 @@ impl AgentBinder {
                 }
                 apply_fast_mode(&definition.id, model, invocation.role, &mut config)?;
                 BoundRuntime::Rho {
-                    capabilities: bind_rho_capabilities(&definition, tools, &invocation)?,
+                    capabilities: bind_rho_capabilities(&definition, tools, &invocation),
                     config: Box::new(config),
                 }
             }
@@ -497,11 +478,9 @@ fn bind_rho_capabilities(
     definition: &AgentDefinition,
     tools: &ToolPolicy,
     invocation: &AgentInvocation,
-) -> anyhow::Result<AgentCapabilities> {
+) -> AgentCapabilities {
     let mut capabilities = invocation.available_tools.clone();
     if matches!(invocation.role, AgentRole::Delegated | AgentRole::Workflow) {
-        // Keep questionnaire when the host offers it. The executor strips it
-        // before bind when no parent bridge can answer.
         capabilities.remove(&ToolCapability::Agent);
         capabilities.remove(&ToolCapability::Agents);
         // A workflow run's agent nodes are agents too, which would take
@@ -528,68 +507,36 @@ fn bind_rho_capabilities(
     match tools {
         ToolPolicy::All => {
             capabilities.remove(&ToolCapability::Shell);
-            Ok(capabilities)
+            capabilities
         }
         ToolPolicy::Allow(requested) => {
+            // The list is a limit: what this session can't have is left out.
             let mut resolved = crate::agent::ToolCapabilitySet::new();
-            let mut unavailable = Vec::new();
+            let mut left_out = Vec::new();
             for tool in requested {
-                if tool == &ToolCapability::Shell {
-                    let shell = if capabilities.contains(&ToolCapability::Bash) {
-                        Some(ToolCapability::Bash)
-                    } else if capabilities.contains(&ToolCapability::Powershell) {
-                        Some(ToolCapability::Powershell)
-                    } else {
-                        None
-                    };
-                    if let Some(shell) = shell {
-                        resolved.insert(shell);
-                    } else {
-                        unavailable.push(tool.to_string());
+                let granted = match tool {
+                    ToolCapability::Shell => [ToolCapability::Bash, ToolCapability::Powershell]
+                        .into_iter()
+                        .find(|shell| capabilities.contains(shell)),
+                    tool => capabilities.contains(tool).then(|| tool.clone()),
+                };
+                match granted {
+                    Some(tool) => {
+                        resolved.insert(tool);
                     }
-                } else if capabilities.contains(tool) {
-                    resolved.insert(tool.clone());
-                } else if may_omit_unavailable_tool(tool, invocation.role) {
-                    // Role and host gates strip some built-ins for this launch.
-                    // Definitions may still list them for other invocations.
-                } else {
-                    unavailable.push(tool.to_string());
+                    None => left_out.push(tool.as_str()),
                 }
             }
-            if !unavailable.is_empty() {
-                anyhow::bail!(
-                    "agent '{}': requested tools are unavailable for {:?}: {}",
-                    definition.id,
-                    invocation.role,
-                    unavailable.join(", ")
+            if !left_out.is_empty() {
+                tracing::info!(
+                    agent = %definition.id,
+                    role = ?invocation.role,
+                    tools = left_out.join(", "),
+                    "left out tools the agent lists but this session can't have"
                 );
             }
-            Ok(AgentCapabilities::new(resolved))
+            AgentCapabilities::new(resolved)
         }
-    }
-}
-
-/// Built-ins that a definition may list even when this launch cannot offer them.
-///
-/// Host and role policy remove these before bind (no parent questionnaire bridge,
-/// no nested agents, workflow isolation). Soft-omit keeps the allowlist valid so
-/// the same definition still binds when those tools are present.
-fn may_omit_unavailable_tool(tool: &ToolCapability, role: AgentRole) -> bool {
-    match tool {
-        // Only a session whose client draws A2UI surfaces offers `ui`, and
-        // only a daemon root session offers the pull request, trigger and
-        // browser tools.
-        ToolCapability::Questionnaire
-        | ToolCapability::Ui
-        | ToolCapability::PullRequests
-        | ToolCapability::Triggers
-        | ToolCapability::Browser => true,
-        ToolCapability::Agent
-        | ToolCapability::Agents
-        | ToolCapability::Advisor
-        | ToolCapability::Workflow => matches!(role, AgentRole::Delegated | AgentRole::Workflow),
-        ToolCapability::Rho => matches!(role, AgentRole::Workflow),
-        _ => false,
     }
 }
 

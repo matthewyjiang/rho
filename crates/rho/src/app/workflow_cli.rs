@@ -27,7 +27,9 @@ use crate::{
 use crate::workflow::PlanConsent;
 
 use super::{
-    agent_binding::host_capabilities, automation, cli_config, config_repository::ConfigRepository,
+    agent_binding::{root_host_tools, LaunchTools},
+    automation, cli_config,
+    config_repository::ConfigRepository,
 };
 
 #[cfg(test)]
@@ -369,8 +371,10 @@ async fn prepare_plan(
             rho_providers::model::ReasoningRequestSource::PersistedOrDefault
         },
     )?;
-    let available_tools =
-        host_capabilities(cli, &config, super::agent_binding::AgentRole::Workflow);
+    let available_tools = root_host_tools(
+        &config,
+        LaunchTools::from_flags(cli.no_tools, cli.no_subagents),
+    );
     let limits = planning_limits()?;
     // `rho workflow` plans, and later runs, in the terminal's environment,
     // this process's (#1659).

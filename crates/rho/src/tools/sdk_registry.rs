@@ -258,7 +258,6 @@ pub struct AppToolSet {
     workflow_tracker: super::workflow_tracker::WorkflowRunTracker,
     checkpoint_tracker: Arc<crate::session::workspace_checkpoint::WorkspaceCheckpointTracker>,
     web_access: super::web::WebAccessStore,
-    web_search_capable: bool,
     mcp_report: super::mcp::McpSessionReport,
     mcp_catalog: super::mcp::McpCatalog,
     /// The connected MCP servers, apart from `bundles`, shared with the
@@ -315,7 +314,6 @@ impl AppToolSet {
                 crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(false),
             ),
             web_access: super::web::WebAccessStore::new(),
-            web_search_capable: false,
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
@@ -494,7 +492,6 @@ impl AppToolSet {
                 tool_set.add_bundle(bundle);
             }
         }
-        tool_set.web_search_capable = capabilities.contains(&ToolCapability::WebSearch);
         let web_access = tool_set.web_access.clone();
         tool_set.add_bundle(super::web::sdk_bundle(
             config,

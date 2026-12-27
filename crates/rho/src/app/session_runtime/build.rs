@@ -446,7 +446,6 @@ pub(super) async fn build_session(
         cwd: workspace,
         no_system_prompt,
         no_tools: build.launch.left_out.tools,
-        no_subagents: build.launch.left_out.subagents,
         questionnaire_enabled: questions,
         surfaces: build.host.surfaces.clone(),
         pull_requests: build.host.pull_requests.clone(),
