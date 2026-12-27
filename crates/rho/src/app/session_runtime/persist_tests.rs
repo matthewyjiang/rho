@@ -402,6 +402,81 @@ async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
     );
 }
 
+/// The conversation a daemon that opens `stored`'s file gives the model.
+fn model_reads(stored: &StoredSession) -> Vec<Message> {
+    let tree = SessionTree::load(stored.path()).unwrap();
+    let leaf = tree.active_leaf_id().expect("a saved session has a leaf");
+    tree.state_for(leaf).unwrap().model
+}
+
+// Covers: a message is saved for the model with the row that shows it, and
+// still only once after the run saved it too. Saved later, a daemon killed in
+// between, or before a compaction at the turn's start is done, shows a message
+// that no later request has.
+// Owner: session runtime turn persistence
+#[tokio::test]
+async fn a_shown_message_is_saved_for_the_model_too_and_once() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let (display, model) = (UserInput::text("/shown"), UserInput::text("read"));
+    let checkpoint = runtime
+        .install_turn_checkpoint(&display, &model, /*origin*/ None)
+        .unwrap();
+    let stored = runtime.storage.file().unwrap().clone();
+    let session = runtime.built.session.clone();
+    let before = session.history();
+    let [display, model] = [display, model].map(|input| Message::User(input.blocks().into()));
+    let reply = Message::assistant_text("reply");
+
+    runtime.insert_user_message(&checkpoint, &prompt).unwrap();
+    let cut_off = (shown(&stored), model_reads(&stored));
+    // The run adds it itself.
+    let live = session.history();
+    session.append_message(model.clone()).unwrap();
+    session.append_message(reply.clone()).unwrap();
+    checkpoint.0.save(session.snapshot()).await.unwrap();
+
+    let with = |rows: &[&Message]| {
+        let rows = rows.iter().map(|row| (*row).clone());
+        before.iter().cloned().chain(rows).collect::<Vec<_>>()
+    };
+    assert_eq!(cut_off, (vec![display.clone()], with(&[&model])));
+    assert_eq!(live, before);
+    assert_eq!(
+        (shown(&stored), model_reads(&stored)),
+        (vec![display, reply.clone()], with(&[&model, &reply]))
+    );
+}
+
+// Covers: a turn that fails before its run took the message on still saves how
+// it ended. The live history lacks the message then, and a save of it under
+// the revision that has it is refused.
+// Owner: session runtime turn persistence
+#[tokio::test]
+async fn a_turn_that_fails_before_its_run_saves_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let input = UserInput::text("prompt");
+    let checkpoint = runtime
+        .install_turn_checkpoint(&input, &input, /*origin*/ None)
+        .unwrap();
+    let stored = runtime.storage.file().unwrap().clone();
+
+    runtime.insert_user_message(&checkpoint, &prompt).unwrap();
+    let saved = runtime.persist_turn(
+        &checkpoint,
+        TurnEnd::Failed.into(),
+        /*assistant_text*/ None,
+    );
+
+    assert_eq!(saved.map_err(|error| error.to_string()), Ok(()));
+    assert_eq!(shown(&stored), [Message::User(input.blocks().into())]);
+}
+
 /// Runs `save` on the runtime's one worker while `disk` holds it up, and
 /// `other` on the same worker once it waits. Fails when `other` could not run
 /// until the disk gave up.
