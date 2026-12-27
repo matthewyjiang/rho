@@ -687,6 +687,35 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
     );
 }
 
+// Covers: `rho daemon restart` fails and leaves no daemon running when the old
+// one exits instead of re-executing, here as its executable is gone. One whose
+// sessions don't close in time ends its connections the same way.
+// Owner: daemon restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restart_starts_a_daemon_when_the_old_one_exits_instead() {
+    let sandbox = Sandbox::new();
+    let install = Install::new();
+    let (mut old, _client) = sandbox
+        .spawn_daemon(sandbox.rho_at(&install.path, "fixed"), &[])
+        .await;
+    fs::remove_file(&install.path).unwrap();
+
+    let restarted = sandbox
+        .rho("fixed")
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    old.wait().unwrap();
+    let running = sandbox.stream().await.is_some();
+
+    assert_eq!(
+        (restarted.success(), running),
+        (true, true),
+        "daemon log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// Asks for the user's instructions and leaves the daemon reading them, a
 /// FIFO with nothing in it, on a blocking thread, as a slow disk would. The
 /// read ends only once the returned writer drops. Also returns what the
