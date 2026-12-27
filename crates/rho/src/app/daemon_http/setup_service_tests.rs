@@ -203,21 +203,23 @@ fn an_earlier_bridges_hosts_are_read_from_its_service() {
 fn the_program_and_home_read_back_from_each_managers_file() {
     let environment = [("RHO_HOME", "/home/me/R&D's 5")];
     let homes = ["/home/me/R&D's 5", "/home/me/R&D's"].map(Path::new);
-    let unix = spec("/home/me/50% <R&D>'s $x/rho", &environment);
+    // systemd runs no program whose path holds a quote.
+    let systemd = spec("/home/me/50% <R&D> $x/rho", &environment);
+    let launchd = spec("/home/me/50% <R&D>'s $x/rho", &environment);
     let windows = spec(r"C:\Users\me\R&D's\rho.exe", &environment);
-    let rendered = |manager| {
-        render(&service(manager), &unix, Path::new("/home/me")).expect("a service's file")
+    let rendered = |manager, spec| {
+        render(&service(manager), spec, Path::new("/home/me")).expect("a service's file")
     };
     let cases = [
         (
             ServiceManager::Systemd,
-            rendered(ServiceManager::Systemd),
-            &unix,
+            rendered(ServiceManager::Systemd, &systemd),
+            &systemd,
         ),
         (
             ServiceManager::Launchd,
-            rendered(ServiceManager::Launchd),
-            &unix,
+            rendered(ServiceManager::Launchd, &launchd),
+            &launchd,
         ),
         (
             ServiceManager::TaskScheduler,
