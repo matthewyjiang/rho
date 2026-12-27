@@ -179,6 +179,7 @@ impl Tool for PullRequestTool {
 pub(super) fn bundles(
     inbox: &PullRequestInbox,
     caller: ToolCaller,
+    max_output_bytes: usize,
 ) -> impl Iterator<Item = StaticToolBundle> {
     // A watch's news needs a turn the daemon starts to deliver it.
     let watch = match caller {
@@ -187,7 +188,15 @@ pub(super) fn bundles(
         }
         ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => None,
     };
-    watch.into_iter().chain([link_bundle(inbox)])
+    // External agents have no `codemode` to keep it out of their context.
+    let read = match caller {
+        ToolCaller::RhoLoop => Some(super::read_pull_request::bundle(
+            inbox.clone(),
+            max_output_bytes,
+        )),
+        ToolCaller::ExternalAgent(_) => None,
+    };
+    watch.into_iter().chain([link_bundle(inbox)]).chain(read)
 }
 
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
@@ -236,7 +245,7 @@ pub(super) fn target(arguments: &Value) -> Result<&str, ToolError> {
 
 /// The tool error for a call the inbox refused. Its text names the cause,
 /// and a limit's text names the limit and the asked value.
-fn refused(error: PullRequestError) -> ToolError {
+pub(super) fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }

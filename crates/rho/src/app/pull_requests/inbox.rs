@@ -16,7 +16,7 @@ use super::{
     news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
-    service::{Entry, Shared},
+    service::{Detailed, Entry, Shared},
     shared_read::{shared, NotShared},
     state::{CheckTally, End, Gate, News, WatchState},
     target::{self, Named},
@@ -407,6 +407,19 @@ impl PullRequestInbox {
         target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
 
+    /// `pr` read at `now`, or why it couldn't be, as the session may be told.
+    pub(super) async fn read_detail(
+        &self,
+        pr: &PrId,
+        now: u64,
+    ) -> Result<Detailed, PullRequestError> {
+        let read = self.shared.read_detail(pr, now).await;
+        read.map_err(|error| match self.channel {
+            Some(_) => NotShared::of(&error, pr.clone()).into(),
+            None => refusal(error, &pr.repo.host),
+        })
+    }
+
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
@@ -422,15 +435,7 @@ impl PullRequestInbox {
         if let Some(Some(detail)) = known {
             return Ok(Watched::of(&detail, /*started*/ false));
         }
-        let detail = self
-            .shared
-            .read_detail(&pr, now)
-            .await
-            .map_err(|error| match self.channel {
-                Some(_) => NotShared::of(&error, pr.clone()).into(),
-                None => refusal(error, &pr.repo.host),
-            })?
-            .detail;
+        let detail = self.read_detail(&pr, now).await?.detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {
             let watching = self.watching(&state.sessions, &pr)?;

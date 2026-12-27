@@ -1,7 +1,7 @@
-//! Reads a pull request for people who aren't the user, as in a channel of
-//! the bot: only one of a repository they were let see.
-//! The forge is asked with the user's sign-in, which sees more than they may,
-//! so the repository is checked before anything is asked.
+//! Reads a pull request for a model: any the user's sign-in can, or, for
+//! people who aren't the user, as in a channel of the bot, only one of a
+//! repository they were let see. The sign-in sees more than they may, so the
+//! repository is checked before anything is asked.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -11,12 +11,13 @@ use serde_json::json;
 
 use super::{
     checkout::origin,
-    inbox::{utc, PullRequestInbox},
+    inbox::{utc, PullRequestError, PullRequestInbox},
     model::{CustomOffers, PrId, RepoId, ThreadState, Viewer},
     news::without_html_comments,
     poller::DetailError,
     registry::ForgeRegistry,
     service::Detailed,
+    target::Named,
 };
 
 /// The most bytes of one description or comment, so that a long one leaves
@@ -52,19 +53,10 @@ impl NotShared {
 }
 
 impl PullRequestInbox {
-    /// The pull request `target` names, read now, if it is in the `origin`
-    /// of one of `projects`, the folders that may be told of.
-    pub(crate) async fn read_shared(
-        &self,
-        target: &str,
-        projects: &[PathBuf],
-        now: u64,
-    ) -> Result<String, NotShared> {
-        let pr = shared(&self.shared.forges, target, projects).await?;
-        match self.shared.read_detail(&pr, now).await {
-            Ok(read) => Ok(text(read)),
-            Err(error) => Err(NotShared::of(&error, pr)),
-        }
+    /// The pull request `target` names for the session, read now.
+    pub(crate) async fn read(&self, target: &str, now: u64) -> Result<String, PullRequestError> {
+        let Named { pr, .. } = self.resolve(target).await?;
+        Ok(text(self.read_detail(&pr, now).await?))
     }
 }
 
