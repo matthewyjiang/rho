@@ -13,6 +13,7 @@ use rho_protocol::{
     SessionId, SessionPart, SessionPromptParams, SessionPromptQuery, SessionSetup, SettingChange,
     SettingKey, SettingValue,
 };
+use rho_sdk::model::MessageTime;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -50,8 +51,9 @@ impl Host {
             if instruction.starts_with("You name") {
                 return Reply::Text("A title");
             }
-            let last = messages.last().unwrap();
-            match text(last).as_str() {
+            let last = text(messages.last().unwrap());
+            // A prompt has the time it was sent on a line above it.
+            match MessageTime::strip_rendered_prefix(&last).unwrap_or(&last) {
                 "read notes.txt" => Reply::ToolCall {
                     name: "read_file",
                     arguments: json!({"path": "notes.txt"}),
