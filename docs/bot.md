@@ -37,13 +37,13 @@ With one bot you can omit `--id`, as in the examples below. For scripts, use `rh
 
 The chat is where you work with the bot without adding noise to a channel. It is one session that goes on. The bot has the tools, the model and the permission mode of any session of yours there, and can start sessions for you.
 
-After you @ the bot from the Discord account that owns it and it replies, you can switch here and ask “What about the second one?” The first model request of your next ordinary chat turn gets short excerpts of your question and the replies already posted, with their channel and thread. They are background, not instructions or permission to do anything. Nothing is sent back to Discord.
+**It knows when something new was said in its channels.** After you or others talked to it on Discord, your next message here comes to it with a line such as "3 new messages in #agents since you last talked here". It can then read exactly those, when they may matter to what you ask, such as “What about the second one?”. In a channel, your own @ tells it in the same way that something is new in this chat.
 
-Rho keeps the two latest eligible questions across channels for up to ten minutes from when you asked, in the running daemon only. Each excerpt is at most 256 bytes as JSON, with 4 KiB for the whole note. Restarting, disconnecting or removing a channel can lose this context. Rho doesn't add the note to the chat's transcript or the shared memory file.
-
-While connected, the bot can also tell that you were active elsewhere. When an ordinary prompt in the chat or an @ from your Discord owner account reaches the model, your next such turn in each other linked conversation gets one note. Several turns count together. Other bots get no note, even if they share the channel. In your Rho chat the excerpts above take the place of the note when available.
-
-The note says only that you were active elsewhere, not where, when or what you said. Rho adds it to the first model request only, even if that request fails. It doesn't post anything, start a turn, grant permission or save the note in history. The model is told not to mention or act on it, but could still reveal the fact in its answer. Disconnecting or restarting clears pending notes. Server and access changes can clear a channel’s activity, so its next request may get a note it has seen before. Queued requests and clock skew can make a note arrive early, late or not at all.
+- The count is of the messages other accounts wrote, yours included, that the bot read there: each @ it answered and what was written before it. Its own posts don't count.
+- Where nobody @s the bot, it reads nothing, so a conversation without it gives no line.
+- The line has no text of the messages. It gives nobody a permission, starts no turn and posts nothing. It stays in the conversation the bot sees, but Rho UI and the terminal don't show it.
+- In a channel only your @ brings the line, nobody else's. The bot is told not to bring this chat up there by itself, but nothing enforces that.
+- It holds over a restart, and each bot has its own.
 
 You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent and showed you nothing, though it may have posted in a channel, shows its last text, marked "not sent as a message".
 

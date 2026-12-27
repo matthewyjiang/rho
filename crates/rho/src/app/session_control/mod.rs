@@ -122,6 +122,7 @@ mod new;
 mod params;
 mod policy;
 mod prompt;
+mod read;
 mod router;
 mod transcript;
 
@@ -359,7 +360,7 @@ impl SessionControl {
         let result = match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
             CheckedCall::Read { params, at } => {
-                let read = self.read(&at, params).await?;
+                let read = self.read(caller, &at, params).await?;
                 self.titled(&at, read).await
             }
             CheckedCall::New {
@@ -454,22 +455,6 @@ impl SessionControl {
                 (None, None)
             }
         }
-    }
-
-    /// A window of the session's transcript as text, its turn in progress
-    /// included.
-    async fn read(&self, at: &Routed, params: ReadParams) -> Result<ReadResult, ControlError> {
-        let window = params.window()?;
-        let reached = self.reached(&at.target)?;
-        let text = follow::transcript(Via::of(&reached), &at.session).await?;
-        let is_channels = jobs_of(&reached)
-            .await?
-            .iter()
-            .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
-        Ok(ReadResult {
-            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
-            ..ReadResult::window(at.shown(), &text, window)
-        })
     }
 
     /// Cancels the session's turn in progress, if any.

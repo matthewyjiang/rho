@@ -21,6 +21,7 @@
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
+//! - [`news`]: what each conversation is told of the bot's others.
 //! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
 //! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
@@ -44,7 +45,6 @@ mod approvals;
 mod backlog;
 mod chat;
 mod connection;
-mod continuity;
 mod discord;
 mod files;
 mod folders;
@@ -54,6 +54,7 @@ mod ids;
 mod lent;
 mod memory;
 mod modes;
+mod news;
 mod open_work;
 mod outbound;
 mod owed;

@@ -10,7 +10,7 @@ use rho_protocol::{
     TurnOutcome,
 };
 
-use crate::{app::automation::CUT_OFF, usage::CONTENT_FILTERED};
+use crate::{app::automation::CUT_OFF, tools::message_channel::TOOL_NAME, usage::CONTENT_FILTERED};
 
 /// The text a session's events build, block by block.
 #[derive(Default)]
@@ -21,7 +21,10 @@ pub(super) struct Transcript {
 }
 
 enum Block {
-    User(String),
+    User {
+        message: MessageId,
+        text: String,
+    },
     Agent {
         message: MessageId,
         text: String,
@@ -30,15 +33,20 @@ enum Block {
         title: String,
         status: Option<ToolStatus>,
     },
+    /// What a bot's `message_channel` sent.
+    Posted(String),
     Note(String),
 }
 
 impl Transcript {
     pub(super) fn push(&mut self, event: &SessionEvent) {
         match event {
-            SessionEvent::UserMessage { content, .. } => {
-                self.blocks.push(Block::User(content_text(content)));
-            }
+            SessionEvent::UserMessage {
+                message, content, ..
+            } => self.blocks.push(Block::User {
+                message: message.clone(),
+                text: content_text(content),
+            }),
             SessionEvent::AgentMessageChunk { message, text } => match self.blocks.last_mut() {
                 Some(Block::Agent {
                     message: last,
@@ -68,6 +76,11 @@ impl Transcript {
                     if update.status.is_some() {
                         *status = update.status;
                     }
+                    // Only a post that was sent comes with its text.
+                    let input = update.raw_input.as_ref().filter(|_| title == TOOL_NAME);
+                    if let Some(text) = input.and_then(|input| input.get("text")?.as_str()) {
+                        self.blocks.push(Block::Posted(text.to_owned()));
+                    }
                 }
             }
             SessionEvent::InputRequested { request } => self.blocks.push(Block::Note(format!(
@@ -95,22 +108,50 @@ impl Transcript {
 
     /// The whole transcript.
     pub(super) fn text(&self) -> String {
-        let blocks: Vec<String> = self
-            .blocks
+        self.text_of(self.blocks.len())
+    }
+
+    /// The character the message starts at whose id is or ends in `id`.
+    pub(super) fn start_of(&self, id: &str) -> Option<usize> {
+        let at = self.blocks.iter().position(|block| match block {
+            Block::User { message, .. } | Block::Agent { message, .. } => {
+                message.as_str().ends_with(id)
+            }
+            Block::Tool { .. } | Block::Posted(_) | Block::Note(_) => false,
+        })?;
+        let gap = if at == 0 { 0 } else { GAP.len() };
+        Some(self.text_of(at).chars().count() + gap)
+    }
+
+    pub(super) fn leave_out_posts(&mut self) {
+        for block in &mut self.blocks {
+            if let Block::Posted(text) = block {
+                text.clear();
+            }
+        }
+    }
+
+    /// Its first `count` blocks.
+    fn text_of(&self, count: usize) -> String {
+        let blocks: Vec<String> = self.blocks[..count]
             .iter()
             .map(|block| match block {
-                Block::User(text) => format!("[user]\n{text}"),
+                Block::User { text, .. } => format!("[user]\n{text}"),
                 Block::Agent { text, .. } => format!("[assistant]\n{text}"),
                 Block::Tool { title, status } => match status {
                     Some(status) => format!("[tool] {title} ({})", status_name(*status)),
                     None => format!("[tool] {title}"),
                 },
+                Block::Posted(text) => format!("[posted]\n{text}"),
                 Block::Note(text) => format!("[{text}]"),
             })
             .collect();
-        blocks.join("\n\n")
+        blocks.join(GAP)
     }
 }
+
+/// Between two blocks.
+const GAP: &str = "\n\n";
 
 /// A user message's text: its text blocks, and a placeholder for others.
 fn content_text(content: &[ContentBlock]) -> String {

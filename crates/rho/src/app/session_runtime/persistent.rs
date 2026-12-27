@@ -205,7 +205,6 @@ impl Drop for ActiveTurn {
 pub(super) struct TurnProvider {
     inner: Arc<dyn ModelProvider>,
     active: Mutex<Option<PersistentReasoningTurn>>,
-    first: Mutex<Option<FirstRequest>>,
 }
 
 impl TurnProvider {
@@ -218,7 +217,6 @@ impl TurnProvider {
 
     fn install(built: &super::BuiltSession) -> Arc<Self> {
         let provider = Arc::new(Self {
-            first: Mutex::default(),
             inner: built.provider.clone(),
             active: Mutex::default(),
         });
@@ -227,31 +225,6 @@ impl TurnProvider {
             .replace_provider(provider.clone())
             .expect("a provider is bound only on an idle session");
         provider
-    }
-}
-
-type FirstRequest = Box<dyn FnOnce() -> Option<rho_sdk::model::Message> + Send>;
-
-pub(crate) struct RequestScope(Arc<TurnProvider>);
-
-impl Drop for RequestScope {
-    fn drop(&mut self) {
-        self.0.first.lock().unwrap().take();
-    }
-}
-
-impl SessionRuntime {
-    /// Only the conversation stream, not estimates, compaction or background
-    /// providers. Dropping the scope disarms a prompt cancelled before send.
-    pub(crate) fn first_request(
-        &mut self,
-        source: impl FnOnce() -> Option<rho_sdk::model::Message> + Send + 'static,
-    ) -> RequestScope {
-        let provider = self
-            .turn_provider
-            .get_or_insert_with(|| TurnProvider::install(&self.built));
-        *provider.first.lock().unwrap() = Some(Box::new(source));
-        RequestScope(provider.clone())
     }
 }
 
@@ -284,22 +257,6 @@ impl ModelProvider for TurnProvider {
             Some(turn) => context.with_persistent_reasoning(turn),
             None => context,
         };
-        let source = self.first.lock().unwrap().take();
-        let Some(extra) = source.and_then(|read| read()) else {
-            return self.inner.send_turn_stream(request, context);
-        };
-        Box::pin(async move {
-            let mut messages = request.messages.to_vec();
-            messages.push(extra);
-            self.inner
-                .send_turn_stream(
-                    ModelRequest {
-                        messages: &messages,
-                        ..request
-                    },
-                    context,
-                )
-                .await
-        })
+        self.inner.send_turn_stream(request, context)
     }
 }

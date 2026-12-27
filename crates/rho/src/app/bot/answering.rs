@@ -13,6 +13,7 @@ use super::{
     files::Files,
     ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
+    news::{Brings, CHAT_MOVED},
     owed::{Say, Sentence, Talk, TurnWas},
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
@@ -27,6 +28,8 @@ pub(crate) struct AskedTurn {
     /// What follows the prompt, which numbers them.
     pub(crate) images: Vec<ContentBlock>,
     pub(crate) origin: MessageOrigin,
+    /// What of the channel it brings, if it answers an @.
+    pub(crate) brings: Option<Brings>,
 }
 
 /// What the next turn in a channel is for.
@@ -250,7 +253,7 @@ impl Bots {
             added.end_talk();
             added.talk = Some(Talk {
                 session: session.to_owned(),
-                read: Default::default(),
+                ..Default::default()
             });
             Ok(())
         })
@@ -287,12 +290,14 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, owner, avatars, read, channel_name, role, my_name) = {
+        let (me, owner, avatars, read, chat_moved, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
             let talk = added.talk.as_ref();
             let read = talk.and_then(|talk| talk.read.get(&place).copied());
+            let by_owner = ask.asker == discord.owner.id;
+            let chat_moved = by_owner && talk.is_some_and(|talk| talk.chat_moved);
             let server = state.live.servers.get(&added.server.id);
             let role = server.and_then(|server| server.role);
             let avatars = server.map_or_else(
@@ -305,6 +310,7 @@ impl Bots {
                 discord.owner.id,
                 avatars,
                 read,
+                chat_moved,
                 added.name.clone(),
                 role,
                 my_name,
@@ -368,11 +374,20 @@ impl Bots {
                 }
             }
         }
-        self.read_question(channel, ask, &message);
         let images = files.into_shown();
+        let prompt = backlog.prompt(&asked, !images.is_empty());
         Ok(Some(AskedTurn {
-            prompt: backlog.prompt(&asked, !images.is_empty()),
+            prompt: match chat_moved {
+                true => format!("{CHAT_MOVED}\n\n{prompt}"),
+                false => prompt,
+            },
             images,
+            brings: Some(Brings {
+                place,
+                read: ask.message,
+                messages: backlog.others + 1,
+                chat_moved,
+            }),
             origin: backlog.origin(asked, channel_name, role, &my_name),
         }))
     }

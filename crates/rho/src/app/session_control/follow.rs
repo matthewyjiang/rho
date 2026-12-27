@@ -212,9 +212,9 @@ impl Attached {
     }
 }
 
-/// The session's transcript as text: its saved turns, then the turn in
+/// The session's transcript: its saved turns, then the turn in
 /// progress.
-pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, ControlError> {
+pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<Transcript, ControlError> {
     let linked = matches!(via, Via::Link { .. });
     let reading = async {
         let mut attached = Attached::open(via, session, None).await?;
@@ -227,7 +227,7 @@ pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, 
             }
         }
         attached.detach().await;
-        Ok(transcript.text())
+        Ok(transcript)
     };
     if linked {
         unless_ending(reading).await

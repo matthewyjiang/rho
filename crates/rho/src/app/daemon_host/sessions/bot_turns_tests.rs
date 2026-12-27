@@ -137,11 +137,12 @@ async fn open_bot(
     insert(sessions, loaded)
 }
 
-// Covers: a queued chat turn consumes the private follow-up meant for the
-// next direct owner prompt, or a later request sees the same cue again.
+// Covers: a queued chat turn taking the news meant for the owner's next direct
+// prompt, news lost from the history or shown to people, or a channel hearing
+// of the Rho chat on anyone else's @, or twice.
 // Owner: daemon bot turn
 #[tokio::test]
-async fn linked_activity_reaches_only_the_next_owner_request() {
+async fn news_of_other_conversations_comes_once_with_the_owners_message() {
     use super::super::held_context::UnsentContext;
     use crate::app::prompt_content::PromptContext;
 
@@ -153,10 +154,13 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
     let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
     let session = open_bot(&sessions, &root, &bots, BotPlace::Chat, provider.clone()).await;
-    let channel = scripted([text("draft"), text("draft"), text("draft")]);
-    let talk = open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
-    fake.owner_exchange(&bots, &talk.id).await;
-    bots.turn_was(CHANNEL, TurnWas::Finished);
+    let channel = scripted(std::iter::repeat_with(|| text("draft")).take(5));
+    open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
+    for (said, who) in [JOHN, OWNER].into_iter().enumerate() {
+        fake.asks_by(&bots, who, 201 + 2 * said as u64);
+        let answered = until(|| fake.said().len() > said, "no fallback");
+        answering(&sessions, &bots, answered).await;
+    }
     let mut queued = message("queued", Owner::Person);
     let live = Arc::get_mut(&mut queued).unwrap();
     let with = OpenWith::of_open(&session, CallerContext::ROOT);
@@ -223,55 +227,27 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
             .unwrap()
             .contains("queued-only"));
     }
-    let messages = &requests[1].messages;
-    let Some(Message::ModelContext(context)) = messages.last() else {
-        panic!("missing Discord context")
+    let count = |provider: &ScriptedProvider, line: &str| -> Vec<usize> {
+        let sent = provider.recorded_requests().into_iter();
+        let sent = sent.map(|request| serde_json::to_string(&request.messages).unwrap());
+        sent.map(|sent| sent.matches(line).count()).collect()
     };
-    assert!(context.contains("ferry or the train?") && context.contains("45 minutes"));
-    assert!(serde_json::to_string(messages)
-        .unwrap()
-        .contains("what about the second one?"));
-    for other in [&requests[0], &requests[2]] {
-        assert!(!serde_json::to_string(&other.messages)
-            .unwrap()
-            .contains("ferry"));
-    }
-    assert_eq!(fake.said().len(), 1);
-    let next = fake.later_message();
+    // Its own posts, `No answer.` twice, are not among them. The line stays.
+    assert_eq!(count(&provider, "[Rho] 2 new messages in"), [0, 1, 1]);
+    // The person sees what they wrote alone.
+    assert!(!shown(&session).concat().contains("[Rho]"));
+
     for (offset, who) in [JOHN, OWNER, OWNER].into_iter().enumerate() {
-        fake.asks_by(&bots, who, next + offset as u64);
+        fake.asks_by(&bots, who, 210 + 10 * offset as u64);
         answering(
             &sessions,
             &bots,
-            until(|| fake.said().len() == offset + 2, "missing fallback"),
+            until(|| fake.said().len() == offset + 3, "missing fallback"),
         )
         .await;
     }
-    let turns = channel.recorded_requests();
-    assert_eq!(turns.len(), 3);
-    let Some(Message::ModelContext(cue)) = turns[1].messages.last() else {
-        panic!("missing activity")
-    };
-    for (index, turn) in turns.iter().enumerate() {
-        let payload = serde_json::to_string(&turn.messages).unwrap();
-        assert!(!payload.contains("private-sentinel"));
-        assert_eq!(payload.contains(cue), index == 1);
-    }
-    let posts = fake.said();
-    assert_eq!(posts.len(), 4);
-    for post in &posts[1..] {
-        assert!(!post.contains(cue) && !post.contains("private-sentinel"));
-        assert!(!post.contains("draft"));
-    }
-    let engine = talk.engine.lock().await;
-    let history = engine
-        .as_ref()
-        .unwrap()
-        .as_rho()
-        .unwrap()
-        .history_for_tests();
-    let history = serde_json::to_string(&history).unwrap();
-    assert!(!history.contains(cue) && !history.contains("private-sentinel"));
+    assert_eq!(count(&channel, "new in your Rho chat"), [0, 0, 0, 1, 1]);
+    assert_eq!(count(&channel, "private-sentinel"), [0; 5]);
 }
 
 // Covers: an asker who hears nothing when the model posts nothing or fails,

@@ -746,7 +746,7 @@ async fn run_turn(
         return Ok(Ran::Cancelled);
     }
     runtime.begin_reasoning_turn(&scope)?;
-    let turn = Turn {
+    let mut turn = Turn {
         model: context.send().before(turn.model),
         ..turn
     };
@@ -760,17 +760,14 @@ async fn run_turn(
         }
         _ => None,
     };
+    // After the check above, which refuses a client's context.
+    if let (Some(BotSession::Chat(chat)), true) = (&view.session.bot, private) {
+        turn.model = chat.news().before(turn.model);
+    }
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()
         .prompt(&turn.display, turn.origin.clone());
-    let _context = view.session.bot.clone().map(|bot| {
-        runtime.first_request(move || match bot {
-            BotSession::Chat(chat) if private => chat.take_exchanges(),
-            BotSession::Chat(_) => None,
-            BotSession::Channel(channel) => channel.owner_activity(),
-        })
-    });
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {

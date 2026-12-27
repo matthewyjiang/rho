@@ -335,7 +335,7 @@ pub(crate) const LEADS: &str = "leads";
 pub(crate) const BOT: &str = "bot";
 
 /// Where a session of the machine's bot talks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BotPlace {
     /// Its private chat with the machine's person.
     Chat,
