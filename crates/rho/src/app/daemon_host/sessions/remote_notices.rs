@@ -64,7 +64,12 @@ impl LoadedSession {
             hand_over_reports(&self.jobs, &reach.outbox, reports);
         }
         let ends = self.jobs.remote_ends(&self.job);
-        hand_over_ends(&self.jobs, &reach.outbox, ends, BTreeMap::new());
+        hand_over_ends(
+            &self.jobs,
+            &reach.outbox,
+            ends,
+            /*stops*/ BTreeMap::new(),
+        );
         let Some(owed) = self.jobs.word_of(&self.job) else {
             return;
         };
@@ -148,7 +153,12 @@ impl Sessions {
     pub(super) fn hand_over_end(&self, job: &JobId) {
         if let Some(reach) = MeshReach::get() {
             let ends = self.jobs.remote_ends(job);
-            hand_over_ends(&self.jobs, &reach.outbox, ends, BTreeMap::new());
+            hand_over_ends(
+                &self.jobs,
+                &reach.outbox,
+                ends,
+                /*stops*/ BTreeMap::new(),
+            );
         }
     }
 
@@ -328,7 +338,7 @@ fn hand_over_ends(
     mut stops: BTreeMap<JobId, (SessionAddress, StoppedWord)>,
 ) {
     for (to, end) in ends {
-        let owed = Owed {
+        let mut owed = Owed {
             key: format!("end/{}/{}/{}", end.job, end.turn, to.session),
             to: to.session.clone(),
             about: wire::SessionId::new(end.session.as_str()),
@@ -341,14 +351,19 @@ fn hand_over_ends(
             starter: starter.clone(),
         };
         // Losing the daemon mid-turn can leave both the end and a reporting
-        // child's stop. Keep the end key until both receipts are durable so a
-        // restart between them retries the same outbox entry.
+        // child's stop. Tell one: the stop where it names a question the child
+        // still waits on, as for a starter here (`Sessions::tell_untold`).
+        // Keep the end key until both receipts are durable so a restart
+        // between them retries the same outbox entry.
         let also_stopped = matches!(owed.event, MeshNoticeEvent::Interrupted)
             && stops.get(&end.job).is_some_and(|(starter, stopped)| {
-                *starter == to && matches!(stopped.stop, Stop::Interrupted)
+                *starter == to && matches!(stopped.stop, Stop::Interrupted | Stop::Asking { .. })
             });
         if also_stopped {
-            stops.remove(&end.job);
+            let stopped = stops.remove(&end.job).map(|(_, stopped)| stopped.stop);
+            if let Some(Stop::Asking { ask }) = stopped {
+                owed.event = MeshNoticeEvent::StoppedAsking { ask };
+            }
         }
         outbox.append(&to.machine, owed, || {
             if also_stopped {
