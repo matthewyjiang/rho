@@ -178,9 +178,10 @@ fn start(request: &Request) -> Result<(Command, impl Sized), AppToolError> {
     let mut helper = limits::shell(request.limits)?;
     // Rho kills only the shell, and the helper then ends the command, which
     // could go on without it. systemd may send SIGTERM to both once the memory
-    // ran out, which the helper has to say yet.
+    // ran out, which they have to say yet.
     let script = r#"trap "" TERM; { "$0" "$1" <&3 3<&- & } 3<&0; wait $!"#;
-    helper.args(["-c", script]);
+    let at_end = limits::at_end(request.limits);
+    helper.arg("-c").arg(format!("{script}\n{at_end}"));
     helper.arg(program).arg(HELPER);
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     let user = unsafe { libc::geteuid() };

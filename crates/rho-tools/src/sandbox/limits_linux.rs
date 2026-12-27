@@ -32,6 +32,26 @@ pub(super) fn shell(limits: Limits) -> std::io::Result<Command> {
     Ok(command)
 }
 
+/// What the shell runs once the helper ended: says whether the memory ran out.
+/// Linux may have ended the helper for it, as files in memory are no process's
+/// own, but not the shell, which is smaller. It starts no process, which might
+/// not fit.
+pub(super) fn at_end(limits: Limits) -> String {
+    format!(
+        r#"code=$?
+IFS=: read -r _ _ group </proc/self/cgroup
+events=/sys/fs/cgroup$group/memory.events
+[ ! -r "$events" ] || while read -r event count; do
+    if [ "$event" = oom_kill ] && [ "$count" != 0 ]; then
+        echo "Limit reached: {} MiB of memory, with the files it wrote." >&2
+        code=1
+    fi
+done <"$events"
+exit "$code""#,
+        limits.memory_mib
+    )
+}
+
 /// `error`, by which MXC couldn't build the sandbox, for the machine's owner.
 pub(super) fn explained(error: String) -> String {
     let restricted = fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns");
@@ -48,16 +68,11 @@ pub(super) fn explained(error: String) -> String {
     }
 }
 
-/// Which process Linux ends first once the memory ran out: the one with the
-/// highest score. All that this process starts gets the score it has then.
-const SCORE: &str = "/proc/self/oom_score_adj";
-
 pub(super) struct Watch {
     limits: Limits,
     /// The command's own folder, in memory.
     pub(super) scratch: PathBuf,
     group: PathBuf,
-    score: String,
 }
 
 impl Watch {
@@ -74,19 +89,11 @@ impl Watch {
         if !is("memory.max", limits.memory_bytes()) || !is("pids.max", limits.tasks.into()) {
             return Err("systemd can't limit its memory and tasks here".into());
         }
-        let score = fs::read_to_string(SCORE).map_err(|error| error.to_string())?;
-        fs::write(SCORE, "1000").map_err(|error| error.to_string())?;
         Ok(Self {
             limits,
             scratch: "/tmp".into(),
             group,
-            score,
         })
-    }
-
-    /// Has the command end before this process, which has to say why.
-    pub(super) fn started(&self) -> Result<(), String> {
-        fs::write(SCORE, &self.score).map_err(|error| error.to_string())
     }
 
     /// The kernel holds the limits, so there is nothing to look at meanwhile.
@@ -94,24 +101,15 @@ impl Watch {
         Ok(None)
     }
 
-    /// The limit that the command reached, once it ended.
+    /// The limit that the command reached, once it ended. [`at_end`] has that of
+    /// the memory.
     pub(super) fn reached(&self) -> Option<String> {
         let happened = |file: &str, name: &str| {
             let counts = fs::read_to_string(self.group.join(file)).unwrap_or_default();
             let mut counts = counts.lines().filter_map(|line| line.strip_prefix(name));
             counts.any(|count| count != "0")
         };
-        let Limits {
-            memory_mib, tasks, ..
-        } = self.limits;
-        if happened("memory.events", "oom_kill ") {
-            Some(format!(
-                "{memory_mib} MiB of memory, with the files it wrote"
-            ))
-        } else if happened("pids.events", "max ") {
-            Some(format!("{tasks} processes and threads at once"))
-        } else {
-            None
-        }
+        let tasks = self.limits.tasks;
+        happened("pids.events", "max ").then(|| format!("{tasks} processes and threads at once"))
     }
 }

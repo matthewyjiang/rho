@@ -56,7 +56,6 @@ fn run() -> Result<u8, String> {
     options.stdio = SpawnStdio::Inherit;
     let mut command = v1::spawn_with_extended_options(policy(&request, &watch.scratch)?, options)
         .map_err(|error| limits::explained(error.to_string()))?;
-    watch.started()?;
     let mut limit = None;
     // The input ends when Rho does, or when it cancels the command.
     while !rho.is_finished() && limit.is_none() {

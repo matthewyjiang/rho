@@ -22,6 +22,11 @@ pub(super) fn shell(_limits: Limits) -> std::io::Result<Command> {
     Ok(Command::new("/bin/sh"))
 }
 
+/// The helper says all there is to say.
+pub(super) fn at_end(_limits: Limits) -> &'static str {
+    ""
+}
+
 pub(super) fn explained(error: String) -> String {
     error
 }
@@ -56,10 +61,6 @@ impl Watch {
         };
         watch.used()?;
         Ok(watch)
-    }
-
-    pub(super) fn started(&self) -> Result<(), String> {
-        Ok(())
     }
 
     /// The limit that the command is past, which has to be ended then.
