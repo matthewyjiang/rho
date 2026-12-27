@@ -112,10 +112,7 @@ impl Sessions {
     fn runs_on(&self, id: &SessionId) -> bool {
         // Copied out, so the daemon-wide map is not held while its work is read.
         let loaded = self.loaded().get(id).cloned();
-        let here = loaded.is_some_and(|session| {
-            let awaited = session.background.awaited();
-            awaited.is_some_and(|work| work.running())
-        });
+        let here = loaded.is_some_and(|session| session.background.runs());
         here || crate::app::mesh::reach::MeshReach::get()
             .is_some_and(|reach| reach.children.working_for(id))
     }

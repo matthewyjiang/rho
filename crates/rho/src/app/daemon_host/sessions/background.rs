@@ -220,6 +220,15 @@ impl SessionBackground {
         )
     }
 
+    /// Whether work a turn started runs, also in a session nothing wakes.
+    pub(super) fn runs(&self) -> bool {
+        self.awaited().is_some_and(|awaited| awaited.running())
+            || self
+                .processes()
+                .is_some_and(|processes| processes.has_live_task())
+            || self.workflows.has_live(&self.session_id)
+    }
+
     /// What is left of the session's own work, of what it waits on.
     pub(super) fn left(&self) -> WorkLeft {
         self.awaited()

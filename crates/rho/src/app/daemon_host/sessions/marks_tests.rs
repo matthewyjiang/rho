@@ -157,6 +157,9 @@ enum Told {
     AtTheNextPrompt,
     /// One its host starts, as T3 Code does, which nothing here plays.
     ByItsHost,
+    /// The next the person prompts, its client taking no turns from the
+    /// daemon.
+    NeverIdle,
 }
 
 /// Serves steers as the daemon does, from its sessions.
@@ -265,9 +268,12 @@ impl Fixture {
         );
         let opened = opened(&sessions, &root, load, provider, /*parent*/ None).await;
         let session = match told {
-            Told::ByItsHost => {
+            Told::ByItsHost | Told::NeverIdle => {
                 let (id, processes) = (opened.id.as_str(), opened.background.processes());
-                let wait = BackgroundWait::HostWakes;
+                let wait = match told {
+                    Told::NeverIdle => BackgroundWait::HoldPrompt,
+                    _ => BackgroundWait::HostWakes,
+                };
                 let background = SessionBackground::for_tests(id, wait, processes, None);
                 LoadedSession {
                     background,
@@ -282,7 +288,7 @@ impl Fixture {
         session.report_activity();
         match told {
             Told::ByTheDaemon => sessions.watch_idle_results(&session),
-            Told::AtTheNextPrompt | Told::ByItsHost => {}
+            Told::AtTheNextPrompt | Told::ByItsHost | Told::NeverIdle => {}
         }
         let fixture = Self {
             root,
@@ -519,6 +525,9 @@ enum Then {
     Held,
     /// Its host wakes the session, not the daemon, and the task exits.
     HostWakes,
+    /// Nothing wakes the session, whose client takes no turns from the
+    /// daemon, and the task exits.
+    NeverWoken,
     /// The daemon's turn is cancelled before it takes the result.
     CancelledBefore,
     /// The turn that takes the result fails.
@@ -556,6 +565,7 @@ merged_with_a_task! {
     answered: Answered => true,
     held: Held => true,
     host_wakes: HostWakes => true,
+    never_woken: NeverWoken => true,
     cancelled_before: CancelledBefore => true,
     fails: Fails => false,
     fails_then_answers: FailsThenAnswers => true,
@@ -572,6 +582,7 @@ async fn merged_with_a_task(then: Then, done: bool) {
     let case = format!("{then:?}");
     let told = match then {
         Then::HostWakes => Told::ByItsHost,
+        Then::NeverWoken => Told::NeverIdle,
         _ => Told::ByTheDaemon,
     };
     let result = match then {
@@ -592,7 +603,7 @@ async fn merged_with_a_task(then: Then, done: bool) {
     fixture.sessions.watch_background(&fixture.session);
     let task = fixture.starts(TASK).await;
     match then {
-        Then::HostWakes => fixture.merge().await,
+        Then::HostWakes | Then::NeverWoken => fixture.merge().await,
         _ => fixture.merge_and_deliver().await,
     }
     assert!(!fixture.is_done(), "{case}: its task runs");
@@ -612,7 +623,7 @@ async fn merged_with_a_task(then: Then, done: bool) {
             fixture.session.hold_wake();
             fixture.exit(&task).await;
         }
-        Then::HostWakes => fixture.exit(&task).await,
+        Then::HostWakes | Then::NeverWoken => fixture.exit(&task).await,
         Then::CancelledBefore => {
             let runtime = fixture.session.engine.lock().await;
             fixture.exit(&task).await;

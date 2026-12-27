@@ -14,7 +14,8 @@
 //! A session the person is through with is not woken, only told with its next
 //! turn: one whose last turn was cancelled, or that is done with nothing
 //! since, as they marked it or it reported. One done only because its pull
-//! requests merged is woken: the task may have been the work left. A turn the
+//! requests merged is woken, and so is one that answered a turn since its
+//! report and told nothing: the task may have been the work left. A turn the
 //! daemon's end cut off is no cancelled one: it is recorded as interrupted
 //! (see `turn`).
 //!
@@ -31,7 +32,6 @@ use super::{
 use crate::{
     app::{
         daemon_host::jobs::{JobState, TurnEnd},
-        pull_requests::Standing,
         triggers::START_GAP,
     },
     session::{Session as StoredSession, SessionMark},
@@ -149,15 +149,11 @@ impl Sessions {
         if job.state == JobState::Ended(TurnEnd::Cancelled) {
             return true;
         }
-        // As if none of its pull requests merged.
-        let links = Standing {
-            all_merged_at: None,
-            ..self.pull_requests.service().standing(id)
-        };
+        let links = self.pull_requests.service().standing(id);
         let [listing] = &self.jobs.listing_of([id.as_str()])[..] else {
             return false;
         };
-        let reported = listing.work.finished_at(links);
+        let reported = listing.work.reported_done_at(links);
         let (rho_home, session) = (self.rho_home.clone(), id.clone());
         let read = store_blocking("read the session's mark", move || {
             let shown = StoredSession::shown_mark(&rho_home, session.as_str(), reported)?;

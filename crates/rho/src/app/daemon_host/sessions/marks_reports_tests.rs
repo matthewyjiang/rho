@@ -50,14 +50,13 @@ enum Reports {
 }
 
 // Covers: a session that reports to its starter, as an orchestrator that
-// links no pull request of its own, is marked done when it reports `done`, at
+// links no pull request of its own, is done when it reports `done`, at
 // or after its last save, also while a job it started is still in progress,
 // but not while a pull request linked to it is left open, nor when it wrote
 // nothing as the report, though a blank reply after it changes nothing; a
 // report of another kind leaves it active, and so does one that follows a
-// `done` report, which clears the done mark, though a lead sent the prompt. A
-// lead's prompt whose turn reports nothing keeps a finished session finished,
-// marked anew. A daemon that settles only on merged pull requests leaves the
+// `done` report, though a lead sent the prompt. A lead's prompt whose turn
+// reports nothing keeps a finished session finished. A daemon that settles only on merged pull requests leaves the
 // first and the last active; one that holds a report back for a started job
 // leaves the fourth active, as an orchestrator whose worker's turn still runs
 // would stay for good; one that ignores the links hides the fifth and sixth; one that
@@ -154,6 +153,15 @@ async fn a_reporting_session_is_done_when_it_reports_done() {
                     .unwrap();
             }
             Before::OpenOnItsBranch => {
+                // A look at the folder that joins the first turn's would miss
+                // the repository.
+                let (jobs, job) = (&fixture.sessions.jobs, &fixture.session.job);
+                let looked = async {
+                    while !jobs.all_branches_read(job) {
+                        tokio::task::yield_now().await;
+                    }
+                };
+                timeout(TEST_BUDGET, looked).await.expect(name);
                 let root = fixture.root.path();
                 git(root, &["init", "--quiet", "--initial-branch=feature"]);
                 let origin = "git@github.com:acme/widgets.git";

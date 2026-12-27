@@ -25,8 +25,13 @@ pub(in crate::app::daemon_host) struct WorkFacts {
     /// turn told that starter something else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reported_at: Option<u64>,
-    /// When a turn last asked for something, or was refused, and no later one
-    /// reported the work done.
+    /// When a turn last answered after that report and told the starter
+    /// nothing: the report says nothing of what that turn began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    silent_at: Option<u64>,
+    /// When a turn last asked its starter for something, as one that was
+    /// refused or ran out of steps does, and no later one reported the work
+    /// done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked_at: Option<u64>,
     /// When a turn that began last failed, was cancelled or was cut short by a
@@ -121,6 +126,18 @@ impl Work {
         let rests = !self.turn_under_way && !self.waits;
         (rests && since.into_iter().flatten().all(|since| since < at)).then_some(at)
     }
+
+    /// [`Self::finished_at`], if it is over because the last turn that
+    /// answered reported so, whatever merged.
+    pub(in crate::app::daemon_host) fn reported_done_at(&self, links: Standing) -> Option<u64> {
+        if self.facts.silent_at.is_some() {
+            return None;
+        }
+        self.finished_at(Standing {
+            all_merged_at: None,
+            ..links
+        })
+    }
 }
 
 impl JobRegistry {
@@ -134,9 +151,15 @@ impl JobRegistry {
         let record = jobs.get_mut(id)?;
         let work = &mut record.work;
         match left {
-            Left::Done => (work.reported_at, work.asked_at) = (Some(now), None),
-            Left::AsItWas => {}
-            Left::Asked => (work.reported_at, work.asked_at) = (None, Some(now)),
+            Left::Done => {
+                (work.reported_at, work.asked_at) = (Some(now), None);
+                work.silent_at = None;
+            }
+            Left::AsItWas => work.silent_at = work.reported_at.and(Some(now)),
+            Left::Asked => {
+                (work.reported_at, work.asked_at) = (None, Some(now));
+                work.silent_at = None;
+            }
         }
         work.unread_at = (left != Left::Asked).then_some(now);
         work.unread_at
@@ -148,6 +171,13 @@ impl JobRegistry {
         let jobs = self.lock();
         jobs.get(id)
             .is_some_and(|record| record.work.unread_at == Some(ended))
+    }
+
+    /// Whether the forge answered for the branches of job `id`'s session since
+    /// its last turn.
+    #[cfg(test)]
+    pub(in crate::app::daemon_host) fn all_branches_read(&self, id: &JobId) -> bool {
+        self.lock()[id].work.unread_at.is_none()
     }
 
     /// Records that the forge answered for the branches of job `id`'s

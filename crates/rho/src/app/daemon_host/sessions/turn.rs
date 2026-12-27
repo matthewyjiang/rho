@@ -140,9 +140,9 @@ pub(super) struct TurnTask {
     /// Cancelled once the daemon stops: a turn cancelled then was
     /// interrupted, not cancelled by a client.
     pub(super) stopping: CancellationToken,
-    /// The daemon's pull request service, which the turn's end reads the
-    /// session's links from (see [`marks::turn_ended`]), whether or not its
-    /// tools hold an inbox.
+    /// The daemon's pull request service, through which the session's own
+    /// branches are looked up after the turn (see [`marks::OwnBranches`]),
+    /// whether or not its tools hold an inbox.
     pub(super) pull_requests: AtTurnEnd,
 }
 

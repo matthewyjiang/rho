@@ -24,19 +24,26 @@ use crate::{
 // Covers: a lost task leaves asleep a session whose last turn the person
 // cancelled, and wakes one whose turn the daemon's own end cut off, which is
 // the agent that was at work as the daemon restarted. One that reported its
-// work done sleeps too; one whose pull request merged is woken.
+// work done sleeps too, unless a turn since told nothing, whose work the task
+// may be; one whose pull request merged is woken.
 // Owner: daemon wake for lost background tasks.
 #[tokio::test]
 async fn only_a_cancelled_turn_or_a_done_report_leaves_the_session_asleep() {
     const LINKED_AT: u64 = 1_700_000_000_000;
     let cases = [
-        (TurnEnd::Completed, None, false),
-        (TurnEnd::Completed, Some(Left::Done), true),
-        (TurnEnd::Failed("no answer".into()), None, false),
-        (TurnEnd::Interrupted, None, false),
-        (TurnEnd::Cancelled, None, true),
+        (TurnEnd::Completed, vec![], false),
+        (TurnEnd::Completed, vec![Left::Done], true),
+        (TurnEnd::Completed, vec![Left::Done, Left::AsItWas], false),
+        (
+            TurnEnd::Completed,
+            vec![Left::Done, Left::AsItWas, Left::Done],
+            true,
+        ),
+        (TurnEnd::Failed("no answer".into()), vec![], false),
+        (TurnEnd::Interrupted, vec![], false),
+        (TurnEnd::Cancelled, vec![], true),
     ];
-    for (end, left, asleep) in cases {
+    for (end, lefts, asleep) in cases {
         let home = TempDir::new().unwrap();
         // Where the daemon looks for a session's mark.
         let root = tempfile::Builder::new()
@@ -51,25 +58,33 @@ async fn only_a_cancelled_turn_or_a_done_report_leaves_the_session_asleep() {
             forge.clone(),
         );
         let session = load(&sessions, &root, Load::Saved).await;
-        let turn = TurnRecord::starting(/*key*/ None);
-        let named = format!("{end:?}, {left:?}");
+        let named = format!("{end:?}, {lefts:?}");
         let completed = end == TurnEnd::Completed;
         let jobs = &sessions.jobs;
-        jobs.start_turn(&session.job, turn, CallerContext::ROOT)
+        let turn = |left: Option<Left>| {
+            let turn = TurnRecord::starting(/*key*/ None);
+            jobs.start_turn(&session.job, turn, CallerContext::ROOT)
+                .unwrap();
+            if let Some(left) = left {
+                let ended = jobs.work_left(&session.job, left).unwrap();
+                jobs.branches_read(&session.job, ended);
+            }
+            jobs.end_turn(
+                &session.job,
+                end.clone(),
+                /*outcome*/ None,
+                StarterNotice::Nothing,
+                WordChange::Keep,
+                WorkLeft::Nothing,
+            )
             .unwrap();
-        if let Some(left) = left {
-            let ended = jobs.work_left(&session.job, left).unwrap();
-            jobs.branches_read(&session.job, ended);
+        };
+        if lefts.is_empty() {
+            turn(None);
         }
-        jobs.end_turn(
-            &session.job,
-            end,
-            /*outcome*/ None,
-            StarterNotice::Nothing,
-            WordChange::Keep,
-            WorkLeft::Nothing,
-        )
-        .unwrap();
+        for left in lefts {
+            turn(Some(left));
+        }
 
         assert_eq!(
             sessions.is_through_with(&session.id).await,
