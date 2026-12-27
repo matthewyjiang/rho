@@ -142,15 +142,19 @@ where
     for (key, record) in records {
         let path = &record.summary.path;
         let (file_size, file_mtime) = session_file_stats(path);
-        let unchanged = record.file_size == file_size
-            && record.file_mtime == file_mtime
-            && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd);
-        let already_synced = indexed_file(&transaction, &key.0, &key.1)?.is_some_and(|indexed| {
-            indexed.cwd == record.summary.cwd.to_string_lossy()
-                && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
-                && indexed.is_current(path, file_size, file_mtime)
-        });
-        if unchanged && !already_synced {
+        let write = match indexed_file(&transaction, &key.0, &key.1)? {
+            // Even an older record: a session that grows during every read
+            // would otherwise never be listed.
+            None => true,
+            Some(indexed) => {
+                let unchanged = record.file_size == file_size && record.file_mtime == file_mtime;
+                let already_synced = indexed.cwd == record.summary.cwd.to_string_lossy()
+                    && indexed_record_belongs_to_workspace(session_root, &key, &indexed)
+                    && indexed.is_current(path, file_size, file_mtime);
+                unchanged && !already_synced
+            }
+        };
+        if write && transcript_matches_workspace(session_root, &key, path, &record.summary.cwd) {
             upserts.push((key, record));
         }
     }

@@ -3,7 +3,6 @@ use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(unix)]
@@ -31,12 +30,15 @@ use super::{
 pub(crate) use super::id_match::NoSessionFound;
 use super::id_match::{matching_session_files, session_id, single_match, single_workspace};
 
+pub(super) use super::file_record::{
+    session_file_stats, summarize_session_file, summarize_session_file_with_tree,
+};
+
 // Layout helpers live in `layout`; re-export the historical `persistence::` surface.
 pub(super) use super::layout::{
-    ensure_session_dir, parse_timestamp, resolve_transcript_path, session_dir_in_root,
-    session_id_from_path, session_root, session_root_in, set_private_dir_permissions,
-    set_private_file_permissions, timestamp, transcripts_in, unix_timestamp_secs, workspace_key,
-    SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
+    ensure_session_dir, parse_timestamp, session_dir_in_root, session_id_from_path, session_root,
+    session_root_in, set_private_dir_permissions, set_private_file_permissions, timestamp,
+    transcripts_in, unix_timestamp_secs, workspace_key, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME,
 };
 
 /// Oldest session version this binary opens: the first whose files hold only
@@ -907,31 +909,6 @@ pub(super) fn read_entries(path: &Path) -> anyhow::Result<Vec<SessionEntry>> {
     Ok(entries)
 }
 
-/// The index record of the session file at `path`. A file from before the
-/// tree format gets a header-only record; see
-/// [`super::tree::SessionTree::pre_tree_summary_record`].
-pub(super) fn summarize_session_file(
-    path: &Path,
-    fallback_cwd: &Path,
-) -> anyhow::Result<SessionIndexRecord> {
-    match summarize_session_file_with_tree(path, fallback_cwd) {
-        Ok((record, _)) => Ok(record),
-        Err(error) if error.is::<PreTreeSession>() => {
-            super::tree::SessionTree::pre_tree_summary_record(path, fallback_cwd)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn summarize_session_file_with_tree(
-    path: &Path,
-    fallback_cwd: &Path,
-) -> anyhow::Result<(SessionIndexRecord, super::tree::SessionTree)> {
-    let tree = super::tree::SessionTree::load(path)?;
-    let record = tree.summary_record(path, fallback_cwd)?;
-    Ok((record, tree))
-}
-
 /// Collapses id-prefix matches to at most one, erroring on an ambiguous prefix.
 fn list_session_summaries_by_scan(dir: &Path, cwd: &Path) -> anyhow::Result<Vec<SessionSummary>> {
     let mut summaries = fs::read_dir(dir)?
@@ -952,16 +929,6 @@ fn list_session_summaries_by_scan(dir: &Path, cwd: &Path) -> anyhow::Result<Vec<
             .then_with(|| left.id.cmp(&right.id))
     });
     Ok(summaries)
-}
-
-pub(super) fn session_file_stats(path: &Path) -> (Option<i64>, Option<i64>) {
-    let stats_path = resolve_transcript_path(path).unwrap_or_else(|| path.to_path_buf());
-    let Ok(metadata) = fs::metadata(stats_path) else {
-        return (None, None);
-    };
-    let file_size = Some(clamp_u64_to_i64(metadata.len()));
-    let file_mtime = metadata.modified().ok().map(system_time_secs);
-    (file_size, file_mtime)
 }
 
 fn user_message_text(message: &Message) -> Option<String> {
@@ -986,12 +953,6 @@ pub(super) fn clamp_u64_to_i64(value: u64) -> i64 {
 
 pub(super) fn timestamp_from_filename(path: &Path) -> Option<u64> {
     SessionUnit::from_path(path)?.created_at_from_name()
-}
-
-fn system_time_secs(time: SystemTime) -> i64 {
-    time.duration_since(UNIX_EPOCH)
-        .map(|duration| clamp_u64_to_i64(duration.as_secs()))
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
