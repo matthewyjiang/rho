@@ -18,8 +18,8 @@ use rho_protocol::{
 //
 // Tripwire. The restart first answers the requests the daemon already read,
 // then waits up to `RESTART_DRAIN_TIMEOUT` (10 s, in `daemon_host::sessions`)
-// for the turns under way to save, then up to `RENEWAL_TIMEOUT` (45 s, in
-// `rho_providers::auth`) for a sign-in renewal to save, then re-executes.
+// for the turns under way to save, then on Unix up to `RENEWAL_TIMEOUT` (45 s,
+// in `rho_providers::auth`) for a sign-in renewal to save, then re-executes.
 // Measured with the debug binary, all of `rho daemon restart` with no sessions,
 // 150 runs each: 22 ms median (25 ms max) idle, and 78 ms median (306 ms max)
 // with all 12 cores saturated. 65 s covers both waits, seconds of requests
