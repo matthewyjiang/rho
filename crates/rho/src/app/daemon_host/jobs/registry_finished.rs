@@ -168,6 +168,17 @@ impl JobRegistry {
         work.unread_at
     }
 
+    /// Whether the work of job `id`'s session may be over, its linked pull
+    /// requests standing as `links`. Looks at that job alone: what the
+    /// session started could only keep its work open.
+    pub(in crate::app::daemon_host) fn may_be_over(&self, id: &JobId, links: Standing) -> bool {
+        let jobs = self.lock();
+        let work = jobs
+            .get(id)
+            .map(|record| Work::of(record, /*started_runs*/ false));
+        work.is_some_and(|work| work.finished_at(links).is_some())
+    }
+
     /// Whether the forge has yet to answer for the branches of job `id`'s
     /// session since its turn ended at `ended`, the last that did.
     pub(in crate::app::daemon_host) fn branches_unread(&self, id: &JobId, ended: u64) -> bool {

@@ -119,6 +119,48 @@ fn the_work_is_over_as_the_kept_facts_say() {
     }
 }
 
+// Covers: a session's own job tells that its work can't be over, as while its
+// turn runs, so the daemon goes over all jobs only for one that may be, whose
+// started job then keeps it open. A miss of either shows a session wrong.
+// Owner: job registry (finished work)
+#[test]
+fn a_sessions_own_job_tells_whether_it_may_be_over() {
+    let merged = Standing {
+        all_merged_at: Some(1),
+        unmerged: false,
+    };
+    let home = TempDir::new().unwrap();
+    let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let [session, other] = [(); 2].map(|()| rho_sdk::SessionId::new());
+    let [id, _] = [&session, &other].map(|session| {
+        let job = JobRecord::new_session(JobId::generate(), "/work".into(), session.clone());
+        let id = job.id.clone();
+        jobs.register(job).unwrap();
+        id
+    });
+    let looks = || {
+        let listed = jobs.listing_of([session.as_str()]);
+        let over = listed[0].work.finished_at(merged).is_some();
+        let alone = jobs.may_be_over(&id, Standing::default());
+        (alone, jobs.may_be_over(&id, merged), over)
+    };
+    let turn = TurnRecord::starting(/*key_digest*/ None);
+    jobs.start_turn(&id, turn, CallerContext::ROOT).unwrap();
+    assert_eq!(looks(), (false, false, false), "at work");
+    jobs.record(&id, JobEvent::TurnEnded(TurnEnd::Completed))
+        .unwrap();
+    assert_eq!(looks(), (false, true, true), "its turn ended");
+    let run = JobRecord::new_subagent(
+        id.clone(),
+        "/work".into(),
+        /*session*/ None,
+        "run".into(),
+        /*worktree*/ None,
+    );
+    jobs.register(run).unwrap();
+    assert_eq!(looks(), (false, true, false), "what it started runs");
+}
+
 // Covers: a turn that failed after the merge, or that the daemon's end cut
 // short, a crash included, which only the next daemon records, keeps the
 // session active until a later one completes, not only until one is cancelled

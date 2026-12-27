@@ -112,20 +112,29 @@ impl JobRegistry {
     /// What the latest job of the turns of each session `ids` names says
     /// of it for a session list, in order ([`JobListing`]); empty for a
     /// session no job ran the turns of. One pass over the jobs, however
-    /// many sessions are asked.
+    /// many sessions are asked, which keeps only what is of those.
     pub(in crate::app::daemon_host) fn listing_of<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Vec<JobListing> {
+        let ids: Vec<&str> = ids.into_iter().collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let asked: HashSet<&str> = ids.iter().copied().collect();
+        let is_asked = |session: &&rho_sdk::SessionId| asked.contains(session.as_str());
         let jobs = self.lock();
-        // The sessions that started a job still in progress.
+        // Those of them that started a job still in progress.
         let mut waited_on = HashSet::new();
         let each = jobs.values().inspect(|record| {
             let parent = record.parent.as_ref();
             if let Some(parent) = parent.filter(|_| record.state.in_progress()) {
-                waited_on.extend(jobs.get(parent).and_then(|parent| parent.subject.session()));
+                let parent = jobs.get(parent);
+                let session = parent.and_then(|parent| parent.subject.session());
+                waited_on.extend(session.filter(is_asked));
             }
         });
+        let each = each.filter(|record| turns_of(record).is_some_and(|id| is_asked(&id)));
         let latest: HashMap<&str, (&rho_sdk::SessionId, &JobRecord)> = latest_session_jobs(each)
             .into_iter()
             .map(|(id, record)| (id.as_str(), (id, record)))

@@ -134,10 +134,23 @@ impl Sessions {
             };
             let mut moved = HashSet::from([first]);
             moved.extend(std::iter::from_fn(|| moves.try_recv().ok()));
-            let moved = moved.iter().filter_map(|job| self.loaded_session_of(job));
-            let moved: Vec<_> = moved.collect();
-            let listings = self.listing_of(moved.iter().map(SessionId::as_str));
-            for (id, listing) in std::iter::zip(moved, listings) {
+            // Most are of sessions at work. Only for one that may be done are
+            // all jobs gone over, which turns that start or save wait for.
+            let standings = self.pull_requests.service().standings();
+            let (mut open, mut may_be_over) = (Vec::new(), Vec::new());
+            for job in &moved {
+                let Some(id) = self.loaded_session_of(job) else {
+                    continue;
+                };
+                let standing = standings.get(&id).copied().unwrap_or_default();
+                if self.jobs.may_be_over(job, standing) {
+                    may_be_over.push(id);
+                } else {
+                    open.push((id, Listing::default()));
+                }
+            }
+            let listings = self.listing_of(may_be_over.iter().map(SessionId::as_str));
+            for (id, listing) in std::iter::zip(may_be_over, listings).chain(open) {
                 // A turn's saves outdate the `done` told before it.
                 let ended = listing.job.seen.turn_ended_at_ms;
                 let done = (listing.finished_at, listing.finished_at.and(ended));
