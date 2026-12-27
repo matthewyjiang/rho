@@ -8,9 +8,9 @@ use rho_coding_agent::{run, runtime, AutomationExit, AutomationInterrupted, Cli}
 
 fn main() -> ExitCode {
     // Before the runtime, whose threads would count in the command's limits.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     use rho_coding_agent::tools_lib::sandbox;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if std::env::args_os().nth(1).as_deref() == Some(sandbox::HELPER.as_ref()) {
         return sandbox::helper().into();
     }

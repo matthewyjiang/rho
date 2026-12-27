@@ -393,7 +393,7 @@ async fn names_the_limit_it_reached() {
 }
 
 // Covers: what a command started goes on once it ended, was cancelled, or Rho
-// is gone.
+// is gone; or its folder stays after a cancel.
 // Owner: OS or process
 #[tokio::test]
 async fn ends_all_it_started() {
@@ -411,22 +411,28 @@ async fn ends_all_it_started() {
     until(|| !sleeps(&ended)).await;
 
     let cancelled = format!("{own}.5");
-    let script = format!("{}; sleep {cancelled}", detached(&cancelled));
-    let cancellation = RunCancellation::default();
-    let run = run_within(
-        LIMITS,
-        &script,
-        Vec::new(),
-        /*max_output_bytes*/ 64_000,
-        &cancellation,
+    let script = format!(
+        "touch {cancelled}; {}; sleep {cancelled}",
+        detached(&cancelled)
     );
-    let cancel = async {
-        until(|| sleeps(&cancelled)).await;
-        cancellation.cancel();
+    // On Linux its folder is one that only the sandbox has. On macOS it is made
+    // by the script in the one that the helper deletes.
+    let folders = |at: &Path| {
+        let all = fs::read_dir(at).into_iter().flatten().flatten();
+        all.map(|folder| folder.path())
     };
-    let (run, ()) = tokio::join!(run, cancel);
-    assert!(matches!(run, Err(AppToolError::Cancelled)), "{run:?}");
-    until(|| !sleeps(&cancelled)).await;
+    let has_folder = || {
+        let ours = folders(&std::env::temp_dir());
+        ours.filter(|folder| folder.to_string_lossy().contains("/rho-sandbox-"))
+            .flat_map(|folder| folders(&folder))
+            .any(|folder| folder.join(&cancelled).exists())
+    };
+    let started = async {
+        until(|| sleeps(&cancelled)).await;
+        assert_eq!(has_folder(), cfg!(target_os = "macos"));
+    };
+    test_session::cancel_once(started, script).await;
+    until(|| !sleeps(&cancelled) && !has_folder()).await;
 
     // All that the helper sees of Rho's end is that of its input. On Linux the
     // command tries to keep that from it, through what the first process has.

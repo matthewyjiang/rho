@@ -17,7 +17,7 @@ use super::{
 use crate::{
     app::{policy::AppPolicy, pull_requests::PullRequestInbox},
     permission::PermissionMode,
-    tools::sdk_registry::AppToolSet,
+    tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
 
 const SESSION: &str = "session";
@@ -514,7 +514,7 @@ async fn a_script_reaches_only_what_its_channel_may() {
     let (bots, _, host) = obeying(&fake).await;
     let web = ["fetch_content", "get_search_content", "web_search"];
     let script = r#"
-asked = ["bash", "fetch_content", "get_search_content", "message_channel", "react", "start_work", "web_search"]
+asked = ["bash", "fetch_content", "get_search_content", "message_channel", "powershell", "react", "start_work", "web_search"]
 listed = [tool["name"] for tool in list_tools()]
 called = call_tools([(name, {}) for name in asked])
 result = [
@@ -567,12 +567,12 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
     let tools = channel_tools(&session, /*pull_requests*/ None);
-    let is_offered = || tools.specs().iter().any(|spec| spec.name == "bash");
+    let is_offered = || tools.specs().iter().any(|spec| spec.name == TOOL_NAME);
     let projects = tempfile::tempdir().unwrap();
     let projects = crate::paths::canonicalize(projects.path()).unwrap();
     let [shared, other] = ["shared", "other"].map(|name| projects.join(name));
     let script = "true";
-    let run = || call(&host, "bash", json!({ "command": script }));
+    let run = || call(&host, TOOL_NAME, json!({ "command": script }));
 
     let denied = run().await.unwrap_err();
     assert!(!is_offered());
@@ -600,7 +600,7 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     struct NoShell;
     impl PreToolUseGate for NoShell {
         fn applies_to_tool(&self, tool: &str) -> bool {
-            tool == "bash"
+            tool == TOOL_NAME
         }
         fn evaluate(&self, _: PreToolUseRequest) -> HookGateFuture<'_> {
             Box::pin(std::future::ready(HookDecision::deny("no shell today")))
@@ -612,7 +612,7 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
         &bots.folder(CHANNEL),
         Arc::new(NoShell),
     );
-    let forbidden = call(&hooked, "bash", json!({ "command": script })).await;
+    let forbidden = call(&hooked, TOOL_NAME, json!({ "command": script })).await;
     let forbidden = forbidden.unwrap_err();
     assert!(forbidden.contains("no shell today"), "{forbidden}");
     for folder in [&shared, &other] {

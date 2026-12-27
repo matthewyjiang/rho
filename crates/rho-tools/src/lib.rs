@@ -71,7 +71,7 @@ mod rendered;
 mod rtk;
 /// Commands that can read only what they are given, offline.
 #[cfg_attr(
-    not(any(target_os = "linux", target_os = "macos")),
+    not(any(target_os = "linux", target_os = "macos", windows)),
     path = "sandbox_missing.rs"
 )]
 pub mod sandbox;

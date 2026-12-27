@@ -6,7 +6,7 @@ use rho_sdk::tool::{ToolError, ToolErrorKind, ToolOutput};
 
 use crate::RunCancellation;
 
-const MISSING: &str = "Commands need a machine with Linux or macOS";
+const MISSING: &str = "Commands need a machine with Linux, macOS or Windows";
 
 /// Runs nothing.
 ///
