@@ -154,7 +154,7 @@ async fn setup_leaves_a_service_saved_by_hand_alone() {
     std::fs::write(&service.definition, by_hand).expect("a unit");
 
     let plan = expected("127.0.0.1:0", &[], "ws://127.0.0.1:0/ws");
-    let turned_on = super::turn_on(&service, home.path(), &plan, None).await;
+    let turned_on = super::turn_on(&service, home.path(), &plan, /*store*/ None).await;
 
     assert!(matches!(turned_on, Err(super::InstallFailed::ByHand(_))));
     assert_eq!(

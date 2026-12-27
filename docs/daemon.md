@@ -518,7 +518,7 @@ Other machines and devices can only reach a daemon that runs. `rho daemon servic
 
 - **After a crash, Rho is back within a minute.** The same goes for `rho daemon stop`: the service starts the daemon again, and stop says so. To keep it stopped, run `rho daemon service off` first.
 - **It runs the `rho` you turned it on with.** If an update installs Rho at another path, as mise does, run `rho daemon service on` again from the new one, and then `rho daemon restart`. `rho update` reminds you.
-- **It passes on `PATH`, `RHO_HOME` and `RHO_CREDENTIAL_STORE` only.** A proxy or certificate set in your shell, such as `HTTPS_PROXY`, doesn't reach a daemon the service starts. Set it for the whole login instead, for example in `~/.config/environment.d/` on Linux.
+- **It passes on `PATH` and `RHO_HOME` only.** A daemon it starts uses the credential store your config names, whatever `RHO_CREDENTIAL_STORE` said in your shell; choose one with `rho credential-store set file` or `os`. A proxy or certificate set in your shell, such as `HTTPS_PROXY`, doesn't reach a daemon the service starts. Set it for the whole login instead, for example in `~/.config/environment.d/` on Linux.
 - **The daemon logs to `~/.rho/logs/daemon.log`**, whoever started it.
 
 ### Serving other machines and agents {#one-service}
