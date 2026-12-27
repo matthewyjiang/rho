@@ -11,7 +11,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 #[test]
 fn a_record_says_where_to_listen_and_what_to_serve() {
     let state = tempfile::tempdir().unwrap();
-    assert!(matches!(read(state.path()), Ok(None)));
+    assert!(matches!(super::record(&read(state.path())), Ok(None)));
 
     let record = parse(
         br#"{
