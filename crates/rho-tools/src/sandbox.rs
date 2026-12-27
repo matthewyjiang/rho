@@ -74,8 +74,8 @@ pub const HELPER: &str = "__sandbox";
 #[cfg(test)]
 pub const HELPER: &str = "sandbox::tests::is_the_helper";
 
-/// How long the sandbox may take to run nothing. It took 85 ms at the most
-/// in 40 runs, so one that takes this long doesn't work.
+/// How long the sandbox may take to run nothing. It took 115 ms at the
+/// most in 80 runs, so one that takes this long doesn't work.
 const LONGEST_CHECK: Duration = Duration::from_secs(10);
 
 /// Runs `command` with `bash` in a sandbox, in an empty folder. Those of
