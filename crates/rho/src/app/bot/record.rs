@@ -22,6 +22,7 @@ use super::{
 use crate::{
     app::mesh::state_file,
     paths::{BotPlace, BotRoot},
+    permission::PermissionMode,
 };
 use uuid::Uuid;
 
@@ -223,6 +224,7 @@ impl Channel {
         Self {
             work_approval: Approval::default(),
             post_approval: Approval::default(),
+            default_mode: DefaultMode::default(),
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -392,6 +394,38 @@ impl Default for Approval {
     }
 }
 
+/// The mode the owner chose for work from a channel. Never Plan, in which none
+/// starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub(super) struct DefaultMode(PermissionMode);
+
+impl DefaultMode {
+    pub(super) fn new(mode: PermissionMode) -> Option<Self> {
+        (mode != PermissionMode::Plan).then_some(Self(mode))
+    }
+
+    pub(super) fn get(self) -> PermissionMode {
+        self.0
+    }
+}
+
+impl Default for DefaultMode {
+    fn default() -> Self {
+        Self(PermissionMode::Auto)
+    }
+}
+
+impl<'de> Deserialize<'de> for DefaultMode {
+    /// One that can't be read, as of a newer Rho, is the default: it must not
+    /// cost the whole record.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let saved = serde_json::Value::deserialize(deserializer)?;
+        let mode = serde_json::from_value(saved).ok();
+        Ok(mode.and_then(Self::new).unwrap_or_default())
+    }
+}
+
 /// A channel a person added.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Channel {
@@ -400,6 +434,8 @@ pub(super) struct Channel {
     /// Before the private chat posts here. A change ends a post that waits.
     #[serde(default)]
     pub(super) post_approval: Approval,
+    #[serde(default)]
+    pub(super) default_mode: DefaultMode,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -514,6 +550,7 @@ impl Discord {
                 channel.invalidate_requests();
                 channel.work_approval = Approval::default();
                 channel.post_approval = Approval::default();
+                channel.default_mode = DefaultMode::default();
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

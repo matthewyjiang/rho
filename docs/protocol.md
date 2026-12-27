@@ -245,6 +245,7 @@ The notice is one message in the connection's closing queue, behind what the dae
 | `rho/bot/channel/writers` | `bot_id`?, `channel` | `accounts`: those with a level in an added channel, then who else wrote its last 100 messages. |
 | `rho/bot/channel/work_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating the initial decision policy. Read the new revision from the bot watch. |
 | `rho/bot/channel/post_approval` | `bot_id`, `channel`, `revision`, `required` | Owner only. Returns `{}` after updating whether the owner confirms each post of the private chat to the channel. Read the new revision from the bot watch. |
+| `rho/bot/channel/default_mode` | `bot_id`, `channel`, `mode` | Owner only. Returns `{}` after setting the mode that new work from the channel runs in: `supervised`, `allow_edits`, `auto` or `bypass`. Any other is refused. |
 | `rho/bot/channel/lead` | `bot_id`, `channel`, `kind`, `session`? | Requires the selected bot’s ID, even with one bot. `status` reads the designation, `set` takes an existing local lead session ID, `remove` clears it. Returns `session` if designated, otherwise `{}`. Owner only. No folder grant changes. |
 | `rho/bot/channel/level` | `bot_id`?, `channel`, `account`, `level` | Sets what an account may do in a channel, and returns `{}`. |
 | `rho/bot/channel/can_read` | `bot_id`?, `channel`, `path`, `machine`?, `allowed` | Lets the bot read a folder for a channel, or no longer, and returns `{}`. `machine` is the daemon `id` of the linked machine the folder is on. |

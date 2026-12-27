@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
+use super::{DaemonId, DaemonIdentity, PermissionMode, SecretValue, SessionId};
 
 /// Read the bots, and follow them: from then on the connection hears
 /// [`BOT_CHANGED`].
@@ -71,6 +71,8 @@ pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
 pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
 /// Set whether the owner confirms each post of the private chat to this channel.
 pub const BOT_CHANNEL_POST_APPROVAL: &str = "rho/bot/channel/post_approval";
+/// Set the loosest mode that work started from this channel runs in.
+pub const BOT_CHANNEL_DEFAULT_MODE: &str = "rho/bot/channel/default_mode";
 
 /// Let the bot read a folder for an added channel, or no longer.
 pub const BOT_CHANNEL_CAN_READ: &str = "rho/bot/channel/can_read";
@@ -323,6 +325,27 @@ impl BotChannelWorkApprovalParams {
     }
 }
 
+/// Params of [`BOT_CHANNEL_DEFAULT_MODE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelDefaultModeParams {
+    pub bot_id: BotId,
+    pub channel: String,
+    /// The new [`BotChannel::default_mode`]. `plan`, in which no work starts,
+    /// is refused.
+    pub mode: PermissionMode,
+}
+
+impl BotChannelDefaultModeParams {
+    pub fn new(bot_id: BotId, channel: String, mode: PermissionMode) -> Self {
+        Self {
+            bot_id,
+            channel,
+            mode,
+        }
+    }
+}
+
 /// A channel the bot answers in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -339,6 +362,11 @@ pub struct BotChannel {
     /// older daemons: confirmation is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_approval: Option<BotWorkApproval>,
+    /// The mode that new work asked for here by the bot's owner runs in.
+    /// Anyone else's runs in it or in `auto`, whichever is stricter. Absent
+    /// on older daemons: it is `auto` and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mode: Option<PermissionMode>,
     /// Who has a level here, the owner first.
     pub accounts: Vec<BotAccount>,
     /// The other folders the bot may read for this channel.
@@ -373,6 +401,7 @@ impl BotChannel {
             folder,
             work_approval: None,
             post_approval: None,
+            default_mode: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
             missing: false,

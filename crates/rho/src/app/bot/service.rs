@@ -81,6 +81,8 @@ pub(crate) enum Refused {
     NoAccount,
     #[error("the channel or its approval setting changed; look at it again, then try again")]
     ApprovalChanged,
+    #[error("work from a channel can run in Supervised, Allow edits, Auto or Bypass")]
+    NotADefaultMode,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
     #[error("that account can't start work there")]
