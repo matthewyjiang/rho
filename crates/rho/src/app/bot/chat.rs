@@ -91,7 +91,10 @@ impl BotSession {
     /// more to say may just end it.
     pub(crate) fn may_end(&self) -> bool {
         match self {
-            Self::Chat(chat) => chat.turn().answered,
+            Self::Chat(chat) => {
+                let turn = chat.turn();
+                turn.answered || turn.posted
+            }
             Self::Channel(channel) => channel.may_end(),
         }
     }
@@ -120,8 +123,10 @@ struct Inner {
 /// The turn under way, or the last one.
 #[derive(Default)]
 struct Turn {
-    /// Whether it sent a message or showed a surface.
+    /// Whether it sent its owner a message or showed a surface.
     answered: bool,
+    /// Whether it posted in a channel, which is no answer to its owner.
+    posted: bool,
     reminder: Reminder,
     proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     steered: bool,
@@ -307,7 +312,7 @@ impl ChatSession {
             return Err(EXPIRED.into());
         }
         let link = post.send(current).await?;
-        self.turn().answered = true;
+        self.turn().posted = true;
         Ok(link)
     }
 
@@ -316,7 +321,7 @@ impl ChatSession {
         let owed = !turn.answered;
         let due = owed && turn.reminder.due(&self.0.bots.0.reminded.chat, "chat");
         due.then(|| {
-            "[Rho] Nothing was sent yet, and your owner doesn't see what you write here. Answer with message_channel.".to_owned()
+            "[Rho] Your owner has no answer yet, and doesn't see what you write here. Answer with message_channel.".to_owned()
         })
     }
 

@@ -24,7 +24,8 @@ async fn refused_without_asking(host: &ToolHost, proposal: ToolHostCall) {
 }
 
 // Covers: a private reply escaping the chat or a proposal reaching Discord
-// without its own live, explicit owner answer, including on replay.
+// without its own live, explicit owner answer, including on replay, or a post
+// taken for the answer the owner is owed.
 // Owner: the private bot tool, through its host and the fake Discord API
 #[tokio::test]
 async fn only_the_confirmed_message_leaves_the_chat() {
@@ -115,6 +116,8 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         }
         let link = result.unwrap();
         assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
+        let session = BotSession::Chat(chat.clone());
+        assert!(session.reminder().is_some() && session.may_end());
         refused_without_asking(&host, proposal()).await;
     }
     assert_eq!(fake.said(), ["<@3> @everyone hi"]);
