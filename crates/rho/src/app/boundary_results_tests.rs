@@ -7,11 +7,36 @@ use rho_protocol::display::{
 
 use super::BoundaryResults;
 use crate::{
-    app::{boundary_sources::Reserved, subagent_manager::SubagentSnapshot},
-    display_transcript::DisplayRow,
+    app::{
+        boundary_sources::Reserved,
+        peer_sessions::Receipt,
+        self_questions::{Answer, AnswerInbox},
+        subagent_manager::SubagentSnapshot,
+    },
+    display_transcript::{DisplayRow, NotificationRow},
     subagent::{RunState, RunStatus},
-    tools::agent::{SubagentManager, SubagentNotification},
+    tools::{
+        agent::{SubagentManager, SubagentNotification},
+        workflow_tracker::{WorkflowFinishedSnapshot, WorkflowNotification, WorkflowRunTracker},
+    },
+    workflow::WorkflowOutcome,
 };
+
+/// The cards `reserved` renders as, for the transcript.
+fn cards(reserved: Reserved) -> Vec<NotificationRow> {
+    let (_, transcript) = BoundaryResults {
+        notices: &[],
+        reserved: &[reserved],
+    }
+    .render(/*manager*/ None)
+    .finish()
+    .expect("the results render");
+    let card = |row| match row {
+        DisplayRow::Notification(row) => *row,
+        row => panic!("a result renders as a card, not {row:?}"),
+    };
+    transcript.0.into_iter().map(card).collect()
+}
 
 /// A subagent run `id` that ended in `state`.
 fn ended(id: &str, state: RunState) -> SubagentNotification {
@@ -77,21 +102,9 @@ fn a_subagent_results_card_is_as_urgent_as_its_ending() {
         root.path().to_path_buf(),
         crate::app::subagent_pool::SubagentPool::Own,
     );
-    let (_, transcript) = BoundaryResults {
-        notices: &[],
-        reserved: &[Reserved::Subagents(Box::new(manager), subagents)],
-    }
-    .render(/*manager*/ None)
-    .finish()
-    .expect("the results render");
-
-    let read: Vec<_> = transcript
-        .0
+    let read: Vec<_> = cards(Reserved::Subagents(Box::new(manager), subagents))
         .into_iter()
         .map(|row| {
-            let DisplayRow::Notification(row) = row else {
-                panic!("a result renders as a card, not {row:?}");
-            };
             let info = row.info.expect("a result is typed");
             let outcomes: Vec<_> = info.items.iter().map(|item| item.outcome).collect();
             (row.card.tone, info.urgency, info.subject, outcomes)
@@ -108,4 +121,116 @@ fn a_subagent_results_card_is_as_urgent_as_its_ending() {
         })
         .collect();
     assert_eq!(read, expected);
+}
+
+// Covers: a workflow run's result is a card about that run, says how it
+// ended, and wants the reader as that ending does; the reason and the
+// exports are in it. Untyped, a client can only show its text.
+// Owner: boundary result rendering.
+#[test]
+fn a_workflow_results_card_is_about_its_run() {
+    use NotificationOutcome as Outcome;
+    use NotificationUrgency as Urgency;
+    let cases = [
+        (
+            "completed",
+            Some(WorkflowOutcome::Success),
+            Outcome::Completed,
+            Urgency::Notable,
+        ),
+        (
+            "completed",
+            Some(WorkflowOutcome::Failure),
+            Outcome::Failed,
+            Urgency::NeedsYou,
+        ),
+        (
+            "completed",
+            Some(WorkflowOutcome::Cancellation),
+            Outcome::Cancelled,
+            Urgency::Routine,
+        ),
+        // Its driver failed, or it is left for recovery: neither has an
+        // outcome.
+        ("failed", None, Outcome::Failed, Urgency::NeedsYou),
+        (
+            "needs_recovery",
+            None,
+            Outcome::Interrupted,
+            Urgency::Notable,
+        ),
+    ];
+    let runs = cases
+        .iter()
+        .map(|(lifecycle, outcome, ..)| WorkflowNotification {
+            run_id: "run-1".into(),
+            workflow_name: "review".into(),
+            program_digest: "digest".into(),
+            finished: WorkflowFinishedSnapshot {
+                lifecycle: (*lifecycle).into(),
+                outcome: *outcome,
+                nodes: Vec::new(),
+                error: Some("why".into()),
+                outputs: vec![("report".into(), "fine".into())],
+            },
+        });
+    let read: Vec<_> = cards(Reserved::Workflows(
+        WorkflowRunTracker::new(),
+        runs.collect(),
+    ))
+    .into_iter()
+    .map(|row| {
+        let info = row.info.expect("a result is typed");
+        assert_eq!(
+            (info.subject, row.card.body.as_str(), row.card.output),
+            (
+                NotificationSubject::Workflow {
+                    run: "run-1".into()
+                },
+                "why",
+                Some("report: fine".into())
+            )
+        );
+        (info.items[0].outcome, info.urgency)
+    })
+    .collect();
+    let expected: Vec<_> = cases
+        .into_iter()
+        .map(|(_, _, outcome, urgency)| (outcome, urgency))
+        .collect();
+    assert_eq!(read, expected);
+}
+
+// Covers: the answer to a session's own question is a card of that kind,
+// titled by its question. Untyped, a client can only show its text.
+// Owner: boundary result rendering.
+#[test]
+fn an_answers_card_is_titled_by_its_question() {
+    let inbox = AnswerInbox::default();
+    inbox.answered(
+        Answer {
+            title: "Which color?".into(),
+            content: "Green".into(),
+        },
+        Receipt::new(|| {}),
+    );
+    let batch = inbox.take();
+    let read: Vec<_> = cards(Reserved::Answers(inbox, batch))
+        .into_iter()
+        .map(|row| {
+            (
+                row.info.map(|info| info.subject),
+                row.card.title,
+                row.card.body,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [(
+            Some(NotificationSubject::Answer),
+            "Which color?".to_owned(),
+            "Green".to_owned()
+        )]
+    );
 }

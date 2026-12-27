@@ -17611,6 +17611,19 @@
           "type": "object"
         },
         {
+          "description": "The answer to something the session asked without waiting: a question\nof its own, or a surface it showed. The card's title says what.",
+          "properties": {
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Something none of the other kinds names.",
           "properties": {
             "kind": {

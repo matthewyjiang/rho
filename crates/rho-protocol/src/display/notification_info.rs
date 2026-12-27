@@ -174,6 +174,9 @@ pub enum NotificationSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<DaemonId>,
     },
+    /// The answer to something the session asked without waiting: a question
+    /// of its own, or a surface it showed. The card's title says what.
+    Answer,
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.

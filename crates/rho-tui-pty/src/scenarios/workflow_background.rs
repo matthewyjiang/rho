@@ -20,6 +20,8 @@ use crate::{
 
 const GATE: &str = ".rho-fixture-workflow-gate";
 const LIVE_PROGRESS: &str = "running · 1/3 tasks · hold";
+/// The title of the card a run that succeeded is delivered as.
+pub(super) const COMPLETED_CARD: &str = "Completed · pty-background";
 
 pub(super) const WORKFLOW_BACKGROUND_SCENARIO: Scenario = Scenario::new(
     "workflow_background",
@@ -188,11 +190,10 @@ fn retry_planned_run(harness: &mut PtyHarness) -> Result<()> {
     harness.inject_key(&Key::Char('q'))?;
     assert_live_rail(harness)?;
     release_gate(harness)?;
-    let receipt = format!("workflow {run_id} (pty-background) finished - success");
-    harness.wait_for_text(&receipt, STREAM)?;
-    // The failed and successful notifications share an id. Wait for the new
-    // successful receipt's turn, not the earlier failure's.
-    wait_for_turn_completion_after(harness, &receipt)?;
+    // The failed and successful cards share an id. Wait for the new
+    // successful card's turn, not the earlier failure's.
+    harness.wait_for_text(COMPLETED_CARD, STREAM)?;
+    wait_for_turn_completion_after(harness, COMPLETED_CARD)?;
     let completed: serde_json::Value = serde_json::from_slice(&fs::read(&state_path)?)?;
     ensure!(
         completed["state"]["lifecycle"] == "completed"
@@ -373,10 +374,7 @@ pub(super) fn release_gate(harness: &mut PtyHarness) -> Result<()> {
 }
 
 fn wait_for_completion(harness: &mut PtyHarness, run_id: &str) -> Result<()> {
-    harness.wait_for_text(
-        &format!("workflow {run_id} (pty-background) finished - success"),
-        STREAM,
-    )?;
+    harness.wait_for_text(COMPLETED_CARD, STREAM)?;
     // Source starts also append a plain transcript notice with the workflow
     // name. Only the tree row should disappear when its result is delivered.
     harness.wait_for_text_gone("└ workflow pty-background", STREAM)?;

@@ -6,7 +6,9 @@ use super::{
     config,
     daemon_config::{close_config, open_category},
     daemon_resume::write_daemon_config,
-    workflow_background::{assert_live_rail, record_ids, release_gate, setup_workflow},
+    workflow_background::{
+        assert_live_rail, record_ids, release_gate, setup_workflow, COMPLETED_CARD,
+    },
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
@@ -74,7 +76,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         assert_hub_prompt_hidden(&mut harness)?;
         release_gate(&mut harness)?;
         // The daemon gives the idle session the result in a turn of its own.
-        harness.wait_for_text("(pty-background) finished - success", STREAM)?;
+        harness.wait_for_text(COMPLETED_CARD, STREAM)?;
         ensure!(
             record_ids(&runs)? == started,
             "the reopened session started no second run"

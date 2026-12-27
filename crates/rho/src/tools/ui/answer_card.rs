@@ -40,7 +40,7 @@ pub(crate) fn answered_row(actions: &[SurfaceAction]) -> NotificationRow {
     };
     NotificationRow::single(
         card,
-        NotificationSubject::Other,
+        NotificationSubject::Answer,
         NotificationOutcome::Update,
     )
 }

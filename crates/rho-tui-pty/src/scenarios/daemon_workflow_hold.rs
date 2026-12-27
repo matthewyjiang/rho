@@ -6,7 +6,9 @@ use anyhow::{ensure, Result};
 use super::{
     daemon_restart_mcp::write_config,
     fifo,
-    workflow_background::{assert_live_rail, record_ids, release_gate, setup_workflow},
+    workflow_background::{
+        assert_live_rail, record_ids, release_gate, setup_workflow, COMPLETED_CARD,
+    },
     DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
@@ -66,7 +68,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
 
         release_gate(&mut harness)?;
         // The daemon gives the idle session the result in a turn of its own.
-        harness.wait_for_text("(pty-background) finished - success", STREAM)?;
+        harness.wait_for_text(COMPLETED_CARD, STREAM)?;
         ensure!(
             harness.quit_with_exit_command()? == 0,
             "the TUI exited with an error"
