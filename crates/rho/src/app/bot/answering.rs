@@ -17,6 +17,7 @@ use super::{
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
+    watching::Watch,
     work::OverWork,
 };
 
@@ -32,6 +33,7 @@ pub(crate) struct AskedTurn {
 pub(crate) enum NextTurn {
     Ask(Ask),
     Over(OverWork),
+    News(Watch),
 }
 
 /// Held while a task answers in a channel, so what waits there has its place
@@ -71,7 +73,8 @@ impl Bots {
             .waiting
             .iter()
             .map(|ask| ask.message.at_ms().unsigned_abs());
-        asks.chain(added.work_over_since()).min()
+        let news = added.watches.iter().filter_map(Watch::news_since);
+        asks.chain(added.work_over_since()).chain(news).min()
     }
 
     /// The channels where an @ waits or Rho has something to say, but those
@@ -81,7 +84,13 @@ impl Bots {
         let state = self.state();
         let discord = state.record.discord().ok();
         let waits = |channel: &Channel| {
-            !channel.waiting.is_empty() || !channel.to_say.is_empty() || channel.has_work_to_tell()
+            !channel.waiting.is_empty()
+                || !channel.to_say.is_empty()
+                || channel.has_work_to_tell()
+                || channel
+                    .watches
+                    .iter()
+                    .any(|watch| watch.news_since().is_some())
         };
         discord
             .into_iter()
@@ -124,18 +133,16 @@ impl Bots {
     }
 
     /// What a turn in `channel` is for next: the first that came of the work
-    /// to tell of and the @s, as [`Self::waits_since`] counts them.
+    /// and news to tell of and the @s, as [`Self::waits_since`] counts them.
     pub(crate) fn next_turn(&self, channel: ChannelId) -> Result<Option<NextTurn>, Refused> {
         let over = self.next_over(channel)?;
+        let over = over.map(|over| (Some(over.at_ms), NextTurn::Over(over)));
+        let news = self.next_news(channel);
+        let news = news.map(|watch| (watch.news_since(), NextTurn::News(watch)));
         let ask = self.next_ask(channel)?;
-        Ok(match (over, ask) {
-            (Some(over), Some(ask)) if over.at_ms <= ask.message.at_ms().unsigned_abs() => {
-                Some(NextTurn::Over(over))
-            }
-            (_, Some(ask)) => Some(NextTurn::Ask(ask)),
-            (Some(over), None) => Some(NextTurn::Over(over)),
-            (None, None) => None,
-        })
+        let ask = ask.map(|ask| (Some(ask.message.at_ms().unsigned_abs()), NextTurn::Ask(ask)));
+        let first = [over, news, ask].into_iter().flatten();
+        Ok(first.min_by_key(|(at, _)| *at).map(|(_, next)| next))
     }
 
     /// The @ whose turn is next in `channel`, by what its asker may do now
@@ -254,10 +261,8 @@ impl Bots {
         let state = self.state();
         let mut channels = state.record.discord().into_iter();
         channels.any(|discord| {
-            discord.channels.values().any(|channel| {
-                let talk = channel.talk.iter().map(|talk| &talk.session);
-                talk.chain(&channel.earlier).any(|id| id == session)
-            })
+            let mut channels = discord.channels.values();
+            channels.any(|channel| channel.has_session(session))
         })
     }
 

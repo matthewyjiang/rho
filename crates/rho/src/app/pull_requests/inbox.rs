@@ -7,6 +7,7 @@
 use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use rho_sdk::SessionId;
+use serde::{Deserialize, Serialize};
 
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
@@ -17,10 +18,12 @@ use super::{
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
     service::{Entry, Shared},
+    shared_read::{shared, NotShared},
     state::{CheckTally, End, Gate, News, WatchState},
     target::{self, Named},
     watch,
 };
+use crate::app::bot::ChannelSession;
 
 /// One session's handle on the PR service. Cheap to clone.
 #[derive(Clone)]
@@ -29,11 +32,14 @@ pub(crate) struct PullRequestInbox {
     session: SessionId,
     /// The session's workspace, whose `origin` resolves `#N`.
     cwd: PathBuf,
+    /// Of a session that answers in a channel of the bot, which holds it to
+    /// the projects shared there.
+    channel: Option<ChannelSession>,
 }
 
 /// News a turn took: [`Self::prompt`] for the model, and each item's
 /// `News::card` for clients.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct NewsBatch {
     /// Oldest first.
     pub(crate) news: Vec<News>,
@@ -176,6 +182,8 @@ pub(crate) enum PullRequestError {
     Read(String),
     #[error("{0}")]
     Store(String),
+    #[error(transparent)]
+    NotShared(#[from] NotShared),
 }
 
 impl PullRequestInbox {
@@ -184,7 +192,22 @@ impl PullRequestInbox {
             shared,
             session,
             cwd,
+            channel: None,
         }
+    }
+
+    /// It for `channel`, whose people it only tells of pull requests of the
+    /// projects shared there.
+    pub(crate) fn in_channel(self, channel: ChannelSession) -> Self {
+        Self {
+            channel: Some(channel),
+            ..self
+        }
+    }
+
+    /// The channel its session answers in, if it does in one.
+    pub(crate) fn channel(&self) -> Option<&ChannelSession> {
+        self.channel.as_ref()
     }
 
     /// Whether the session watches any pull request, whose news may still
@@ -351,6 +374,12 @@ impl PullRequestInbox {
     /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
     /// minute for each of two calls.
     pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
+        if let Some(channel) = &self.channel {
+            let projects = channel.projects().await;
+            let pr = shared(&self.shared.forges, target, &projects).await?;
+            let url = pr.to_string();
+            return Ok(Named { pr, url });
+        }
         let (mut links, elsewhere) = {
             let state = self.shared.state();
             let own = state.sessions.get(&self.session);
@@ -398,7 +427,10 @@ impl PullRequestInbox {
             .shared
             .read_detail(&pr, now)
             .await
-            .map_err(|error| refusal(error, &pr.repo.host))?
+            .map_err(|error| match self.channel {
+                Some(_) => NotShared::of(&error, pr.clone()).into(),
+                None => refusal(error, &pr.repo.host),
+            })?
             .detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {

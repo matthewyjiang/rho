@@ -251,6 +251,7 @@ impl Channel {
             pending: Vec::new(),
             works: Vec::new(),
             handed: Vec::new(),
+            watches: Vec::new(),
         }
     }
 }
@@ -461,6 +462,9 @@ pub(super) struct Channel {
     /// The messages to the lead whose reply is still to come or to be told.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) handed: Vec<super::handoff::Handed>,
+    /// The pull requests watched for someone here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) watches: Vec<super::watching::Watch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

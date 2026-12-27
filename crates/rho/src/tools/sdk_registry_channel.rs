@@ -7,7 +7,8 @@ use rho_sdk::tool::ToolVisibility;
 
 use super::{
     super::{
-        channel_reads, channel_shell, code_mode::CodeModeSurface, message_channel, sessions, web,
+        channel_reads, channel_shell, code_mode::CodeModeSurface, message_channel, pull_request,
+        sessions, web,
     },
     AppToolSet,
 };
@@ -35,6 +36,10 @@ impl AppToolSet {
             max_output_bytes,
             self.seen_files.clone(),
         ));
+        if let Some(inbox) = pull_requests {
+            let inbox = inbox.clone().in_channel(channel.clone());
+            self.add_bundle(pull_request::watch_bundle(&inbox));
+        }
         self.add_bundle(sessions::own_bundle(
             channel.clone(),
             self.session_search.clone(),

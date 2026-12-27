@@ -188,6 +188,12 @@ impl Channel {
             .extend(self.talk.take().map(|talk| talk.session));
     }
 
+    /// Whether `session` answers here, or did.
+    pub(super) fn has_session(&self, session: &str) -> bool {
+        let talk = self.talk.iter().map(|talk| &talk.session);
+        talk.chain(&self.earlier).any(|id| id == session)
+    }
+
     /// `account` is owed no answer any more, nor work.
     pub(super) fn owes_nobody(&mut self, account: AccountId) {
         self.waiting.retain(|ask| ask.asker != account);

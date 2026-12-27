@@ -40,6 +40,17 @@ pub(crate) enum NotShared {
     Failed(PrId),
 }
 
+impl NotShared {
+    /// Why `pr` couldn't be read.
+    pub(super) fn of(error: &DetailError, pr: PrId) -> Self {
+        match error {
+            DetailError::Refused(_) => Self::NotFound(pr),
+            DetailError::Paused(budget) => Self::Paused(budget.resets_at),
+            DetailError::Failed(_) => Self::Failed(pr),
+        }
+    }
+}
+
 impl PullRequestInbox {
     /// The pull request `target` names, read now, if it is in the `origin`
     /// of one of `projects`, the folders that may be told of.
@@ -52,15 +63,13 @@ impl PullRequestInbox {
         let pr = shared(&self.shared.forges, target, projects).await?;
         match self.shared.read_detail(&pr, now).await {
             Ok(read) => Ok(text(read)),
-            Err(DetailError::Refused(_)) => Err(NotShared::NotFound(pr)),
-            Err(DetailError::Paused(budget)) => Err(NotShared::Paused(budget.resets_at)),
-            Err(DetailError::Failed(_)) => Err(NotShared::Failed(pr)),
+            Err(error) => Err(NotShared::of(&error, pr)),
         }
     }
 }
 
 /// The one pull request `target` names in the `origin`s of `projects`.
-async fn shared(
+pub(super) async fn shared(
     forges: &ForgeRegistry,
     target: &str,
     projects: &[PathBuf],

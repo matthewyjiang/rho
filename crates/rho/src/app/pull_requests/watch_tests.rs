@@ -155,6 +155,7 @@ fn remark(id: &str, author: &str, at: i64) -> Remark {
         verdict: None,
         url: format!("https://github.com/acme/widgets/pull/12#{id}"),
         at,
+        restricted: false,
     }
 }
 

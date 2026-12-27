@@ -328,6 +328,7 @@ fn remarks(next: &mut WatchState, read: &PrDetail) -> Option<Change> {
             verdict: post.verdict.map(Into::into),
             url: post.url.clone(),
             at: post.at,
+            restricted: post.restricted,
         })
         .collect();
     Some(Change::Remarks { remarks })

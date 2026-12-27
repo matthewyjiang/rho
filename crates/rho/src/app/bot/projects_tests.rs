@@ -11,12 +11,12 @@ use crate::{
     git::test_git::git,
 };
 
-// Covers: anyone in a channel having the owner's sign-in read a repository
+// Covers: anyone in a channel having the owner's sign-in read or watch a repository
 // nobody shared there, by name, by a part of a project or after it was taken
 // away; and a failed read telling what the forge's program said
 // Owner: the channel's own tool, down to what the forge is asked
 #[tokio::test]
-async fn it_reads_pull_requests_of_shared_projects_only() {
+async fn it_reaches_pull_requests_of_shared_projects_only() {
     let fake = Fake::start().await;
     let (bots, session, _) = obeying(&fake).await;
     let forge = ScriptedForge::new();
@@ -30,6 +30,10 @@ async fn it_reads_pull_requests_of_shared_projects_only() {
     let read = |target: &str| {
         let target = json!({ "pull_request": target });
         call(&host, "read_pull_request", target)
+    };
+    let watch = |target: &str| {
+        let target = json!({ "pull_request": target });
+        call(&host, "watch_pull_request", target)
     };
 
     let folders = tempfile::tempdir().unwrap();
@@ -57,6 +61,7 @@ async fn it_reads_pull_requests_of_shared_projects_only() {
         "repos/acme/secret/pulls/12",
     ] {
         assert!(read(target).await.is_err(), "{target}");
+        assert!(watch(target).await.is_err(), "{target}");
     }
     assert_eq!(forge.take_asked(), []);
     for target in [
@@ -76,6 +81,9 @@ async fn it_reads_pull_requests_of_shared_projects_only() {
     assert!(read("acme/whole#12").await.is_ok());
     forge.time_out_next();
     let failed = read("acme/shop#12").await.unwrap_err();
+    assert!(!failed.contains("timed out"), "{failed}");
+    forge.time_out_next();
+    let failed = watch("acme/shop#12").await.unwrap_err();
     assert!(!failed.contains("timed out"), "{failed}");
     forge.take_asked();
     share(&shop, /*allowed*/ false);
