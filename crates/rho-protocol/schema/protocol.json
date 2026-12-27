@@ -1620,6 +1620,17 @@
           },
           "type": "array"
         },
+        "default_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode that new work asked for here by the bot's owner runs in.\nAnyone else's runs in it or in `auto`, whichever is stricter. Absent\non older daemons: it is `auto` and cannot be changed."
+        },
         "folder": {
           "description": "The channel's own folder on the daemon's machine.",
           "type": "string"
@@ -1737,6 +1748,27 @@
         "channel",
         "path",
         "allowed"
+      ],
+      "type": "object"
+    },
+    "BotChannelDefaultModeParams": {
+      "description": "Params of [`BOT_CHANNEL_DEFAULT_MODE`].",
+      "properties": {
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "The new [`BotChannel::default_mode`]. `plan`, in which no work starts,\nis refused."
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "mode"
       ],
       "type": "object"
     },
@@ -34717,6 +34749,14 @@
     "rho/bot/channel/can_read": {
       "params": {
         "$ref": "#/$defs/BotChannelCanReadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/default_mode": {
+      "params": {
+        "$ref": "#/$defs/BotChannelDefaultModeParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"

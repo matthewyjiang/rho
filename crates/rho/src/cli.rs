@@ -20,7 +20,8 @@ mod mcp;
 mod triggers;
 
 pub use bot::{
-    BotApprovalName, BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName,
+    BotApprovalName, BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotModeName,
+    BotServiceName,
 };
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,

@@ -192,6 +192,7 @@ impl BotCall {
             | Self::ChannelLevel(_)
             | Self::ChannelWorkApproval(_)
             | Self::ChannelPostApproval(_)
+            | Self::ChannelDefaultMode(_)
             | Self::ChannelWebAccess(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
         }

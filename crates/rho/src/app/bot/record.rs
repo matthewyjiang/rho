@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     approvals::Pending,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
+    modes::DefaultMode,
     owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,
     service::{At, Refused},
@@ -223,6 +224,7 @@ impl Channel {
         Self {
             work_approval: Approval::default(),
             post_approval: Approval::default(),
+            default_mode: DefaultMode::default(),
             web_access: false,
             link: std::sync::Arc::new(()),
             name,
@@ -401,6 +403,8 @@ pub(super) struct Channel {
     /// Before the private chat posts here. A change ends a post that waits.
     #[serde(default)]
     pub(super) post_approval: Approval,
+    #[serde(default)]
+    pub(super) default_mode: DefaultMode,
     /// Whether its session may search the web and read public pages.
     #[serde(default)]
     pub(super) web_access: bool,
@@ -518,6 +522,7 @@ impl Discord {
                 channel.invalidate_requests();
                 channel.work_approval = Approval::default();
                 channel.post_approval = Approval::default();
+                channel.default_mode = DefaultMode::default();
                 channel.web_access = false;
                 channel.owes_nobody(before);
                 channel.end_talk();

@@ -216,6 +216,7 @@ impl BotCall {
             | Self::ChannelCanRead(_)
             | Self::ChannelWorkApproval(_)
             | Self::ChannelPostApproval(_)
+            | Self::ChannelDefaultMode(_)
             | Self::ChannelWebAccess(_) => Answers::Promptly,
         }
     }

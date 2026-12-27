@@ -85,6 +85,17 @@ pub enum BotCommand {
         )]
         required: Option<bool>,
     },
+    /// Show or change the mode that work started from a channel runs in.
+    ///
+    /// It holds for work you ask for. Anyone else's runs in it or in Auto,
+    /// whichever is stricter. In `bypass`, your work runs commands and changes
+    /// files with nothing checking a step.
+    Mode {
+        /// An added channel: its name or its id.
+        channel: String,
+        #[arg(value_enum)]
+        mode: Option<BotModeName>,
+    },
     /// Show or change whether the bot may use the web in a channel.
     ///
     /// With `on`, whoever can ask there can have it search the web and read
@@ -134,6 +145,16 @@ pub enum BotApprovalName {
     Work,
     /// Posts there from your private chat.
     Posts,
+}
+
+/// What work from a channel can run in, the strictest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum BotModeName {
+    Supervised,
+    AllowEdits,
+    Auto,
+    Bypass,
 }
 
 /// What the bot is called and how it is drawn.

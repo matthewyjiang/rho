@@ -33,6 +33,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["can-read", "agents", "."],
         &["approval", "agents", "posts", "off"],
         &["approval", "agents", "work", "on"],
+        &["mode", "agents", "bypass"],
         &["web", "agents", "on"],
         &["web", "agents", "off"],
         &["lead", "agents"],
@@ -53,6 +54,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["channel"],
         &["access", "agents"],
         &["approval", "agents"],
+        &["mode", "agents"],
         &["web", "agents"],
         &["access", "agents", "sam", "none"],
         &["can-read", "agents", ".", "--rm"],
@@ -227,5 +229,9 @@ async fn the_terminal_changes_one_setting_of_a_channel() {
         run(args);
         assert_eq!(agents().web_access, Some(allowed), "{args:?}");
     }
+    run(&["mode", "agents", "allow_edits"]);
+    run(&["mode", "agents"]);
+    let mode = rho_protocol::PermissionMode::AllowEdits;
+    assert_eq!(agents().default_mode, Some(mode));
     assert_eq!(settings(), [work, posts]);
 }

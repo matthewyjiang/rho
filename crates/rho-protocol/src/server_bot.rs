@@ -176,6 +176,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_POST_APPROVAL)
     }
 
+    /// Handles `rho/bot/channel/default_mode`.
+    fn set_default_mode(
+        &self,
+        params: BotChannelDefaultModeParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_DEFAULT_MODE)
+    }
+
     /// Handles `rho/bot/channel/web_access`.
     fn set_web_access(
         &self,
@@ -213,6 +222,7 @@ pub(crate) enum BotCall {
     ChannelLevel(BotChannelLevelParams),
     ChannelWorkApproval(BotChannelWorkApprovalParams),
     ChannelPostApproval(BotChannelWorkApprovalParams),
+    ChannelDefaultMode(BotChannelDefaultModeParams),
     ChannelWebAccess(BotChannelWebAccessParams),
     ChannelCanRead(BotChannelCanReadParams),
     /// A linked machine's, which [`crate::LinkedService`] answers.
@@ -266,6 +276,9 @@ impl BotCall {
             BOT_CHANNEL_POST_APPROVAL => {
                 decode_params::<BotChannelSetPostApproval>(params).map(Self::ChannelPostApproval)
             }
+            BOT_CHANNEL_DEFAULT_MODE => {
+                decode_params::<BotChannelSetDefaultMode>(params).map(Self::ChannelDefaultMode)
+            }
             BOT_CHANNEL_WEB_ACCESS => {
                 decode_params::<BotChannelSetWebAccess>(params).map(Self::ChannelWebAccess)
             }
@@ -317,6 +330,9 @@ impl BotCall {
             }
             Self::ChannelPostApproval(params) => {
                 answer::<BotChannelSetPostApproval, _>(|| service.set_post_approval(params))
+            }
+            Self::ChannelDefaultMode(params) => {
+                answer::<BotChannelSetDefaultMode, _>(|| service.set_default_mode(params))
             }
             Self::ChannelWebAccess(params) => {
                 answer::<BotChannelSetWebAccess, _>(|| service.set_web_access(params))

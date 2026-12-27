@@ -710,7 +710,9 @@ fn why_not(why: Refused) -> String {
         | Refused::NoHistory
         | Refused::Owner
         | Refused::NoAccount
+        | Refused::NotADefaultMode
         | Refused::LevelChanged
+        | Refused::ModeChanged
         | Refused::OtherWork
         | Refused::HadStopped
         | Refused::NotAsked

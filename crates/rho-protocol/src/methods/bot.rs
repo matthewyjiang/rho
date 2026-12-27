@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{DaemonId, DaemonIdentity, SecretValue, SessionId};
+use super::{BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode, SecretValue, SessionId};
 
 /// Read the bots, and follow them: from then on the connection hears
 /// [`BOT_CHANGED`].
@@ -71,6 +71,8 @@ pub const BOT_CHANNEL_LEAD: &str = "rho/bot/channel/lead";
 pub const BOT_CHANNEL_WORK_APPROVAL: &str = "rho/bot/channel/work_approval";
 /// Set whether the owner confirms each post of the private chat to this channel.
 pub const BOT_CHANNEL_POST_APPROVAL: &str = "rho/bot/channel/post_approval";
+/// Set the loosest mode that work started from this channel runs in.
+pub const BOT_CHANNEL_DEFAULT_MODE: &str = "rho/bot/channel/default_mode";
 
 /// Let the bot search the web and read public pages in an added channel, or
 /// no longer.
@@ -284,49 +286,6 @@ impl BotServer {
     }
 }
 
-/// Whether each new work request, or each post of the private chat to the
-/// channel, needs its own private owner decision.
-///
-/// # Next major
-///
-/// NEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct BotWorkApproval {
-    pub required: bool,
-    /// Opaque, valid only for this setting, bot, channel link and preference.
-    pub revision: String,
-}
-
-impl BotWorkApproval {
-    pub fn new(required: bool, revision: String) -> Self {
-        Self { required, revision }
-    }
-}
-
-/// Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct BotChannelWorkApprovalParams {
-    pub bot_id: BotId,
-    pub channel: String,
-    /// The current revision from [`BotChannel::work_approval`] or
-    /// [`BotChannel::post_approval`], whichever this changes.
-    pub revision: String,
-    pub required: bool,
-}
-
-impl BotChannelWorkApprovalParams {
-    pub fn new(bot_id: BotId, channel: String, revision: String, required: bool) -> Self {
-        Self {
-            bot_id,
-            channel,
-            revision,
-            required,
-        }
-    }
-}
-
 /// A channel the bot answers in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -343,6 +302,11 @@ pub struct BotChannel {
     /// older daemons: confirmation is required and cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_approval: Option<BotWorkApproval>,
+    /// The mode that new work asked for here by the bot's owner runs in.
+    /// Anyone else's runs in it or in `auto`, whichever is stricter. Absent
+    /// on older daemons: it is `auto` and cannot be changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mode: Option<PermissionMode>,
     /// Whether the bot may use the web here. Absent on older daemons: it may
     /// not, and that cannot be changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,6 +345,7 @@ impl BotChannel {
             folder,
             work_approval: None,
             post_approval: None,
+            default_mode: None,
             web_access: None,
             accounts: Vec::new(),
             can_read: Vec::new(),
@@ -914,28 +879,6 @@ pub struct BotChannelLeadResponse {
 impl BotChannelLeadResponse {
     pub fn new(session: Option<SessionId>) -> Self {
         Self { session }
-    }
-}
-
-/// Params of [`BOT_CHANNEL_WEB_ACCESS`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[non_exhaustive]
-pub struct BotChannelWebAccessParams {
-    pub bot_id: BotId,
-    /// The channel's id.
-    pub channel: String,
-    /// Whether the bot may use the web there from now on.
-    pub allowed: bool,
-}
-
-impl BotChannelWebAccessParams {
-    /// Builds it from each of its fields.
-    pub fn new(bot_id: BotId, channel: impl Into<String>, allowed: bool) -> Self {
-        Self {
-            bot_id,
-            channel: channel.into(),
-            allowed,
-        }
     }
 }
 

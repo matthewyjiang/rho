@@ -127,6 +127,7 @@
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_POST_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_DEFAULT_MODE`] | [`BotChannelDefaultModeParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WEB_ACCESS`] | [`BotChannelWebAccessParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
@@ -260,6 +261,7 @@ mod auth;
 mod background;
 pub(crate) mod bot;
 pub(crate) mod bot_approval;
+pub(crate) mod bot_channel;
 pub(crate) mod bot_linked;
 mod browser;
 mod catalog;
@@ -359,6 +361,7 @@ pub use auth::*;
 pub use background::*;
 pub use bot::*;
 pub use bot_approval::*;
+pub use bot_channel::*;
 pub use bot_linked::*;
 pub use browser::*;
 pub use catalog::*;
@@ -698,6 +701,8 @@ protocol! {
         BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
             [MultipleBots if _params => true],
         BotChannelSetPostApproval = BOT_CHANNEL_POST_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetDefaultMode = BOT_CHANNEL_DEFAULT_MODE: BotChannelDefaultModeParams => BotChangeResponse
             [MultipleBots if _params => true],
         BotChannelSetWebAccess = BOT_CHANNEL_WEB_ACCESS: BotChannelWebAccessParams => BotChangeResponse
             [MultipleBots if _params => true],

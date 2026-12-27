@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ids::{AccountId, ChannelId, MessageId},
+    modes::Modes,
     record::{Ask, Channel, Discord, Level},
-    work::Modes,
 };
+use crate::permission::PermissionMode;
 
 /// The most turns in a row that bots start with no person writing between.
 //
@@ -206,8 +207,13 @@ impl Channel {
     /// The turn under way in `channel`, which this is, ended, or none is
     /// after a restart: its session read up to its @, and what it still owes,
     /// Rho says. Once it answered, the person is asked for the work it wants,
-    /// to run in what `modes` decide.
-    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
+    /// to run in what `modes` decide within the asker's limit, beside them.
+    pub(super) fn turn_was(
+        &mut self,
+        channel: ChannelId,
+        was: TurnWas,
+        modes: Option<(Modes, PermissionMode)>,
+    ) {
         let Some(Answering {
             legacy: _,
             ask,
@@ -262,6 +268,17 @@ impl Channel {
 }
 
 impl Discord {
+    /// As [`Channel::turn_was`], in `channel` if it is still there.
+    pub(super) fn turn_was(&mut self, channel: ChannelId, was: TurnWas, modes: Option<Modes>) {
+        let limit = self.channels.get(&channel).and_then(|added| {
+            let asker = added.answering.as_ref()?.ask.asker;
+            Some(self.limit(added, asker))
+        });
+        if let Some(added) = self.channels.get_mut(&channel) {
+            added.turn_was(channel, was, modes.zip(limit));
+        }
+    }
+
     /// Whether `account` is a bot's. One nobody gave a level is not known.
     fn is_bot(&self, channel: &Channel, account: AccountId) -> bool {
         account != self.owner.id

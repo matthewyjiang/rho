@@ -14,11 +14,12 @@ use super::{
     },
     folders,
     ids::{AccountId, ChannelId},
+    modes::DefaultMode,
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
     shown::{cleaned, shown_account, NAME_CHARS},
 };
-use crate::credential_store::read_off_workers;
+use crate::{credential_store::read_off_workers, permission::PermissionMode};
 
 /// The credential-store account that holds the bot's token.
 pub(super) const TOKEN: &str = "discord:bot-token";
@@ -443,6 +444,24 @@ impl Bots {
             let channels = &mut record.discord_mut()?.channels;
             let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
             channel.post_approval.change(revision, required)
+        })
+    }
+
+    /// The loosest mode new work from `channel` runs in. What waits keeps the
+    /// mode its question named, and is refused if that is too loose by then.
+    pub(crate) fn set_default_mode(
+        &self,
+        channel: ChannelId,
+        mode: rho_protocol::PermissionMode,
+    ) -> Result<(), Refused> {
+        let mode = PermissionMode::try_from(mode).ok();
+        let mode = mode.and_then(DefaultMode::new);
+        let mode = mode.ok_or(Refused::NotADefaultMode)?;
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.default_mode = mode;
+            Ok(())
         })
     }
 

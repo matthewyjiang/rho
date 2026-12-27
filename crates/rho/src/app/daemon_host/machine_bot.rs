@@ -255,6 +255,16 @@ impl BotService for Machine {
         Ok(BotChangeResponse::default())
     }
 
+    async fn set_default_mode(
+        &self,
+        params: rho_protocol::BotChannelDefaultModeParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        bot.set_default_mode(id(&params.channel)?, params.mode)?;
+        Ok(BotChangeResponse::default())
+    }
+
     async fn set_web_access(
         &self,
         params: rho_protocol::BotChannelWebAccessParams,

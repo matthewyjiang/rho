@@ -10,7 +10,7 @@ use super::{
         ids::MessageId,
         post::{Place, Post},
         session::tests::{call, obeying},
-        test_support::{Fake, CHANNEL, JOHN},
+        test_support::{Fake, CHANNEL, JOHN, OWNER},
         Part, TurnWas,
     },
     *,
@@ -441,36 +441,6 @@ async fn work_is_its_persons_though_that_cannot_be_saved() {
     assert_eq!(bots.works(), [""; 0]);
 }
 
-// Covers: work in Plan, in more than Auto, in Auto where that can't run, or in
-// Auto on a linked machine that didn't say it can
-// Owner: pure unit
-#[test]
-fn work_runs_in_auto_where_it_can() {
-    use PermissionMode::{AllowEdits, Auto, Bypass, Plan, Supervised};
-    for (chosen, runs_auto, there, runs_in) in [
-        (None, true, None, Auto),
-        (None, false, None, Supervised),
-        (Some(Supervised), true, None, Auto),
-        (Some(Plan), true, None, Plan),
-        // Whatever this machine can run.
-        (None, false, Some(Auto), Auto),
-        (Some(Supervised), true, Some(Auto), Auto),
-        (None, true, Some(Supervised), Supervised),
-        (None, true, Some(AllowEdits), Supervised),
-        (None, true, Some(Bypass), Supervised),
-        (Some(Auto), true, Some(Bypass), Supervised),
-        (None, true, Some(Plan), Plan),
-        (Some(Plan), true, Some(Auto), Plan),
-    ] {
-        let modes = Modes {
-            chosen,
-            otherwise: Bypass,
-            runs_auto,
-        };
-        assert_eq!(modes.of_work(there), runs_in, "{modes:?} {there:?}");
-    }
-}
-
 // Covers: a last answer of any length, from whichever machine, that a turn
 // has to read in full
 // Owner: bot record
@@ -586,15 +556,17 @@ async fn project_reads_are_independent_of_lead_notes_and_new_work() {
     assert!(read(&project).await.is_err());
 }
 
-// Covers: switching off local approval silently dispatching work to an older linked peer.
+// Covers: switching off local approval, or the owner's Bypass here, silently
+// dispatching work to a linked peer or loosening it there.
 // Owner: bot admission before the daemon opens any worker
 #[tokio::test]
 async fn linked_projects_always_wait_for_one_owner_decision() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
-    may(&bots, BotLevel::Work).await;
     fake.require_work_approval(&bots, /*required*/ false);
-    let ask = fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), "session");
+    bots.set_default_mode(CHANNEL, rho_protocol::PermissionMode::Bypass)
+        .unwrap();
+    let ask = fake.turn_on(&bots, fake.at(201, OWNER, CHANNEL), "session");
     let id = rho_protocol::DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
     let project = Project {
         folder: "/code/shop".into(),
@@ -602,7 +574,7 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
             machine: DaemonIdentity::new(id, "workstation"),
             shown: "/code/shop".to_owned(),
         }),
-        mode: Some(PermissionMode::Bypass),
+        mode: Some(PermissionMode::Auto),
     };
     assert!(bots
         .propose(CHANNEL, &ask, Some(project), "fix the shop")
@@ -617,7 +589,13 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
             runs_auto: true,
         }),
     );
-    assert_eq!(bots.open_approvals().len(), 1);
+    let [(_, asked)] = &bots.open_approvals()[..] else {
+        panic!("one question is open")
+    };
+    let rho_protocol::BotAction::StartWork(work) = &asked.action else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(work.mode, rho_protocol::PermissionMode::Auto);
     assert!(bots.requests(/*waiting*/ false).is_empty());
     assert!(bots.works().is_empty());
 }

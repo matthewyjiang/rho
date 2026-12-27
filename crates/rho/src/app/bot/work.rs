@@ -19,6 +19,7 @@ use super::{
     approvals::{shown, stopped_line, Had, Target, There, Work, WorkSession},
     folders,
     ids::{AccountId, ChannelId, MessageId},
+    modes::Modes,
     owed::{Answering, Say, Sentence},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused},
@@ -48,45 +49,6 @@ pub(super) struct Project {
     /// What a session this machine starts there opens in, on a linked one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) mode: Option<PermissionMode>,
-}
-
-/// The modes that sessions the private chat starts open in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Modes {
-    /// What its person chose for them.
-    pub(crate) chosen: Option<PermissionMode>,
-    /// What this machine's settings say otherwise.
-    pub(crate) otherwise: PermissionMode,
-    /// Whether they can run in Auto on this machine.
-    pub(crate) runs_auto: bool,
-}
-
-impl Modes {
-    /// The mode of new work where its person's sessions open in `opens_in`: Auto,
-    /// or Supervised where `runs_auto` is false. In Plan none starts.
-    pub(crate) fn mode_of_work(opens_in: PermissionMode, runs_auto: bool) -> PermissionMode {
-        match opens_in {
-            PermissionMode::Plan => PermissionMode::Plan,
-            PermissionMode::Supervised
-            | PermissionMode::AllowEdits
-            | PermissionMode::Auto
-            | PermissionMode::Bypass => match runs_auto {
-                true => PermissionMode::Auto,
-                false => PermissionMode::Supervised,
-            },
-        }
-    }
-
-    /// The mode of new work, on a linked machine if that says `there` for it.
-    fn of_work(self, there: Option<PermissionMode>) -> PermissionMode {
-        match there {
-            _ if self.chosen == Some(PermissionMode::Plan) => PermissionMode::Plan,
-            // An older Rho there doesn't say whether it has a classifier: in
-            // Bypass that is open, and Auto is its word that it runs that.
-            Some(there) => Self::mode_of_work(there, there == PermissionMode::Auto),
-            None => Self::mode_of_work(self.chosen.unwrap_or(self.otherwise), self.runs_auto),
-        }
-    }
 }
 
 /// Work that was approved, until the one who asked for it heard how it ended.
@@ -361,7 +323,14 @@ impl Channel {
             .chain(replies.map(|handed| handed.replied_ms))
     }
 
-    pub(super) fn finish_requests(&mut self, ask: &Ask, answered: bool, modes: Option<Modes>) {
+    /// The turn for `ask` ended: the work it wants runs in what `modes` decide
+    /// within the asker's limit, beside them.
+    pub(super) fn finish_requests(
+        &mut self,
+        ask: &Ask,
+        answered: bool,
+        modes: Option<(Modes, PermissionMode)>,
+    ) {
         self.pending.retain_mut(|item| {
             if item.ask.message != ask.message {
                 return true;
@@ -371,7 +340,9 @@ impl Channel {
             }
             if let Target::Project(work) = &mut item.target {
                 let there = work.there.as_ref().map(|_| work.mode);
-                work.mode = modes.map_or(PermissionMode::Plan, |modes| modes.of_work(there));
+                work.mode = modes.map_or(PermissionMode::Plan, |(modes, limit)| {
+                    modes.of_work(there, limit)
+                });
                 if !work.may_run() {
                     self.to_say
                         .push(Say::new(item.ask.clone(), Sentence::NotStarted));
@@ -427,6 +398,7 @@ impl Discord {
         if self.level(id, started.ask.asker) != Level::Work {
             return Err(Refused::MayNotStart);
         }
+        self.check_mode(channel, started.ask.asker, &started.work)?;
         match channel.shares(&started.work) {
             true => Ok((id, started)),
             false => Err(Refused::Folder(
@@ -552,9 +524,20 @@ impl Bots {
         })
     }
 
-    /// Whether `work`, which waited for its yes, may still start for
-    /// `channel`; if not, another try can't help.
-    pub(crate) async fn may_start(&self, channel: ChannelId, work: &Work) -> Result<(), Refused> {
+    /// Whether `work`, which `asker` wants and which waited for its yes, may
+    /// still start for `channel`; if not, another try can't help.
+    pub(crate) async fn may_start(
+        &self,
+        channel: ChannelId,
+        asker: AccountId,
+        work: &Work,
+    ) -> Result<(), Refused> {
+        {
+            let state = self.state();
+            let discord = state.record.discord()?;
+            let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
+            discord.check_mode(added, asker, work)?;
+        }
         if let Some(there) = &work.there {
             return self.may_work_there(channel, &there.machine, &work.folder);
         }
@@ -567,16 +550,19 @@ impl Bots {
     /// Whether the work of `session`, which has not been told it, may still
     /// start: a yes can wait for long until a linked machine is there.
     pub(crate) async fn may_still_start(&self, session: &str) -> Result<(), Refused> {
-        let (channel, work) = self.still_allowed(session)?;
-        self.may_start(channel, &work).await
+        let (channel, asker, work) = self.still_allowed(session)?;
+        self.may_start(channel, asker, &work).await
     }
 
-    /// The work of `session`, for its channel, if whoever asked for it may
-    /// still start some there, in that folder, and nobody had it stopped.
-    pub(crate) fn still_allowed(&self, session: &str) -> Result<(ChannelId, Work), Refused> {
+    /// The work of `session`, for its channel and asker, who may still start
+    /// some there, in that folder and mode, and nobody had it stopped.
+    pub(crate) fn still_allowed(
+        &self,
+        session: &str,
+    ) -> Result<(ChannelId, AccountId, Work), Refused> {
         let state = self.state();
         let (channel, started) = state.record.discord()?.allowed(session)?;
-        Ok((channel, started.work.clone()))
+        Ok((channel, started.ask.asker, started.work.clone()))
     }
 
     /// Whether the first turn of the work of `session`, on this machine, may

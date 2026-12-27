@@ -141,7 +141,11 @@ pub(crate) async fn link_for_work(
     };
     match there.work {
         BotLinkedWork::Possible { mode: now } if !still_runs(mode, now) => {
-            let why = format!("{} can't run this in Auto any more", machine.name);
+            let why = format!(
+                "{} can't run this in {} any more",
+                machine.name,
+                mode.label()
+            );
             Err(NoStart::NotThere(why))
         }
         BotLinkedWork::Possible { .. } => link_to(&machine.id).map_err(NoStart::NoAnswer),
@@ -150,9 +154,10 @@ pub(crate) async fn link_for_work(
 }
 
 /// Whether work approved in `mode` may start on a machine that says `now` of
-/// it. Its sessions could open in Auto even without a classifier.
+/// it. Only one that said Auto got work looser than Supervised, and its
+/// sessions could open so even where it would say Supervised now.
 fn still_runs(mode: PermissionMode, now: rho_protocol::PermissionMode) -> bool {
-    mode != PermissionMode::Auto || now == mode.into()
+    mode == PermissionMode::Supervised || now == PermissionMode::Auto.into()
 }
 
 /// Why no work can start in `folder` on `machine`, which says `work` of it.
