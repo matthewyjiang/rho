@@ -41,6 +41,7 @@ The chat is where you work with the bot without adding noise to a channel. It is
 
 - The count is of the messages other accounts wrote, yours included, that the bot read there: each @ it answered and what was written before it. Its own posts don't count.
 - Where nobody @s the bot, it reads nothing, so a conversation without it gives no line.
+- Only a message that starts a turn brings the line. One you send while the bot still works here joins that turn without it, and the count waits for your next message.
 - The line has no text of the messages. It gives nobody a permission, starts no turn and posts nothing. It stays in the conversation the bot sees, but Rho UI and the terminal don't show it.
 - In a channel only your @ brings the line, nobody else's. The bot is told not to bring this chat up there by itself, but nothing enforces that.
 - It holds over a restart, and each bot has its own.

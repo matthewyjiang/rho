@@ -54,7 +54,9 @@ impl Bots {
                 let unread = talk.unread.get_or_insert(Unread { from, messages: 0 });
                 unread.messages += brings.messages;
                 talk.has_read(brings.place, brings.read);
-                // It may have gone on again since the prompt was made.
+                // One that didn't say so leaves it to the next. After one that
+                // did, the session looks the chat up later than this, so finds
+                // what the owner wrote there meanwhile too.
                 talk.chat_moved &= !brings.chat_moved;
             }
         });
