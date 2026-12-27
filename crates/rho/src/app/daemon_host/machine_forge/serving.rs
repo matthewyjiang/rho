@@ -4,11 +4,13 @@ use std::{path::PathBuf, sync::Arc};
 
 use futures_util::future::BoxFuture;
 use rho_protocol::{
-    methods::{ForgePullRequestAction, ForgeSource, ListedForge, PullRequestId},
+    methods::{
+        ForgePullRequestAction, ForgeSource, ListedForge, PullRequestArtifact, PullRequestId,
+    },
     ErrorCode, RpcError,
 };
 
-use super::{act, diff, failed, gh_command, status::find, Machine};
+use super::{act, artifacts, diff, failed, gh_command, status::find, Machine};
 pub(super) use crate::app::pull_requests::ForgeLogin as Login;
 use crate::{
     app::pull_requests::{
@@ -91,6 +93,17 @@ impl MachineForge for GhCli {
             diff::github::read(&gh, &login.environment, pr, limit)
                 .await
                 .map(Some)
+        })
+    }
+
+    fn artifacts<'a>(
+        &'a self,
+        login: &'a Login,
+        pr: &'a PullRequestId,
+    ) -> BoxFuture<'a, Result<Vec<PullRequestArtifact>, RpcError>> {
+        Box::pin(async move {
+            let gh = login.locate(self.program.clone(), &pr.host).await?;
+            artifacts::read(&gh, &login.environment, pr).await
         })
     }
 

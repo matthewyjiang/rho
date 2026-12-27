@@ -73,10 +73,10 @@ pub(in crate::app::daemon_host::machine_forge) async fn read(
 }
 
 /// `gh api` on one pull request's repository.
-struct Api<'a> {
-    gh: &'a Path,
-    environment: &'a ClientEnvironment,
-    pull_request: &'a PullRequestId,
+pub(in crate::app::daemon_host::machine_forge) struct Api<'a> {
+    pub(in crate::app::daemon_host::machine_forge) gh: &'a Path,
+    pub(in crate::app::daemon_host::machine_forge) environment: &'a ClientEnvironment,
+    pub(in crate::app::daemon_host::machine_forge) pull_request: &'a PullRequestId,
 }
 
 impl Api<'_> {
@@ -93,7 +93,11 @@ impl Api<'_> {
         command
     }
 
-    async fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, RpcError> {
+    /// What `gh api` of `path` in the repository answers.
+    pub(in crate::app::daemon_host::machine_forge) async fn json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<T, RpcError> {
         let output = supervised_output(&mut self.command(path)).await;
         let output = output.map_err(|error| self.unstarted(&error))?;
         if !output.status.success() {

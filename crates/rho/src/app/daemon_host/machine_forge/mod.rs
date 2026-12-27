@@ -1,7 +1,7 @@
 //! The `rho/forge/*` host calls on the daemon's machine (`docs/protocol.md`,
 //! "Source control forges"): listing its forges, acting on a pull request,
-//! reading what one changes, and fetching a forge's pictures, and the
-//! earlier check of `gh` alone.
+//! reading what one changes and its artifacts, and fetching a forge's
+//! pictures, and the earlier check of `gh` alone.
 //! Which forge serves a host is the pull request service's to say
 //! (`ForgeRegistry`). Each call runs `gh` with the login environment, never
 //! letting it prompt, or the host's adapter (`pull_requests::adapter`), within [`FORGE_DEADLINE_SECS`] in all, and is logged
@@ -9,16 +9,17 @@
 //! never a URL's query, a comment's text, a patch or a token.
 //!
 //! This module answers the calls and keeps how `gh` runs; `list`, `status`,
-//! `act`, `diff` and `fetch` do the work, and `serving` finds what serves a
-//! pull request's host for `act` and `diff`.
+//! `act`, `diff`, `artifacts` and `fetch` do the work, and `serving` finds
+//! what serves a pull request's host for `act`, `diff` and `artifacts`.
 
 use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
     methods::{
-        ForgeActParams, ForgeActResponse, ForgeDiff, ForgeDiffParams, ForgeFetchParams,
-        ForgeFetchResponse, ForgeListParams, ForgeListResponse, ForgePullRequestActParams,
-        ForgePullRequestActResponse, ForgeStatusParams, GhStatus, FORGE_DEADLINE_SECS,
+        ForgeActParams, ForgeActResponse, ForgeArtifactsParams, ForgeArtifactsResponse, ForgeDiff,
+        ForgeDiffParams, ForgeFetchParams, ForgeFetchResponse, ForgeListParams, ForgeListResponse,
+        ForgePullRequestActParams, ForgePullRequestActResponse, ForgeStatusParams, GhStatus,
+        FORGE_DEADLINE_SECS,
     },
     Caller, ClientEnvironment, ForgeService, RpcError,
 };
@@ -35,6 +36,7 @@ use crate::{
 };
 
 mod act;
+mod artifacts;
 mod diff;
 mod fetch;
 mod list;
@@ -68,6 +70,15 @@ impl ForgeService for Machine {
     /// Answered in `diff.rs`.
     async fn diff(&self, caller: Caller, params: ForgeDiffParams) -> Result<ForgeDiff, RpcError> {
         diff::diff(self, caller, params).await
+    }
+
+    /// Answered in `artifacts.rs`.
+    async fn artifacts(
+        &self,
+        caller: Caller,
+        params: ForgeArtifactsParams,
+    ) -> Result<ForgeArtifactsResponse, RpcError> {
+        artifacts::artifacts(self, caller, params).await
     }
 
     /// Answered in `status.rs`.

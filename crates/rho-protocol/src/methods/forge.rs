@@ -1,8 +1,8 @@
 //! A person's frontend using the source control forges of the daemon's
 //! machine: which there are and whether each works ([`FORGE_LIST`]), acting
 //! on a pull request through its host's forge ([`FORGE_ACT`]), reading what
-//! one changes ([`FORGE_DIFF`]), and fetching a forge's pictures
-//! ([`FORGE_FETCH`]). A daemon that serves the first two names
+//! one changes ([`FORGE_DIFF`]) and its artifacts ([`FORGE_ARTIFACTS`]), and
+//! fetching a forge's pictures ([`FORGE_FETCH`]). A daemon that serves the first two names
 //! [`super::DaemonFeature::Forges`], and one that serves the third
 //! [`super::DaemonFeature::ForgeDiff`].
 //!
@@ -36,6 +36,11 @@ pub const FORGE_LIST: &str = "rho/forge/list";
 pub const FORGE_ACT: &str = "rho/forge/act";
 /// Read what a pull request changes, through the forge that serves its host.
 pub const FORGE_DIFF: &str = "rho/forge/diff";
+/// List a pull request's artifacts: the reports people and tools attach to
+/// it, as in GitHub's Artifacts tab. An earlier daemon answers
+/// [`crate::ErrorCode::MethodNotFound`]: a client shows none, as when the
+/// forge fails.
+pub const FORGE_ARTIFACTS: &str = "rho/forge/artifacts";
 /// Find `gh`, and say whether it runs and which accounts it is signed in to.
 ///
 /// # Next major
@@ -396,6 +401,79 @@ pub enum LeftOutWhy {
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
     Unknown,
+}
+
+/// Params of [`FORGE_ARTIFACTS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeArtifactsParams {
+    /// The pull request, whose host says which forge reads it.
+    pub pull_request: PullRequestId,
+}
+
+impl ForgeArtifactsParams {
+    pub fn new(pull_request: PullRequestId) -> Self {
+        Self { pull_request }
+    }
+}
+
+/// Result of [`FORGE_ARTIFACTS`]. When the forge fails, or none serves the
+/// pull request's host, the call gets [`crate::ErrorCode::HostCallFailed`]
+/// saying why, for people. Artifacts too long for one message get
+/// [`crate::ErrorCode::InternalError`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeArtifactsResponse {
+    /// In the forge's order, those of earlier commits among them: at most the
+    /// first 100. Empty for a forge that has no artifacts.
+    pub artifacts: Vec<PullRequestArtifact>,
+}
+
+impl ForgeArtifactsResponse {
+    pub fn new(artifacts: Vec<PullRequestArtifact>) -> Self {
+        Self { artifacts }
+    }
+}
+
+/// The newest version of one artifact of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PullRequestArtifact {
+    /// Two people's artifacts may have the same one.
+    pub name: String,
+    /// Its page on the forge, which no other artifact has.
+    pub url: String,
+    /// The commit it was made for. Absent when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_oid: Option<String>,
+    /// Its Markdown. Absent for one of another kind, such as an HTML
+    /// document, which only its page shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+impl PullRequestArtifact {
+    /// One that names no commit and has no Markdown.
+    pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: url.into(),
+            commit_oid: None,
+            body: None,
+        }
+    }
+
+    /// The same artifact, made for `commit_oid` if it names one.
+    #[must_use]
+    pub fn with_commit_oid(self, commit_oid: Option<String>) -> Self {
+        Self { commit_oid, ..self }
+    }
+
+    /// The same artifact, with its Markdown if it has any.
+    #[must_use]
+    pub fn with_body(self, body: Option<String>) -> Self {
+        Self { body, ..self }
+    }
 }
 
 /// Params of [`FORGE_STATUS`].
