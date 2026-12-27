@@ -189,6 +189,7 @@ fn an_action_whose_call_stopped_waiting_is_kept_for_a_turn() {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
             answers: vec![merge()],
+            settles: Vec::new(),
         }]
     );
 }
@@ -260,6 +261,7 @@ async fn a_waiting_call_gets_the_next_action_on_a_surface_already_shown() {
                 surface: "s".to_owned(),
                 action: pressed("s", &button, "merge")["action"].clone(),
                 answers: vec![merge()],
+                settles: Vec::new(),
             }),
             Vec::new(),
         )
@@ -286,6 +288,7 @@ fn an_action_a_cancelled_call_already_had_is_kept_for_a_turn() {
             surface: "s".to_owned(),
             action: pressed("s", &button, "merge")["action"].clone(),
             answers: vec![merge()],
+            settles: Vec::new(),
         }]
     );
 }

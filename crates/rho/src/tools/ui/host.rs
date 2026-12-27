@@ -149,6 +149,9 @@ pub(crate) struct SurfaceAction {
     pub(crate) action: Value,
     /// What it answers, as the transcript shows it.
     pub(crate) answers: Vec<SurfaceAnswer>,
+    /// The marked parts it answers, found once as it arrives: the surface
+    /// may change before a turn takes it.
+    pub(crate) settles: Vec<WaitingItemId>,
 }
 
 /// A session's surfaces, shared by its `ui` tool, its replay and its host.
@@ -372,8 +375,8 @@ impl SurfaceHost {
     ) -> Result<(), String> {
         let mut state = self.state();
         let (shown, mut action) = state.checked_action(surface, message)?;
-        let answers = answers(shown, &action);
-        state.answered(surface, &action);
+        let (answers, origin) = answers(shown, &action);
+        let settles = state.answered(surface, &action, &origin);
         if let Some(data_model) = data_model {
             action.insert("dataModel".to_owned(), data_model);
         }
@@ -381,6 +384,7 @@ impl SurfaceHost {
             surface: surface.to_owned(),
             action: Value::Object(action),
             answers,
+            settles,
         };
         let waiting = state.waiting.remove(surface);
         state.tell(Found::New);

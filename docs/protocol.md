@@ -1241,7 +1241,7 @@ An agent can leave a question on a [surface](#surfaces) and end its turn, so the
 `waiting` is absent while nothing waits, for other kinds of job, and from an earlier daemon.
 
 - **What counts** is what the surfaces show. A marked part that an update no longer reaches from `root`, or that loses its mark, stops counting.
-- **Acting on a part** stops it counting at once, for the innermost marked part around the control. If the turn that took the action ends with the part still marked, it counts again.
+- **Answering a part** stops it counting at once. An action answers the innermost marked part around its button, and the one around each filled-in control whose value its event carries, so one shared button can answer several parts. The part of a control sent empty keeps counting unless the button stands in it, and so does one whose value could have come from elsewhere too. Values that only `data_model` carries answer no part. If the turn that took the action ends with an answered part still marked, it counts again.
 - **`newest_at_ms` only goes up**, also when the clock is set back. It stays when a surface is written again, a part comes back under its id, one counts again, the session reloads or the daemon restarts. A client that alerts a person does so once for each value it has not seen.
 - **It outlives the session's load** and the daemon, so a client needs no attach to read it. A rewind counts what is left. A fork starts with none, since it shows nothing of the conversation it came from.
 - **It holds nothing.** Unlike an open request in `live.inputs`, it does not make the session wait: prompt, snooze or delete it as any other.

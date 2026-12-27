@@ -4,11 +4,11 @@
 //!
 //! It is counted from the surfaces as they are, never kept apart from them,
 //! so an item goes with the part that shows it. All that is kept is what
-//! the person answered: acting inside a part answers it at once, until the
-//! turn that took the action ends. If the part is still there then, it
-//! waits again. The session's job hears every count ([`SurfaceHost::follow`])
-//! and knows which items are new (`app::daemon_host::jobs`'s
-//! `registry_waiting.rs`).
+//! the person answered: an action answers the part its button stands in and
+//! those whose controls it sends filled in, at once, until the turn that
+//! took the action ends. If a part is still there then, it waits again. The
+//! session's job hears every count ([`SurfaceHost::follow`]) and knows which
+//! items are new (`app::daemon_host::jobs`'s `registry_waiting.rs`).
 
 use std::collections::HashSet;
 
@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{children, State, SurfaceHost, MAX_RESOLVED};
+use super::{
+    super::answers::{Origin, Place},
+    children, State, SurfaceHost, MAX_RESOLVED,
+};
 
 /// The component of [`Catalog::rho`] an agent marks as waiting, with its
 /// `waits`.
@@ -101,9 +104,9 @@ impl Marks {
 /// A marked part of a surface.
 struct Part {
     item: WaitingItem,
-    /// The ids of the components in it, its own included, but not of those
-    /// in a marked part inside it.
-    holds: HashSet<String>,
+    /// The components in it, itself included, but not those in a marked part
+    /// inside it.
+    holds: HashSet<Place>,
 }
 
 impl SurfaceHost {
@@ -139,17 +142,7 @@ impl SurfaceHost {
         let untaken: HashSet<WaitingItemId> = state
             .actions
             .iter()
-            .filter_map(|action| {
-                let source = source_of(action.action.as_object()?)?;
-                Some(
-                    state
-                        .parts(&action.surface)
-                        .into_iter()
-                        .filter(move |part| part.holds.contains(source)),
-                )
-            })
-            .flatten()
-            .map(|part| part.item.id)
+            .flat_map(|action| action.settles.iter().cloned())
             .collect();
         state.marks.answered.retain(|id| untaken.contains(id));
         state.tell(Found::New);
@@ -157,21 +150,46 @@ impl SurfaceHost {
 }
 
 impl State {
-    /// The person did `action` on `surface`: the innermost marked part
-    /// around the component that sent it is answered. An action does not
-    /// say which item of a template it came from, so there the first that
-    /// still waits is taken for it: the count is right, and all of them are
-    /// looked at again as the turn ends.
-    pub(super) fn answered(&mut self, surface: &str, action: &Map<String, Value>) {
-        let Some(source) = source_of(action) else {
-            return;
+    /// The person did `action` on `surface`, whose answers came from
+    /// `origin`. Answers, and returns, the innermost marked part around the
+    /// button, and around each control that gave an answer, unless that
+    /// answer could have come from elsewhere too.
+    ///
+    /// When the action does not say which item of a template its button
+    /// stands in, the first that still waits is taken for it: the count is
+    /// right, and all of them are looked at again as the turn ends.
+    pub(super) fn answered(
+        &mut self,
+        surface: &str,
+        action: &Map<String, Value>,
+        origin: &Origin,
+    ) -> Vec<WaitingItemId> {
+        let parts = self.parts(surface);
+        let mut settles = Vec::new();
+        for places in &origin.controls {
+            let holds = |part: &&Part| places.iter().any(|place| part.holds.contains(place));
+            let mut holders = parts.iter().filter(holds);
+            let Some(part) = holders.next() else {
+                continue;
+            };
+            let only = holders.next().is_none();
+            if only && places.iter().all(|place| part.holds.contains(place)) {
+                settles.push(part.item.id.clone());
+            }
+        }
+        let around = |part: &&Part| match &origin.button {
+            Some(button) => part.holds.contains(button),
+            None => source_of(action)
+                .is_some_and(|source| part.holds.iter().any(|(id, _)| id == source)),
         };
-        let answered = self.parts(surface).into_iter().find(|part| {
-            part.holds.contains(source) && !self.marks.answered.contains(&part.item.id)
-        });
-        self.marks
-            .answered
-            .extend(answered.map(|part| part.item.id));
+        let mut waiting = parts.iter().filter(around);
+        let own = waiting
+            .find(|part| !self.marks.answered.contains(&part.item.id))
+            // Answered before, by an action whose turn may end first.
+            .or_else(|| parts.iter().find(around));
+        settles.extend(own.map(|part| part.item.id.clone()));
+        self.marks.answered.extend(settles.iter().cloned());
+        settles
     }
 
     pub(super) fn tell(&self, found: Found) {
@@ -242,7 +260,7 @@ impl State {
                 }));
             }
             if let Some(part) = within {
-                parts[part].holds.insert(id);
+                parts[part].holds.insert((id, scope));
             }
             let mut inside = Vec::new();
             for property in component.properties.values() {
