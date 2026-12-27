@@ -125,7 +125,7 @@ impl Surfaces {
                     local.sections.insert(target.clone(), true);
                 }
                 "Modal" => {
-                    local.selections.insert(target.clone(), 1);
+                    local.selections.insert(target.clone(), /*open*/ 1);
                 }
                 "Tabs" => {
                     let next = destination.path.get(i + 1)?;
