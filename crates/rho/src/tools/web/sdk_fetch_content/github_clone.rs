@@ -5,7 +5,6 @@ use rho_sdk::{
     CapabilityRequest, ExecutableSelection, NetworkTarget, ProcessEnvironment, ProcessExecution,
     ProcessInvocation, ProcessOutputLimits,
 };
-use tokio::process::Command;
 
 use super::{authorize, capability_source, map_app_tool_error};
 use crate::tools::web::{fetch::github, storage::WebAccessStore};
@@ -176,7 +175,7 @@ async fn run_process(
             "fetch_content received an unsupported process plan",
         ));
     };
-    let mut command = Command::new(executable);
+    let mut command = rho_tools::program_command(executable, execution);
     command
         .args(arguments)
         .current_dir(execution.working_directory())

@@ -45,7 +45,8 @@ pub use search_summary::{parse_search_summary, SearchSummary};
 mod seen_files;
 mod shell_process;
 pub use shell_process::{
-    login_shell_script, parent_path_for, parse_shell_content, ShellContent, PARENT_PATH_VAR,
+    login_shell_script, parent_path_for, parse_shell_content, program_command, ShellContent,
+    PARENT_PATH_VAR,
 };
 mod file_mutation;
 #[doc(hidden)]

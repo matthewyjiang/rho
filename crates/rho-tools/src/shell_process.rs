@@ -428,7 +428,7 @@ fn joined(head: &[u8], tail: &StreamTail) -> String {
 /// A command for `executable` as the child will find it: on the `PATH` its
 /// environment gives it, found here so std can start it with `posix_spawn`
 /// rather than fork ([`crate::process_session::program_on_path`]).
-fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
+pub fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
     #[cfg(unix)]
     {
         let path = crate::process_env::process_variable(execution.environment(), "PATH");
