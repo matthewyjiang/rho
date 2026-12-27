@@ -44,18 +44,18 @@ pub(crate) async fn listen() -> Result<MeshListenResponse, ListenFailed> {
 /// log, when the installed bridge cannot be read.
 #[cfg(any(target_os = "macos", windows))]
 async fn firewall_warning() -> Option<String> {
-    use super::{setup::bridge_service, setup_service::Installed};
+    use super::setup::{bridge_service, pair_with};
 
-    let installed = match bridge_service().and_then(|(service, _)| Installed::of(&service)) {
-        Ok(installed) => installed,
+    let service = match bridge_service() {
+        Ok((service, _)) => service,
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), "could not read the bridge's service for the firewall check");
             return None;
         }
     };
-    let listen = installed.pair_with().ok()?.listen;
+    let listen = pair_with(&service).ok()?.listen;
     #[cfg(target_os = "macos")]
-    let program = installed.program()?;
+    let program = super::setup::installed_rho().ok()?;
     #[cfg(target_os = "macos")]
     let warning = super::macos_firewall::bridge_warning(&program, listen.ip());
     #[cfg(windows)]
@@ -144,11 +144,11 @@ mod with_service_manager {
         app::daemon_http::{
             self_check::{self, Check, Serving, PROBE_TIMEOUT},
             setup::{
-                bridge_service, install, keep_running_after_logout, keyring_warning, plan,
-                service_spec, InstallFailed, Linger, Listen,
+                bridge_service, keep_running_after_logout, keyring_warning, pair_with, plan,
+                run_blocking, turn_on, InstallFailed, Linger, Listen,
             },
             setup_overlay::find_overlay,
-            setup_service::{self, Installed, NoPairWith, PairWith, Unpairable},
+            setup_service::{self, NoPairWith, PairWith, Unpairable},
         },
         daemon::ServiceFiles,
     };
@@ -168,7 +168,7 @@ mod with_service_manager {
         let refused_at = |refusal: fn(String) -> ListenRefusal| {
             ListenFailed::Refused(refusal(service.definition.display().to_string()))
         };
-        match Installed::of(&service)?.pair_with() {
+        match pair_with(&service) {
             Ok(PairWith { url, listen }) => {
                 // Its overlay's address went, as when Tailscale is down: no
                 // bridge serves there, and starting it would only wait out
@@ -195,13 +195,14 @@ mod with_service_manager {
                     };
                 }
                 let starting = service.clone();
-                run_blocking(move || starting.start().map_err(anyhow::Error::from))
+                run_blocking(move || Ok(starting.start()?))
                     .await
                     .map_err(not_started)?;
-                once_started(&service, &home, &rho_home, listen, url).await
+                let serving = started(&service, &home, &rho_home, listen).await?;
+                answer(&service, serving, url).await
             }
             Err(NoPairWith::Unpairable(Unpairable::NotInstalled)) => {
-                install_on_overlay(&service, &home, &rho_home).await
+                install_on_overlay(&service, &home).await
             }
             Err(NoPairWith::Unpairable(Unpairable::ByHand)) => {
                 Err(refused_at(|path| ListenRefusal::SavedByHand { path }))
@@ -209,13 +210,7 @@ mod with_service_manager {
             Err(NoPairWith::Unpairable(Unpairable::Unrecorded)) => {
                 Err(refused_at(|path| ListenRefusal::SetUpByEarlierRho { path }))
             }
-            Err(NoPairWith::Unreadable(error)) => {
-                tracing::warn!(
-                    error = %format!("{error:#}"),
-                    "could not read the bridge's setup record"
-                );
-                Err(refused_at(|path| ListenRefusal::SetUpByEarlierRho { path }))
-            }
+            Err(NoPairWith::Unreadable(error)) => Err(ListenFailed::Failed(error)),
         }
     }
 
@@ -224,17 +219,14 @@ mod with_service_manager {
     async fn install_on_overlay(
         service: &ServiceFiles,
         home: &Path,
-        rho_home: &Path,
     ) -> Result<MeshListenResponse, ListenFailed> {
         let overlay = find_overlay()
             .await
             .map_err(|why| ListenFailed::Refused(ListenRefusal::NoOverlayAddress { why }))?;
         let plan = plan(Listen::Overlay, Some(Ok(overlay)), &[])?;
-        let text = setup_service::render(service, &service_spec(&plan, None)?, home)?;
-        let installing = service.clone();
-        let listen = plan.listen;
-        run_blocking(move || {
-            install(&installing, &text, listen).map_err(|failed| match failed {
+        let serving = turn_on(service, home, &plan, /*store*/ None)
+            .await
+            .map_err(|failed| match failed {
                 InstallFailed::ByHand(path) => ListenFailed::Refused(ListenRefusal::SavedByHand {
                     path: path.display().to_string(),
                 }),
@@ -243,25 +235,19 @@ mod with_service_manager {
                         address: address.to_string(),
                     })
                 }
-                InstallFailed::Unreadable(error) => ListenFailed::Failed(error),
-                InstallFailed::NotStarted(error) => not_started(error),
-            })
-        })
-        .await?;
-        once_started(service, home, rho_home, plan.listen, plan.url).await
+                InstallFailed::AddressGone(listen) => address_gone(listen),
+                failed => not_started(failed),
+            })?;
+        answer(service, serving, plan.url).await
     }
 
-    /// The answer once the service manager started the bridge `service`,
-    /// reached at `url`: when it serves on `listen`, with what keeps it
-    /// running and whether this machine reaches it.
-    async fn once_started(
+    /// The answer for the bridge this call started, now `serving` at `url`:
+    /// what keeps it running and whether this machine reaches it.
+    async fn answer(
         service: &ServiceFiles,
-        home: &Path,
-        rho_home: &Path,
-        listen: SocketAddr,
+        serving: Serving,
         url: BridgeUrl,
     ) -> Result<MeshListenResponse, ListenFailed> {
-        let serving = started(service, home, rho_home, listen).await?;
         let mut notes = keep_running(service).await?;
         notes.extend(serving.unreached.map(|unreached| unreached.to_string()));
         Ok(MeshListenResponse::started(url.to_string()).with_notes(notes))
@@ -271,7 +257,7 @@ mod with_service_manager {
     /// boot, as setup does: what a person should know about it.
     async fn keep_running(service: &ServiceFiles) -> Result<Vec<String>, ListenFailed> {
         let keeping = service.clone();
-        run_blocking(move || {
+        let notes = run_blocking(move || {
             let linger = keep_running_after_logout(&keeping);
             if let Linger::Off(error) = &linger {
                 tracing::warn!(%error, "could not turn on systemd linger for the bridge");
@@ -282,9 +268,13 @@ mod with_service_manager {
                 tracing::warn!(error = %format!("{error:#}"), "could not read the credential store setting");
                 None
             });
-            Ok(linger.note().into_iter().chain(keyring.map(str::to_owned)).collect())
-        })
-        .await
+            Ok(linger
+                .note()
+                .into_iter()
+                .chain(keyring.map(str::to_owned))
+                .collect())
+        });
+        Ok(notes.await?)
     }
 
     /// Waits until the bridge `service` started serves on `listen`, at
@@ -317,15 +307,5 @@ mod with_service_manager {
         ListenFailed::Refused(ListenRefusal::NotStarted {
             why: format!("{:#}", error.into()),
         })
-    }
-
-    /// Runs `work`, which asks the service manager and waits for it, off
-    /// the async workers.
-    async fn run_blocking<T: Send + 'static, E: From<anyhow::Error> + Send + 'static>(
-        work: impl FnOnce() -> Result<T, E> + Send + 'static,
-    ) -> Result<T, E> {
-        tokio::task::spawn_blocking(work)
-            .await
-            .map_err(|error| E::from(anyhow::Error::from(error)))?
     }
 }

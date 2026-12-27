@@ -16,11 +16,14 @@ use super::record::ListenRecord;
 /// Why nobody of a kind is let in now, if so.
 pub(super) type Refusing = watch::Receiver<Option<String>>;
 
+/// How listening goes on the addresses the record names by now, if it does.
+pub(in crate::app) type NetworkNow = watch::Receiver<Option<Arc<NetworkState>>>;
+
 /// How listening goes.
 pub(in crate::app) struct NetworkState {
     pub(super) addresses: Vec<Arc<AddressState>>,
     /// What keeps every address from listening, known from the start.
-    problem: Option<String>,
+    pub(super) problem: Option<String>,
     /// Set once the addresses are served.
     served: OnceLock<Served>,
     /// The store the daemon's own MCP server reads, where it runs one: never

@@ -30,20 +30,7 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
     let control = DaemonControl::new();
     let environment = ClientEnvironment::of_this_process();
     let dir = crate::paths::rho_dir()?.join(watch::DIR);
-    if args
-        .name
-        .as_ref()
-        .is_some_and(|name| name.trim().is_empty())
-    {
-        anyhow::bail!("--name must not be empty");
-    }
-    let terms = Settings {
-        name: args.name.clone(),
-        max_sessions: args.max_sessions,
-        max_depth: args.max_depth,
-        max_watches: args.max_watches,
-    }
-    .resolve(cli.config.clone());
+    let terms = settings(args)?.resolve(cli.config.clone());
     match args.http {
         None => {
             let context = CallerContext::from_env(|name| std::env::var_os(name))?;
@@ -78,6 +65,21 @@ pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Res
             .await
         }
     }
+}
+
+/// What `args` set a server to.
+pub(super) fn settings(args: &McpServeArgs) -> anyhow::Result<Settings> {
+    let unnamed = args
+        .name
+        .as_ref()
+        .is_some_and(|name| name.trim().is_empty());
+    anyhow::ensure!(!unnamed, "--name must not be empty");
+    Ok(Settings {
+        name: args.name.clone(),
+        max_sessions: args.max_sessions,
+        max_depth: args.max_depth,
+        max_watches: args.max_watches,
+    })
 }
 
 /// How this server upgrades in place: its executable, re-executed with the

@@ -125,6 +125,35 @@ async fn channel_writers_keep_their_avatars() {
     }
 }
 
+// Covers: another account, a webhook or a bot shown as the bot's owner, or the
+// owner shown as anyone, in the backlog or as the asker.
+// Owner: runtime contract
+#[tokio::test]
+async fn only_the_owners_own_account_is_marked_as_the_owner() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    fake.wrote(201, OWNER, CHANNEL, "theirs");
+    fake.wrote(202, MALLORY, CHANNEL, "same name");
+    fake.wrote(203, OWNER, CHANNEL, "webhook");
+    fake.wrote(204, OWNER, CHANNEL, "bot");
+    fake.at(205, OWNER, CHANNEL);
+    {
+        let mut world = fake.world();
+        let messages = world.messages.get_mut(&CHANNEL).unwrap();
+        // The newest first.
+        messages[3]["author"]["username"] = json!("matt");
+        messages[2]["webhook_id"] = json!("42");
+        messages[1]["author"]["bot"] = json!(true);
+    }
+    let ask = ask(205, /*thread*/ None, OWNER, Level::Work);
+    let turn = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
+    let MessageOrigin::Discord { messages, .. } = turn.origin else {
+        panic!("not from Discord")
+    };
+    let owners: Vec<_> = messages.iter().map(|message| message.owner).collect();
+    assert_eq!(owners, [true, false, false, false, true]);
+}
+
 // Covers: a turn that reads messages twice, more than it may, or without a
 // word that some are missing; and what the bot's session sent shown again to
 // people, or what Rho itself said there not at all
@@ -157,7 +186,11 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
         ("matt", "three"),
         ("john", "@matt-rho look"),
     ];
-    let messages = messages.map(|(name, text)| DiscordMessage::new(name, text, /*bot*/ false));
+    let messages = messages.map(|(name, text)| {
+        let mut message = DiscordMessage::new(name, text, /*bot*/ false);
+        message.owner = name == "matt";
+        message
+    });
     let older_left_out = false;
     let expected = MessageOrigin::discord("3", "john", "agents", messages.into(), older_left_out);
     assert_eq!(shown, expected);

@@ -151,6 +151,10 @@ pub struct DiscordMessage {
     /// Whether a bot wrote it, or a webhook, which takes any name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
+    /// Whether the bot's owner wrote it, by account, as names can be shared.
+    /// For display alone: it grants nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner: bool,
     /// The writer's global Discord CDN picture, also a fallback if the server picture fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
@@ -165,6 +169,7 @@ impl DiscordMessage {
             name: name.into(),
             text: text.into(),
             bot,
+            owner: false,
             avatar_url: None,
             member_avatar_url: None,
         }
