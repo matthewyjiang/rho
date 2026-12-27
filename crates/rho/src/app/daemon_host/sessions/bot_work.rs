@@ -297,7 +297,7 @@ impl Sessions {
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                if bot.work_of(session).is_ok_and(|on| on.stop) {
+                if bot.work_ends(session) {
                     let id = parse_session(&wire::SessionId::new(session))?;
                     self.end_wakes(&id);
                     self.hold_queue_of(&id, /*problem*/ None);
@@ -313,9 +313,12 @@ impl Sessions {
             end => end?,
         };
         // The next daemon goes on with one that this one's stop ended.
-        if !self.stopping.is_cancelled() {
-            self.end_work(bot, session, end).await?;
+        if self.stopping.is_cancelled() {
+            bot.work_goes_on(session);
+            return Ok(());
         }
+        let recorded = self.end_work(bot, session, end).await;
+        recorded.inspect_err(|_| bot.work_goes_on(session))?;
         Ok(())
     }
 
@@ -490,7 +493,7 @@ impl Sessions {
                 return Ok(WorkEnd::no_longer(&why));
             }
         }
-        let stopped = bot.work_of(session).is_ok_and(|on| on.stop);
+        let stopped = bot.work_ends(session);
         let end = match self.end_of_work(&id, earlier) {
             // More of it was still to come.
             WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)

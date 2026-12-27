@@ -10,11 +10,12 @@ use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
     methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
-    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelsParams,
-    BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder,
-    BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval, BotRemovalParams,
-    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
-    DaemonIdentity, DaemonNotification, MeshListParams, Notifications, SecretValue, SessionId,
+    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelWebAccessParams,
+    BotChannelsParams, BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams,
+    BotFace, BotFolder, BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval,
+    BotRemovalParams, BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client,
+    ClientError, DaemonFeature, DaemonIdentity, DaemonNotification, MeshListParams, Notifications,
+    SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
@@ -87,6 +88,9 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
         BotCommand::Lead { .. } => Some("see or change a channel's lead"),
         BotCommand::Approval { what: Some(_), .. } => Some("change what needs approval"),
         BotCommand::Mode { mode: Some(_), .. } => Some("change the mode work runs in"),
+        BotCommand::Web {
+            allowed: Some(_), ..
+        } => Some("change web access"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
         BotCommand::Access {
             level: Some(BotLevelName::None) | None,
@@ -94,6 +98,7 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
         }
         | BotCommand::Approval { what: None, .. }
         | BotCommand::Mode { mode: None, .. }
+        | BotCommand::Web { allowed: None, .. }
         | BotCommand::CanRead { rm: true, .. }
         | BotCommand::Channel { command: None }
         | BotCommand::List
@@ -330,6 +335,22 @@ async fn ask(
         }
         BotCommand::Mode { channel, mode } => {
             println!("{}", mode::run(client, &channel, mode).await?);
+        }
+        BotCommand::Web { channel, allowed } => {
+            let mut channel = added(client, &channel).await?;
+            if let Some(allowed) = allowed {
+                let bot = client.id.clone().context(RESTART)?;
+                channel.web_access.with_context(|| {
+                    format!("the Rho that runs is older than this one; {RESTART}")
+                })?;
+                let params = BotChannelWebAccessParams::new(bot, &channel.id, allowed);
+                client
+                    .rpc
+                    .request::<methods::BotChannelSetWebAccess>(&params)
+                    .await?;
+                channel = added(client, &channel.id).await?;
+            }
+            println!("{}", web_line(&channel));
         }
         BotCommand::CanRead {
             channel,
@@ -925,6 +946,13 @@ fn summary(bot: Option<&Bot>, removal_waits: Option<&str>) -> String {
     text
 }
 
+fn web_line(channel: &BotChannel) -> &'static str {
+    match channel.web_access {
+        Some(true) => "Web access  on",
+        Some(false) | None => "Web access  off",
+    }
+}
+
 fn text_of(bot: &Bot) -> String {
     let Some(discord) = &bot.discord else {
         return format!("{}\n", bot.name);
@@ -955,6 +983,7 @@ fn text_of(bot: &Bot) -> String {
         text += &format!("  {}\n", can_read_line(channel));
         text += &format!("  {}\n", approval::line(channel));
         text += &format!("  {}\n", mode::line(channel));
+        text += &format!("  {}\n", web_line(channel));
     }
     text
 }

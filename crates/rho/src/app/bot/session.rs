@@ -534,6 +534,20 @@ impl ChannelSession {
         sent.map_err(not_sent)
     }
 
+    /// Whether the turn under way may use the web: only here is that decided,
+    /// for what its model is offered and for each call.
+    pub(crate) fn may_browse(&self) -> bool {
+        let asker = self.turn().asker.clone();
+        let is_allowed = {
+            let state = self.0.bots.state();
+            let discord = state.record.discord().ok();
+            discord
+                .and_then(|discord| discord.channels.get(&self.0.channel))
+                .is_some_and(|channel| channel.web_access)
+        };
+        is_allowed && self.may_post(&asker).is_ok()
+    }
+
     fn may_post(&self, asker: &Asker) -> Result<(), String> {
         if !self.is_current() {
             return Err("This session no longer answers in the channel.".to_owned());

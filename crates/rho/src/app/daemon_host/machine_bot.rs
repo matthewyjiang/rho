@@ -265,6 +265,16 @@ impl BotService for Machine {
         Ok(BotChangeResponse::default())
     }
 
+    async fn set_web_access(
+        &self,
+        params: rho_protocol::BotChannelWebAccessParams,
+    ) -> Result<BotChangeResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        bot.set_web_access(id(&params.channel)?, params.allowed)?;
+        Ok(BotChangeResponse::default())
+    }
+
     async fn set_can_read(
         &self,
         params: BotChannelCanReadParams,

@@ -7,8 +7,7 @@ use super::{
     commands,
     composer_buffer::ComposerEditKey,
     daemon_gate::SlashWord,
-    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
-    TurnPrompt,
+    ActivityPhase, App, ChatMedia, ComposerMode, InputSubmissionMode, PasteSegment, TurnPrompt,
 };
 
 /// A turn held until MCP servers and OpenAPI sources finish loading.
@@ -112,6 +111,7 @@ impl App {
         }
 
         if self.handle_pending_input_key(key) {
+            self.carry_out_pending_input_action().await;
             return Ok(());
         }
 
@@ -233,7 +233,7 @@ impl App {
     }
 
     async fn submit_inner(&mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
+        if self.submission_waits_for_attachments() || !self.may_send_message_box(terminal).await? {
             return Ok(());
         }
         let mut turn = TurnPrompt::standard(
@@ -368,12 +368,7 @@ impl App {
             return;
         };
         match origin {
-            HeldOrigin::Composer => self.restore_pending_prompt(QueuedPrompt {
-                prompt: turn.model,
-                display_prompt: turn.display,
-                paste_segments,
-                media,
-            }),
+            HeldOrigin::Composer => self.give_back_turn(turn, media, paste_segments),
             HeldOrigin::WorkflowHub => {}
         }
         if !self.held_turns.is_empty() {

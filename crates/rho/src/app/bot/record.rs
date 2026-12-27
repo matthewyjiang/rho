@@ -225,6 +225,7 @@ impl Channel {
             work_approval: Approval::default(),
             post_approval: Approval::default(),
             default_mode: DefaultMode::default(),
+            web_access: false,
             link: std::sync::Arc::new(()),
             name,
             server,
@@ -404,6 +405,9 @@ pub(super) struct Channel {
     pub(super) post_approval: Approval,
     #[serde(default)]
     pub(super) default_mode: DefaultMode,
+    /// Whether its session may search the web and read public pages.
+    #[serde(default)]
+    pub(super) web_access: bool,
     /// A fresh identity even when the same channel is removed and added again.
     #[serde(skip)]
     pub(super) link: std::sync::Arc<()>,
@@ -519,6 +523,7 @@ impl Discord {
                 channel.work_approval = Approval::default();
                 channel.post_approval = Approval::default();
                 channel.default_mode = DefaultMode::default();
+                channel.web_access = false;
                 channel.owes_nobody(before);
                 channel.end_talk();
             }

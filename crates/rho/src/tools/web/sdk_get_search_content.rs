@@ -5,18 +5,20 @@ use rho_sdk::tool::{
 };
 use rho_tools::tool::Tool as LegacyTool;
 
-use super::{adapters::GetSearchContentArgs, storage::WebAccessStore, GetSearchContent};
+use super::{adapters::GetSearchContentArgs, storage::WebAccessStore, Audience, GetSearchContent};
 
 pub(crate) struct SdkGetSearchContent {
     max_output_bytes: usize,
     inner: GetSearchContent,
+    audience: Audience,
 }
 
 impl SdkGetSearchContent {
-    pub(crate) fn new(max_output_bytes: usize, store: WebAccessStore) -> Self {
+    pub(crate) fn new(max_output_bytes: usize, store: WebAccessStore, audience: Audience) -> Self {
         Self {
             max_output_bytes,
             inner: GetSearchContent::new(store),
+            audience,
         }
     }
 
@@ -28,7 +30,7 @@ impl SdkGetSearchContent {
         if result.is_failure() {
             return Err(ToolError::new(ToolErrorKind::Execution, result.content));
         }
-        Ok(ToolOutput::text(result.content).metadata(metadata()))
+        Ok(ToolOutput::text(self.audience.shown(result.content)).metadata(metadata()))
     }
 }
 

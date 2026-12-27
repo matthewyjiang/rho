@@ -12,6 +12,7 @@ mod store;
 
 use std::{path::Path, sync::Arc};
 
+use rho_protocol::{IdempotencyKey, TurnId};
 use rho_providers::model::ImageContent;
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +65,33 @@ pub(crate) struct DraftMessage {
     /// The kind of `!` command `text` is, if it is one.
     #[serde(default)]
     pub(crate) shell: Option<DraftShell>,
+    #[serde(flatten)]
+    pub(crate) copies: DaemonCopies,
+}
+
+/// The messages a draft's text came from that the daemon may have too, and
+/// may run: before the text is sent, it is asked what became of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DaemonCopies {
+    /// The turns of queued messages, while the daemon has not said that they
+    /// left the session's queue.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) taken: Vec<TurnId>,
+    /// The keys of messages whose answer never came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unanswered: Vec<IdempotencyKey>,
+}
+
+impl DaemonCopies {
+    pub(crate) fn is_empty(&self) -> bool {
+        let Self { taken, unanswered } = self;
+        taken.is_empty() && unanswered.is_empty()
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.taken.extend(other.taken);
+        self.unanswered.extend(other.unanswered);
+    }
 }
 
 /// A collapsed paste: its marker's place in the text, in characters, and

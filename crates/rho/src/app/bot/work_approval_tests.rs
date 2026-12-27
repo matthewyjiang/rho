@@ -1,4 +1,5 @@
-//! The two approval settings of a channel: for work requests, and for posts.
+//! What the owner sets for a channel: the approval of work requests and of
+//! posts, and web access.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotChannel, BotChannelWorkApprovalParams, BotFace, BotLevel, BotWorkApproval};
@@ -183,4 +184,34 @@ async fn approval_is_independent_per_link_and_separate_from_levels() {
         assert!(setting.shown(&sibling).required);
         assert!(setting.of(&shown(&bot, OTHER)).unwrap().required);
     }
+}
+
+// Covers: web access that outlives an upgrade's or a restart's record, or the
+// link or the owner it was given for
+// Owner: bot channel lifecycle
+#[tokio::test]
+async fn web_access_is_off_until_given_and_ends_with_its_link_or_owner() {
+    let fake = Fake::start().await;
+    drop(fake.in_channel().await);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
+    let channel = &mut saved["bot"]["discord"]["channels"][CHANNEL.to_string()];
+    channel
+        .as_object_mut()
+        .unwrap()
+        .remove("web_access")
+        .unwrap();
+    std::fs::write(fake.file(), saved.to_string()).unwrap();
+    let bot = fake.bots();
+    let web = |bot: &Bots| shown(bot, CHANNEL).web_access.unwrap();
+    assert!(!web(&bot));
+    bot.set_web_access(CHANNEL, /*allowed*/ true).unwrap();
+    bot.read_app(&bot.api().await.unwrap()).await.unwrap();
+    assert!(web(&bot) && web(&fake.bots()));
+    fake.remove(&bot, Part::Channel(CHANNEL)).await;
+    bot.add_channel(CHANNEL).await.unwrap();
+    assert!(!web(&bot));
+    bot.set_web_access(CHANNEL, /*allowed*/ true).unwrap();
+    fake.world().app["owner"]["id"] = json!(JOHN);
+    bot.read_app(&bot.api().await.unwrap()).await.unwrap();
+    assert!(!web(&bot));
 }

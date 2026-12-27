@@ -35,15 +35,30 @@ pub(in crate::app::bot) async fn obeying(fake: &Fake) -> (Bots, ChannelSession, 
     (bots, session, host)
 }
 
+/// The tools of `session` on a model that searches by itself.
+fn channel_tools(session: &ChannelSession) -> AppToolSet {
+    let config = crate::config::Config {
+        conversation_model: Some(crate::config::ConversationModel::new(
+            "openai",
+            "gpt-5.5",
+            "openai-api-key",
+            crate::config::AuthOrigin::Configured,
+        )),
+        ..Default::default()
+    };
+    let mut tools = AppToolSet::disabled();
+    tools.add_channel_tools(session, &config);
+    tools.bind_session_search(SESSION);
+    tools
+}
+
 /// The tools of `session`, which works in `folder`, for an agent of their
 /// own, and what it saw of files.
 pub(in crate::app::bot) fn tools_of(
     session: &ChannelSession,
     folder: &Path,
 ) -> (ToolHost, SeenFiles) {
-    let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(session, 64 * 1024);
-    tools.bind_session_search(SESSION);
+    let tools = channel_tools(session);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
     let policy = AppPolicy::for_mode(
@@ -402,4 +417,73 @@ async fn only_an_ask_or_the_owner_can_have_it_post() {
     let posted = fake.world().posted.clone();
     let replies: Vec<_> = posted.iter().map(|(_, post)| replies(post)).collect();
     assert_eq!(replies, [true, false]);
+}
+
+// Covers: a channel that uses the web, also by its provider's own search,
+// before its owner allowed that, after he took it back during the turn, or
+// for someone who may not ask any more
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let tools = channel_tools(&session);
+    let web = ["fetch_content", "get_search_content", "web_search"];
+    // A provider searches by itself only when it is offered `web_search`.
+    let offered = || {
+        let mut names: Vec<_> = tools.specs().into_iter().map(|spec| spec.name).collect();
+        names.retain(|name| web.contains(&name.as_str()));
+        names.sort();
+        names
+    };
+    // The guard refuses the address, so nothing is sent either way.
+    let fetch = || {
+        let page = json!({ "urls": ["http://127.0.0.1:9/"] });
+        call(&host, "fetch_content", page)
+    };
+    let denied = fetch().await.unwrap_err();
+    assert_eq!(offered(), [""; 0]);
+    for (allowed, level) in [
+        (true, BotLevel::Ask),
+        (false, BotLevel::Ask),
+        (true, BotLevel::None),
+    ] {
+        bots.set_web_access(CHANNEL, allowed).unwrap();
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        let may = allowed && level == BotLevel::Ask;
+        assert_eq!(
+            offered(),
+            if may { &web[..] } else { &[] },
+            "{allowed} {level:?}"
+        );
+        let refused = fetch().await.unwrap_err();
+        assert_eq!(refused != denied, may, "{refused}");
+    }
+}
+
+// Covers: a channel that reads a file of the machine, or learns whether one is
+// there, or has a repository cloned
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn its_web_tools_touch_nothing_of_the_machine() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    bots.set_web_access(CHANNEL, /*allowed*/ true).unwrap();
+    let own = bots.folder(CHANNEL).join("plan.md");
+    std::fs::write(&own, "own").unwrap();
+    let mut refusals = BTreeSet::new();
+    for url in [
+        own.display().to_string(),
+        format!("file://{}", own.display()),
+        bots.folder(CHANNEL)
+            .join("missing.md")
+            .display()
+            .to_string(),
+        "clip.mp4".to_owned(),
+        "https://github.com/acme/project".to_owned(),
+    ] {
+        let arguments = json!({ "urls": [url], "forceClone": true });
+        refusals.insert(call(&host, "fetch_content", arguments).await.unwrap_err());
+    }
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
 }

@@ -1677,6 +1677,13 @@
           ],
           "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
         },
+        "web_access": {
+          "description": "Whether the bot may use the web here. Absent on older daemons: it may\nnot, and that cannot be changed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "work_approval": {
           "anyOf": [
             {
@@ -1933,6 +1940,28 @@
       },
       "required": [
         "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelWebAccessParams": {
+      "description": "Params of [`BOT_CHANNEL_WEB_ACCESS`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may use the web there from now on.",
+          "type": "boolean"
+        },
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "allowed"
       ],
       "type": "object"
     },
@@ -34768,6 +34797,14 @@
     "rho/bot/channel/remove": {
       "params": {
         "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/web_access": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWebAccessParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"

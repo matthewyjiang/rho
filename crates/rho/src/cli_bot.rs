@@ -96,6 +96,22 @@ pub enum BotCommand {
         #[arg(value_enum)]
         mode: Option<BotModeName>,
     },
+    /// Show or change whether the bot may use the web in a channel.
+    ///
+    /// With `on`, whoever can ask there can have it search the web and read
+    /// public pages, at your cost. A page can try to steer it, and what it
+    /// reads in your folders or remembers could go out in a search or URL.
+    Web {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// Whether it may.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        allowed: Option<bool>,
+    },
     /// Let the bot read a folder for a channel. A lead's is its folder in
     /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {

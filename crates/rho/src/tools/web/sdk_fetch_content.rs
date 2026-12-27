@@ -14,7 +14,7 @@ use super::{
     fetch::{self, github, FetchedTarget},
     fetch_response::{build_fetch_content_output, FETCH_CONTENT_TOOL},
     storage::{self, StoredContent, StoredItem, WebAccessStore},
-    util,
+    util, Audience,
 };
 
 mod github_clone;
@@ -33,6 +33,7 @@ pub(in crate::tools) struct SdkFetchContent {
     /// The session's credentials, whose environment holds the GitHub token
     /// private repositories are read with.
     credentials: std::sync::Arc<dyn rho_providers::credentials::CredentialStore>,
+    audience: Audience,
     /// Test-only override installed around the tool future so the fetch choke
     /// point can allow loopback without threading policy through plan types.
     #[cfg(test)]
@@ -45,6 +46,7 @@ impl SdkFetchContent {
         process_environment: rho_tools::SharedProcessEnvironment,
         store: WebAccessStore,
         credentials: std::sync::Arc<dyn rho_providers::credentials::CredentialStore>,
+        audience: Audience,
     ) -> Self {
         Self {
             github_client: util::http_client(),
@@ -52,8 +54,17 @@ impl SdkFetchContent {
             process_environment,
             store,
             credentials,
+            audience,
             #[cfg(test)]
             allow_ranges_override: None,
+        }
+    }
+
+    /// The owner's, which reads what is private to them.
+    fn github_token(&self) -> Option<String> {
+        match self.audience {
+            Audience::Owner => github::token(self.credentials.as_ref()),
+            Audience::Channel => None,
         }
     }
 }
@@ -79,9 +90,11 @@ struct TargetOptions<'a> {
     max_output_bytes: usize,
     process_environment: rho_sdk::ProcessEnvironment,
     store: WebAccessStore,
+    audience: Audience,
 }
 
 struct FetchPlan {
+    audience: Audience,
     response_id: String,
     prompt: Option<String>,
     targets: Vec<TargetPlan>,
@@ -135,6 +148,7 @@ impl FetchPlan {
         max_output_bytes: usize,
         process_environment: rho_sdk::ProcessEnvironment,
         store: WebAccessStore,
+        audience: Audience,
     ) -> Result<Self, ToolError> {
         let arguments: FetchContentArgs = serde_json::from_value(arguments).map_err(|error| {
             ToolError::new(
@@ -167,10 +181,12 @@ impl FetchPlan {
                     max_output_bytes,
                     process_environment: process_environment.clone(),
                     store: store.clone(),
+                    audience,
                 },
             )?);
         }
         Ok(Self {
+            audience,
             response_id,
             prompt: arguments.prompt,
             targets: plans,
@@ -215,8 +231,21 @@ impl FetchPlan {
                 },
             )
             .map_err(map_app_tool_error)?;
-        Ok(ToolOutput::text(content)
+        Ok(ToolOutput::text(self.audience.shown(content))
             .metadata(ToolMetadata::new().operation(OperationKind::Network)))
+    }
+}
+
+impl Audience {
+    /// Refuses a channel what is on this machine or would be put there.
+    fn check_local(self) -> Result<(), ToolError> {
+        match self {
+            Self::Owner => Ok(()),
+            Self::Channel => Err(ToolError::new(
+                ToolErrorKind::PolicyDenied,
+                "Only public http and https pages can be read here, and no repository cloned.",
+            )),
+        }
     }
 }
 
@@ -228,6 +257,7 @@ impl TargetPlan {
     ) -> Result<Self, ToolError> {
         if let Some(target) = github::parse_url(&requested) {
             if options.force_clone && target.kind != github::GitHubKind::Commit {
+                options.audience.check_local()?;
                 return Ok(Self::GitHubClone(GitHubClonePlan::new(
                     requested,
                     target,
@@ -269,6 +299,8 @@ impl TargetPlan {
             }
         }
 
+        // Before the path is looked at, as an error would say what is there.
+        options.audience.check_local()?;
         let resolved = workspace
             .resolve_for_read(&requested)
             .map_err(map_workspace_path_error)?;
@@ -378,7 +410,7 @@ impl TargetPlan {
 
 impl Tool for SdkFetchContent {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
-        rho_sdk::model::ToolSpec {
+        let mut spec = rho_sdk::model::ToolSpec {
             name: FETCH_CONTENT_TOOL.into(),
             description: "Fetch URLs, GitHub repos/files, YouTube/local videos, PDFs, local files, or web pages. A single successful target returns readable content inline when it fits the tool output limit. Oversized or multi-target results keep a responseId for get_search_content. Do not read_file cache paths.".into(),
             input_schema: json!({
@@ -392,7 +424,18 @@ impl Tool for SdkFetchContent {
                 },
                 "required": ["urls"]
             }),
+        };
+        if self.audience == Audience::Channel {
+            spec.description = "Read public web pages, PDFs, and files of public GitHub repositories. A single page that fits the tool output limit is returned inline. Longer or several ones keep a responseId for get_search_content.".into();
+            spec.input_schema = json!({
+                "type": "object",
+                "properties": {
+                    "urls": {"type": "array", "items": {"type": "string"}, "description": "Public http or https URLs."}
+                },
+                "required": ["urls"]
+            });
         }
+        spec
     }
 
     fn security(&self) -> ToolSecurity {
@@ -415,9 +458,10 @@ impl Tool for SdkFetchContent {
                 self.max_output_bytes,
                 self.process_environment.current(),
                 self.store.clone(),
+                self.audience,
             )?;
             plan.authorize(&context).await?;
-            let github_token = github::token(self.credentials.as_ref());
+            let github_token = self.github_token();
             let execute = plan.execute(
                 &self.github_client,
                 github_token.as_deref(),
