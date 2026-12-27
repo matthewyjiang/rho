@@ -2,7 +2,6 @@
 
 use super::{
     follow::{self, Via},
-    jobs_of,
     router::Routed,
     Caller, ControlError, Holder, ReadParams, ReadResult, SessionControl,
 };
@@ -31,7 +30,8 @@ impl SessionControl {
                 ))
             })?;
         }
-        let is_channels = jobs_of(&reached)
+        let is_channels = reached
+            .jobs_of([at.session.clone()])
             .await?
             .iter()
             .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());

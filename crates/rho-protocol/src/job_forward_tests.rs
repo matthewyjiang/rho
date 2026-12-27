@@ -7,8 +7,8 @@ use pretty_assertions::assert_eq;
 
 use super::{job_changes, BuiltJobs, TurnClocks};
 use crate::{
-    FinishedJobs, JobChangedParams, JobId, JobKind, JobListResponse, JobLive, JobState, JobSummary,
-    ModelRef,
+    FinishedJobs, JobChangedParams, JobId, JobKind, JobListQuery, JobListResponse, JobLive,
+    JobState, JobSummary, ModelRef,
 };
 
 fn job(id: &str, created_at: u64, state: JobState) -> JobSummary {
@@ -264,4 +264,26 @@ fn a_turns_time_is_sent_again_only_when_the_client_counts_wrong() {
             }
         }
     }
+}
+
+// Covers: a list asked for some sessions holds their jobs, finished ones too,
+// and no other's; one that names none holds every job.
+// Owner: protocol job list query.
+#[test]
+fn a_list_read_once_holds_the_jobs_of_the_sessions_it_names() {
+    let session = |id: &str| Some(crate::SessionId::new(id));
+    let of = |id, session| JobSummary {
+        session,
+        ..job(id, 1, JobState::Completed)
+    };
+    let (first, again) = (of("a", session("s")), of("b", session("s")));
+    let (other, none) = (of("c", session("t")), of("d", None));
+    let all = list(&[&first, &again, &other, &none]);
+    let asked = |sessions| JobListQuery::of_sessions(sessions).read_once(all.clone());
+
+    assert_eq!(
+        asked(vec![crate::SessionId::new("s")]),
+        list(&[&first, &again])
+    );
+    assert_eq!(asked(vec![]), all);
 }

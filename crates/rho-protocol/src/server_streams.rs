@@ -112,7 +112,7 @@ pub(crate) async fn serve<Svc: Service + 'static>(
             );
         }
         StreamRequest::Jobs(query, caller) if caller.bridge_peer().is_some() => {
-            let mut list = service.list_jobs().await.listed(query.finished_jobs());
+            let mut list = query.read_once(service.list_jobs().await);
             let linked = service.host().linked();
             list.jobs.retain(|job| linked.shows_in(&job.workspace));
             responder.send(encode_result::<JobList>(&list));
@@ -343,7 +343,7 @@ async fn list_jobs<Svc: Service>(
                 !query.follow || !service.features().contains(&DaemonFeature::JobChanges),
                 "a service that names job_changes follows its jobs"
             );
-            let list = service.list_jobs().await.listed(finished);
+            let list = query.read_once(service.list_jobs().await);
             responder.send(encode_result::<JobList>(&list));
         }
     }
