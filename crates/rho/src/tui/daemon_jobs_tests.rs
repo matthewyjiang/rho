@@ -69,6 +69,7 @@ fn live(inputs: Vec<InputRequest>) -> JobLive {
         },
         turn_elapsed_ms: None,
         usage: None,
+        activity: None,
         inputs,
     }
 }

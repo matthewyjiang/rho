@@ -149,6 +149,7 @@ fn built(at: u64, state: JobState, elapsed: Option<u64>) -> BuiltJobs {
             },
             turn_elapsed_ms: elapsed,
             usage: None,
+            activity: None,
             inputs: Vec::new(),
         }),
         ..job("a", 1, state)

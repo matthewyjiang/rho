@@ -11,7 +11,7 @@ use std::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{InputRequest, ModelRef, SessionId};
+use super::{InputRequest, ModelRef, SessionActivity, SessionId};
 
 /// List every job the daemon knows, and with [`JobListQuery::following`]
 /// subscribe this connection to [`JOB_CHANGED`].
@@ -502,6 +502,13 @@ pub struct JobLive {
     /// [`super::SessionEvent::Usage`] said; absent before the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<JobUsage>,
+    /// Whether the session is settled, as its last
+    /// [`super::SessionEvent::Activity`] said. A job whose turn ended while
+    /// this is active has more to come: background work it waits on, or a
+    /// message about to run. Absent for a subagent
+    /// run, and from a daemon that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<SessionActivity>,
     /// The input requests open on the session, oldest first, each answered
     /// with [`super::SESSION_ANSWER`]: the turn's own, which put the job in
     /// [`JobState::WaitingForInput`], and its subagents' questions, which
