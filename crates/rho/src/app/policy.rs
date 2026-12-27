@@ -12,9 +12,9 @@ pub(crate) enum AppPolicy {
     Allow,
     Mode(ModePolicy),
     /// A bot channel's session, in whatever mode: it reads what its channel
-    /// may and its own conversation, writes the bot's `MEMORY.md`, uses the web
-    /// and runs commands in their sandbox if its owner lets it, and asks nobody
-    /// for more.
+    /// may, its own conversation and its bot's Rho chat, writes the bot's
+    /// `MEMORY.md`, uses the web and runs commands in their sandbox if its
+    /// owner lets it, and asks nobody for more.
     Channel(ChannelSession),
 }
 
@@ -46,7 +46,8 @@ impl WorkspacePolicy for AppPolicy {
             Self::Channel(session) => {
                 let allowed = match request.operation() {
                     // The `sessions` tool of such a session reads only its own
-                    // conversation, which is kept with all others.
+                    // conversation and its bot's Rho chat, which are kept with
+                    // all others.
                     CapabilityOperation::ReadPath { .. }
                         if *request.source() == CapabilitySource::built_in_tool("sessions") =>
                     {

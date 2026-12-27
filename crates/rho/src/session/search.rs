@@ -290,8 +290,9 @@ fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
 }
 
 /// SQL predicate over `files f` binding ?2 to the scope value and ?3 to the
-/// current session id. Only `Current` admits the current session; its search
-/// filters by session handle instead (see `search_current`), reads use this.
+/// current session id. Only `Current` admits the current session, and with it
+/// [`Caller::bot_chat`], its scope value; its search filters by session handle
+/// instead (see `search_current`), reads use this.
 ///
 /// The other scopes keep to person-facing sessions (see
 /// [`super::SessionOrigin::is_person_facing`]): whoever ran a `rho run`,
@@ -315,7 +316,10 @@ fn scoped(scope: Scope, places: &Places) -> (String, String) {
             places.own.worktree.to_string_lossy().into_owned(),
         ),
         Scope::All => (format!("?2='' and f.id<>?3 and {persons}"), String::new()),
-        Scope::Current => ("?2='' and f.id=?3".to_owned(), String::new()),
+        Scope::Current => (
+            "f.id in (?2,?3)".to_owned(),
+            places.bot_chat.clone().unwrap_or_default(),
+        ),
     }
 }
 
@@ -342,7 +346,7 @@ pub(super) fn fts_query(query: &str, last: LastTerm) -> String {
 }
 
 const EXCERPT_SQL: &str =
-    "select e.anchor,e.role,e.text,highlight(evidence_fts,0,char(30),char(31)),e.omitted,e.saved_at
+    "select e.anchor,e.role,e.text,highlight(evidence_fts,0,char(30),char(31)),e.omitted,e.saved_at,e.session
      from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
      where evidence_fts.rowid=?1 and evidence_fts match ?2";
 
@@ -366,6 +370,7 @@ fn excerpt(row: &rusqlite::Row<'_>, times: Times) -> rusqlite::Result<Excerpt> {
                 Times::Shown => show_time(saved_at, &Local),
                 Times::Exact => exact_time(saved_at),
             }),
+        session: None,
     })
 }
 
@@ -492,9 +497,9 @@ fn search(
 
 pub(super) const CURRENT_KEY_SQL: &str = "select key from files where id=?1 order by key limit 1";
 
-/// The table `matches`: the messages of session ?2 that match ?1. It looks the
-/// session's messages up first: FTS5 doesn't know a match's session, and to
-/// read it means a row, with its text, for each match in all sessions.
+/// The table `matches`: the messages of sessions ?2 and ?3 that match ?1. It
+/// looks the sessions' messages up first: FTS5 doesn't know a match's session,
+/// and to read it means a row, with its text, for each match in all sessions.
 pub(super) fn current_matches(period: Option<Period>) -> String {
     let period_sql = period.map_or_else(|| "true".to_owned(), Period::sql);
     // Materialized so SQLite cannot flatten bm25() into the window query. `+`
@@ -503,13 +508,14 @@ pub(super) fn current_matches(period: Option<Period>) -> String {
         "with matches as materialized (
             select rowid, bm25(evidence_fts) as score from evidence_fts
             where evidence_fts match ?1 and +evidence_fts.rowid in (
-                select e.rowid from evidence e where e.session=?2 and {period_sql})
+                select e.rowid from evidence e where e.session in (?2,?3) and {period_sql})
         )"
     )
 }
 
-/// Pages the current session's matching messages rather than session groups:
-/// there is only one session, so a two-excerpt group would hide the rest.
+/// Pages the matching messages of the current session and
+/// [`Caller::bot_chat`] rather than session groups: with so few sessions, a
+/// two-excerpt group would hide the rest.
 /// Each saved display message is one hit; repeated text is a repeated turn.
 fn search_current(
     connection: &Connection,
@@ -531,14 +537,18 @@ fn search_current(
     let session: Option<String> = connection
         .query_row(CURRENT_KEY_SQL, [asked.current], |row| row.get(0))
         .optional()?;
+    let bot_chat: Option<String> = connection
+        .query_row(CURRENT_KEY_SQL, [&asked.places.bot_chat], |row| row.get(0))
+        .optional()?;
     let matches = current_matches(period);
     let mut statement = connection.prepare(&format!(
         "{matches} select rowid, count(*) over() from matches
-         order by score, rowid limit ?3 offset ?4"
+         order by score, rowid limit ?4 offset ?5"
     ))?;
     let mut rows = statement.query(params![
         query,
         session,
+        bot_chat,
         i64::try_from(limit)?,
         i64::try_from(offset)?
     ])?;
@@ -547,13 +557,15 @@ fn search_current(
         Some(row) => row.get(1)?,
         None if offset > 0 => connection.query_row(
             &format!("{matches} select count(*) from matches"),
-            params![query, session],
+            params![query, session, bot_chat],
             |row| row.get(0),
         )?,
         None => 0,
     };
     let mut page = Page::new(
-        Matches { session },
+        Matches {
+            session: session.clone(),
+        },
         context,
         scope,
         offset,
@@ -568,9 +580,14 @@ fn search_current(
     while let Some(match_row) = row {
         anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
         let rowid: i64 = match_row.get(0)?;
-        if !page
-            .push(excerpts.query_row(params![rowid, query], |row| excerpt(row, asked.times))?)?
-        {
+        let found = excerpts.query_row(params![rowid, query], |row| {
+            let of: Option<String> = row.get(6)?;
+            Ok(Excerpt {
+                session: of.filter(|of| session.as_ref() != Some(of)),
+                ..excerpt(row, asked.times)?
+            })
+        })?;
+        if !page.push(found)? {
             break;
         }
         row = rows.next()?;

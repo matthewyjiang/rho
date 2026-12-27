@@ -189,6 +189,8 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         Turn(TurnEnd),
         /// The stop closes the registry with the turn still under way.
         Closed,
+        /// It closes, then a stop is asked for.
+        ClosedThenStop,
     }
     // A session job running a turn that `began`, or has yet to save its
     // prompt, and `continues` after a restart, as its record says.
@@ -225,7 +227,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     type Job<'a> = &'a dyn Fn(&rho_sdk::SessionId) -> JobRecord;
     // Name, job, the endings asked for in order, how the turn ends, and
     // whether the next start continues it.
-    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 10] = [
+    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 11] = [
         (
             "dead daemon",
             &running_session,
@@ -254,6 +256,13 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             &running_session,
             &[Restart, Stop],
             interrupted(),
+            false,
+        ),
+        (
+            "restart, then stop once it interrupted the turn",
+            &running_session,
+            &[Restart],
+            Ends::ClosedThenStop,
             false,
         ),
         (
@@ -319,6 +328,11 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
                     .unwrap();
             }
             Ends::Closed => stopping(&store, job, endings).close(),
+            Ends::ClosedThenStop => {
+                let registry = stopping(&store, job, endings);
+                registry.close();
+                registry.stopping_for(Stop);
+            }
         }
 
         let next_start = JobRegistry::open(store.clone()).take_restart_interrupted();

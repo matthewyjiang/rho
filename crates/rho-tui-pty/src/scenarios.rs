@@ -152,6 +152,8 @@ mod spend;
 mod startup;
 mod status_clicks;
 mod statusline;
+#[cfg(unix)]
+mod steer_after_reset;
 mod steering;
 mod streaming_controls;
 mod subagent_rail;
@@ -529,6 +531,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO,
     STEER_DELIVERED_MARKER_SCENARIO,
     CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
+    #[cfg(unix)]
+    steer_after_reset::SCENARIO,
     RETRACT_STEERING_DURING_TOOL_SCENARIO,
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
     code_wrap::CODE_WRAP_GRAPHEME_SCENARIO,

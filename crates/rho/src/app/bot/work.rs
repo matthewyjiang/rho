@@ -60,9 +60,9 @@ pub(super) struct Started {
     pub(super) work: Work,
     /// Its id, on the machine the work is on.
     pub(super) session: String,
-    /// Whether its session has its first message.
+    /// Whether its first message was sent, as far as is known.
     #[serde(default, skip_serializing_if = "Told::is_not")]
-    told: Told,
+    pub(super) told: Told,
     /// Whether someone in the channel wants it stopped. An older Rho doesn't
     /// read this, and lets it go on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -80,16 +80,18 @@ pub(super) struct Started {
     over: Option<Over>,
 }
 
-/// Whether a session that does work has its first message.
+/// Whether a session that does work was sent its first message, or was about
+/// to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Told {
     #[default]
     Not,
     /// Saved before it is sent, so that one yes never starts the work in a
-    /// second session after it may have run in this one.
-    Sending,
-    Yes,
+    /// second session after it may have run in this one. An older Rho reads
+    /// this name, and saved `yes` once the work began.
+    #[serde(rename = "sending", alias = "yes")]
+    Sent,
 }
 
 impl Told {
@@ -288,14 +290,6 @@ impl Channel {
             }
         }
     }
-    pub(super) fn invalidate_unstarted(&mut self, affected: impl Fn(&Self, &Started) -> bool) {
-        for i in 0..self.works.len() {
-            if self.works[i].told != Told::Yes && affected(self, &self.works[i]) {
-                self.works[i].ask.level = Level::None;
-            }
-        }
-    }
-
     pub(super) fn has_work_to_tell(&self) -> bool {
         self.works.iter().any(|started| started.over.is_some())
             || self.handed.iter().any(|handed| handed.reply.is_some())
@@ -384,27 +378,6 @@ impl Discord {
         let found =
             channels.find_map(|(id, channel)| Some((*id, channel, channel.works.iter().find(of)?)));
         found.ok_or(Refused::NotAsked)
-    }
-
-    /// The work of `session`, as [`Bots::still_allowed`] has it.
-    fn allowed(&self, session: &str) -> Result<(ChannelId, &Started), Refused> {
-        let (id, channel, started) = self.started(session)?;
-        if started.stop {
-            return Err(Refused::HadStopped);
-        }
-        if started.ask.level == Level::None {
-            return Err(Refused::MayNotStart);
-        }
-        if self.level(id, started.ask.asker) != Level::Work {
-            return Err(Refused::MayNotStart);
-        }
-        self.check_mode(channel, started.ask.asker, &started.work)?;
-        match channel.shares(&started.work) {
-            true => Ok((id, started)),
-            false => Err(Refused::Folder(
-                "the bot can't read there any more".to_owned(),
-            )),
-        }
     }
 
     pub(super) fn started_mut(&mut self, session: &str) -> Option<&mut Started> {
@@ -524,20 +497,9 @@ impl Bots {
         })
     }
 
-    /// Whether `work`, which `asker` wants and which waited for its yes, may
-    /// still start for `channel`; if not, another try can't help.
-    pub(crate) async fn may_start(
-        &self,
-        channel: ChannelId,
-        asker: AccountId,
-        work: &Work,
-    ) -> Result<(), Refused> {
-        {
-            let state = self.state();
-            let discord = state.record.discord()?;
-            let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
-            discord.check_mode(added, asker, work)?;
-        }
+    /// Whether a session may open for `work` of `channel`: whether its folder
+    /// is still there and shared. If not, another try can't help.
+    pub(crate) async fn may_start(&self, channel: ChannelId, work: &Work) -> Result<(), Refused> {
         if let Some(there) = &work.there {
             return self.may_work_there(channel, &there.machine, &work.folder);
         }
@@ -547,46 +509,18 @@ impl Bots {
         }
     }
 
-    /// Whether the work of `session`, which has not been told it, may still
-    /// start: a yes can wait for long until a linked machine is there.
-    pub(crate) async fn may_still_start(&self, session: &str) -> Result<(), Refused> {
-        let (channel, asker, work) = self.still_allowed(session)?;
-        self.may_start(channel, asker, &work).await
-    }
-
-    /// The work of `session`, for its channel and asker, who may still start
-    /// some there, in that folder and mode, and nobody had it stopped.
-    pub(crate) fn still_allowed(
-        &self,
-        session: &str,
-    ) -> Result<(ChannelId, AccountId, Work), Refused> {
-        let state = self.state();
-        let (channel, started) = state.record.discord()?.allowed(session)?;
-        Ok((channel, started.ask.asker, started.work.clone()))
-    }
-
-    /// Whether the first turn of the work of `session`, on this machine, may
-    /// begin, now that it needn't wait any more. From then on it has begun.
-    pub(crate) fn may_begin(&self, session: &str) -> bool {
-        let began = self.change(|record, _| {
-            let discord = record.discord_mut()?;
-            discord.allowed(session)?;
-            let started = discord.started_mut(session);
-            started.ok_or(Refused::NotAsked)?.told = Told::Yes;
-            Ok(())
-        });
-        match began {
-            Ok(()) => true,
-            // That it was told is saved already.
-            Err(Refused::NotSaved(error)) => {
-                tracing::warn!(session, %error, "could not save that the bot's work began");
-                true
+    /// Whether another session may open for the work of `session`, which has
+    /// not been told it.
+    pub(crate) async fn may_open_again(&self, session: &str) -> Result<(), Refused> {
+        let (channel, work) = {
+            let state = self.state();
+            let (channel, _, started) = state.record.discord()?.started(session)?;
+            if started.stop {
+                return Err(Refused::HadStopped);
             }
-            Err(why) => {
-                tracing::warn!(session, %why, "the bot's work may not begin any more");
-                false
-            }
-        }
+            (channel, started.work.clone())
+        };
+        self.may_start(channel, &work).await
     }
 
     /// `folder` as it really is, if work for `channel` may start in it: a Git
@@ -647,19 +581,16 @@ impl Bots {
     pub(crate) fn telling_work(&self, session: &str) -> Result<(), Refused> {
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            let (_, started) = discord.allowed(session)?;
-            if started.told != Told::Not || !started.work.may_run() {
+            let started = discord.started_mut(session).ok_or(Refused::NotAsked)?;
+            if started.stop {
+                return Err(Refused::HadStopped);
+            }
+            if started.told != Told::Not {
                 return Err(Refused::MayNotStart);
             }
-            discord.started_mut(session).ok_or(Refused::NotAsked)?.told = Told::Sending;
+            started.told = Told::Sent;
             Ok(())
         })
-    }
-
-    /// The work of `session` on a linked machine has its first message.
-    pub(crate) fn work_began(&self, session: &str) {
-        let saved = self.change_work(session, |started| started.told = Told::Yes);
-        warn_unsaved(session, saved);
     }
 
     /// `turn` of `session` ended, and more of its work runs.
@@ -930,8 +861,8 @@ impl Started {
         match (self.end_is_settled(), self.stop, self.told) {
             (true, ..) => "ended; you are told how next",
             (false, true, _) => "being stopped",
-            (false, false, Told::Yes) => "at work",
-            (false, false, Told::Not | Told::Sending) => "waiting to begin",
+            (false, false, Told::Sent) => "at work, or waiting for its turn",
+            (false, false, Told::Not) => "waiting to begin",
         }
     }
 

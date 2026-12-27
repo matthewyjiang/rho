@@ -99,17 +99,29 @@ fn sessions_with(fake: &Fake, bots: &Bots) -> Arc<Sessions> {
 }
 
 // Covers: work never told to a session that has its file before its first
-// turn, as one on another runtime; or told though whoever asked for it lost
-// their level after the yes
+// turn, as one on another runtime; or a yes undone by a later change of the
+// asker's level, the folder or the approval setting
 // Owner: daemon bot work
 #[tokio::test]
-async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
-    for level in [BotLevel::Work, BotLevel::None] {
+async fn approved_work_begins_whatever_is_set_afterwards() {
+    enum Then {
+        Nothing,
+        NoLevel,
+        NoFolder,
+        OtherApproval,
+    }
+    for then in [
+        Then::Nothing,
+        Then::NoLevel,
+        Then::NoFolder,
+        Then::OtherApproval,
+    ] {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let sessions = sessions_with(&fake, &bots);
         let session = load(&sessions, &root, Load::Saved).await;
+        let id = session.id.as_str();
         sessions
             .configure(wire::SessionConfigureParams {
                 session: session_to_wire(session.id.clone()),
@@ -119,84 +131,27 @@ async fn work_begins_in_a_session_that_is_saved_already_if_it_still_may() {
             })
             .await
             .unwrap();
-        let _code = approved_work(&fake, &bots, session.id.as_str()).await;
-        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
-        if level == BotLevel::Work {
-            let begun = until(|| prompts_shown(&session) == 1, "it was told nothing");
-            tokio::select! {
-                () = sessions.follow_works(&bots) => panic!("it stopped following"),
-                () = begun => {}
-            }
-            continue;
-        }
-        let id = session.id.as_str();
-        let end = sessions.work_ended(&bots, id, /*earlier*/ None).await;
-        assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
-        assert_eq!(prompts_shown(&session), 0);
-        // By the account alone, not by the name of the bot's person.
-        let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
-        assert!(line.starts_with("3 asked for work"), "{line}");
-    }
-}
-
-// Covers: work whose turn waited for others beginning though its level or its
-// folder was taken away meanwhile; or a later turn of its session cancelled,
-// the work being over
-// Owner: daemon bot work
-#[tokio::test]
-async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
-    enum Taken {
-        Nothing,
-        Level,
-        Folder,
-    }
-    for (taken, told) in [(Taken::Nothing, 1), (Taken::Level, 0), (Taken::Folder, 0)] {
-        let root = tempfile::tempdir().unwrap();
-        let fake = Fake::start().await;
-        let bots = fake.in_channel().await;
-        let sessions = sessions_with(&fake, &bots);
-        let session = load(&sessions, &root, Load::Saved).await;
-        let id = session.id.as_str();
         let code = approved_work(&fake, &bots, id).await;
-        *session.works_for() = Some(bots.clone());
-        let first = bots.first_message(id).unwrap();
-        // The turn is spawned, and runs once this task waits.
-        let started =
-            sessions.start_bot_turn(
-                &session,
-                Asker::Other,
-                /*key*/ None,
-                || Ok(Some(first.into())),
-            );
-        let (turn, _) = started.unwrap().unwrap();
-        match taken {
-            Taken::Nothing => {
-                until(|| prompts_shown(&session) == 1, "it was told nothing").await;
-                let later = bots.first_message(id).unwrap();
-                bots.work_is_over(id, Err(WorkStop::Unknown)).unwrap();
-                session.cancel_turn();
-                turn.await.unwrap();
-                let again =
-                    sessions.start_bot_turn(&session, Asker::Other, /*key*/ None, || {
-                        Ok(Some(later.into()))
-                    });
-                assert!(again.unwrap().is_some());
-                until(
-                    || prompts_shown(&session) == 2,
-                    "a later turn was cancelled",
-                )
-                .await;
-                continue;
+        match then {
+            Then::Nothing => {}
+            Then::NoLevel => {
+                let level = BotLevel::None;
+                bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+                // By the account alone, not by the name of the bot's person.
+                let (line, _) = bots.stopped_work(id, Had::NotBegun, "here").unwrap();
+                assert!(line.starts_with("3 asked for work"), "{line}");
             }
-            Taken::Level => bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap(),
-            Taken::Folder => {
+            Then::NoFolder => {
                 let shop = crate::paths::canonicalize(code.path()).unwrap();
                 bots.set_can_read(CHANNEL, &shop, /*allowed*/ false)
                     .unwrap();
             }
-        };
-        turn.await.unwrap();
-        assert_eq!(prompts_shown(&session), told);
+            Then::OtherApproval => fake.require_work_approval(&bots, /*required*/ false),
+        }
+        tokio::select! {
+            () = sessions.follow_works(&bots) => panic!("it stopped following"),
+            () = until(|| prompts_shown(&session) == 1, "it was told nothing") => {}
+        }
     }
 }
 
@@ -243,7 +198,7 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
         let ready = async {
             if work == Work::WaitsToBegin {
-                let sent = || bots.work_of(id).unwrap().told == Told::Sending;
+                let sent = || bots.work_of(id).unwrap().told == Told::Sent;
                 return until(sent, "it was sent nothing").await;
             }
             until(|| prompts_shown(&session) == 1, "it was told nothing").await;
@@ -358,6 +313,26 @@ async fn work_takes_a_stop_only_while_someone_acts_on_it() {
         assert_eq!(stopped.is_ok(), rho_stops, "{stopped:?}");
         assert_eq!(bots.work_of(id).unwrap().stop, rho_stops);
     }
+}
+
+// Covers: a stop taken for work on a linked machine that is off, and only acted
+// on once that is back
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_stop_ends_unsent_work_of_a_linked_machine_that_is_off() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let _code = approved_work(&fake, &bots, "work").await;
+    let machine = fake.on_linked_machine(&bots);
+    let mut end = Box::pin(sessions.work_ended_there(&bots, &machine, "work"));
+    assert!(futures_util::poll!(&mut end).is_pending());
+
+    fake.answering(&bots, 202).stop_work("work").unwrap();
+
+    let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+    let ended = ended.expect("it goes on");
+    assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
 }
 
 // Covers: work done twice when Rho ended as it told a session its work, and
@@ -859,9 +834,8 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
 }
 
 // Covers: Bypass for someone else in the owner's Bypass channel, also with the
-// owner's yes, or a session looser than the channel's mode; work that waited in
-// Bypass starting, or going on in another mode unasked, once the channel is
-// back in Auto; or work that began cut off or tightened by that
+// owner's yes, or a session looser than the channel's mode; or work asked for in
+// Bypass refused, cut off or tightened once the channel is back in Auto
 // Owner: daemon work dispatch and the live worker
 #[tokio::test]
 async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
@@ -926,7 +900,7 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         };
         work.mode
     };
-    // The owner says yes. Returns the session that is to do the work, if any.
+    // The owner says yes. Returns the session that is to do the work.
     let says_yes = async || {
         let before = bots.works();
         Box::pin(sessions.show_bot_approvals_now(&bots)).await;
@@ -943,9 +917,10 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         let work = bots
             .works()
             .into_iter()
-            .find(|work| !before.contains(work))?;
+            .find(|work| !before.contains(work))
+            .expect("no new worker");
         let id = parse_session(&wire::SessionId::new(&work)).unwrap();
-        Some(sessions.loaded().get(&id).cloned().unwrap())
+        sessions.loaded().get(&id).cloned().unwrap()
     };
     let mut id = 201..;
     let mut id = || id.next().unwrap();
@@ -962,30 +937,15 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         configure(has_classifier);
         set(default);
         assert_eq!(asks(who, id()).await, mode.into(), "{default} {who}");
-        let worker = says_yes().await.expect("no new worker");
+        let worker = says_yes().await;
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
     }
 
-    // Stricter before the yes.
+    // The channel's mode is stricter by the time of the yes.
     set(Bypass);
     asks(OWNER, id()).await;
     set(Auto);
-    assert!(says_yes().await.is_none());
-
-    // Stricter after it, before the work begins.
-    set(Bypass);
-    asks(OWNER, id()).await;
-    let worker = says_yes().await.expect("no new worker");
-    set(Auto);
-    let work = worker.id.as_str().to_owned();
-    let end = sessions.work_ended(&bots, &work, /*earlier*/ None).await;
-    assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
-    assert_eq!(prompts_shown(&worker), 0);
-
-    // Stricter while it runs.
-    set(Bypass);
-    asks(OWNER, id()).await;
-    let worker = says_yes().await.expect("no new worker");
+    let worker = says_yes().await;
     let work = worker.id.as_str().to_owned();
     let call = |id: &str, tool: &str, arguments| {
         Block::ToolCall(ToolCall::new(id.into(), tool.into(), arguments))
@@ -1011,7 +971,6 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         ended = &mut end => panic!("it asked nothing: {ended:?}"),
         () = until(|| !open().is_empty(), "the work never began") => {}
     }
-    set(Auto);
     let decline = SessionAnswerParams {
         session: session_to_wire(worker.id.clone()),
         request: open()[0].id,

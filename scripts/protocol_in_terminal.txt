@@ -131,6 +131,7 @@ rho/forge/diff gap: reading what a pull request changes
 rho/forge/fetch no: pictures from a forge
 rho/forge/list gap: seeing which forges and accounts rho uses
 rho/forge/pull_request/act no: rho/forge/act replaced it
+rho/forge/show gap: showing a pull request no session has linked
 rho/forge/status no: rho/forge/list replaced it
 rho/fs/files no: the TUI runs on the machine itself
 rho/fs/is_file no: the TUI runs on the machine itself

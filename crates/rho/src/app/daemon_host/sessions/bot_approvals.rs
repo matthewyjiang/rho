@@ -76,7 +76,7 @@ impl Sessions {
             // what is wrong with a hook beside it (see `bot_hooks`).
             let opened = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
             if let Err(error) = opened.await {
-                tracing::warn!(%error, "could not open the private chat, where the bot asks something");
+                tracing::warn!(%error, "could not open the Rho chat, where the bot asks something");
             }
         }
         // As a rename left it: a question names the machine too.
@@ -188,10 +188,7 @@ impl Sessions {
                     }
                 }
             }
-            bot::Target::Project(work) => match bot
-                .may_start(deciding.channel, deciding.asker, work)
-                .await
-            {
+            bot::Target::Project(work) => match bot.may_start(deciding.channel, work).await {
                 Err(why @ Refused::FolderAway(_)) if id.is_some() => return Err(not_counted(why)),
                 Err(why) => Ended::Closed(why.to_string()),
                 Ok(()) => match self.open_work(session, work).await {

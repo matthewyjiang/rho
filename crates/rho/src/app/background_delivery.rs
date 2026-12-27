@@ -189,8 +189,8 @@ impl Batch {
     }
 
     /// It goes to a run that acts on it before its host commits it (see
-    /// [`Reserved::offered`]): an SDK run, parked at its boundary until it
-    /// accepts the input. Not for a host whose run may go on without having
+    /// [`Reserved::offered`]): an SDK run, which goes on without the
+    /// input only for a steer, and is then offered it again first. Not for a host whose run may go on without having
     /// read it, as an ACP agent's held message does, which counts from its
     /// commit alone.
     pub(crate) fn offered(&self) {

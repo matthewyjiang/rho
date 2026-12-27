@@ -572,12 +572,12 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho bot [--json]` or `rho bot list [--json]` | List the machine's [bots](/bot#choose-a-bot), their IDs, Discord channels and access. With several bots, choose one by ID before the subcommand, not by name. |
 | `rho bot add --name <NAME> [--face FACE]` | Create a bot without Discord. Repeat to add another. |
 | `rho bot [--id ID] add discord` | Put the bot on Discord: sign in as it, then choose a channel and who has access there. Without a terminal, reads the token from stdin and only signs in; exits with `75` when the bot is added but could not connect yet, which Rho keeps trying. |
-| `rho bot [--id ID] chat` | Open your private chat with the bot in the terminal. |
+| `rho bot [--id ID] chat` | Open your Rho chat with the bot in the terminal. |
 | `rho bot [--id ID] set [--name NAME] [--face FACE]` | Change the bot's name or face. |
 | `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
 | `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
-| `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need private approval by default. |
-| `rho bot [--id ID] approval <CHANNEL> [work\|posts on\|off]` | Show what needs your approval in a channel, or change it: [work requests](/bot#work) or [posts from your private chat](/bot#your-private-chat). |
+| `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need your approval by default. |
+| `rho bot [--id ID] approval <CHANNEL> [work\|posts on\|off]` | Show what needs your approval in a channel, or change it: [work requests](/bot#work) or [posts from your Rho chat](/bot#your-rho-chat). |
 | `rho bot [--id ID] mode <CHANNEL> [supervised\|allow_edits\|auto\|bypass]` | Show the [default mode](/bot#default-mode) of work from a channel, or change it. Bypass holds only for work you ask for. |
 | `rho bot [--id ID] shell <CHANNEL> [on\|off]` | Show whether the bot may run commands in a channel, or change it. Off by default. See [Commands](/bot#commands). |
 | `rho bot [--id ID] web <CHANNEL> [on\|off]` | Show whether the bot may use the web in a channel, or change it. Off by default. See [Web access](/bot#web-access) for the risks. |

@@ -465,8 +465,8 @@ impl PeerInbox {
     /// its host learns so and commits it, as an SDK run does (see
     /// `session_runtime::delegation`): the turn hears from each session the
     /// batch tells of from now on, since the run may reply before the commit
-    /// (#2410). A run that never accepts it has ended, and the next turn
-    /// starts over.
+    /// (#2410). A run that never accepts it has ended, or left for a
+    /// steer and is offered it again before it acts.
     pub(crate) fn offered(&self, batch: &PeerBatch) {
         self.state()
             .heard

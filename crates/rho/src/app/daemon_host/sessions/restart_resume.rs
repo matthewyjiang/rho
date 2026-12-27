@@ -14,7 +14,7 @@
 //! since it carries on the interrupted turn's work. The turn that
 //! continues it is one the daemon starts, with no limit, so a session
 //! opened to take no such turns, as `rho run --detach`'s is, or a turn
-//! that had a limit, stays interrupted. The daemon the restart re-executes
+//! that had a limit, stays interrupted. The next daemon
 //! takes the marks as it starts, and every daemon start clears them, so a
 //! turn is continued at most once and only right after the restart that
 //! cut it short: a stop, a crash, a signal, or a client's cancel never

@@ -182,9 +182,8 @@ impl FeedState {
         // A turn that could not save is in the buffer alone.
         let unsaved = self
             .buffer
-            .iter()
+            .events()
             .rev()
-            .map(|buffered| &buffered.event)
             .take_while(|event| event.seq > self.turn_start)
             .filter(|event| event.origin.is_none())
             .filter_map(|event| match &event.event {

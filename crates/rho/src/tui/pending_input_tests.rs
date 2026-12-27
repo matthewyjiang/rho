@@ -75,6 +75,7 @@ fn alt_up_requests_retraction_for_accepted_steer() {
             id: id.clone(),
             prompt: prompt("retract me"),
             delivered: false,
+            in_doubt: false,
         });
 
     app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::ALT));
@@ -100,6 +101,7 @@ fn applied_event_preserves_selection_of_a_later_pending_item() {
             id: applied.clone(),
             prompt: prompt("first steer"),
             delivered: false,
+            in_doubt: false,
         });
     app.pending
         .accepted_steering_mut()
@@ -107,6 +109,7 @@ fn applied_event_preserves_selection_of_a_later_pending_item() {
             id: rho_sdk::SteeringId::new(),
             prompt: prompt("second steer"),
             delivered: false,
+            in_doubt: false,
         });
     app.pending.set_queue(queue(&["next turn", "future turn"]));
     app.pending.input_panel_mut().focused = true;
@@ -171,6 +174,7 @@ fn already_applied_retraction_keeps_the_live_stream_intact() {
             id: id.clone(),
             prompt: prompt("keep me"),
             delivered: false,
+            in_doubt: false,
         });
     app.streams.current_stream_kind = Some(StreamKind::Assistant);
     app.streams

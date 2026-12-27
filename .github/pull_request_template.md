@@ -12,6 +12,7 @@
 ```
 
 - [ ] `bash scripts/check_docs_ui_demo.sh --check` (or `--write`, then commit the dark SVGs and the site light SVG)
+- [ ] Before and after pictures from the PTY harness are in the Artifacts tab (`.agents/skills/file-pr/SKILL.md`, "Pictures"). <!-- Delete this line unless the diff changes what the terminal UI shows. -->
 
 ## Test gate
 

@@ -9,7 +9,7 @@
 //! session the daemon ended for good, as one deleted, says that and is not
 //! attached again.
 
-use rho_protocol::{DetachReason, SessionQueue};
+use rho_protocol::{DetachReason, Replay, SessionQueue};
 use rho_sdk::CancellationToken;
 
 use super::{
@@ -216,6 +216,10 @@ impl DaemonSession {
         let mut came_back = CameBack::AsItWas;
         let mut not_kept = None;
         let mut skew = None;
+        // A restart detaches only once every event is out; a lag does not.
+        if relinked.is_none() && answer.response.replay == Replay::Reset {
+            views.push(DaemonView::EventsSkipped);
+        }
         let Following::Attached(attachment) = &mut self.following else {
             unreachable!("only an opened session reattaches");
         };

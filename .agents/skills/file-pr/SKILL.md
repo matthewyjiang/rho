@@ -37,19 +37,84 @@ shape that usually goes wrong.
    Ask before rewriting a shared branch or when ownership is unclear. Do not
    overwrite remote work or surprise-commit unrelated changes. Use stack-aware
    operations for stacked branches, not a bare rebase onto the repository default.
-3. **Validate and push** - follow `rho-rust-change-validation` for check selection
+3. **Take pictures** if the diff changes what the terminal UI shows: before and
+   after, from the PTY harness (see Pictures below).
+4. **Validate and push** - follow `rho-rust-change-validation` for check selection
    and reuse of current results. Push only the requested work. After an authorized
    rebase, use `--force-with-lease` if the remote branch already exists; never
    force-push over unexpected remote changes. For stacks, default to
    `gh stack submit --auto --open` so new PRs are ready for review; omit `--open`
    only when the user requests drafts. Confirm the affected layers before submission.
-4. **Write** title and body (below), then create or update:
+5. **Write** title and body (below), then create or update:
    - `gh pr create --title "..." --body-file <tmp.md> --base <base>`
    - or `gh pr edit --title "..." --body-file <tmp.md>` when a PR already exists
    - always `--body-file` (temp or heredoc file); never a multiline shell-quoted
      `--body` string (literal `\n` on GitHub)
    - use `--draft` only when explicitly requested
-5. **Return** the PR URL.
+6. **Publish the pictures**, if there are any, as an artifact of the PR.
+7. **Return** the PR URL.
+
+## Pictures
+
+A PR that changes what the terminal UI shows needs a picture from before and one
+from after, of the same PTY scenario at the same size. If no scenario shows the
+change, extend one or add one, following `rho-test-selection`. A scenario that is
+there only for its picture needs no `assert_pass` test, so CI doesn't run it. If
+the harness can't show the change, say so in the PR body, and why.
+
+Commit first. Then run your branch's scenario against two debug builds, the
+base's and the branch's. `<base>` is the PR's base, such as `origin/main`:
+
+```bash
+SHOTS=$(mktemp -d /tmp/rho-shots.XXXXXX)
+
+git checkout --detach "$(git merge-base <base> HEAD)"
+cargo build -p rho-coding-agent
+cp target/debug/rho "$SHOTS/rho-base"
+git checkout -
+cargo build -p rho-coding-agent
+
+cargo run -p rho-tui-pty --bin rho-pty-scenario -- \
+  --bin "$SHOTS/rho-base" --shots "$SHOTS/before" <scenario>
+cargo run -p rho-tui-pty --bin rho-pty-scenario -- \
+  --bin target/debug/rho --shots "$SHOTS/after" <scenario>
+```
+
+The same file name in `before` and `after` is the same phase of the scenario;
+`rho-tui-pty-testing` says when a picture is taken or left out. A scenario that
+waits for the new look fails on the base's build, and its last picture shows where
+it stopped. That is a fine before.
+
+Look at the pictures yourself before you publish them: the change shows, and
+nothing else differs that you can't explain. The temporary workspace path, IDs and
+timers differ in every run.
+
+They go in the PR's Artifacts tab, not in its body or on its branch. GitHub's
+[pull request artifacts](https://docs.github.com/en/pull-requests/reference/pull-request-artifacts)
+need GitHub's own `gh` extension. Install it if `gh extension list` doesn't show
+it:
+
+```bash
+gh extension install github/gh-pr-artifact
+```
+
+Write a short Markdown report, `$SHOTS/report.md`, that shows each before beside
+its after, with the pictures as relative paths. Include only the phases that show
+the change, and attach every file the report shows:
+
+```bash
+cd "$SHOTS" && gh pr-artifact publish <PR URL> --name screenshots \
+  --commit '' --body-file report.md \
+  --attach before/03-open_context.svg --attach after/03-open_context.svg
+```
+
+- After a push that changes the look, publish again with the same name. It
+  replaces the old report. `--commit ''` keeps the report listed after other
+  pushes; without it, the report belongs to one commit.
+- Say in the PR body that the pictures are in the Artifacts tab.
+- Artifacts are in public preview, turned on for each account. If publishing
+  fails for that reason, they go in the PR body instead. `gh` can't upload them
+  there, so give the user their paths and ask them to drag them in.
 
 ## Title
 

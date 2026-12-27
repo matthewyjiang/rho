@@ -12,7 +12,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, MutexGuard, PoisonError},
+    sync::{Arc, PoisonError},
     time::Duration,
 };
 
@@ -345,7 +345,7 @@ impl Sessions {
         let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
         match chat.await {
             Ok(chat) => chat.leave_line_over(line, why, Some(work)),
-            Err(error) => tracing::warn!(%error, "could not open the private chat"),
+            Err(error) => tracing::warn!(%error, "could not open the Rho chat"),
         }
         Ok(())
     }
@@ -387,21 +387,17 @@ impl Sessions {
         if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
         }
-        if bot.work_of(session)?.told == Told::Sending {
-            return Ok(bot.delivery_unknown(session)?);
-        }
-        if bot.work_of(session)?.told != Told::Not {
+        match bot.work_of(session)?.told {
+            Told::Not => self.open_work_again(bot, session).await,
             // It may have run there, and been deleted since.
-            let end = WorkEnd::Stopped(WorkStop::Unknown);
-            return Ok(self.end_work(bot, session, end).await?);
+            Told::Sent => Ok(bot.delivery_unknown(session)?),
         }
-        self.open_work_again(bot, session).await
     }
 
     /// Another session does the work of `session`, which was told nothing.
     pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let work = bot.work_of(session)?.work;
-        if let Err(why) = bot.may_still_start(session).await {
+        if let Err(why) = bot.may_open_again(session).await {
             let end = WorkEnd::no_longer(&why);
             return Ok(self.end_work(bot, session, end).await?);
         }
@@ -446,17 +442,15 @@ impl Sessions {
         let id = parse_session(&wire::SessionId::new(session))?;
         let has_begun = self.has_begun(&id);
         if !has_begun {
-            if bot.work_of(session)?.told == Told::Sending {
+            let on = bot.work_of(session)?;
+            if on.told == Told::Sent {
                 return Ok(WorkEnd::Unknown);
             }
-            if let Err(why) = bot.may_still_start(session).await {
-                return Ok(WorkEnd::no_longer(&why));
+            if on.stop {
+                return Ok(WorkEnd::no_longer(&Refused::HadStopped));
             }
         }
         let loaded = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
-        if bot.work_of(session)?.told != Told::Yes {
-            *loaded.works_for() = Some(bot.clone());
-        }
         self.go_on_interrupted(&loaded);
         if !has_begun {
             // Once, also if this Rho ends before it hears that it began.
@@ -485,15 +479,10 @@ impl Sessions {
             let work = loaded.background.awaited();
             work.is_some_and(|work| work.outstanding())
         };
-        // Taken away while its first turn waited to begin. One that began has
-        // `told` behind if that couldn't be saved.
-        let is_untold = bot.work_of(session).is_ok_and(|on| on.told != Told::Yes);
-        if is_untold && !self.has_begun(&id) {
-            if let Err(why) = bot.still_allowed(session) {
-                return Ok(WorkEnd::no_longer(&why));
-            }
-        }
         let stopped = bot.work_ends(session);
+        if stopped && !self.has_begun(&id) {
+            return Ok(WorkEnd::no_longer(&Refused::HadStopped));
+        }
         let end = match self.end_of_work(&id, earlier) {
             // More of it was still to come.
             WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
@@ -571,7 +560,6 @@ impl Sessions {
     /// A person wrote in `session`: how it ends is theirs to tell, if it is
     /// work of the bot.
     pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
-        *session.works_for() = None;
         for bot in self.bots.all() {
             if bot.has_work_of(session.id.as_str()) {
                 bot.person_wrote_in(session.id.as_str());
@@ -599,25 +587,6 @@ impl LoadedSession {
         };
         let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
         inputs.away = Away::when(move || away.is_now() && in_auto());
-    }
-
-    fn works_for(&self) -> MutexGuard<'_, Option<Bots>> {
-        self.works_for
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether a turn may begin, as far as approved work goes: its first may
-    /// have waited for long. Later ones aren't asked about.
-    pub(super) fn may_begin_work(&self) -> bool {
-        let mut works_for = self.works_for();
-        let may_begin = works_for
-            .as_ref()
-            .is_none_or(|bot| bot.may_begin(self.id.as_str()));
-        if may_begin {
-            *works_for = None;
-        }
-        may_begin
     }
 }
 

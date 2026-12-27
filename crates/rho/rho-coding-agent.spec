@@ -17,7 +17,7 @@ Name:           rho-coding-agent
 Version:        3.36.0
 # x-release-please-end
 Release:        1%{?dist}
-Summary:        A fast Rust agent harness with a small footprint and opinionated defaults
+Summary:        Lightning-fast coding agents, on all your machines, with any model
 # Cargo.toml: MIT AND Apache-2.0 (bundled starlark and others, see THIRD-PARTY-NOTICES).
 License:        MIT AND Apache-2.0
 URL:            https://github.com/matthewyjiang/rho
@@ -34,8 +34,9 @@ BuildRequires:  sqlite-devel
 %global cargo_home %{_builddir}/%{name}-cargo
 
 %description
-Rho is a coding-agent harness for the terminal: an interactive TUI, one-off
-prompts, and a per-user daemon that keeps sessions running in the background.
+Rho runs your coding agents, on all your machines and with any model. It has an
+interactive terminal UI, one-off prompts, and a per-user daemon that keeps
+sessions running in the background.
 
 %prep
 %autosetup -n rho-%{tag}

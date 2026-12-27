@@ -996,7 +996,7 @@ fn a_search_of_one_session_reads_no_others_messages() {
                 "explain query plan {matches} select * from matches"
             ))
             .unwrap()
-            .query_map(["word", "session"], |row| row.get("detail"))
+            .query_map(["word", "session", "chat"], |row| row.get("detail"))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();

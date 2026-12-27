@@ -44,7 +44,8 @@ use crate::{
         daemon_host::machine_git::FolderRepos,
         pull_requests::{
             checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
-            ForgeRegistry, LinkOrigin, PullRequestError, ReadForges, ShowRead, ShowTarget,
+            ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ShowRead,
+            ShowTarget,
         },
     },
     config::ForgesConfig,
@@ -86,6 +87,11 @@ impl Sessions {
     /// repositories they hold.
     pub(in crate::app::daemon_host) fn folder_repos(&self) -> &Arc<FolderRepos> {
         self.pull_requests.folder_repos()
+    }
+
+    /// The daemon's one pull request service.
+    pub(in crate::app::daemon_host) fn pull_request_service(&self) -> &PullRequests {
+        self.pull_requests.service()
     }
 
     /// Which forge serves a host.

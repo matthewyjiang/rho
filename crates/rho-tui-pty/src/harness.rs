@@ -84,6 +84,8 @@ pub struct PtyHarness {
     cwd: Option<PathBuf>,
     scenario: String,
     phase: String,
+    /// The phase the scenario named and has not ended, for its picture.
+    open_phase: Option<String>,
     timing: TimingSummary,
     record_timing: bool,
     artifact_writer: Option<ArtifactWriter>,
@@ -120,6 +122,7 @@ impl PtyHarness {
             cwd: Some(plan.cwd.clone()),
             scenario: scenario.into(),
             phase: "spawn".into(),
+            open_phase: Some("spawn".into()),
             timing: TimingSummary::default(),
             record_timing: false,
             artifact_writer: None,
@@ -158,6 +161,7 @@ impl PtyHarness {
             cwd: cwd.map(Path::to_path_buf),
             scenario: scenario.into(),
             phase: "spawn".into(),
+            open_phase: Some("spawn".into()),
             timing: TimingSummary::default(),
             record_timing: false,
             artifact_writer: None,
@@ -173,7 +177,24 @@ impl PtyHarness {
         self.artifact_writer = Some(writer);
     }
 
+    /// Starts a phase, which ends the one before it. `--shots` takes a
+    /// picture of the screen as each phase ends, so wait for what the phase
+    /// is to show before starting the next.
     pub fn set_phase(&mut self, phase: impl Into<String>) {
+        self.end_phase();
+        let phase = phase.into();
+        self.open_phase = Some(phase.clone());
+        self.note_phase(phase);
+    }
+
+    fn end_phase(&mut self) {
+        if let Some(phase) = self.open_phase.take() {
+            crate::shots::take(&phase, &self.screen);
+        }
+    }
+
+    /// Names what the harness itself does within the scenario's phase.
+    fn note_phase(&mut self, phase: impl Into<String>) {
         self.phase = phase.into();
         self.log(format!("phase {}", self.phase));
     }
@@ -412,7 +433,7 @@ impl PtyHarness {
         met: impl Fn(&Self) -> bool,
         detail: impl Fn(&Self) -> String,
     ) -> Result<()> {
-        self.set_phase(format!("wait_for:{what}"));
+        self.note_phase(format!("wait_for:{what}"));
         let started = Instant::now();
         match self.wait_until(timeout.duration, met) {
             WaitEnd::Met => {
@@ -556,7 +577,7 @@ impl PtyHarness {
     }
 
     pub fn wait_for_quiet(&mut self, quiet_for: Duration, timeout: WaitTimeout) -> Result<()> {
-        self.set_phase("wait_for_quiet");
+        self.note_phase("wait_for_quiet");
         let started = Instant::now();
         let deadline = started + timeout.duration;
         let mut last_change = Instant::now();
@@ -585,7 +606,8 @@ impl PtyHarness {
     }
 
     pub fn wait_for_exit(&mut self, timeout: WaitTimeout) -> Result<u32> {
-        self.set_phase("wait_for_exit");
+        self.end_phase();
+        self.note_phase("wait_for_exit");
         match self.poll_for_exit(timeout)? {
             Some(code) => Ok(code),
             None => self.fail_code(format!(
@@ -690,7 +712,8 @@ impl PtyHarness {
     }
 
     pub fn quit_with_exit_command(&mut self) -> Result<u32> {
-        self.set_phase("quit_with_/exit");
+        self.end_phase();
+        self.note_phase("quit_with_/exit");
         // Dismiss overlays, then paste /exit like every other submitted
         // command. Esc is CSI-u, so it cannot merge with the paste introducer;
         // pasting also skips the 120 ms Enter suppression that typed input can
@@ -721,7 +744,8 @@ impl PtyHarness {
     }
 
     pub fn quit_with_ctrl_c(&mut self) -> Result<u32> {
-        self.set_phase("quit_with_ctrl_c");
+        self.end_phase();
+        self.note_phase("quit_with_ctrl_c");
         // First ctrl-c clears input; second exits.
         self.inject_key(&Key::Ctrl('c'))?;
         self.poll(Duration::from_millis(100));
@@ -797,15 +821,12 @@ impl PtyHarness {
             self.action_log.join("\n")
         )
     }
+}
 
-    pub fn into_report(self) -> HarnessReport {
-        HarnessReport {
-            scenario: self.scenario,
-            action_log: self.action_log,
-            screen: self.screen.debug_dump(),
-            raw_output: self.raw_output,
-            timing: self.timing,
-        }
+impl Drop for PtyHarness {
+    /// Ends the last phase, also when a scenario fails in it.
+    fn drop(&mut self) {
+        self.end_phase();
     }
 }
 
@@ -814,15 +835,6 @@ enum WaitEnd {
     Met,
     ChildExited,
     TimedOut,
-}
-
-#[derive(Clone, Debug)]
-pub struct HarnessReport {
-    pub scenario: String,
-    pub action_log: Vec<String>,
-    pub screen: String,
-    pub raw_output: Vec<u8>,
-    pub timing: TimingSummary,
 }
 
 fn redact_env(env: &[(String, String)]) -> Vec<(String, String)> {
