@@ -215,7 +215,7 @@ fn parse_cursor(cursor: Option<&str>) -> Result<Option<Cursor<'static>>, Catalog
         .transpose()
 }
 
-fn list_in_root(
+pub(super) fn list_in_root(
     root: &Path,
     cwd: Option<&Path>,
     cursor: Option<&str>,
@@ -271,7 +271,7 @@ fn first_listable(
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
 /// unpaged. Blocking, as [`list`] is.
-pub(crate) fn listable_in_root(
+fn listable_in_root(
     root: &Path,
     cwd: Option<&Path>,
     pruned: &HashMap<String, PathBuf>,

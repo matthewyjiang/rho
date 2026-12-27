@@ -3,8 +3,8 @@
 //! ones [`super::catalog`] lists, so every hit opens; their evidence is the
 //! search index's ([`super::search_index`]). Callers [`check`] a request,
 //! list its sessions ([`listed`]), refresh the index, then [`search`]:
-//! listing first journals transcripts the catalog only now found, so the
-//! refresh reads them.
+//! listing first fills a new session index, which journals its transcripts,
+//! so the refresh reads them.
 
 use std::{
     cmp::Ordering,
@@ -118,20 +118,22 @@ pub(crate) fn check(request: SearchRequest<'_>) -> Result<CheckedSearch, SearchE
 }
 
 /// The sessions the catalog of session root `root` lists in workspace
-/// `cwd`, an absolute path, or in every workspace without one. Blocking:
-/// reads SQLite and walks session directories.
+/// `cwd`, an absolute path, or in every workspace without one, by their rows.
+/// Blocking, as [`catalog::list`] is.
 pub(crate) fn listed(
     root: &Path,
     cwd: Option<&Path>,
     pruned: &HashMap<String, PathBuf>,
 ) -> Result<Listed, SearchError> {
-    let summaries = catalog::listable_in_root(root, cwd, pruned).map_err(|error| match error {
+    let every = catalog::list_in_root(root, cwd, /*cursor*/ None, NonZeroUsize::MAX, pruned);
+    let summaries = every.map_err(|error| match error {
         CatalogError::RelativeCwd => SearchError::RelativeCwd,
         CatalogError::UnknownCursor(_) | CatalogError::Store(_) => SearchError::Store(error.into()),
     })?;
     // What people wrote to the machine's bot is no hit of this search.
     let rho_home = root.parent().unwrap_or(root);
     let summaries = summaries
+        .sessions
         .into_iter()
         .filter(|summary| summary.bot_channel(rho_home).is_none());
     let spelling = RootSpelling::of(root);
