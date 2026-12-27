@@ -119,6 +119,36 @@ fn powershell_takes_any_name_as_it_is() {
     assert_eq!(String::from_utf8(said.stdout).unwrap().trim_end(), name);
 }
 
+// Covers: a project on a network drive keeps all commands from running, or a
+// local one isn't taken.
+// Owner: `sandbox/windows.rs`
+#[test]
+fn takes_projects_only_from_local_folders() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let app = root.join("app");
+    project(&app, &[]);
+    let elsewhere = |folder: &str| Project {
+        folder: folder.into(),
+        data: vec!["HEAD".into(), "objects".into()],
+    };
+    let refused =
+        Err("It has to be in a folder of a drive with a letter, and not on a network.".to_owned());
+    for (project, prepared) in [
+        (elsewhere(r"\\?\UNC\server\share\app"), refused.clone()),
+        (elsewhere(r"\\server\share\app"), refused.clone()),
+        (elsewhere(r"\\?\C:\"), refused),
+        (
+            projects(vec![app.clone()]).remove(0),
+            Ok(windows::plain(&app).join(r".git\objects")),
+        ),
+    ] {
+        let at = project.folder.display().to_string();
+        let to = root.join("checkout");
+        assert_eq!(windows::prepare(&project, &to), prepared, "{at}");
+    }
+}
+
 // Covers: a command reads what its channel may not, or not what it may, or the
 // bot can't read what went wrong.
 // Owner: OS or process

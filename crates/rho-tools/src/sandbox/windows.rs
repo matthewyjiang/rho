@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io,
     os::windows::{io::AsRawHandle, process::CommandExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     process::Command,
 };
 
@@ -123,10 +123,14 @@ pub(super) fn policy(request: &Request, scratch: &Path) -> Result<ContainerReque
 /// Makes `to` a repository with the project's branches, whose objects stay
 /// where they are, and returns their folder. Runs no Git, which would follow
 /// the project's settings. As `checkout.sh` does it.
-fn prepare(project: &Project, to: &Path) -> Result<PathBuf, String> {
+pub(super) fn prepare(project: &Project, to: &Path) -> Result<PathBuf, String> {
     let folder = plain(&project.folder);
-    if folder.file_name().is_none() || folder.starts_with(r"\\") {
-        return Err("It is a whole drive or on a network.".into());
+    // A network drive has resolved to its `\\server\share` here.
+    let has_letter = |first: Component| matches!(first, Component::Prefix(drive) if matches!(drive.kind(), Prefix::Disk(_)));
+    if folder.file_name().is_none() || !folder.components().next().is_some_and(has_letter) {
+        return Err(
+            "It has to be in a folder of a drive with a letter, and not on a network.".into(),
+        );
     }
     let data = folder.join(".git");
     let has = |name: &str| project.data.iter().any(|path| path.ends_with(name));
