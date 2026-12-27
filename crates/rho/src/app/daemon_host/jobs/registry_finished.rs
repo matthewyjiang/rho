@@ -7,7 +7,7 @@ use std::sync::PoisonError;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use super::{persist, JobRegistry};
+use super::JobRegistry;
 use crate::app::{
     daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, TurnEnd},
     pull_requests::Standing,
@@ -126,7 +126,8 @@ impl Work {
 impl JobRegistry {
     /// Records that the turn of job `id` that answers now `left` its session's
     /// work so. Returns that time, which [`Self::branches_read`] is to be
-    /// told, unless it asked for something.
+    /// told, unless it asked for something. [`Self::end_turn`], which follows
+    /// at once, saves it.
     pub(in crate::app::daemon_host) fn work_left(&self, id: &JobId, left: Left) -> Option<u64> {
         let now = unix_now_ms();
         let mut jobs = self.lock();
@@ -138,9 +139,7 @@ impl JobRegistry {
             Left::Asked => (work.reported_at, work.asked_at) = (None, Some(now)),
         }
         work.unread_at = (left != Left::Asked).then_some(now);
-        let unread = work.unread_at;
-        persist(&self.store, record);
-        unread
+        work.unread_at
     }
 
     /// Whether the forge has yet to answer for the branches of job `id`'s
