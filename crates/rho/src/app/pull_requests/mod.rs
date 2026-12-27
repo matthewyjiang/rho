@@ -72,7 +72,7 @@ pub(crate) use self::{
     model::{Mergeable, PrId, PrState, Rollup, GITHUB},
     news::updates as news_updates,
     patch::{quoted, Changes, Cut, Cutter},
-    poller::WATCH_POLL,
+    poller::{LINKED_POLL, WATCH_POLL},
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, PullRequests, ShowRead, ShowTarget, Standing},

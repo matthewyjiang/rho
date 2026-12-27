@@ -143,6 +143,14 @@ impl JobRegistry {
         unread
     }
 
+    /// Whether the forge has yet to answer for the branches of job `id`'s
+    /// session since its turn ended at `ended`, the last that did.
+    pub(in crate::app::daemon_host) fn branches_unread(&self, id: &JobId, ended: u64) -> bool {
+        let jobs = self.lock();
+        jobs.get(id)
+            .is_some_and(|record| record.work.unread_at == Some(ended))
+    }
+
     /// Records that the forge answered for the branches of job `id`'s
     /// session since its turn ended at `ended`.
     pub(in crate::app::daemon_host) fn branches_read(&self, id: &JobId, ended: u64) {

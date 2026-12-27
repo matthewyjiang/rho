@@ -7,43 +7,60 @@ use crate::{
     app::{
         daemon_host::{
             jobs::{
-                JobRegistry, JobStore, StarterNotice, TurnEnd, TurnRecord, WordChange, WorkLeft,
+                JobRegistry, JobStore, Left, StarterNotice, TurnEnd, TurnRecord, WordChange,
+                WorkLeft,
             },
             sessions::{
+                pull_request_wake::TEST_PULL_REQUEST,
                 test_sessions::{load, Load},
                 Sessions,
             },
         },
-        pull_requests::ScriptedForge,
+        pull_requests::{unix_ms, LinkOrigin, ScriptedForge},
     },
     caller_context::CallerContext,
 };
 
 // Covers: a lost task leaves asleep a session whose last turn the person
 // cancelled, and wakes one whose turn the daemon's own end cut off, which is
-// the agent that was at work as the daemon restarted.
+// the agent that was at work as the daemon restarted. One that reported its
+// work done sleeps too; one whose pull request merged is woken.
 // Owner: daemon wake for lost background tasks.
 #[tokio::test]
-async fn only_a_cancelled_turn_leaves_the_session_asleep() {
+async fn only_a_cancelled_turn_or_a_done_report_leaves_the_session_asleep() {
+    const LINKED_AT: u64 = 1_700_000_000_000;
     let cases = [
-        (TurnEnd::Completed, false),
-        (TurnEnd::Failed("no answer".into()), false),
-        (TurnEnd::Interrupted, false),
-        (TurnEnd::Cancelled, true),
+        (TurnEnd::Completed, None, false),
+        (TurnEnd::Completed, Some(Left::Done), true),
+        (TurnEnd::Failed("no answer".into()), None, false),
+        (TurnEnd::Interrupted, None, false),
+        (TurnEnd::Cancelled, None, true),
     ];
-    for (end, asleep) in cases {
-        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    for (end, left, asleep) in cases {
+        let home = TempDir::new().unwrap();
+        // Where the daemon looks for a session's mark.
+        let root = tempfile::Builder::new()
+            .prefix("sessions")
+            .rand_bytes(0)
+            .tempdir_in(home.path())
+            .unwrap();
+        let forge = ScriptedForge::new();
         let sessions = Sessions::new(
             Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
             home.path(),
-            ScriptedForge::new(),
+            forge.clone(),
         );
         let session = load(&sessions, &root, Load::Saved).await;
         let turn = TurnRecord::starting(/*key*/ None);
-        let named = format!("{end:?}");
+        let named = format!("{end:?}, {left:?}");
+        let completed = end == TurnEnd::Completed;
         let jobs = &sessions.jobs;
         jobs.start_turn(&session.job, turn, CallerContext::ROOT)
             .unwrap();
+        if let Some(left) = left {
+            let ended = jobs.work_left(&session.job, left).unwrap();
+            jobs.branches_read(&session.job, ended);
+        }
         jobs.end_turn(
             &session.job,
             end,
@@ -59,5 +76,18 @@ async fn only_a_cancelled_turn_leaves_the_session_asleep() {
             asleep,
             "{named}"
         );
+        if completed {
+            forge.set_open(TEST_PULL_REQUEST, &[], &[]);
+            let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+            let linked = inbox.link(TEST_PULL_REQUEST, LinkOrigin::Agent, LINKED_AT);
+            linked.await.unwrap();
+            let service = sessions.pull_requests.service();
+            service.tick(LINKED_AT + 60_000).await;
+            forge.set_merged(TEST_PULL_REQUEST);
+            service.tick(unix_ms()).await;
+            assert!(sessions.finished_at(&session.id).is_some(), "{named}");
+            let through = sessions.is_through_with(&session.id).await;
+            assert_eq!(through, asleep, "{named}, merged");
+        }
     }
 }

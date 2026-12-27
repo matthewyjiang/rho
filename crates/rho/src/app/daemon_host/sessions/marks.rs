@@ -14,7 +14,11 @@
 //! a worktree of its own a pull request of its branch is linked once a
 //! lookup finds it (see `crate::app::pull_requests`' poller).
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::{CancellationToken, SessionId};
@@ -30,11 +34,11 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_host::jobs::{JobId, JobListing, Left, TurnEnd},
+        daemon_host::jobs::{JobId, JobListing, JobRegistry, Left, TurnEnd},
         peer_sessions::PeerTurnEnd,
         pull_requests::{
             checkout::{Checkout, Worktree},
-            unix_ms,
+            unix_ms, LINKED_POLL,
         },
         starter_report::{ReportKind, StarterReport},
     },
@@ -214,18 +218,21 @@ pub(super) struct TurnClose<'a> {
 
 /// How a turn that ended as `close` says, `report` the last it made, left
 /// its session's work; `None` for one that did not answer, or began
-/// nothing.
-fn left(close: &TurnClose<'_>, report: Option<ReportKind>) -> Option<Left> {
+/// nothing. One that was refused or ran out of steps asks its starter for
+/// something, so it says nothing in a session that `reports` to none.
+fn left(close: &TurnClose<'_>, report: Option<ReportKind>, reports: bool) -> Option<Left> {
+    let stopped = if reports { Left::Asked } else { Left::AsItWas };
     if !close.began {
         return None;
     }
     match super::peer_wake::turn_end(close.end, close.outcome, report) {
         PeerTurnEnd::Answered { report, stop, .. } => Some(match report {
             Some(ReportKind::Done) => Left::Done,
-            None if stop != wire::AnswerStop::Refusal => Left::AsItWas,
-            None | Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Left::Asked,
+            Some(ReportKind::NeedsDecision | ReportKind::Blocked) => Left::Asked,
+            None if stop == wire::AnswerStop::Refusal => stopped,
+            None => Left::AsItWas,
         }),
-        PeerTurnEnd::StepLimit { .. } => Some(Left::Asked),
+        PeerTurnEnd::StepLimit { .. } => Some(stopped),
         // The job's record says so itself.
         PeerTurnEnd::Failed { .. }
         | PeerTurnEnd::Cancelled
@@ -236,7 +243,7 @@ fn left(close: &TurnClose<'_>, report: Option<ReportKind>) -> Option<Left> {
 
 /// Records how `session`'s turn, which ended as `close` says on `engine`,
 /// left its work. Call before the end is told. Returns when, for
-/// [`read_branches`] once it was.
+/// [`OwnBranches::read`] once it was.
 pub(super) fn turn_ended(
     session: &LoadedSession,
     engine: &Engine,
@@ -248,7 +255,8 @@ pub(super) fn turn_ended(
     };
     let blank = matches!(close.outcome, Some(wire::TurnOutcome::Answered { text, .. })
         if report.is_some_and(StarterReport::is_writing) && text.trim().is_empty());
-    let left = match left(close, report.and_then(StarterReport::last))? {
+    let reports = session.peer_wake.reports_to().is_some();
+    let left = match left(close, report.and_then(StarterReport::last), reports)? {
         // Its starter is told that the report it called for is missing.
         _ if blank => Left::Asked,
         left => left,
@@ -256,50 +264,83 @@ pub(super) fn turn_ended(
     session.jobs.work_left(&session.job, left)
 }
 
-/// Looks `session`'s own branches up after its turn that ended at `ended`,
-/// as a pull request the turn opened leaves its work open, though no client
-/// may have listed the session to find it. Until the forge answers the
-/// session does not show as finished before that turn.
-pub(super) async fn read_branches(
-    session: &LoadedSession,
-    pull_requests: &AtTurnEnd,
-    ended: u64,
-    stopping: &CancellationToken,
-) {
-    let read = tokio::select! {
-        read = branches_answered(session, pull_requests) => read,
-        () = stopping.cancelled() => return,
-    };
-    if read {
-        session.jobs.branches_read(&session.job, ended);
-    } else {
-        tracing::info!(session = %session.id, "a finished session stays active: not every branch it is on could be read");
-    }
+/// What looks up the branches a session has of its own. Not the session,
+/// which an unload frees while the forge is yet to answer.
+pub(super) struct OwnBranches {
+    session: SessionId,
+    workspace: PathBuf,
+    job: JobId,
+    jobs: Arc<JobRegistry>,
+    /// Whether the session reports to a starter.
+    reports: bool,
+    pull_requests: AtTurnEnd,
 }
 
-/// Whether the forge answered for each branch `session` has of its own, if
-/// its work may be over.
-async fn branches_answered(session: &LoadedSession, pull_requests: &AtTurnEnd) -> bool {
-    let service = &pull_requests.service;
-    let own = session
-        .jobs
-        .session_worktrees(std::slice::from_ref(&session.id))
-        .pop()
-        .flatten();
-    let worktree = worktree_of(&session.workspace, own.as_ref());
-    let standing = service.standing(&session.id);
-    let reports = session.peer_wake.reports_to().is_some();
-    let may_be_over = standing.all_merged_at.is_some() || (reports && !standing.unmerged);
-    if worktree == Worktree::Shared || !may_be_over {
-        return true;
+impl OwnBranches {
+    pub(super) fn of(session: &LoadedSession, pull_requests: AtTurnEnd) -> Self {
+        Self {
+            session: session.id.clone(),
+            workspace: session.workspace.clone(),
+            job: session.job.clone(),
+            jobs: Arc::clone(&session.jobs),
+            reports: session.peer_wake.reports_to().is_some(),
+            pull_requests,
+        }
     }
-    let (forges, workspace) = (service.forges(), &session.workspace);
-    let found = pull_requests.folder_repos.look(forges, workspace).await;
-    let looked = found.checkout(forges, workspace, worktree).await;
-    let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
-    let inbox = service.inbox(&session.id, workspace);
-    let answered = inbox.look_up_own_branches(looked.checkout, unix_ms()).await;
-    looked.cut_short.is_none() && !left_out && answered
+
+    /// Looks them up after the session's turn that ended at `ended`, as a
+    /// pull request the turn opened leaves its work open, though no client
+    /// may have listed the session to find it. Until each is answered for,
+    /// the session does not show as finished before that turn, so this asks
+    /// again, unless a later turn's end does: first after [`LINKED_POLL`],
+    /// then after twice as long each time, since some never are, as in a
+    /// folder git cannot read.
+    pub(super) async fn read(self, ended: u64, stopping: CancellationToken) {
+        let read = async {
+            let mut wait = LINKED_POLL;
+            while !self.answered().await {
+                tracing::info!(session = %self.session, again_in = ?wait, "a finished session stays active: not every branch it is on could be read");
+                tokio::time::sleep(wait).await;
+                if !self.jobs.branches_unread(&self.job, ended) {
+                    return;
+                }
+                wait = wait.saturating_mul(2);
+            }
+            self.jobs.branches_read(&self.job, ended);
+        };
+        tokio::select! {
+            () = read => {}
+            () = stopping.cancelled() => {}
+        }
+    }
+
+    /// Whether the forge answered for each, if the session's work may be
+    /// over.
+    async fn answered(&self) -> bool {
+        let service = &self.pull_requests.service;
+        let own = self
+            .jobs
+            .session_worktrees(std::slice::from_ref(&self.session))
+            .pop()
+            .flatten();
+        let worktree = worktree_of(&self.workspace, own.as_ref());
+        let standing = service.standing(&self.session);
+        let may_be_over = standing.all_merged_at.is_some() || (self.reports && !standing.unmerged);
+        if worktree == Worktree::Shared || !may_be_over {
+            return true;
+        }
+        let (forges, workspace) = (service.forges(), &self.workspace);
+        let found = self
+            .pull_requests
+            .folder_repos
+            .look(forges, workspace)
+            .await;
+        let looked = found.checkout(forges, workspace, worktree).await;
+        let left_out = matches!(looked.checkout, Checkout::Repos { left_out: 1.., .. });
+        let inbox = service.inbox(&self.session, workspace);
+        let answered = inbox.look_up_own_branches(looked.checkout, unix_ms()).await;
+        looked.cut_short.is_none() && !left_out && answered
+    }
 }
 
 /// The mark `rho/session/mark` asks for, which the store stamps.

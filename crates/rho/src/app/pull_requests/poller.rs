@@ -13,11 +13,10 @@
 //!
 //! With no client asking, a PR linked and not watched is still read, at
 //! [`LINKED_POLL`], until a read finds it merged or closed: the session
-//! whose linked pull requests have all merged is told to the daemon, which
-//! marks it done. The pull request of the branch a session's own worktree
-//! has counts once a lookup finds it open, or finds it merged and opened
-//! after the worktree was added: the tick links it
-//! ([`link_branch_pull_requests`]).
+//! whose linked pull requests have all merged then shows as done. The pull
+//! request of the branch a session's own worktree has counts once a lookup
+//! finds it open, or finds it merged and opened after the worktree was
+//! added: the tick links it ([`link_branch_pull_requests`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -568,10 +567,9 @@ impl Shared {
     /// `added_at` (unix seconds), up at `now`, and links the pull request it
     /// finds to `session` as a tick's lookup would
     /// ([`link_branch_pull_requests`]), saving the record when that linked one: as a session-control turn
-    /// ends, so a pull request the turn opened counts before the session is
-    /// marked done again, though no client lists it. One found open is kept
-    /// as read open, so its merge settles the session even when no tick
-    /// reads it open first. [`NoAnswer`] when the branch may have one the
+    /// ends, so a pull request the turn opened counts before the session shows
+    /// as done again, though no client lists it. One found open is kept as
+    /// read open, so its merge counts even when no tick reads it open first. [`NoAnswer`] when the branch may have one the
     /// forge didn't tell of.
     pub(super) async fn look_up_own_branch(
         self: &Arc<Self>,

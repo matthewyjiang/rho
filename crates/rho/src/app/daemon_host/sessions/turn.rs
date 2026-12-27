@@ -409,11 +409,12 @@ impl TurnTask {
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
-        // Its forge lookup may wait for minutes, so it delays neither the
-        // news of the end nor whoever waits for the runtime.
         drop(runtime);
         if let Some(ended) = left {
-            marks::read_branches(&session, &pull_requests, ended, &stopping).await;
+            // In a task of its own: it asks until the forge answers, and
+            // someone may wait for this turn.
+            let branches = marks::OwnBranches::of(&session, pull_requests);
+            tokio::spawn(branches.read(ended, stopping));
         }
         end
     }

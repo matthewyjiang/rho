@@ -38,7 +38,7 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge},
+        pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge, LINKED_POLL},
         self_questions::QuestionId,
         session_runtime::BackgroundWait,
         starter_report::ReportKind,
@@ -55,7 +55,8 @@ const TEST_BUDGET: Duration = Duration::from_secs(10);
 
 // Covers: how a turn that ended leaves its session's work: done as it
 // reported so, as it was when it answered without a report, and open when it
-// asked for something or was refused. One that did not answer says nothing.
+// asked for something, or was refused with a starter to answer it. One that
+// did not answer says nothing.
 // Owner: daemon session marks.
 #[test]
 fn a_turn_leaves_the_work_as_its_end_says() {
@@ -98,6 +99,15 @@ fn a_turn_leaves_the_work_as_its_end_says() {
             true,
             Some(Left::Asked),
         ),
+        (
+            TurnEnd::Completed,
+            Some(&wire::TurnOutcome::MaxSteps {
+                text: "so far".into(),
+            }),
+            None,
+            true,
+            Some(Left::Asked),
+        ),
         (TurnEnd::Failed("boom".into()), None, done, true, None),
         (TurnEnd::Cancelled, Some(&cancelled), None, true, None),
         (TurnEnd::Cancelled, Some(&cancelled), None, false, None),
@@ -109,7 +119,13 @@ fn a_turn_leaves_the_work_as_its_end_says() {
             outcome,
             began,
         };
-        assert_eq!(left(&close, report), expected, "{end:?}, {report:?}");
+        let case = format!("{end:?}, {report:?}");
+        assert_eq!(left(&close, report, /*reports*/ true), expected, "{case}");
+        if report.is_none() {
+            let alone = expected.map(|_| Left::AsItWas);
+            let left = left(&close, report, /*reports*/ false);
+            assert_eq!(left, alone, "{case}, no starter");
+        }
     }
 }
 
@@ -208,6 +224,29 @@ impl Fixture {
         let answers: Vec<_> = std::iter::once(answer("hello")).chain(answers).collect();
         let provider = ScriptedProvider::new(ModelIdentity::new("test", "test", "model"), answers);
         Self::on(told, load, Arc::new(provider)).await
+    }
+
+    /// A lead's worker in a worktree of its own, on a branch whose pull
+    /// request merged. It answers two turns more.
+    async fn finished_worker() -> Self {
+        const LINKED_AT: u64 = 1_700_000_000_000;
+        let answers = [NOTED; 2].map(answer);
+        let fixture = Self::answering(Told::AtTheNextPrompt, Load::InOwnWorktree, answers).await;
+        fixture.forge.set_open(TEST_PULL_REQUEST, &[], &[]);
+        let inbox = fixture.inbox();
+        let linked = inbox.link(TEST_PULL_REQUEST, LinkOrigin::Agent, LINKED_AT);
+        linked.await.unwrap();
+        let service = fixture.sessions.pull_requests.service();
+        service.tick(LINKED_AT + 60_000).await;
+        fixture.forge.set_merged(TEST_PULL_REQUEST);
+        service.tick(unix_ms()).await;
+        assert!(fixture.is_done(), "its pull request merged");
+        let root = fixture.root.path();
+        git(root, &["init", "--quiet", "--initial-branch=feature"]);
+        let origin = "git@github.com:acme/widgets.git";
+        git(root, &["remote", "add", "origin", origin]);
+        fixture.forge.set_branch(TEST_PULL_REQUEST, "feature");
+        fixture
     }
 
     /// As [`Self::prompted`], its agent on `provider`.
@@ -781,7 +820,6 @@ enum Branch {
 // Owner: daemon session marks.
 #[tokio::test]
 async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
-    const LINKED_AT: u64 = 1_700_000_000_000;
     const NEW_PULL_REQUEST: &str = "acme/widgets#13";
     let cases = [
         (Branch::Merged, true),
@@ -790,22 +828,8 @@ async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
     ];
     for (branch, done) in cases {
         let case = format!("{branch:?}");
-        let answers = [NOTED; 2].map(answer);
-        let fixture = Fixture::answering(Told::AtTheNextPrompt, Load::InOwnWorktree, answers).await;
-        fixture.forge.set_open(TEST_PULL_REQUEST, &[], &[]);
-        let inbox = fixture.inbox();
-        let linked = inbox.link(TEST_PULL_REQUEST, LinkOrigin::Agent, LINKED_AT);
-        linked.await.unwrap();
+        let fixture = Fixture::finished_worker().await;
         let service = fixture.sessions.pull_requests.service();
-        service.tick(LINKED_AT + 60_000).await;
-        fixture.forge.set_merged(TEST_PULL_REQUEST);
-        service.tick(unix_ms()).await;
-        assert!(fixture.is_done(), "{case}: its pull request merged");
-        let root = fixture.root.path();
-        git(root, &["init", "--quiet", "--initial-branch=feature"]);
-        let origin = "git@github.com:acme/widgets.git";
-        git(root, &["remote", "add", "origin", origin]);
-        fixture.forge.set_branch(TEST_PULL_REQUEST, "feature");
         match branch {
             Branch::Merged => {}
             Branch::Retasked | Branch::Unreadable => {
@@ -814,7 +838,7 @@ async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
             }
         }
         if let Branch::Unreadable = branch {
-            std::fs::write(root.join(".git/config"), "[not a config\n").unwrap();
+            std::fs::write(fixture.root.path().join(".git/config"), "[not a config\n").unwrap();
         } else {
             fixture.forge.hang();
         }
@@ -835,6 +859,60 @@ async fn a_finished_worker_stays_so_unless_its_branch_has_more() {
             assert!(fixture.is_done(), "{case}: the new one merged");
         }
     }
+}
+
+// Covers: a finished worker whose branch the forge failed to answer for once
+// is done again once it answers, though the session was unloaded meanwhile,
+// which frees it at once.
+// Owner: daemon session marks.
+#[tokio::test]
+async fn a_failed_branch_lookup_is_made_again_without_the_session() {
+    let fixture = Fixture::finished_worker().await;
+    fixture.forge.hang();
+    fixture.prompt_with(Some(lead())).await;
+    let asked = timeout(TEST_BUDGET, fixture.forge.waited_on());
+    asked.await.expect("the turn's end asks the forge");
+
+    let Fixture {
+        root: _root,
+        home: _home,
+        forge,
+        sessions,
+        session,
+        ..
+    } = fixture;
+    let (id, kept) = (session.id.clone(), Arc::downgrade(&session));
+    drop(session);
+    let freed = async {
+        while kept.strong_count() > 0 {
+            sessions.sweep(Duration::ZERO).await;
+            tokio::task::yield_now().await;
+        }
+    };
+    let freed = timeout(TEST_BUDGET, freed).await;
+    freed.expect("the unload frees the session");
+    assert_eq!(
+        sessions.finished_at(&id),
+        None,
+        "the forge has yet to answer"
+    );
+
+    forge.time_out_next();
+    let answered = timeout(TEST_BUDGET, forge.resume());
+    answered.await.expect("the forge answers what waited");
+    // The paused clock moves only once the failed lookup waits for its next
+    // try. That try starts git, which needs the real one.
+    tokio::time::pause();
+    // timing-ok: the clock is paused
+    tokio::time::sleep(LINKED_POLL + Duration::from_millis(1)).await;
+    tokio::time::resume();
+    let done = async {
+        while sessions.finished_at(&id).is_none() {
+            tokio::task::yield_now().await;
+        }
+    };
+    let done = timeout(TEST_BUDGET, done).await;
+    done.expect("the next lookup makes it done");
 }
 
 /// The grant a lead's prompt through session control carries.
