@@ -13,7 +13,7 @@ use crate::cli::{Cli, Command, DaemonCommand};
 use {
     super::{
         config_repository::ConfigRepository,
-        daemon_host::{DaemonHost, JobRecords, Startup, UNLOAD_IDLE_AFTER},
+        daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
         daemon_listen::Network,
         daemon_start_report::StartReport,
@@ -393,20 +393,14 @@ async fn run_foreground(
         default_hook(info);
     }));
 
-    let (handed, startup) = match handoff {
-        None => (
-            Handed {
-                lock: daemon::acquire_lock(paths)?,
-                socket: None,
-                network: Vec::new(),
-            },
-            Startup::Fresh,
-        ),
-        Some(handoff) => (
-            daemon::take_handoff(paths, handoff)
-                .context("could not take over the restarted daemon's lock and socket")?,
-            Startup::RestartedInPlace,
-        ),
+    let handed = match handoff {
+        None => Handed {
+            lock: daemon::acquire_lock(paths)?,
+            socket: None,
+            network: Vec::new(),
+        },
+        Some(handoff) => daemon::take_handoff(paths, handoff)
+            .context("could not take over the restarted daemon's lock and socket")?,
     };
     let Handed {
         lock,
@@ -418,7 +412,7 @@ async fn run_foreground(
     let mut stops = StopRequests::listen(paths)?;
     // Everything the host cannot do without is open before the socket is
     // published, so a client never reaches a daemon that cannot serve it.
-    let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
+    let jobs = JobRecords::open(&lock, &paths.state_dir).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
             paths.state_dir.display()
