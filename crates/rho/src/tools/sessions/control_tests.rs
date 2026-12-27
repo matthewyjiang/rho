@@ -201,8 +201,10 @@ async fn an_approval_of_a_start_covers_only_that_start() {
             Some(r#"On runtime devin, with options {"platform": "macos"}"#.to_owned()),
         ),
         (
-            json!({"agent": "lead", "projects": [&project]}),
-            Some(format!(r#"As agent "lead", with projects [{project:?}]"#)),
+            json!({"agent": "lead", "worktree": true, "projects": [&project]}),
+            Some(format!(
+                r#"{own}, as agent "lead", with projects [{project:?}]"#
+            )),
         ),
         (
             json!({"agent": "a", "model": "m", "worktree": ["api"]}),
