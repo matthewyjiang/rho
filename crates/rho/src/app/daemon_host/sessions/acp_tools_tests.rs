@@ -131,11 +131,15 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
         &[Reach::Commands, Reach::WebReads],
     );
     let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));
+    let inbox = pull_requests.inbox(&session, root);
     let tracker = WorkflowRunTracker::new();
     let options = ToolSetOptions::new(capabilities)
         .caller(ToolCaller::ExternalAgent(idle))
         .surfaces(Some(SurfaceHost::default()))
-        .pull_requests(Some(pull_requests.inbox(&session, root)))
+        .pull_requests(Some(match idle {
+            IdleDelivery::WakeTurn => inbox,
+            IdleDelivery::NextPrompt => inbox.without_wakes(),
+        }))
         // A daemon's browser, which starts nothing until a tool runs.
         .browser(Browsers::session(
             Browsers::for_daemon(root, Box::new(|| Box::pin(async { Default::default() })))

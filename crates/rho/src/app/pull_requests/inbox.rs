@@ -34,6 +34,8 @@ pub(crate) struct PullRequestInbox {
     /// Of a session that answers in a channel of the bot, which holds it to
     /// the projects shared there.
     channel: Option<ChannelSession>,
+    /// Whether the daemon wakes the session with a watch's news.
+    wakes: bool,
 }
 
 /// News a turn took: [`Self::prompt`] for the model, and each item's
@@ -192,7 +194,22 @@ impl PullRequestInbox {
             session,
             cwd,
             channel: None,
+            wakes: true,
         }
+    }
+
+    /// It for a session nothing wakes, which may link pull requests but not
+    /// watch them.
+    pub(crate) fn without_wakes(self) -> Self {
+        Self {
+            wakes: false,
+            ..self
+        }
+    }
+
+    /// Whether its session may watch pull requests: the daemon wakes it.
+    pub(crate) fn may_watch(&self) -> bool {
+        self.wakes
     }
 
     /// It for `channel`, whose people it only tells of pull requests of the

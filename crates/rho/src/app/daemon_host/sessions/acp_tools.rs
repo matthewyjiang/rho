@@ -229,12 +229,16 @@ impl ToolsSetup<'_> {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
+        let inbox = services.pull_requests.inbox(id, &cwd);
         let options = ToolSetOptions::new(capabilities)
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
             .result_limit(client.result_limit())
-            .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .pull_requests(Some(match idle {
+                IdleDelivery::WakeTurn => inbox,
+                IdleDelivery::NextPrompt => inbox.without_wakes(),
+            }))
             .triggers(match idle {
                 IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
                 // Nothing would start a turn for a trigger's run.

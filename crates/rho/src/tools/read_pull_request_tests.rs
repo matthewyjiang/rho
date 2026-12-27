@@ -61,3 +61,30 @@ result = [
     let read = host.invoke(ToolHostCall::new("codemode", script)).await;
     assert_eq!(read.unwrap().content(), "[true,true]");
 }
+
+// Covers: a session nothing wakes (ACP, `rho run --detach`, `idle_wake:
+// never`) that can't link or read a pull request, or is offered a watch whose
+// news would never start a turn
+// Owner: the session's tool set
+#[test]
+fn a_session_nothing_wakes_has_every_pull_request_tool_but_the_watch() {
+    let root = tempfile::tempdir().unwrap();
+    let service = PullRequests::open(root.path(), ScriptedForge::new());
+    let config = Config::default();
+    let inbox = service.inbox(&rho_sdk::SessionId::new(), root.path());
+    let options = ToolSetOptions::new(AgentCapabilities::all_host_tools())
+        .pull_requests(Some(inbox.without_wakes()));
+    let tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options);
+    let mut names: Vec<_> = tools.tools().iter().map(|tool| tool.spec().name).collect();
+    names.retain(|name| name.contains("pull_request"));
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "link_pull_request",
+            "list_session_pull_requests",
+            "read_pull_request",
+            "unlink_pull_request",
+        ]
+    );
+}
