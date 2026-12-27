@@ -391,7 +391,7 @@ After `Tab`, `y`, `a`, and `d` allow an approval once, allow it for the session,
 
 Click a row to select it, and double-click to open it.
 
-The list leaves out sessions whose folder is gone. `rho sessions cleanup` deletes those, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
+The list leaves out sessions whose folder is gone, unless it was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, those included, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
 
 What you were typing [stays with the session you leave](/sessions#leave-a-session). Under `--no-save`, no session can be opened from the list.
 

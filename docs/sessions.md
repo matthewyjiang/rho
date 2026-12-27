@@ -540,7 +540,7 @@ The list and `-c` skip sessions with no messages, such as one whose process was 
 
 Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
+The list leaves out sessions whose folder no longer exists, unless the folder was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, including ones you could still open that way. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
 
 ### Leave a session
 
