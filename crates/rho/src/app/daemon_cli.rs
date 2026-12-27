@@ -16,6 +16,7 @@ use {
         daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
         daemon_listen::Follower,
+        daemon_spawner::CheckedSpawner,
         daemon_start_report::StartReport,
     },
     crate::credential_store::under_way,
@@ -293,31 +294,6 @@ pub(super) async fn connect_restarted(
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
-    }
-}
-
-/// Starts the daemon once this process's own credential store choice is one
-/// rho knows. The daemon does not inherit `RHO_CREDENTIAL_STORE` (#1779),
-/// but it refuses every session and sign-in of a client whose environment
-/// names an unknown store, so a daemon is not started for one: the mistake
-/// is reported here, at once. A client of a running daemon hears it from
-/// that daemon at its first such request.
-struct CheckedSpawner(daemon::ProcessSpawner);
-
-impl daemon::DaemonSpawner for CheckedSpawner {
-    fn check<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        if let Err(error) = crate::credential_store::environment_backend() {
-            let error = std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("RHO_CREDENTIAL_STORE in this environment: {error}"),
-            );
-            return Box::pin(std::future::ready(Err(error)));
-        }
-        self.0.check(paths)
-    }
-
-    fn spawn<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        self.0.spawn(paths)
     }
 }
 
