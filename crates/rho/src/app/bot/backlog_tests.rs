@@ -140,9 +140,10 @@ async fn only_the_owners_own_account_is_marked_as_the_owner() {
     {
         let mut world = fake.world();
         let messages = world.messages.get_mut(&CHANNEL).unwrap();
-        messages[1]["author"]["username"] = json!("matt");
+        // The newest first.
+        messages[3]["author"]["username"] = json!("matt");
         messages[2]["webhook_id"] = json!("42");
-        messages[3]["author"]["bot"] = json!(true);
+        messages[1]["author"]["bot"] = json!(true);
     }
     let ask = ask(205, /*thread*/ None, OWNER, Level::Work);
     let turn = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
