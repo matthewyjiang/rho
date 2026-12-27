@@ -162,11 +162,11 @@ impl Sessions {
                 let result = match self.lead_recipient(lead).await {
                     Ok(recipient) => self.deliver_to_lead(&recipient, |has_reply| {
                         session.change_inputs(|inputs| {
-                            let prompt = deciding.sending(has_reply).map_err(not_counted)?;
+                            let told = deciding.sending(has_reply).map_err(not_counted)?;
                             if let Some(input) = id.take() {
                                 inputs.close_bot_approval(input, Resolution::Answered);
                             }
-                            Ok(prompt)
+                            Ok(told)
                         })
                     }),
                     Err(error) => Err(error),
