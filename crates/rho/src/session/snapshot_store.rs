@@ -347,8 +347,8 @@ impl Session {
         self.with_session_tree(|tree| {
             Ok(tree
                 .nodes_in_storage_order()
-                .flat_map(|node| node.display_messages())
-                .filter_map(|row| row.key.clone())
+                .flat_map(|node| node.shown_rows())
+                .filter_map(|(_, row)| row.key.clone())
                 .collect())
         })
     }

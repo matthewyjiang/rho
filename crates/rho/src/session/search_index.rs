@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     paths::{BotPlace, BotRoot},
     sqlite_support::{is_lock_contention, OwnerOnlySqlite, ParentDirectoryPrivacy, BUSY_TIMEOUT},
+    tools::todo::RESTATEMENT_TITLE,
 };
 
 use super::{
@@ -198,7 +199,7 @@ pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     Ok(database.into_connection())
 }
 
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 
 #[derive(Debug, thiserror::Error)]
 enum OpenError {
@@ -229,20 +230,32 @@ fn migrate(connection: &mut Connection) -> Result<(), OpenError> {
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    if matches!(version, 7 | 8) && SCHEMA_VERSION == 9 {
+    if matches!(version, 7..=9) && SCHEMA_VERSION == 10 {
         // Version 7 knew no bots; version 8 knew only the legacy folder.
         // Hide possible bot rows until refresh reclassifies them. Version 8
         // readers must not interpret a named channel as the legacy bot's.
+        // Version 9 held checklist restatements as a person's messages.
         if version == 7 {
             transaction.execute_batch(
                 r"alter table files add column bot text;
                   update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bot[/\]*';",
             )?;
         }
-        transaction.execute_batch(
-            r"update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bots[/\]*';
-              insert or replace into pending(path,attempts)
-                  select path,0 from files where stamp='';",
+        if version < 9 {
+            transaction.execute_batch(
+                r"update files set person_facing=0, stamp='' where cwd||'/' glob '*[/\]bots[/\]*';",
+            )?;
+        }
+        transaction.execute(
+            "update files set stamp='' where key in (
+                 select e.session from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
+                 where evidence_fts match ?1 and e.role='user')",
+            [format!("\"{RESTATEMENT_TITLE}\"")],
+        )?;
+        transaction.execute(
+            "insert or replace into pending(path,attempts)
+                 select path,0 from files where stamp=''",
+            [],
         )?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;

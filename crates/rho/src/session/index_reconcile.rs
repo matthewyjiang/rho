@@ -386,7 +386,8 @@ fn indexed_files_for_scope(
         ReconcileScope::Workspace { workspace_key } => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter, effective_format_version, message_count
+                        added_dirs, agent_starter, effective_format_version, message_count,
+                        last_user_message
                  from sessions where workspace_key = ?1",
             )?;
             let rows = statement.query_map(params![workspace_key], indexed_file_from_row)?;
@@ -395,7 +396,8 @@ fn indexed_files_for_scope(
         ReconcileScope::All => {
             let mut statement = connection.prepare(
                 "select workspace_key, id, cwd, path, file_size, file_mtime,
-                        added_dirs, agent_starter, effective_format_version, message_count
+                        added_dirs, agent_starter, effective_format_version, message_count,
+                        last_user_message
                  from sessions",
             )?;
             let rows = statement.query_map([], indexed_file_from_row)?;

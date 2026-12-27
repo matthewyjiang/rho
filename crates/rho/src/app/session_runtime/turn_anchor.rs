@@ -2,6 +2,8 @@
 
 use rho_sdk::model::Message;
 
+use crate::tools::todo::is_restatement;
+
 /// What a turn's rows follow in history, which tells whether history still
 /// extends the turn.
 #[derive(Debug)]
@@ -24,4 +26,14 @@ impl Anchor {
             Self::Empty { first: Some(first) } => (history.first() == Some(first)).then_some(0),
         }
     }
+}
+
+/// The last row of `history` that a turn can follow, and where it is. Not a
+/// checklist restatement: each compaction drops the last one's and may add
+/// its own at the end.
+pub(super) fn last_row(history: &[Message]) -> Option<(usize, &Message)> {
+    history
+        .iter()
+        .enumerate()
+        .rfind(|(_, row)| !is_restatement(row))
 }

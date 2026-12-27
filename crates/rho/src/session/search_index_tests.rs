@@ -1229,3 +1229,52 @@ fn a_refresh_keeps_its_turn_until_it_is_done() {
     assert_eq!(*got_in.lock().unwrap(), [false, false]);
     assert_eq!((first.files_checked, second.files_checked), (2, 0));
 }
+
+// Covers: a session an older Rho indexed with a checklist restatement as a
+// person's message still found by it after an upgrade, or every other
+// transcript read again to get rid of it. Owner: search index SQLite migration.
+#[test]
+fn an_upgrade_forgets_checklist_restatements() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let [holding, _other] = ["held", "other"].map(|text| {
+        let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+        session.append_message(&Message::user_text(text)).unwrap();
+        session
+    });
+    let mut connection = open(root.path()).unwrap();
+    refreshed(&mut connection, root.path(), row_locations).unwrap();
+    let Message::User(blocks) = crate::tools::todo::restated_for_tests("noteneedle") else {
+        panic!("a restatement is a user message");
+    };
+    let text = blocks
+        .iter()
+        .filter_map(|block| match block {
+            rho_providers::model::ContentBlock::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    connection
+        .execute(
+            "insert into evidence(session,anchor,role,text,omitted)
+             select key,'restated','user',?1,0 from files where id=?2",
+            params![text, holding.id()],
+        )
+        .unwrap();
+    connection.pragma_update(None, "user_version", 9).unwrap();
+    drop(connection);
+
+    let mut connection = open(root.path()).unwrap();
+    assert_eq!(matching(&connection, "noteneedle"), 1);
+    let refresh = refreshed(&mut connection, root.path(), row_locations).unwrap();
+
+    assert_eq!(
+        (
+            matching(&connection, "noteneedle"),
+            matching(&connection, "held"),
+            refresh.files_updated
+        ),
+        (0, 1, 1)
+    );
+}

@@ -79,15 +79,12 @@ impl SessionTree {
     /// The first user message `node` shows, any prompt, an image alone
     /// included, with its row.
     fn first_prompt(node: &RestoredNode) -> Option<(usize, &StoredDisplayMessage)> {
-        node.display_messages()
-            .iter()
-            .enumerate()
-            .find(|(_, stored)| {
-                matches!(
-                    stored.message.semantic(),
-                    rho_sdk::model::SemanticMessage::User(_)
-                )
-            })
+        node.shown_rows().find(|(_, stored)| {
+            matches!(
+                stored.message.semantic(),
+                rho_sdk::model::SemanticMessage::User(_)
+            )
+        })
     }
 
     /// Whether `node` carries on the turn of the node before it: a commit
@@ -187,7 +184,7 @@ impl SessionTree {
                         // Whatever the model holds: a host that saves the
                         // session before its first prompt saves the system
                         // prompt with it.
-                        && node.display_messages().is_empty() =>
+                        && node.shown_rows().next().is_none() =>
                 {
                     SessionTreeItemContent::SessionStart
                 }
