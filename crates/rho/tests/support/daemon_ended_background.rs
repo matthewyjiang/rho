@@ -298,7 +298,6 @@ async fn another_sessions_prompt_tells_of_a_task_a_crash_took() {
         idle_wake: IdleWake::Turn,
         ..SessionSetup::default()
     };
-    let lead = sandbox.new_session_with_setup(&client, setup()).await;
     let worker = sandbox.new_session_with_setup(&client, setup()).await;
     // It outlives the killed daemon, and ends with the sandbox's workspace.
     std::fs::write(sandbox.workspace.join("alive"), "").unwrap();
@@ -312,6 +311,7 @@ async fn another_sessions_prompt_tells_of_a_task_a_crash_took() {
     daemon.wait().unwrap();
 
     let client = sandbox.start_daemon(MODE).await;
+    let lead = sandbox.new_session_with_setup(&client, setup()).await;
     let prompt = json!({
         "id": "prompt",
         "name": "sessions",
