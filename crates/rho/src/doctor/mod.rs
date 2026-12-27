@@ -110,11 +110,9 @@ pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
         inputs.auth,
         inputs.available_auths,
     ));
-    rows.extend(
-        inputs
-            .permission_classifier
-            .map(|model| checks::permission_classifier_check(model, inputs.credential_store)),
-    );
+    rows.extend(inputs.permission_classifier.map(|model| {
+        checks::permission_classifier_check(model, &providers, inputs.credential_store)
+    }));
     rows.extend(
         inputs
             .permission_screen

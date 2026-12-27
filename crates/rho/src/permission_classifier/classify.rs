@@ -48,8 +48,9 @@ const CLASSIFIER_OUTPUT_RESERVE_TOKENS: u64 = 8_192;
 
 /// Deny reasons for a classifier whose provider refused it or did not
 /// answer, so the denial does not read as a verdict on the request.
-pub(super) const SIGN_IN_FAILED: &str = "the classifier could not sign in to its model provider, so Auto cannot approve anything until the user fixes that (`rho doctor` shows its sign-in)";
-pub(super) const UNREACHABLE: &str = "the classifier could not reach its model provider";
+pub(super) const SIGN_IN_FAILED: &str = "the classifier could not sign in to its model provider, so Auto cannot approve anything until the user fixes that (`rho doctor` shows what it signs in with)";
+pub(super) const PROVIDER_UNAVAILABLE: &str =
+    "the classifier's model provider is unavailable or did not answer";
 
 pub(crate) struct ClassifyRequest<'a> {
     pub history: &'a [Message],
@@ -185,7 +186,7 @@ impl ClassifierModel {
             &selection.provider,
             &selection.model,
             reasoning,
-            &selection.auth_for(credentials.as_ref()),
+            &selection.auth_for(&config.providers, credentials.as_ref()),
             credentials,
         )
         .await
@@ -247,7 +248,7 @@ async fn resolve_screen(
         &selection.provider,
         &selection.model,
         ReasoningLevel::Low,
-        &selection.auth_for(credentials.as_ref()),
+        &selection.auth_for(&config.providers, credentials.as_ref()),
         Arc::clone(credentials),
     )
     .await
@@ -562,7 +563,7 @@ fn classifier_unavailable(error: anyhow::Error) -> ClassifierVerdict {
     tracing::warn!(error = %error, ?failure, "permission classifier unavailable");
     let reason = match failure {
         Some(ProviderErrorKind::Authentication) => SIGN_IN_FAILED,
-        Some(ProviderErrorKind::Unavailable | ProviderErrorKind::Timeout) => UNREACHABLE,
+        Some(ProviderErrorKind::Unavailable | ProviderErrorKind::Timeout) => PROVIDER_UNAVAILABLE,
         _ => "classifier unavailable",
     };
     ClassifierVerdict::Deny {

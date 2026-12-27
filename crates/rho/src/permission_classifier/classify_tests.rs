@@ -20,7 +20,7 @@ use super::{
     check_screen_config,
     classify::{
         classify_capability_request_with_provider, text_screen_budget, transcript_budget,
-        ClassifyRequest, Screen, SIGN_IN_FAILED, UNREACHABLE,
+        ClassifyRequest, Screen, PROVIDER_UNAVAILABLE, SIGN_IN_FAILED,
     },
     classify_capability_request, render_classifier_transcript, ClassifierVerdict, TranscriptBudget,
     TranscriptOverBudget, DECISION_SCREEN_ID, DEFAULT_SCREEN_ALLOW_PERCENT, REVIEW_QUESTION,
@@ -202,7 +202,7 @@ async fn screen_result_decides_whether_review_runs() {
                 failed_turn(ProviderErrorKind::Unavailable),
             ],
             ClassifierVerdict::Deny {
-                reason: UNREACHABLE.into(),
+                reason: PROVIDER_UNAVAILABLE.into(),
             },
             2,
         ),

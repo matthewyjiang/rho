@@ -131,7 +131,7 @@ Rho uses it to keep the cache warm and to compact [quiet sessions](/configuratio
 
 ## Authentication
 
-Custom hosts default to `auth = "none"` and send no `Authorization` header. If the host requires a key, store one with `/login <name>` or during onboarding. That selects `{name}-api-key` and sends `Authorization: Bearer <key>`. Restart keeps a keyed profile. Startup only promotes leftover `none` when a key is stored; it does not write `none` over a keyed profile. An `[internal_agents.*]` entry with `auth = "none"` also uses the stored key, at each run; to run it keyless, delete the key with `/logout <name>`. Secrets stay in the credential store, not in config.
+Custom hosts default to `auth = "none"` and send no `Authorization` header. If the host requires a key, store one with `/login <name>` or during onboarding. That selects `{name}-api-key` and sends `Authorization: Bearer <key>`. Restart keeps a keyed profile. Startup only promotes leftover `none` when a key is stored; it does not write `none` over a keyed profile. Internal agents, such as Auto's classifier, also use the stored key where their `auth` is `none`, at each run; to run it keyless, delete the key with `/logout <name>`. Secrets stay in the credential store, not in config.
 
 ```toml
 [model]

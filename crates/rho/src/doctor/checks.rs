@@ -25,7 +25,7 @@ use crate::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,
     clipboard::ClipboardDoctorReport,
-    config::{InternalAgentModelConfig, ModelKind, RhoInternalAgentModel},
+    config::{InternalAgentModelConfig, ModelKind, ProviderConfigs, RhoInternalAgentModel},
     devin_runtime::auth::{DevinProbeError, DevinStatus},
     herdr::HerdrReporter,
     kiro_runtime::auth::{KiroStatus, SignIn},
@@ -341,14 +341,17 @@ pub(crate) fn model_not_set_up_check() -> DoctorCheck {
 }
 
 /// Warns when Auto's classifier has no credentials for the auth it runs on,
-/// which denies every request it reviews. The summary names that auth, so a
-/// keyless run shows.
+/// which denies every request it reviews. Rho cannot tell whether a host
+/// needs a key, so a keyless run is only noted.
 pub(super) fn permission_classifier_check(
     selection: &RhoInternalAgentModel,
+    providers: &ProviderConfigs,
     store: &dyn CredentialStore,
 ) -> DoctorCheck {
-    let auth = selection.auth_for(store);
-    let reference = provider::model_reference(&selection.provider, &selection.model);
+    let _scope = providers.thread_scope();
+    let auth = selection.auth_for(providers, store);
+    let host = &selection.provider;
+    let reference = provider::model_reference(host, &selection.model);
     let row = |status, summary| {
         DoctorCheck::new(
             DoctorCheckId::PermissionClassifier,
@@ -357,10 +360,14 @@ pub(super) fn permission_classifier_check(
             summary,
         )
     };
+    if auth == provider::KEYLESS_AUTH {
+        return row(DoctorStatus::Info, format!("{reference}, no key sent"))
+            .with_hint(format!("run /login {host} if it needs one"));
+    }
     match ProviderAuthentication::has_credentials(store, &auth) {
-        Ok(true) => row(DoctorStatus::Ok, format!("{reference} using {auth}")),
-        Ok(false) => row(DoctorStatus::Warn, format!("{reference} is not signed in"))
-            .with_hint(format!("Auto denies what it reviews; run /login {auth}")),
+        Ok(true) if !providers.awaits_config_login(&auth) => row(DoctorStatus::Ok, reference),
+        Ok(_) => row(DoctorStatus::Warn, format!("{reference}, not signed in"))
+            .with_hint(format!("Auto denies what it reviews; run /login {host}")),
         Err(_) => row(DoctorStatus::Fail, "store unreadable".into()),
     }
 }

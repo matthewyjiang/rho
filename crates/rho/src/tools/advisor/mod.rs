@@ -335,7 +335,7 @@ async fn consult_advisor(
                 &selection.provider,
                 &selection.model,
                 reasoning,
-                &selection.auth_for(credentials.as_ref()),
+                &selection.auth_for(&providers, credentials.as_ref()),
                 credentials,
             )
             .await

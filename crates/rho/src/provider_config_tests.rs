@@ -220,14 +220,55 @@ fn custom_openai_compatible_promotes_stored_key_over_keyless() {
         .expect_rho()
         .clone();
     assert!(!config.promote_stored_custom_auth(&store));
-    assert_eq!(classifier.auth_for(&store), "none");
+    assert_eq!(classifier.auth_for(&config.providers, &store), "none");
 
     store
         .set_secret("provider:composer:api-key", "composer-secret")
         .unwrap();
     assert!(config.promote_stored_custom_auth(&store));
     assert_eq!(config.expect_conversation_model().auth, "composer-api-key");
-    assert_eq!(classifier.auth_for(&store), "composer-api-key");
+    assert_eq!(
+        classifier.auth_for(&config.providers, &store),
+        "composer-api-key"
+    );
+}
+
+// Covers: an internal agent takes the stored key of its own config's
+// CLIProxyAPI endpoint, whichever endpoint the process has active, so a
+// session that saw the endpoint change neither misses its key nor asks for
+// the other endpoint's
+// Owner: provider config
+#[test]
+fn an_internal_agent_uses_the_key_of_its_own_endpoint() {
+    use rho_providers::credentials::{save_provider_api_key, MemoryCredentialStore};
+
+    let _lock = rho_providers::provider::custom_provider_registry_test_lock();
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
+    let config = |port: u16| {
+        Config::parse_settings(&format!(
+            "[internal_agents.permission-classifier]\nprovider = \"cliproxyapi\"\nmodel = \"judge\"\nauth = \"none\"\n[providers.cliproxyapi]\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
+        ))
+        .unwrap()
+    };
+    let (keyed, keyless) = (config(1), config(2));
+    let store = MemoryCredentialStore::default();
+    {
+        let _scope = keyed.providers.thread_scope().unwrap();
+        save_provider_api_key(&store, "cliproxyapi", "secret").unwrap();
+    }
+    let sends_key = |config: &Config| {
+        config
+            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+            .unwrap()
+            .expect_rho()
+            .auth_for(&config.providers, &store)
+            != "none"
+    };
+    for active in [&keyed, &keyless] {
+        active.providers.activate().unwrap();
+        assert_eq!((sends_key(&keyed), sends_key(&keyless)), (true, false));
+    }
+    rho_providers::provider::reset_custom_openai_compatible_providers_for_tests();
 }
 
 // Covers: startup must not write keyed custom auth back to `none`

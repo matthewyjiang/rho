@@ -17,7 +17,7 @@ use rho_providers::{
     provider::{self, ProviderDescriptor},
 };
 
-use super::{AuthSource, Config, ConversationModel};
+use super::{AuthSource, Config, ConversationModel, ProviderConfigs};
 
 /// Where [`ConversationModel::auth`] came from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,13 +110,18 @@ pub(crate) fn stored_key_over_keyless(
 /// as a new conversation signed in with `store` settles it. Even a chosen
 /// `none` gives way to a custom host's stored key, as it does for the
 /// conversation at startup: older versions saved a `none` nobody chose.
+/// `providers` are the run's own: a CLIProxyAPI key belongs to one endpoint,
+/// and the process may have another active.
 pub(crate) fn auth_to_run(
+    providers: &ProviderConfigs,
     provider: &str,
     model: &str,
     auth: &str,
     origin: AuthOrigin,
     store: &dyn CredentialStore,
 ) -> String {
+    // Hosts that cannot be interned fail the provider's build, which says why.
+    let _scope = providers.thread_scope();
     if let Some(keyed) = stored_key_over_keyless(provider, auth, store) {
         return keyed.to_owned();
     }

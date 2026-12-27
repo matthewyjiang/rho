@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 use rho_providers::{
-    credentials::{save_provider_api_key, MemoryCredentialStore},
+    credentials::{save_provider_api_key, CredentialStore, MemoryCredentialStore},
     model::provider_models::ProviderModelHealth,
     provider::{self, ProviderAuthKind},
 };
@@ -510,17 +510,28 @@ fn permission_screen_row_reports_the_allow_threshold() {
 }
 
 // Covers: a classifier with no usable credentials must warn, since Auto then
-// denies all it reviews and no other row says so.
+// denies all it reviews, and a keyless one must not pass as signed in.
 // Owner: permission classifier doctor row
 #[test]
-fn a_classifier_without_credentials_warns() {
-    let entry = InternalAgentModelConfig::new("openai".into(), "gpt-5".into(), "api-key".into());
+fn a_classifier_row_follows_its_credentials() {
+    let _lock = provider::custom_provider_registry_test_lock();
+    let config = crate::config::Config::parse_settings(
+        "[providers.custom.doctor-judge]\nbase_url = \"http://127.0.0.1:1/v1\"\n",
+    )
+    .unwrap();
     let store = MemoryCredentialStore::default();
-    let status = || permission_classifier_check(entry.expect_rho(), &store).status;
+    let status = |auth: &str| {
+        let entry =
+            InternalAgentModelConfig::new("doctor-judge".into(), "judge".into(), auth.into());
+        permission_classifier_check(entry.expect_rho(), &config.providers, &store).status
+    };
 
-    assert_eq!(status(), DoctorStatus::Warn);
-    save_provider_api_key(&store, "openai", "sk-test").unwrap();
-    assert_eq!(status(), DoctorStatus::Ok);
+    assert_eq!(status("none"), DoctorStatus::Info);
+    assert_eq!(status("doctor-judge-api-key"), DoctorStatus::Warn);
+    store
+        .set_secret("provider:doctor-judge:api-key", "secret")
+        .unwrap();
+    assert_eq!(status("none"), DoctorStatus::Ok);
 }
 
 // Covers: every unused model prompt file must be listed, and only a problem
