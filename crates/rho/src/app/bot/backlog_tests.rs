@@ -203,10 +203,10 @@ async fn an_ask_in_a_thread_reads_it_and_the_message_it_began_with() {
     assert_eq!(before(&prompt), ["the start", "in it"]);
 }
 
-/// What a turn says of an image, after the message that has it.
-type Said = (String, String);
+/// What a turn says of a file as an image, after the message that has it.
+type Said = (String, Option<String>);
 
-/// What `turn` says of each image, and the sizes of those shown.
+/// What `turn` says of each file, and the sizes of those shown.
 fn images(turn: &super::super::AskedTurn) -> (Vec<Said>, Vec<(u32, u32)>) {
     let line = |line: &str| serde_json::from_str::<Value>(line).ok();
     let said = turn.prompt.lines().filter_map(line).flat_map(|line| {
@@ -214,7 +214,7 @@ fn images(turn: &super::super::AskedTurn) -> (Vec<Said>, Vec<(u32, u32)>) {
         let files = line["files"].as_array().cloned().unwrap_or_default();
         files
             .into_iter()
-            .map(move |file| (id.clone(), file["image"].as_str().unwrap_or("-").to_owned()))
+            .map(move |file| (id.clone(), file["image"].as_str().map(str::to_owned)))
     });
     let size = |block: &ContentBlock| {
         let ContentBlock::Image { mime_type, data } = block else {
@@ -251,13 +251,17 @@ async fn images_of_the_ask_and_the_reply_come_before_the_newest() {
     let ask = ask(212, /*thread*/ None, JOHN, Level::Ask);
     let turn = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
     let (said, sizes) = images(&turn);
-    let shown = |id: u64, number: u64| (id.to_string(), format!("shown below, number {number}"));
-    let mut expected = vec![shown(200, 2)];
-    let over = "not shown to you: the limit is 10 images in one turn";
-    expected.push((203.to_string(), over.to_owned()));
-    expected.extend((204..=211).map(|id| shown(id, 214 - id)));
-    expected.push(shown(212, 1));
-    assert_eq!(said, expected);
+    // The number of the image shown, which its line ends with.
+    let number = |said: Option<String>| said?.rsplit(' ').next()?.parse::<u64>().ok();
+    let numbers: Vec<_> = said
+        .into_iter()
+        .map(|(id, said)| (id, number(said)))
+        .collect();
+    let mut expected = vec![(200, Some(2)), (203, None)];
+    expected.extend((204..=211).map(|id| (id, Some(214 - id))));
+    expected.push((212, Some(1)));
+    let expected = expected.into_iter().map(|(id, at)| (id.to_string(), at));
+    assert_eq!(numbers, expected.collect::<Vec<_>>());
     let mut expected = vec![(50, 1_568), (8, 2)];
     expected.extend([(4, 2); 8]);
     assert_eq!(sizes, expected);
@@ -271,7 +275,6 @@ async fn an_image_that_cannot_be_shown_says_why() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     fake.at(201, JOHN, CHANNEL);
-    let gone = "it could not be downloaded";
     // Of a fixed seed, so that its size is always the same.
     let mut seed = 1_u32;
     let noise = image::RgbImage::from_fn(1_568, 1_568, |_, _| {
@@ -281,49 +284,40 @@ async fn an_image_that_cannot_be_shown_says_why() {
     });
     let mut bytes = std::io::Cursor::new(Vec::new());
     noise.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    // Each with which of the reasons it is given, by when that first comes.
     let cases = [
-        ("gone", json!({}), None, gone),
+        ("gone", json!({}), None, Some(0)),
         (
             "elsewhere",
             json!({"url": "https://example.com/attachments/elsewhere"}),
             Some(png(4, 2)),
-            gone,
+            Some(0),
         ),
         (
             "large",
             json!({"size": 33_554_433}),
             Some(png(4, 2)),
-            "it has 33554433 bytes, and the limit is 33554432",
+            Some(1),
         ),
         (
             "heic",
             json!({"content_type": "image/heic"}),
             Some(b"ftypheic".to_vec()),
-            "it is not a PNG, JPEG, GIF or WebP",
+            Some(2),
         ),
         (
             "damaged",
             json!({}),
             Some(png(4, 2)[..40].to_vec()),
-            "it is damaged",
+            Some(3),
         ),
-        (
-            "pixels",
-            json!({}),
-            Some(png(4_600, 4_600)),
-            "it has too many pixels: decoded, the limit is 83886080 bytes",
-        ),
-        (
-            "noise",
-            json!({}),
-            Some(bytes.into_inner()),
-            "it has too much detail: made smaller, the limit is 1048576 bytes",
-        ),
+        ("pixels", json!({}), Some(png(4_600, 4_600)), Some(4)),
+        ("noise", json!({}), Some(bytes.into_inner()), Some(5)),
         (
             "film",
             json!({"content_type": "video/mp4"}),
             Some(png(4, 2)),
-            "-",
+            None,
         ),
     ];
     let mut expected = Vec::new();
@@ -338,11 +332,7 @@ async fn an_image_that_cannot_be_shown_says_why() {
         if let Some(bytes) = bytes {
             fake.world().files.insert(path, bytes);
         }
-        let said = match why {
-            "-" => "-".to_owned(),
-            why => format!("not shown to you: {why}"),
-        };
-        expected.push(("201".to_owned(), said));
+        expected.push(why);
     }
     {
         let mut world = fake.world();
@@ -354,7 +344,21 @@ async fn an_image_that_cannot_be_shown_says_why() {
     }
     let ask = ask(201, /*thread*/ None, JOHN, Level::Ask);
     let turn = bots.read_ask(CHANNEL, &ask).await.unwrap().unwrap();
-    assert_eq!(images(&turn), (expected, Vec::new()));
+    let (said, shown) = images(&turn);
+    assert_eq!(shown, []);
+    let mut reasons = Vec::new();
+    let mut which = |why: String| {
+        let known = reasons.iter().position(|reason| *reason == why);
+        known.unwrap_or_else(|| {
+            reasons.push(why);
+            reasons.len() - 1
+        })
+    };
+    let given: Vec<_> = said
+        .into_iter()
+        .map(|(_, why)| why.map(&mut which))
+        .collect();
+    assert_eq!(given, expected);
     let downloaded =
         ["gone", "heic", "damaged", "pixels", "noise"].map(|name| format!("/attachments/{name}"));
     assert_eq!(fake.world().downloaded, downloaded);

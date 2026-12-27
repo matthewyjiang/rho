@@ -158,6 +158,9 @@ impl Backlog {
                     return Ok(backlog);
                 }
                 before = message.id;
+                if is_notice(&message) {
+                    continue;
+                }
                 if backlog.bytes + json(&Line::new(&message, me)).len() > MOST {
                     backlog.left_out = true;
                     return Ok(backlog);
@@ -175,8 +178,7 @@ impl Backlog {
 
     /// Puts `message`, older than those before it, in front.
     async fn add(&mut self, files: &mut Files<'_>, message: &Message, me: AccountId) {
-        // Discord's own notices, as of a new member.
-        if message.content.is_empty() && message.attachments.is_empty() {
+        if is_notice(message) {
             return;
         }
         let line = Line::new(message, me);
@@ -357,6 +359,11 @@ fn shown(message: &Message, avatars: &MemberAvatars) -> DiscordMessage {
         }
     }
     shown
+}
+
+/// Whether `message` says nothing, as Discord's own of a new member.
+fn is_notice(message: &Message) -> bool {
+    message.content.is_empty() && message.attachments.is_empty()
 }
 
 fn files(attachments: &[Attachment]) -> Vec<File> {
