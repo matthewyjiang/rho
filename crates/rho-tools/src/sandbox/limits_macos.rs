@@ -45,8 +45,13 @@ impl Watch {
             rlim_cur: request.limits.memory_bytes(),
             rlim_max: request.limits.memory_bytes(),
         };
-        // SAFETY: `file` is a limit.
-        if unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &file) != 0 } {
+        // The command gets this too: at the limit its programs then say that the
+        // file is too large, rather than end without a word.
+        // SAFETY: `file` is a limit, and nothing here handles the signal.
+        if unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            libc::setrlimit(libc::RLIMIT_FSIZE, &file) != 0
+        } {
             return Err("macOS can't limit it".into());
         }
         // macOS names it by where its links lead.
