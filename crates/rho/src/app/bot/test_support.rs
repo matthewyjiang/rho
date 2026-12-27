@@ -108,6 +108,17 @@ pub(crate) async fn channel_session() -> (Fake, super::ChannelSession) {
     (fake, session)
 }
 
+/// A session that answers John in a channel of a bot whose Rho chat is `chat`.
+pub(crate) async fn channel_session_with_chat(
+    chat: &rho_sdk::SessionId,
+) -> (Fake, Bots, super::ChannelSession) {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    bots.set_chat(chat).unwrap();
+    let session = fake.answering(&bots, 201);
+    (fake, bots, session)
+}
+
 impl Fake {
     pub(in crate::app) async fn start() -> Self {
         let folder = tempfile::tempdir().unwrap();

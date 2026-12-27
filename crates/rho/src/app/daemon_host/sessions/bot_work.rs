@@ -345,7 +345,7 @@ impl Sessions {
         let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
         match chat.await {
             Ok(chat) => chat.leave_line_over(line, why, Some(work)),
-            Err(error) => tracing::warn!(%error, "could not open the private chat"),
+            Err(error) => tracing::warn!(%error, "could not open the Rho chat"),
         }
         Ok(())
     }

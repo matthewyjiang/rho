@@ -16,6 +16,7 @@ fn caller<'a>(cwd: &'a Path, id: &'a str) -> Caller<'a> {
         id,
         cwd,
         added_dirs: &[],
+        bot_chat: None,
     }
 }
 

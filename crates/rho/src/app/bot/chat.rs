@@ -1,4 +1,4 @@
-//! The bot's private chat with the machine's person: a session like any
+//! The bot's Rho chat with the machine's person: a session like any
 //! other of theirs, but that they see what the bot sends with
 //! `message_channel`, as people in a channel do, and the surfaces it shows.
 //! Only a direct turn can ask to post elsewhere.
@@ -285,13 +285,14 @@ impl ChatSession {
         context: &ToolContext,
     ) -> Result<String, String> {
         if context.invocation_source() != ToolInvocationSource::Model {
-            return Err("Only the bot in a direct private turn can propose a message.".into());
+            return Err("Only the bot in a direct turn of this chat can propose a message.".into());
         }
         // Consume before the first await. Even a lost response must not lead
         // to a second attempt with a new nonce.
-        let current = self.turn().proposal.take().ok_or(
-            "Ask your owner privately. Only one proposal is possible per direct owner prompt.",
-        )?;
+        let current =
+            self.turn().proposal.take().ok_or(
+                "Ask your owner here. Only one proposal is possible per direct owner prompt.",
+            )?;
         let current = || {
             current()
                 && !context.cancellation().is_cancelled()
@@ -340,7 +341,7 @@ impl ChatSession {
     }
 }
 
-const EXPIRED: &str = "The private turn ended. Do not retry.";
+const EXPIRED: &str = "That turn ended. Do not retry.";
 
 /// Asks the owner, and no agent, to send exactly `post`.
 async fn confirm(

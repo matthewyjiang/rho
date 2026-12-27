@@ -32,7 +32,8 @@ pub(crate) enum Scope {
     Repo,
     Worktree,
     All,
-    /// Only the current session, e.g. to recover turns compaction summarized away.
+    /// Only the current session, e.g. to recover turns compaction summarized
+    /// away, and for one in a bot's channel also that bot's Rho chat.
     Current,
 }
 
@@ -50,6 +51,9 @@ pub(crate) struct Caller<'a> {
     pub cwd: &'a Path,
     /// Its additional workspace directories.
     pub added_dirs: &'a [PathBuf],
+    /// The Rho chat of the bot it answers for in a channel, which counts as
+    /// its own conversation (`Current`).
+    pub bot_chat: Option<&'a str>,
 }
 
 /// Whose search or read it is.
@@ -119,6 +123,8 @@ pub(super) struct Places {
     /// The session root they are looked up in.
     pub root: PathBuf,
     pub reader: Reader,
+    /// See [`Caller::bot_chat`].
+    pub bot_chat: Option<String>,
     /// The caller's own folder, which `Worktree` means.
     pub own: Workspace,
     /// What `Repo` means, one for each [`Workspace::repo`]: the caller's own,
@@ -190,6 +196,7 @@ impl Places {
         Ok(Self {
             root: root.to_path_buf(),
             reader,
+            bot_chat: caller.bot_chat.map(str::to_owned),
             own,
             repos,
             added,
@@ -206,6 +213,7 @@ impl Places {
         Self {
             root: root.to_path_buf(),
             reader: Reader::Linked,
+            bot_chat: None,
             own: nowhere,
             repos: Vec::new(),
             added: Added::Own,

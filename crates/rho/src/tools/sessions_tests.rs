@@ -1,12 +1,16 @@
+use std::path::Path;
+
 use pretty_assertions::assert_eq;
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse, ToolCall},
     provider::{ScriptedProvider, ScriptedTurn},
-    Rho, RunEvent, ScopedWorkspacePolicy, SessionOptions, ToolCompletion, UserInput, Workspace,
+    Rho, RunEvent, ScopedWorkspacePolicy, SessionId, SessionOptions, ToolCompletion, ToolHost,
+    ToolHostCall, UserInput, Workspace,
 };
 use serde_json::{json, Value};
 
 use super::*;
+use crate::app::bot::test_support::channel_session_with_chat;
 
 // Covers: the model-facing tool must authorize the outside-workspace archive
 // before it opens or builds a cache. The allowed path exercises real SDK dispatch.
@@ -152,10 +156,44 @@ fn null_arguments_count_as_absent_for_every_action() {
     assert_eq!(routes, ["history", "recall", "history", "control"]);
 }
 
+/// The tool as the session `own` calls it, with the sessions of `root`.
+fn own_host(root: &Path, cwd: &Path, own: &str, reach: Reach) -> ToolHost {
+    let binding = SessionBinding::default();
+    binding.bind(own);
+    let tool = Sessions {
+        reach,
+        binding,
+        recall: Some(RecallStore::default()),
+        max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
+        environment: Default::default(),
+        agent_concurrency: None,
+        max_session_depth: 0,
+        root: Ok(root.to_path_buf()),
+    };
+    let policy = ScopedWorkspacePolicy::new()
+        .allow_read_paths()
+        .allow_outside_workspace_paths();
+    ToolHost::builder()
+        .tool(tool)
+        .workspace(Workspace::new(cwd).unwrap())
+        .workspace_policy(policy)
+        .build()
+        .unwrap()
+}
+
+async fn call(host: &ToolHost, arguments: Value) -> Result<String, String> {
+    let output = host.invoke(ToolHostCall::new("sessions", arguments));
+    match output.await {
+        Ok(output) => Ok(output.content().to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 // Covers: a session that answers in a channel of the bot reads its own
-// conversation alone, whatever its model passes: every action and scope the
-// full tool has, with the id, handle and anchor of another session that holds
-// the searched word, gives nothing of that session, and drives none.
+// conversation, and no session but its bot's Rho chat, whatever its model
+// passes: every action and scope the full tool has, with the id, handle and
+// anchor of another session that holds the searched word, gives nothing of
+// that session, and drives none.
 // Owner: sessions tool, for a session that answers other people.
 #[tokio::test]
 async fn an_own_reach_gives_nothing_of_another_session() {
@@ -166,36 +204,7 @@ async fn an_own_reach_gives_nothing_of_another_session() {
         session.id().to_owned()
     };
     let (own, other) = (saved("needle mine"), saved("needle theirs"));
-    let host = |reach| {
-        let binding = SessionBinding::default();
-        binding.bind(&own);
-        let tool = Sessions {
-            reach,
-            binding,
-            recall: Some(RecallStore::default()),
-            max_output_bytes: rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
-            environment: Default::default(),
-            agent_concurrency: None,
-            max_session_depth: 0,
-            root: Ok(root.path().to_path_buf()),
-        };
-        let policy = ScopedWorkspacePolicy::new()
-            .allow_read_paths()
-            .allow_outside_workspace_paths();
-        rho_sdk::ToolHost::builder()
-            .tool(tool)
-            .workspace(Workspace::new(cwd.path()).unwrap())
-            .workspace_policy(policy)
-            .build()
-            .unwrap()
-    };
-    let call = async |host: &rho_sdk::ToolHost, arguments: Value| {
-        let output = host.invoke(rho_sdk::ToolHostCall::new("sessions", arguments));
-        match output.await {
-            Ok(output) => Ok(output.content().to_owned()),
-            Err(error) => Err(error.to_string()),
-        }
-    };
+    let host = |reach| own_host(root.path(), cwd.path(), &own, reach);
 
     let search = json!({"action": "search", "query": "theirs", "scope": "all"});
     let found = call(&host(Reach::All), search).await.unwrap();
@@ -255,4 +264,72 @@ async fn an_own_reach_gives_nothing_of_another_session() {
     // worked at all.
     let worked: Vec<_> = worked.into_iter().collect();
     assert_eq!(worked, ["\"list\"", "\"search\""]);
+}
+
+// Covers: "@bot tell them what we decided", asked by someone who isn't the
+// owner, that can't find or read the decision; a bot that reaches another
+// bot's chat, another channel or an ordinary session; and a lookup that goes
+// on in a chat, or from a session, that is no longer the bot's.
+// Owner: sessions tool, for a session that answers in a channel.
+#[tokio::test]
+async fn a_channel_reads_the_rho_chat_of_its_own_bot_alone() {
+    let (root, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let saved = |text: &str| {
+        let session = crate::session::Session::create_in_root(root.path(), cwd.path()).unwrap();
+        session.append_message(&Message::user_text(text)).unwrap();
+        SessionId::from_string(session.id()).unwrap()
+    };
+    let own = saved("What about the release?");
+    let pips = saved("We decided: the release is on Friday.");
+    let robins = saved("We decided: the release is on Monday.");
+    saved("Another channel: the release is on Tuesday.");
+    saved("An ordinary session: the release is on Sunday.");
+    let search = json!({"action": "search", "query": "release"});
+
+    // What a session finds of others, by the handle it is told to read them
+    // with, and what it reads there.
+    let reads = async |host: &ToolHost| {
+        let page = call(host, search.clone()).await.unwrap();
+        let page: Value = serde_json::from_str(&page).unwrap();
+        let mut texts = Vec::new();
+        for found in page["matches"].as_array().unwrap() {
+            let Some(session) = found["session"].as_str() else {
+                continue;
+            };
+            let anchor = &found["anchor"];
+            let read = json!({"action": "read", "session": session, "anchor": anchor});
+            let read: Value = serde_json::from_str(&call(host, read).await.unwrap()).unwrap();
+            texts.push(read["text"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(page["total_matches"], texts.len() + 1, "{page}");
+        texts
+    };
+    let tool = |channel| own_host(root.path(), cwd.path(), own.as_str(), Reach::Own(channel));
+    let friday = ["We decided: the release is on Friday."];
+    let monday = ["We decided: the release is on Monday."];
+
+    let (_pips_discord, pip, channel) = channel_session_with_chat(&pips).await;
+    let of_pip = tool(channel);
+    let (_robins_discord, _robin, channel) = channel_session_with_chat(&robins).await;
+    let of_robin = tool(channel);
+    assert_eq!(reads(&of_pip).await, friday);
+    assert_eq!(reads(&of_robin).await, monday);
+
+    // Nor by the handle and anchor of what the other finds.
+    let everything = own_host(root.path(), cwd.path(), own.as_str(), Reach::All);
+    let all = json!({"action": "search", "query": "release", "scope": "all"});
+    let all: Value = serde_json::from_str(&call(&everything, all).await.unwrap()).unwrap();
+    let others = all["sessions"].as_array().unwrap();
+    assert_eq!(others.len(), 4);
+    for other in others {
+        let anchor = &other["excerpts"][0]["anchor"];
+        let read = json!({"action": "read", "session": other["session"], "anchor": anchor});
+        let is_pips = other["id"] == pips.as_str();
+        assert_eq!(call(&of_pip, read).await.is_ok(), is_pips, "{other}");
+    }
+
+    pip.set_chat(&robins).unwrap();
+    assert_eq!(reads(&of_pip).await, monday);
+    pip.forget_session(&SessionId::from_string("channel").unwrap());
+    assert_eq!(reads(&of_pip).await, [""; 0]);
 }
