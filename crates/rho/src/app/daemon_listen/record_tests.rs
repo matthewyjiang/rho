@@ -48,6 +48,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                     allowed_hosts: Vec::new(),
                     allowed_origins: Vec::new(),
                     environment: None,
+                    url: None,
                 },
                 ListenAddress {
                     address: "127.0.0.1:8765".parse().unwrap(),
@@ -58,6 +59,7 @@ fn a_record_says_where_to_listen_and_what_to_serve() {
                         "PATH".to_owned(),
                         "/bin".to_owned()
                     )])),
+                    url: None,
                 },
             ],
         }
@@ -96,4 +98,55 @@ fn a_record_not_understood_is_refused_without_quoting_it() {
     }
     let later = parse(br#"{"version": 2, "listeners": {}}"#).unwrap_err();
     assert!(matches!(later, Unread::Newer), "{later}");
+}
+
+// Covers: what the bridge serves is replaced and removed beside the MCP
+// server, which keeps its address, settings and store; an address the other
+// has is refused; and without one left there is no file.
+// Owner: daemon_listen::record.
+#[test]
+fn one_service_changes_beside_the_other() {
+    let state = tempfile::tempdir().unwrap();
+    let on = |address: &str, serves| ListenAddress {
+        address: address.parse().unwrap(),
+        serves,
+        allowed_hosts: vec!["lab".to_owned()],
+        allowed_origins: Vec::new(),
+        environment: None,
+        url: Some("wss://lab.example.com/ws".to_owned()),
+    };
+    let (bridge, mcp) = (Serves::Bridge, Serves::Mcp);
+    let (file, os) = (CredentialStoreBackend::File, CredentialStoreBackend::Os);
+    let mut record = ListenRecord::load(state.path()).unwrap();
+    record.mcp.name = Some("hub".to_owned());
+    record
+        .replace(mcp, Some(on("10.0.0.1:8765", mcp)), Some(file))
+        .unwrap();
+    record
+        .replace(bridge, Some(on("10.0.0.1:8766", bridge)), Some(os))
+        .unwrap();
+    record
+        .replace(bridge, Some(on("10.0.0.1:9000", bridge)), Some(os))
+        .unwrap();
+    record.save(state.path()).unwrap();
+
+    let mut record = ListenRecord::load(state.path()).unwrap();
+    assert_eq!(
+        record,
+        ListenRecord {
+            _version: 1,
+            credential_store: Some(file),
+            mcp: Settings {
+                name: Some("hub".to_owned()),
+                ..Settings::default()
+            },
+            addresses: vec![on("10.0.0.1:8765", mcp), on("10.0.0.1:9000", bridge)],
+        }
+    );
+    let taken = Some(on("10.0.0.1:8765", bridge));
+    assert!(record.replace(bridge, taken, None).is_err());
+
+    record.replace(mcp, None, None).unwrap();
+    record.save(state.path()).unwrap();
+    assert_eq!(read(state.path()), Ok(None));
 }

@@ -2,18 +2,18 @@
 title: Bridge setup
 ---
 
-Rho UI reaches a machine over ssh or over that machine's [WebSocket bridge](/daemon#over-http), `rho daemon serve --http`. You set up a bridge once, on the machine, with one command:
+Rho UI reaches a machine over ssh or over that machine's WebSocket bridge, which its [daemon](/daemon) serves. You set up a bridge once, on the machine, with one command:
 
 ```bash
 rho daemon bridge setup
 ```
 
-It leaves the bridge running as a service that comes back after a reboot, and prints a pairing string: one line that starts with `rho_pair_`. Paste it into Rho UI's **Add machine**. The string holds the bridge's address and a token that grants full access to your user on this machine, and it is shown only this once. Treat it like a password.
+It turns the bridge on, with a service that keeps Rho running after a reboot, and prints a pairing string: one line that starts with `rho_pair_`. Paste it into Rho UI's **Add machine**. The string holds the bridge's address and a token that grants full access to your user on this machine, and it is shown only this once. Treat it like a password.
 
 ```text
 $ rho daemon bridge setup
 rho_pair_1_eyJ1cmwiOiJ3czovLzEwMC4xMDEuMTAyLjEwMzo4NzY2L3dzIiwidG9rZW4iOiJyaG9fZGFlbW9uXz…
-the bridge serves ws://100.101.102.103:8766/ws as rho-daemon-http.service; paste the line above in Rho UI. …
+the daemon serves ws://100.101.102.103:8766/ws, and rho-daemon-http.service keeps it running; paste the line above in Rho UI. …
 ```
 
 The pairing string is the only thing on stdout, so a script can capture it.
@@ -23,17 +23,19 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
 ## What it does
 
 1. **Picks an address.** By default, this machine's [Tailscale](https://tailscale.com) or [NetBird](https://netbird.io) address on port 8766. Setup asks `tailscale status --json`, then `netbird status --json`. It also allows the overlay's DNS names for the machine, such as `devbox.tail1234.ts.net` and `devbox`, so Rho UI can use those instead of the IP. To choose the address yourself, see [Choosing the address](#choosing-the-address).
-2. **Installs the service** that runs `rho daemon serve --http` on that address, under the name [Running as a service](/daemon#running-as-a-service) gives it, so `rho doctor` and `rho uninstall` find it:
-   - **Linux:** the systemd user unit `~/.config/systemd/user/rho-daemon-http.service`, enabled and started. If [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER%E2%80%A6) is off, setup turns it on, so the bridge starts at boot and keeps running after you log out. Where it can't turn linger on, setup says so; run `sudo loginctl enable-linger $USER`.
-   - **macOS:** the launchd agent `~/Library/LaunchAgents/dev.rho.daemon-http.plist`, loaded. It logs to `~/Library/Logs/rho-daemon-http.log`.
-   - **Windows:** the scheduled task `\rho\rho-daemon-http`, registered from `%USERPROFILE%\AppData\Local\rho\rho-daemon-http.xml` and started. It's a task of your own, so registering it needs no administrator, and it runs in your logon, so it reads the credential store you do. It starts the bridge when you log in and checks every minute after: a bridge that stopped is started again, and while one runs nothing else starts. It runs the bridge under `conhost.exe --headless`, so no console window opens, at login or any later start. See [On Windows](#on-windows) for what that costs.
+2. **Has the daemon listen there.** Setup writes the address to `~/.rho/daemon/network.json`. The daemon follows that file while it runs, so no turn is interrupted. It must be the same version of Rho as the one you run setup with; otherwise setup asks you to run `rho daemon restart` first.
+3. **Installs the service** that keeps Rho running ([The service](/daemon#service)). If [linger](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html#enable-linger%20USER%E2%80%A6) is off on Linux, setup turns it on, so Rho starts at boot and keeps running after you log out. Where it can't turn linger on, setup says so; run `sudo loginctl enable-linger $USER`.
 
-   The service runs the `rho` you ran setup with, with your shell's `PATH`, which the daemon's own lookups use. A Windows task runs with your own environment, `PATH` included. The sessions Rho UI and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. It also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set, and `--config` when you pass it (`rho --config <file> daemon bridge setup`).
+   The service runs the `rho` you ran setup with, with your shell's `PATH`, which a daemon it starts uses for its own lookups. The sessions Rho UI and the mobile app open run with the machine's login environment instead, as over ssh: its `PATH` is what your login files (`~/.profile`, `~/.zprofile`, `~/.bash_profile`) build, so set up tools there, not only in `~/.zshrc` or `~/.bashrc`. The service also gets `RHO_HOME` and `RHO_CREDENTIAL_STORE` when they're set.
 
    A service file you saved by hand under that name is left alone: setup stops with an error and `remove` skips it. Move it aside to let setup manage the bridge.
-3. **Checks the bridge.** Setup waits until the bridge it started serves on that address, at most 30 seconds. Once the bridge listens, it records where, and which [credential store](/authentication-and-models#where-credentials-live) it reads tokens from, in the rho home, and setup reads that record. It also connects to the bridge from this machine, waiting at most 5 seconds: a refused connection, or a failure while nothing holds the port, means nothing listens there yet, and any other failure is only a warning ([This machine can't reach its own bridge](#own-address)). If the bridge never serves, setup fails and says where the bridge's log is, or on Windows, which keeps none, how to see why. If it reads another credential store than the one setup uses, setup says so. Either way it rotates nothing. The check doesn't open a connection with the token, so a store the bridge can't read when a device connects, such as a locked keyring ([Credentials on Linux](#credentials-on-linux)), shows up only then.
-4. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices with `rho machines pair`.
-5. **Prints the pairing string**, and then any warning from the check.
+4. **Checks the bridge.** Setup waits until the daemon serves on that address, at most 30 seconds. Once the bridge listens, it records where, and which [credential store](/authentication-and-models#where-credentials-live) it reads tokens from, in the rho home, and setup reads that record. It also connects to the bridge from this machine, waiting at most 5 seconds: a refused connection, or a failure while nothing holds the port, means nothing listens there yet, and any other failure is only a warning ([This machine can't reach its own bridge](#own-address)). If the bridge never serves, setup fails, points to the daemon's log, and leaves everything as it was. If it reads another credential store than the one setup uses, setup says so. Either way it rotates nothing. The check doesn't open a connection with the token, so a store the bridge can't read when a device connects, such as a locked keyring ([Credentials on Linux](#credentials-on-linux)), shows up only then.
+5. **Rotates the token** named `rho-ui` (`--token` picks another name). The token's old secret stops working within 5 seconds. [Pair](#pairing-more-devices) other devices with `rho machines pair`.
+6. **Prints the pairing string**, and then any warning from the check.
+
+### A bridge set up by an earlier Rho {#earlier}
+
+Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`. It still works. Run `rho daemon bridge setup` again, with the flags you gave it then, to have the daemon serve the bridge instead. Linked machines and paired devices keep working once they reconnect, after a few seconds, except the one that uses the `rho-ui` token: setup rotates that token, so paste the new string there. Pass `--token` with a new name to leave it alone. If the daemon can't serve the address, setup starts the earlier bridge again.
 
 ## Choosing the address
 
@@ -65,7 +67,7 @@ Rho doesn't need that connection. Setup, `rho machines pair`, `rho machines link
 ```console
 $ rho daemon bridge setup
 rho_pair_1_…
-the bridge serves ws://100.75.181.167:8766/ws as dev.rho.daemon-http; paste the line above in Rho UI. …
+the daemon serves ws://100.75.181.167:8766/ws, and dev.rho.daemon-http keeps it running; paste the line above in Rho UI. …
 this machine could not reach its bridge on 100.75.181.167:8766: it did not answer within REACH_TIMEOUT (5s). The bridge serves there, so other machines may still reach it: …
 ```
 
@@ -88,7 +90,7 @@ rho daemon bridge setup
 
 ## The macOS firewall
 
-With the macOS firewall on (System Settings > Network > Firewall), it can block the bridge without a word. Other machines and devices still connect, but they never get an answer, so a link or Rho UI looks like it hangs. macOS normally asks whether a program may accept incoming connections, but the bridge runs as a launchd service, so nothing ever asks, and `rho` is ad-hoc signed, so "automatically allow signed software" doesn't cover it. `socketfilterfw --getappblocked` still calls it "permitted" because it isn't on the firewall's list at all.
+With the macOS firewall on (System Settings > Network > Firewall), it can block the bridge without a word. Other machines and devices still connect, but they never get an answer, so a link or Rho UI looks like it hangs. macOS normally asks whether a program may accept incoming connections, but the daemon runs in the background, so nothing ever asks, and `rho` is ad-hoc signed, so "automatically allow signed software" doesn't cover it. `socketfilterfw --getappblocked` still calls it "permitted" because it isn't on the firewall's list at all.
 
 Setup, `rho machines link` and `rho machines pair` check the firewall each time they run, and when it blocks the bridge they say so, before the pairing or link string, and name the `rho` the bridge runs. Run both commands with that path; for the `rho` on your `PATH`, that's:
 
@@ -128,7 +130,7 @@ Until you allow it, other machines can't dial in to this machine and devices can
 
 Running setup again is safe, and it always prints a new pairing string. Only the token's hash is kept, so the old string can't be shown again. Re-pair Rho UI with the new string: the old one stops working within 5 seconds.
 
-The service is rewritten and restarted only when what it runs changed: another address, another allowed host, another `rho` path or `PATH`. If nothing changed, setup only starts it, in case it's stopped.
+The daemon follows another address or allowed host within a second. The service is rewritten only when what it runs changed, such as another `rho` path or `PATH`. If nothing changed, setup only starts it, in case it's stopped.
 
 Re-run setup after you move `rho`, for example when mise or Homebrew installs an update to a new path. A plain `rho update` replaces `rho` in place, and the bridge [moves onto the new version](/daemon#over-http) by itself.
 
@@ -146,7 +148,7 @@ It turns the bridge on if it isn't on yet, prints a pairing string with a [one-t
 
 `rho daemon bridge pair <name>` still works, but it goes away in the next major release, and it says so on stderr. Its stdout is unchanged, so a script reading the pairing string keeps working until then. Move to `rho machines pair --name <name>`, which pairs with a code good once for 10 minutes instead of putting a long-lived token in the string. A script uses `rho machines pair --name <name> --json`, which prints the string and when it expires as one JSON document and doesn't wait for the device.
 
-It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it rotates anything, it checks the bridge as setup does. Without a bridge installed, it refuses and points you to setup. With the bridge stopped, it refuses before rotating anything and names the command that starts it as installed (`systemctl --user start rho-daemon-http` on Linux, `launchctl kickstart gui/$UID/dev.rho.daemon-http` on macOS, `schtasks /run /tn \rho\rho-daemon-http` on Windows). Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. It reads where clients reach the bridge from the service file setup wrote, so with a bridge set up by a rho from before pair existed, it asks you to run setup again first.
+It gives token `<name>` a new secret and prints a version-1 pairing string for the bridge setup installed, once, leaving the service as it is. Before it rotates anything, it checks the bridge as setup does. Without a bridge installed, it refuses and points you to setup. If the bridge isn't serving, it refuses before rotating anything and says how to turn it on. Pairing a name again rotates its token: the device it paired before stops reaching the bridge within 5 seconds. With a bridge set up by a rho from before pair existed, it asks you to run setup again first.
 
 ### Pairing from a connected client
 
@@ -193,7 +195,7 @@ Any connected client can list the paired devices with `rho/device/list` and unpa
 
 A device whose client sent its id can also be **revoked everywhere** with `rho/device/revoke_everywhere`: on this machine at once, and on each linked machine as soon as it's connected, with what's still pending listed by `rho/device/revokes` ([Machines](/mesh#revoking-a-device-everywhere)). A linked machine's revoke closes the device's connections here as a revoke here does.
 
-**Pairing, listing and revoking use the bridge's credential store**, the one its service picks with `RHO_CREDENTIAL_STORE` or `--config`, even when the daemon's own is another. The bridge records which store it reads as it starts, and while no bridge that recorded one runs, these calls refuse and change nothing. Revoking everywhere, and a linked machine's revoke, are the exception: they act on the store the last bridge to start read, so a device revoked while the bridge is stopped stays revoked once it's back. A second bridge on the same rho home must read the same store, or it refuses to start.
+**Pairing, listing and revoking use the bridge's credential store**, even when the daemon's own is another, as when you ran setup with `RHO_CREDENTIAL_STORE` or `--config`. A bridge that runs as a process of its own picks its store the same way. The bridge records which store it reads as it starts, and while no bridge that recorded one runs, these calls refuse and change nothing. Revoking everywhere, and a linked machine's revoke, are the exception: they act on the store the last bridge to start read, so a device revoked while the bridge is stopped stays revoked once it's back. A second bridge on the same rho home must read the same store, or it refuses to start.
 
 #### Which device is "this device"
 
@@ -257,23 +259,13 @@ At most 256 connections without a valid token stay open at once, or fewer where 
 rho daemon bridge remove
 ```
 
-This stops and deletes the service, then revokes the `rho-ui` token (`--token` names another). On Windows it deletes the task and ends the bridge the task ran, which stopping or deleting the task in Task Scheduler would leave running. Tokens you paired other devices with stay valid, since a bridge run by hand may use them: remove lists them, and `rho daemon token revoke <name>` unpairs each. A running daemon keeps running; stop it with `rho daemon stop`. Linger stays on. Running remove again just says there's nothing left to remove.
+This has the daemon stop listening for the bridge, then revokes the `rho-ui` token (`--token` names another). Once Rho listens for nothing else, it deletes the service too, and says so. It also deletes the service of a bridge [an earlier Rho set up](#earlier), and ends that bridge. Tokens you paired other devices with stay valid, since a bridge run by hand may use them: remove lists them, and `rho daemon token revoke <name>` unpairs each. A running daemon keeps running; stop it with `rho daemon stop`. Linger stays on. Running remove again just says there's nothing left to remove.
 
 ## On Windows {#on-windows}
 
-Setup's scheduled task differs from a systemd or launchd service in what it costs:
-
-- **Nothing runs until you log in.** The task starts the bridge at your logon, not at boot, and Windows ends it when you log out. After a reboot, other machines and devices reach this one once you've logged in.
-- **A restart takes up to a minute.** A bridge that stopped or crashed starts again at the task's next one-minute check, where systemd waits 10 seconds.
-- **Stop it with `rho daemon bridge remove`.** Stopping or deleting the task in Task Scheduler leaves the bridge running: after an update the bridge that serves is one the task's process started ([Over HTTP](/daemon#over-http)), and Task Scheduler ends only its own. `rho daemon bridge remove` ends the bridge too, as setup does when it sets the bridge up on another address.
-- **No log.** The bridge's output goes nowhere under `conhost.exe --headless`. If it doesn't serve, `schtasks /query /tn \rho\rho-daemon-http /v /fo list` shows the task's last result, and running the task's command in a terminal shows the bridge's errors.
-- **Variables go through `cmd`.** A task sets no variables of its own, so when `RHO_HOME` or `RHO_CREDENTIAL_STORE` is set, the task runs the bridge through `cmd.exe /d /v:off /s /c "set …&& …"`. Their values, the `rho` path and `--config` can't hold `"` or `%`.
-
-After an update, and on a Scoop install as it moves onto its copy, the bridge starts its successor in the same console and exits. The task keeps running while the successor serves, so its one-minute check starts nothing more. Should a second bridge start on its address anyway, as when you start one by hand with the same rho home and credential store, it finds the first serving there and exits without an error.
-
-Windows Firewall blocks other machines from the bridge until a rule allows it, and only an administrator can add one. Setup says so and prints the commands to run ([Windows Firewall](#windows-firewall)).
-
-Service wrappers such as NSSM or WinSW lose track of the bridge once it starts its successor, after an update or on a Scoop install, so use setup's task instead. A Scoop install's bridge keeps running from its copy under `~/.rho/daemon/bridge-bin` after `scoop uninstall rho`, and Windows won't let `rho uninstall` delete that copy while it runs, so run `rho daemon bridge remove` before either.
+- **Nothing runs until you log in.** The task starts the daemon at your logon, not at boot. After a reboot, other machines and devices reach this one once you've logged in.
+- **Variables go through `cmd`.** A task sets no variables of its own, so when `RHO_HOME` or `RHO_CREDENTIAL_STORE` is set, the task runs `rho` through `cmd.exe /d /v:off /s /c "set …&& …"`. Their values and the `rho` path can't hold `"` or `%`.
+- **The firewall asks for an administrator.** Windows Firewall blocks other machines from the bridge until a rule allows it, and only an administrator can add one. Setup says so and prints the commands to run ([Windows Firewall](#windows-firewall)).
 
 ## By hand {#by-hand}
 

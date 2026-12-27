@@ -1,9 +1,8 @@
 //! `rho daemon bridge setup` on Windows, through the real binary and Task
-//! Scheduler: it registers the bridge as a scheduled task of this user's,
-//! which runs it under `conhost --headless` with no console window; a
-//! second machine links with it; an update hands the bridge over while the
-//! task keeps running; setup again ends the bridge the task left running,
-//! and remove deletes the task and ends the bridge. Each machine's tasks
+//! Scheduler: it registers a scheduled task of this user's, which keeps the
+//! daemon running and opens no console window; a second machine links with
+//! it; setup ends the bridge an earlier rho's task ran, and remove deletes
+//! the task. Each machine's tasks
 //! go in one Task Scheduler folder, `\rho-test\`, under a name of its own
 //! (`RHO_TEST_TASK_FOLDER`), so the tests leave one folder behind, as
 //! `schtasks` deletes no folder.
@@ -124,6 +123,43 @@ impl Machine {
         pairing
     }
 
+    /// Has the task run a bridge of its own on `address`, in place of the
+    /// daemon's, as an earlier rho's setup left it: that bridge's pid.
+    async fn run_as_an_earlier_rho(&self, address: &str) -> u32 {
+        let home = &self.sandbox.isolated;
+        let definition = home.home.join("AppData/Local/rho/rho-daemon-http.xml");
+        let bytes = fs::read(&definition).unwrap();
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .collect();
+        let earlier = String::from_utf16(&units)
+            .unwrap()
+            .replace(
+                "<!-- Written by `rho daemon service on`",
+                &format!("<!-- rho-bridge-pair {{\"url\":\"ws://{address}/ws\",\"listen\":\"{address}\"}} -->\n<!-- Written by `rho daemon bridge setup`"),
+            )
+            .replace("daemon start", &format!("daemon serve --http {address}"));
+        let bytes: Vec<u8> = earlier.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        fs::write(&definition, bytes).unwrap();
+        let daemon = self.bridge_on(address);
+        fs::remove_file(home.rho_home().join("daemon/network.json")).unwrap();
+        self.sandbox
+            .poll_until("the daemon to stop listening", async || {
+                self.bridge_on(address).is_none().then_some(())
+            })
+            .await;
+        let xml = definition.to_str().unwrap();
+        schtasks(&["/create", "/tn", &self.task(), "/xml", xml, "/f"]).expect("the task registers");
+        self.sandbox
+            .poll_until("the task's own bridge", async || {
+                self.bridge_on(address).filter(|pid| Some(*pid) != daemon)
+            })
+            .await
+    }
+
     async fn listed(&self) -> Listed {
         serde_json::from_str(&self.said(&["machines", "list", "--json"]).await).unwrap()
     }
@@ -156,19 +192,6 @@ impl Machine {
             .into_iter()
             .map(|listener| (listener.address, listener.pid))
             .collect()
-    }
-
-    /// The task's status, as `schtasks` prints it in its first row of one
-    /// per trigger.
-    fn task_status(&self) -> String {
-        let rows = schtasks(&["/query", "/tn", &self.task(), "/fo", "csv", "/nh"])
-            .expect("the task is registered");
-        let row = rows.trim().lines().next().unwrap_or_default();
-        let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
-        let [_, _, status] = fields[..] else {
-            panic!("not a task's row: {rows:?}");
-        };
-        status.to_owned()
     }
 
     /// The pid of the running bridge that recorded it listens on `address`.
@@ -300,11 +323,11 @@ async fn upgrade_status(pairing: &Pairing) -> u16 {
     response.status().as_u16()
 }
 
-// Covers: setup registers the bridge as a task of this user's, at login
+// Covers: setup registers a task of this user's, at login
 // and at its registration, whose one-minute repetition runs from then on
-// rather than from the next login, and `IgnoreNew`, and runs it: the bridge takes the
-// token setup printed, and no console window opens for it on this
-// desktop, the one the bridge runs on.
+// rather than from the next login, and `IgnoreNew`: the daemon takes the token
+// setup printed, and no console window opens for the task on this desktop,
+// the one it runs on.
 // Owner: bridge setup on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn setup_runs_the_bridge_as_a_task_without_a_window() {
@@ -383,46 +406,47 @@ async fn machines_whose_bridges_are_tasks_link() {
     );
 }
 
-// Covers: after an update the task's bridge hands over to the new rho,
-// which takes the same token while the task still runs; setup again on
-// another port ends that bridge, which the task's end would leave
-// running; remove deletes the task and ends the bridge it ran.
+// Covers: setup moves the bridge an earlier rho runs as a task to the
+// daemon, ending the one that took over from it after an update, which the
+// task's end would leave running; remove deletes the task and closes the
+// address, and the daemon runs on.
 // Owner: bridge setup and remove on Windows, through Task Scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn setup_again_and_remove_end_the_bridge_the_task_left() {
+async fn setup_ends_the_bridge_an_earlier_task_left() {
     let (first, second) = (HeldAddress::claim(), HeldAddress::claim());
     let win = Machine::start("win").await;
-    let pairing = win.set_up(&first).await;
-    let started = win
-        .bridge_on(&first)
-        .expect("the task's bridge recorded itself");
-
+    win.set_up(&first).await;
+    let daemon = win.bridge_on(&first).expect("the daemon recorded itself");
+    let earlier = win.run_as_an_earlier_rho(&first).await;
     win.install.replace();
     let successor = win
         .sandbox
         .poll_until("the bridge to hand over to the new rho", async || {
-            win.bridge_on(&first).filter(|pid| *pid != started)
+            win.bridge_on(&first)
+                .filter(|pid| ![daemon, earlier].contains(pid))
         })
         .await;
-    let handed_over = upgrade_status(&pairing).await;
-    let task_status = win.task_status();
 
-    let again = win.set_up(&second).await;
-    let set_up_again = (runs(successor), upgrade_status(&again).await);
-    let last = win
-        .bridge_on(&second)
-        .expect("the new bridge recorded itself");
-
+    let pairing = win.set_up(&second).await;
+    let moved = (
+        runs(successor),
+        win.bridge_on(&second),
+        upgrade_status(&pairing).await,
+    );
     win.said(&["daemon", "bridge", "remove", "--token", "test"])
+        .await;
+    win.sandbox
+        .poll_until("the address to be free", async || {
+            std::net::TcpListener::bind(&*second).ok()
+        })
         .await;
     let removed = (
         schtasks(&["/query", "/tn", &win.task()]).is_some(),
-        runs(last),
-        std::net::TcpListener::bind(&*second).is_ok(),
+        runs(daemon),
     );
 
     assert_eq!(
-        (handed_over, task_status.as_str(), set_up_again, removed),
-        (101, "Running", (false, 101), (false, false, true))
+        (moved, removed),
+        ((false, Some(daemon), 101), (false, true))
     );
 }

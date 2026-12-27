@@ -234,7 +234,7 @@ pub(crate) fn service_check(service: &DaemonService) -> DoctorCheck {
             DoctorStatus::Info,
             "not installed".into(),
             format!(
-                "the daemon needs none, clients start it on demand; to keep `rho mcp serve --http` or `rho daemon serve --http` always on see {SERVICE_DOCS}"
+                "the daemon needs none, clients start it on demand; `rho daemon service on` keeps it running for other machines and devices, see {SERVICE_DOCS}"
             ),
         ),
         DaemonService::Installed(services) => {

@@ -91,15 +91,14 @@ pub(crate) fn pair(
     })
 }
 
-/// Where clients reach the bridge setup installed, as it recorded it.
+/// Where clients reach the bridge setup turned on, as it recorded it.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn bridge_url() -> Result<BridgeUrl, PairRefused> {
-    use super::{setup, setup_service::Installed, setup_service::NoPairWith};
+    use super::{setup, setup_service::NoPairWith};
 
     let (service, _home) =
         setup::bridge_service().map_err(|error| PairRefused::NoBridge(format!("{error:#}")))?;
-    let installed = Installed::of(&service).map_err(PairRefused::Failed)?;
-    match installed.pair_with() {
+    match setup::pair_with(&service) {
         Ok(target) => Ok(target.url),
         Err(NoPairWith::Unpairable(unpairable)) => {
             Err(PairRefused::NoBridge(unpairable.to_string()))

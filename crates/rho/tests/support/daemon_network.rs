@@ -75,7 +75,7 @@ pub(super) async fn listening(sandbox: &Sandbox, at: usize) -> String {
 }
 
 /// The secret of a new token named `device`, as a device keeps one.
-async fn token(sandbox: &Sandbox, device: &str) -> String {
+pub(super) async fn token(sandbox: &Sandbox, device: &str) -> String {
     let made = tokio::process::Command::from(sandbox.rho("fixed"))
         .args(["daemon", "token", "rotate", device])
         .stdout(std::process::Stdio::piped())
@@ -87,10 +87,10 @@ async fn token(sandbox: &Sandbox, device: &str) -> String {
 }
 
 /// A WebSocket on which a device sends whatever frames it likes.
-struct Raw(WebSocketStream<MaybeTlsStream<TcpStream>>);
+pub(super) struct Raw(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 impl Raw {
-    async fn open(address: &str, token: &str) -> Self {
+    pub(super) async fn open(address: &str, token: &str) -> Self {
         let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
         request.headers_mut().insert(
             "authorization",
@@ -100,7 +100,7 @@ impl Raw {
     }
 
     /// Sends `frame` and reads the daemon's answer to it.
-    async fn ask(&mut self, frame: impl Into<String>) -> Value {
+    pub(super) async fn ask(&mut self, frame: impl Into<String>) -> Value {
         let frame: String = frame.into();
         self.0.send(WsMessage::Text(frame.into())).await.unwrap();
         loop {
@@ -155,12 +155,12 @@ impl Raw {
     }
 }
 
-fn request(method: &str, params: Value) -> String {
+pub(super) fn request(method: &str, params: Value) -> String {
     json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string()
 }
 
 /// A person's hello, with `claims` on who opened its connection.
-fn hello(claims: &Value) -> Value {
+pub(super) fn hello(claims: &Value) -> Value {
     let mut params = json!({
         "protocol": PROTOCOL_VERSION,
         "client": {"name": "network-test", "version": "0"},

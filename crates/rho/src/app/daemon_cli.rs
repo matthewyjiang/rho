@@ -16,6 +16,7 @@ use {
         daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
         daemon_listen::Follower,
+        daemon_spawner::CheckedSpawner,
         daemon_start_report::StartReport,
     },
     crate::credential_store::under_way,
@@ -48,7 +49,18 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => daemon::stop(&paths, AfterStop::Nothing).await,
+        DaemonCommand::Stop => {
+            daemon::stop(&paths, AfterStop::Nothing).await?;
+            if let Some(unit) = daemon_http::setup::kept_running_by() {
+                eprintln!(
+                    "{unit} starts it again within a minute; `rho daemon service off` ends that"
+                );
+            }
+            Ok(())
+        }
+        DaemonCommand::Service { command } => {
+            tokio::task::spawn_blocking(move || daemon_http::setup::service(&command)).await?
+        }
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
@@ -282,31 +294,6 @@ pub(super) async fn connect_restarted(
         Err(_elapsed) => Err(Unreachable::new(format!(
             "it did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting"
         ))),
-    }
-}
-
-/// Starts the daemon once this process's own credential store choice is one
-/// rho knows. The daemon does not inherit `RHO_CREDENTIAL_STORE` (#1779),
-/// but it refuses every session and sign-in of a client whose environment
-/// names an unknown store, so a daemon is not started for one: the mistake
-/// is reported here, at once. A client of a running daemon hears it from
-/// that daemon at its first such request.
-struct CheckedSpawner(daemon::ProcessSpawner);
-
-impl daemon::DaemonSpawner for CheckedSpawner {
-    fn check<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        if let Err(error) = crate::credential_store::environment_backend() {
-            let error = std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("RHO_CREDENTIAL_STORE in this environment: {error}"),
-            );
-            return Box::pin(std::future::ready(Err(error)));
-        }
-        self.0.check(paths)
-    }
-
-    fn spawn<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        self.0.spawn(paths)
     }
 }
 

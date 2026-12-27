@@ -87,8 +87,6 @@ pub(crate) use platform::{
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
 pub(crate) use server::{bind, rebind, take_handoff, Handed, Served};
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use service::xml_unescape;
 pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
 #[cfg(test)]
 pub(crate) use service::{
