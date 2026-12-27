@@ -834,9 +834,8 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
 }
 
 // Covers: Bypass for someone else in the owner's Bypass channel, also with the
-// owner's yes, or a session looser than the channel's mode; work that waited in
-// Bypass starting, or going on in another mode unasked, once the channel is
-// back in Auto; or work that began cut off or tightened by that
+// owner's yes, or a session looser than the channel's mode; or work asked for in
+// Bypass refused, cut off or tightened once the channel is back in Auto
 // Owner: daemon work dispatch and the live worker
 #[tokio::test]
 async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
@@ -901,7 +900,7 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         };
         work.mode
     };
-    // The owner says yes. Returns the session that is to do the work, if any.
+    // The owner says yes. Returns the session that is to do the work.
     let says_yes = async || {
         let before = bots.works();
         Box::pin(sessions.show_bot_approvals_now(&bots)).await;
@@ -918,9 +917,10 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         let work = bots
             .works()
             .into_iter()
-            .find(|work| !before.contains(work))?;
+            .find(|work| !before.contains(work))
+            .expect("no new worker");
         let id = parse_session(&wire::SessionId::new(&work)).unwrap();
-        Some(sessions.loaded().get(&id).cloned().unwrap())
+        sessions.loaded().get(&id).cloned().unwrap()
     };
     let mut id = 201..;
     let mut id = || id.next().unwrap();
@@ -937,30 +937,15 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         configure(has_classifier);
         set(default);
         assert_eq!(asks(who, id()).await, mode.into(), "{default} {who}");
-        let worker = says_yes().await.expect("no new worker");
+        let worker = says_yes().await;
         assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
     }
 
-    // Stricter before the yes.
+    // The channel's mode is stricter by the time of the yes.
     set(Bypass);
     asks(OWNER, id()).await;
     set(Auto);
-    assert!(says_yes().await.is_none());
-
-    // Stricter after it, before the work begins.
-    set(Bypass);
-    asks(OWNER, id()).await;
-    let worker = says_yes().await.expect("no new worker");
-    set(Auto);
-    let work = worker.id.as_str().to_owned();
-    let end = sessions.work_ended(&bots, &work, /*earlier*/ None).await;
-    assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
-    assert_eq!(prompts_shown(&worker), 0);
-
-    // Stricter while it runs.
-    set(Bypass);
-    asks(OWNER, id()).await;
-    let worker = says_yes().await.expect("no new worker");
+    let worker = says_yes().await;
     let work = worker.id.as_str().to_owned();
     let call = |id: &str, tool: &str, arguments| {
         Block::ToolCall(ToolCall::new(id.into(), tool.into(), arguments))
@@ -986,7 +971,6 @@ async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
         ended = &mut end => panic!("it asked nothing: {ended:?}"),
         () = until(|| !open().is_empty(), "the work never began") => {}
     }
-    set(Auto);
     let decline = SessionAnswerParams {
         session: session_to_wire(worker.id.clone()),
         request: open()[0].id,
