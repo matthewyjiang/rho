@@ -205,7 +205,7 @@ pub(crate) fn resolve<'a>(
         }
         .into());
     };
-    let auth = selection.auth_for(credentials);
+    let auth = selection.auth_for(&config.providers, credentials);
     let host = match entry_kind(selection) {
         ModelKind::Text => {
             // Custom providers resolve only inside their config's scope.
