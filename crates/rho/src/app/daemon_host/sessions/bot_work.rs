@@ -473,8 +473,7 @@ impl Sessions {
             () = bot.stop_wanted(session) => {
                 // Neither what it waits on nor a message that waits may start
                 // another turn.
-                loaded.hold_wake();
-                loaded.stop(/*only*/ None);
+                loaded.stop_and_hold_wake();
                 loaded.feed.until_settled().await
             }
         };

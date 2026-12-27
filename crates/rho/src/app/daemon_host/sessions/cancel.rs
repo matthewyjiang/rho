@@ -99,14 +99,31 @@ impl LoadedSession {
     /// the turn lock, so a message sent from here on is one sent after the
     /// stop. Does nothing when `only` names a turn that is not the one under
     /// way.
-    pub(super) fn stop(&self, only: Option<&TurnId>) {
+    fn stop(&self, only: Option<&TurnId>) {
         let mut turn = self.turn();
         if only.is_some() && turn.active.as_ref() != only {
             return;
         }
+        self.stop_under(&mut turn);
+    }
+
+    /// Stops the session as a client does, and has the results of its work
+    /// wait for its next turn ([`Self::hold_wake`]): in one step, as a turn
+    /// that started in between would end that hold.
+    pub(super) fn stop_and_hold_wake(&self) {
+        let mut turn = self.turn();
+        self.hold_wake_under(&turn);
+        self.stop_under(&mut turn);
+        drop(turn);
+        self.give_up_waking();
+    }
+
+    /// Holds what waits and cancels the turn under way, with `turn`, the
+    /// session's turn lock, held.
+    fn stop_under(&self, turn: &mut TurnSlot) {
         turn.stopped = true;
         self.hold_queue();
-        self.cancel_turn_for(&turn, CancelCause::Stopped);
+        self.cancel_turn_for(turn, CancelCause::Stopped);
     }
 
     /// Cancels the turn under way, if any, even one that has not begun its

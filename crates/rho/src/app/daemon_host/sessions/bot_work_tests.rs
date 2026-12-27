@@ -15,6 +15,7 @@ use crate::{
                 limit::SessionLimit,
                 new::RemoteStarter,
                 pull_request_wake::watch_for_tests,
+                queue::{tests::message, Owner},
                 test_connection::connect_person,
                 test_sessions::{
                     isolated_delete_home, load, load_on, prompts_shown, until, Load, TEST_BUDGET,
@@ -200,8 +201,9 @@ async fn work_that_waited_for_its_turn_begins_only_if_it_still_may() {
 }
 
 // Covers: a stop from the channel that leaves the work's turn, a process, a
-// trigger, a pull request watch or its news of it going; that waits for that
-// process to end; or that tells work that never began as cancelled part way
+// trigger, a pull request watch or its news of it going, or runs a message that
+// waits; that waits for that process to end; or that tells work that never
+// began as cancelled part way
 // Owner: daemon bot work
 #[tokio::test]
 async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
@@ -265,6 +267,9 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
                 let wakes = &sessions.pull_requests;
                 wakes.fail_checks_for_tests(&forge, &["ci"], 1).await;
                 assert!(wakes.service().has_news(&session.id));
+                let _turn = session.turn();
+                let waits = message("And the window", Owner::Agent);
+                session.queue_message(&waits).unwrap();
             }
             if work == Work::IsBetweenTurns {
                 session.cancel_turn();
@@ -294,6 +299,9 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         let has_news = sessions.pull_requests.service().has_news(&session.id);
         let triggers = sessions.triggers().list().triggers.len();
         assert_eq!((has_news, triggers), (false, 0), "{work:?}");
+        // What another agent sent stays, and waits for the owner.
+        assert_eq!(session.queue.holds_any(), work == Work::Runs);
+        assert!(!session.queue.runs_on(), "{work:?}");
     }
 }
 
