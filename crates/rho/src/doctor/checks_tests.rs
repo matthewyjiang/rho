@@ -509,6 +509,20 @@ fn permission_screen_row_reports_the_allow_threshold() {
     );
 }
 
+// Covers: a classifier with no usable credentials must warn, since Auto then
+// denies all it reviews and no other row says so.
+// Owner: permission classifier doctor row
+#[test]
+fn a_classifier_without_credentials_warns() {
+    let entry = InternalAgentModelConfig::new("openai".into(), "gpt-5".into(), "api-key".into());
+    let store = MemoryCredentialStore::default();
+    let status = || permission_classifier_check(entry.expect_rho(), &store).status;
+
+    assert_eq!(status(), DoctorStatus::Warn);
+    save_provider_api_key(&store, "openai", "sk-test").unwrap();
+    assert_eq!(status(), DoctorStatus::Ok);
+}
+
 // Covers: every unused model prompt file must be listed, and only a problem
 // that stops sessions on the selected model may fail the report, since
 // `rho doctor`'s exit status follows it.

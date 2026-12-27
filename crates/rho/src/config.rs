@@ -28,7 +28,7 @@ pub(crate) use provider_config::ensure_serves_chat;
 mod auth;
 pub(crate) use auth::{
     auth_to_run, filled_in_auth, provider_auth_with_credentials, provider_auths_with_credentials,
-    provider_default_auth, unchosen_auth, AuthOrigin,
+    provider_default_auth, stored_key_over_keyless, unchosen_auth, AuthOrigin,
 };
 
 #[path = "config_conversation_model.rs"]
