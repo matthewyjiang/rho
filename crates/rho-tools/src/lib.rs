@@ -24,6 +24,8 @@ pub use long_command::{is_still_running, LongCommand, LongCommandOutput, LongCom
 mod long_text;
 #[doc(hidden)]
 pub use long_text::end_within;
+#[doc(hidden)]
+pub mod niceness;
 mod path_glob;
 mod paths;
 mod process_env;
