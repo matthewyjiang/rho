@@ -258,30 +258,6 @@ reuses it. rho-a2ui 0.1.0 went out this way.
 4. Merge the release PR without other changes to the crate in between, so the
    tag and the published crate match.
 
-## Thermo-nuclear review workflow
-
-The repository includes `.rho/workflows/thermo-nuclear-review/` for a deep
-review of the current branch. It collects one bounded Git context pack, runs
-three read-only review lanes in parallel, then sends their structured findings
-to one worker that applies safe fixes. A final shepherd agent validates,
-commits, and pushes the fixes, opens the PR if none exists, and babysits it
-until it is approved with green CI and no unresolved review thread. It never
-merges, and it only acts on review requests from trusted repository members or
-verified review bots. If the selected scope has no changes, the workflow skips
-the review and fix agents and goes straight to babysitting the branch PR.
-
-```bash
-rho workflow validate .rho/workflows/thermo-nuclear-review/workflow.star
-rho workflow plan .rho/workflows/thermo-nuclear-review/workflow.star \
-  --input 'base="main"' \
-  --input 'scope="all"'
-```
-
-`base` must resolve exactly; an invalid explicit ref does not fall back to a
-different branch. `scope` accepts `all`, `committed`, or `uncommitted`. See
-`.rho/workflows/thermo-nuclear-review/README.md` for its graph, inputs, run
-commands, and context collector test.
-
 ## Test selection
 
 Before adding, expanding, reviewing, or deleting tests, follow the project skill
