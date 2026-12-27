@@ -235,6 +235,7 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             Work::WaitsToBegin => Some(session.engine.lock().await),
             Work::Runs | Work::IsBetweenTurns => None,
         };
+        let processes = session.background.processes().unwrap();
         let watches = || sessions.pull_requests.service().watches(&session.id);
         let is_left = || session.background.awaited().unwrap().outstanding();
         let mut end = Box::pin(sessions.work_ended(&bots, id, /*earlier*/ None));
@@ -249,7 +250,6 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
             let task = ProcessRole::Task {
                 keep_warm: KeepWarm::Off,
             };
-            let processes = session.background.processes().unwrap();
             let left = processes.start_as("sleep 300".into(), root.path(), None, task);
             left.await.unwrap();
             assert!(watches() && is_left());
@@ -289,7 +289,7 @@ async fn a_stop_from_the_channel_ends_the_work_and_what_it_left_running() {
         }
         assert_eq!(ended, WorkEnd::Stopped(WorkStop::Cancelled), "{work:?}");
         assert_eq!(prompts_shown(&session), 1);
-        let live = session.background.processes().unwrap().has_live_task();
+        let live = processes.has_live_task();
         assert_eq!((live, watches()), (false, false), "{work:?}");
         let has_news = sessions.pull_requests.service().has_news(&session.id);
         let triggers = sessions.triggers().list().triggers.len();

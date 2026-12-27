@@ -264,7 +264,7 @@ async fn saved_runtime_on(
     let inbox = pull_requests(&id);
     let mut built = built_with(config, id, runtime, provider).await;
     if let Some(inbox) = inbox {
-        built.tools.set_pull_requests_for_tests(inbox);
+        built.tools.set_awaited_for_tests(inbox);
     }
     let mut build = test_build(config, root);
     build.host = host;
