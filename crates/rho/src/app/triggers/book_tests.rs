@@ -357,6 +357,24 @@ fn a_deleted_session_takes_its_triggers_along() {
     assert!(book.sessions().is_empty());
 }
 
+// Covers: ending what a session's agent set up taking a person's trigger on the
+// session along, or letting an agent that a trigger woke add more
+// Owner: pure unit
+#[test]
+fn ending_an_agents_triggers_keeps_a_persons_and_the_guard() {
+    let mut book = book_of([checked("a-persons")]);
+    let home = session("home");
+    add(&mut book, fresh("its-agents"), By::Agent(&home)).unwrap();
+    check(&mut book, "a-persons", "one\n").unwrap();
+    assert_eq!(book.take(&home, NOW).len(), 1);
+    book.end_added_by(&home);
+    let left = book.listed(NOW, &chrono::Utc, |_| None).triggers;
+    let names: Vec<_> = left.iter().map(|left| left.trigger.name.as_str()).collect();
+    assert_eq!(names, ["a-persons"]);
+    let another = add(&mut book, fresh("another"), By::Agent(&home));
+    assert!(matches!(another, Err(Refused::Triggered)), "{another:?}");
+}
+
 // Covers: a run lost, or stuck on a session that is gone, when the one opened
 // for it closed before it read anything; and one held back by a later check
 // Owner: pure unit

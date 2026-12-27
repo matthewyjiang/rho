@@ -796,6 +796,18 @@ impl PullRequests {
         wire::session(&self.0.state(), |host| budgets.paused(host, now), session)
     }
 
+    /// Nothing about a pull request wakes `session` any more, until it watches
+    /// one anew: its watches end, and news that waits is dropped.
+    pub(crate) fn end_watches(&self, session: &SessionId) {
+        self.0.update(|state| {
+            if let Some(entry) = state.sessions.get_mut(session) {
+                entry.record.end_watches();
+                // Ended in memory; a failed save is logged.
+                let _ = self.0.save(session, &entry.record);
+            }
+        });
+    }
+
     /// `session` was deleted: drops its record, from memory and disk, and
     /// what clients looked at of it.
     pub(crate) fn forget(&self, session: &SessionId) {

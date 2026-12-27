@@ -673,6 +673,7 @@ impl AppToolSet {
             self.seen_files.clone(),
         ));
         self.add_bundle(super::sessions::own_bundle(
+            channel.clone(),
             self.session_search.clone(),
             recall,
             max_output_bytes,
@@ -949,13 +950,14 @@ impl AppToolSet {
         self.advertised_agents = Some(advertised);
     }
 
-    /// Gives a tool set built without a config a session's pull request
-    /// inbox, as a daemon session whose turns the daemon starts has.
+    /// Gives a tool set built without a config a process manager and a session's
+    /// pull request inbox, as a daemon session whose turns the daemon starts has.
     #[cfg(test)]
-    pub(crate) fn set_pull_requests_for_tests(
+    pub(crate) fn set_awaited_for_tests(
         &mut self,
         inbox: crate::app::pull_requests::PullRequestInbox,
     ) {
+        self.processes = Some(super::process::ProcessManager::new(Default::default()));
         self.pull_requests = Some(inbox);
     }
 

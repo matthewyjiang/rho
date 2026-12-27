@@ -53,7 +53,30 @@ pub(super) struct Call {
     arguments: Map<String, Value>,
 }
 
+/// What a channel's session may ask of the work it had started.
+pub(super) enum OpenWork {
+    List,
+    Cancel { session: String },
+}
+
 impl Call {
+    /// The call as a channel's session may make it; `None` if it may not.
+    pub(super) fn on_open_work(&self) -> Option<OpenWork> {
+        match self.action {
+            Action::List => Some(OpenWork::List),
+            Action::Cancel => {
+                let session = self.arguments.get("session")?.as_str()?.to_owned();
+                Some(OpenWork::Cancel { session })
+            }
+            Action::Read
+            | Action::New
+            | Action::Prompt
+            | Action::Steer
+            | Action::Wait
+            | Action::Answer => None,
+        }
+    }
+
     /// The core call `arguments` make, if their action is the core's: every
     /// action but `search` and `recall`, and `read` without an `anchor`,
     /// which reads saved history instead.
