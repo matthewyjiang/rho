@@ -26,13 +26,12 @@ impl Sessions {
         // Under the turn lock, as a delivery turn starts, so the action and
         // whose it is reach the same turn: the one under way or the next.
         let _turn = session.turn();
-        // Before the model can read it.
-        if let Some(BotSession::Chat(chat)) = &session.bot {
-            chat.acted_on();
-        }
         surfaces
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
+        if let Some(BotSession::Chat(chat)) = &session.bot {
+            chat.acted_on();
+        }
         // A person's, as an answer is.
         session
             .jobs
