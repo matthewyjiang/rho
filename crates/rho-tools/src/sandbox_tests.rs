@@ -66,12 +66,12 @@ async fn printed(script: &str, folders: &[&Path]) -> String {
     text
 }
 
-/// A folder outside of `/tmp`, which the sandbox has one of its own of.
+/// A folder outside of `/tmp`, which the sandbox has one of its own of. Its path
+/// is short, as a socket's has to be.
 fn scratch() -> (TempDir, PathBuf) {
-    let program = std::env::current_exe().unwrap();
     let folder = tempfile::Builder::new()
         .prefix("shared")
-        .tempdir_in(program.parent().unwrap())
+        .tempdir_in("/var/tmp")
         .unwrap();
     let path = folder.path().canonicalize().unwrap();
     (folder, path)
