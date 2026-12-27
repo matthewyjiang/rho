@@ -14,7 +14,7 @@ use crate::tui::{
     paste_burst::PasteBurst,
     request_focus::RequestFocus,
     ChatMedia, ComposerAttachment, ComposerMode, InputDraft, InputSubmissionMode, MediaAttachId,
-    PasteSegment, PendingAttachmentSource, RecalledOver,
+    PasteSegment, PendingAttachmentSource,
 };
 
 #[derive(Debug)]
@@ -37,7 +37,7 @@ pub(in crate::tui) struct InputUi {
     attachment_epoch: u64,
     history: Vec<String>,
     history_cursor: Option<usize>,
-    history_draft: Option<RecalledOver>,
+    history_draft: Option<InputDraft>,
     paste_burst: PasteBurst,
     submission_mode: InputSubmissionMode,
     command_selection: usize,
@@ -508,16 +508,16 @@ impl InputUi {
         self.history_cursor = cursor;
     }
 
-    pub(in crate::tui) fn set_history_draft(&mut self, draft: Option<RecalledOver>) {
+    pub(in crate::tui) fn set_history_draft(&mut self, draft: Option<InputDraft>) {
         self.history_draft = draft;
     }
 
     /// The text typed before history was recalled over it.
-    pub(in crate::tui) fn history_draft(&self) -> Option<&RecalledOver> {
+    pub(in crate::tui) fn history_draft(&self) -> Option<&InputDraft> {
         self.history_draft.as_ref()
     }
 
-    pub(in crate::tui) fn take_history_draft(&mut self) -> Option<RecalledOver> {
+    pub(in crate::tui) fn take_history_draft(&mut self) -> Option<InputDraft> {
         self.history_draft.take()
     }
 
