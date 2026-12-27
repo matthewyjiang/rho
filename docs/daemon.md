@@ -34,7 +34,7 @@ A daemon keeps a connection up with each machine linked with it, dialing the oth
 
 Stopping the daemon also ends the commands and background processes your sessions started. If the daemon crashes or you kill it with `SIGKILL`, those processes keep running.
 
-On Linux and macOS, a stop waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before another daemon can start. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
+On Linux and macOS, a stop or restart waits up to 45 extra seconds if rho is renewing a sign-in. The provider may have invalidated the old sign-in already, so the daemon saves the replacement before the next daemon starts. `rho run` and `rho workflow` give renewals the same time on exit. If the wait runs out, you may need to sign in again. With no renewal there is no extra wait. On Windows, renewals share the existing two seconds for shutdown.
 
 If another process is renewing the same saved sign-in, rho waits up to 45 seconds for it instead of spending the same token twice. A turn stops waiting after 30 seconds. Check for a keychain prompt on the machine named in the message, then retry. If a daemon isn't responding, `rho daemon stop` stops its running turns too. It needs a working connection to the daemon. With a shared home, this protection requires file locks that work across machines.
 
@@ -46,7 +46,7 @@ The next daemon tells each session's agent which background processes and subage
 
 Work that had ended by itself just before, without the agent having heard, is told with its exit code or result.
 
-- After a clean restart or update, a lost task or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
+- After a clean restart or update, even one that ran out of time to close every session, a lost task or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
 - A lost service, such as a dev server, starts no turn: the agent hears of it with the session's next turn. So does an agent whose last turn you cancelled, or whose session you marked done. A turn the stop itself cut off is not a cancelled one.
 - After a crash or `rho daemon stop`, lost tasks, lost subagents and their undelivered results wait for your next prompt. Opening the session, another agent's prompt or a later restart doesn't release them. If a daemon crashes before it can deliver the results from a clean restart, those wait for your prompt too.
 - A session whose client takes no turns from the daemon hears of it with its next prompt, as does one whose client [held its results](/protocol#session-background-work).

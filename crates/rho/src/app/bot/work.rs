@@ -213,7 +213,11 @@ impl From<FirstMessage> for AskedTurn {
                 /*older_left_out*/ false,
             )
         };
-        Self { prompt, origin }
+        Self {
+            prompt,
+            images: Vec::new(),
+            origin,
+        }
     }
 }
 
@@ -831,6 +835,7 @@ impl Bots {
         over.after = newest.first().map(|message| message.id);
         Ok(AskedTurn {
             prompt: over.prompt(),
+            images: Vec::new(),
             origin: over.origin(),
         })
     }

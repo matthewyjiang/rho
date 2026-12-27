@@ -304,6 +304,7 @@ fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
         .start_bot_turn(lead, super::Asker::Other, /*key*/ None, || {
             Ok(Some(super::AskedTurn {
                 prompt: "earlier task".to_owned(),
+                images: Vec::new(),
                 origin: rho_protocol::MessageOrigin::discord(
                     "",
                     "Discord",

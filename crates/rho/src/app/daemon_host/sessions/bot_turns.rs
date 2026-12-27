@@ -16,7 +16,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
-use rho_sdk::{StopReason, UserInput};
+use rho_sdk::StopReason;
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use uuid::Uuid;
 
@@ -379,16 +379,21 @@ impl Sessions {
                 return Ok(None);
             };
             let by = Some(PromptedBy::Agent);
-            let AskedTurn { prompt, origin } = asked;
+            let AskedTurn {
+                prompt,
+                images,
+                origin,
+            } = asked;
+            let mut content = vec![wire::ContentBlock::Text { text: prompt }];
+            content.extend(images);
+            let prompt = Prompt::parse(&content).expect("Rho made its text and images");
             let message = Arc::new(Message {
                 turn: wire::TurnId::new(Uuid::new_v4().hyphenated().to_string()),
                 earlier: Vec::new(),
                 key: key
                     .as_ref()
                     .map_or_else(KeyDigest::random, |key| KeyDigest::of(&session.id, key)),
-                content: vec![wire::ContentBlock::Text {
-                    text: prompt.clone(),
-                }],
+                content,
                 author: wire::PromptAuthor::Person,
                 owner: Owner::Bot,
                 shell_of: None,
@@ -428,14 +433,7 @@ impl Sessions {
             stopping: self.stopping.clone(),
             pull_requests: self.pull_requests.at_turn_end(),
         }
-        .spawn(
-            Prompt {
-                person: UserInput::text(prompt),
-                context: Default::default(),
-            },
-            message,
-            asker,
-        );
+        .spawn(prompt, message, asker);
         Ok(Some((turn, began)))
     }
 

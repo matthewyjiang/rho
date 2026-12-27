@@ -18,7 +18,7 @@ pub const DAEMON_STOPPING: &str = "rho/daemon/stopping";
 //
 // The measurements behind it are at `DAEMON_RESTART_TIMEOUT` in rho's
 // `daemon/client.rs`; docs/protocol.md repeats the number.
-pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 20;
+pub const DAEMON_RESTART_TIMEOUT_SECS: u64 = 65;
 
 /// Params of the [`DAEMON_STOPPING`] notification, the last notification on
 /// a connection the daemon closes: every session's
