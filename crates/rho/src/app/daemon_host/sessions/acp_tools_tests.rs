@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
+    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
     served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
@@ -131,11 +131,12 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
         &[Reach::Commands, Reach::WebReads],
     );
     let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));
+    let inbox = pull_requests.inbox(&session, root);
     let tracker = WorkflowRunTracker::new();
     let options = ToolSetOptions::new(capabilities)
         .caller(ToolCaller::ExternalAgent(idle))
         .surfaces(Some(SurfaceHost::default()))
-        .pull_requests(Some(pull_requests.inbox(&session, root)))
+        .pull_requests(Some(inbox_for(idle, inbox)))
         // A daemon's browser, which starts nothing until a tool runs.
         .browser(Browsers::session(
             Browsers::for_daemon(root, Box::new(|| Box::pin(async { Default::default() })))

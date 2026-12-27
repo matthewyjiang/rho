@@ -2,26 +2,16 @@
 
 /// Whose loop calls a tool set's tools, which decides the tools that only
 /// rho's own loop can use.
-///
-/// The two gate `watch_pull_request`, whose news only a turn the daemon
-/// starts delivers, differently: a Rho loop gets it with the pull request
-/// inbox, which its host gives only a session the daemon wakes, so the
-/// inbox's presence is the gate; an external agent gets the inbox, for the
-/// link tools, either way, so its [`IdleDelivery`] is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ToolCaller {
     /// Rho's own loop: it gets the orchestration tools (`codemode`,
-    /// `tool_search`), recall of the tool results its compaction elided,
-    /// and `watch_pull_request`, whose news starts the session's turns,
-    /// with the pull request inbox.
+    /// `tool_search`) and recall of the tool results its compaction elided.
     #[default]
     RhoLoop,
     /// An agent on another runtime that rho serves the tools to over MCP:
     /// it orchestrates and compacts on its own, so it gets neither the
-    /// orchestration tools nor recall. It gets `watch_pull_request` only
-    /// where the daemon wakes it ([`IdleDelivery::WakeTurn`]). The results
-    /// of the background work its tools start reach it as
-    /// [`IdleDelivery::clause`] says.
+    /// orchestration tools nor recall. The results of the background work
+    /// its tools start reach it as [`IdleDelivery::clause`] says.
     ExternalAgent(IdleDelivery),
 }
 

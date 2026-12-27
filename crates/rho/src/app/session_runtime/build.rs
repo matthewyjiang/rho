@@ -82,8 +82,9 @@ pub(crate) struct HostCapabilities {
     /// every tool set the session builds.
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service, for a
-    /// daemon root session whose host starts its turns; `None` leaves the
-    /// session without the pull request tools.
+    /// daemon root session; `None` leaves the session without the pull
+    /// request tools. One whose idle turns the daemon doesn't start can't
+    /// watch.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     /// The session's side of the daemon's triggers, for a session whose
     /// idle turns the daemon starts; `None` leaves the session without the
