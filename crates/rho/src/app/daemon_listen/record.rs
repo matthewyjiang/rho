@@ -1,7 +1,7 @@
 //! The addresses the daemon listens on itself, as a private file in its
-//! state directory says. The daemon reads it as it starts. Without the file
-//! it listens on none, and one it does not understand opens no port, as
-//! guessing could serve more than was asked for.
+//! state directory says. The daemon reads it as it starts and as it changes.
+//! Without the file it listens on none, and one it does not understand opens
+//! no port, as guessing could serve more than was asked for.
 
 use std::{fmt, io, net::SocketAddr, path::Path};
 
@@ -111,7 +111,7 @@ fn backend<'de, D: Deserializer<'de>>(
 /// may hold secrets in an environment, so it leaves out what serde says.
 #[derive(Debug)]
 pub(super) enum Unread {
-    Io(io::Error),
+    Io(String),
     /// Not a record of [`VERSION`], where reading it stopped.
     Malformed {
         line: usize,
@@ -145,13 +145,22 @@ impl fmt::Display for Unread {
     }
 }
 
-/// The record in `state_dir`; `None` when there is none. Blocking.
-pub(super) fn read(state_dir: &Path) -> Result<Option<ListenRecord>, Unread> {
+/// What the file holds, `None` when there is none, or why it cannot be read.
+pub(super) type Saved = Result<Option<Vec<u8>>, String>;
+
+/// The file in `state_dir` as it is now. Blocking.
+pub(super) fn read(state_dir: &Path) -> Saved {
     match std::fs::read(state_dir.join(FILE)) {
-        Ok(json) => parse(&json).map(Some),
+        Ok(json) => Ok(Some(json)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Unread::Io(error)),
+        Err(error) => Err(error.to_string()),
     }
+}
+
+/// The record `saved` holds.
+pub(super) fn record(saved: &Saved) -> Result<Option<ListenRecord>, Unread> {
+    let json = saved.as_ref().map_err(|why| Unread::Io(why.clone()))?;
+    json.as_deref().map(parse).transpose()
 }
 
 fn parse(json: &[u8]) -> Result<ListenRecord, Unread> {

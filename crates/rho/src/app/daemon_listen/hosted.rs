@@ -34,7 +34,7 @@ pub(super) struct Hosted {
     /// Unless no address serves it.
     pub(super) mcp: Option<Arc<HttpMcp>>,
     /// The bridge's too.
-    drain: Arc<Drain>,
+    pub(super) drain: Arc<Drain>,
     /// One for all, so more addresses hold no more connections open.
     newcomers: Newcomers,
 }
@@ -79,30 +79,16 @@ impl Hosted {
     /// What `entry` asks for, unless it is on an address this machine may
     /// not serve plain HTTP on.
     pub(super) fn on(&self, entry: ListenAddress) -> anyhow::Result<HostedOn> {
+        let mcp_origins = check(&entry)?;
         let ip = entry.address.ip();
-        anyhow::ensure!(is_private(ip), "not a loopback or private network address");
-        // The status shows any client why, so not which, which the log says:
-        // hosts and origins are the machine's own business.
-        let invalid = |error: anyhow::Error| {
-            tracing::warn!(address = %entry.address, "not listening for other machines: {error:#}");
-            anyhow::anyhow!("one of its allowed hosts or origins is not valid")
-        };
         let (hosts, origins) = (&entry.allowed_hosts, &entry.allowed_origins);
-        // The MCP server would take one that no request matches.
-        for host in hosts {
-            AllowedHost::parse(host).map_err(invalid)?;
-        }
-        let mcp_origins: Vec<_> = origins
-            .iter()
-            .map(|origin| Ok(AllowedOrigin::parse(origin).map_err(invalid)?.with_port()))
-            .collect::<anyhow::Result<_>>()?;
         let environment = entry
             .environment
             .clone()
             .unwrap_or_else(|| for_other_machines(ClientEnvironment::of_this_process()));
         let bridge = |environment| {
             let bridge = self.bridge.as_ref().context("the daemon runs no bridge")?;
-            bridge.on(ip, hosts, origins, environment).map_err(invalid)
+            bridge.on(ip, hosts, origins, environment)
         };
         let mcp = |environment| {
             let mcp = self.mcp.as_ref().context("the daemon runs no MCP server")?;
@@ -142,6 +128,26 @@ impl Hosted {
             Err(_elapsed) => tracing::warn!("still writing the webhook watches after CLOSE_TIMEOUT ({limit:?}); the next daemon may start without them"),
         }
     }
+}
+
+/// Whether `entry` may be served, with the origins its MCP server takes.
+pub(super) fn check(entry: &ListenAddress) -> anyhow::Result<Vec<String>> {
+    let private = is_private(entry.address.ip());
+    anyhow::ensure!(private, "not a loopback or private network address");
+    // The status shows any client why, so not which, which the log says:
+    // hosts and origins are the machine's own business.
+    let invalid = |error: anyhow::Error| {
+        tracing::warn!(address = %entry.address, "not to be listened on: {error:#}");
+        anyhow::anyhow!("one of its allowed hosts or origins is not valid")
+    };
+    // The MCP server would take one that no request matches.
+    for host in &entry.allowed_hosts {
+        AllowedHost::parse(host).map_err(invalid)?;
+    }
+    let origins = entry.allowed_origins.iter();
+    origins
+        .map(|origin| Ok(AllowedOrigin::parse(origin).map_err(invalid)?.with_port()))
+        .collect()
 }
 
 /// The daemon's own environment `process`, for sessions of an address the

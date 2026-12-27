@@ -107,7 +107,8 @@ type Counted = Arc<Mutex<Option<Call>>>;
 /// and any that waits in the socket. A request whose head hyper has read only
 /// part of by then is still answered if it is the connection's first; a later
 /// one is not, nor is one sent before the answer ahead of it, and none is
-/// where `half_sent` ones are dropped. Counted in `drain` from this call on,
+/// where `half_sent` ones are dropped. One the drain leaves open ends once it
+/// is over. Counted in `drain` from this call on,
 /// before the future is first polled.
 fn serve<F>(
     stream: TcpStream,
@@ -120,7 +121,7 @@ where
     F: Future<Output = Response<Body>> + Send + 'static,
 {
     let counted = Arc::new(Mutex::new(Some(drain.calls().enter())));
-    let began = drain.began();
+    let (began, over) = (drain.began(), drain.over.clone());
     async move {
         let served = with_unread(stream).map(|(stream, unread)| {
             let progress = newcomer.progress();
@@ -135,7 +136,10 @@ where
             serve_counted(stream, unread, cut_off, counted, began, handle)
         });
         let ended = match served {
-            Ok(serving) => newcomer.serve(serving).await.unwrap_or(Ok(())),
+            Ok(serving) => tokio::select! {
+                ended = newcomer.serve(serving) => ended.unwrap_or(Ok(())),
+                () = over.cancelled() => Ok(()),
+            },
             Err(error) => Err(error.into()),
         };
         if let Err(error) = ended {

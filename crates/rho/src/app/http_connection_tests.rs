@@ -227,3 +227,24 @@ async fn an_upgrade_does_not_wait_for_an_event_stream_or_an_idle_connection() {
         assert_eq!(left, 0, "sent {sent:?}");
     }
 }
+
+// Covers: where the process goes on without the server, a host's event stream,
+// which a drain leaves open, ends once the server is over.
+// Owner: http_connection's drain.
+#[tokio::test]
+async fn an_event_stream_ends_with_a_server_its_process_outlives() {
+    let drain = Drain::new();
+    let mut connected = connect(&drain, EVENTS).await;
+    timeout(TRIPWIRE, connected.client.read_exact(&mut [0; 1]))
+        .await
+        .expect("the stream opened")
+        .unwrap();
+    assert_eq!(drain.settle(TRIPWIRE).await, 0);
+
+    drain.over.cancel();
+
+    timeout(TRIPWIRE, connected.server.serving)
+        .await
+        .expect("the connection ended")
+        .unwrap();
+}

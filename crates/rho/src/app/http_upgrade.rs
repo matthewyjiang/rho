@@ -38,6 +38,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use rho_sdk::CancellationToken;
 use tokio::sync::{watch, Notify};
 
 use crate::daemon::Executable;
@@ -269,6 +270,9 @@ pub(crate) fn adopted_listener(
 pub(crate) struct Drain {
     calls: InFlight,
     begin: watch::Sender<bool>,
+    /// Cancelled to end whatever settling left open, where the process goes
+    /// on without the server.
+    pub(crate) over: CancellationToken,
 }
 
 impl Drain {
@@ -276,6 +280,7 @@ impl Drain {
         Self {
             calls: InFlight::default(),
             begin: watch::Sender::new(false),
+            over: CancellationToken::new(),
         }
     }
 
