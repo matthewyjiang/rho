@@ -45,7 +45,7 @@ impl Bots {
             let added = added.ok_or(Refused::NotAdded)?;
             added.live_request(ask)?;
             let mut works = added.works.iter_mut();
-            let started = works.find(|it| it.session == session && !it.is_over());
+            let started = works.find(|it| it.session == session && !it.end_is_settled());
             let started = started.ok_or(Refused::NoOpenWork)?;
             // Rho can end a turn there, but not keep the next from starting.
             if started.work.there.is_some() {
@@ -54,6 +54,29 @@ impl Bots {
             started.stop = true;
             Ok(())
         })
+    }
+
+    /// It is settled how the work of `session` ends, so it takes no stop from
+    /// here on. Whether it took one before: then whoever follows the work ends
+    /// what it left. In one step, so that no stop is taken that nobody acts on.
+    pub(crate) fn work_ends(&self, session: &str) -> bool {
+        let mut state = self.state();
+        let discord = state.record.discord_mut().ok();
+        let started = discord.and_then(|discord| discord.started_mut(session));
+        started.is_some_and(|started| {
+            started.ending = true;
+            started.stop
+        })
+    }
+
+    /// The work of `session` ended, but that isn't recorded, as when it can't
+    /// be saved or the next Rho goes on with it: it takes a stop again.
+    pub(crate) fn work_goes_on(&self, session: &str) {
+        let mut state = self.state();
+        let discord = state.record.discord_mut().ok();
+        if let Some(started) = discord.and_then(|discord| discord.started_mut(session)) {
+            started.ending = false;
+        }
     }
 
     /// Resolves once the work of `session` is to stop.
