@@ -540,7 +540,7 @@ The list and `-c` skip sessions with no messages, such as one whose process was 
 
 Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
+The list leaves out sessions whose folder no longer exists, unless the folder was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, including ones you could still open that way. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
 
 ### Leave a session
 
@@ -548,9 +548,9 @@ You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/se
 
 Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
 
-What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
+[Queued messages](/interactive-tui#queue-messages) run while you are away. A message you sent into the running turn that the model hasn't read yet becomes unsent text when you leave or quit, and Rho says how many: `1 unsent message kept as draft`. It comes back above what you were typing, for you to send. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
-Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
+What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
 
 Rho refuses to leave while that would lose something, and says why:
 
@@ -626,7 +626,7 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
 
-The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
+The daemon forgets a deleted session: its place in lists, its pull requests, its triggers and its [queued messages](/daemon#queued-messages). `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
 
 The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
 

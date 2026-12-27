@@ -7,15 +7,21 @@
 //! send again (#1777): while the session knows the key (see
 //! [`prompt_keys`](super::prompt_keys)), and the turn it started began or
 //! may yet, the prompt starts nothing and answers as the first one does.
+//!
+//! A prompt becomes a [`Message`], which starts its turn at once or, when
+//! the session is busy and its client asked for that, waits in the
+//! session's [`queue`](super::queue) first.
+
+use std::sync::Arc;
 
 use rho_protocol::{
-    ContentBlock, ErrorCode, IdempotencyKey, IdleWake, MessageOrigin, ProjectTrustMismatch,
-    PromptAuthor, PromptedBy, RpcError, SessionCapability, SessionId, SessionPromptAnswer,
-    SessionPromptQuery, SessionPromptResponse, SessionPromptSentParams, SessionPromptSentResponse,
-    SessionSetup, TurnId,
+    ErrorCode, IdleWake, MessageOrigin, ProjectTrustMismatch, PromptAuthor, PromptedBy, RpcError,
+    SessionId, SessionPromptAnswer, SessionPromptQuery, SessionPromptResponse,
+    SessionPromptSentParams, SessionPromptSentResponse, SessionSetup, TurnId,
 };
 use rho_sdk::CancellationToken;
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use super::{
     super::{
@@ -25,9 +31,9 @@ use super::{
     },
     ended_early,
     engine::Engine,
-    grant, marks, mode_cap,
-    peer_hops::Tally,
+    grant,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
+    queue::{busy, Brought, Message, Owner},
     reopen::parse_session,
     sent_by::speaker,
     stopping, FirstTurn, Hold, LoadedSession, OpenWith, PromptStart, Queued, SessionLimit,
@@ -35,8 +41,8 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Asker, mesh::addressed::Addressed, prompt_content::Prompt,
-        session_runtime::CancelCause,
+        mesh::addressed::Addressed, peer_sessions::PeerInbox, prompt_content::Prompt,
+        pull_requests::unix_ms, session_runtime::CancelCause,
     },
     caller_context::SESSION_ID_ENV,
     session::tree::MessageKey,
@@ -79,7 +85,7 @@ impl StartedTurn {
 
 /// The error for a prompt whose client's project trust is not its
 /// session's, naming the variables that differ and what the client can do.
-fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
+pub(super) fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
     let TrustMismatch {
         session_only,
         other_only,
@@ -113,6 +119,16 @@ fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
     .with_data(data)
 }
 
+/// The answer to a prompt that waits in its session's queue.
+fn queued(turn: TurnId, sent_again: bool) -> SessionPromptAnswer {
+    let response = SessionPromptResponse { turn };
+    let answer = match sent_again {
+        true => SessionPromptAnswer::retry(response, /*message*/ None),
+        false => SessionPromptAnswer::new(response, /*message*/ None),
+    };
+    answer.waiting()
+}
+
 /// How a prompt entered its session.
 pub(super) enum Entered {
     /// Its turn started.
@@ -120,6 +136,9 @@ pub(super) enum Entered {
     /// Its key is one an earlier prompt named, whose turn it starts no
     /// second time: it answers as that turn's prompt does.
     SentAgain(SentBefore),
+    /// It waits in the session's queue, as `turn`, already did if it was
+    /// `sent_again`.
+    Queued { turn: TurnId, sent_again: bool },
     /// It cancelled the wake wait under way (see [`TurnKind::WakeWait`]),
     /// and starts once that wait ended.
     BehindWakeWait,
@@ -146,6 +165,7 @@ impl Sessions {
         limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
         let answers = query.from_frontend();
+        let kept = query.queue;
         let from_person = query.from_person();
         let from = query.from;
         let unattended = query.unattended;
@@ -179,68 +199,79 @@ impl Sessions {
             &params.environment,
             SessionSetup::default(),
         )?;
-        // A grant that limits the turn is session control's, as a person's
-        // client sends none.
-        let sender = if with.grant.is_root() {
-            marks::Sender::Person
-        } else {
-            marks::Sender::SessionControl
+        let owner = match (with.grant.is_root(), limit) {
+            // A person's prompt is theirs, whatever session it names.
+            (true, _) if from_person => Owner::Person,
+            (true, _) => Owner::Agent,
+            (false, limit) => match (self.prompter(limit, from), limit) {
+                (Some(session), _) => Owner::Session(session),
+                (None, Some(limit)) => Owner::Machine(limit.peer.clone()),
+                (None, None) => Owner::Agent,
+            },
         };
         // Behind session control's there is no client to choose one, so the
         // session reopens able to do what it could.
-        if sender == marks::Sender::SessionControl {
+        if !with.grant.is_root() {
             let id = parse_session(&params.session)?;
             if let Some(cap) = with.grant.scope.max_mode {
                 self.refuse_closed_above(&id, cap, limit)?;
             }
             with.setup = self.last_setup(&id);
         }
-        // The session whose turn sends the prompt, whose hops it may count
-        // (see `peer_hops`). Only session control names one: a person's
-        // prompt is theirs, whatever it says.
-        let prompter = match (sender, limit) {
-            (marks::Sender::Person, _) => None,
-            (marks::Sender::SessionControl, limit) => self.prompter(limit, from),
+        let written_by = match &owner {
+            Owner::Session(session) => self.written_by(session, limit),
+            Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
         };
         // An agent's connection, such as `rho mcp serve`'s, is no person's,
         // though it names no session.
-        let prompted_by = match sender {
-            marks::Sender::Person if from_person => PromptedBy::Person,
-            marks::Sender::Person | marks::Sender::SessionControl => PromptedBy::Agent,
+        let prompted_by = match owner {
+            Owner::Person => PromptedBy::Person,
+            Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
         };
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
-            let prompting = prompter
-                .as_ref()
-                .and_then(|prompter| self.loaded_above(prompter));
+            let prompting = match &owner {
+                Owner::Session(prompter) => self.loaded_above(prompter),
+                Owner::Person | Owner::Machine(_) | Owner::Agent | Owner::Bot => None,
+            };
             with = with.watched_like(prompting.as_deref());
         } else if unattended {
             with = with.watched_like(None);
         }
-        let agent = prompter.as_ref().and_then(Addressed::local);
-        // One that a session's shell sent, as with `rho run --detach`, names
-        // that session only in its environment.
-        let agent = agent
-            .cloned()
-            .map(session_to_wire)
-            .or_else(|| with.environment.read(SESSION_ID_ENV).map(SessionId::new));
-        let speaker = speaker(agent.as_ref(), prompted_by == PromptedBy::Person);
-        let mut written_by = prompter
-            .as_ref()
-            .and_then(|prompter| self.written_by(prompter, limit));
         let is_for_bot = for_bot.is_some();
-        if let Some(work) = for_bot {
-            written_by = Some(MessageOrigin::approved_work(work.asker, work.task));
-        }
-        // The most permissive mode the prompter's grant lets a session it
-        // prompts run in, as a linked machine's line carries.
-        let cap = with.grant.scope.max_mode;
-        // Refused before a turn starts, rather than failing it.
-        let attaches = params
-            .content
-            .iter()
-            .any(|block| matches!(block, ContentBlock::Image { .. }));
+        let written_by = for_bot
+            .map(|work| MessageOrigin::approved_work(work.asker, work.task))
+            .or(written_by);
+        let mut message = Message {
+            turn: TurnId::new(Uuid::new_v4().hyphenated().to_string()),
+            earlier: Vec::new(),
+            key: match &key {
+                Some(key) => KeyDigest::of(&parse_session(&params.session)?, key),
+                None => KeyDigest::random(),
+            },
+            content: params.content,
+            author: params.author,
+            owner,
+            shell_of: with.environment.read(SESSION_ID_ENV).map(SessionId::new),
+            triggered: false,
+            written_by,
+            grant: with.grant.clone(),
+            timeout_ms: params.timeout_ms,
+            answers,
+            unattended,
+            kept: kept && !is_for_bot,
+            owed: key.as_ref().is_some_and(PeerInbox::may_claim),
+            sent_ms: unix_ms(),
+            brought: Some(Brought {
+                environment: with.environment.clone(),
+                hooks: with.hooks,
+            }),
+            claim: key,
+        };
+        let agent = message.agent();
+        message.triggered = agent.is_some_and(|agent| self.triggers.is_triggered(&agent));
+        let message = Arc::new(message);
         let (sent, sent_again) = loop {
             let (session, entered) = self
                 .enter_session(
@@ -248,71 +279,41 @@ impl Sessions {
                     &with,
                     FirstTurn::Prompt,
                     |session, turn| {
-                        if let Some(limit) = limit {
-                            limit.admits_turn(session, turn)?;
-                            if is_for_bot && !self.jobs.started_from(&session.job, &limit.peer) {
-                                return Err(limit.refused("it did not start this session"));
+                        if is_for_bot {
+                            if let Some(limit) = limit {
+                                if !self.jobs.started_from(&session.job, &limit.peer) {
+                                    return Err(limit.refused("it did not start this session"));
+                                }
                             }
-                        }
-                        if let Some(cap) = cap {
-                            mode_cap::refuse_above(session, turn, cap)?;
-                        }
-                        if attaches {
-                            session.require(SessionCapability::Attachments)?;
-                        }
-                        // Checked and counted under the prompted session's
-                        // turn lock, so its prompts count one at a time. A
-                        // prompt sent again starts nothing, so counts nothing.
-                        let sent_again = key
-                            .as_ref()
-                            .is_some_and(|key| turn.keys.sent_with(&session.id, key).is_some());
-                        if is_for_bot && !sent_again && self.has_begun(&session.id) {
-                            return Err(RpcError::new(
-                                ErrorCode::InvalidParams,
-                                format!("session {} was told something else first", session.id),
-                            ));
-                        }
-                        // A turn the daemon starts may still queue behind
-                        // a switch, which refuses to move past it.
-                        if !sent_again {
-                            session.check_chat_prompt(prompted_by, unattended)?;
-                            Hold::admits_prompt(turn.hold)?;
-                        }
-                        let tally = if sent_again {
-                            Tally::Untracked
-                        } else {
-                            self.tally(sender, prompter.as_ref(), session)?
-                        };
-                        let timeout = params.timeout_ms.map(TurnLimit::starting_now);
-                        let entered = self.start_turn(
-                            session,
-                            turn,
-                            &with,
-                            key.clone(),
-                            timeout,
-                            Some(prompted_by),
-                        )?;
-                        if let Entered::Started(started) = &entered {
-                            if prompted_by == PromptedBy::Person {
-                                self.background_history.prompted(&session.id);
-                            }
-                            if let Some(by) = speaker {
-                                self.triggers.spoke(by, &params.session);
-                            }
-                            if answers
-                                && prompted_by == PromptedBy::Person
-                                && params.author == PromptAuthor::Person
+                            if turn.keys.sent_before(&message.key).is_none()
+                                && self.has_begun(&session.id)
                             {
-                                session.feed.person_prompt(&params.content);
+                                return Err(RpcError::new(
+                                    ErrorCode::InvalidParams,
+                                    format!("session {} was told something else first", session.id),
+                                ));
                             }
-                            // A linked machine's that names no session is its
-                            // person's, who is this one's.
-                            let by_owner = limit.is_some() && prompter.is_none() && !is_for_bot;
-                            if by_owner || prompted_by == PromptedBy::Person {
-                                self.person_wrote_in(session);
-                            }
-                            session.show_until_titled(&params.content);
-                            tally.record(&self.jobs, session, &started.id);
+                        }
+                        let entered = self.take_prompt(session, turn, &message, limit)?;
+                        // As it is first sent, also when it has to wait: how
+                        // what runs now ends is no more for the bot's asker.
+                        // One that waited may run, and a client may send one
+                        // again, after a crash with nobody there.
+                        let new = matches!(
+                            entered,
+                            Entered::Started(_)
+                                | Entered::Queued {
+                                    sent_again: false,
+                                    ..
+                                }
+                        );
+                        if new && prompted_by == PromptedBy::Person {
+                            self.background_history.prompted(&session.id);
+                        }
+                        let by_owner =
+                            limit.is_some() && message.prompter().is_none() && !is_for_bot;
+                        if new && (by_owner || prompted_by == PromptedBy::Person) {
+                            self.person_wrote_in(session);
                         }
                         Ok(entered)
                     },
@@ -325,33 +326,27 @@ impl Sessions {
                     // records its end apart from this request: the
                     // transport joins every request it read, but this one
                     // stops waiting once the daemon stops.
-                    let direct = answers && !unattended && limit.is_none() && written_by.is_none();
-                    let asker = if prompted_by == PromptedBy::Person
-                        && (direct || session.channel().is_some())
-                    {
-                        Asker::Owner
-                    } else {
-                        Asker::Other
-                    };
+                    let asker = message.asker(&session, limit);
                     TurnTask {
                         session,
                         turn,
                         stopping: self.stopping.clone(),
                         pull_requests: self.pull_requests.at_turn_end(),
                     }
-                    .spawn(
-                        prompt,
-                        params.author,
-                        sender,
-                        written_by.take(),
-                        asker,
-                    );
+                    .spawn(prompt, message.clone(), asker);
                     break (sent, /*sent_again*/ false);
                 }
                 Entered::SentAgain(sent) => {
                     // No turn of its own takes the results it held for one.
                     session.release_wake_for_prompt();
                     break (sent, /*sent_again*/ true);
+                }
+                Entered::Queued { turn, sent_again } => {
+                    session.release_wake_for_prompt();
+                    // Whatever kept it from starting may be over by now.
+                    session.look_at_queue();
+                    super::line::took_place(&params.session);
+                    return Ok(queued(turn, sent_again));
                 }
                 // Free once the cancelled wait recorded its end.
                 Entered::BehindWakeWait => drop(session.engine.lock().await),
@@ -374,12 +369,14 @@ impl Sessions {
         let Some(session) = self.loaded_session(&params.session).await? else {
             return Ok(SessionPromptSentResponse::new(None));
         };
-        let sent = session
-            .turn()
-            .keys
-            .sent_with(&session.id, &params.idempotency_key);
+        let key = KeyDigest::of(&session.id, &params.idempotency_key);
+        let (sent, waits) = {
+            let turn = session.turn();
+            (turn.keys.sent_before(&key), session.queue.waits_with(&key))
+        };
         let Some(sent) = sent else {
-            return Ok(SessionPromptSentResponse::new(None));
+            let answer = waits.map(|turn| queued(turn, /*sent_again*/ true));
+            return Ok(SessionPromptSentResponse::new(answer));
         };
         match self.answer_prompt(sent, /*sent_again*/ true).await {
             Ok(answer) => Ok(SessionPromptSentResponse::new(Some(answer))),
@@ -430,9 +427,72 @@ impl Sessions {
         }
     }
 
-    /// Starts a turn of a prompt sent with `with`, naming `key`, under
-    /// `limit`, on `session`, whose turn lock `turn` is held, unless the
-    /// session is busy or being deleted, or the prompt was sent before.
+    /// Starts `message`'s turn on `session`, whose turn lock `turn` is held,
+    /// sent at once or after it waited. Whether it may was checked
+    /// ([`Self::admits`]); `limit` is its linked machine's.
+    pub(super) fn start_prompt(
+        &self,
+        session: &LoadedSession,
+        turn: &mut TurnSlot,
+        message: &Message,
+        limit: Option<&SessionLimit>,
+    ) -> Result<Entered, RpcError> {
+        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
+        // A turn the daemon starts may still queue behind a switch, which
+        // refuses to move past it.
+        Hold::admits_prompt(turn.hold)?;
+        // Checked and counted under the prompted session's turn lock, so its
+        // prompts count one at a time.
+        let tally = self.tally(message.sender(), message.prompter(), session)?;
+        let mut with = message.opens_with(session);
+        if let Some(limit) = limit {
+            with.grant = with.grant.within(&limit.grant());
+        }
+        let entered = self.start_turn(
+            session,
+            turn,
+            &with,
+            Some(message),
+            message.timeout_ms.map(TurnLimit::starting_now),
+            Some(message.prompted_by()),
+        )?;
+        if let Entered::Started(started) = &entered {
+            session.queue_turn_started(message);
+            self.message_spoke(session, message);
+            if message.prompted_by() == PromptedBy::Person
+                && message.answers
+                && message.author == PromptAuthor::Person
+            {
+                session.feed.person_prompt(&message.content);
+            }
+            session.show_until_titled(&message.content);
+            tally.record(&self.jobs, session, &started.id);
+            if let (true, None, Some(prompter @ Addressed::Here(_))) =
+                (message.owed, &message.claim, message.prompter())
+            {
+                self.owe_after_restart(session, &started.id, prompter);
+            }
+        }
+        Ok(entered)
+    }
+
+    /// `session` reads `message` now, as its triggers count it (see
+    /// [`speaker`]).
+    fn message_spoke(&self, session: &LoadedSession, message: &Message) {
+        let id = session_to_wire(session.id.clone());
+        if message.triggered {
+            self.triggers.reads_triggered(&id);
+            return;
+        }
+        let agent = message.agent();
+        if let Some(by) = speaker(agent.as_ref(), message.prompted_by() == PromptedBy::Person) {
+            self.triggers.spoke(by, &id);
+        }
+    }
+
+    /// Starts a turn of `message`, or one the daemon starts without any,
+    /// with what `with` brings and under `limit`, on `session`, whose turn
+    /// lock `turn` is held, unless the session is busy or being deleted.
     /// `prompted_by` is who is behind the turn, `None` only for one that
     /// continues a turn whose record does not say.
     pub(super) fn start_turn(
@@ -440,7 +500,7 @@ impl Sessions {
         session: &LoadedSession,
         turn: &mut TurnSlot,
         with: &OpenWith,
-        key: Option<IdempotencyKey>,
+        message: Option<&Message>,
         limit: Option<TurnLimit>,
         prompted_by: Option<PromptedBy>,
     ) -> Result<Entered, RpcError> {
@@ -449,25 +509,7 @@ impl Sessions {
         Hold::admits_turn(turn.hold)?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were.
-        if session.bot.as_ref().is_some_and(|bot| !bot.is_current()) {
-            return Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                "This session is no longer the bot's. It can only be read.",
-            ));
-        }
-        // The bot's trusts no project, whoever prompts it.
-        let environment = &session.environment;
-        let mismatch = environment.trust_mismatch(&with.environment, with.hooks);
-        if let Some(mismatch) = mismatch.filter(|_| session.bot.is_none()) {
-            return Err(trust_mismatch(&mismatch));
-        }
-        let digest = key.as_ref().map(|key| KeyDigest::of(&session.id, key));
-        if let Some(sent) = digest
-            .as_ref()
-            .and_then(|digest| turn.keys.sent_before(digest))
-        {
-            return Ok(Entered::SentAgain(sent));
-        }
+        session.check_bot_place()?;
         // A restart continues the turn, once it began, with one the daemon
         // starts, under no limit (see `restart_resume`): only for a client
         // that takes such turns, and only for a turn that had no limit to
@@ -485,7 +527,13 @@ impl Sessions {
                 && client_takes_turns
                 && limit.is_none(),
             prompted_by,
-            ..TurnRecord::starting(digest.clone())
+            ..match message {
+                Some(message) => TurnRecord {
+                    waited_as: session.queue.names_of(&message.turn),
+                    ..TurnRecord::of_prompt(message.turn.clone(), message.key.clone())
+                },
+                None => TurnRecord::starting(/*key_digest*/ None),
+            }
         };
         let id = record.id.clone();
         // A turn the daemon starts to deliver finished work has yet to take
@@ -522,16 +570,14 @@ impl Sessions {
                 session.rearm_wake();
                 // What the turn owes, and whom (see `peer_wake`), and that
                 // it heard from nobody yet (see `peer_hops`).
-                self.owe_for_turn(session, &id, key.as_ref());
+                let claim = message.and_then(|message| message.claim.as_ref());
+                self.owe_for_turn(session, &id, claim);
                 session.peer_wake.turn_began();
                 (budget, grant)
             }
             Err(StartTurnError::Busy) => match turn.kind {
                 TurnKind::Prompt => {
-                    return Err(RpcError::new(
-                        ErrorCode::SessionBusy,
-                        "session already has a turn in progress",
-                    ))
+                    return Err(busy());
                 }
                 TurnKind::WakeWait => {
                     session.cancel_turn_for(turn, CancelCause::Stopped);
@@ -561,9 +607,11 @@ impl Sessions {
         turn.active = Some(id.clone());
         turn.end_settling();
         turn.cancel = CancellationToken::new();
+        turn.stopped = false;
         turn.kind = TurnKind::Prompt;
         turn.prompts += 1;
         let (start, started) = watch::channel(PromptStart::Pending);
+        let digest = message.map(|message| message.key.clone());
         let message = PromptMessage::default();
         let user_key = digest.as_ref().map(|digest| row_key(digest, &id));
         if let Some(digest) = digest {

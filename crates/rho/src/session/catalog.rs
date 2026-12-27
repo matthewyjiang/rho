@@ -7,6 +7,7 @@
 use std::{
     borrow::Cow,
     cmp::Ordering,
+    collections::HashMap,
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
@@ -53,15 +54,18 @@ pub(crate) enum CatalogError {
 /// as a new session's workspace is, so a symlink to a workspace lists its
 /// sessions; one that is gone or no directory lists none. One whose disk
 /// doesn't answer lists those saved in it as spelled, and is an error when
-/// none are, as it may be a symlink to a workspace that has some. Blocking:
-/// reads SQLite and walks session directories.
+/// none are, as it may be a symlink to a workspace that has some.
+/// `pruned` gives, by session id, the workspaces whose worktree the daemon
+/// removed and adds back on attach: without `cwd`, their sessions are listed
+/// too. Blocking: reads SQLite and walks session directories.
 pub(crate) fn list(
     cwd: Option<&Path>,
     cursor: Option<&str>,
     limit: NonZeroUsize,
+    pruned: &HashMap<String, PathBuf>,
 ) -> Result<CatalogPage, CatalogError> {
     let root = session_root().map_err(CatalogError::Store)?;
-    list_in_root(&root, cwd, cursor, limit)
+    list_in_root(&root, cwd, cursor, limit, pruned)
 }
 
 /// The id of the newest session [`list`] lists for workspace `cwd`. It
@@ -69,7 +73,12 @@ pub(crate) fn list(
 /// nothing was ever saved there, so it can run before the first prompt and
 /// under `--no-save`. Blocking, as [`list`] is.
 pub(crate) fn newest(cwd: &Path) -> Result<Option<String>, CatalogError> {
-    let page = list(Some(cwd), None, NonZeroUsize::MIN)?;
+    let page = list(
+        Some(cwd),
+        None,
+        NonZeroUsize::MIN,
+        /*pruned*/ &HashMap::new(),
+    )?;
     Ok(page.sessions.into_iter().next().map(|newest| newest.id))
 }
 
@@ -124,12 +133,17 @@ fn list_in_root(
     cwd: Option<&Path>,
     cursor: Option<&str>,
     limit: NonZeroUsize,
+    pruned: &HashMap<String, PathBuf>,
 ) -> Result<CatalogPage, CatalogError> {
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
     let after = parse_cursor(cursor)?;
-    Ok(page(listable_in_root(root, cwd)?, after.as_ref(), limit))
+    Ok(page(
+        listable_in_root(root, cwd, pruned)?,
+        after.as_ref(),
+        limit,
+    ))
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,
@@ -137,12 +151,13 @@ fn list_in_root(
 pub(crate) fn listable_in_root(
     root: &Path,
     cwd: Option<&Path>,
+    pruned: &HashMap<String, PathBuf>,
 ) -> Result<Vec<SessionSummary>, CatalogError> {
     if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
         return Err(CatalogError::RelativeCwd);
     }
     let mut summaries = saved_in_root(root, cwd)?;
-    retain_listable(&mut summaries);
+    retain_listable(&mut summaries, pruned);
     Ok(summaries)
 }
 
@@ -174,17 +189,21 @@ fn saved_in_root(root: &Path, cwd: Option<&Path>) -> Result<Vec<SessionSummary>,
 
 /// Keeps the `summaries` the catalog lists: sessions `/resume` hides, those
 /// with nothing saved yet, are left out, as are sessions whose workspace
-/// directory is gone, which neither ACP's `session/load` nor the daemon's
-/// attach reopens. One whose disk doesn't answer is not known to be gone,
-/// so its sessions stay. Their added directories are held to the same.
-fn retain_listable(summaries: &mut Vec<SessionSummary>) {
+/// directory is gone, which cannot be reopened, unless `pruned` says the
+/// daemon removed that session's worktree there: attach adds it back. One
+/// whose disk doesn't answer is not known to be gone, so its sessions stay.
+/// Added directories are held to the same, but nothing adds those back.
+fn retain_listable(summaries: &mut Vec<SessionSummary>, pruned: &HashMap<String, PathBuf>) {
     summaries.retain(SessionSummary::has_messages);
     let folders = folder_check::look(summaries.iter().flat_map(|summary| {
         std::iter::once(&summary.cwd)
             .chain(&summary.added_dirs)
             .map(PathBuf::as_path)
     }));
-    summaries.retain(|summary| folders.presence(&summary.cwd) != Presence::Gone);
+    summaries.retain(|summary| {
+        folders.presence(&summary.cwd) != Presence::Gone
+            || pruned.get(&summary.id) == Some(&summary.cwd)
+    });
     drop_gone_dirs(summaries, &folders);
 }
 

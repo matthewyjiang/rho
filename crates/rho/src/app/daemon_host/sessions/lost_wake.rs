@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use rho_sdk::SessionId;
 
-use super::{super::jobs::SessionJob, store::store_blocking, LoadedSession, Sessions};
+use super::{
+    super::jobs::SessionJob, store::store_blocking, unattended::OpenedFor, LoadedSession, Sessions,
+};
 use crate::{
     app::{
         daemon_host::jobs::{JobState, TurnEnd},
@@ -75,7 +77,10 @@ impl Sessions {
         while !sessions.is_empty() {
             let mut waiting = Vec::new();
             for id in std::mem::take(&mut sessions) {
-                if self.still_waits_for_hooks_setting(&id).await {
+                if self
+                    .still_waits_for_hooks_setting(&id, OpenedFor::DaemonTurn)
+                    .await
+                {
                     waiting.push(id);
                     continue;
                 }
@@ -113,7 +118,7 @@ impl Sessions {
         {
             return false;
         }
-        match self.session_unattended(id).await {
+        match self.session_unattended(id, OpenedFor::DaemonTurn).await {
             Ok(_) => {
                 tracing::info!(session = %id, "opened a session that lost a background task with an earlier daemon");
             }

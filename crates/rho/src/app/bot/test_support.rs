@@ -54,6 +54,9 @@ pub(super) struct World {
     /// The last archived first.
     pub(super) archived: Vec<Value>,
     pub(super) asked: Vec<String>,
+    /// The files people attached, by path, and which were downloaded.
+    pub(super) files: HashMap<String, Vec<u8>>,
+    pub(super) downloaded: Vec<String>,
     /// What the bot posted, and where, the oldest first.
     pub(super) posted: Vec<(ChannelId, Value)>,
     pub(super) file: Option<String>,
@@ -69,7 +72,7 @@ pub(super) struct World {
     pub(super) meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
-pub(in crate::app) struct Fake {
+pub(crate) struct Fake {
     address: SocketAddr,
     world: Arc<Mutex<World>>,
     pub(super) credentials: Arc<MemoryCredentialStore>,
@@ -93,6 +96,16 @@ pub(super) fn thread(id: u64, last: u64, archived_at: &str) -> Value {
         "last_message_id": last.to_string(),
         "thread_metadata": { "archive_timestamp": archived_at },
     })
+}
+
+/// A session that answers one who may start work in a channel with none.
+pub(crate) async fn channel_session() -> (Fake, super::ChannelSession) {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let work = rho_protocol::BotLevel::Work;
+    bots.set_level(CHANNEL, JOHN, work).await.unwrap();
+    let session = fake.answering(&bots, 201);
+    (fake, session)
 }
 
 impl Fake {
@@ -121,6 +134,8 @@ impl Fake {
             open: Vec::new(),
             archived: Vec::new(),
             asked: Vec::new(),
+            files: HashMap::new(),
+            downloaded: Vec::new(),
             posted: Vec::new(),
             file: None,
             reactions: Vec::new(),
@@ -268,6 +283,10 @@ impl Fake {
         bots.hear(self.at(id, who, CHANNEL));
     }
 
+    pub(in crate::app) fn asks_with_picture(&self, bots: &Bots, id: u64) {
+        bots.hear(self.with_picture(self.at(id, JOHN, CHANNEL), "/attachments/1"));
+    }
+
     pub(in crate::app) fn later_message(&self) -> u64 {
         let now = chrono::Utc::now().timestamp_millis();
         u64::try_from(now + 1000 - MessageId(0).at_ms()).unwrap() << 22
@@ -305,6 +324,11 @@ impl Fake {
             id,
             "Please ask our lead to check the shipment.",
             json!({"target":"lead","task":task}),
+            super::Modes {
+                chosen: None,
+                otherwise: PermissionMode::Bypass,
+                runs_auto: true,
+            },
         )
         .await;
     }
@@ -315,6 +339,7 @@ impl Fake {
         id: u64,
         request: &str,
         arguments: Value,
+        modes: super::Modes,
     ) {
         use rho_sdk::{
             model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall},
@@ -328,7 +353,7 @@ impl Fake {
         let channel = bots.channel_session(CHANNEL, &session);
         channel.turn_began(super::Asker::At(ask.clone()));
         let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
-        tools.add_channel_tools(&channel, 64 * 1024);
+        tools.add_channel_tools(&channel, &Default::default());
         let call = ToolCall::new("proposal".into(), "start_work".into(), arguments);
         let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
         let provider = ScriptedProvider::new(
@@ -350,14 +375,7 @@ impl Fake {
         let model = runtime.session(SessionOptions::new()).await.unwrap();
         model.complete(text).await.unwrap();
         bots.answered(CHANNEL, &ask);
-        bots.turn_with_work_was(
-            CHANNEL,
-            super::TurnWas::Finished,
-            Some(super::Modes {
-                chosen: None,
-                otherwise: PermissionMode::Bypass,
-            }),
-        );
+        bots.turn_with_work_was(CHANNEL, super::TurnWas::Finished, Some(modes));
     }
 
     pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {
@@ -366,6 +384,15 @@ impl Fake {
             .revision
             .clone();
         bots.set_work_approval(CHANNEL, &revision, required)
+            .unwrap();
+    }
+
+    pub(super) fn require_post_approval(&self, bots: &Bots, required: bool) {
+        let revision = bots.state().record.discord().unwrap().channels[&CHANNEL]
+            .post_approval
+            .revision
+            .clone();
+        bots.set_post_approval(CHANNEL, &revision, required)
             .unwrap();
     }
 
@@ -397,6 +424,22 @@ impl Fake {
         }
     }
 
+    /// Has the message of `event`, and the history's, come with a picture of
+    /// 4 by 2 pixels at `path`.
+    pub(super) fn with_picture(&self, mut event: Event, path: &str) -> Event {
+        let Event::Message { channel, message } = &mut event else {
+            panic!("no message")
+        };
+        message["attachments"] = json!([attachment(path)]);
+        let mut world = self.world();
+        let messages = world.messages.get_mut(channel).unwrap();
+        let old = messages.iter_mut().find(|old| old["id"] == message["id"]);
+        *old.unwrap() = message.clone();
+        world.files.insert(path.to_owned(), png(4, 2));
+        drop(world);
+        event
+    }
+
     /// The @ of `event` waits, and a turn of `session` takes it.
     pub(super) fn turn_on(&self, bots: &Bots, event: Event, session: &str) -> Ask {
         bots.hear(event);
@@ -406,6 +449,15 @@ impl Fake {
         let ask = bots.next_ask(CHANNEL).unwrap().expect("an @ waits");
         assert!(bots.take_ask(CHANNEL, &ask, session).unwrap());
         ask
+    }
+
+    /// A session of the channel in a turn that answers John's @ `id`.
+    pub(in crate::app) fn answering(&self, bots: &Bots, id: u64) -> super::ChannelSession {
+        let ask = self.turn_on(bots, self.at(id, JOHN, CHANNEL), "channel");
+        let session = rho_sdk::SessionId::from_string("channel").unwrap();
+        let session = bots.channel_session(CHANNEL, &session);
+        session.turn_began(super::Asker::At(ask));
+        session
     }
 
     /// What the bot posted, by its text.
@@ -423,6 +475,22 @@ fn name_of(who: AccountId) -> &'static str {
         ROBOT => "robot",
         _ => "mallory",
     }
+}
+
+/// A picture on Discord's file host, as a message has it.
+pub(super) fn attachment(path: &str) -> Value {
+    json!({
+        "id": path, "filename": "shot.png", "size": 100, "content_type": "image/png",
+        "url": format!("https://cdn.discordapp.com{path}?ex=1"),
+    })
+}
+
+pub(super) fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
 }
 
 pub(super) fn ask(id: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
@@ -463,6 +531,23 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         .find_map(|line| line.strip_prefix("content-length: "));
     let mut body = vec![0; length.map_or(0, |length| length.parse().unwrap())];
     stream.read_exact(&mut body).await.unwrap();
+    if let Some(path) = head[0].strip_prefix("get /attachments/") {
+        let path = format!("/attachments/{}", path.split(' ').next().unwrap());
+        assert!(!head.iter().any(|line| line.starts_with("authorization")));
+        let file = {
+            let mut world = world.lock().unwrap();
+            world.downloaded.push(path.clone());
+            world.files.get(&path).cloned()
+        };
+        let status = if file.is_some() { 200 } else { 404 };
+        let file = file.unwrap_or_default();
+        let head = format!(
+            "HTTP/1.1 {status} x\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            file.len()
+        );
+        let _ = stream.write_all(&[head.as_bytes(), &file].concat()).await;
+        return;
+    }
     let signed = if head.contains(&format!("authorization: bot {TOKEN}")) {
         Some(BOT)
     } else if head

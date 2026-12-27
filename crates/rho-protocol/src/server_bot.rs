@@ -167,6 +167,24 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_WORK_APPROVAL)
     }
 
+    /// Handles `rho/bot/channel/post_approval`.
+    fn set_post_approval(
+        &self,
+        params: BotChannelWorkApprovalParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_POST_APPROVAL)
+    }
+
+    /// Handles `rho/bot/channel/web_access`.
+    fn set_web_access(
+        &self,
+        params: BotChannelWebAccessParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_WEB_ACCESS)
+    }
+
     /// Handles `rho/bot/channel/can_read`.
     fn set_can_read(
         &self,
@@ -194,6 +212,8 @@ pub(crate) enum BotCall {
     ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
     ChannelWorkApproval(BotChannelWorkApprovalParams),
+    ChannelPostApproval(BotChannelWorkApprovalParams),
+    ChannelWebAccess(BotChannelWebAccessParams),
     ChannelCanRead(BotChannelCanReadParams),
     /// A linked machine's, which [`crate::LinkedService`] answers.
     LinkedFolder(BotLinkedFolderParams),
@@ -243,6 +263,12 @@ impl BotCall {
             BOT_CHANNEL_WORK_APPROVAL => {
                 decode_params::<BotChannelSetWorkApproval>(params).map(Self::ChannelWorkApproval)
             }
+            BOT_CHANNEL_POST_APPROVAL => {
+                decode_params::<BotChannelSetPostApproval>(params).map(Self::ChannelPostApproval)
+            }
+            BOT_CHANNEL_WEB_ACCESS => {
+                decode_params::<BotChannelSetWebAccess>(params).map(Self::ChannelWebAccess)
+            }
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
             }
@@ -288,6 +314,12 @@ impl BotCall {
             }
             Self::ChannelWorkApproval(params) => {
                 answer::<BotChannelSetWorkApproval, _>(|| service.set_work_approval(params))
+            }
+            Self::ChannelPostApproval(params) => {
+                answer::<BotChannelSetPostApproval, _>(|| service.set_post_approval(params))
+            }
+            Self::ChannelWebAccess(params) => {
+                answer::<BotChannelSetWebAccess, _>(|| service.set_web_access(params))
             }
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))

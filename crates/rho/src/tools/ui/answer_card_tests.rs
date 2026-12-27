@@ -16,6 +16,7 @@ fn action(surface: &str, answers: &[(Option<&str>, &str)]) -> SurfaceAction {
                 reply: (*reply).to_owned(),
             })
             .collect(),
+        settles: Vec::new(),
     }
 }
 

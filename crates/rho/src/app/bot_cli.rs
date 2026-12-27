@@ -10,11 +10,12 @@ use crossterm::style::Stylize;
 use futures_util::FutureExt as _;
 use rho_protocol::{
     methods, Bot, BotAccount, BotAddParams, BotChannel, BotChannelCanReadParams,
-    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelsParams,
-    BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams, BotFace, BotFolder,
-    BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval, BotRemovalParams,
-    BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client, ClientError, DaemonFeature,
-    DaemonIdentity, DaemonNotification, MeshListParams, Notifications, SecretValue, SessionId,
+    BotChannelLeadParams, BotChannelLevelParams, BotChannelParams, BotChannelWebAccessParams,
+    BotChannelsParams, BotConnection, BotDiscord, BotDiscordAddParams, BotDiscordRemoveParams,
+    BotFace, BotFolder, BotGetParams, BotId, BotLevel, BotOpenParams, BotPart, BotRemoval,
+    BotRemovalParams, BotRemoveParams, BotSetParams, BotState, BotVisibleChannel, Client,
+    ClientError, DaemonFeature, DaemonIdentity, DaemonNotification, MeshListParams, Notifications,
+    SecretValue, SessionId,
 };
 use rho_providers::auth::browser::{self, BrowserAvailability};
 
@@ -34,6 +35,8 @@ use crate::{
     presentation::label::plural,
     stdio::stdin_is_terminal,
 };
+
+mod approval;
 
 /// Where an app is created and its token copied.
 const APPS: &str = "https://discord.com/developers/applications";
@@ -82,11 +85,17 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
             ..
         } => Some("give someone access"),
         BotCommand::Lead { .. } => Some("see or change a channel's lead"),
+        BotCommand::Approval { what: Some(_), .. } => Some("change what needs approval"),
+        BotCommand::Web {
+            allowed: Some(_), ..
+        } => Some("change web access"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
         BotCommand::Access {
             level: Some(BotLevelName::None) | None,
             ..
         }
+        | BotCommand::Approval { what: None, .. }
+        | BotCommand::Web { allowed: None, .. }
         | BotCommand::CanRead { rm: true, .. }
         | BotCommand::Channel { command: None }
         | BotCommand::List
@@ -312,6 +321,30 @@ async fn ask(
                 Some(session) => println!("{}", session.as_str()),
                 None => println!("No lead designated"),
             }
+        }
+        BotCommand::Approval {
+            channel,
+            what,
+            required,
+        } => {
+            let set = what.zip(required);
+            println!("{}", approval::run(client, &channel, set).await?);
+        }
+        BotCommand::Web { channel, allowed } => {
+            let mut channel = added(client, &channel).await?;
+            if let Some(allowed) = allowed {
+                let bot = client.id.clone().context(RESTART)?;
+                channel.web_access.with_context(|| {
+                    format!("the Rho that runs is older than this one; {RESTART}")
+                })?;
+                let params = BotChannelWebAccessParams::new(bot, &channel.id, allowed);
+                client
+                    .rpc
+                    .request::<methods::BotChannelSetWebAccess>(&params)
+                    .await?;
+                channel = added(client, &channel.id).await?;
+            }
+            println!("{}", web_line(&channel));
         }
         BotCommand::CanRead {
             channel,
@@ -907,6 +940,13 @@ fn summary(bot: Option<&Bot>, removal_waits: Option<&str>) -> String {
     text
 }
 
+fn web_line(channel: &BotChannel) -> &'static str {
+    match channel.web_access {
+        Some(true) => "Web access  on",
+        Some(false) | None => "Web access  off",
+    }
+}
+
 fn text_of(bot: &Bot) -> String {
     let Some(discord) = &bot.discord else {
         return format!("{}\n", bot.name);
@@ -935,6 +975,8 @@ fn text_of(bot: &Bot) -> String {
             text += &format!("  {:<width$}  {}\n", account.name, access(account));
         }
         text += &format!("  {}\n", can_read_line(channel));
+        text += &format!("  {}\n", approval::line(channel));
+        text += &format!("  {}\n", web_line(channel));
     }
     text
 }

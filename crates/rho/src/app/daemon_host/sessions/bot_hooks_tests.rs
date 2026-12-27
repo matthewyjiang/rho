@@ -19,6 +19,7 @@ use crate::{
             sessions::{
                 feed::ResumeFrom,
                 pull_request_wake::watch_for_tests,
+                queue::{tests::message, Owner},
                 reopen::parse_session,
                 test_sessions::{isolated_delete_home, until},
             },
@@ -288,6 +289,12 @@ async fn only_a_person_starts_a_turn_in_a_chat_that_misses_a_blocking_hook() {
     assert!(refused.contains("the hook \"guard\""), "{refused}");
     let may = |by, unattended| chat.check_chat_prompt(by, unattended).is_ok();
     assert!(may(PromptedBy::Person, false) && !may(PromptedBy::Person, true));
+    // One that waited over a restart, whose sender may be gone.
+    chat.queue_message(&message("waited", Owner::Person))
+        .unwrap();
+    chat.look_at_queue();
+    until(|| chat.queue.listed().held, "it is not held").await;
+    assert!(!asking.has_turn());
 
     sessions.resume_after_restart(vec![chat.id.clone()]);
     let attach = SessionAttachQuery::from(SessionAttachParams {

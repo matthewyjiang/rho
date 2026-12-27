@@ -54,12 +54,32 @@ pub(super) struct Say {
     /// needn't be said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) after: Option<MessageId>,
+    /// Whether it is said though the bot posted below the @ before: that was
+    /// only that it had asked the lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) of_lead: bool,
 }
 
 impl Say {
     pub(super) fn new(ask: Ask, what: Sentence) -> Self {
-        let after = None;
-        Self { ask, what, after }
+        Self {
+            ask,
+            what,
+            after: None,
+            of_lead: false,
+        }
+    }
+
+    /// Stands in for a turn that was to tell how what `ask` wanted ended.
+    pub(super) fn instead_of_telling(ask: Ask, what: Sentence, after: Option<MessageId>) -> Self {
+        // Of work, Rho says that it is over or stopped.
+        let of_lead = what == Sentence::NotAnswered;
+        Self {
+            ask,
+            what,
+            after,
+            of_lead,
+        }
     }
 }
 
@@ -172,6 +192,7 @@ impl Channel {
         self.waiting.retain(|ask| ask.asker != account);
         self.answered(|ask| ask.asker == account);
         self.to_say.retain(|say| say.ask.asker != account);
+        self.handed.retain(|handed| handed.ask.asker != account);
         self.withdraw_work(account);
     }
 
@@ -207,7 +228,8 @@ impl Channel {
             if owed {
                 // First, as what else Rho says below the @ would pass for the
                 // turn's words.
-                self.to_say.insert(0, Say { ask, what, after });
+                self.to_say
+                    .insert(0, Say::instead_of_telling(ask, what, after));
             }
             return;
         }
@@ -255,14 +277,16 @@ impl Discord {
     pub(super) fn next_ask(&mut self, channel: ChannelId) -> Option<Ask> {
         loop {
             let added = self.channels.get(&channel)?;
-            let ask = added.waiting.first()?.clone();
+            let waiting = added.waiting.iter().enumerate();
+            let (at, ask) = waiting.min_by_key(|(_, ask)| ask.message)?;
+            let ask = ask.clone();
             let level = ask.level.min(self.level(channel, ask.asker));
             let is_over = self.is_bot(added, ask.asker) && added.limits.bot_turns >= BOT_TURNS;
             if level > Level::None && !is_over {
                 return Some(Ask { level, ..ask });
             }
             let added = self.channels.get_mut(&channel)?;
-            added.waiting.remove(0);
+            added.waiting.remove(at);
             if level > Level::None && !std::mem::replace(&mut added.limits.told_bots, true) {
                 let what = Sentence::BotTurns;
                 added.to_say.push(Say::new(ask, what));

@@ -32,7 +32,7 @@ mod history;
 pub(crate) fn title_target(arguments: &Value) -> Option<String> {
     match Route::of(arguments)? {
         Route::Control(action) => control::title_target(action, arguments),
-        Route::History(_) => None,
+        Route::History(_) | Route::Reply => None,
     }
 }
 
@@ -74,6 +74,12 @@ pub(super) fn preview_card(arguments: &Value, status: ToolCardStatus) -> ToolCar
     match Route::of(arguments) {
         Some(Route::History(action)) => card(history::preview_header(action, arguments, status)),
         Some(Route::Control(action)) => control::preview_card(action, arguments, status),
+        // All that was sent, as nobody approves it first.
+        Some(Route::Reply) => {
+            let text = string_arg(arguments, "text").unwrap_or_default();
+            let header = Verb::new("replying to", "replied to").header(status, "a Discord channel");
+            card(header).with_body(body(split_body_lines(&text)))
+        }
         None => card(ToolHeader::call(crate::session::search::TOOL_NAME, None)),
     }
 }
@@ -90,6 +96,7 @@ pub(super) fn finished_card(arguments: &Value, content: &str, ok: bool) -> ToolC
     let card = match Route::of(arguments) {
         Some(Route::History(action)) => history::finished_card(action, arguments, content),
         Some(Route::Control(action)) => control::finished_card(action, arguments, content),
+        Some(Route::Reply) => Some(preview_card(arguments, status)),
         None => None,
     };
     card.unwrap_or_else(|| {

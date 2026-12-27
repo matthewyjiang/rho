@@ -23,7 +23,7 @@ use super::{
     prompts,
     record::{Ask, Level},
     reminder::Reminder,
-    service::Bots,
+    service::{Bots, Refused},
     shown::cleaned,
     work::LONGEST_TASK,
 };
@@ -249,6 +249,13 @@ impl ChannelSession {
         }))
     }
 
+    /// Whether what waits in its channel came before a message sent at
+    /// `sent_ms`, whose turn then waits for that.
+    pub(crate) fn goes_before(&self, sent_ms: u64) -> bool {
+        let since = self.0.bots.waits_since(self.0.channel);
+        since.is_some_and(|since| since <= sent_ms) && self.is_current()
+    }
+
     /// Whether it is the one that answers in its channel, which another may
     /// be by now.
     pub(crate) fn is_current(&self) -> bool {
@@ -440,24 +447,46 @@ impl ChannelSession {
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
         let folder = match target {
             WorkTarget::Lead => {
-                let required = bots.propose(*channel, ask, /*project*/ None, task).map_err(|_| "Cannot propose this message. It needs a live direct request from a person with work access and a designated lead.".to_owned())?;
+                let required = bots
+                    .propose(*channel, ask, /*project*/ None, task)
+                    .map_err(not_asked_for)?;
                 self.turn().wants_work = true;
                 if !required {
-                    return Ok("Message requested. Only delivery status will be posted.".to_owned());
+                    return Ok("Message requested. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
                 }
-                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. The channel gets delivery status, not the lead's reply.".to_owned());
+                return Ok("Your owner will be asked privately when this turn ends. Say only that approval is pending. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
             }
             WorkTarget::Project(folder) => folder,
         };
         let required = bots
             .want_work(*channel, ask, folder.trim(), task)
             .await
-            .map_err(|why| format!("Not asked for: {why}."))?;
+            .map_err(not_asked_for)?;
         self.turn().wants_work = true;
         if !required {
-            return Ok("Requested supervised work. Tell the channel it is pending.".to_owned());
+            return Ok("Requested work. Tell the channel it is pending.".to_owned());
         }
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
+    }
+
+    /// The work it had started whose end it wasn't told yet, for the model.
+    pub(crate) fn open_work(&self) -> Result<String, String> {
+        if !self.is_current() {
+            return Err("This session no longer answers in the channel.".to_owned());
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        bots.open_work(*channel).map_err(why_not)
+    }
+
+    /// Has the work of `session` stopped, for the @ it answers.
+    pub(crate) fn stop_work(&self, session: &str) -> Result<String, String> {
+        let asker = self.turn().asker.clone();
+        self.may_post(&asker)?;
+        let ask = asker.ask().ok_or("Nobody asked for this in this turn.")?;
+        let Inner { bots, channel, .. } = &*self.0;
+        let stopped = bots.stop_work(*channel, ask, session.trim());
+        stopped.map_err(|why| format!("Not stopped: {}.", why_not(why)))?;
+        Ok("It is being stopped, and you are told once it has. If it had started workflows or other sessions, those go on: say so, and don't say that everything stopped.".to_owned())
     }
 
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
@@ -503,6 +532,20 @@ impl ChannelSession {
             }
         }
         sent.map_err(not_sent)
+    }
+
+    /// Whether the turn under way may use the web: only here is that decided,
+    /// for what its model is offered and for each call.
+    pub(crate) fn may_browse(&self) -> bool {
+        let asker = self.turn().asker.clone();
+        let is_allowed = {
+            let state = self.0.bots.state();
+            let discord = state.record.discord().ok();
+            discord
+                .and_then(|discord| discord.channels.get(&self.0.channel))
+                .is_some_and(|channel| channel.web_access)
+        };
+        is_allowed && self.may_post(&asker).is_ok()
     }
 
     fn may_post(&self, asker: &Asker) -> Result<(), String> {
@@ -602,6 +645,69 @@ impl ChannelSession {
 /// What the model, and a person who reads along, is told of `error`.
 fn not_sent(error: impl std::fmt::Display) -> String {
     format!("Not sent: {error}.")
+}
+
+/// Why nothing was asked for, for the channel's model, which may post it: only
+/// what is worded for a channel. The log has the rest, which can name a path
+/// of this machine.
+fn not_asked_for(why: Refused) -> String {
+    format!("Not asked for: {}.", why_not(why))
+}
+
+/// Why nothing came of what a channel's turn wants of work, for its model.
+fn why_not(why: Refused) -> String {
+    match why {
+        Refused::MayNotStart
+        | Refused::NoLead
+        | Refused::NotDirect
+        | Refused::NoOpenWork
+        | Refused::OnLinkedMachine
+        | Refused::AlreadyRequested
+        | Refused::TooManyOpen
+        | Refused::NotAdded
+        | Refused::Folder(_) => why.to_string(),
+        Refused::ApprovalChanged => {
+            "the owner's approval setting for work here changed meanwhile; it takes a new message"
+                .to_owned()
+        }
+        Refused::NoBot
+        | Refused::ChooseBot
+        | Refused::Creating
+        | Refused::UnknownBot
+        | Refused::ApplicationInUse
+        | Refused::NoName
+        | Refused::LongName(_)
+        | Refused::UnknownFace
+        | Refused::NotOnDiscord
+        | Refused::NotAToken
+        | Refused::BadToken
+        | Refused::Team
+        | Refused::AnotherBot(_)
+        | Refused::NotConnected
+        | Refused::Id(_)
+        | Refused::NotAChannel
+        | Refused::NoHistory
+        | Refused::Owner
+        | Refused::NoAccount
+        | Refused::LevelChanged
+        | Refused::OtherWork
+        | Refused::HadStopped
+        | Refused::NotAsked
+        | Refused::Deciding
+        | Refused::NotReadable
+        | Refused::UnknownLevel
+        | Refused::UnknownPart
+        | Refused::Removing(_)
+        | Refused::NotRemoved(_)
+        | Refused::FolderAway(_)
+        | Refused::Discord(_)
+        | Refused::TokenNotRead(_)
+        | Refused::NotSaved(_)
+        | Refused::Unreadable(_) => {
+            tracing::warn!(%why, "could not do what a channel wants of work");
+            "Rho could not do that now, and its log says why".to_owned()
+        }
+    }
 }
 
 #[cfg(test)]

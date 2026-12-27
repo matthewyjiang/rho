@@ -28,7 +28,7 @@ use rho_protocol::SessionMcpInventoryAnswer;
 
 use crate::{
     clipboard::ClipboardDoctorReport,
-    config::InternalAgentModelConfig,
+    config::{InternalAgentModelConfig, RhoInternalAgentModel},
     plugins::PluginLoadReport,
     prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::McpSessionSummary,
@@ -79,6 +79,8 @@ pub(crate) struct DoctorInputs<'a> {
     pub(crate) clipboard: &'a ClipboardDoctorReport,
     pub(crate) mcp: DoctorMcp,
     pub(crate) plugins_report: &'a PluginLoadReport,
+    /// The model Auto's classifier runs on, when one is chosen.
+    pub(crate) permission_classifier: Option<&'a RhoInternalAgentModel>,
     /// The permission screen's configured model, when it is not the classifier's.
     pub(crate) permission_screen: Option<&'a InternalAgentModelConfig>,
     /// `[behavior].rtk`. When off, the rtk row says so instead of probing.
@@ -108,6 +110,9 @@ pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
         inputs.auth,
         inputs.available_auths,
     ));
+    rows.extend(inputs.permission_classifier.map(|model| {
+        checks::permission_classifier_check(model, &providers, inputs.credential_store)
+    }));
     rows.extend(
         inputs
             .permission_screen

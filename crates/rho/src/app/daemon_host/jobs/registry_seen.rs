@@ -13,11 +13,11 @@
 //! so each time it shows the session, but for the first time after a push
 //! about its surfaces, which lets the next one go (`registry_waiting.rs`).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use rho_protocol::SessionSeen;
 
-use super::{persist, JobRegistry};
+use super::{persist, starter::latest_session_jobs, JobRegistry};
 use crate::app::{
     daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject},
     mesh::addressed::Addressed,
@@ -91,6 +91,21 @@ impl JobRegistry {
         Some(record.seen)
     }
 
+    /// The workspace of each session whose worktree the daemon removed, by
+    /// session id: what a reopen adds back, as the latest job of the
+    /// session's turns says ([`Self::session_job`]). One pass over the jobs.
+    pub(in crate::app::daemon_host) fn pruned_worktrees(&self) -> HashMap<String, PathBuf> {
+        let jobs = self.lock();
+        latest_session_jobs(&jobs)
+            .into_iter()
+            .filter_map(|(id, record)| {
+                record.worktree.as_ref()?;
+                record.removed_worktree()?;
+                Some((id.to_string(), record.workspace.clone()))
+            })
+            .collect()
+    }
+
     /// What the latest job of the turns of each session `ids` names says
     /// of it for a session list, in order ([`JobListing`]); empty for a
     /// session no job ran the turns of. One pass over the jobs, however
@@ -100,18 +115,10 @@ impl JobRegistry {
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Vec<JobListing> {
         let jobs = self.lock();
-        let mut latest: HashMap<&str, &JobRecord> = HashMap::new();
-        for record in jobs.values() {
-            let Some(session) = turns_of(record) else {
-                continue;
-            };
-            let later = latest
-                .get(session.as_str())
-                .is_none_or(|last| last.order() < record.order());
-            if later {
-                latest.insert(session.as_str(), record);
-            }
-        }
+        let latest: HashMap<&str, &JobRecord> = latest_session_jobs(&jobs)
+            .into_iter()
+            .map(|(id, record)| (id.as_str(), record))
+            .collect();
         ids.into_iter()
             .map(|id| {
                 latest

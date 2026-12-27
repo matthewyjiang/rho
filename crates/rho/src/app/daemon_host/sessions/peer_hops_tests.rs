@@ -1,10 +1,7 @@
 use std::{sync::Arc, time::SystemTime};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{
-    self as wire, ContentBlock, ErrorCode, SessionPromptParams, SessionPromptQuery,
-    SessionSteerParams, SessionSteerQuery,
-};
+use rho_protocol::{self as wire, ErrorCode, SessionSteerParams, SessionSteerQuery};
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
@@ -15,44 +12,10 @@ use super::super::{
     },
     inputs::Asker,
     test_events::question,
-    test_sessions::{load, load_started, Load, TEST_BUDGET},
+    test_sessions::{load, load_started, prompt_from, Load, TEST_BUDGET},
     LoadedSession, Sessions,
 };
-use crate::{
-    app::pull_requests::ScriptedForge,
-    caller_context::{Access, CallerContext, Scope, Workspaces},
-};
-
-/// Prompts `to` as session `from`'s `sessions` tool does: under a grant one
-/// level down, naming `from`. Returns once the turn began; the provider
-/// never answers, so it runs on.
-async fn prompt_from(sessions: &Sessions, from: &LoadedSession, to: &LoadedSession) {
-    let grant = CallerContext {
-        depth: 1,
-        scope: Scope {
-            access: Access::Write,
-            workspaces: Workspaces::Any,
-            origin: None,
-            max_mode: None,
-        },
-    };
-    let mut query = SessionPromptQuery::from(SessionPromptParams {
-        author: wire::PromptAuthor::Person,
-        session: session_to_wire(to.id.clone()),
-        content: vec![ContentBlock::Text {
-            text: "hello".into(),
-        }],
-        timeout_ms: None,
-        environment: std::iter::empty::<(String, String)>().collect(),
-        idempotency_key: None,
-        grant: Some(grant.into()),
-    });
-    query.from = Some(session_to_wire(from.id.clone()));
-    timeout(TEST_BUDGET, sessions.prompt(query))
-        .await
-        .expect("the daemon answers the prompt")
-        .expect("the prompt starts a turn");
-}
+use crate::app::pull_requests::ScriptedForge;
 
 // Covers: a session whose turn another session's prompt started replies to
 // it with a prompt of its own: that is a hop of their conversation, as a

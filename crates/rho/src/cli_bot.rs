@@ -67,6 +67,40 @@ pub enum BotCommand {
         #[arg(long, conflicts_with = "session")]
         rm: bool,
     },
+    /// Show or change what needs your approval in a channel.
+    ///
+    /// With `posts off`, the bot posts there without showing you the message
+    /// first when you ask it to in your private chat. It reads what others
+    /// write, so it could post something wrong or private.
+    Approval {
+        /// An added channel: its name or its id.
+        channel: String,
+        #[arg(value_enum, requires = "required")]
+        what: Option<BotApprovalName>,
+        /// Whether it needs your approval.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        required: Option<bool>,
+    },
+    /// Show or change whether the bot may use the web in a channel.
+    ///
+    /// With `on`, whoever can ask there can have it search the web and read
+    /// public pages, at your cost. A page can try to steer it, and what it
+    /// reads in your folders or remembers could go out in a search or URL.
+    Web {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// Whether it may.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        allowed: Option<bool>,
+    },
     /// Let the bot read a folder for a channel. A lead's is its folder in
     /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {
@@ -91,6 +125,15 @@ pub enum BotChannelCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+/// What the owner approves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BotApprovalName {
+    /// Requests from people in the channel for work.
+    Work,
+    /// Posts there from your private chat.
+    Posts,
 }
 
 /// What the bot is called and how it is drawn.

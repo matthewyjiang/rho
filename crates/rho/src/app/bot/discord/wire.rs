@@ -58,11 +58,19 @@ fn member_avatar<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, 
 /// A file with a message.
 #[derive(Clone, Debug, Deserialize)]
 pub(in crate::app::bot) struct Attachment {
+    pub(in crate::app::bot) id: String,
     pub(in crate::app::bot) filename: String,
     pub(in crate::app::bot) size: u64,
     pub(in crate::app::bot) url: String,
     #[serde(default)]
     pub(in crate::app::bot) content_type: Option<String>,
+}
+
+impl Attachment {
+    pub(in crate::app::bot) fn is_image(&self) -> bool {
+        let kind = self.content_type.as_deref();
+        kind.is_some_and(|kind| kind.starts_with("image/"))
+    }
 }
 
 /// A channel or a thread.

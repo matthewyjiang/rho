@@ -36,6 +36,8 @@ pub(super) enum KeptBy {
     OwnQuestion,
     /// The machine's bot has yet to get an approval it asked for.
     BotApproval,
+    /// A message waits in it that the daemon runs by itself.
+    Queue,
     /// A client follows it.
     Client,
     /// It is to be compacted before its provider's cache runs out.

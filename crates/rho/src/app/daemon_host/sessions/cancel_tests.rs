@@ -15,6 +15,7 @@ use tokio::{
 use super::{
     super::{
         super::jobs::{JobRegistry, JobState, JobStore, TurnEnd},
+        queue::{tests::message, Owner},
         start::Entered,
         test_sessions::{load_on, Load},
         LoadedSession, OpenWith, Sessions, TurnTask,
@@ -24,7 +25,7 @@ use super::{
 use crate::{
     app::{
         bot::Asker,
-        daemon_host::{sessions::marks::Sender, wire::session_to_wire},
+        daemon_host::wire::session_to_wire,
         prompt_content::{Prompt, PromptContext},
         pull_requests::ScriptedForge,
     },
@@ -188,9 +189,7 @@ async fn the_stop_waits_for_the_end_of_a_turn_cancelled_in_line() {
     ]);
     let ended = task.spawn(
         prompt.unwrap(),
-        PromptAuthor::Person,
-        Sender::Person,
-        /*written_by*/ None,
+        message("hello", Owner::Person),
         Asker::Other,
     );
 

@@ -27,6 +27,7 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
+    permission::Away,
     session::Session as StoredSession,
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
@@ -263,7 +264,7 @@ async fn saved_runtime_on(
     let inbox = pull_requests(&id);
     let mut built = built_with(config, id, runtime, provider).await;
     if let Some(inbox) = inbox {
-        built.tools.set_pull_requests_for_tests(inbox);
+        built.tools.set_awaited_for_tests(inbox);
     }
     let mut build = test_build(config, root);
     build.host = host;
@@ -320,7 +321,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
             environment: Default::default(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host,
+            approvals: ApprovalPolicy::Host(Away::default()),
             parent_notices: None,
             session_use: super::SessionUse::Run(crate::app::session_assembly::SignIn::Required),
             tool_sources: crate::app::tools_prompt::ToolSourceLoad::Inline,
@@ -445,6 +446,12 @@ impl SessionRuntime {
         stored.save_snapshot(&snapshot, &[]).unwrap();
         let saved = StartedSessions::saved_in(stored);
         self.restore_child_choice(super::ChildChoice::Own(saved));
+    }
+
+    /// Leaves Rho's prompt out, as a channel's session does, which has only
+    /// its host's.
+    pub(in crate::app) fn leave_prompt_out_for_tests(&mut self) {
+        self.build.launch.left_out.system_prompt = true;
     }
 
     /// The session's choice for the sessions it starts as its file keeps

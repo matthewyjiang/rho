@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use super::{
     agent_identity,
     persistence::{ENGINE_CHANGE_VERSION, SESSION_VERSION},
-    session_root, unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
+    session_root,
+    settled_turn::TurnMark,
+    tree::{DisplayMarks, MessageKey},
+    unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
 use crate::{added_dirs::AddedDirs, agent::AgentRuntime};
 
@@ -248,14 +251,21 @@ impl Session {
 
     /// Saves `history`, the conversation of a session another engine runs
     /// on `model`, whose last rows, `shown`, it adds, as the next revision
-    /// of the session's active leaf.
+    /// of the session's active leaf; `first_key` is the key the first of
+    /// them is known by, if any.
     pub(crate) fn save_engine_history(
         &self,
         history: &[Message],
         shown: &[Message],
+        first_key: Option<MessageKey>,
         model: ModelIdentity,
     ) -> anyhow::Result<()> {
-        self.save_snapshot(&self.engine_snapshot(history, model)?, shown)
+        let marks = DisplayMarks {
+            keys: first_key.into_iter().map(|key| (0, key)).collect(),
+            ..DisplayMarks::default()
+        };
+        let snapshot = self.engine_snapshot(history, model)?;
+        self.save_turn(&snapshot, shown, marks, TurnMark::default())
     }
 
     /// Saves `dirs` as the directories the session added, `history` as it

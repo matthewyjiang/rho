@@ -31,6 +31,10 @@ async fn an_agents_shell_gives_nobody_access() {
         &["access", "agents", "sam", "ask"],
         &["access", "agents", "sam", "work"],
         &["can-read", "agents", "."],
+        &["approval", "agents", "posts", "off"],
+        &["approval", "agents", "work", "on"],
+        &["web", "agents", "on"],
+        &["web", "agents", "off"],
         &["lead", "agents"],
         &["lead", "agents", "3f2a91c0"],
         &["lead", "agents", "--rm"],
@@ -48,6 +52,8 @@ async fn an_agents_shell_gives_nobody_access() {
         &["set", "--name", "Pip"],
         &["channel"],
         &["access", "agents"],
+        &["approval", "agents"],
+        &["web", "agents"],
         &["access", "agents", "sam", "none"],
         &["can-read", "agents", ".", "--rm"],
     ];
@@ -156,4 +162,70 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     daemon.wait().unwrap();
     let _client = sandbox.start_daemon("echo").await;
     assert_eq!(list().bots, after.bots);
+}
+
+// Covers: the terminal changing the other setting of a channel, or a repeat
+// withdrawing what waits for an answer
+// Owner: `rho bot`, with a daemon that never signs in to Discord
+#[tokio::test]
+async fn the_terminal_changes_one_setting_of_a_channel() {
+    let sandbox = Sandbox::new();
+    // One daemon makes the private folder that the next finds the bot in.
+    let (mut first, _) = sandbox.spawn_daemon(sandbox.rho("echo"), &[]).await;
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let state = sandbox.isolated.rho_home().join("daemon");
+    let saved = serde_json::json!({"bot": {"name": "Pip", "face": "chat", "discord": {
+        "application": "9", "account": "2", "owner": {"id": "1", "name": "matt"},
+        "channels": {"100": {
+            "name": "agents", "server": {"id": "50", "name": "Lab"}, "accounts": {},
+            "can_read": [], "noticed": "1", "waiting": [], "talk": null, "earlier": [],
+            "answering": null, "to_say": [], "limits": {"bot_turns": 0, "told_bots": false}
+        }}
+    }}});
+    std::fs::write(state.join("bot.json"), saved.to_string()).unwrap();
+    let _daemon = sandbox.start_daemon("echo").await;
+    let run = |args: &[&str]| {
+        let mut rho = sandbox.rho("echo");
+        rho.env_remove("RHO_SESSION_ID").arg("bot").args(args);
+        let done = rho
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        let why = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{args:?}: {why}");
+        done.stdout
+    };
+    let agents = || {
+        let state: rho_protocol::BotState =
+            serde_json::from_slice(&run(&["list", "--json"])).unwrap();
+        let bot = state.bots[0].bot.clone().unwrap();
+        bot.discord.unwrap().channels.remove(0)
+    };
+    let settings = || {
+        let channel = agents();
+        [channel.work_approval, channel.post_approval].map(Option::unwrap)
+    };
+    let [work, posts] = settings();
+    assert!(work.required && posts.required);
+    run(&["approval", "agents", "posts", "off"]);
+    let [same, posts] = settings();
+    assert!(same == work && !posts.required);
+    run(&["approval", "agents", "work", "off"]);
+    let [work, same] = settings();
+    assert!(same == posts && !work.required);
+    run(&["approval", "agents", "work", "off"]);
+    run(&["approval", "agents"]);
+    assert_eq!(settings(), [work.clone(), posts.clone()]);
+    for (args, allowed) in [
+        (&["web", "agents"][..], false),
+        (&["web", "agents", "on"], true),
+        (&["web", "agents"], true),
+        (&["web", "agents", "off"], false),
+    ] {
+        run(args);
+        assert_eq!(agents().web_access, Some(allowed), "{args:?}");
+    }
+    assert_eq!(settings(), [work, posts]);
 }

@@ -105,7 +105,7 @@ mod wire;
 mod work;
 
 use job_feed::JobFeed;
-pub(super) use job_records::{JobRecords, Startup};
+pub(super) use job_records::JobRecords;
 use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
@@ -539,7 +539,7 @@ impl Service for DaemonHost {
         &self,
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        self.sessions.cancel(params).await
+        self.sessions.cancel(params.into()).await
     }
 
     async fn steer_session_query(

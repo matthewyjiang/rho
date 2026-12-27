@@ -1,7 +1,8 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
+    BotWorkApproval, SessionId,
 };
 
 use super::{
@@ -94,10 +95,12 @@ impl Bots {
                 let server = BotServer::new(channel.server.id.to_string(), &channel.server.name);
                 let mut shown =
                     BotChannel::new(id.to_string(), &channel.name, server, self.folder(*id));
-                shown.work_approval = Some(rho_protocol::BotWorkApproval::new(
-                    channel.work_approval.required,
-                    channel.work_approval.revision.clone(),
-                ));
+                let approval = |of: &record::Approval| {
+                    Some(BotWorkApproval::new(of.required, of.revision.clone()))
+                };
+                shown.work_approval = approval(&channel.work_approval);
+                shown.post_approval = approval(&channel.post_approval);
+                shown.web_access = Some(channel.web_access);
                 shown.accounts = discord.accounts(channel);
                 shown.can_read = channel
                     .can_read

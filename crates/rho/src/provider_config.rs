@@ -547,6 +547,8 @@ impl Config {
     /// default, so restart would keep sending no `Authorization` header unless
     /// this runs. One-directional: a keyed profile is never written back to
     /// `none`, including when the credential store errors or is empty.
+    /// Internal agents need no promotion here: [`crate::config::auth_to_run`]
+    /// applies the same rule at each run.
     pub(crate) fn promote_stored_custom_auth(
         &mut self,
         store: &dyn rho_providers::credentials::CredentialStore,
@@ -554,18 +556,12 @@ impl Config {
         let Some(chosen) = &mut self.conversation_model else {
             return false;
         };
-        if chosen.auth != rho_providers::provider::KEYLESS_AUTH {
-            return false;
-        }
-        let Some(descriptor) = rho_providers::provider::interned_custom_provider(&chosen.provider)
+        let Some(keyed) =
+            crate::config::stored_key_over_keyless(&chosen.provider, &chosen.auth, store)
         else {
             return false;
         };
-        let selected = descriptor.discovery_auth(store).id;
-        if selected == rho_providers::provider::KEYLESS_AUTH {
-            return false;
-        }
-        chosen.choose_auth(selected);
+        chosen.choose_auth(keyed);
         self.record_file_auth();
         true
     }

@@ -58,7 +58,10 @@ impl DecisionModel for TextModel<'_> {
                 /*updates*/ None,
             )
             .await
-            .map_err(|error| DecisionError::Model(error.into()))?;
+            .map_err(|error| {
+                // Keeps the provider's error downcastable, unlike `into`.
+                DecisionError::Model(error.reallocate_into_boxed_dyn_error_without_backtrace())
+            })?;
             parse_answers(&result.texts.join("\n"), request.questions, self.style)
         })
     }

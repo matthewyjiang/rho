@@ -15,6 +15,7 @@ use crate::{
     server_host_fs::FsCall,
     server_host_git::GitCall,
     server_mesh::MeshCall,
+    server_queue::QueueCall,
     server_settings::WatchRequest,
     server_skills::SkillsCall,
     server_streams::{AttachRequest, StreamRequest},
@@ -150,6 +151,7 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::RefreshModels(_) => Effect::Changes,
+            Self::Queue(call) => call.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
@@ -189,7 +191,18 @@ impl BotCall {
             | Self::ChannelLead(_)
             | Self::ChannelLevel(_)
             | Self::ChannelWorkApproval(_)
+            | Self::ChannelPostApproval(_)
+            | Self::ChannelWebAccess(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
+        }
+    }
+}
+
+impl QueueCall {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Read(_) => Effect::Reads,
+            Self::Remove(_) => Effect::Changes,
         }
     }
 }

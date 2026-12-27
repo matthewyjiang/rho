@@ -34,22 +34,41 @@ pub(crate) struct SurfaceAnswer {
     pub(crate) reply: String,
 }
 
-/// What `action`, an event `surface` sends, answers: one answer for each
-/// control with a value that the event carries, and the pressed button's,
-/// where pressing it was a choice. Never empty.
-pub(super) fn answers(surface: &Surface, action: &Map<String, Value>) -> Vec<SurfaceAnswer> {
+/// A component as the surface draws it: its id, and the item of a list it
+/// stands in.
+pub(super) type Place = (String, Scope);
+
+/// Where on the surface an action's answers were given.
+#[derive(Default)]
+pub(super) struct Origin {
+    /// For each answer a control gave, every control that could have given
+    /// it: those that edit its value, or those its text is made of.
+    pub(super) controls: Vec<Vec<Place>>,
+    /// The button, unless the event doesn't tell which item of a list it
+    /// stands in.
+    pub(super) button: Option<Place>,
+}
+
+/// What `action`, an event `surface` sends, answers, and where: one answer
+/// for each control with a value that the event carries, and the pressed
+/// button's, where pressing it was a choice. Never without an answer.
+pub(super) fn answers(
+    surface: &Surface,
+    action: &Map<String, Value>,
+) -> (Vec<SurfaceAnswer>, Origin) {
     read(surface, action).unwrap_or_else(|| {
         let name = action.get("name").and_then(Value::as_str);
-        vec![SurfaceAnswer {
+        let answer = SurfaceAnswer {
             question: None,
             reply: name.and_then(line).unwrap_or_else(|| "answered".to_owned()),
-        }]
+        };
+        (vec![answer], Origin::default())
     })
 }
 
 /// `None` when the surface can't say: it is too large to read whole, or the
 /// event doesn't tell which item of a list its button stands in.
-fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAnswer>> {
+fn read(surface: &Surface, action: &Map<String, Value>) -> Option<(Vec<SurfaceAnswer>, Origin)> {
     let source = action.get("sourceComponentId")?.as_str()?;
     let context = action.get("context").unwrap_or(&Value::Null);
     let mut page = Page {
@@ -71,7 +90,8 @@ fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAns
     }
     let scope = &drawn[*places.first()?].scope;
     if places.iter().any(|place| drawn[*place].scope != *scope) {
-        return page.same_press(&drawn, &places, event);
+        let answers = page.same_press(&drawn, &places, event)?;
+        return Some((answers, Origin::default()));
     }
 
     let sent = {
@@ -87,6 +107,7 @@ fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAns
     // By the place among what is drawn of the control each one answers.
     let mut answers: Vec<(usize, SurfaceAnswer)> = Vec::new();
     let mut answered = HashSet::new();
+    let mut origin = Origin::default();
     for (index, control) in drawn.iter().enumerate() {
         let Some(at) = control.at.as_ref().filter(|at| sent.brings(at)) else {
             continue;
@@ -94,9 +115,14 @@ fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAns
         if answered.contains(at) {
             continue;
         }
-        if let Some(answer) = page.answer(&drawn, control, passwords.get(at) == Some(&true)) {
+        let filled = passwords.get(at) == Some(&true);
+        if let Some(answer) = page.answer(&drawn, control, filled) {
             answered.insert(at);
             answers.push((index, answer));
+            let same = drawn[index..].iter().filter(|other| {
+                other.at.as_ref() == Some(at) && page.answer(&drawn, other, filled).is_some()
+            });
+            origin.controls.push(same.map(Drawn::place).collect());
         }
     }
     for told in &sent.texts {
@@ -117,6 +143,8 @@ fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAns
         if let Some(answer) = page.told(&drawn, told, &controls, &sent, &passwords, scope) {
             answers.push((*first, answer));
             answered.extend(controls.iter().map(|(_, at)| *at));
+            let made_of = controls.iter().map(|(control, _)| control.place());
+            origin.controls.push(made_of.collect());
         }
     }
     answers.sort_by_key(|(index, _)| *index);
@@ -125,10 +153,11 @@ fn read(surface: &Surface, action: &Map<String, Value>) -> Option<Vec<SurfaceAns
     let place = drawn
         .iter()
         .position(|drawn| drawn.component.id() == source && drawn.scope == *scope)?;
+    origin.button = Some(drawn[place].place());
     if answers.is_empty() || says_more(&event.context) || rivals(&drawn, event, scope) {
         answers.insert(0, page.press(&drawn, place, event));
     }
-    Some(answers)
+    Some((answers, origin))
 }
 
 /// A component where the surface draws it.
@@ -157,6 +186,10 @@ impl<'a> Drawn<'a> {
             section,
             at,
         }
+    }
+
+    fn place(&self) -> Place {
+        (self.component.id().to_owned(), self.scope.clone())
     }
 }
 

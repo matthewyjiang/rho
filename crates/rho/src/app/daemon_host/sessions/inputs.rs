@@ -22,6 +22,9 @@
 //! once it is the oldest: one queued behind another waits, its timeout
 //! [`wire::InputTimeout::queued`], until the requests before it close, and
 //! then gets its whole timeout ([`Inputs::start_front_clock`]).
+//!
+//! In Auto, the bot's work has nobody there until its person takes it over:
+//! a question of its that would wait for them is declined and never opens.
 
 use std::{
     collections::{btree_map::Entry, BTreeMap},
@@ -43,7 +46,7 @@ use crate::{
         self_questions::QuestionId,
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::{PermissionMode, DENIED_BY_USER},
+    permission::{Away, PermissionMode, DENIED_BY_USER},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretTarget},
@@ -66,6 +69,9 @@ pub(super) struct Inputs {
     /// answers it with them: the session's `[questionnaire]
     /// timeout_seconds`, unless the user turned it off.
     question_timeout: Option<Duration>,
+    /// Whether nobody is there to answer: a question that would wait for them
+    /// is declined instead.
+    pub(super) away: Away,
     /// The id of the session's next request. Ids are never reused within
     /// the session: each load starts where the last left off, as its job
     /// saved it ([`LoadedSession::change_inputs`]).
@@ -171,6 +177,7 @@ impl Inputs {
     pub(super) fn new(question_timeout: Option<Duration>, next: InputRequestId) -> Self {
         Self {
             question_timeout,
+            away: Away::default(),
             next,
             open: BTreeMap::new(),
             bot_approvals: BTreeMap::new(),
@@ -395,6 +402,16 @@ impl Inputs {
             | (Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_), _) => None,
         }
         .unzip();
+        if let (Waiting::Question { id: asked, .. }, None) = (&waiting, &timeout) {
+            if self.away.is_now() {
+                let answer = TurnControl::AnswerQuestion {
+                    id: asked.clone(),
+                    answer: Err(HostInputRefusal::Unattended),
+                };
+                self.answers.push((control.clone(), answer));
+                return id;
+            }
+        }
         let (wire_asker, subagent) = match &asker {
             Asker::Turn => (wire::InputAsker::Turn, None),
             Asker::Subagent(subagent) => (wire::InputAsker::Subagent, Some(subagent.clone())),

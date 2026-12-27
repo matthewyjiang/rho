@@ -94,6 +94,9 @@ impl fmt::Display for Error {
                 crate::HostInputRefusal::Dismissed => {
                     formatter.write_str("the user dismissed the question without answering")
                 }
+                crate::HostInputRefusal::Unattended => formatter.write_str(
+                    "nobody is there to answer; do without the answer, or say in your last message what you could not do",
+                ),
             },
         }
     }

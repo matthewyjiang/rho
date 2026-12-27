@@ -17,7 +17,7 @@ use rho_providers::{
     provider::{self, ProviderDescriptor},
 };
 
-use super::{AuthSource, Config, ConversationModel};
+use super::{AuthSource, Config, ConversationModel, ProviderConfigs};
 
 /// Where [`ConversationModel::auth`] came from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,16 +88,43 @@ impl ConversationModel {
     }
 }
 
+/// The auth that sends the key `store` holds for `provider`, when `auth` is
+/// a custom host's keyless one. `None` keeps `auth`: a host that needs no
+/// key has none stored.
+pub(crate) fn stored_key_over_keyless(
+    provider: &str,
+    auth: &str,
+    store: &dyn CredentialStore,
+) -> Option<&'static str> {
+    if auth != provider::KEYLESS_AUTH {
+        return None;
+    }
+    let selected = provider::interned_custom_provider(provider)?
+        .discovery_auth(store)
+        .id;
+    (selected != provider::KEYLESS_AUTH).then_some(selected)
+}
+
 /// The auth an internal agent's run on `provider`'s `model` uses, for an
 /// `auth` that comes from `origin`: a chosen one as it is, a filled-in one
-/// as a new conversation signed in with `store` settles it.
+/// as a new conversation signed in with `store` settles it. Even a chosen
+/// `none` gives way to a custom host's stored key, as it does for the
+/// conversation at startup: older versions saved a `none` nobody chose.
+/// `providers` are the run's own: a CLIProxyAPI key belongs to one endpoint,
+/// and the process may have another active.
 pub(crate) fn auth_to_run(
+    providers: &ProviderConfigs,
     provider: &str,
     model: &str,
     auth: &str,
     origin: AuthOrigin,
     store: &dyn CredentialStore,
 ) -> String {
+    // Hosts that cannot be interned fail the provider's build, which says why.
+    let _scope = providers.thread_scope();
+    if let Some(keyed) = stored_key_over_keyless(provider, auth, store) {
+        return keyed.to_owned();
+    }
     if origin == AuthOrigin::Configured {
         return auth.to_owned();
     }

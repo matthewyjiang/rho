@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -8,9 +8,10 @@ use super::{
     WorkLeft,
 };
 use crate::app::daemon_host::jobs::{
-    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, TurnEnd, TurnRecord,
+    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, Removed, RemovedInFolder,
+    RemovedWorktree, TurnEnd, TurnRecord,
 };
-use crate::app::{daemon_host::Startup, mesh::addressed::Addressed};
+use crate::app::mesh::addressed::Addressed;
 
 fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     let mut states: Vec<_> = records
@@ -188,8 +189,8 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         Turn(TurnEnd),
         /// The stop closes the registry with the turn still under way.
         Closed,
-        /// The turn task records it interrupted, then a stop is asked for.
-        InterruptedThenStop,
+        /// It closes, then a stop is asked for.
+        ClosedThenStop,
     }
     // A session job running a turn that `began`, or has yet to save its
     // prompt, and `continues` after a restart, as its record says.
@@ -261,7 +262,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             "restart, then stop once it interrupted the turn",
             &running_session,
             &[Restart],
-            Ends::InterruptedThenStop,
+            Ends::ClosedThenStop,
             false,
         ),
         (
@@ -303,12 +304,6 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         }
         registry
     };
-    let end_as = |registry: &JobRegistry, id: &JobId, end: TurnEnd| {
-        let (notice, word, left) = (StarterNotice::Owed, WordChange::Keep, WorkLeft::Nothing);
-        registry
-            .end_turn(id, end, None, notice, word, left)
-            .unwrap();
-    };
     let mut taken = Vec::new();
     let mut expected = Vec::new();
     for (name, job, endings, ends, marked) in cases {
@@ -319,19 +314,29 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         let id = job.id.clone();
         match ends {
             Ends::SweptAtStart => store.write(&job).unwrap(),
-            Ends::Turn(end) => end_as(&stopping(&store, job, endings), &id, end),
-            Ends::InterruptedThenStop => {
+            Ends::Turn(end) => {
                 let registry = stopping(&store, job, endings);
-                end_as(&registry, &id, TurnEnd::Interrupted);
-                registry.stopping_for(Stop);
+                registry
+                    .end_turn(
+                        &id,
+                        end,
+                        None,
+                        StarterNotice::Owed,
+                        WordChange::Keep,
+                        WorkLeft::Nothing,
+                    )
+                    .unwrap();
             }
             Ends::Closed => stopping(&store, job, endings).close(),
+            Ends::ClosedThenStop => {
+                let registry = stopping(&store, job, endings);
+                registry.close();
+                registry.stopping_for(Stop);
+            }
         }
 
-        let next_start =
-            JobRegistry::open(store.clone()).take_restart_interrupted(Startup::RestartedInPlace);
-        let start_after =
-            JobRegistry::open(store).take_restart_interrupted(Startup::RestartedInPlace);
+        let next_start = JobRegistry::open(store.clone()).take_restart_interrupted();
+        let start_after = JobRegistry::open(store).take_restart_interrupted();
 
         taken.push((name, next_start, start_after));
         expected.push((
@@ -341,44 +346,6 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         ));
     }
     assert_eq!(taken, expected);
-}
-
-// Covers: a restart that ran out of time exits, and the daemon started anew
-// just after it continues the turns it interrupted, once. One started long
-// after continues none, nor does any daemon after it.
-// Owner: daemon job registry startup.
-#[test]
-fn a_fresh_start_continues_only_what_a_restart_just_interrupted() {
-    // (seconds since the interruption, whether the next start continues it)
-    let cases = [(0, true), (5 * 60, true), (60 * 60, false)];
-    let taken = cases.map(|(ago, _)| {
-        let home = TempDir::new().unwrap();
-        let store = JobStore::open(home.path()).unwrap();
-        let session = rho_sdk::SessionId::new();
-        let registry = JobRegistry::open(store.clone());
-        registry
-            .register(JobRecord {
-                state: JobState::Running,
-                turn: Some(TurnRecord {
-                    began: true,
-                    continues_after_restart: true,
-                    ..TurnRecord::starting(/*key*/ None)
-                }),
-                ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), session.clone())
-            })
-            .unwrap();
-        registry.stopping_for(crate::daemon::Ending::Restart);
-        registry.close();
-        for mut record in store.load().unwrap() {
-            record.updated_at -= ago;
-            store.write(&record).unwrap();
-        }
-
-        let next = JobRegistry::open(store.clone()).take_restart_interrupted(Startup::Fresh);
-        let after = JobRegistry::open(store).take_restart_interrupted(Startup::RestartedInPlace);
-        (ago, next == [session], after.is_empty())
-    });
-    assert_eq!(taken, cases.map(|(ago, continues)| (ago, continues, true)));
 }
 
 // Covers: an upgrade closes the registry only while no job is in progress,
@@ -490,6 +457,65 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
         }
         assert_eq!(registry.session_job(&session), expected, "{name}");
     }
+}
+
+// Covers: a session list keeps the sessions whose worktree a reopen adds
+// back, one worktree or a folder of them, by the workspace they are saved in,
+// which may be below the worktree; not one whose worktree is on disk or was
+// removed by hand, nor one whose removal only an older job recorded.
+// Owner: daemon job registry, pruned worktrees.
+#[test]
+fn pruned_worktrees_are_those_a_reopen_adds_back() {
+    let job = |session: &rho_sdk::SessionId, created_at, removed| {
+        let mut record = JobRecord {
+            created_at,
+            worktree: Some(rho_protocol::SessionWorktree {
+                branch: "own".to_owned(),
+                path: "/worktrees/shop".into(),
+                origin: "/shop".into(),
+            }),
+            ..JobRecord::new_session(
+                JobId::generate(),
+                PathBuf::from("/worktrees/shop/api"),
+                session.clone(),
+            )
+        };
+        record.set_removed_worktree(removed);
+        record
+    };
+    let single = Removed::Worktree(RemovedWorktree {
+        commit: "abc".to_owned(),
+        branch: None,
+        git_dir: None,
+    });
+    let folder = Removed::Folder(vec![RemovedInFolder {
+        place: "api".into(),
+        git_dir: "/shop/api/.git".into(),
+        commit: "abc".to_owned(),
+        branch: None,
+    }]);
+    let [one, several, on_disk, moved_on] = std::array::from_fn(|_| rho_sdk::SessionId::new());
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    for record in [
+        job(&one, 1, None),
+        job(&one, 2, Some(single.clone())),
+        job(&several, 1, Some(folder)),
+        job(&on_disk, 1, None),
+        job(&moved_on, 1, Some(single)),
+        job(&moved_on, 2, None),
+    ] {
+        registry.register(record).unwrap();
+    }
+
+    let workspace = PathBuf::from("/worktrees/shop/api");
+    assert_eq!(
+        registry.pruned_worktrees(),
+        HashMap::from([
+            (one.to_string(), workspace.clone()),
+            (several.to_string(), workspace),
+        ])
+    );
 }
 
 // Covers: a session job's record holds the grant of its turn under way, each

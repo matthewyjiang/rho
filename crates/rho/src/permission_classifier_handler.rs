@@ -12,7 +12,7 @@ use rho_sdk::{
 
 use crate::{
     config::Config,
-    permission::{SessionWriteLog, WriteAuthority},
+    permission::{Away, SessionWriteLog, WriteAuthority},
     permission_classifier::{classify_capability_request, ClassifierVerdict, ClassifyRequest},
 };
 
@@ -25,6 +25,9 @@ pub(crate) const CONSECUTIVE_DENY_ESCALATION: u32 = 3;
 /// agent that keeps probing around denials never grinds on forever, even when
 /// occasional allows break the streak.
 pub(crate) const TOTAL_DENY_ESCALATION: u32 = 20;
+
+/// What the model reads when a step would need a human who is away.
+const NOBODY_THERE: &str = "nobody is there to approve this; do without it, or say in your last message what you could not do";
 
 type ClassifyFuture = Pin<Box<dyn Future<Output = ClassifierVerdict> + Send>>;
 pub(crate) type ClassifyFn =
@@ -64,10 +67,13 @@ pub(crate) struct ClassifierApprovalHandler {
     secrets: crate::session_environment::SecretsView,
     classifier: ClassifyFn,
     inner: Option<Arc<dyn ApprovalHandler>>,
+    /// Whether the human behind `inner` is away, so none is asked.
+    away: Away,
     session_writes: Option<SessionWriteLog>,
     budget: Mutex<DenyBudget>,
     /// Held while a request is escalated, so the human sees one prompt at a
-    /// time and a waiter can see the budget that answer reset.
+    /// time and a waiter can see the budget that answer, or a denial while
+    /// they are away, reset.
     escalation: tokio::sync::Mutex<()>,
 }
 
@@ -80,9 +86,9 @@ struct DenyBudget {
 }
 
 impl DenyBudget {
-    /// True once either limit is reached. Stays true until a human answers,
-    /// because only a recorded allow resets the streak and [`Self::settle`]
-    /// records nothing once spent.
+    /// True once either limit is reached. Stays true until a human answers or,
+    /// for a streak, [`Self::deny_away`], because [`Self::settle`] records
+    /// nothing once spent.
     fn is_spent(&self) -> bool {
         self.consecutive >= CONSECUTIVE_DENY_ESCALATION || self.total >= TOTAL_DENY_ESCALATION
     }
@@ -101,6 +107,14 @@ impl DenyBudget {
             }
         }
         true
+    }
+
+    /// Records a denial given because the human is away, and returns the total.
+    /// The streak starts anew, so other steps can go on; the total never does.
+    fn deny_away(&mut self) -> u32 {
+        self.consecutive = 0;
+        self.total += 1;
+        self.total
     }
 }
 
@@ -122,10 +136,17 @@ impl ClassifierApprovalHandler {
             secrets,
             classifier: default_classifier(),
             inner,
+            away: Away::default(),
             session_writes,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// This, asking its human nothing while they are `away`.
+    pub(crate) fn unless_away(mut self, away: Away) -> Self {
+        self.away = away;
+        self
     }
 
     /// Shared Auto classifier over an optional human escalator. `secrets`
@@ -163,6 +184,7 @@ impl ClassifierApprovalHandler {
             secrets: Default::default(),
             classifier,
             inner,
+            away: Away::default(),
             session_writes: None,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
@@ -224,6 +246,7 @@ impl ClassifierApprovalHandler {
             secrets,
             classifier: Arc::clone(&self.classifier),
             inner: self.inner.clone(),
+            away: self.away.clone(),
             session_writes,
             budget: Mutex::default(),
             escalation: tokio::sync::Mutex::default(),
@@ -258,6 +281,20 @@ impl ClassifierApprovalHandler {
         let _escalation = self.escalation.lock().await;
         if !self.budget().is_spent() {
             return Escalation::BudgetReset(Box::new(request));
+        }
+        if self.away.is_now() {
+            let denied = self.budget().deny_away();
+            // Once the total is spent all is denied. The run gets a streak's
+            // length of such denials to finish by itself.
+            if denied >= TOTAL_DENY_ESCALATION + CONSECUTIVE_DENY_ESCALATION {
+                request.context().cancellation().cancel();
+            }
+            let reason = if denied < TOTAL_DENY_ESCALATION {
+                NOBODY_THERE.to_owned()
+            } else {
+                format!("nobody is there to approve this, and after {TOTAL_DENY_ESCALATION} denied steps no other that needs approval can run; write your last message now and say what you could not do")
+            };
+            return Escalation::Decided(ApprovalDecision::Deny { reason });
         }
         let decision = self.escalate_or_deny_headless(request).await;
         if self.inner.is_some() {
@@ -307,9 +344,9 @@ impl ClassifierApprovalHandler {
 /// What [`ClassifierApprovalHandler::escalate_while_spent`] did.
 enum Escalation {
     Decided(ApprovalDecision),
-    /// A human answer reset the budget while the request waited its turn, so
-    /// it goes back to classification. Boxed because a request is far larger
-    /// than a decision, and this path is rare.
+    /// A human answer, or a denial while they are away, reset the budget while
+    /// the request waited its turn, so it goes back to classification. Boxed
+    /// because a request is far larger than a decision, and this path is rare.
     BudgetReset(Box<ApprovalRequest>),
 }
 

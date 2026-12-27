@@ -10,7 +10,10 @@
 //! session loaded, and, as the job records the latest turn's digest and
 //! message, until another turn starts.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{hash_map::Entry, HashMap},
+    sync::Arc,
+};
 
 use rho_protocol::{IdempotencyKey, MessageId, TurnId};
 use rho_sdk::SessionId;
@@ -39,6 +42,11 @@ const DIGEST_HEX: usize = 32;
 const ROW_KEY_PREFIX: &str = "prompt-";
 
 impl KeyDigest {
+    /// For a prompt that named no key, so no other prompt has it.
+    pub(super) fn random() -> Self {
+        Self(uuid::Uuid::new_v4().simple().to_string())
+    }
+
     pub(super) fn of(session: &SessionId, key: &IdempotencyKey) -> Self {
         let session = session.as_str();
         let mut hash = Sha256::new();
@@ -66,6 +74,11 @@ fn parse_row_key(key: &MessageKey) -> Option<(KeyDigest, TurnId)> {
     let turn = rest.get(DIGEST_HEX..)?.strip_prefix('-')?;
     let hex = digest.bytes().all(|byte| byte.is_ascii_hexdigit());
     (hex && !turn.is_empty()).then(|| (KeyDigest(digest.to_owned()), TurnId::new(turn)))
+}
+
+/// Whether `key` is that of the row `turn`'s prompt saved.
+pub(super) fn row_is_of(key: &MessageKey, turn: &TurnId) -> bool {
+    parse_row_key(key).is_some_and(|(_, saved)| saved == *turn)
 }
 
 /// The user message a prompt's turn inserted, set before the turn tells its
@@ -121,11 +134,6 @@ impl PromptMessage {
             }
             pending
         });
-    }
-
-    /// Whether the turn may yet insert it.
-    pub(super) fn is_pending(&self) -> bool {
-        *self.0.borrow() == Inserting::Pending
     }
 
     /// The message, if the turn inserted one by now.
@@ -196,6 +204,7 @@ impl PromptKeys {
             id,
             key_digest: Some(digest),
             began: true,
+            waited_as: _,
             message,
             continues_after_restart: _,
             starter: _,
@@ -205,9 +214,19 @@ impl PromptKeys {
             prompted_by: _,
         }) = job.turn.clone()
         {
-            // A saved row names the turn's message as well as the record.
-            keys.entry(digest)
-                .or_insert_with(|| SentBefore::began(id, message));
+            // A saved row of Rho's own loop names the turn's message as well
+            // as the record; one of another runtime's session does not.
+            let known = message.is_some();
+            let sent = SentBefore::began(id, message);
+            match keys.entry(digest) {
+                Entry::Occupied(mut row) if known => {
+                    row.insert(sent);
+                }
+                Entry::Occupied(_) => {}
+                Entry::Vacant(none) => {
+                    none.insert(sent);
+                }
+            }
         }
         Self(keys)
     }
@@ -222,13 +241,10 @@ impl PromptKeys {
             .cloned()
     }
 
-    /// [`Self::sent_before`] for a prompt of `session` naming `key`.
-    pub(super) fn sent_with(
-        &self,
-        session: &SessionId,
-        key: &IdempotencyKey,
-    ) -> Option<SentBefore> {
-        self.sent_before(&KeyDigest::of(session, key))
+    /// The turn the prompt naming `digest` started ran nothing, though its
+    /// prompt was answered, and the prompt waits in the session's queue.
+    pub(super) fn forget(&mut self, digest: &KeyDigest) {
+        self.0.remove(digest);
     }
 
     /// The prompt naming `digest` started the turn `sent`.

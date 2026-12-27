@@ -17,13 +17,15 @@
 //! - [`shown`]: the bot as clients see it.
 //! - [`owed`]: what turns leave in the record, and their limits.
 //! - [`answering`]: the record and Discord as the daemon's turns use them.
-//! - [`backlog`]: what a turn reads.
+//! - [`backlog`]: what a turn reads, and [`files`]: the images with it.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
 //! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
-//! - [`work`]: the work that was approved.
+//! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
+//!   without an answer.
+//! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -42,12 +44,14 @@ mod chat;
 mod connection;
 mod continuity;
 mod discord;
+mod files;
 mod folders;
 mod handoff;
 mod history;
 mod ids;
 mod lent;
 mod memory;
+mod open_work;
 mod outbound;
 mod owed;
 mod post;
@@ -64,8 +68,9 @@ mod shown;
 pub(crate) mod test_support;
 mod there;
 mod work;
+mod work_stop;
 
-pub(crate) use answering::AskedTurn;
+pub(crate) use answering::{AskedTurn, NextTurn};
 pub(crate) use approvals::{
     approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, Target, There, Work,
     WorkSession,
@@ -82,4 +87,5 @@ pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused,
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
-pub(crate) use work::{FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work::{FirstMessage, Modes, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work_stop::WorkStop;

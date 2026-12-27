@@ -79,6 +79,17 @@ pub(super) fn quiet_lifetime(engine: &Engine) -> Option<Duration> {
 }
 
 impl LoadedSession {
+    /// Refuses every turn of a session of the bot whose place another took.
+    pub(super) fn check_bot_place(&self) -> Result<(), RpcError> {
+        match &self.bot {
+            Some(bot) if !bot.is_current() => Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "This session is no longer the bot's. It can only be read.",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The session, if it answers in a channel of the bot, which limits it.
     pub(super) fn channel(&self) -> Option<&ChannelSession> {
         self.bot.as_ref()?.channel()

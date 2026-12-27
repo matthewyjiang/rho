@@ -347,6 +347,12 @@ impl JobRegistry {
             .collect()
     }
 
+    /// A person sent job `id`'s session a message that waits in its queue,
+    /// so they came back to it, as with one whose turn starts at once.
+    pub(in crate::app::daemon_host) fn person_queued(&self, id: &JobId) {
+        self.change_waiting(id, |record| record.waiting.person_came());
+    }
+
     /// Changes job `id`'s record with `change`, which touches only what
     /// waits, saving it when that differs after; `None` for a job the
     /// registry does not know. Not a transition: `updated_at` keeps when the

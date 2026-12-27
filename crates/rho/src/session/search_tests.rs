@@ -908,7 +908,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
                 cursor: None,
                 limit: std::num::NonZeroUsize::MIN,
             };
-            let listed = search_page::listed(root, None).unwrap();
+            let listed = search_page::listed(root, None, &Default::default()).unwrap();
             let index = search_index::open(root).unwrap();
             search_page::search(&index, listed, search_page::check(request).unwrap())
                 .unwrap()

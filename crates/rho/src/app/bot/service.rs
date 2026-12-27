@@ -79,12 +79,24 @@ pub(crate) enum Refused {
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
-    #[error("the channel or work approval changed; refresh Settings and try again")]
-    WorkApprovalChanged,
+    #[error("the channel or its approval setting changed; look at it again, then try again")]
+    ApprovalChanged,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
     #[error("that account can't start work there")]
     MayNotStart,
+    #[error(
+        "this channel has no designated lead; the bot's owner sets one with \
+         `rho bot lead <channel> <session>`"
+    )]
+    NoLead,
+    #[error(
+        "it takes a new message in which someone who can start work @s the bot while it is \
+         connected, as plain text, with no reply or attachment"
+    )]
+    NotDirect,
+    #[error("this message has its request already; another one needs a new message")]
+    AlreadyRequested,
     #[error(
         "{MOST_OPEN_APPROVALS} requests of that account wait for an answer here already, \
          the most there can be"
@@ -92,6 +104,12 @@ pub(crate) enum Refused {
     TooManyOpen,
     #[error("that session does other work of the bot's already")]
     OtherWork,
+    #[error("no work with that id goes on here: it ended, the owner took it over, or it isn't this channel's")]
+    NoOpenWork,
+    #[error("it runs on a linked machine, where only the owner can stop it, in its session")]
+    OnLinkedMachine,
+    #[error("someone in the channel had it stopped")]
+    HadStopped,
     #[error("this question is not open any more")]
     NotAsked,
     #[error("this is being started already")]
@@ -214,6 +232,9 @@ pub(super) struct Live {
     /// The permission to write that the bot lacks in an added channel or its
     /// threads, as Discord calls it.
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
+    /// The channels a task of the daemon answers in now (see
+    /// [`Bots::attend`]).
+    pub(super) attended: BTreeSet<ChannelId>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
     pub(super) refreshing: Option<ServerId>,
@@ -309,6 +330,7 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            attended: BTreeSet::new(),
             refreshing: None,
             removal_failed: None,
         }

@@ -310,7 +310,9 @@ impl ToolHostBridge {
 
     /// Runs a started call to its result. An error the tool reports is a
     /// failed output, unless a person cancelled the call or refused a question
-    /// it asked: then it stays an error, which stops the script.
+    /// it asked: then it stays an error, which stops the script. An approver
+    /// that ends the run, as Auto's classifier does at its limit, cancels only
+    /// the call's own token, so that is passed on to the parent.
     async fn run_nested(&self, mut run: ToolHostRun, index: usize) -> Result<ToolOutput, SdkError> {
         let cancellation = self.parent.cancellation().clone();
         let mut refused = false;
@@ -343,6 +345,9 @@ impl ToolHostBridge {
                     }
                     Some(_) => {}
                     None => {
+                        if run.cancellation_handle().is_cancelled() {
+                            cancellation.cancel();
+                        }
                         return match run.outcome().await {
                             Err(SdkError::Tool(error)) if !refused => reported_failure(error),
                             outcome => outcome,

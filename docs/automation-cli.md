@@ -577,6 +577,8 @@ Rho accepts global options before an optional subcommand. Provider, model, auth,
 | `rho bot [--id ID] channel [add [CHANNEL]\|rm <CHANNEL> [--yes]]` | List the channels the bot can see, add one, or remove one with its conversations, after asking. |
 | `rho bot [--id ID] access <CHANNEL> [<ACCOUNT> none\|ask\|work]` | Show who has access in a channel, or change it. |
 | `rho bot [--id ID] lead <CHANNEL> [<SESSION>\|--rm]` | Show the designated local lead, set it by session ID or clear it. [Handoffs](/bot#message-an-existing-lead) need private approval by default. |
+| `rho bot [--id ID] approval <CHANNEL> [work\|posts on\|off]` | Show what needs your approval in a channel, or change it: [work requests](/bot#work) or [posts from your private chat](/bot#your-private-chat). |
+| `rho bot [--id ID] web <CHANNEL> [on\|off]` | Show whether the bot may use the web in a channel, or change it. Off by default. See [Web access](/bot#web-access) for the risks. |
 | `rho bot [--id ID] can-read <CHANNEL> <FOLDER> [--rm]` | Let the bot read a folder for a channel, or no longer. `machine:folder` is one on a linked machine. |
 | `rho bot [--id ID] rm [discord] [--yes]` | Delete the bot with everything Rho holds of it, or only take it off Discord, after asking. See [Delete it](/bot#delete-it). |
 | `rho forge check [--host HOST] [--env NAME[=SOURCE]]... <PULL REQUEST> -- <COMMAND>...` | Check a [forge adapter](/integrations/forge-adapters#checking-an-adapter) against a pull request and name every field that doesn't match the format. Never changes the pull request. Exits 1 when anything is wrong. |

@@ -181,6 +181,7 @@ impl Drop for Held {
         if let (true, Some(wake)) = (refused_turns, &self.session.idle_wake) {
             wake.look_again();
         }
+        self.session.look_at_queue();
     }
 }
 

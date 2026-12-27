@@ -4,16 +4,25 @@ use rho_protocol::{SessionNewParams, SessionNewQuery};
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
-    ProviderError, ProviderErrorKind, Retryability,
+    ProviderError, ProviderErrorKind, Retryability, UserInput,
 };
 use tempfile::TempDir;
 
-use super::{super::reopen::FirstTurn, *};
+use super::{
+    super::{engine::Engine, queue::tests::message, reopen::FirstTurn},
+    *,
+};
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN, OWNER},
+    bot::{
+        test_support::{Fake, CHANNEL, JOHN, OWNER},
+        WorkStop,
+    },
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{insert, isolated_delete_home, opened, until, Load, TEST_BUDGET},
+        sessions::test_sessions::{
+            insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
+            TEST_BUDGET,
+        },
     },
     pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
@@ -47,6 +56,22 @@ impl Answers {
             fake,
             _folder: root,
         }
+    }
+
+    /// With the session knowing that it is the channel's, as one that was
+    /// opened there does.
+    async fn in_its_channel(self) -> Self {
+        let id = self.session.id.clone();
+        self.sessions.loaded().remove(&id);
+        let session = Arc::into_inner(self.session).unwrap();
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
+            runtime.leave_prompt_out_for_tests();
+        }
+        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let session = insert(&self.sessions, LoadedSession { bot, ..session });
+        Self { session, ..self }
     }
 
     /// Runs the daemon's loop until `done`.
@@ -107,8 +132,8 @@ async fn open_bot(
     insert(sessions, loaded)
 }
 
-// Covers: a private follow-up loses the delivered options, or the next
-// request sees them again through history or a repeated cue.
+// Covers: a queued chat turn consumes the private follow-up meant for the
+// next direct owner prompt, or a later request sees the same cue again.
 // Owner: daemon bot turn
 #[tokio::test]
 async fn linked_activity_reaches_only_the_next_owner_request() {
@@ -127,25 +152,47 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
     let talk = open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
     fake.owner_exchange(&bots, &talk.id).await;
     bots.turn_was(CHANNEL, TurnWas::Finished);
+    let mut queued = message("queued", Owner::Person);
+    let live = Arc::get_mut(&mut queued).unwrap();
+    let with = OpenWith::of_open(&session, CallerContext::ROOT);
+    live.answers = true;
+    live.brought = Some(super::super::queue::Brought {
+        environment: with.environment,
+        hooks: with.hooks,
+    });
+    assert!(!live.has_nobody_there());
+    let direct = live.asker(&session, /*limit*/ None);
+    assert!(matches!(direct, Asker::Owner));
+    let bytes = serde_json::to_vec(live).unwrap();
+    let recovered: super::super::queue::Message = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(
+        recovered.asker(&session, /*limit*/ None),
+        Asker::Other
+    ));
+    session.queue_message(&queued).unwrap();
+    session.run_what_waits();
+    until(
+        || !session.queue.holds_any() && session.turn().active.is_none(),
+        "the queued chat turn did not finish",
+    )
+    .await;
     for (asker, question) in [
-        (Asker::Other, "background"),
-        (Asker::Owner, "what about the second one?"),
+        (direct, "what about the second one?"),
         (Asker::Owner, "private-sentinel"),
     ] {
-        if matches!(asker, Asker::Owner) {
-            // A queued follow-up was cancelled before its model request.
-            drop(UnsentContext::take(
-                &session,
-                PromptContext::of("queued-only"),
-            ));
-        }
+        // A queued follow-up was cancelled before its model request.
+        drop(UnsentContext::take(
+            &session,
+            PromptContext::of("queued-only"),
+        ));
         let with = OpenWith::of_open(&session, CallerContext::ROOT);
         let by = Some(PromptedBy::Person);
+        let message = message(question, Owner::Person);
         let Ok(Entered::Started(turn)) = sessions.start_turn(
             &session,
             &mut session.turn(),
             &with,
-            /*key*/ None,
+            Some(&message),
             /*limit*/ None,
             by,
         ) else {
@@ -161,16 +208,7 @@ async fn linked_activity_reaches_only_the_next_owner_request() {
             person: UserInput::text(question),
             context: Default::default(),
         };
-        let end = task
-            .spawn(
-                input,
-                wire::PromptAuthor::Person,
-                marks::Sender::Person,
-                /*written_by*/ None,
-                asker,
-            )
-            .await
-            .unwrap();
+        let end = task.spawn(input, message, asker).await.unwrap();
         assert_eq!(end, TurnEnd::Completed);
     }
     let requests = provider.recorded_requests();
@@ -250,6 +288,116 @@ async fn whoever_asks_hears_back_whatever_the_model_does() {
     assert_eq!(answers.fake.said(), ["No answer.", "Couldn't answer."]);
 }
 
+// Covers: a channel's session that can't tell why work it asked for stopped, or
+// that reads what the work's session or its provider said of that; an answer
+// lost; or any of it told to another bot in the same channel
+// Owner: daemon bot loop
+#[tokio::test]
+async fn a_channel_hears_how_its_work_ended_and_no_more() {
+    const PRIVATE: &str = "sentinel-key in /home/matt";
+    // The end is shown in the private chat too, which opens for that.
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let failed = |kind| {
+        let error = ProviderError::new(kind, PRIVATE, Retryability::Permanent);
+        scripted([ScriptedTurn::failed(error)]) as Arc<dyn ModelProvider>
+    };
+    for (worker, end) in [
+        (
+            scripted([text("All green.")]) as Arc<dyn ModelProvider>,
+            Ok("All green."),
+        ),
+        (
+            failed(ProviderErrorKind::Authentication),
+            Err(WorkStop::SignIn),
+        ),
+        (
+            failed(ProviderErrorKind::RateLimit),
+            Err(WorkStop::Provider),
+        ),
+        (Arc::new(HangUntilCancel), Err(WorkStop::Cancelled)),
+    ] {
+        let channel = scripted([text("noted")]);
+        let answers = Answers::on(channel.clone()).await;
+        let (sessions, bots) = (&answers.sessions, &answers.bots);
+        let other = sessions
+            .bots()
+            .create("Robin", wire::BotFace::default(), /*additional*/ true)
+            .unwrap();
+        answers.fake.another_in_channel(&other).await;
+        let root = TempDir::new().unwrap();
+        let worker = load_on(sessions, &root, Load::Saved, worker).await;
+        let supervised = wire::SessionConfigureParams {
+            session: session_to_wire(worker.id.clone()),
+            change: wire::SessionChange::PermissionMode {
+                mode: wire::PermissionMode::Supervised,
+            },
+        };
+        sessions.configure(supervised).await.unwrap();
+        let code = TempDir::new().unwrap();
+        let shop = crate::paths::canonicalize(code.path()).unwrap();
+        crate::git::test_git::git(&shop, &["init", "--quiet"]);
+        bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+        bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+        answers.fake.asks_for_work_in(bots, &shop, "Fix the door");
+        let (question, _) = bots.open_approvals().remove(0);
+        let deciding = bots.decide(&question).unwrap();
+        assert!(deciding.started(worker.id.as_str()).unwrap());
+
+        let told = async {
+            if end == Err(WorkStop::Cancelled) {
+                until(|| prompts_shown(&worker) == 1, "the work never began").await;
+                worker.cancel_turn();
+            }
+            until(
+                || !channel.recorded_requests().is_empty(),
+                "the channel's session heard nothing",
+            )
+            .await;
+        };
+        tokio::select! {
+            () = sessions.follow_works(bots) => panic!("it stopped following"),
+            () = answers.until(told) => {}
+        }
+
+        let read = serde_json::to_string(&channel.recorded_requests()[0].messages).unwrap();
+        let expected = match end {
+            Ok(answer) => answer,
+            Err(stop) => stop.reason(),
+        };
+        assert!(read.contains(expected), "{end:?}: {read}");
+        for private in ["sentinel-key", "/home/matt"] {
+            assert!(!read.contains(private), "{end:?}: {read}");
+        }
+        assert!(!other.has_work_of(worker.id.as_str()));
+        assert_eq!(other.channels_to_answer(), []);
+    }
+}
+
+// Covers: an image that is read from Discord but never gets to the model
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_image_with_an_ask_reaches_the_model() {
+    let provider = scripted([text("ok")]);
+    let answers = Answers::on(provider.clone()).await;
+    answers.fake.asks_with_picture(&answers.bots, 201);
+    answers.until_said(1).await;
+    let requests = provider.recorded_requests();
+    let Some(Message::User(blocks)) = requests[0]
+        .messages
+        .iter()
+        .rfind(|message| matches!(message, Message::User(_)))
+    else {
+        panic!("no prompt")
+    };
+    assert!(matches!(
+        blocks[..],
+        [ContentBlock::Text(_), ContentBlock::Image(_)]
+    ));
+}
+
 // Covers: a turn that goes on for an account that may not ask any more
 // Owner: daemon bot loop
 #[tokio::test]
@@ -267,6 +415,38 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     answers.until(taken).await;
     assert_eq!(answers.bots.channels_to_answer(), []);
     assert_eq!(answers.fake.said(), [""; 0]);
+}
+
+// Covers: an @ and what its owner sent to the channel's session, both
+// waiting, answered in the order they came, and at once
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
+    const LONG_AGO: u64 = 201;
+    const IN_2084: u64 = 1 << 63;
+    // An @ written anew counts from then on.
+    for (asks, owner_first) in [
+        (&[LONG_AGO][..], false),
+        (&[IN_2084][..], true),
+        (&[LONG_AGO, IN_2084][..], true),
+    ] {
+        // One more for the reminder that the asker has no answer.
+        let said = ["One.", "Two.", "Three."].map(text);
+        let answers = Answers::on(scripted(said)).await;
+        let answers = answers.in_its_channel().await;
+        let session = &answers.session;
+        let owners = message("owner's", Owner::Person);
+        session.queue_message(&owners).unwrap();
+        for ask in asks {
+            answers.fake.asks(&answers.bots, *ask);
+        }
+
+        let both = || shown(session).len() == 2;
+        answers.until(until(both, "one was not answered")).await;
+
+        let first = shown(session).remove(0);
+        assert_eq!(first == "owner's", owner_first, "{first}");
+    }
 }
 
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in
@@ -382,7 +562,10 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
+    // Those of the web are offered only where the owner allows them.
     let own = [
+        "fetch_content",
+        "get_search_content",
         "glob",
         "grep",
         "message_channel",

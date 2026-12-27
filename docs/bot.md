@@ -53,6 +53,18 @@ A reply stays here unless you ask the bot to send a message to a linked channel.
 
 Check the external message before you choose **Send this message now**. Review the bot, server, channel, people and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the people listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. The bot can propose only once per direct prompt.
 
+**Require approval for posts** is that question. It is on for each bot and channel until you turn it off for a channel you trust:
+
+```bash
+rho bot approval agents             # show both approval settings
+rho bot approval agents posts off   # post there without asking
+rho bot approval agents posts on
+```
+
+**With it off, the message goes out before you see it.** The bot reads what other people write: recent channel messages, its shared memory, files and web pages. Any of it can mislead the bot, so it could post something wrong or private where you asked for something else. Everyone who can read the channel sees it, and Rho can't take it back. Leave it on for a channel with people you don't know.
+
+Only the question goes away. A post still needs a message you write in the private chat, one per prompt. Channel turns, queued messages, triggers, notifications and other sessions still can't post there, and Rho checks the channel and the people to notify as before. Changing the setting, either way, cancels a post that waits for your answer: ask again. It doesn't change [approval for work](#work).
+
 As with [other approvals](protocol.md), Rho trusts your frontend and operating system account. It blocks agent answers, not a program controlling your frontend or daemon socket.
 
 The bot uses the environment of your login shell. A provider key that is set only in `~/.zshrc` or `~/.bashrc` isn't there: sign in with `/login`, or set the key in `~/.zprofile` or `~/.profile`.
@@ -80,7 +92,7 @@ Each bot needs its own Discord app. The app must belong to you, not to a team. T
 | `Can ask` | It gets answers. |
 | `Can start work` | It gets answers and can request [work](#work). By default you approve each request. |
 
-You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session.
+You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session, or @ the bot from an account that can still start work there.
 
 An account you give access can learn what was said in the channel before.
 
@@ -99,6 +111,8 @@ The @s written while Rho was off count once it is back, up to the last 1,000 mes
 
 Each channel has one session that goes on from @ to @, and each @ gets a turn of its own, one after the other. The turn reads what was written in the channel since the bot last read there, with text files, up to the newest 64,000 bytes of the last 1,000 messages. An @ in a thread reads that thread and is answered there.
 
+The bot also sees images (PNG, JPEG, GIF or WebP) on those messages and on the one the @ replies to: up to 10 in a turn, each up to 32 MiB, made smaller if a side is longer than 1,568 pixels. A GIF is a still. When it can't be shown one, or the model takes no images, it is told why. Images stay in the conversation and count towards its cost; compacting it drops most of them. Of other files that aren't text, it gets the name and size.
+
 Most replies need no mention. To notify Matt without putting his name before John's answer, the bot can send `{"text":"John, thanks. @Matt, ready?","mention":["Matt"]}` with `message_channel`. Each whole `@Matt` becomes a mention. If two listed names overlap, the longer match wins. If the name is missing or cut off in a long reply, the mention goes at the start. Text alone never notifies anyone.
 
 In a channel, the bot can only:
@@ -110,7 +124,7 @@ In a channel, the bot can only:
 - change its [memory](#what-it-remembers)
 - ask you for [work](#work), if whoever @ed it can start work
 
-It has no shell, no web and no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
+It can also use the web, if you [allow it](#web-access) for that channel. It has no shell and no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
 
 A person always hears back, if only by a reaction where no words are needed. `No answer.` means the bot had nothing to say. `Couldn't answer.` means the turn failed, and its session or Rho's log says why.
 
@@ -153,6 +167,37 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 - While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
 - The bot can't look at pictures there.
 
+## Web access
+
+```bash
+rho bot web agents       # show it
+rho bot web agents on    # let the bot use the web in this channel
+rho bot web agents off
+```
+
+It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. With it on, the bot can search and read public pages there without asking you. Turning it off counts at once, even during an answer, but a call already under way finishes, which can hold several searches or pages. What it read stays in the conversation.
+
+**What it risks**
+
+- **A page can try to steer the bot.** It may tell it to change its memory, ask for work, or post something. The bot's memory counts in your private chat too.
+- **What the bot can read can get out.** Text from shared folders, its memory or the channel can end up in a search or a web address, where the search service and the site see it.
+- **It costs you money or quota.** Everyone who can ask there can cause searches, and Rho sets no limit on them.
+
+**What Rho enforces**
+
+- Only the owner's setting turns it on, and only while the person who asked still has access.
+- The bot opens only `http` and `https` pages. It reads no files, folders or videos this way, and clones no repositories.
+- It isn't signed in anywhere as you. From GitHub it reads only what is public.
+- It can't open [private or local addresses](/tools-workspace/web-access#network-safety), also not by a name that leads to one or a redirect. If you set `RHO_SSRF_ALLOW_RANGES`, those addresses are open to it too. An address of this machine that is public isn't recognized as local.
+
+**What the bot is only told**
+
+It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders hold anything that must not get out, and keep [approval for work](#work) on.
+
+Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
+
+Pages and search results are kept in `~/.rho/web-access` on your machine. Deleting the channel or the bot doesn't delete them.
+
 ## Message an existing lead
 
 In your own terminal, choose one existing local lead by its full session ID. This doesn't share any files or give the channel access to that session.
@@ -169,24 +214,36 @@ With `work` access, mention the bot directly in a new text message: “@Pip, ple
 
 Each bot has its own designation and approvals, even in the same Discord channel. With a single bot you can omit `--id`. As with other Rho approvals, Rho trusts the frontend and operating system account. Private approval blocks agent answers, but it does not verify a human at the keyboard.
 
-When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions. The channel gets no lead output. Changing or removing the destination or withdrawing work access cancels pending requests. If Rho stops during delivery, it won't resend an uncertain message. Check with the lead before asking again.
+When approval is required, check the bot's private Rho chat for the bot ID, Discord account, channel, local lead ID, original request and full proposed task. Allow once to send just the proposed task, or deny it. Forwarding doesn't approve any further action. The lead keeps its existing permissions.
+
+**The lead can send one reply to each message.** It does so on purpose, with a `reply` action that only the lead has, and the bot then posts about it in the channel in its own words. Nothing else the lead writes goes there, whoever it writes to. It can reply after work it handed to other sessions is done, and after Rho restarted. Rho tells the lead that other people read it, so that it leaves out anything private, but nothing checks that: designate only a lead you trust with this.
+
+If the lead never replies, the channel hears nothing more, also when the lead failed. Rho doesn't remind it. A channel keeps its newest 20 messages to the lead that have no reply yet; a reply to an older one is refused. So is one after you change or remove the lead. Messages approved before this version are only delivered.
+
+Changing or removing the destination or withdrawing work access cancels pending requests. If Rho stops during delivery, it won't resend an uncertain message. Check with the lead before asking again.
 
 ## Work
 
 A person with **Can start work** can mention the bot directly in a new message. The bot uses one tool, `start_work`, with a task and exactly one destination:
 
 - A `folder` starts new work in a Git project the bot can read for that channel. Use the repository root, not a submodule, linked worktree or lead's notes.
-- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The channel gets no result from the lead.
+- `target: "lead"` sends the proposed context to the [designated lead](#message-an-existing-lead). The bot is told if the lead replies, and posts about it.
 
-**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. In the terminal, press `Tab` in `rho bot chat` to review it. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
+**Require approval for work requests** is on by default for each bot and channel, including existing and newly linked channels. The bot asks in its private chat before starting a session or sending the task to the lead. `rho bot approval agents work off` turns that off, and `rho bot approval agents` shows it. In the terminal, press `Tab` in `rho bot chat` to review a request. Check the original message, sender, channel, destination and complete task. Approve just that request or refuse it.
 
 Rho captures the original message when you send it. **Editing or deleting the Discord message does not withdraw the request.** The original is shown for comparison. The proposed task is the text sent to the worker or lead, not the original message.
 
 **Work on a linked machine always asks for approval**, even when the setting is off. Turn it off only if everyone with **Can start work** in that channel may start local work or message the designated lead without that first question. Someone taking over their Discord account can do the same. Changing the setting doesn't grant anyone work access, share folders, choose a lead or approve a Discord post. It cancels pending requests rather than granting them retroactively.
 
-New work runs in a new worktree in **Supervised** mode even if your private chat defaults to Bypass. Writes and commands still need their own approval in the worker session. Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
+New work runs in a new worktree in [**Auto**](/configuration/permissions#auto), whoever asked and whatever mode your own sessions default to: a classifier model reviews commands and other risky steps instead of you. A denied step fails and the work goes on. You don't have to be there: where another Auto session would [wait for you](/configuration/permissions#auto), after three denials in a row or twenty in all, a step of the work is denied and told that nobody is there, so it can do without it or say in its last message what it couldn't do. A question that no fallback would answer in time is declined the same way. After twenty denials every step that needs approval is denied, and the third such step ends the work. Once you write in its session, approvals and questions wait for you again. Work on a linked machine still waits for you there, and so does a session that the work starts itself.
 
-Other people in the channel can read a new worker's outcome. Private information can get out with it. If you write in that session yourself, the bot announces that you took over and hears no more of it.
+Work runs in **Supervised** instead, where writes and commands wait for your approval, if Auto can't run: you set no permission classifier model, or you chose another runtime than Rho's own for the sessions your private chat starts. On a linked machine, that machine's classifier model counts, and work also runs in Supervised if its default mode, or the most it lets this machine use, is stricter than Auto. A linked machine before Rho 3.37 whose sessions default to Bypass doesn't say whether it has a classifier model, so work there runs in Supervised until you update it. One that says Auto without a classifier model can't do the work: its risky steps are denied. The approval names the mode. The work can start, prompt or steer other sessions only in that mode or a stricter one, even after you write in its session yourself. No work starts while you have chosen Plan for the sessions your private chat starts. If Plan is only your default mode, no local work starts, but a linked machine goes by its own.
+
+Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
+
+Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
+
+Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there. The bot can't stop work on a linked machine: stop it in its session. It still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Its background commands, agents and pull request watches end too, and so do the triggers it added. Triggers you added stay, but their runs may wait until you next write in the session. Workflows and other sessions it started go on: stop those yourself.
 
 ## What it remembers
 
@@ -213,7 +270,7 @@ Each says what it deletes and asks first; `--yes` skips the question.
 | `rho bot rm discord` | that for every channel, and the token | the private chat and the memory |
 | `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
 
-Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+Sessions the bot started and [web pages it read](#web-access) stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
 ## Your duties
 
@@ -240,6 +297,7 @@ rho bot channel
 rho bot channel add agents
 rho bot access agents john ask
 rho bot can-read agents ~/code/shop
+rho bot web agents on
 rho bot --json
 ```
 
@@ -247,6 +305,6 @@ rho bot --json
 
 ### In an agent's shell
 
-There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval or web access, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
 
 It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.

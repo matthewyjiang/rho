@@ -5098,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.36.0"
+version = "1.37.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5166,7 +5166,7 @@ dependencies = [
 
 [[package]]
 name = "rho-sdk"
-version = "6.12.0"
+version = "6.13.0"
 dependencies = [
  "chrono",
  "pretty_assertions",
