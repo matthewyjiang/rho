@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Rho 3 is out.** Sessions now keep running after you quit the TUI or close your editor. Upgrading from Rho 2? Read [Upgrading to Rho 3](https://matthewyjiang.github.io/rho/upgrading-to-3) first.
 
-Rho is a fast Rust agent harness with a small footprint and opinionated defaults.
+Rho is a lightning-fast home for your coding agents, written in Rust. Run as many as you like, across all your machines and with any model, from the terminal, the [desktop app](https://github.com/matthewyjiang/rho-ui) or [Discord](https://matthewyjiang.github.io/rho/bot).
 
 [![Rho terminal UI showing a request-ID middleware edit with read, edit, and test tool cards](docs/assets/rho-ui-demo.svg)](https://matthewyjiang.github.io/rho/interactive-tui)
 

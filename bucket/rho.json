@@ -1,6 +1,6 @@
 {
   "version": "3.36.0",
-  "description": "A fast Rust agent harness with a small footprint and opinionated defaults.",
+  "description": "Lightning-fast coding agents, on all your machines, with any model.",
   "homepage": "https://github.com/matthewyjiang/rho",
   "license": "MIT",
   "architecture": {

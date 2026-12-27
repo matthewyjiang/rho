@@ -2,7 +2,7 @@
 title: Getting started
 ---
 
-Rho is a fast Rust agent harness. Use it for an interactive coding session or a one-shot terminal prompt.
+Rho is a lightning-fast home for your coding agents, written in Rust. Run as many as you like, across all your machines and with any model, from the terminal, the desktop app or Discord.
 
 ## Install and sign in
 

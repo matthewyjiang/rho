@@ -12,7 +12,7 @@ Primary readers of the docs site are developers evaluating Rho for the first tim
 
 ## Product Purpose
 
-Rho is a fast Rust agent harness with a small footprint and opinionated defaults. It gives developers a terminal-native agent UI, one-shot automation CLI, and deterministic workflows.
+Rho is a lightning-fast home for your coding agents, written in Rust. Run as many as you like, across all your machines and with any model, from the terminal, the desktop app or Discord. It gives developers a terminal-native agent UI, one-shot automation CLI, and deterministic workflows.
 
 Success for the docs site: a visitor understands what Rho is, can install and run it quickly, and can find the right guide (TUI, CLI, workflows, config, SDK) without marketing noise.
 
