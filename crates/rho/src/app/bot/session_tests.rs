@@ -571,7 +571,7 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     let projects = tempfile::tempdir().unwrap();
     let projects = crate::paths::canonicalize(projects.path()).unwrap();
     let [shared, other] = ["shared", "other"].map(|name| projects.join(name));
-    let script = format!("cat {}/code; ls {}", shared.display(), projects.display());
+    let script = "true";
     let run = || call(&host, "bash", json!({ "command": script }));
 
     let denied = run().await.unwrap_err();

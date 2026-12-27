@@ -13,35 +13,13 @@ use std::{
 
 use tokio::process::Command;
 
-use super::{Limits, Request, HELPER};
+use super::{Limits, Request};
 
 /// How often it looks at the processes, which took up to 8.4 ms.
 const LOOK: Duration = Duration::from_millis(50);
 
-/// A folder of the command's own, on the disk.
-pub(super) fn scratch() -> PathBuf {
-    // macOS names it by where its links lead.
-    let folder = std::env::temp_dir();
-    let folder = folder.canonicalize().unwrap_or(folder);
-    folder.join(format!("rho-sandbox-{}", uuid::Uuid::new_v4()))
-}
-
-/// Deletes it whatever the command did to it. Follows no links.
-pub(super) fn clean_up(scratch: &Path) {
-    if scratch.exists() {
-        let script = r#"chflags -RP 0 "$0"; chmod -RP u+rwx "$0"; rm -rf "$0""#;
-        let mut shell = process::Command::new("/bin/sh");
-        let _ = shell.args(["-c", script]).arg(scratch).output();
-    }
-}
-
-/// Starts the helper behind a shell. Rho kills only that, and the helper then
-/// ends the command, which would go on without it.
-pub(super) fn helper(_limits: Limits) -> std::io::Result<Command> {
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", r#"{ "$0" "$1" <&3 3<&- & } 3<&0; wait $!"#]);
-    command.arg(std::env::current_exe()?).arg(HELPER);
-    Ok(command)
+pub(super) fn shell(_limits: Limits) -> std::io::Result<Command> {
+    Ok(Command::new("/bin/sh"))
 }
 
 pub(super) fn explained(error: String) -> String {
@@ -50,7 +28,8 @@ pub(super) fn explained(error: String) -> String {
 
 pub(super) struct Watch {
     limits: Limits,
-    scratch: PathBuf,
+    /// The command's own folder, on the disk.
+    pub(super) scratch: PathBuf,
     looked: Instant,
 }
 
@@ -61,11 +40,14 @@ impl Watch {
             rlim_cur: request.limits.memory_bytes(),
             rlim_max: request.limits.memory_bytes(),
         };
-        // SAFETY: `file` is a limit, and setsid has no preconditions.
-        if unsafe { libc::setsid() == -1 || libc::setrlimit(libc::RLIMIT_FSIZE, &file) != 0 } {
+        // SAFETY: `file` is a limit.
+        if unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &file) != 0 } {
             return Err("macOS can't limit it".into());
         }
-        let scratch = request.scratch.clone();
+        // macOS names it by where its links lead.
+        let folder = std::env::temp_dir().canonicalize();
+        let folder = folder.map_err(|error| error.to_string())?;
+        let scratch = folder.join(format!("rho-sandbox-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&scratch).map_err(|error| error.to_string())?;
         let watch = Self {
             limits: request.limits,
@@ -89,9 +71,9 @@ impl Watch {
         self.looked = Instant::now();
         let limits = self.limits;
         Ok(if memory > limits.memory_bytes() {
-            Some(limits.memory_reached())
+            Some(format!("{} MiB of memory", limits.memory_mib))
         } else if tasks > limits.tasks {
-            Some(limits.tasks_reached())
+            Some(format!("{} processes at once", limits.tasks))
         } else {
             None
         })
@@ -110,17 +92,23 @@ impl Watch {
         if count <= 0 {
             return Err("macOS can't list its processes, so nothing limits them".into());
         }
-        let scratch = CString::new(self.scratch.as_os_str().as_bytes()).unwrap_or_default();
+        let path = |path: &Path| CString::new(path.as_os_str().as_bytes()).unwrap_or_default();
+        let scratch = path(&self.scratch);
+        let beside = path(&self.scratch.with_extension("beside"));
         let (mut tasks, mut memory) = (0, 0);
         for pid in pids.into_iter().take(count as usize) {
             // One is the command's, whatever session or parent it gave itself,
-            // if its sandbox lets it write to the command's folder.
+            // if its sandbox lets it write to the command's folder and not to
+            // one beside that, as other programs' sandboxes may.
             // SAFETY: the strings end in a zero, the filter takes a path, and
             // `used` is plain numbers, which this version of the call fills in.
             unsafe {
+                let may_write = |path: &CString| {
+                    sandbox_check(pid, c"file-write-data".as_ptr(), BY_PATH, path.as_ptr()) == 0
+                };
                 if sandbox_check(pid, std::ptr::null(), 0) == 1
-                    && sandbox_check(pid, c"file-write-data".as_ptr(), BY_PATH, scratch.as_ptr())
-                        == 0
+                    && may_write(&scratch)
+                    && !may_write(&beside)
                 {
                     let mut used: libc::rusage_info_v0 = std::mem::zeroed();
                     libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, (&raw mut used).cast());
@@ -134,8 +122,11 @@ impl Watch {
 }
 
 impl Drop for Watch {
+    /// Deletes the folder whatever the command did to it. Follows no links.
     fn drop(&mut self) {
-        clean_up(&self.scratch);
+        let script = r#"chflags -RP 0 "$0"; chmod -RP u+rwx "$0"; rm -rf "$0""#;
+        let mut shell = process::Command::new("/bin/sh");
+        let _ = shell.args(["-c", script]).arg(&self.scratch).output();
     }
 }
 

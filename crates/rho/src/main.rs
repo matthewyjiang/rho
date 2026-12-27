@@ -4,13 +4,15 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use rho_coding_agent::{run, runtime, tools_lib, AutomationExit, AutomationInterrupted, Cli};
+use rho_coding_agent::{run, runtime, AutomationExit, AutomationInterrupted, Cli};
 
 fn main() -> ExitCode {
     // Before the runtime, whose threads would count in the command's limits.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if std::env::args_os().nth(1).as_deref() == Some(tools_lib::sandbox::HELPER.as_ref()) {
-        return tools_lib::sandbox::helper().into();
+    use rho_coding_agent::tools_lib::sandbox;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if std::env::args_os().nth(1).as_deref() == Some(sandbox::HELPER.as_ref()) {
+        return sandbox::helper().into();
     }
     rho_providers::set_rho_version(env!("CARGO_PKG_VERSION"))
         .expect("provider version must be configured before provider initialization");

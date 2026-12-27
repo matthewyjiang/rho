@@ -7,34 +7,39 @@ use std::{
 
 use tokio::process::Command;
 
-use super::{Limits, Request, HELPER};
+use super::{Limits, Request};
 
-/// The sandbox's own, in memory.
-pub(super) fn scratch() -> PathBuf {
-    "/tmp".into()
-}
-
-pub(super) fn clean_up(_scratch: &Path) {}
-
-/// Starts the helper in a scope with `limits`.
-pub(super) fn helper(limits: Limits) -> std::io::Result<Command> {
-    let mut command = Command::new("/usr/bin/systemd-run");
+/// A shell in a scope with `limits`.
+pub(super) fn shell(limits: Limits) -> std::io::Result<Command> {
+    const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
+    if !Path::new(SYSTEMD_RUN).exists() {
+        let why = format!("the sandbox needs {SYSTEMD_RUN}, which is part of systemd");
+        return Err(std::io::Error::other(why));
+    }
+    let mut command = Command::new(SYSTEMD_RUN);
     command
         .args(["--user", "--scope", "--quiet", "--collect"])
         .arg("--description=A command that Rho runs in a sandbox")
         .arg(format!("--property=MemoryMax={}", limits.memory_bytes()))
         .arg("--property=MemorySwapMax=0")
         .arg(format!("--property=TasksMax={}", limits.tasks))
-        // This program, also once an upgrade replaced its file.
-        .arg(format!("/proc/{}/exe", std::process::id()))
-        .arg(HELPER);
+        // Should the helper not end it.
+        .arg(format!(
+            "--property=RuntimeMaxSec={}",
+            limits.time.as_secs() + 10
+        ))
+        .arg("/bin/sh");
     Ok(command)
 }
 
 /// `error`, by which MXC couldn't build the sandbox, for the machine's owner.
 pub(super) fn explained(error: String) -> String {
     let restricted = fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns");
-    if error.contains("not permitted") && restricted.is_ok_and(|set| set.trim() == "1") {
+    // Later versions have the profile that lets it, and the error doesn't tell.
+    if restricted.is_ok_and(|set| set.trim() == "1")
+        && Path::new("/usr/bin/bwrap").exists()
+        && !Path::new("/etc/apparmor.d/bwrap-userns-restrict").exists()
+    {
         "Ubuntu keeps bubblewrap from building the sandbox here, and \
          https://matthewyjiang.github.io/rho/bot#ubuntu-2404 says how its owner can allow it"
             .into()
@@ -49,6 +54,8 @@ const SCORE: &str = "/proc/self/oom_score_adj";
 
 pub(super) struct Watch {
     limits: Limits,
+    /// The command's own folder, in memory.
+    pub(super) scratch: PathBuf,
     group: PathBuf,
     score: String,
 }
@@ -71,6 +78,7 @@ impl Watch {
         fs::write(SCORE, "1000").map_err(|error| error.to_string())?;
         Ok(Self {
             limits,
+            scratch: "/tmp".into(),
             group,
             score,
         })
@@ -93,8 +101,17 @@ impl Watch {
             let mut counts = counts.lines().filter_map(|line| line.strip_prefix(name));
             counts.any(|count| count != "0")
         };
-        let limits = self.limits;
-        (happened("memory.events", "oom_kill ").then(|| limits.memory_reached()))
-            .or_else(|| happened("pids.events", "max ").then(|| limits.tasks_reached()))
+        let Limits {
+            memory_mib, tasks, ..
+        } = self.limits;
+        if happened("memory.events", "oom_kill ") {
+            Some(format!(
+                "{memory_mib} MiB of memory, with the files it wrote"
+            ))
+        } else if happened("pids.events", "max ") {
+            Some(format!("{tasks} processes and threads at once"))
+        } else {
+            None
+        }
     }
 }

@@ -48,23 +48,16 @@ use crate::{
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Limits {
     time: Duration,
-    /// What it writes counts too, or has as much again where that is on a disk.
+    /// On Linux what it writes counts too. On macOS, where that is on the disk,
+    /// each file can be as large.
     memory_mib: u64,
-    /// Processes and threads at once.
+    /// Processes at once, on Linux with their threads.
     tasks: u32,
 }
 
 impl Limits {
     fn memory_bytes(self) -> u64 {
         self.memory_mib << 20
-    }
-
-    fn memory_reached(self) -> String {
-        format!("{} MiB of memory, with the files it wrote", self.memory_mib)
-    }
-
-    fn tasks_reached(self) -> String {
-        format!("{} processes and threads at once", self.tasks)
     }
 }
 
@@ -133,8 +126,8 @@ pub async fn unavailable() -> Option<String> {
     match checked {
         Ok(run) if !run.is_failure() => None,
         Ok(run) => {
-            let said = run.data().map(|outcome| outcome.stderr.trim());
-            let why = said.filter(|said| !said.is_empty());
+            // The last line is the helper's. `bwrap` may have said more before.
+            let why = run.data().and_then(|ran| ran.stderr.trim().lines().last());
             Some(why.unwrap_or(run.text().trim()).to_owned())
         }
         Err(error) => Some(error.to_string()),
@@ -155,7 +148,6 @@ async fn run_within(
         command: command.to_owned(),
         projects,
         limits,
-        scratch: limits::scratch(),
     };
     let (helper, rho_is_there) = start(&request)?;
     let output = ProcessOutputLimits::new(max_output_bytes, Some(limits.time));
@@ -168,8 +160,6 @@ async fn run_within(
     )
     .await;
     drop(rho_is_there);
-    // The helper has done it, unless something ended that.
-    limits::clean_up(&request.scratch);
     ran
 }
 
@@ -179,20 +169,31 @@ fn start(request: &Request) -> Result<(Command, impl Sized), AppToolError> {
     let mut line = serde_json::to_vec(request).map_err(not_run)?;
     line.push(b'\n');
     let (input, mut rho) = std::io::pipe()?;
-    let mut helper = limits::helper(request.limits)?;
+    // Rho's own program, also once an upgrade replaced its file.
+    let program = if cfg!(target_os = "linux") {
+        format!("/proc/{}/exe", std::process::id()).into()
+    } else {
+        std::env::current_exe()?
+    };
+    let mut helper = limits::shell(request.limits)?;
+    // Rho kills only the shell, and the helper then ends the command, which
+    // could go on without it. systemd may send SIGTERM to both once the memory
+    // ran out, which the helper has to say yet.
+    let script = r#"trap "" TERM; { "$0" "$1" <&3 3<&- & } 3<&0; wait $!"#;
+    helper.args(["-c", script]);
+    helper.arg(program).arg(HELPER);
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     let user = unsafe { libc::geteuid() };
     helper
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", std::env::temp_dir())
         .env("XDG_RUNTIME_DIR", format!("/run/user/{user}"))
         .current_dir("/")
         .stdin(Stdio::from(input))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(test)]
-    helper.env("RUST_TEST_NOCAPTURE", "1");
     // On a thread, as it may not fit the pipe. The pipe's end is what that
     // returns, so it closes with the thread's handle.
     let rho = std::thread::spawn(move || rho.write_all(&line).map(|()| rho));
@@ -209,8 +210,6 @@ struct Request {
     command: String,
     projects: Vec<Project>,
     limits: Limits,
-    /// Where the command starts, and all it can write to.
-    scratch: PathBuf,
 }
 
 /// A Git project, and what of its Git data a command gets.

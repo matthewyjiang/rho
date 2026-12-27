@@ -44,6 +44,8 @@ tools=$(xcode-select -p 2>/dev/null) && PATH=$tools/usr/bin:$PATH
 
 command=$1
 shift
+# Or a project from `/tmp` could already have its Git data here.
+cd "$(mktemp -d)" || exit
 for project; do
     data=$project/.git
     name=${project##*/}

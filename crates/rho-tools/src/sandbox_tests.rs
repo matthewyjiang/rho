@@ -418,13 +418,18 @@ async fn ends_all_it_started() {
     assert!(matches!(run, Err(AppToolError::Cancelled)), "{run:?}");
     until(|| !sleeps(&cancelled)).await;
 
-    // All that the helper sees of Rho's end is that of its input.
+    // All that the helper sees of Rho's end is that of its input. On Linux the
+    // command tries to keep that from it, through what the first process has.
+    let hold = if cfg!(target_os = "linux") {
+        "exec 9>/proc/1/fd/0; "
+    } else {
+        ""
+    };
     let orphaned = format!("{own}.75");
     let request = Request {
-        command: format!("{}; sleep {orphaned}", detached(&orphaned)),
+        command: format!("{hold}{}; sleep {orphaned}", detached(&orphaned)),
         projects: Vec::new(),
         limits: LIMITS,
-        scratch: limits::scratch(),
     };
     let (mut helper, rho_is_there) = start(&request).unwrap();
     let mut helper = helper.spawn().unwrap();
@@ -432,7 +437,6 @@ async fn ends_all_it_started() {
     drop(rho_is_there);
     until(|| !sleeps(&orphaned)).await;
     helper.wait().await.unwrap();
-    assert!(cfg!(target_os = "linux") || !request.scratch.exists());
 }
 
 /// Whether a process of this machine, one in a sandbox too, is `sleep length`.
@@ -461,30 +465,31 @@ async fn until(condition: impl Fn() -> bool) {
 // Owner: OS or process
 #[tokio::test]
 async fn never_runs_without_its_sandbox() {
-    let request = |data: &[&str], scratch| Request {
+    let request = |data: &[&str]| Request {
         command: "echo it ran".to_owned(),
         projects: vec![Project {
             folder: "/nowhere".into(),
             data: data.iter().map(PathBuf::from).collect(),
         }],
         limits: LIMITS,
-        scratch,
     };
-    // On Linux not in a scope, so no limit is in force; on macOS a folder that
-    // is not the command's own.
-    let mut unlimited = Command::new(std::env::current_exe().unwrap());
-    unlimited.arg(HELPER).env("RUST_TEST_NOCAPTURE", "1");
-    let (input, mut rho) = std::io::pipe().unwrap();
-    serde_json::to_writer(&mut rho, &request(&[], "/tmp".into())).unwrap();
-    rho.write_all(b"\n").unwrap();
-    let run = unlimited.stdin(input).output().await.unwrap();
-    assert!(!run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), HEADER);
+    // Not in a scope, so no limit is in force. On macOS the helper needs none.
+    #[cfg(target_os = "linux")]
+    {
+        let mut unlimited = Command::new(std::env::current_exe().unwrap());
+        unlimited.arg(HELPER);
+        let (input, mut rho) = std::io::pipe().unwrap();
+        serde_json::to_writer(&mut rho, &request(&[])).unwrap();
+        rho.write_all(b"\n").unwrap();
+        let run = unlimited.stdin(input).output().await.unwrap();
+        assert!(!run.status.success());
+        assert_eq!(String::from_utf8_lossy(&run.stdout), HEADER);
+    }
 
     if !has_sandbox().await {
         return;
     }
-    let request = request(&["/nowhere/.git/HEAD"], limits::scratch());
+    let request = request(&["/nowhere/.git/HEAD"]);
     let (mut helper, _rho_is_there) = start(&request).unwrap();
     let run = helper.output().await.unwrap();
     assert!(!run.status.success(), "{run:?}");

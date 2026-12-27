@@ -254,7 +254,7 @@ Some projects can't be checked out: linked worktrees, submodules, repositories w
 
 What a command prints can end up in the channel and, with [web access](#web-access) on too, in a search or a web address. A flaw in the system's kernel or in the sandbox could let a command out, so leave it off in a channel with people you don't trust.
 
-Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc), which sends nothing to Microsoft here. A second Rho process runs beside each command and ends it when Rho ends. On macOS, if something kills only that process, the command can go on without limits until it ends by itself.
+Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc), which sends nothing to Microsoft here. A second Rho process runs beside each command and ends it when Rho ends. On macOS, if something kills only that process, the command can go on without limits until it ends by itself, and its folder stays in your temporary folder.
 
 | | Needs |
 |---|---|
