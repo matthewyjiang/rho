@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::SystemTime,
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -341,6 +345,37 @@ async fn one_turn_wakes_an_idle_starter_for_the_turns_it_started() {
     }
 }
 
+// Covers: a starter hears of a turn's end only once the end is on disk, and so
+// do the session's clients. Told before, a daemon killed right then has the
+// next one tell it again, as an interruption, and the answer is gone from the
+// job. With the end shown before, a starter that waits on the session goes on
+// without the notice, which then wakes it for a turn of its own.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_starter_hears_of_an_end_once_it_is_saved() {
+    let fixture = Fixture::unwatched().await;
+    let child = fixture.session().await;
+    prompt_from(&fixture.sessions, fixture.inbox(), &child)
+        .await
+        .expect("the prompt starts a turn");
+    let told_as_it_waits = Arc::new(Mutex::new(Vec::new()));
+    let (seen, starter) = (Arc::clone(&told_as_it_waits), Arc::clone(&fixture.starter));
+    let (jobs, watched) = (Arc::downgrade(&fixture.sessions.jobs), Arc::clone(&child));
+    fixture.sessions.jobs.on_wait(move |waits| {
+        let job = jobs.upgrade().and_then(|jobs| jobs.get(&watched.job));
+        if job.is_some_and(|job| job.id == *waits && !job.state.in_progress()) {
+            let shows_the_turn = watched.feed.live().turn_elapsed_ms.is_some();
+            let told = inbox(&starter).has_notices();
+            seen.lock().unwrap().push((told, shows_the_turn));
+        }
+    });
+
+    cancel(&fixture.sessions, &child).await;
+
+    assert_eq!(*told_as_it_waits.lock().unwrap(), [(false, true)]);
+    assert_eq!(fixture.inbox().take().notices, [ended(&child)]);
+}
+
 /// Which key a case's prompt carries.
 #[derive(Clone, Copy, Debug)]
 enum Key {
@@ -599,7 +634,8 @@ async fn a_starter_that_joins_a_persons_turn_holds_none_of_its_questions() {
 // Covers: a session here reports to a session of a linked machine, which
 // joins its turn after it reported: the session owes another report. A miss
 // lets the earlier report settle the follow-up, so its starter never hears
-// that the session stopped without answering it.
+// that the session stopped without answering it. It is on disk before the
+// message is answered, or a daemon killed then forgets it.
 // Owner: daemon steer, a linked starter's follow-up.
 #[tokio::test]
 async fn a_linked_starters_message_asks_a_reporting_session_for_more() {
@@ -633,6 +669,13 @@ async fn a_linked_starters_message_asks_a_reporting_session_for_more() {
         sender: Some(starter.clone()),
     };
 
+    let owed_as_it_waits = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&owed_as_it_waits);
+    let jobs = Arc::downgrade(&fixture.sessions.jobs);
+    fixture.sessions.jobs.on_wait(move |job| {
+        *seen.lock().unwrap() = jobs.upgrade().and_then(|jobs| jobs.word_of(job));
+    });
+
     join(&fixture.sessions, steer_query(&worker), Some(&limit)).await;
 
     let owes = OwedWord {
@@ -642,9 +685,10 @@ async fn a_linked_starters_message_asks_a_reporting_session_for_more() {
     assert_eq!(
         (
             fixture.sessions.jobs.word_of(&worker.job),
+            owed_as_it_waits.lock().unwrap().clone(),
             report.before_ask()
         ),
-        (Some(owes), 1)
+        (Some(owes.clone()), Some(owes), 1)
     );
 }
 

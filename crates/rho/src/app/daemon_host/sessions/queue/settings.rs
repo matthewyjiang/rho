@@ -143,6 +143,7 @@ impl Queue {
 
     /// The settings the last daemon left, once.
     fn take_left(&self) -> Vec<Arc<SessionChange>> {
+        let _saving = self.saving();
         let mut state = self.lock();
         let left = std::mem::take(&mut state.settings_left);
         state.settings[..left].to_vec()

@@ -192,7 +192,13 @@ impl DaemonView {
         }
         match start {
             Some(PromptStart::Began) => self.began(),
-            Some(start @ PromptStart::Ended(_)) => self.tell_start(start),
+            Some(start @ PromptStart::Ended(_)) => {
+                // Told here, its sender is owed no notice: a later daemon is to know.
+                if *self.start.borrow() == PromptStart::Pending {
+                    self.session.jobs.wait_saved(&self.session.job);
+                }
+                self.tell_start(start);
+            }
             Some(PromptStart::Pending) | None => {}
         }
         self.session.look_at_queue();
@@ -235,6 +241,9 @@ impl DaemonView {
     /// until the turn told it how that went, or it would send a saved prompt
     /// again.
     pub(in crate::app::daemon_host::sessions) fn may_save_prompt(&self) -> bool {
+        // The turn's start is on disk before its message, or the wait for its
+        // begin takes in that save too, with the message unread meanwhile.
+        self.session.jobs.wait_saved(&self.session.job);
         // In this order, so a request that sees the stop sees the save too.
         self.message.saves();
         !self.stopping.is_cancelled()
@@ -298,10 +307,14 @@ impl DaemonView {
     /// in the session's queue, saved before the request hears yes. Once
     /// accepted, it stays so.
     ///
+    /// The session that sent it is owed the turn's end, which only the job's
+    /// record says: on disk before the yes too.
+    ///
     /// Decided under the turn lock, so a stop either came first, and the
     /// prompt is refused, or finds it in the queue and holds it; and under
     /// the watch's lock, so the request and the turn agree on the answer.
     pub(in crate::app::daemon_host::sessions) fn accept(&mut self) -> Result<(), NotAccepted> {
+        self.session.jobs.wait_saved(&self.session.job);
         let turn = self.session.turn();
         if *self.start.borrow() == PromptStart::Began {
             return Ok(());

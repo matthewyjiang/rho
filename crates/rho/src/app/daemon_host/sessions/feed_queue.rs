@@ -5,18 +5,17 @@ use rho_protocol as wire;
 use super::Feed;
 
 impl Feed {
-    /// Runs `change`, which returns what waits in the session's queue after
-    /// it, and tells attached clients that, unless they know it. Under the
-    /// feed's lock, as [`Self::publish_change`].
-    pub(in crate::app::daemon_host::sessions) fn update_queue<T>(
+    /// Tells attached clients what waits in the session's queue, which
+    /// `listed` reads under the feed's lock, so the last change is told last,
+    /// unless they know it.
+    pub(in crate::app::daemon_host::sessions) fn update_queue(
         &self,
-        change: impl FnOnce() -> (T, wire::SessionQueue),
-    ) -> T {
+        listed: impl FnOnce() -> wire::SessionQueue,
+    ) {
         let mut state = self.state();
-        let (changed, queue) = change();
+        let queue = listed();
         if state.queue != queue {
             state.push(wire::SessionEvent::Queue(Box::new(queue)));
         }
-        changed
     }
 }

@@ -359,6 +359,9 @@ impl JobRegistry {
         if changed {
             persist(&self.store, record);
         }
+        drop(jobs);
+        // A linked machine is sent the notice right after.
+        self.wait_saved(id);
     }
 
     /// The session job `id`'s last turn tells of its end, if one does.

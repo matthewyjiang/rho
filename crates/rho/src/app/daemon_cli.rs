@@ -621,9 +621,12 @@ async fn run_foreground(
     // it what the daemon listens for stops on. A successor that started
     // before then could find that still taken.
     let _ = signal_task.await;
+    host.save_job_records();
     let ended = match (served, shutdown.ending(), executable) {
         (Served::Restarting(restarting), Ending::Restart, Some(executable)) if drained => {
             crate::program_run::stop_all().await;
+            // What changed meanwhile: the re-executed daemon reads it.
+            host.save_job_records();
             let args = |handoff| rerun_args(unload_idle_after, handoff);
             restarting
                 .relaunch(&executable, network, args)

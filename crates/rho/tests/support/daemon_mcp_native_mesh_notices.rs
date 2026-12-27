@@ -400,6 +400,7 @@ async fn a_restart_of_the_other_machine_tells_the_starter_its_turn_was_interrupt
     let mut linked = Linked::start(rho_protocol::LinkGrant::default()).await;
     let lead = session_on_a(&linked).await;
     let worker = start_on_b(&linked, &lead, None, script(&[vec![blocked("go")]])).await;
+    began_on_b(&linked, &lead, &worker).await;
 
     linked.b_client = restart(&linked.b).await;
     let notices = heard(&linked, &lead, 1).await;

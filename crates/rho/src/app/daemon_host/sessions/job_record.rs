@@ -38,8 +38,32 @@ impl SessionJobRecord {
         }
     }
 
-    /// Records the job in `jobs` as the one of `session`'s turns, which
-    /// open as `opening` says, refusing it when the registry no longer agrees, as
+    /// The job as it opens, saved in `jobs` if it is new, so [`Self::claim`]
+    /// waits for no disk.
+    pub(super) fn saved(self, jobs: &JobRegistry, opening: &JobOpening) -> Result<Self, RpcError> {
+        let Self::Register(record) = self else {
+            return Ok(self);
+        };
+        let record = JobRecord {
+            agent: Some(opening.agent.clone()),
+            title: opening.title.clone(),
+            reports_to: opening.reports_to.clone(),
+            subagent_of: opening.subagent_of.clone(),
+            opening: Some(opening.opening.clone()),
+            ..record
+        };
+        jobs.save_new(&record).map_err(|error| match error {
+            RegisterError::Closed => stopping(),
+            RegisterError::Io(error) => RpcError::new(
+                ErrorCode::InternalError,
+                format!("could not record the session's job: {error}"),
+            ),
+        })?;
+        Ok(Self::Register(record))
+    }
+
+    /// Records the job, which [`Self::saved`] saved, in `jobs` as the one of
+    /// `session`'s turns, which open as `opening` says, refusing it when the registry no longer agrees, as
     /// when another job began writing the session while it reopened
     /// (#1661).
     pub(super) fn claim(
@@ -56,24 +80,8 @@ impl SessionJobRecord {
             opening,
         } = opening;
         match (self, jobs.session_job(session)) {
-            (Self::Register(record), SessionJob::New) => {
-                let record = JobRecord {
-                    agent: Some(agent),
-                    title,
-                    reports_to,
-                    subagent_of,
-                    opening: Some(opening),
-                    ..record
-                };
-                jobs.register(record).map_err(|error| match error {
-                    // Stopping, or restarting for an upgrade.
-                    RegisterError::Closed => stopping(),
-                    RegisterError::Io(error) => RpcError::new(
-                        ErrorCode::InternalError,
-                        format!("could not record the session's job: {error}"),
-                    ),
-                })
-            }
+            // Stopping, or restarting for an upgrade.
+            (Self::Register(record), SessionJob::New) => jobs.add(record).map_err(|_| stopping()),
             (Self::Reuse(record), SessionJob::Last(last)) if last.id == record.id => {
                 // The session reopens with the grant its environment
                 // carries, held to the job's limit, so its record says the

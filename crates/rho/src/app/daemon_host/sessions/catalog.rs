@@ -381,8 +381,8 @@ impl Sessions {
         gone.push(id.clone());
         gone.sort();
         gone.dedup();
+        self.forget_sessions(&gone.iter().collect::<Vec<_>>());
         for gone in &gone {
-            self.forget_session(gone);
             for bot in self.bots.all() {
                 bot.forget_session(gone);
             }

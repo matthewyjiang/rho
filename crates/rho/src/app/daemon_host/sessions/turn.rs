@@ -551,6 +551,7 @@ pub(super) async fn restart_transcript(session: &LoadedSession, runtime: &Sessio
         moved.map(|moved| state_event(&moved))
     });
     drop(turn);
+    session.jobs.wait_saved(&session.job);
     session.cache_warm_conversation_moved();
     let unread = unread.then(|| wire::SessionEvent::Notice {
         text: "could not read the conversation's saved rows; the next turn still continues from it"
@@ -824,6 +825,8 @@ async fn run_daemon_turn(
     if matches!(start, TurnStart::Continue) {
         runtime.begin_delivery();
     }
+    // A daemon killed from here on has its successor tell of the cut turn.
+    view.session.jobs.wait_saved(&view.session.job);
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, start, config)).await?;
     Ok(match ended {
         TurnOutcome::Completed(run) => Ran::Completed(outcome::finished(&run)),

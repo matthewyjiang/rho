@@ -13,6 +13,7 @@
 
 use std::{
     collections::HashMap,
+    convert::Infallible,
     future::Future,
     io,
     path::{Path, PathBuf},
@@ -26,6 +27,7 @@ use tokio::sync::Notify;
 use super::{prompt_keys::KeyDigest, Sessions};
 use crate::{
     app::daemon_host::jobs::{JobRegistry, SessionJob},
+    blocking::in_place,
     session::SessionPersistence,
 };
 
@@ -73,6 +75,7 @@ impl Queues {
                     file: Some(QueueFile::of(&dir, &id)),
                     sessions: Weak::clone(&sessions),
                     state: Mutex::new(load::loaded(saved, last.as_ref())),
+                    saving: Mutex::default(),
                     moved: Notify::new(),
                 };
                 // Clears the mark to run on before anything runs.
@@ -102,6 +105,7 @@ impl Queues {
                 },
                 sessions: Weak::clone(&self.sessions),
                 state: Mutex::default(),
+                saving: Mutex::default(),
                 moved: Notify::new(),
             })
         });
@@ -183,11 +187,14 @@ impl Queues {
     }
 }
 
-/// One session's queue. Its lock is a leaf.
+/// One session's queue. Its locks are leaves, `saving` before `state`.
 pub(super) struct Queue {
     file: Option<QueueFile>,
     sessions: Weak<Sessions>,
     state: Mutex<State>,
+    /// Held by a change until the disk has it, so that `state`, which the
+    /// daemon's lists read, waits for no disk.
+    saving: Mutex<()>,
     /// Told as it changes, and whenever its next message may start.
     moved: Notify,
 }
@@ -284,6 +291,7 @@ impl Queue {
             file: None,
             sessions: Weak::new(),
             state: Mutex::default(),
+            saving: Mutex::default(),
             moved: Notify::new(),
         })
     }
@@ -489,7 +497,8 @@ impl Queue {
 
     /// Marks the file so the next daemon runs it on, unless it is held.
     fn leave_running(&self) {
-        let state = self.lock();
+        let _saving = self.saving();
+        let state = self.lock().clone();
         if !state.held {
             self.save(&state, /*run_on*/ true).unwrap_or_else(|error| {
                 tracing::warn!(%error, "could not mark a queue to run on after the restart");
@@ -500,46 +509,58 @@ impl Queue {
     /// Changes the queue as `edit` does, or leaves it as it was when the
     /// change cannot be saved.
     fn try_edit<T>(&self, edit: impl FnOnce(&mut State) -> T) -> io::Result<T> {
-        let mut state = self.lock();
-        let mut next = state.clone();
-        let edited = edit(&mut next);
-        next.settle();
-        if !next.same_saved(&state) {
-            self.save(&next, /*run_on*/ false)?;
-        }
-        *state = next;
-        Ok(edited)
+        self.change(edit, Err)
     }
 
     /// Changes the queue as `edit` does. A file that could not follow is
     /// put right by the next change, or as a later daemon reads it.
     fn edit<T>(&self, edit: impl FnOnce(&mut State) -> T) -> T {
-        let mut state = self.lock();
-        let before = state.clone();
-        let edited = edit(&mut state);
-        state.settle();
-        if !before.same_saved(&state) {
-            if let Err(error) = self.save(&state, /*run_on*/ false) {
-                tracing::error!(%error, "could not save a session's queue");
-            }
-        }
+        let logged = |error: io::Error| {
+            tracing::error!(%error, "could not save a session's queue");
+            Ok::<_, Infallible>(())
+        };
+        let Ok(edited) = self.change(edit, logged);
         edited
+    }
+
+    /// Changes the queue as `edit` does once the disk has it, or `unsaved`
+    /// says to go on without.
+    fn change<T, E>(
+        &self,
+        edit: impl FnOnce(&mut State) -> T,
+        unsaved: impl FnOnce(io::Error) -> Result<(), E>,
+    ) -> Result<T, E> {
+        let _saving = self.saving();
+        let before = self.lock().clone();
+        let mut next = before.clone();
+        let edited = edit(&mut next);
+        next.settle();
+        if !next.same_saved(&before) {
+            self.save(&next, /*run_on*/ false).or_else(unsaved)?;
+        }
+        *self.lock() = next;
+        Ok(edited)
     }
 
     fn save(&self, state: &State, run_on: bool) -> io::Result<()> {
         match &self.file {
-            Some(file) => file.write(&Saved {
-                run_on,
-                messages: state.messages.clone(),
-                settings: state.settings.clone(),
+            Some(file) => in_place(|| {
+                file.write(&Saved {
+                    run_on,
+                    messages: state.messages.clone(),
+                    settings: state.settings.clone(),
+                })
             }),
             None => Ok(()),
         }
     }
 
+    fn saving(&self) -> MutexGuard<'_, ()> {
+        self.saving.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
-        // An edit that panics leaves whole messages, at worst one too few
-        // or too many, which its file still tells.
+        // Only ever replaced whole.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

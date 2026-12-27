@@ -90,7 +90,7 @@ fn a_session_that_moves_on_withdraws_its_suggestion() {
             let before = feed.buffered_for_tests().len();
             match moves {
                 Moves::Turn => feed.publish([state(wire::JobState::Running, "next")]),
-                Moves::Queued => feed.update_queue(|| ((), waiting())),
+                Moves::Queued => feed.update_queue(waiting),
                 Moves::Compaction => feed.publish([wire::SessionEvent::Compaction {
                     id: wire::CompactionId::new("c"),
                     status: wire::CompactionStatus::Started { trigger: None },

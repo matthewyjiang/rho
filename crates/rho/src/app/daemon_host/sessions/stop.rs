@@ -33,6 +33,14 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 // docs/protocol.md states the two.
 const RESTART_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a stop as `ending` waits, with the name of that limit.
+pub(in crate::app::daemon_host) fn drain_timeout(ending: Ending) -> (&'static str, Duration) {
+    match ending {
+        Ending::Stop | Ending::Replace => ("DRAIN_TIMEOUT", DRAIN_TIMEOUT),
+        Ending::Restart => ("RESTART_DRAIN_TIMEOUT", RESTART_DRAIN_TIMEOUT),
+    }
+}
+
 impl Sessions {
     /// Starts the daemon's stop, or its restart: from now on no session
     /// opens, no turn starts, no client attaches, and every client attached
@@ -68,7 +76,8 @@ impl Sessions {
     /// job still under way as interrupted. The sessions that saved nothing are
     /// forgotten, and the empty folders the daemon made for them go too. A
     /// restart or a replacement hands the background work it took to the next
-    /// daemon, drained or not.
+    /// daemon, drained or not. The job records wait for the disk until the same
+    /// deadline, and are put in place without a flush after it.
     /// Returns whether every turn saved and every runtime was torn down in
     /// time. Call once the daemon stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
@@ -76,15 +85,13 @@ impl Sessions {
         ending: Ending,
         stop_requested: Instant,
     ) -> bool {
-        let (limit, timeout, from) = match ending {
-            Ending::Stop | Ending::Replace => ("DRAIN_TIMEOUT", DRAIN_TIMEOUT, stop_requested),
-            Ending::Restart => (
-                "RESTART_DRAIN_TIMEOUT",
-                RESTART_DRAIN_TIMEOUT,
-                Instant::now(),
-            ),
+        let (limit, timeout) = drain_timeout(ending);
+        let from = match ending {
+            Ending::Stop | Ending::Replace => stop_requested,
+            Ending::Restart => Instant::now(),
         };
         let deadline = from + timeout;
+        self.jobs.limit_waits(deadline.into_std());
         self.begin_stop(DetachReason::DaemonStopping);
         self.guest_revoke(None).await;
         let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();
@@ -157,9 +164,8 @@ impl Sessions {
         }
         // Nothing on disk could reopen them.
         let dropped: Vec<_> = dropped.into_iter().flatten().collect();
-        for session in &dropped {
-            self.forget_session(&session.id);
-        }
+        let unsaved: Vec<_> = dropped.iter().map(|session| &session.id).collect();
+        self.forget_sessions(&unsaved);
         // Only once every session is torn down: one cut off by the deadline
         // may still work in a folder.
         if drained {

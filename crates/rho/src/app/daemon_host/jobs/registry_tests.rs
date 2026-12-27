@@ -22,6 +22,43 @@ fn states(records: Vec<JobRecord>) -> Vec<(JobId, JobState)> {
     states
 }
 
+// Covers: a job refused before it was added, or whose deleted session's
+// worktree is gone, is off the disk before anyone is told. A daemon killed
+// right then would list a session that never was, or keep the record.
+// Owner: daemon job registry.
+#[test]
+fn a_job_that_goes_is_waited_for() {
+    let goes: [fn(&JobRegistry, &JobId); 2] = [
+        JobRegistry::forget_unadded,
+        JobRegistry::forget_without_worktree,
+    ];
+    for (goes, added) in goes.into_iter().zip([false, true]) {
+        let home = TempDir::new().unwrap();
+        let store = JobStore::open(home.path()).unwrap();
+        let registry = JobRegistry::open(store.clone());
+        let record = JobRecord {
+            presence: Presence::Deleted,
+            ..JobRecord::new_session(
+                JobId::generate(),
+                PathBuf::from("/work"),
+                rho_sdk::SessionId::new(),
+            )
+        };
+        let id = record.id.clone();
+        registry.save_new(&record).unwrap();
+        if added {
+            registry.add(record).unwrap();
+        }
+        let (told, waited) = std::sync::mpsc::channel();
+        registry.on_wait(move |id| told.send(id.clone()).unwrap());
+
+        goes(&registry, &id);
+
+        assert_eq!(waited.try_iter().collect::<Vec<_>>(), [id]);
+        assert_eq!((registry.list(), store.load().unwrap()), (vec![], vec![]));
+    }
+}
+
 // Covers: a daemon that starts over its predecessor's records lists every
 // one, records each job that was queued, running, or waiting for input as
 // interrupted, on disk as well as in memory, and leaves every other state
@@ -135,8 +172,8 @@ fn a_turn_starts_only_when_none_is_in_progress() {
 }
 
 // Covers: the daemon's stop records a running job as interrupted, on disk
-// too, and refuses every job registered after it, so a run started during
-// the stop is never left listed as running.
+// too, and refuses every job registered after it, writing no file of it, so
+// a run started during the stop is never left listed as running.
 // Owner: daemon job registry stop.
 #[test]
 fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
@@ -156,6 +193,7 @@ fn a_closed_registry_interrupts_its_turns_and_takes_no_new_jobs() {
     registry.register(running).unwrap();
 
     registry.close();
+    registry.on_flush(|| panic!("a refused job is written"));
 
     assert!(matches!(
         registry.register(job(JobState::Queued)),
@@ -1014,7 +1052,7 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
     }
     let registry = JobRegistry::open(store.clone());
 
-    registry.forget_session(&deleted).unwrap();
+    registry.forget_sessions(&[&deleted]).unwrap();
 
     assert_eq!(states(registry.list()), stay);
     assert_eq!(states(store.load().unwrap()), stay);
@@ -1052,7 +1090,7 @@ fn a_deleted_sessions_kept_job_holds_no_text() {
         .unwrap();
     let registry = JobRegistry::open(store.clone());
 
-    registry.forget_session(&id).unwrap();
+    registry.forget_sessions(&[&id]).unwrap();
 
     let expected = JobRecord {
         presence: Presence::Deleted,

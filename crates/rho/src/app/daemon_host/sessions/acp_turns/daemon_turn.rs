@@ -77,6 +77,7 @@ impl AcpTurns {
         if cancel.is_cancelled() {
             return Ok(Ran::Cancelled);
         }
+        view.session.jobs.wait_saved(&view.session.job);
         let record = PromptRecord::Hidden { notice };
         // Only the turn that continues an interrupted one has a prompt.
         let prompt =

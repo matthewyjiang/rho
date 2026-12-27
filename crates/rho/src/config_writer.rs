@@ -56,10 +56,7 @@ pub(crate) fn write_bytes_atomically_with_durability(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let staged = StagedFile::beside(path, contents, StagedAccess::Private, durability)?;
-    // Not `StagedFile::replace`: `ReplaceFileW` refuses readers for a moment,
-    // and for another leaves nothing at `path`.
-    fs::rename(&staged.0, path)
+    StagedFile::beside(path, contents, StagedAccess::Private, durability)?.rename_over(path)
 }
 
 /// The file a write to `path` reaches: its own path, or where the link there
@@ -166,6 +163,13 @@ impl StagedFile {
     /// meanwhile.
     pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
         replace_file(&self.0, path)
+    }
+
+    /// Makes it the file at `path`, in place of any there, which every reader
+    /// finds whole: [`Self::replace`] refuses readers for a moment on Windows,
+    /// and for another leaves nothing at `path`.
+    pub(crate) fn rename_over(self, path: &Path) -> std::io::Result<()> {
+        fs::rename(&self.0, path)
     }
 
     /// Makes it the file at `path`, failing with `AlreadyExists` when

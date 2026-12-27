@@ -99,7 +99,8 @@ impl JobRegistry {
     /// acted on a surface it shows: the turn under way is theirs. With
     /// none, they wait for `idle`: the next turn when that one takes what
     /// they did, else the result of the work that took it. Call it under
-    /// the lock that hands over what they did, so both reach the same turn.
+    /// the lock that hands over what they did, so both reach the same turn, and
+    /// [`JobRegistry::wait_saved`] once it is let go, before they are answered.
     pub(in crate::app::daemon_host) fn person_joined(&self, id: &JobId, idle: PersonWaits) {
         let mut jobs = self.lock();
         let Some(record) = jobs.get_mut(id) else {

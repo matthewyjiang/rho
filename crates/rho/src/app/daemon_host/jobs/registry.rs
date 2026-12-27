@@ -25,18 +25,13 @@ use crate::{
 /// The daemon's jobs: the ones it runs and the records it loaded at
 /// startup. Shared by every request and turn task.
 ///
-/// Every change goes through one lock and rewrites the job's record before
-/// the lock is released, so the file always holds the job's latest state
-/// even when two changes race.
+/// Every change goes through one lock and queues the job's record under it,
+/// so the file ends as the job's latest state even when two changes race.
+/// Nothing waits for the disk under the lock: a change that promises to be
+/// saved waits after it, so call those without a lock others need.
 //
-// Holding a std lock across the fsync blocks one runtime worker and any
-// `job/list` or `status` caller for the write, and, for a move a session's
-// or subagent run's feed tells, which records under that feed's lock (see
-// `Feed::publish_change`), that feed's attaches and pushes. Measured on
-// ext4 (NVMe): a record-sized write, fsync, rename and directory fsync took
-// 0.64 ms median and 1.9 ms max over 300 runs, so this stays until a
-// profile says otherwise. The lock is a leaf: nothing under it takes
-// another lock or runs a caller's code, so callers may hold theirs.
+// The lock is a leaf: nothing under it but the store's queue takes another
+// lock or runs a caller's code, so callers may hold theirs.
 pub(in crate::app::daemon_host) struct JobRegistry {
     store: JobStore,
     jobs: Mutex<BTreeMap<JobId, JobRecord>>,
@@ -232,6 +227,26 @@ impl JobRegistry {
     /// a job the daemon could not record would vanish at its next restart.
     pub(in crate::app::daemon_host) fn register(
         &self,
+        record: JobRecord,
+    ) -> Result<(), RegisterError> {
+        self.save_new(&record)?;
+        let id = record.id.clone();
+        self.add(record).inspect_err(|_| self.forget_unadded(&id))
+    }
+
+    /// Has the file of a job that [`Self::save_new`] saved and nothing added
+    /// deleted.
+    pub(in crate::app::daemon_host) fn forget_unadded(&self, id: &JobId) {
+        if !self.lock().contains_key(id) {
+            self.store.remove(id);
+            self.wait_saved(id);
+        }
+    }
+
+    /// Adds `record`, which [`Self::save_new`] saved. One that is refused is the
+    /// caller's to [`Self::forget_unadded`].
+    pub(in crate::app::daemon_host) fn add(
+        &self,
         mut record: JobRecord,
     ) -> Result<(), RegisterError> {
         let mut jobs = self.lock();
@@ -246,10 +261,6 @@ impl JobRegistry {
                 Keeping::OnceUsed => persist(&self.store, parent),
                 Keeping::Stored => {}
             }
-        }
-        match record.keeping {
-            Keeping::Stored => self.store.write(&record)?,
-            Keeping::MemoryOnly | Keeping::OnceUsed => {}
         }
         if record.state.in_progress() {
             self.started.fetch_add(1, Ordering::Relaxed);
@@ -494,6 +505,8 @@ impl JobRegistry {
         if next > record.next_input_request {
             record.next_input_request = next;
             persist(&self.store, record);
+            drop(jobs);
+            self.wait_saved(id);
         }
     }
 
@@ -511,7 +524,9 @@ impl JobRegistry {
             return Ok(());
         };
         record.set_removed_worktree(removed);
-        save(&self.store, record)
+        persist(&self.store, record);
+        drop(jobs);
+        self.store.saved(id)
     }
 
     /// The session job whose turn job `id` runs under: itself, for a
@@ -714,15 +729,12 @@ impl JobRegistry {
         Ok(record.moved())
     }
 
-    /// Drops job `id` from `jobs`, the registry's, and deletes its record. A
-    /// record that cannot be deleted is logged, and a restarted daemon lists
-    /// the job again.
+    /// Drops job `id` from `jobs`, the registry's, and has its record deleted.
+    /// A restarted daemon lists the job of one that cannot be again.
     fn forget(&self, jobs: &mut BTreeMap<JobId, JobRecord>, id: &JobId) {
         let removed = jobs.remove(id);
         if removed.is_some_and(|record| record.keeping == Keeping::Stored) {
-            if let Err(error) = self.store.remove(id) {
-                tracing::error!(job = %id, %error, "could not delete job record");
-            }
+            self.store.remove(id);
         }
     }
 
@@ -757,6 +769,8 @@ impl JobRegistry {
         let mut jobs = self.lock();
         self.closed.store(true, Ordering::Relaxed);
         self.interrupt_unfinished(&mut jobs);
+        drop(jobs);
+        self.store.all_saved();
     }
 
     /// Records how the daemon's stop, about to begin, ends. Once it is a
@@ -774,8 +788,9 @@ impl JobRegistry {
             Ending::Restart => true,
         };
         self.restarting.store(restarting, Ordering::Relaxed);
-        if !restarting {
-            self.take_marks(&mut jobs);
+        if !restarting && !self.take_marks(&mut jobs).is_empty() {
+            drop(jobs);
+            self.store.all_saved();
         }
     }
 
@@ -785,7 +800,9 @@ impl JobRegistry {
     /// continuing them never continues them again. Call once, as the daemon
     /// starts: every start clears the marks, a restart's or not.
     pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> Vec<rho_sdk::SessionId> {
-        self.take_marks(&mut self.lock())
+        let sessions = self.take_marks(&mut self.lock());
+        self.store.all_saved();
+        sessions
     }
 
     fn take_marks(&self, jobs: &mut BTreeMap<JobId, JobRecord>) -> Vec<rho_sdk::SessionId> {
@@ -837,6 +854,23 @@ impl JobRegistry {
         apply(record, event)?;
         record.resume_after_restart = marks;
         Ok(())
+    }
+
+    /// Waits until the disk has every change made so far.
+    pub(in crate::app::daemon_host) fn all_saved(&self) {
+        self.store.all_saved();
+    }
+
+    /// Waits until the disk has job `id`'s last change. One it could not take
+    /// is logged, and the job goes on.
+    pub(in crate::app::daemon_host) fn wait_saved(&self, id: &JobId) {
+        let _ = self.store.saved(id);
+    }
+
+    /// Has `waits` told of each wait for a job's file.
+    #[cfg(test)]
+    pub(in crate::app::daemon_host) fn on_wait(&self, waits: impl Fn(&JobId) + Send + 'static) {
+        *self.store.waits.lock().unwrap() = Some(Box::new(waits));
     }
 
     fn lock(&self) -> MutexGuard<'_, BTreeMap<JobId, JobRecord>> {
@@ -897,7 +931,7 @@ fn runs_under<'a>(
 
 #[path = "registry_keeping.rs"]
 mod keeping;
-use keeping::{persist, save};
+use keeping::persist;
 
 #[path = "registry_questions.rs"]
 mod questions;

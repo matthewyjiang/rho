@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire, CommandKind, CompactionStatus, CompactionTrigger, ContentBlock, QueueRemoval,
@@ -116,6 +118,107 @@ async fn a_message_sent_after_a_stop_runs_before_the_stopped_one() {
     )
     .await;
     assert_eq!(shown(&session), ["sent after", "stopped"]);
+}
+
+// Covers: a prompt that waits for a slot is accepted before the disk has its
+// turn's record, which says whom to tell of the end. A daemon killed right then
+// keeps the message, and its sender never hears of it.
+// Owner: daemon session turn.
+#[tokio::test]
+async fn a_prompt_is_accepted_once_its_turns_record_is_saved() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, session) = answered(&root, &home).await;
+    let sent = message("sent", Owner::Person);
+    let Entered::Started(started) = take(&sessions, &session, &sent) else {
+        panic!("an idle session starts the turn");
+    };
+    let answer = started.start.subscribe();
+    let mut view = view_of(&session, started, sent);
+    let waited = Arc::new(Mutex::new(Vec::new()));
+    let (seen, read) = (Arc::clone(&waited), answer.clone());
+    let told = move |_: &JobId| seen.lock().unwrap().push(read.borrow().clone());
+    sessions.jobs.on_wait(told);
+
+    assert!(view.accept().is_ok());
+
+    assert_eq!(*waited.lock().unwrap(), [PromptStart::Pending]);
+    assert_eq!(*answer.borrow(), PromptStart::Began);
+    view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
+}
+
+// Covers: a request hears that its turn ended before it began while the disk
+// still says its sender is owed that end. A daemon killed right then has the
+// next one tell the sender again.
+// Owner: daemon session turn.
+#[tokio::test]
+async fn a_prompt_is_refused_once_its_turns_end_is_saved() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, session) = answered(&root, &home).await;
+    let sent = message("sent", Owner::Person);
+    let Entered::Started(started) = take(&sessions, &session, &sent) else {
+        panic!("an idle session starts the turn");
+    };
+    let answer = started.start.subscribe();
+    let view = view_of(&session, started, sent);
+    let waited = Arc::new(Mutex::new(Vec::new()));
+    let (seen, read) = (Arc::clone(&waited), answer.clone());
+    let told = move |_: &JobId| seen.lock().unwrap().push(read.borrow().clone());
+    sessions.jobs.on_wait(told);
+
+    view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
+
+    assert_eq!(*waited.lock().unwrap(), [PromptStart::Pending]);
+    assert_eq!(*answer.borrow(), PromptStart::Ended(TurnOutcome::Cancelled));
+}
+
+// Covers: a message is still in the queue as the daemon waits for the disk to
+// say that its turn started, before it is saved, and that it began, also
+// before a workflow launches. Launched before, a daemon killed right then
+// launches it again when it is sent again.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_message_leaves_the_queue_once_its_turns_begin_is_saved() {
+    let begins: [fn(&mut DaemonView); 2] = [DaemonView::began, |view| view.runs_from_now()];
+    for begin in begins {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (sessions, session) = answered(&root, &home).await;
+        let sent = message("sent", Owner::Person);
+        let turn = sent.turn.clone();
+        let Entered::Started(started) = take(&sessions, &session, &sent) else {
+            panic!("an idle session starts the turn");
+        };
+        let mut view = view_of(&session, started, sent);
+        assert!(view.accept().is_ok());
+        let waited_with_it = Arc::new(Mutex::new(Vec::new()));
+        let (seen, queue, waits_for) = (
+            Arc::clone(&waited_with_it),
+            Arc::clone(&session.queue),
+            turn.clone(),
+        );
+        let told = move |_: &JobId| seen.lock().unwrap().push(queue.holds(&waits_for));
+        sessions.jobs.on_wait(told);
+
+        assert!(view.may_save_prompt());
+        begin(&mut view);
+
+        assert_eq!(*waited_with_it.lock().unwrap(), [true, true]);
+        assert!(!session.queue.holds(&turn));
+        view.end(Some(TurnOutcome::Cancelled), TurnEnd::Cancelled);
+    }
+}
+
+// Covers: while a change of the queue is on its way to disk, what the job list
+// and the daemon's status read of the session answers. Under the change's
+// lock, a slow disk would stop both.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_queue_being_saved_keeps_no_list_waiting() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (_sessions, session) = answered(&root, &home).await;
+    let read = session.change_queue(|queue| {
+        queue.edit(|_| (session.feed.live().inputs, session.queue.runs_on()))
+    });
+    assert_eq!(read, (Vec::new(), false));
 }
 
 // Covers: a message whose turn was stopped before it began, and that ran

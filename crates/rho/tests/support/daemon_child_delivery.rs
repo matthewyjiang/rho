@@ -170,6 +170,15 @@ async fn subagent_finished(sandbox: &Sandbox, session: &SessionId) {
         .await;
 }
 
+/// Waits until `session` tells its clients that its turn ended. An attach
+/// after that replays it.
+async fn turn_ended(sandbox: &Sandbox, session: &SessionId) {
+    let (mut follower, _) = Follower::attach(sandbox, session, Vec::new(), None).await;
+    follower
+        .read_until(|event| matches!(event, SessionEvent::TurnEnded { .. }))
+        .await;
+}
+
 /// Starts a child through `door` from a parent whose turn, `when` says,
 /// has ended or still runs as the child finishes; what the parent saved
 /// before each notice of the child, once it settled.
@@ -214,13 +223,14 @@ async fn deliveries(door: Door, when: When) -> Vec<After> {
             // The parent's turn resumes only once the notice waits for it.
             // A subagent's job ends with its status, before the run
             // completes and its result can be taken. A started session
-            // hands its starter the notice a few statements after it
-            // records its job's end, in the same call, with nothing a
-            // client can wait on between; the parent's tool polls far
-            // slower than that gap.
+            // hands its starter the notice a few statements after it tells
+            // its clients that its turn ended, in the same call, with
+            // nothing a client can wait on between; the parent's tool polls
+            // far slower than that gap. Its job lists as ended before, while
+            // the disk takes the record.
             match door {
                 Door::Agent => subagent_finished(&sandbox, &parent).await,
-                Door::Sessions => {}
+                Door::Sessions => turn_ended(&sandbox, child_job.session.as_ref().unwrap()).await,
             }
             std::fs::write(sandbox.workspace.join("parent-go"), "").unwrap();
         }

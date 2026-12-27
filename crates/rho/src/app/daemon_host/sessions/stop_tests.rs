@@ -4,14 +4,15 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use tokio::time::{advance, sleep, Instant};
 
+use super::DRAIN_TIMEOUT;
 use crate::{
     app::{
         daemon_host::{
-            jobs::{JobRegistry, JobStore},
+            jobs::{JobRegistry, JobState, JobStore, TurnEnd},
             sessions::{
                 background::SessionBackground,
                 background_history::BackgroundHistory,
-                test_sessions::{load, load_waiting_on, Load},
+                test_sessions::{load, load_waiting_on, Load, TEST_BUDGET},
                 Sessions,
             },
         },
@@ -142,4 +143,30 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
         );
         processes.shutdown().await;
     }
+}
+
+// Covers: a stop whose time is up still waits for the disk to have the job
+// records, or leaves a turn it interrupted recorded as under way.
+// Owner: daemon session teardown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_waits_for_no_disk_past_its_time() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(Arc::clone(&jobs), home.path(), ScriptedForge::new());
+    let _session = load(&sessions, &root, Load::Busy).await;
+    jobs.all_saved();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    jobs.on_flush(move || {
+        let _ = held.lock().unwrap().recv();
+    });
+
+    let stop = sessions.stop(Ending::Stop, Instant::now() - DRAIN_TIMEOUT);
+    let stopped = tokio::time::timeout(TEST_BUDGET, stop).await;
+    let found = JobStore::open(home.path()).unwrap().load().unwrap();
+    drop(release);
+
+    assert!(stopped.is_ok(), "it waits for the disk");
+    let states: Vec<_> = found.into_iter().map(|job| job.state).collect();
+    assert_eq!(states, [JobState::Ended(TurnEnd::Interrupted)]);
 }

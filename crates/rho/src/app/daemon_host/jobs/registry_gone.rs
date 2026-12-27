@@ -9,7 +9,7 @@
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use super::{persist, retention, save, JobRegistry, WaitingOnSurfaces};
+use super::{persist, retention, JobRegistry, WaitingOnSurfaces};
 use crate::{
     app::daemon_host::jobs::{JobId, JobRecord, JobState, JobSubject, TurnEnd},
     worktree::{present, Aside},
@@ -46,8 +46,9 @@ impl JobRegistry {
         records
     }
 
-    /// Forgets the jobs [`retention::of_session`] says go with `session`,
-    /// which was deleted or never saved. Its own, while its worktree is on
+    /// Forgets the jobs [`retention::of_session`] says go with each of
+    /// `sessions`, which was deleted or never saved, with one wait for the
+    /// disk. Its own, while its worktree is on
     /// disk, is kept as [`Presence::Deleted`] until
     /// [`Self::forget_without_worktree`], without the session's text. So is
     /// one whose file can't be removed. Call under the session's reopen
@@ -56,32 +57,50 @@ impl JobRegistry {
     /// # Errors
     ///
     /// When a file on disk may still hold text; call it again then.
-    pub(in crate::app::daemon_host) fn forget_session(
+    pub(in crate::app::daemon_host) fn forget_sessions(
         &self,
-        session: &SessionId,
+        sessions: &[&SessionId],
     ) -> std::io::Result<()> {
-        let mut forgotten = Ok(());
-        // Under the lock every write takes, so no write of a job races this
-        // and writes its record back.
+        let mut kept = Vec::new();
+        let mut removed = Vec::new();
         let mut jobs = self.lock();
-        for id in retention::of_session(&jobs, session) {
-            let Some(record) = jobs.get_mut(&id) else {
+        let of = |session: &&SessionId| retention::of_session(&jobs, session);
+        let gone: Vec<_> = sessions.iter().flat_map(of).collect();
+        for id in gone {
+            let Some(mut record) = jobs.remove(&id) else {
                 continue;
             };
             // Work of it that was cut off no longer holds back who started it.
             if let Some(parent) = &record.parent {
                 self.work_moved(parent);
             }
-            if !has_worktree(record) && self.store.remove(&id).is_ok() {
-                jobs.remove(&id);
-                continue;
-            }
             record.presence = Presence::Deleted;
-            clear_text(record);
-            forgotten = forgotten.and(save(&self.store, record));
+            clear_text(&mut record);
+            if has_worktree(&record) {
+                persist(&self.store, &mut record);
+                jobs.insert(id.clone(), record);
+                kept.push(id);
+            } else {
+                // Out of `jobs`, so no change writes its record back.
+                self.store.remove(&id);
+                removed.push(record);
+            }
         }
+        drop(jobs);
         self.changed.notify_waiters();
-        forgotten
+        for mut record in removed {
+            if self.store.saved(&record.id).is_err() {
+                persist(&self.store, &mut record);
+                kept.push(record.id.clone());
+                self.lock().insert(record.id.clone(), record);
+            }
+        }
+        self.all_of_saved(&kept)
+    }
+
+    fn all_of_saved(&self, jobs: &[JobId]) -> std::io::Result<()> {
+        let saved = jobs.iter().map(|id| self.store.saved(id));
+        saved.fold(Ok(()), Result::and)
     }
 
     /// Drops the text of the jobs that go with `session`, under which nothing
@@ -94,25 +113,28 @@ impl JobRegistry {
         &self,
         session: &SessionId,
     ) -> std::io::Result<()> {
-        let mut cleared = Ok(());
         let mut jobs = self.lock();
-        for id in retention::of_session(&jobs, session) {
-            if let Some(record) = jobs.get_mut(&id) {
+        let ids = retention::of_session(&jobs, session);
+        for id in &ids {
+            if let Some(record) = jobs.get_mut(id) {
                 clear_text(record);
-                cleared = cleared.and(save(&self.store, record));
+                persist(&self.store, record);
             }
         }
+        drop(jobs);
         self.changed.notify_waiters();
-        cleared
+        self.all_of_saved(&ids)
     }
 
     /// Forgets job `id` if its session was deleted and its worktree is gone.
-    /// Call as [`Self::forget_session`], or before any session can open.
+    /// Call as [`Self::forget_sessions`], or before any session can open.
     pub(in crate::app::daemon_host) fn forget_without_worktree(&self, id: &JobId) {
         let mut jobs = self.lock();
         let deleted = |job: &JobRecord| job.presence == Presence::Deleted && !has_worktree(job);
         if jobs.get(id).is_some_and(deleted) {
             self.forget(&mut jobs, id);
+            drop(jobs);
+            self.wait_saved(id);
         }
     }
 

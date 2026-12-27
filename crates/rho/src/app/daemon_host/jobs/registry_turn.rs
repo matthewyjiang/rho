@@ -89,6 +89,8 @@ impl JobRegistry {
                 persist(&self.store, record);
             }
         }
+        drop(jobs);
+        self.wait_saved(id);
     }
 
     /// Job `id`'s last turn, if the daemon stopped, or died, during it and
@@ -116,6 +118,8 @@ impl JobRegistry {
         if let Some(turn) = record.turn.as_mut() {
             turn.steer_keys.push(steer);
             persist(&self.store, record);
+            drop(jobs);
+            self.wait_saved(id);
         }
     }
 }
