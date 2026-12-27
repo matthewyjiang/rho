@@ -7,7 +7,7 @@
 //! earlier daemon left there waits in the session's [`LostInbox`], and goes
 //! the way every result of a session's background work does (see
 //! `app::boundary_sources`): the next turn, whoever starts it, takes it at
-//! its first boundary. Only a clean restart may wake the session for a task
+//! its first boundary. Only a restart may wake the session for a task
 //! or subagent; after a crash or a stop the work is held. Work leaves the
 //! disk once the conversation is saved with it (see [`ReadEnds`]), so a
 //! daemon that ends before then tells it after all.

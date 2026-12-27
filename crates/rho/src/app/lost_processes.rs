@@ -66,7 +66,7 @@ pub(crate) struct LostProcess {
     pub(crate) command: String,
     pub(crate) kind: LostKind,
     /// It waits for the session's next turn and wakes nobody: a client asked
-    /// that results do, an idle unload or a turn left it untold, or no clean
+    /// that results do, an idle unload or a turn left it untold, or no
     /// restart handed it over.
     pub(crate) held: bool,
     pub(crate) end: LostEnd,

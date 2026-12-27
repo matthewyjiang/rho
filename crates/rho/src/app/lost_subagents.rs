@@ -40,7 +40,7 @@ pub(crate) struct LostSubagent {
     /// The session it was recorded under, when it had one.
     pub(crate) session: Option<SessionId>,
     /// It waits for the session's next turn and wakes nobody: a client asked
-    /// that results do, an idle unload or a turn left it untold, or no clean
+    /// that results do, an idle unload or a turn left it untold, or no
     /// restart handed it over.
     pub(crate) held: bool,
     pub(crate) end: SubagentEnd,
