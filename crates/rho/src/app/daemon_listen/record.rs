@@ -32,7 +32,7 @@ pub(in crate::app) struct ListenRecord {
         serialize_with = "backend_name",
         skip_serializing_if = "Option::is_none"
     )]
-    pub(super) credential_store: Option<CredentialStoreBackend>,
+    pub(in crate::app) credential_store: Option<CredentialStoreBackend>,
     /// What the MCP server is set to, whichever address a call comes to.
     #[serde(default)]
     pub(in crate::app) mcp: Settings,

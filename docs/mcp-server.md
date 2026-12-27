@@ -189,6 +189,14 @@ this server's caller has read access; `new` needs write
 
 ## Over HTTP
 
+To have the [daemon](/daemon#one-service) serve MCP over HTTP from now on, after reboots too:
+
+```bash
+rho mcp setup --http 127.0.0.1:8765
+```
+
+Run it again to change the address or an option; what you leave out goes back to its default. `rho mcp remove` stops it. `rho daemon status` shows the address. To run a server in the foreground instead, with the same options:
+
 ```bash
 rho mcp serve --http 127.0.0.1:8765
 ```
@@ -201,7 +209,7 @@ It binds a loopback address, or this machine's address on a private network: `10
 rho mcp serve --http 100.75.19.168:8765   # this machine's NetBird address
 ```
 
-On a private network address the server speaks plain HTTP, and says so on stderr: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward. [Running as a service](/daemon#running-as-a-service) has a systemd unit and a launchd agent that keep it running.
+On a private network address the server speaks plain HTTP, and says so on stderr: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward.
 
 ### Updates {#http-updates}
 
@@ -453,7 +461,7 @@ flowchart TD
 
 #### Adding a remote
 
-On the remote, run the HTTP server as a [service](/daemon#running-as-a-service) on an address the hub can reach, such as its NetBird address, with `ExecStart=%h/.local/bin/rho mcp serve --http 100.92.10.4:8765 --name lab-box`. Then, from the hub, give the hub a token on the remote and add it, in one line over SSH:
+On the remote, have Rho serve MCP on an address the hub can reach, such as its NetBird address, with `rho mcp setup --http 100.92.10.4:8765 --name lab-box`. Then, from the hub, give the hub a token on the remote and add it, in one line over SSH:
 
 ```bash
 ssh lab-box '~/.local/bin/rho mcp token rotate hub --scope write --workspace ~/src' \

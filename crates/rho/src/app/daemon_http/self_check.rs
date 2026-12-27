@@ -25,9 +25,9 @@ use super::{bridge_store, peer::MACHINE_ENDPOINT};
 // Tripwire. Moving an earlier bridge to the daemon, which follows its record
 // each second, took 0.8 to 1.3 s in all (one run each on Linux, macOS and
 // Windows CI machines).
-pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(in crate::app) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(super) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
+pub(in crate::app) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// How long this machine waits for a bridge that recorded it serves to
 /// answer it ([`ask`]).

@@ -694,7 +694,7 @@ mod listening {
             auth::rpc_error,
             devices::install_bridge_record,
             network::{hello, listening, request, token, Raw},
-            serve_http::HeldAddress,
+            serve_http::{status_of, HeldAddress},
         },
         Machine,
     };
@@ -915,5 +915,50 @@ mod listening {
                 false
             )
         );
+    }
+
+    // Covers: `rho mcp setup` on an address the MCP service a person wrote
+    // still holds changes nothing, leaves that service alone and says how to
+    // remove it. Once the address is free, the daemon serves MCP there and the
+    // service keeps it running, until `rho mcp remove` closes the address.
+    // Owner: rho mcp setup, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mcp_setup_leaves_a_service_a_person_wrote_alone() {
+        let lab = Machine::start("lab", &[]).await;
+        let _bridge = StartedBridge(&lab.bin);
+        let address = HeldAddress::claim();
+        let old_server = std::net::TcpListener::bind(&*address).unwrap();
+        let units = lab.sandbox.isolated.home.join(".config/systemd/user");
+        let (by_hand, ours) = (
+            units.join("rho-mcp.service"),
+            units.join("rho-daemon-http.service"),
+        );
+        std::fs::create_dir_all(&units).unwrap();
+        std::fs::write(&by_hand, "[Service]\nExecStart=rho mcp serve\n").unwrap();
+        let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
+        let mcp = async |args: &[&str]| {
+            let args = [&["mcp"], args].concat();
+            let ran = lab.sandbox_command(&args).output().await.unwrap();
+            let said = String::from_utf8(ran.stderr).unwrap();
+            let says_how = said.contains("systemctl --user disable --now rho-mcp.service");
+            (ran.status.success(), says_how)
+        };
+        let setup = ["setup", "--http", &*address, "--name", "hub"];
+
+        assert_eq!(mcp(&setup).await, (false, true));
+        assert_eq!((record.exists(), ours.exists()), (false, false));
+
+        drop(old_server);
+        assert_eq!(mcp(&setup).await, (true, true));
+        assert_eq!(status_of(&format!("http://{address}/mcp")).await, 401);
+        assert_eq!((by_hand.exists(), ours.exists()), (true, true));
+
+        assert_eq!(mcp(&["remove"]).await, (true, false));
+        lab.sandbox
+            .poll_until("the address to close", async || {
+                TcpStream::connect(&*address).await.is_err().then_some(())
+            })
+            .await;
+        assert!(!record.exists());
     }
 }

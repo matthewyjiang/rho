@@ -42,6 +42,14 @@ pub enum McpCommand {
     /// deprecated. No tool answers a session's approvals or plan
     /// approvals: those wait for a person.
     Serve(McpServeArgs),
+    /// Have the daemon serve MCP over HTTP itself from now on, with the
+    /// options of `rho mcp serve`, and keep it running (`rho daemon service
+    /// on`). An option you leave out goes back to its default.
+    #[command(mut_arg("http", |http| http.required(true)))]
+    #[command(mut_arg("scope", |scope| scope.hide(true)))]
+    Setup(McpServeArgs),
+    /// Stop the daemon from serving MCP. Tokens and webhooks stay.
+    Remove,
     /// Manage the bearer tokens `rho mcp serve --http` accepts.
     Token {
         #[command(subcommand)]

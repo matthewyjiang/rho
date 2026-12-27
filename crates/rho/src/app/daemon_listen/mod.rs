@@ -28,7 +28,7 @@ use anyhow::Context as _;
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 use tokio::task::JoinSet;
 
-pub(super) use self::{follow::Follower, state::NetworkNow};
+pub(super) use self::{follow::Follower, hosted::check, state::NetworkNow};
 use self::{
     hosted::{Hosted, HostedOn},
     record::{ListenRecord, Saved, Serves},

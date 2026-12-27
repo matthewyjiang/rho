@@ -79,7 +79,12 @@ impl Hosted {
     /// What `entry` asks for, unless it is on an address this machine may
     /// not serve plain HTTP on.
     pub(super) fn on(&self, entry: ListenAddress) -> anyhow::Result<HostedOn> {
-        let mcp_origins = check(&entry)?;
+        // The status shows any client why, so not which, which the log says:
+        // hosts and origins are the machine's own business.
+        let mcp_origins = check(&entry).map_err(|error| {
+            tracing::warn!(address = %entry.address, "not to be listened on: {error:#}");
+            anyhow::anyhow!("its address, or one of its allowed hosts or origins, is not valid")
+        })?;
         let ip = entry.address.ip();
         let (hosts, origins) = (&entry.allowed_hosts, &entry.allowed_origins);
         let environment = entry
@@ -131,22 +136,16 @@ impl Hosted {
 }
 
 /// Whether `entry` may be served, with the origins its MCP server takes.
-pub(super) fn check(entry: &ListenAddress) -> anyhow::Result<Vec<String>> {
+pub(in crate::app) fn check(entry: &ListenAddress) -> anyhow::Result<Vec<String>> {
     let private = is_private(entry.address.ip());
     anyhow::ensure!(private, "not a loopback or private network address");
-    // The status shows any client why, so not which, which the log says:
-    // hosts and origins are the machine's own business.
-    let invalid = |error: anyhow::Error| {
-        tracing::warn!(address = %entry.address, "not to be listened on: {error:#}");
-        anyhow::anyhow!("one of its allowed hosts or origins is not valid")
-    };
     // The MCP server would take one that no request matches.
     for host in &entry.allowed_hosts {
-        AllowedHost::parse(host).map_err(invalid)?;
+        AllowedHost::parse(host)?;
     }
     let origins = entry.allowed_origins.iter();
     origins
-        .map(|origin| Ok(AllowedOrigin::parse(origin).map_err(invalid)?.with_port()))
+        .map(|origin| Ok(AllowedOrigin::parse(origin)?.with_port()))
         .collect()
 }
 

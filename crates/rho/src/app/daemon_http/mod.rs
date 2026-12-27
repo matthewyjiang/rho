@@ -40,6 +40,7 @@ mod push_registrations;
 pub(super) mod redeem;
 mod self_check;
 mod server;
+pub(super) use self_check::{PROBE_INTERVAL, PROBE_TIMEOUT};
 pub(super) mod setup;
 mod setup_overlay;
 mod setup_service;
