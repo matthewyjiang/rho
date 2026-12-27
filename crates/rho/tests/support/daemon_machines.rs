@@ -923,8 +923,8 @@ mod listening {
         };
         let state = async || {
             let mut client = lab.sandbox.connect().await;
-            let status = client.request::<StatusAnswered>(&StatusParams::default());
-            status.await.unwrap().service
+            let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+            status.unwrap().service
         };
         assert!(serves().await);
         let before = state().await;
