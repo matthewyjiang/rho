@@ -1677,6 +1677,13 @@
           ],
           "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
         },
+        "shell_access": {
+          "description": "Whether the bot may run commands here, in a sandbox. Absent on older\ndaemons: it may not, and that cannot be changed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "web_access": {
           "description": "Whether the bot may use the web here. Absent on older daemons: it may\nnot, and that cannot be changed.",
           "type": [
@@ -1941,6 +1948,43 @@
       "required": [
         "channel"
       ],
+      "type": "object"
+    },
+    "BotChannelShellAccessParams": {
+      "description": "Params of [`BOT_CHANNEL_SHELL_ACCESS`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may run commands there from now on; absent to change\nnothing. Allowing it is refused where the sandbox can't run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelShellAccessResponse": {
+      "description": "Result of [`BOT_CHANNEL_SHELL_ACCESS`].",
+      "properties": {
+        "unavailable": {
+          "description": "Why this machine can't run commands in a sandbox, for a person; absent\nif it can. While it can't, the bot has no shell, whatever is allowed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "BotChannelWebAccessParams": {
@@ -34800,6 +34844,14 @@
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/shell_access": {
+      "params": {
+        "$ref": "#/$defs/BotChannelShellAccessParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelShellAccessResponse"
       }
     },
     "rho/bot/channel/web_access": {

@@ -215,3 +215,47 @@ async fn web_access_is_off_until_given_and_ends_with_its_link_or_owner() {
     bot.read_app(&bot.api().await.unwrap()).await.unwrap();
     assert!(!web(&bot));
 }
+
+// Covers: shell access that outlives an upgrade's record, or the link or the
+// owner it was given for, or that a request from before any of that, or before
+// it was taken away, still gives
+// Owner: bot channel lifecycle
+#[tokio::test]
+async fn shell_access_is_off_until_given_and_ends_with_its_link_or_owner() {
+    let fake = Fake::start().await;
+    drop(fake.in_channel().await);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(fake.file()).unwrap()).unwrap();
+    let channel = &mut saved["bot"]["discord"]["channels"][CHANNEL.to_string()];
+    let channel = channel.as_object_mut().unwrap();
+    channel.remove("shell_access").unwrap();
+    std::fs::write(fake.file(), saved.to_string()).unwrap();
+    let bot = fake.bots();
+    let shell = |bot: &Bots| shown(bot, CHANNEL).shell_access.unwrap();
+    let link = || bot.shell_link(CHANNEL).unwrap();
+    let allow = |link: &_| bot.allow_shell_access(CHANNEL, link);
+    assert!(!shell(&bot));
+    // Two at once don't get in each other's way.
+    let first = link();
+    allow(&link()).unwrap();
+    allow(&first).unwrap();
+    bot.read_app(&bot.api().await.unwrap()).await.unwrap();
+    assert!(shell(&bot) && shell(&fake.bots()));
+
+    let changed = Err(Refused::ApprovalChanged);
+    let before = link();
+    bot.take_shell_access(CHANNEL).unwrap();
+    assert_eq!(allow(&before), changed);
+    assert!(!shell(&bot));
+    let before = link();
+    allow(&before).unwrap();
+    fake.remove(&bot, Part::Channel(CHANNEL)).await;
+    bot.add_channel(CHANNEL).await.unwrap();
+    assert_eq!(allow(&before), changed);
+    assert!(!shell(&bot));
+    let before = link();
+    allow(&before).unwrap();
+    fake.world().app["owner"]["id"] = json!(JOHN);
+    bot.read_app(&bot.api().await.unwrap()).await.unwrap();
+    assert_eq!(allow(&before), changed);
+    assert!(!shell(&bot));
+}

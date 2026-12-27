@@ -6,7 +6,9 @@ use std::sync::Arc;
 use rho_sdk::tool::ToolVisibility;
 
 use super::{
-    super::{channel_reads, code_mode::CodeModeSurface, message_channel, sessions, web},
+    super::{
+        channel_reads, channel_shell, code_mode::CodeModeSurface, message_channel, sessions, web,
+    },
     AppToolSet,
 };
 use crate::{
@@ -40,6 +42,7 @@ impl AppToolSet {
             max_output_bytes,
         ));
         self.add_bundle(message_channel::bundle(channel.clone()));
+        self.add_bundle(channel_shell::bundle(channel.clone(), max_output_bytes));
         self.add_bundle(web::sdk_bundle(
             config,
             &AgentCapabilities::all_host_tools(),
@@ -52,9 +55,9 @@ impl AppToolSet {
     }
 }
 
-/// Offers a channel's model the web tools only while its turn may use the web.
-/// A provider's own search is asked for by offering `web_search`, so this
-/// decides that too.
+/// Offers a channel's model the shell and the web tools only while its turn may
+/// use them. A provider's own search is asked for by offering `web_search`, so
+/// this decides that too.
 pub(super) struct ChannelTools {
     pub(super) tools: Arc<CodeModeSurface>,
     pub(super) channel: ChannelSession,
@@ -62,6 +65,8 @@ pub(super) struct ChannelTools {
 
 impl ToolVisibility for ChannelTools {
     fn is_advertised(&self, name: &str) -> bool {
-        (!web::TOOLS.contains(&name) || self.channel.may_browse()) && self.tools.is_advertised(name)
+        (name != channel_shell::TOOL_NAME || self.channel.may_run_commands())
+            && (!web::TOOLS.contains(&name) || self.channel.may_browse())
+            && self.tools.is_advertised(name)
     }
 }

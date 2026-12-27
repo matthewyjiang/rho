@@ -5,6 +5,7 @@ mod agent_output;
 mod browser;
 mod channel_pull_request;
 mod channel_reads;
+pub(crate) mod channel_shell;
 pub(crate) mod code_mode;
 mod coding;
 pub(crate) mod mcp;

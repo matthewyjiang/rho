@@ -291,7 +291,7 @@ pub struct AppToolSet {
     /// processes mask in tool text.
     secrets: crate::session_environment::SecretsView,
     /// The bot channel the session answers in, which decides whether its web
-    /// tools are offered.
+    /// tools and its shell are offered.
     channel: Option<crate::app::bot::ChannelSession>,
 }
 

@@ -101,6 +101,7 @@ impl Bots {
                 shown.work_approval = approval(&channel.work_approval);
                 shown.post_approval = approval(&channel.post_approval);
                 shown.default_mode = Some(channel.default_mode.get().into());
+                shown.shell_access = Some(channel.shell_access);
                 shown.web_access = Some(channel.web_access);
                 shown.accounts = discord.accounts(channel);
                 shown.can_read = channel

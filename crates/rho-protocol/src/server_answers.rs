@@ -207,6 +207,8 @@ impl BotCall {
             | Self::ChannelLevel(_) => Answers::Eventually,
             // They can open a chat, a channel session or an existing lead.
             Self::Open(_) | Self::ChannelOpen(_) | Self::ChannelLead(_) => Answers::Eventually,
+            // It tries the sandbox.
+            Self::ChannelShellAccess(_) => Answers::Eventually,
             // It ends the channel's turn and deletes its sessions.
             Self::ChannelRemove(_) => Answers::Eventually,
             // A linked machine asks them, as it does `SessionEvidence`.

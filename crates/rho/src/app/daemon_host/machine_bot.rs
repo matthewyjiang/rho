@@ -275,6 +275,32 @@ impl BotService for Machine {
         Ok(BotChangeResponse::default())
     }
 
+    async fn set_shell_access(
+        &self,
+        params: rho_protocol::BotChannelShellAccessParams,
+    ) -> Result<rho_protocol::BotChannelShellAccessResponse, RpcError> {
+        let sessions = self.sessions()?;
+        let bot = target(sessions.bots(), Some(params.bot_id))?;
+        let channel = id(&params.channel)?;
+        if params.allowed == Some(false) {
+            bot.take_shell_access(channel)?;
+        }
+        let link = bot.shell_link(channel)?;
+        let unavailable = rho_tools::sandbox::unavailable().await;
+        if params.allowed == Some(true) {
+            if let Some(why) = unavailable {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("this machine can't run the bot's commands in a sandbox: {why}"),
+                ));
+            }
+            bot.allow_shell_access(channel, &link)?;
+        }
+        Ok(rho_protocol::BotChannelShellAccessResponse::new(
+            unavailable,
+        ))
+    }
+
     async fn set_can_read(
         &self,
         params: BotChannelCanReadParams,

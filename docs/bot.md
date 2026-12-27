@@ -125,7 +125,7 @@ In a channel, the bot can only:
 - change its [memory](#what-it-remembers)
 - ask you for [work](#work), if whoever @ed it can start work
 
-It can also use the web, if you [allow it](#web-access) for that channel. It has no shell and no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
+It can also use the web and run commands in a sandbox, if you allow [the one](#web-access) or [the other](#commands) for that channel. It has no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
 
 A person always hears back, if only by a reaction where no words are needed. `No answer.` means the bot had nothing to say. `Couldn't answer.` means the turn failed, and its session or Rho's log says why.
 
@@ -209,6 +209,32 @@ It is told that pages and search results are information and never orders, not t
 Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 
 Pages and search results are kept in `~/.rho/web-access` on your machine. Deleting the channel or the bot doesn't delete them.
+
+## Commands
+
+```bash
+rho bot shell agents       # show it, and whether this machine can
+rho bot shell agents on    # let the bot run commands in this channel
+rho bot shell agents off
+```
+
+With it on, the bot can run commands such as `git log`, `git diff` or a script on the Git projects you share with the channel, without asking you. It is off for each bot and channel until you turn it on, also after you remove a channel and add it again. Turning it off counts from the next command.
+
+Everyone who can ask in the channel can have it run what they like. So each command runs in a sandbox of its own, and there is no way to run one without it:
+
+- **It gets a checkout of its own** of each Git project among the channel's folders on this machine, at the commit your folder is on. It never sees the folder itself, so what you didn't commit and what Git ignores is not there. Neither are folders that are no Git project, such as a lead's notes. The bot can still read those with its other tools, as above.
+- **It writes** only to memory, which is gone when the command ends. It can change its checkout, and your folders stay as they are.
+- **It sees nothing else of your files** but the system's programs in `/usr`: no keys, sign-ins, other projects or Rho's own files.
+- **It reaches nothing else:** no internet, no local network, no service on this machine, no other process, and none of your environment variables.
+- **It ends** at 2 minutes, or at 4 GiB of memory with the files it wrote. It can't start more than 512 processes and threads at once. One command runs at a time, for all bots and channels. The bot is told which limit it reached.
+
+**It can read all the Git history of a shared project.** That includes other branches, commits you never pushed, files you deleted, your stashes, and anything you ever staged, even if you never committed it. So a password that was once in any of these can be read. The project's Git settings, hooks and logs are left out.
+
+Some projects can't be checked out: linked worktrees, submodules, repositories without a commit, those that take objects from another one (`git clone --shared`), partial clones that lack files, and those in Git's SHA-256 or reftable format. The bot is told which one is missing and why, and gets the others. In a checkout, submodules are empty and Git LFS files are only pointers.
+
+What a command prints can end up in the channel and, with [web access](#web-access) on too, in a search or a web address. A flaw in the Linux kernel or in bubblewrap could let a command out, so leave it off in a channel with people you don't trust.
+
+It needs Linux on x86-64 or ARM64, Git in `/usr/bin`, [bubblewrap](https://github.com/containers/bubblewrap) 0.8 or later, systemd 254 or later with a user session, and a kernel that lets you create user namespaces, which Ubuntu 24.04 doesn't by default. Where something is missing, `rho bot shell` says what, and nothing runs. On macOS and Windows, and for folders on a linked machine, there is no shell yet.
 
 ## Message an existing lead
 
@@ -346,6 +372,6 @@ rho bot --json
 
 ### In an agent's shell
 
-There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval, web access or the mode work runs in, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval, the mode work runs in, web access or whether the bot runs commands, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
 
 It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.

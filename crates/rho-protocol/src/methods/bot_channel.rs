@@ -1,5 +1,5 @@
 //! What the owner of a bot sets for a channel: what needs approval, the mode
-//! work runs in, and web access.
+//! work runs in, whether the bot runs commands, and web access.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,47 @@ impl BotChannelDefaultModeParams {
             channel,
             mode,
         }
+    }
+}
+
+/// Params of [`BOT_CHANNEL_SHELL_ACCESS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelShellAccessParams {
+    pub bot_id: BotId,
+    /// The channel's id.
+    pub channel: String,
+    /// Whether the bot may run commands there from now on; absent to change
+    /// nothing. Allowing it is refused where the sandbox can't run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<bool>,
+}
+
+impl BotChannelShellAccessParams {
+    /// Asks whether the machine can, and changes nothing until `allowed` is
+    /// set.
+    pub fn new(bot_id: BotId, channel: impl Into<String>) -> Self {
+        Self {
+            bot_id,
+            channel: channel.into(),
+            allowed: None,
+        }
+    }
+}
+
+/// Result of [`BOT_CHANNEL_SHELL_ACCESS`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct BotChannelShellAccessResponse {
+    /// Why this machine can't run commands in a sandbox, for a person; absent
+    /// if it can. While it can't, the bot has no shell, whatever is allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl BotChannelShellAccessResponse {
+    pub fn new(unavailable: Option<String>) -> Self {
+        Self { unavailable }
     }
 }
 
