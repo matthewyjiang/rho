@@ -13,9 +13,6 @@ from pathlib import Path
 from typing import Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
-# 12 equalled nproc on the development host, so the old cap never
-# reduced rustc 1.92 query ICEs.
-MAX_CARGO_JOBS = 8
 # rustc 1.92.0 default compile-thread stack is 8 MiB; it asks for this
 # exact floor after SIGSEGV / query ICEs on this workspace.
 RUSTC_MIN_STACK_BYTES = 16 * 1024 * 1024
@@ -164,24 +161,6 @@ def full_plan() -> tuple[Step, ...]:
     )
 
 
-def capped_cargo_jobs(value: str | None, *, cpu_count: int | None = None) -> str:
-    """Cap Cargo jobs while honoring a lower positive or relative setting."""
-    if value is None:
-        return str(MAX_CARGO_JOBS)
-
-    try:
-        requested = int(value)
-    except ValueError as error:
-        raise ValueError(f"CARGO_BUILD_JOBS must be an integer, got {value!r}") from error
-
-    if requested == 0:
-        raise ValueError("CARGO_BUILD_JOBS must not be zero")
-    if requested < 0:
-        available = cpu_count if cpu_count is not None else (os.cpu_count() or 1)
-        requested = max(1, available + requested)
-    return str(min(MAX_CARGO_JOBS, requested))
-
-
 def rustc_min_stack(value: str | None) -> str:
     """Keep rustc's compile-thread stack at or above the 1.92 ICE floor."""
     if value is None or not value.strip():
@@ -198,13 +177,9 @@ def rustc_min_stack(value: str | None) -> str:
 def run_plan(steps: Sequence[Step]) -> None:
     """Run steps in order, stop at the first failure, and report step timings."""
     environment = os.environ.copy()
-    environment["CARGO_BUILD_JOBS"] = capped_cargo_jobs(
-        environment.get("CARGO_BUILD_JOBS")
-    )
     environment["RUST_MIN_STACK"] = rustc_min_stack(
         environment.get("RUST_MIN_STACK")
     )
-    print(f"Cargo jobs: {environment['CARGO_BUILD_JOBS']}", flush=True)
 
     timings: list[tuple[str, float]] = []
     try:
