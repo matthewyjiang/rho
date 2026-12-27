@@ -3,10 +3,10 @@
 //! detached, told why; then every turn stops and saves, and every job still
 //! under way is recorded interrupted.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{DetachReason, RpcError};
-use tokio::time::Instant;
+use tokio::{task::JoinSet, time::Instant};
 
 use super::{errors::stopping, Sessions};
 use crate::daemon::Ending;
@@ -72,7 +72,7 @@ impl Sessions {
     /// Returns whether every turn saved and every runtime was torn down in
     /// time. Call once the daemon stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
-        &self,
+        self: &Arc<Self>,
         ending: Ending,
         stop_requested: Instant,
     ) -> bool {
@@ -93,7 +93,13 @@ impl Sessions {
             // what a later daemon resumes (#1661).
             session.handle.close();
         }
-        let teardowns = sessions.iter().map(|session| async move {
+        // Each in a task of its own: it frees the session's conversation, which
+        // takes a while when long. One after another they would outlast the
+        // deadline and keep its timer from running.
+        let owned = sessions
+            .iter()
+            .map(|session| (Arc::clone(self), Arc::clone(session)));
+        let teardowns = owned.map(|(sessions, session)| async move {
             // Free once the session's turn saved and recorded its end.
             let engine = session.engine.lock().await.take();
             if let Some(engine) = engine {
@@ -101,9 +107,9 @@ impl Sessions {
                 let staged = if saved {
                     Ok(None)
                 } else {
-                    self.stage_discard(session).await
+                    sessions.stage_discard(&session).await
                 };
-                self.drain_uploads(session).await;
+                sessions.drain_uploads(&session).await;
                 let retired = match staged {
                     Ok(None) => true,
                     Ok(Some(mut retirement)) => matches!(
@@ -121,9 +127,16 @@ impl Sessions {
             }
             (true, None)
         });
-        let mut tearing_down = Box::pin(futures_util::future::join_all(teardowns));
+        let mut tearing_down: JoinSet<_> = teardowns.collect();
+        let torn_down = async {
+            let mut torn_down = Vec::new();
+            while let Some(teardown) = tearing_down.join_next().await {
+                torn_down.push(teardown.expect("a session's teardown panicked"));
+            }
+            torn_down
+        };
         let (teardowns, unloads, pending) = tokio::join!(
-            tokio::time::timeout_at(deadline, &mut tearing_down),
+            tokio::time::timeout_at(deadline, torn_down),
             tokio::time::timeout_at(deadline, self.unloading.write()),
             tokio::time::timeout_at(deadline, self.finish_discards()),
         );
@@ -149,7 +162,7 @@ impl Sessions {
         if matches!(ending, Ending::Restart | Ending::Replace) {
             self.background_history.hand_off();
         }
-        drop(tearing_down);
+        tearing_down.shutdown().await;
         let (retired, dropped): (Vec<_>, Vec<_>) =
             teardowns.unwrap_or_default().into_iter().unzip();
         if !matches!(pending, Ok(true)) || retired.contains(&false) {

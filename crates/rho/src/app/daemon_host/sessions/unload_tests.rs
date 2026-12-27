@@ -255,7 +255,7 @@ enum Drops {
 }
 
 impl Drops {
-    async fn run(self, sessions: &Sessions) {
+    async fn run(self, sessions: &Arc<Sessions>) {
         match self {
             Self::IdleSweep => {
                 sessions.sweep(GRACE).await;
