@@ -67,7 +67,7 @@ fn others_hear_no_internal_comment_nor_what_the_forge_said() {
     assert_eq!(news(12, remarks(vec![internal()]), None).for_others(), None);
 
     let unread = news(12, Vec::new(), Some(End::Unreadable("bad token".into())));
-    let told = section(&unread.for_others().unwrap());
+    let told = section(&unread.for_others().unwrap(), /*may_watch*/ true);
     assert!(!told.contains("bad token"), "{told}");
 }
 
@@ -293,6 +293,25 @@ fn an_unreadable_watchs_item_is_one_line() {
     );
 }
 
+// Covers: news that tells a session nothing wakes to use a watch tool, which
+// it doesn't have.
+// Owner: news rendering.
+#[test]
+fn news_names_no_watch_tool_to_a_session_that_cannot_watch() {
+    let ends = [
+        End::Closed,
+        End::CommentLoop,
+        End::Unreadable("not found".into()),
+    ];
+    for end in ends {
+        let all = [news(12, vec![], Some(end))];
+        let names = [true, false].map(|may_watch| {
+            prompt(&all, /*dropped*/ 0, may_watch).contains("watch_pull_request")
+        });
+        assert_eq!(names, [true, false], "{all:?}");
+    }
+}
+
 // Covers: a full queue's wake stays within budget and says what it left out.
 // Owner: news rendering.
 #[test]
@@ -313,7 +332,7 @@ fn many_updates_fit_the_budget_and_count_what_is_left_out() {
     );
     let shown = all
         .iter()
-        .take_while(|news| model.contains(&section(news)))
+        .take_while(|news| model.contains(&section(news, /*may_watch*/ true)))
         .count();
     assert!((1..all.len()).contains(&shown), "{shown} of 60 shown");
     assert!(
