@@ -274,7 +274,8 @@ async fn slow_codex_renewal_survives_the_turn_deadline() {
     tokio::select! { _ = &mut first => panic!("missing renewal"), r = accepted => r.unwrap() }
     pause();
     // Auto-advance is disabled while the renewal holds a blocking worker.
-    advance(Duration::from_secs(30)).await;
+    // Tokio rounds a timer up to its next millisecond, so 30 seconds alone can fall short.
+    advance(Duration::from_millis(30_001)).await;
     let error = futures_util::FutureExt::now_or_never(first)
         .expect("turn still waiting after 30 seconds")
         .unwrap_err();
