@@ -34,8 +34,9 @@ BuildRequires:  sqlite-devel
 %global cargo_home %{_builddir}/%{name}-cargo
 
 %description
-Rho is a coding-agent harness for the terminal: an interactive TUI, one-off
-prompts, and a per-user daemon that keeps sessions running in the background.
+Rho runs your coding agents, on all your machines and with any model. It has an
+interactive terminal UI, one-off prompts, and a per-user daemon that keeps
+sessions running in the background.
 
 %prep
 %autosetup -n rho-%{tag}

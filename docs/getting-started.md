@@ -2,7 +2,7 @@
 title: Getting started
 ---
 
-Rho is a lightning-fast home for your coding agents, written in Rust. Run as many as you like, across all your machines and with any model, from the terminal, the desktop app or Discord.
+Rho runs coding agents on your own machines, with the model you choose. Use it in the terminal, in the desktop app or from Discord.
 
 ## Install and sign in
 
