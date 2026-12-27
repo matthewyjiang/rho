@@ -658,9 +658,9 @@ impl Watched {
     }
 }
 
-/// Why a watch of a PR on `host` could not start, from why its baseline
-/// read has no detail.
-fn refusal(error: DetailError, host: &str) -> PullRequestError {
+/// Why a PR on `host` could not be read for a watch's baseline, or for
+/// whoever asked ([`super::PullRequests::read`]).
+pub(super) fn refusal(error: DetailError, host: &str) -> PullRequestError {
     match error {
         DetailError::Paused(budget) => PullRequestError::Budget {
             remaining: budget.remaining,

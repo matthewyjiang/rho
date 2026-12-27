@@ -36,7 +36,7 @@ use super::{
     checkout::{Checkout, Looked},
     due::{self, ShowOf},
     gh::ReadError,
-    inbox::{PullRequestError, PullRequestInbox},
+    inbox::{refusal, PullRequestError, PullRequestInbox},
     interest::{Interest, Lease, Shown},
     line::Lines,
     model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
@@ -779,6 +779,15 @@ impl PullRequests {
             .update(|state| state.interest.show(session, look, shown, now));
         self.0.leased(lease);
         Ok(detail)
+    }
+
+    /// Reads `pr` in full at `now` (unix milliseconds), whoever links it, in
+    /// the host's line and through its budget guard. It links, watches and
+    /// leases nothing; sessions that link `pr` already take what it read, as
+    /// they do of any read.
+    pub(crate) async fn read(&self, pr: &PrId, now: u64) -> Result<Detailed, PullRequestError> {
+        let read = self.0.read_detail(pr, now).await;
+        read.map_err(|error| refusal(error, &pr.repo.host))
     }
 
     /// Completes the next time any session's view may have changed.

@@ -1,6 +1,6 @@
 //! The `rho/forge/*` host calls on the daemon's machine (`docs/protocol.md`,
 //! "Source control forges"): listing its forges, acting on a pull request,
-//! reading what one changes and its artifacts, and fetching a forge's
+//! reading one, what it changes and its artifacts, and fetching a forge's
 //! pictures, and the earlier check of `gh` alone.
 //! Which forge serves a host is the pull request service's to say
 //! (`ForgeRegistry`). Each call runs `gh` with the login environment, never
@@ -11,6 +11,8 @@
 //! This module answers the calls and keeps how `gh` runs; `list`, `status`,
 //! `act`, `diff`, `artifacts` and `fetch` do the work, and `serving` finds
 //! what serves a pull request's host for `act`, `diff` and `artifacts`.
+//! `show` asks the pull request service, whose reads share a host's queue
+//! and rate limit, and run `gh` with the daemon's own environment.
 
 use std::{future::Future, path::Path, time::Duration};
 
@@ -18,8 +20,8 @@ use rho_protocol::{
     methods::{
         ForgeActParams, ForgeActResponse, ForgeArtifactsParams, ForgeArtifactsResponse, ForgeDiff,
         ForgeDiffParams, ForgeFetchParams, ForgeFetchResponse, ForgeListParams, ForgeListResponse,
-        ForgePullRequestActParams, ForgePullRequestActResponse, ForgeStatusParams, GhStatus,
-        FORGE_DEADLINE_SECS,
+        ForgePullRequestActParams, ForgePullRequestActResponse, ForgeShowParams, ForgeStatusParams,
+        GhStatus, PullRequestDetail, FORGE_DEADLINE_SECS,
     },
     Caller, ClientEnvironment, ForgeService, RpcError,
 };
@@ -41,6 +43,7 @@ mod diff;
 mod fetch;
 mod list;
 mod serving;
+mod show;
 mod status;
 
 pub(super) use fetch::Web;
@@ -79,6 +82,15 @@ impl ForgeService for Machine {
         params: ForgeArtifactsParams,
     ) -> Result<ForgeArtifactsResponse, RpcError> {
         artifacts::artifacts(self, caller, params).await
+    }
+
+    /// Answered in `show.rs`.
+    async fn show(
+        &self,
+        caller: Caller,
+        params: ForgeShowParams,
+    ) -> Result<PullRequestDetail, RpcError> {
+        show::show(self, caller, params).await
     }
 
     /// Answered in `status.rs`.
@@ -127,9 +139,9 @@ fn gh_command(program: &Path, environment: &ClientEnvironment) -> Command {
     command
 }
 
-/// Runs `call`, all of a forge call that runs a program, within
-/// [`FORGE_DEADLINE`]: past it, the program running is killed and the call
-/// fails saying so.
+/// Runs `call`, all of a forge call, within [`FORGE_DEADLINE`]: past it, the
+/// call fails saying so, and the program it runs is killed. A read `show`
+/// asked of the pull request service may go on, as others may wait for it.
 async fn within_deadline<T>(
     call: impl Future<Output = Result<T, RpcError>>,
 ) -> Result<T, RpcError> {
@@ -138,7 +150,7 @@ async fn within_deadline<T>(
         Err(_) => {
             tracing::warn!(
                 deadline_secs = FORGE_DEADLINE_SECS,
-                "a forge's program didn't answer in time, so it was killed"
+                "a forge call didn't end in time"
             );
             Err(out_of_time())
         }

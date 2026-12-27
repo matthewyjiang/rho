@@ -522,6 +522,17 @@ pub enum DaemonFeature {
     /// A daemon of an earlier minor does not serve the method, so a client
     /// tells one that does by this name until then.
     ForgeDiff,
+    /// It serves [`super::FORGE_SHOW`], which reads a pull request that no
+    /// session has linked. A client opens such a one itself only once the
+    /// daemon names this, and else in a browser.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the ForgeShow feature gate; every daemon serves rho/forge/show.
+    ///
+    /// A daemon of an earlier minor does not serve the method, so a client
+    /// tells one that does by this name until then.
+    ForgeShow,
     /// It keeps triggers and serves `rho/triggers/*`.
     ///
     /// # Next major
