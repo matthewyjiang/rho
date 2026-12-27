@@ -55,7 +55,15 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     }
     refused_without_asking(&host, proposal()).await;
     let mut previous = None;
-    for decision in ["no", "agent", "ended", "steered", "forgotten", "yes"] {
+    for decision in [
+        "no",
+        "agent",
+        "ended",
+        "steered",
+        "acted",
+        "forgotten",
+        "yes",
+    ] {
         bots.set_chat(&id("chat")).unwrap();
         BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
         let mut owner = Some(chat.owner_turn(|| true));
@@ -82,6 +90,10 @@ async fn only_the_confirmed_message_leaves_the_chat() {
                 "agent" => yes.with_source(HostInputSource::Agent),
                 "steered" => {
                     chat.steered();
+                    yes
+                }
+                "acted" => {
+                    chat.acted_on();
                     yes
                 }
                 "forgotten" => {

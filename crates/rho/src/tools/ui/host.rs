@@ -33,7 +33,7 @@ use super::{
     answers::{answers, SurfaceAnswer},
     reach::{misplaced, reached, removed},
 };
-use crate::{app::bot::ChatSession, session::tree::ShownSurface};
+use crate::session::tree::ShownSurface;
 
 #[path = "waiting.rs"]
 mod waiting;
@@ -220,8 +220,9 @@ struct State {
     actions: VecDeque<SurfaceAction>,
     /// What waits for the person, and who is told.
     marks: waiting::Marks,
-    /// The bot's private chat, if they show there.
-    chat: Option<ChatSession>,
+    /// Set where no call may wait: told of each surface a live call shows.
+    /// Called under the host's lock, so it must not call the host.
+    on_shown: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl std::fmt::Debug for SurfaceHost {
@@ -241,7 +242,7 @@ impl Default for SurfaceHost {
                 waiting: HashMap::new(),
                 actions: VecDeque::new(),
                 marks: waiting::Marks::default(),
-                chat: None,
+                on_shown: None,
             }),
             acted: Arc::new(Notify::new()),
             viewers: Arc::new(()),
@@ -277,11 +278,11 @@ impl SurfaceHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The surfaces show in the bot's private `chat`: each is an answer there,
-    /// and no call waits on one. That chat goes on for good, and a turn held
-    /// open until someone is back would hold up all else that comes in.
-    pub(crate) fn show_in(&self, chat: ChatSession) {
-        self.state().chat = Some(chat);
+    /// Refuses every call that would wait for the user, from now on, and tells
+    /// `on_shown` of each surface a live call shows. For a session whose turns
+    /// must not depend on a client coming back.
+    pub(crate) fn never_wait(&self, on_shown: impl Fn() + Send + Sync + 'static) {
+        self.state().on_shown = Some(Box::new(on_shown));
     }
 
     /// Shows what call `call_id` asks for: compiles its block, applies the
@@ -326,9 +327,8 @@ impl SurfaceHost {
     /// already shows the surface can send one at any moment.
     ///
     /// Waiting is refused while no client that draws surfaces
-    /// follows the session, since nobody could answer, in the bot's private
-    /// chat ([`Self::show_in`]), and for a block that leaves no surface to act
-    /// on.
+    /// follows the session, since nobody could answer, after
+    /// [`Self::never_wait`], and for a block that leaves no surface to act on.
     pub(super) fn show_live(
         &self,
         call_id: &str,
@@ -343,9 +343,9 @@ impl SurfaceHost {
             return Err(super::notation::secret_guidance(asks));
         }
         let mut state = self.state();
-        if wait && state.chat.is_some() {
+        if wait && state.on_shown.is_some() {
             return Err(
-                "a call can't wait in this chat; show the surface without `wait`, and what the \
+                "a call can't wait in this session; show the surface without `wait`, and what the \
                  user does on it reaches you as a message"
                     .to_owned(),
             );
@@ -358,10 +358,10 @@ impl SurfaceHost {
             );
         }
         let content = state.show(call_id, request, Shows::Live { messages, wait })?;
-        if let Some(chat) = &state.chat {
+        if let Some(on_shown) = &state.on_shown {
             // One it deleted shows nothing.
             if state.processor.surface(&content.surface).is_some() {
-                chat.showed_surface();
+                on_shown();
             }
         }
         if !wait {

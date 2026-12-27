@@ -1702,7 +1702,7 @@ The bot speaks to its person with a tool, as it does on Discord, so what it says
 - Each `tool_call` with the `title` `message_channel` and the `kind` `other` that `completed`: its `raw_input` has the `text`, a message for the person in Markdown.
 - Each call whose `content` holds a [`surface`](#surfaces), a card of the bot's, whatever its `title`.
 - Requests for input, cards whose `subject` is `bot_approval`, and a turn that failed or was cut off.
-- A turn that ended without a message or a card. The bot is reminded once, so that is rare. Live, its `turn_ended` has an `answered` outcome whose `stop` isn't `command`, and in the turn no such call completed, nor any call whose `content` holds a `surface`. In a replay, its `past_turn_end` has the `end` `answered`. The client then shows the text of the turn's last agent message, which a live outcome repeats as `text`, marked as not sent as a message, and only says that none was sent when that text is empty.
+- A turn that ended without a message or a card. The bot is reminded once, so that is rare. Live, its `turn_ended` has an `answered` outcome whose `stop` isn't `command`, and in the turn no such call completed, nor any call whose `content` holds a `surface`, unless its last message deletes that surface. In a replay, its `past_turn_end` has the `end` `answered`. The client then shows the text of the turn's last agent message, which a live outcome repeats as `text`, marked as not sent as a message, and only says that none was sent when that text is empty.
 
 Everything else is there for a person who asks for the details.
 

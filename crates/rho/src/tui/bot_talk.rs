@@ -129,8 +129,11 @@ impl BotTalk {
     /// What `update` shows, if it is of a call that sends a message or a
     /// reaction: nothing until it is sent. One that failed is a call like any other.
     pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
-        let mut content = update.content.iter().flatten();
-        self.sent |= content.any(|item| matches!(item, ToolContent::Surface { .. }));
+        // One that is deleted shows nothing.
+        self.sent |= update.content.iter().flatten().any(|item| {
+            matches!(item, ToolContent::Surface { messages, .. }
+                if messages.last().is_none_or(|last| last.get("deleteSurface").is_none()))
+        });
         let by = match update.title.as_deref() {
             Some(TOOL_NAME) => Some(Speaker::Bot),
             Some(REACT) => Some(Speaker::Reaction),

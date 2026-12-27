@@ -259,6 +259,14 @@ impl ChatSession {
         turn
     }
 
+    /// The owner acts on a surface, which may change what they asked for as a
+    /// steer does, and is owed an answer.
+    pub(crate) fn acted_on(&self) {
+        let mut turn = self.turn();
+        turn.steered = true;
+        turn.answered = false;
+    }
+
     pub(crate) fn steered(&self) {
         self.turn().steered = true;
     }

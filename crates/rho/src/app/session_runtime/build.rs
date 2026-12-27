@@ -497,7 +497,8 @@ pub(super) async fn build_session(
                 Some(BotSession::Chat(chat)) => {
                     tools.add_bundle(crate::tools::message_channel::chat_bundle(chat.clone()));
                     if let Some(surfaces) = tools.surfaces() {
-                        surfaces.show_in(chat.clone());
+                        let chat = chat.clone();
+                        surfaces.never_wait(move || chat.showed_surface());
                     }
                 }
                 None => {}

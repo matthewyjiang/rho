@@ -119,15 +119,18 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     let shown = Some(vec![message("👍", Speaker::Reaction)]);
     assert_eq!(talk.call(&react), shown);
     assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
-    let card = ToolCallUpdate {
-        content: Some(vec![ToolContent::Surface {
-            surface: "plan".into(),
-            messages: Vec::new(),
-        }]),
-        ..call("3", None, ToolStatus::Completed)
-    };
-    assert_eq!(talk.call(&card), None);
-    assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    let silent = Some(message("", Speaker::Unsent));
+    for (does, ends) in [("createSurface", None), ("deleteSurface", silent)] {
+        let card = ToolCallUpdate {
+            content: Some(vec![ToolContent::Surface {
+                surface: "plan".into(),
+                messages: vec![json!({ does: { "surfaceId": "plan" } })],
+            }]),
+            ..call("3", None, ToolStatus::Completed)
+        };
+        assert_eq!(talk.call(&card), None);
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{does}");
+    }
 
     let whole = SessionEvent::TurnEnded {
         turn: TurnId::new("t"),
