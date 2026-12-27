@@ -209,7 +209,7 @@ fn tools(inbox: &PullRequestInbox, actions: &[Action]) -> Vec<Arc<dyn Tool>> {
 }
 
 /// The `pull_request` argument, trimmed.
-fn target(arguments: &Value) -> Result<&str, ToolError> {
+pub(super) fn target(arguments: &Value) -> Result<&str, ToolError> {
     arguments
         .get("pull_request")
         .and_then(Value::as_str)

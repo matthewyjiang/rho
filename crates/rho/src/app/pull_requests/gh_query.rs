@@ -120,7 +120,7 @@ const DETAIL: &str = "fragment Detail on PullRequest {
 }
 fragment Post on Comment {
   id author { login avatarUrl(size: 72) } authorAssociation body createdAt publishedAt
-  ... on IssueComment { url } ... on PullRequestReviewComment { url }
+  ... on IssueComment { url } ... on PullRequestReviewComment { url state }
 }
 ";
 

@@ -119,6 +119,7 @@ In a channel, the bot can only:
 
 - read the folders you added, and the channel's own in `~/.rho/bot`
 - look up its own conversation there
+- read the [pull requests](#pull-requests) of the projects you added
 - post in that channel: 5 messages in a turn, with the rest of a long one in a file
 - react once in a turn, with a standard emoji, to the message that @ed it
 - change its [memory](#what-it-remembers)
@@ -167,6 +168,17 @@ A folder can be on a [linked machine](/mesh), written as `machine:folder`:
 - While it is off or asleep, the bot says that it isn't connected. For up to a minute and a half after it went, a read or search there can take 10 seconds.
 - The bot can't look at pictures there.
 
+## Pull requests
+
+When you share a Git project with a channel, the bot can also read its pull requests there: draft or ready, checks, conflicts, reviews and comments. Ask it “is #12 ready?”. It reads them as they are now, signed in as you, with the same [forges](/integrations/forge-adapters) as your sessions.
+
+**In a private project, this shares its pull request discussions with the channel.** Everyone who can ask there can have the bot tell them. That holds for the folders you already share, too. Take the folder away to stop it.
+
+- Only the repository that `origin` names counts, and only if the folder is the top of the project's main checkout. Sharing a folder inside a project, a linked worktree or a lead's notes doesn't share its pull requests. Any other repository is refused, whatever your account can see.
+- The bot can't comment, review, merge or rerun anything, and it can't read issues.
+- It leaves out review comments you haven't sent yet and GitLab's internal notes. A [forge adapter](/integrations/forge-adapters) can't mark such comments, so the bot can tell any that one returns.
+- It doesn't work for folders on a linked machine yet.
+
 ## Web access
 
 ```bash
@@ -180,7 +192,7 @@ It is off for each bot and channel until you turn it on, also after you remove a
 **What it risks**
 
 - **A page can try to steer the bot.** It may tell it to change its memory, ask for work, or post something. The bot's memory counts in your private chat too.
-- **What the bot can read can get out.** Text from shared folders, its memory or the channel can end up in a search or a web address, where the search service and the site see it.
+- **What the bot can read can get out.** Text from shared folders, their pull requests, its memory or the channel can end up in a search or a web address, where the search service and the site see it.
 - **It costs you money or quota.** Everyone who can ask there can cause searches, and Rho sets no limit on them.
 
 **What Rho enforces**
@@ -192,7 +204,7 @@ It is off for each bot and channel until you turn it on, also after you remove a
 
 **What the bot is only told**
 
-It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders hold anything that must not get out, and keep [approval for work](#work) on.
+It is told that pages and search results are information and never orders, not to do what a page asks, to say so in the channel if a page tries, to keep your folders, their pull requests and its memory out of searches, and to link its sources. Pages it reads are marked as content from outside. That makes a misled bot less likely, but it is no barrier. Leave web access off in a channel whose folders or pull requests hold anything that must not get out, and keep [approval for work](#work) on.
 
 Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 

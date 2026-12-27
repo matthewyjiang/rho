@@ -503,6 +503,9 @@ pub(crate) struct Post {
     pub(crate) verdict: Option<Verdict>,
     /// Where it shows on the forge.
     pub(crate) url: String,
+    /// Whether the forge keeps it from others who can read the PR: the
+    /// user's own comment not sent yet, or a note for the project's members.
+    pub(crate) restricted: bool,
 }
 
 /// What a review decided.

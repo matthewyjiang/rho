@@ -9,17 +9,27 @@ use super::{
     super::{channel_reads, code_mode::CodeModeSurface, message_channel, sessions, web},
     AppToolSet,
 };
-use crate::{agent::AgentCapabilities, app::bot::ChannelSession, config::Config};
+use crate::{
+    agent::AgentCapabilities,
+    app::{bot::ChannelSession, pull_requests::PullRequestInbox},
+    config::Config,
+};
 
 impl AppToolSet {
     /// Adds the tools of a session that answers in `channel`, to a set with
     /// no others: what they reach is `channel`'s to say.
-    pub(crate) fn add_channel_tools(&mut self, channel: &ChannelSession, config: &Config) {
+    pub(crate) fn add_channel_tools(
+        &mut self,
+        channel: &ChannelSession,
+        pull_requests: Option<&PullRequestInbox>,
+        config: &Config,
+    ) {
         let max_output_bytes = config.max_output_bytes;
         let recall = crate::session::recall::RecallStore::default();
         self.recall = Some(recall.clone());
         self.add_bundle(channel_reads::bundle(
             channel,
+            pull_requests,
             max_output_bytes,
             self.seen_files.clone(),
         ));
