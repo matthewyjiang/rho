@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use pretty_assertions::assert_eq;
 
 use super::{
-    allowed_hosts, program, render, sets_rho_home, Installed, NoPairWith, PairWith, ServiceSpec,
+    allowed_hosts, program, render, rho_home, Installed, NoPairWith, PairWith, ServiceSpec,
     Unpairable,
 };
 use crate::{
@@ -201,8 +201,7 @@ fn an_earlier_bridges_hosts_are_read_from_its_service() {
 // Owner: service file (pure).
 #[test]
 fn the_program_and_home_read_back_from_each_managers_file() {
-    let environment = [("RHO_HOME", "/home/me/R&D's 5")];
-    let homes = ["/home/me/R&D's 5", "/home/me/R&D's"].map(Path::new);
+    let environment = [("RHO_HOME", r"/home/me/R&D's \5")];
     // systemd runs no program whose path holds a quote.
     let systemd = spec("/home/me/50% <R&D> $x/rho", &environment);
     let launchd = spec("/home/me/50% <R&D>'s $x/rho", &environment);
@@ -228,10 +227,9 @@ fn the_program_and_home_read_back_from_each_managers_file() {
         ),
     ];
     for (manager, text, spec) in cases {
-        let serves = homes.map(|home| sets_rho_home(manager, &text, home).expect("UTF-8"));
         assert_eq!(
-            (program(manager, &text).as_ref(), serves),
-            (Some(&spec.program), [true, false]),
+            (program(manager, &text), rho_home(manager, &text)),
+            (Some(spec.program.clone()), Some(environment[0].1.into())),
             "{manager:?}"
         );
     }

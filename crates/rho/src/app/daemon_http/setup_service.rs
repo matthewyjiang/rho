@@ -195,29 +195,33 @@ pub(super) fn program(manager: ServiceManager, text: &str) -> Option<PathBuf> {
         ServiceManager::TaskScheduler => ("&quot;", "&quot; daemon start"),
     };
     let (_, program) = text.split_once(close)?.0.rsplit_once(open)?;
-    Some(PathBuf::from(match manager {
-        ServiceManager::Systemd => program.replace("%%", "%"),
-        ServiceManager::Launchd | ServiceManager::TaskScheduler => xml_unescape(program),
-    }))
+    Some(unescape(manager, program).into())
 }
 
-/// Whether `text`, a definition [`render`] wrote for `manager`, sets
-/// `RHO_HOME` to `home`.
-pub(super) fn sets_rho_home(
-    manager: ServiceManager,
-    text: &str,
-    home: &Path,
-) -> anyhow::Result<bool> {
-    let home = utf8(home)?;
-    let assignment = format!("RHO_HOME={home}");
-    Ok(text.contains(&match manager {
-        ServiceManager::Systemd => format!("\"{}\"", systemd_escape(&assignment)),
-        ServiceManager::Launchd => format!(
-            "<key>RHO_HOME</key>\n    <string>{}</string>",
-            xml_escape(home)
-        ),
-        ServiceManager::TaskScheduler => xml_escape(&format!("\"{assignment}\"")),
-    }))
+/// The `RHO_HOME` that `text`, a definition [`render`] wrote for `manager`,
+/// sets, if it sets one.
+pub(super) fn rho_home(manager: ServiceManager, text: &str) -> Option<PathBuf> {
+    let (open, close) = match manager {
+        ServiceManager::Systemd => ("\"RHO_HOME=", "\"\n"),
+        ServiceManager::Launchd => ("<key>RHO_HOME</key>\n    <string>", "</string>"),
+        ServiceManager::TaskScheduler => ("&quot;RHO_HOME=", "&quot;&amp;&amp;"),
+    };
+    let (home, _) = text.split_once(open)?.1.split_once(close)?;
+    Some(unescape(manager, home).into())
+}
+
+/// `escaped`, from a definition [`render`] wrote for `manager`, as it was.
+fn unescape(manager: ServiceManager, escaped: &str) -> String {
+    if manager != ServiceManager::Systemd {
+        return xml_unescape(escaped);
+    }
+    // Each `\` and `%` is doubled, and a quote follows a `\`.
+    let mut chars = escaped.chars();
+    std::iter::from_fn(|| match chars.next()? {
+        '\\' | '%' => chars.next(),
+        c => Some(c),
+    })
+    .collect()
 }
 
 /// Where `service` logs, for a person to read.

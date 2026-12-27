@@ -704,9 +704,10 @@ fn state_of(
             let text = service.read()?;
             let program = setup_service::program(service.manager, &text)
                 .context("the service names no program")?;
-            let default_home = home.join(".rho") == rho_home;
-            let serves = setup_service::sets_rho_home(service.manager, &text, rho_home)?
-                || default_home && !text.contains("RHO_HOME");
+            let served = setup_service::rho_home(service.manager, &text)
+                .unwrap_or_else(|| home.join(".rho"));
+            // The daemon's is canonical, and the service's as a person set it.
+            let serves = same_file::is_same_file(served, rho_home).unwrap_or(false);
             match (serves, disabled, program.exists()) {
                 (false, _, _) => None,
                 (true, true, _) => Some(ServiceState::Off),

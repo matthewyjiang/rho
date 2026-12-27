@@ -171,7 +171,7 @@ async fn setup_leaves_a_service_saved_by_hand_alone() {
 // find, so an app asks for `rho daemon service on` only where that helps:
 // a disabled unit is off, and one whose rho is gone says so; nothing is said
 // about a service a person wrote, or one of another rho home, whose daemon
-// alone it keeps running.
+// alone it keeps running. A home counts as the same through a symlink.
 // Owner: service state (files only).
 #[cfg(unix)]
 #[test]
@@ -181,7 +181,10 @@ fn the_service_state_follows_its_file_and_link() {
     let home = tempfile::tempdir().expect("a home");
     let at = |name: &str| home.path().join(name);
     let (rho, gone) = (at("rho"), at("gone"));
-    let (default, other) = (at(".rho"), at("other"));
+    let (default, other, linked) = (at(".rho"), at("other"), at("linked"));
+    std::fs::create_dir(&default).expect("mkdir");
+    std::fs::create_dir(&other).expect("mkdir");
+    std::os::unix::fs::symlink(&other, &linked).expect("a link");
     std::fs::write(&rho, "").expect("a program");
     let wants = at(".config/systemd/user/default.target.wants");
     std::fs::create_dir_all(&wants).expect("mkdir");
@@ -191,7 +194,7 @@ fn the_service_state_follows_its_file_and_link() {
         Some(setup_service::render(&locate(), &spec, home.path()).expect("a unit"))
     };
     let ours = running(&rho, &[]);
-    let others = running(&rho, &[("RHO_HOME", other.to_str().expect("UTF-8"))]);
+    let others = running(&rho, &[("RHO_HOME", linked.to_str().expect("UTF-8"))]);
     let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n";
     let cases = [
         ("none", None, true, &default, Some(Off)),
