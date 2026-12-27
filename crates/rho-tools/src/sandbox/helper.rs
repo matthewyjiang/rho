@@ -77,7 +77,8 @@ fn run() -> Result<u8, String> {
     }
     match ended.map_err(|error| error.to_string())? {
         WaitResult::Exited(code) => Ok(u8::try_from(code).unwrap_or(1)),
-        _ => Ok(1),
+        // Rho keeps the time, so MXC is given none that could run out.
+        WaitResult::TimedOut => Ok(1),
     }
 }
 
