@@ -1,5 +1,5 @@
-//! As `sandbox_tests.rs`. CI's Windows has no such sandbox, so there these only
-//! check that nothing runs. A change needs them run on Windows 11.
+//! As `sandbox_tests.rs`. CI's Windows has no such sandbox, so there they are
+//! ignored, and a change needs them run on a PC: see `docs/development.md`.
 
 use std::{fs, path::Path, process::Command as HostCommand};
 
@@ -23,14 +23,15 @@ const SECRET: &str = "canary-3f9c";
 
 // Covers: a command runs without the sandbox where that can't be built.
 // Owner: OS or process
-async fn has_sandbox() -> bool {
-    let Some(why) = unavailable().await else {
-        return true;
-    };
-    eprintln!("only checked that nothing runs, as there is no sandbox here: {why}");
+#[tokio::test]
+async fn never_runs_without_its_sandbox() {
+    let why = unavailable().await;
     let (text, succeeded) = ran(LIMITS, "'it ' + 'ran'", &[]).await;
-    assert!(!succeeded && !text.contains("it ran"), "{text}");
-    false
+    assert_eq!(
+        (succeeded, text.contains("it ran")),
+        (why.is_none(), why.is_none()),
+        "{why:?}: {text}"
+    );
 }
 
 /// What `script` printed on both streams, and whether it succeeded.
@@ -100,10 +101,8 @@ fn junction(at: &Path, to: &Path) {
 // Covers: a command reads what its channel may not, or not what it may.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn reads_only_what_it_was_given() {
-    if !has_sandbox().await {
-        return;
-    }
     let (_shared, root) = shared();
     let app = root.join("app");
     project(&app, &[]);
@@ -152,10 +151,8 @@ async fn reads_only_what_it_was_given() {
 // itself, isn't named, or keeps the others from being there.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn names_a_project_it_cannot_check_out() {
-    if !has_sandbox().await {
-        return;
-    }
     let (_shared, root) = shared();
     let at = |name: &str| root.join(name);
     let good = at("good");
@@ -197,10 +194,8 @@ async fn names_a_project_it_cannot_check_out() {
 // Covers: a command changes a shared folder, or leaves something behind.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn keeps_nothing_it_writes() {
-    if !has_sandbox().await {
-        return;
-    }
     let (_shared, root) = shared();
     let app = root.join("app");
     project(&app, &[]);
@@ -242,10 +237,8 @@ async fn keeps_nothing_it_writes() {
 // network.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn reaches_nothing_outside() {
-    if !has_sandbox().await {
-        return;
-    }
     let by_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     by_port.set_nonblocking(true).unwrap();
     let pipe = format!("rho-sandbox-test-{}", std::process::id());
@@ -289,10 +282,8 @@ fn sleeper(seconds: &str) -> String {
 // below it.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn names_the_limit_it_reached() {
-    if !has_sandbox().await {
-        return;
-    }
     let small = Limits {
         time: Duration::from_secs(60),
         memory_mib: 512,
@@ -326,10 +317,8 @@ async fn names_the_limit_it_reached() {
 // is gone; or its folder stays.
 // Owner: OS or process
 #[tokio::test]
+#[ignore = "needs the sandbox of a Windows 11 PC, which CI has not"]
 async fn ends_all_it_started() {
-    if !has_sandbox().await {
-        return;
-    }
     // Lengths no other process sleeps for.
     let own = std::process::id();
     let ended = format!("{own}1");

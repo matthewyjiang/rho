@@ -69,7 +69,13 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
-The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS. On Windows (`sandbox_windows_tests.rs`) they need Windows 11, which CI doesn't have: there they check only that nothing runs, so run them on a PC after a change.
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS.
+
+On Windows they are in `sandbox_windows_tests.rs`, and CI's Windows can't run that sandbox: there it lists them as ignored and checks only that no command runs without it. So a change to the sandbox, or a new version of `mxc-sdk`, needs them run on a Windows 11 PC, from an account that isn't an administrator's elevated shell:
+
+1. `cargo test --locked -p rho-agent-tools --lib sandbox -- --include-ignored --test-threads=1`. All must pass, none ignored. For a test program built elsewhere, set `RHO_HOME` to an empty folder and run it with the arguments from `sandbox` on.
+2. `cargo build --release --locked --bin rho`. Have a channel's bot run a command with that program, and cancel one that sleeps. Then have it run another that sleeps, and end `rho.exe` in Task Manager.
+3. After each, `.rho\sandbox` in your home folder has to be empty, and Task Manager must show no `powershell.exe` of the command.
 
 ## Local validation
 
