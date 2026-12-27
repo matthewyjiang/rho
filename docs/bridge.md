@@ -35,7 +35,7 @@ You don't need setup to [link machines](/mesh) or pair a phone: `rho machines li
 
 ### A bridge set up by an earlier Rho {#earlier}
 
-Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`. It still works. Run `rho daemon bridge setup` again, with the flags you gave it then, to have the daemon serve the bridge instead. Linked machines and paired devices keep working once they reconnect, after a few seconds, except the one that uses the `rho-ui` token: setup rotates that token, so paste the new string there. Pass `--token` with a new name to leave it alone. If the daemon can't serve the address, setup starts the earlier bridge again.
+Before 3.38, setup installed a service that ran the bridge as a process of its own, `rho daemon serve --http`. It still works. Run `rho daemon service on` to have the daemon serve it instead, on the same address. Linked machines and paired devices keep working: they reconnect after a few seconds. Running `rho daemon bridge setup` again does the same, but it also rotates the `rho-ui` token. If the daemon can't serve the address, setup starts the earlier bridge again.
 
 ## Choosing the address
 

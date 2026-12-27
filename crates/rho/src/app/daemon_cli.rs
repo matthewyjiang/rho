@@ -58,9 +58,7 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
             }
             Ok(())
         }
-        DaemonCommand::Service { command } => {
-            tokio::task::spawn_blocking(move || daemon_http::setup::service(&command)).await?
-        }
+        DaemonCommand::Service { command } => daemon_http::setup::service(command).await,
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),

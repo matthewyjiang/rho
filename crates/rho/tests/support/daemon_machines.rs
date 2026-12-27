@@ -829,15 +829,15 @@ mod listening {
     );
     }
 
-    // Covers: setup moves the bridge an earlier rho runs as a service of its
-    // own to the daemon, on the same address, where a device paired before
-    // signs in as it did, and the service keeps the daemon running from then
-    // on. A setup that fails, on a port another program has or as systemd refuses
-    // the new service, leaves the earlier bridge serving. Remove closes the address and deletes the
-    // service.
+    // Covers: turning the service on moves the bridge an earlier rho runs as a
+    // service of its own to the daemon, on the same address, where a device
+    // paired before signs in as it did, and the service keeps the daemon
+    // running from then on. A setup that fails, on a port another program has
+    // or as systemd refuses the new service, leaves the earlier bridge
+    // serving. Remove closes the address and deletes the service.
     // Owner: bridge setup, against a stand-in systemd.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn setup_moves_an_earlier_bridge_and_keeps_its_devices() {
+    async fn the_service_moves_an_earlier_bridge_and_keeps_its_devices() {
         let lab = Machine::start("lab", &[]).await;
         let _bridge = StartedBridge(&lab.bin);
         let (address, taken) = (HeldAddress::claim(), HeldAddress::claim());
@@ -890,7 +890,9 @@ mod listening {
             std::fs::write(&refuse, "").unwrap();
         }
         std::fs::remove_file(refuse).unwrap();
-        let moved = bridge(&["setup", "--http", &address]).await;
+        let moving = lab.sandbox_command(&["daemon", "service", "on"]).output();
+        let moving = moving.await.unwrap();
+        assert!(moving.status.success(), "{moving:?}");
         let by_daemon = listening(&lab.sandbox, 0).await == *address;
         let after = (
             std::fs::read_to_string(&unit).unwrap().contains("serve"),
@@ -904,10 +906,9 @@ mod listening {
             .await;
 
         assert_eq!(
-            (kept, moved, by_daemon, after, removed, unit.exists()),
+            (kept, by_daemon, after, removed, unit.exists()),
             (
                 vec![(true, true, false, true); 2],
-                true,
                 true,
                 (false, true),
                 true,
