@@ -1,6 +1,7 @@
 //! The bot's private chat with the machine's person: a session like any
 //! other of theirs, but that they see what the bot sends with
-//! `message_channel`, as people in a channel do. Only a direct turn can ask to post elsewhere.
+//! `message_channel`, as people in a channel do, and the surfaces it shows.
+//! Only a direct turn can ask to post elsewhere.
 
 use std::{
     path::PathBuf,
@@ -119,7 +120,7 @@ struct Inner {
 /// The turn under way, or the last one.
 #[derive(Default)]
 struct Turn {
-    /// Whether it sent a message.
+    /// Whether it sent a message or showed a surface.
     answered: bool,
     reminder: Reminder,
     proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
@@ -242,6 +243,11 @@ impl ChatSession {
         }
         self.turn().answered = true;
         Ok(())
+    }
+
+    /// The `ui` tool showed a surface, which clients show as they do a message.
+    pub(crate) fn showed_surface(&self) {
+        self.turn().answered = true;
     }
 
     /// Only the daemon running a direct prompt holds the turn open. Neither

@@ -33,7 +33,7 @@ use super::{
     answers::{answers, SurfaceAnswer},
     reach::{misplaced, reached, removed},
 };
-use crate::session::tree::ShownSurface;
+use crate::{app::bot::ChatSession, session::tree::ShownSurface};
 
 #[path = "waiting.rs"]
 mod waiting;
@@ -220,6 +220,8 @@ struct State {
     actions: VecDeque<SurfaceAction>,
     /// What waits for the person, and who is told.
     marks: waiting::Marks,
+    /// The bot's private chat, if they show there.
+    chat: Option<ChatSession>,
 }
 
 impl std::fmt::Debug for SurfaceHost {
@@ -239,6 +241,7 @@ impl Default for SurfaceHost {
                 waiting: HashMap::new(),
                 actions: VecDeque::new(),
                 marks: waiting::Marks::default(),
+                chat: None,
             }),
             acted: Arc::new(Notify::new()),
             viewers: Arc::new(()),
@@ -272,6 +275,13 @@ impl SurfaceHost {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The surfaces show in the bot's private `chat`: each is an answer there,
+    /// and no call waits on one. That chat goes on for good, and a turn held
+    /// open until someone is back would hold up all else that comes in.
+    pub(crate) fn show_in(&self, chat: ChatSession) {
+        self.state().chat = Some(chat);
     }
 
     /// Shows what call `call_id` asks for: compiles its block, applies the
@@ -316,8 +326,9 @@ impl SurfaceHost {
     /// already shows the surface can send one at any moment.
     ///
     /// Waiting is refused while no client that draws surfaces
-    /// follows the session, since nobody could answer, and for a block
-    /// that leaves no surface to act on.
+    /// follows the session, since nobody could answer, in the bot's private
+    /// chat ([`Self::show_in`]), and for a block that leaves no surface to act
+    /// on.
     pub(super) fn show_live(
         &self,
         call_id: &str,
@@ -332,6 +343,13 @@ impl SurfaceHost {
             return Err(super::notation::secret_guidance(asks));
         }
         let mut state = self.state();
+        if wait && state.chat.is_some() {
+            return Err(
+                "a call can't wait in this chat; show the surface without `wait`, and what the \
+                 user does on it reaches you as a message"
+                    .to_owned(),
+            );
+        }
         if wait && Arc::strong_count(&self.0.viewers) == 1 {
             return Err(
                 "no client that draws surfaces is following the session, so nobody could act \
@@ -340,6 +358,12 @@ impl SurfaceHost {
             );
         }
         let content = state.show(call_id, request, Shows::Live { messages, wait })?;
+        if let Some(chat) = &state.chat {
+            // One it deleted shows nothing.
+            if state.processor.surface(&content.surface).is_some() {
+                chat.showed_surface();
+            }
+        }
         if !wait {
             return Ok((content, None));
         }
