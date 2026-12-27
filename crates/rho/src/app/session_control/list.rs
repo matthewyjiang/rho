@@ -14,7 +14,7 @@ use rho_protocol::{JobId, JobKind, JobSummary, SessionId};
 use super::{
     canonical, catalog, jobs_of,
     params::{ListFailure, ListParams, ListResult, SessionEntry},
-    router::{permit_peer, qualified, MachineError, Reached, Target},
+    router::{elsewhere, permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
 use crate::app::{bot::is_saved_chat, mesh::reach::MeshReach};
@@ -133,7 +133,7 @@ impl SessionControl {
         let workspace = match (&params.workspace, target) {
             (None, _) => None,
             (Some(path), Target::Local) => Some(canonical(caller, path)?),
-            (Some(path), Target::Peer(_)) => Some(super::absolute(path)?.to_path_buf()),
+            (Some(path), Target::Peer(_)) => Some(elsewhere(path)?.to_path_buf()),
         };
         let jobs = jobs_of(&reached).await?;
         let writers: HashMap<JobId, SessionId> = jobs
@@ -155,9 +155,11 @@ impl SessionControl {
                     .any(|place| caller.grant.scope.workspaces.allows(place))
             })
             .filter(|job| {
-                workspace
-                    .as_ref()
-                    .is_none_or(|only| workspaces_of(job).into_iter().any(|place| place == only))
+                workspace.as_ref().is_none_or(|only| {
+                    workspaces_of(job)
+                        .into_iter()
+                        .any(|place| crate::paths::same(place, only))
+                })
             })
             .filter(|job| params.keeps(job))
             .collect();

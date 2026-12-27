@@ -951,7 +951,7 @@ fn workspaces_of(job: &JobSummary) -> [&Path; 2] {
     [job.workspace.as_path(), job.project()]
 }
 
-/// `path`, which must be absolute: a workspace another machine resolves.
+/// `path`, which must be absolute: a workspace on this machine.
 fn absolute(path: &Path) -> Result<&Path, ControlError> {
     if !path.is_absolute() {
         return Err(ControlError::Invalid(format!(

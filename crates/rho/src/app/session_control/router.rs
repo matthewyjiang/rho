@@ -22,7 +22,7 @@
 //! token reaches only the machines it names, in the folders it names on
 //! each, and learns no other machine's name.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
     methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError,
@@ -563,6 +563,18 @@ pub(super) fn permit_peer(
     }
     caller.grant.folders_on(&peer)?;
     Ok(Target::Peer(peer))
+}
+
+/// `path`, a workspace on another machine, which resolves it and says
+/// whether it is one: refused here only when no system would take it.
+pub(super) fn elsewhere(path: &Path) -> Result<&Path, ControlError> {
+    if !crate::paths::may_be_plain_absolute(path) {
+        return Err(ControlError::Invalid(format!(
+            "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
+            path.display()
+        )));
+    }
+    Ok(path)
 }
 
 /// What this machine calls the machine `id`: its link's name, or the id.
