@@ -175,6 +175,7 @@ mod mcp_resource;
 mod mcp_source;
 mod media_attach;
 mod message_history;
+mod message_queue;
 mod message_render;
 mod missing_hooks;
 mod model_actions;
@@ -278,6 +279,7 @@ mod subagent_attach;
 mod suggestion;
 mod surface;
 mod synced_backend;
+mod take_back;
 mod terminal_icons;
 mod terminal_probe;
 mod terminal_session;
@@ -298,6 +300,7 @@ mod tool_search;
 mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
+mod unread_steers;
 mod usage_cost;
 mod view;
 mod view_composer;
@@ -650,8 +653,6 @@ struct App {
     suggestion: Option<String>,
     /// Turns held until MCP connect settles.
     held_turns: VecDeque<idle_input::HeldTurn>,
-    /// Set when a settled `/compact` made the queued prompts runnable.
-    start_follow_ups: bool,
     /// Explicit all/pinned choice from the scope-toggle key. `None` means
     /// prefer pinned, falling back to all when no pin has auth.
     model_picker_scope_override: Option<model_picker::ModelPickerScope>,

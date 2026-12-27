@@ -97,7 +97,7 @@ pub(super) const SUBMIT_DURING_COMPACT_STEPS: &[Step] = &[
     Step::Phase("submit_follow_up"),
     Step::SubmitText("after compact please"),
     Step::WaitText {
-        text: "1 follow-up",
+        text: "1  after compact please",
         timeout: WaitTimeout::secs(10, "queued follow-up during compact"),
     },
     Step::Phase("release_compact"),
