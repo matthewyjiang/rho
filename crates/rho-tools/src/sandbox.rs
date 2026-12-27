@@ -8,9 +8,10 @@
 //! `checkout.ps1`.
 //!
 //! Rho starts itself again as [`helper`], which has Microsoft's MXC build the
-//! sandbox, with `bwrap`, Seatbelt or a process container, and holds the limits MXC has none for.
-//! It ends all the command started once Rho cancels it or is gone. Where any
-//! of it can't do its part, the command doesn't start, and the result says why.
+//! sandbox, with `bwrap`, Seatbelt or a process container, and holds the limits
+//! MXC has none for. It ends all the command started once Rho cancels it or is
+//! gone. Where any of it can't do its part, the command doesn't start, and the
+//! result says why.
 //!
 //! What a command may see is the caller's to decide, and nobody is asked
 //! before one runs.
@@ -85,11 +86,12 @@ pub const HELPER: &str = "sandbox::tests::is_the_helper";
 /// most in 80 runs, so one that takes this long doesn't work.
 const LONGEST_CHECK: Duration = Duration::from_secs(10);
 
-/// Runs `command` with `bash`, or PowerShell on Windows, in a sandbox, in an empty folder. Those of
-/// `folders` that are Git projects are in it by their names, as they were last
-/// committed. It can read all else in their Git data too, but not Git's
-/// settings, which can hold passwords. One that can't be checked out is not
-/// there, and the output says so. `folders` are absolute and resolved.
+/// Runs `command` with `bash`, or PowerShell on Windows, in a sandbox, in an
+/// empty folder. Those of `folders` that are Git projects are in it by their
+/// names, as they were last committed. It can read all else in their Git data
+/// too, but not Git's settings, which can hold passwords. One that can't be
+/// checked out is not there, and the output says so. `folders` are absolute and
+/// resolved.
 ///
 /// The program that calls this has to run [`helper`] when its first argument
 /// is [`HELPER`].
