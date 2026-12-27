@@ -1,12 +1,11 @@
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotLevel, DaemonId, DaemonIdentity};
+use rho_protocol::BotLevel;
 use serde_json::json;
 
 use super::{
     super::{
-        approvals::There,
         session::tests::{call, tools_of},
         test_support::{Fake, CHANNEL, JOHN, OTHER},
         Asker, ChannelSession,
@@ -30,19 +29,6 @@ async fn on_work(channel: &ChannelSession, arguments: serde_json::Value) -> Resu
     call(&host, "sessions", arguments).await
 }
 
-/// Has session `work` be on a linked machine.
-fn on_linked_machine(bots: &Bots) {
-    bots.change_channel(CHANNEL, |channel| {
-        channel.works[0].work.there = Some(There {
-            machine: DaemonIdentity::new(
-                DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
-                "mac",
-            ),
-            shown: "~/shop".to_owned(),
-        });
-    });
-}
-
 // Covers: a stop that only this Rho remembers, or that lets work be sent after
 // it, also to a linked machine that is off
 // Owner: the channel session's tool and the bot's record
@@ -52,7 +38,7 @@ async fn a_stop_outlives_a_restart_and_keeps_work_from_beginning() {
         let fake = Fake::start().await;
         let bots = with_work(&fake).await;
         if is_there {
-            on_linked_machine(&bots);
+            fake.on_linked_machine(&bots);
         }
         let channel = fake.answering(&bots, 202);
         let listed = on_work(&channel, json!({"action": "list"})).await.unwrap();
@@ -110,7 +96,7 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
                 bots.change_channel(OTHER, |channel| channel.works.append(&mut moved));
             }
             But::SentToLinkedMachine => {
-                on_linked_machine(&bots);
+                fake.on_linked_machine(&bots);
                 bots.telling_work("work").unwrap();
             }
         }

@@ -60,7 +60,7 @@ pub(super) struct Started {
     pub(super) work: Work,
     /// Its id, on the machine the work is on.
     pub(super) session: String,
-    /// Whether its session has its first message.
+    /// Whether its first message was sent, as far as is known.
     #[serde(default, skip_serializing_if = "Told::is_not")]
     pub(super) told: Told,
     /// Whether someone in the channel wants it stopped. An older Rho doesn't
@@ -80,7 +80,8 @@ pub(super) struct Started {
     over: Option<Over>,
 }
 
-/// Whether a session that does work has its first message.
+/// Whether a session that does work was sent its first message, or was about
+/// to be.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Told {
@@ -584,7 +585,7 @@ impl Bots {
             if started.stop {
                 return Err(Refused::HadStopped);
             }
-            if started.told != Told::Not || !started.work.may_run() {
+            if started.told != Told::Not {
                 return Err(Refused::MayNotStart);
             }
             started.told = Told::Sent;
@@ -860,7 +861,7 @@ impl Started {
         match (self.end_is_settled(), self.stop, self.told) {
             (true, ..) => "ended; you are told how next",
             (false, true, _) => "being stopped",
-            (false, false, Told::Sent) => "at work",
+            (false, false, Told::Sent) => "at work, or waiting for its turn",
             (false, false, Told::Not) => "waiting to begin",
         }
     }

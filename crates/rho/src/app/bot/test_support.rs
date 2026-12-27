@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{DaemonIdentity, SecretValue};
+use rho_protocol::{DaemonId, DaemonIdentity, SecretValue};
 use rho_providers::credentials::{CredentialStore as _, MemoryCredentialStore};
 use serde_json::{json, Value};
 use tokio::{
@@ -378,6 +378,20 @@ impl Fake {
         model.complete(text).await.unwrap();
         bots.answered(CHANNEL, &ask);
         bots.turn_with_work_was(CHANNEL, super::TurnWas::Finished, Some(modes));
+    }
+
+    /// Has the only work of [`CHANNEL`] be on a linked machine, which it
+    /// returns.
+    pub(in crate::app) fn on_linked_machine(&self, bots: &Bots) -> DaemonIdentity {
+        let id = DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let machine = DaemonIdentity::new(id, "mac");
+        bots.change_channel(CHANNEL, |channel| {
+            channel.works[0].work.there = Some(There {
+                machine: machine.clone(),
+                shown: "~/shop".to_owned(),
+            });
+        });
+        machine
     }
 
     pub(in crate::app) fn require_work_approval(&self, bots: &Bots, required: bool) {

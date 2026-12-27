@@ -607,9 +607,6 @@ async fn linked_projects_always_wait_for_one_owner_decision() {
     assert!(bots.works().is_empty());
 }
 
-// Covers: a revoked grant resurrecting a prepared first prompt, or cancelling an unrelated project.
-// Owner: bot record at first-prompt admission
-
 // Covers: a lost session opened anew in a folder the channel no longer has
 // Owner: bot record
 #[tokio::test]

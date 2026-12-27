@@ -315,6 +315,26 @@ async fn work_takes_a_stop_only_while_someone_acts_on_it() {
     }
 }
 
+// Covers: a stop taken for work on a linked machine that is off, and only acted
+// on once that is back
+// Owner: daemon bot work
+#[tokio::test]
+async fn a_stop_ends_unsent_work_of_a_linked_machine_that_is_off() {
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let sessions = sessions_with(&fake, &bots);
+    let _code = approved_work(&fake, &bots, "work").await;
+    let machine = fake.on_linked_machine(&bots);
+    let mut end = Box::pin(sessions.work_ended_there(&bots, &machine, "work"));
+    assert!(futures_util::poll!(&mut end).is_pending());
+
+    fake.answering(&bots, 202).stop_work("work").unwrap();
+
+    let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+    let ended = ended.expect("it goes on");
+    assert!(matches!(ended, WorkEnd::NotStarted(_)), "{ended:?}");
+}
+
 // Covers: work done twice when Rho ended as it told a session its work, and
 // that session was deleted before the next Rho
 // Owner: daemon bot work
