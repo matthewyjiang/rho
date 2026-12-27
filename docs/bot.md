@@ -135,6 +135,8 @@ In a channel, the bot can only:
 - change its [memory](#what-it-remembers)
 - ask you for [work](#work), if whoever @ed it can start work
 
+It can do several of the first three in one [script](/tools-workspace/codemode), which gets no more than the bot itself: it can't post, react or ask for work, and the web and commands are in it only while the channel has them.
+
 It can also use the web and run commands in a sandbox, if you allow [the one](#web-access) or [the other](#commands) for that channel. It has no MCP servers there, and it can't @ everyone. Of your hooks, only those that forbid a tool run.
 
 A person always hears back, if only by a reaction where no words are needed. `No answer.` means the bot had nothing to say. `Couldn't answer.` means the turn failed, and its session or Rho's log says why.
@@ -236,19 +238,45 @@ With it on, the bot can run commands such as `git log`, `git diff` or a script o
 
 Everyone who can ask in the channel can have it run what they like. So each command runs in a sandbox of its own, and there is no way to run one without it:
 
-- **It gets a checkout of its own** of each Git project among the channel's folders on this machine, at the commit your folder is on. It never sees the folder itself, so what you didn't commit and what Git ignores is not there. Neither are folders that are no Git project, such as a lead's notes. The bot can still read those with its other tools, as above.
-- **It writes** only to memory, which is gone when the command ends. It can change its checkout, and your folders stay as they are.
-- **It sees nothing else of your files** but the system's programs in `/usr`: no keys, sign-ins, other projects or Rho's own files.
-- **It reaches nothing else:** no internet, no local network, no service on this machine, no other process, and none of your environment variables.
-- **It ends** at 2 minutes, or at 4 GiB of memory with the files it wrote. It can't start more than 512 processes and threads at once. One command runs at a time, for all bots and channels. The bot is told which limit it reached.
+- **It gets a checkout of its own** of each Git project among the channel's folders on this machine, at the commit your folder is on. The checkout has the folder's name, such as `./app`, in an empty folder where the command starts. It never sees your folder itself, so what you didn't commit and what Git ignores is not there. Neither are folders that are no Git project, such as a lead's notes. The bot can still read those with its other tools, as above.
+- **It writes** only to that empty folder, which is gone when the command ends. It can change its checkout, and your folders stay as they are.
+- **It can't read your other files:** no keys, sign-ins, other projects or Rho's own files. It can read the system's programs and settings:
+  - On Linux, `/usr` and all of `/etc` that your account can read. So don't keep a password in `/etc` that every account can read.
+  - On macOS, `/usr`, `/System`, `/Library`, `/etc` and Apple's developer tools. It can also tell whether a file it can't read exists, and how big it is.
+  - On Windows, the programs that come with it, Git, and settings in the registry. **It can read the environment variables saved for your account**, so keep no keys there.
+- **It reaches nothing else:** no internet, no local network, no service on this machine, no other process, and none of your environment variables. On Linux it can use the kernel's key store of your login session, where a few programs keep keys.
+- **It ends** at 2 minutes, at 4 GiB of memory, or at more than 512 processes and threads at once. One command runs at a time, for all bots and channels. The bot is told which limit it reached.
+  - On Linux, the files it writes are in memory and count there.
+  - On macOS, Rho checks memory and processes 20 times a second, so a command can go past a limit for a moment. Threads don't count. Its files are on the disk: one file can take 4 GiB, but many files together can take more until the command ends.
+  - On Windows, threads don't count. Its files are on the disk, in `.rho\sandbox` in your home folder, and nothing limits them until the command ends.
 
 **It can read all the Git history of a shared project.** That includes other branches, commits you never pushed, files you deleted, your stashes, and anything you ever staged, even if you never committed it. So a password that was once in any of these can be read. The project's Git settings, hooks and logs are left out.
 
-Some projects can't be checked out: linked worktrees, submodules, repositories without a commit, those that take objects from another one (`git clone --shared`), partial clones that lack files, and those in Git's SHA-256 or reftable format. The bot is told which one is missing and why, and gets the others. In a checkout, submodules are empty and Git LFS files are only pointers.
+Some projects can't be checked out: linked worktrees, submodules, repositories without a commit, those that take objects from another one (`git clone --shared`), partial clones that lack files, on Windows those on a network drive, and those in Git's SHA-256 or reftable format. The bot is told which one is missing and why, and gets the others. In a checkout, submodules are empty and Git LFS files are only pointers.
 
-What a command prints can end up in the channel and, with [web access](#web-access) on too, in a search or a web address. A flaw in the Linux kernel or in bubblewrap could let a command out, so leave it off in a channel with people you don't trust.
+What a command prints can end up in the channel and, with [web access](#web-access) on too, in a search or a web address. A flaw in the system's kernel or in the sandbox could let a command out, so leave it off in a channel with people you don't trust.
 
-It needs Linux on x86-64 or ARM64, Git in `/usr/bin`, [bubblewrap](https://github.com/containers/bubblewrap) 0.8 or later, systemd 254 or later with a user session, and a kernel that lets you create user namespaces, which Ubuntu 24.04 doesn't by default. Where something is missing, `rho bot shell` says what, and nothing runs. On macOS and Windows, and for folders on a linked machine, there is no shell yet.
+Rho builds the sandbox with Microsoft's [MXC](https://github.com/microsoft/mxc), which sends nothing to Microsoft here. A second Rho process runs beside each command and ends it when Rho ends. On macOS, if something kills only that process, the command can go on without limits until it ends by itself, and its folder stays in your temporary folder. On Windows that ends the command too, but its folder stays in `.rho\sandbox`, which you can empty while no command runs.
+
+| | Needs |
+|---|---|
+| **Linux** | Git in `/usr/bin`, [bubblewrap](https://github.com/containers/bubblewrap), systemd with a user session, and a kernel that lets bubblewrap create user namespaces. Ubuntu 24.04 needs [one more step](#ubuntu-2404). |
+| **macOS** | macOS 15 or later, and Apple's command line tools for Git (`xcode-select --install`). |
+| **Windows** | Windows 11 and Git for Windows. It was tried on version 26H2. On some others it doesn't work, and `rho bot shell` says so. It needs a prebuilt Rho: one from `cargo install` runs no commands, as its sandbox would report to Microsoft. |
+
+Where something is missing, `rho bot shell` says what, and nothing runs. On Windows, commands are PowerShell's rather than `bash`'s. For folders on a linked machine there is no shell yet.
+
+### Ubuntu 24.04
+
+Ubuntu 24.04 keeps bubblewrap from building a sandbox. Someone with admin rights can allow it for bubblewrap alone, with the profile Ubuntu has for it. Rho never does this itself:
+
+```bash
+sudo apt install apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser --replace /etc/apparmor.d/bwrap-userns-restrict
+```
+
+The first installs Ubuntu's package of extra AppArmor profiles, the second adds the one for bubblewrap to those Ubuntu loads at each start, and the third loads it now. From then on every program on the machine can build sandboxes with bubblewrap, not only Rho. Ubuntu's restriction stays on for all other programs. To undo it, run `sudo apparmor_parser --remove /etc/apparmor.d/bwrap-userns-restrict` and delete that file.
 
 ## Message an existing lead
 

@@ -25,7 +25,7 @@ pub use bot::{
 };
 pub use daemon::{
     BridgeSetupArgs, DaemonBridgeCommand, DaemonCommand, DaemonPushCommand, DaemonServeArgs,
-    DaemonTokenCommand, ProxyMonitorCommand,
+    DaemonServiceCommand, DaemonTokenCommand, ProxyMonitorCommand,
 };
 pub use forge::ForgeCommand;
 pub use machines::{MachinesCommand, SyncCommand, VouchSetting};

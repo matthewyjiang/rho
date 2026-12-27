@@ -52,6 +52,7 @@ Additional tools:
 | `watch_pull_request` / `unwatch_pull_request` | Watch a GitHub [pull request](#pull-requests) so the daemon wakes the session when it changes, or stop |
 | `link_pull_request` / `unlink_pull_request` | Link a [pull request](#pull-requests) to the session without watching it, or remove the link |
 | `list_session_pull_requests` | List the session's linked [pull requests](#pull-requests) with rho's last read of each |
+| `read_pull_request` | Read any [pull request](#pull-requests) your sign-in can, as it is now, without linking it |
 | `request_secret` | Ask the user for a [secret](#secrets), such as an API key, that the session's commands get as an environment variable the agent never sees |
 | `report_to_starter` | Report done, needs a decision, or blocked to the session that started this one, for a session started as an agent with `starter_hears: reports` ([details](/daemon#sessions-other-sessions-start)) |
 | `advisor` | Second-model review when [advisor mode](/configuration/advisor-mode) is on |
@@ -233,7 +234,9 @@ A daemon session's agent can link pull requests to its session and have the daem
 
 `watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, when the host's [forge adapter](/integrations/forge-adapters) can't read the pull request, and past 25 watched pull requests in one session.
 
-`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
+`read_pull_request` reads any pull request your sign-in can, as it is now, and links nothing: draft or ready, checks, conflicts, reviews and comments. It leaves out resolved threads and what not everyone who can read the page sees, such as review comments you haven't sent yet. In a [channel of your bot](/bot#pull-requests) it reads only those of the projects shared there.
+
+`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the others through [`codemode`](/tools-workspace/codemode); the system prompt names them. Every session the daemon runs has them, except those a T3 Code thread opens or whose agent leaves them out, and a [channel of your bot](/bot#pull-requests) can only watch and read; only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have `watch_pull_request` and `unwatch_pull_request`. A [Claude Code session](/daemon#external-agent-sessions) calls the link tools directly and has no `read_pull_request`. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
 

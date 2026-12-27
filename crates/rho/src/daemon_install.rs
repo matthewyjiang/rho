@@ -206,6 +206,9 @@ impl Watched {
     }
 }
 
+/// What else moves to a rho installed at another path.
+const SERVICE_TOO: &str = "If you turned on `rho daemon service`, run `rho daemon service on` and then `rho daemon restart` from the updated rho";
+
 /// Stops an idle daemon that cannot re-execute the updated rho, so the next
 /// client starts it; says what to run for one that is busy.
 async fn retire(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<()> {
@@ -214,7 +217,7 @@ async fn retire(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<
         Retired::NotRunning => {}
         Retired::Stopped => writeln!(
             output,
-            "stopped the idle rho daemon; the next rho command starts it from the updated rho"
+            "stopped the idle rho daemon; the next rho command starts it from the updated rho. {SERVICE_TOO}"
         )?,
         Retired::Busy {
             pid,
@@ -222,7 +225,7 @@ async fn retire(paths: &DaemonPaths, output: &mut impl Write) -> anyhow::Result<
             in_progress,
         } => writeln!(
             output,
-            "rho daemon (pid {pid}) still runs rho {version} and has {in_progress} {IN_PROGRESS}; once that finished, run `rho daemon restart` to move it to the updated rho"
+            "rho daemon (pid {pid}) still runs rho {version} and has {in_progress} {IN_PROGRESS}; once that finished, run `rho daemon restart` to move it to the updated rho. {SERVICE_TOO}"
         )?,
         Retired::OtherProtocol => writeln!(
             output,

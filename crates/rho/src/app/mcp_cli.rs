@@ -22,6 +22,8 @@ mod remote;
 mod secret;
 #[path = "mcp_cli_serve.rs"]
 mod serve;
+#[path = "mcp_cli_setup.rs"]
+mod setup;
 #[path = "mcp_cli_webhook.rs"]
 mod webhook;
 
@@ -34,6 +36,8 @@ pub(super) async fn run(command: &McpCommand, cli: &Cli) -> anyhow::Result<()> {
             inventory(Inventory::Show { id, json: *json }, *connect, cli).await
         }
         McpCommand::Serve(args) => serve::serve(args, cli).await,
+        McpCommand::Setup(args) => setup::setup(args, cli).await,
+        McpCommand::Remove => setup::remove(),
         McpCommand::Token { command } => serve::token(command, cli),
         McpCommand::Webhook { command } => webhook::webhook(command, cli),
         McpCommand::Remote { command } => remote::remote(command, cli).await,

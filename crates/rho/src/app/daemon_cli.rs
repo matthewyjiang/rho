@@ -15,7 +15,8 @@ use {
         config_repository::ConfigRepository,
         daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
-        daemon_listen::Network,
+        daemon_listen::Follower,
+        daemon_spawner::CheckedSpawner,
         daemon_start_report::StartReport,
     },
     crate::credential_store::under_way,
@@ -48,7 +49,16 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => daemon::stop(&paths, AfterStop::Nothing).await,
+        DaemonCommand::Stop => {
+            daemon::stop(&paths, AfterStop::Nothing).await?;
+            if let Some(unit) = daemon_http::setup::kept_running_by() {
+                eprintln!(
+                    "{unit} starts it again within a minute; `rho daemon service off` ends that"
+                );
+            }
+            Ok(())
+        }
+        DaemonCommand::Service { command } => daemon_http::setup::service(command).await,
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
@@ -285,31 +295,6 @@ pub(super) async fn connect_restarted(
     }
 }
 
-/// Starts the daemon once this process's own credential store choice is one
-/// rho knows. The daemon does not inherit `RHO_CREDENTIAL_STORE` (#1779),
-/// but it refuses every session and sign-in of a client whose environment
-/// names an unknown store, so a daemon is not started for one: the mistake
-/// is reported here, at once. A client of a running daemon hears it from
-/// that daemon at its first such request.
-struct CheckedSpawner(daemon::ProcessSpawner);
-
-impl daemon::DaemonSpawner for CheckedSpawner {
-    fn check<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        if let Err(error) = crate::credential_store::environment_backend() {
-            let error = std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("RHO_CREDENTIAL_STORE in this environment: {error}"),
-            );
-            return Box::pin(std::future::ready(Err(error)));
-        }
-        self.0.check(paths)
-    }
-
-    fn spawn<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        self.0.spawn(paths)
-    }
-}
-
 /// Whether this invocation runs the daemon, which installs its own always-on
 /// subscriber instead of the `RHO_LOG`-gated terminal one.
 pub(super) fn runs_daemon(command: Option<&Command>) -> bool {
@@ -440,7 +425,7 @@ async fn run_foreground(
     }
 
     let shutdown = Shutdown::default();
-    let network = Network::read(&paths.state_dir, handed_network);
+    let network = Follower::read(&paths.state_dir);
     let host = Arc::new(
         DaemonHost::new(
             jobs,
@@ -451,7 +436,7 @@ async fn run_foreground(
             store_environment,
             crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
         )
-        .with_network(network.as_ref().map(Network::state)),
+        .with_network(network.state()),
     );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
@@ -535,10 +520,16 @@ async fn run_foreground(
         move || host.begin_stop()
     });
     let (pipes, pipe_listener) = daemon::pipes();
-    let listening = network.and_then(|network| {
-        let own_store = || crate::credential_store::current_selection(store_environment).backend;
-        network.listen(paths, pipes, own_store, &shutdown)
-    });
+    let own_store = move || crate::credential_store::current_selection(store_environment).backend;
+    let listening = network.listen(
+        handed_network,
+        paths.clone(),
+        pipes,
+        own_store,
+        shutdown.clone(),
+    );
+    // Beside serving, as it reads the config and the watches on disk.
+    let listening = tokio::spawn(listening);
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -586,9 +577,13 @@ async fn run_foreground(
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
     let (drained, network) = tokio::join!(host.stop_sessions(stop_requested), async {
-        let sockets = match listening {
-            Some(listening) => listening.close().await,
-            None => Vec::new(),
+        let sockets = match listening.await {
+            Ok(Some(listening)) => listening.close().await,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                tracing::error!(%error, "listening for other machines broke off");
+                Vec::new()
+            }
         };
         // Asked only with something to hand on, as it runs the binary.
         match &executable {

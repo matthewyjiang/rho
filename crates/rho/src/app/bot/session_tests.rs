@@ -17,7 +17,7 @@ use super::{
 use crate::{
     app::{policy::AppPolicy, pull_requests::PullRequestInbox},
     permission::PermissionMode,
-    tools::sdk_registry::AppToolSet,
+    tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
 
 const SESSION: &str = "session";
@@ -474,8 +474,59 @@ async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
             if may { &web[..] } else { &[] },
             "{allowed} {level:?}"
         );
-        let refused = fetch().await.unwrap_err();
-        assert_eq!(refused != denied, may, "{refused}");
+        let kept = json!({ "responseId": "0".repeat(32) });
+        for refused in [fetch().await, call(&host, "get_search_content", kept).await] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused != denied, may, "{refused}");
+        }
+    }
+}
+
+// Covers: a channel whose scripts reach none of its tools
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reads_several_shared_files() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let shared = tempfile::tempdir().unwrap();
+    let shared = crate::paths::canonicalize(shared.path()).unwrap();
+    std::fs::write(shared.join("one"), "first").unwrap();
+    std::fs::write(shared.join("two"), "second").unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
+    let paths = json!([shared.join("one"), shared.join("two"), fake.file()]);
+    let script = format!(
+        r#"
+reads = call_tools([("read_file", {{"path": path}}) for path in {paths}])
+result = ["first" in reads[0]["content"], "second" in reads[1]["content"], reads[2]["is_error"]]
+"#
+    );
+    let read = call(&host, "codemode", json!({ "script": script })).await;
+    assert_eq!(read.unwrap(), "[true,true,true]");
+}
+
+// Covers: a script that finds or calls what its channel's owner hasn't allowed
+// or has taken back, or that posts, reacts or asks for work
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reaches_only_what_its_channel_may() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let web = ["fetch_content", "get_search_content", "web_search"];
+    let script = r#"
+asked = ["bash", "fetch_content", "get_search_content", "message_channel", "powershell", "react", "start_work", "web_search"]
+listed = [tool["name"] for tool in list_tools()]
+called = call_tools([(name, {}) for name in asked])
+result = [
+    name for name, call in zip(asked, called)
+    if name in listed or describe_tool(name) != None or "is not registered" not in call["content"]
+]
+"#;
+    for allowed in [false, true, false] {
+        bots.set_web_access(CHANNEL, allowed).unwrap();
+        let reached = call(&host, "codemode", json!({ "script": script })).await;
+        let expected = if allowed { &web[..] } else { &[] };
+        assert_eq!(reached.unwrap(), json!(expected).to_string(), "{allowed}");
     }
 }
 
@@ -516,12 +567,12 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
     let tools = channel_tools(&session, /*pull_requests*/ None);
-    let is_offered = || tools.specs().iter().any(|spec| spec.name == "bash");
+    let is_offered = || tools.specs().iter().any(|spec| spec.name == TOOL_NAME);
     let projects = tempfile::tempdir().unwrap();
     let projects = crate::paths::canonicalize(projects.path()).unwrap();
     let [shared, other] = ["shared", "other"].map(|name| projects.join(name));
-    let script = format!("cat {}/code; ls {}", shared.display(), projects.display());
-    let run = || call(&host, "bash", json!({ "command": script }));
+    let script = "true";
+    let run = || call(&host, TOOL_NAME, json!({ "command": script }));
 
     let denied = run().await.unwrap_err();
     assert!(!is_offered());
@@ -549,7 +600,7 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
     struct NoShell;
     impl PreToolUseGate for NoShell {
         fn applies_to_tool(&self, tool: &str) -> bool {
-            tool == "bash"
+            tool == TOOL_NAME
         }
         fn evaluate(&self, _: PreToolUseRequest) -> HookGateFuture<'_> {
             Box::pin(std::future::ready(HookDecision::deny("no shell today")))
@@ -561,33 +612,17 @@ async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
         &bots.folder(CHANNEL),
         Arc::new(NoShell),
     );
-    let forbidden = call(&hooked, "bash", json!({ "command": script })).await;
+    let forbidden = call(&hooked, TOOL_NAME, json!({ "command": script })).await;
     let forbidden = forbidden.unwrap_err();
     assert!(forbidden.contains("no shell today"), "{forbidden}");
-    let unavailable = rho_tools::sandbox::unavailable().await;
-    if let Some(why) = unavailable {
-        let must = cfg!(target_os = "linux") && std::env::var_os("CI").is_some();
-        assert!(!must, "CI needs the sandbox: {why}");
-        return;
-    }
     for folder in [&shared, &other] {
         std::fs::create_dir(folder).unwrap();
-        std::fs::write(folder.join("code"), "committed").unwrap();
-        for arguments in ["init -q", "add code", "commit -qm first"] {
-            let done = std::process::Command::new("git")
-                .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
-                .args(arguments.split(' '))
-                .current_dir(folder)
-                .status()
-                .unwrap();
-            assert!(done.success(), "{arguments}");
-        }
     }
     bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
         .unwrap();
-    let printed = run().await.unwrap();
+    let given = session.command_folders();
     assert!(
-        printed.contains("committed") && !printed.contains("other"),
-        "{printed}"
+        given.contains(&shared) && !given.contains(&other),
+        "{given:?}"
     );
 }

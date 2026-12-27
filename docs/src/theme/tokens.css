@@ -10,7 +10,7 @@
   --surface: #252537;
   --accent: #a8bcff;
   --hot: #ffca9c;
-  --shot-bg: #0d1117;
+  --shot-bg: #1e1e2d;
 }
 :root[data-theme='light'] {
   --bg: #fffaf3;

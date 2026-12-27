@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::watch;
 use crate::{
@@ -16,11 +16,15 @@ use crate::{
 };
 
 /// What was set, as the record's `mcp` says it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
     /// What the server calls itself; the host's name when absent.
-    #[serde(default, deserialize_with = "name")]
+    #[serde(
+        default,
+        deserialize_with = "name",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) name: Option<String>,
     /// How many sessions each token may have running at once.
     #[serde(default)]

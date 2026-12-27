@@ -715,14 +715,14 @@ async fn open_runtime(
             .ok();
         environment.use_daemon_dirs(services.rho_home, temp_dir)?;
     }
-    // Only a session whose idle turns the daemon starts links and watches
-    // pull requests, since news could wake no other: one that waits as
-    // `HostTurns`. A T3 Code session (`HostWakes`) has T3's own. A client
-    // that takes no daemon turns (`rho run --detach`, ACP, `idle_wake:
-    // never`) gets no tools, so its agent waits as a headless run does. A
-    // session an agent of another runtime runs is gated by the same wait,
-    // above (`acp_background::idle_delivery`). Likewise, only such a session
-    // hears of the turns it starts in other sessions through session
+    // Only a session whose idle turns the daemon starts watches pull
+    // requests, since news could wake no other: one that waits as
+    // `HostTurns`. One whose client takes no daemon turns (`rho run
+    // --detach`, ACP, `idle_wake: never`) links and reads them. A T3 Code
+    // session (`HostWakes`) has T3's own. A session an agent of another
+    // runtime runs is gated by the same wait, above
+    // (`acp_background::idle_delivery`). Likewise, only a session the daemon
+    // wakes hears of the turns it starts in other sessions through session
     // control (see `peer_wake`), and takes triggers' runs.
     // A session that answers in a channel has the channel's tools alone, one
     // of which reads pull requests.
@@ -736,7 +736,8 @@ async fn open_runtime(
             services.map(|services| services.trigger_inbox(&id)),
             Some(peer_inbox),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
+        BackgroundWait::HoldPrompt => (inbox.map(|inbox| inbox.without_wakes()), None, None),
+        BackgroundWait::HostWakes => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.

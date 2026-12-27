@@ -36,7 +36,6 @@ pub(crate) struct ToolsAndPromptOptions<'a> {
     pub(crate) cwd: &'a Path,
     pub(crate) no_system_prompt: bool,
     pub(crate) no_tools: bool,
-    pub(crate) no_subagents: bool,
     pub(crate) questionnaire_enabled: bool,
     /// The session's A2UI surfaces, when its host's clients draw them.
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
@@ -225,24 +224,8 @@ pub(crate) async fn assemble_tools_and_prompt(
         .rho_capabilities()
         .cloned()
         .unwrap_or_default();
-    if options.no_subagents {
-        capabilities.remove(&ToolCapability::Agent);
-        capabilities.remove(&ToolCapability::Agents);
-    }
     if !options.questionnaire_enabled {
         capabilities.remove(&ToolCapability::Questionnaire);
-    }
-    if options.surfaces.is_none() {
-        capabilities.remove(&ToolCapability::Ui);
-    }
-    if options.pull_requests.is_none() {
-        capabilities.remove(&ToolCapability::PullRequests);
-    }
-    if options.triggers.is_none() {
-        capabilities.remove(&ToolCapability::Triggers);
-    }
-    if options.browser.is_none() {
-        capabilities.remove(&ToolCapability::Browser);
     }
     // The capability says the run may offer the advisor; config says whether it
     // does right now. Advisor mode on with no advisor model configured is a real
@@ -408,7 +391,10 @@ pub(crate) async fn assemble_tools_and_prompt(
     if let Some(reload_options) = reload_options {
         tools.allow_mcp_reload(reload_options, options.session_secret_asks);
     }
-    tools.allow_session_secrets(options.session_secret_asks);
+    // Scripts call it, which a session without tools has no way to run.
+    if !options.no_tools {
+        tools.allow_session_secrets(options.session_secret_asks);
+    }
     if let Some(manager) = tools.subagents() {
         manager.update_added_dirs(options.added_dirs.clone());
     }

@@ -855,7 +855,11 @@ async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
 
     assert_eq!(
         (rejected, applied, acknowledged),
-        ((true, true), UserInput::text(news.prompt()), (false, false))
+        (
+            (true, true),
+            UserInput::text(news.prompt(inbox)),
+            (false, false)
+        )
     );
 }
 

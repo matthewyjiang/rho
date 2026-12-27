@@ -632,9 +632,10 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
-    // `bash` and those of the web are offered only where the owner allows them.
-    let own = [
-        "bash",
+    // The shell and those of the web are offered only where the owner allows them.
+    let mut own = [
+        crate::tools::channel_shell::TOOL_NAME,
+        "codemode",
         "fetch_content",
         "get_search_content",
         "glob",
@@ -646,10 +647,12 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         "sessions",
         "start_work",
         "str_replace",
+        "tool_search",
         "unwatch_pull_request",
         "watch_pull_request",
         "write",
     ];
+    own.sort_unstable();
     for opened in ["new", "reopened"] {
         if opened == "reopened" {
             let saved = saved_in(&home, &bots.folder(CHANNEL));

@@ -8,15 +8,18 @@
 //! VPN that is not up yet, is tried again until it can, and a broken one is
 //! listened on anew; neither touches the others or the daemon's own socket.
 //! `rho/daemon/status` says how each does.
+//!
+//! A record that changes is followed without a restart ([`follow`]).
 
+mod follow;
 mod hosted;
-mod record;
+pub(super) mod record;
 mod state;
 pub(crate) mod status_text;
 
 use std::{
     net::{SocketAddr, TcpListener},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -25,11 +28,11 @@ use anyhow::Context as _;
 use rho_providers::credentials::{CredentialStore, CredentialStoreBackend};
 use tokio::task::JoinSet;
 
-pub(super) use self::state::NetworkState;
+pub(super) use self::{follow::Follower, hosted::check, state::NetworkNow};
 use self::{
     hosted::{Hosted, HostedOn},
-    record::{ListenRecord, Serves},
-    state::AddressState,
+    record::{ListenRecord, Saved, Serves},
+    state::{AddressState, NetworkState},
 };
 use super::{
     daemon_http::{
@@ -60,27 +63,21 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 // after the requests, which may still change a watch.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// What the record asked for, read as the daemon starts, before it serves.
-pub(super) struct Network {
+/// What a record asks for, before it is served.
+struct Network {
     state: Arc<NetworkState>,
     record: Option<ListenRecord>,
     /// The MCP server's, where an address serves one.
     terms: Option<Terms>,
-    /// The sockets the daemon this one restarted from listened on.
-    handed: Vec<TcpListener>,
 }
 
 impl Network {
-    /// What the record in `state_dir` asks for; `None` without one, which
-    /// closes the sockets `handed`. Blocking.
-    pub(super) fn read(state_dir: &Path, handed: Vec<TcpListener>) -> Option<Self> {
-        let (record, unread) = match record::read(state_dir) {
+    /// What `saved` asks for; `None` without a record. Blocking.
+    fn of(saved: &Saved) -> Option<Self> {
+        let (record, unread) = match record::record(saved) {
             Ok(None) => return None,
             Ok(Some(record)) => (Some(record), None),
-            Err(unread) => {
-                tracing::warn!("not listening for other machines: {unread}");
-                (None, Some(unread.to_string()))
-            }
+            Err(unread) => (None, Some(unread.to_string())),
         };
         let state = NetworkState::new(record.as_ref(), unread);
         let terms = record
@@ -91,30 +88,37 @@ impl Network {
             state: Arc::new(state),
             record,
             terms,
-            handed,
         })
     }
 
-    pub(super) fn state(&self) -> Arc<NetworkState> {
-        Arc::clone(&self.state)
+    /// Why not all of it can be served, if so.
+    fn refused(&self) -> Option<String> {
+        let mut entries = self.record.iter().flat_map(|record| &record.addresses);
+        self.state.problem.clone().or_else(|| {
+            entries.find_map(|entry| {
+                let error = hosted::check(entry).err()?;
+                Some(format!("{}: {error:#}", entry.address))
+            })
+        })
     }
 
-    /// Listens on every address until `shutdown`, serving the daemon
-    /// `pipes` reaches. `own_store` is the credential store the daemon
-    /// uses, for a record that names none; what is served here keeps
-    /// reading that one should the daemon choose another.
-    pub(super) fn listen(
+    /// Listens on every address, on its socket of `handed` if there is one,
+    /// until `shutdown`, serving the daemon `pipes` reaches. `own_store` is
+    /// the credential store the daemon uses, for a record that names none;
+    /// what is served here keeps reading that one should the daemon choose
+    /// another.
+    fn listen(
         self,
+        mut handed: Vec<TcpListener>,
         paths: &DaemonPaths,
         pipes: Pipes,
         own_store: impl FnOnce() -> CredentialStoreBackend,
-        shutdown: &Shutdown,
+        shutdown: Shutdown,
     ) -> Option<Listening> {
         let Self {
             state,
             record,
             terms,
-            mut handed,
         } = self;
         let record = record?;
         let backend = record.credential_store.unwrap_or_else(own_store);
@@ -314,7 +318,7 @@ impl RecordedAddresses {
 }
 
 /// A daemon listening on the network.
-pub(super) struct Listening {
+pub(in crate::app) struct Listening {
     hosted: Hosted,
     recorded: Arc<RecordedAddresses>,
     serving: JoinSet<Option<TcpListener>>,
@@ -337,7 +341,7 @@ impl Listening {
             watching,
         } = self;
         drop(watching);
-        // Each ended as the daemon was asked to stop.
+        // Each ended as `Network::listen`'s `shutdown` was requested.
         let mut sockets = Vec::new();
         while let Some(served) = serving.join_next().await {
             match served {

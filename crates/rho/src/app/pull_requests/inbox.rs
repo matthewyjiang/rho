@@ -16,7 +16,7 @@ use super::{
     news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
-    service::{Entry, Shared},
+    service::{Detailed, Entry, Shared},
     shared_read::{shared, NotShared},
     state::{CheckTally, Gate, News, WatchState},
     target::{self, Named},
@@ -34,6 +34,8 @@ pub(crate) struct PullRequestInbox {
     /// Of a session that answers in a channel of the bot, which holds it to
     /// the projects shared there.
     channel: Option<ChannelSession>,
+    /// Whether the daemon wakes the session with a watch's news.
+    wakes: bool,
 }
 
 /// News a turn took: [`Self::prompt`] for the model, and each item's
@@ -51,9 +53,9 @@ impl NewsBatch {
         self.news.is_empty()
     }
 
-    /// The wake's text for the model; see [`news::prompt`].
-    pub(crate) fn prompt(&self) -> String {
-        news::prompt(&self.news, self.dropped)
+    /// Its text for the model of `inbox`'s session; see [`news::prompt`].
+    pub(crate) fn prompt(&self, inbox: &PullRequestInbox) -> String {
+        news::prompt(&self.news, self.dropped, inbox.may_watch())
     }
 
     /// The seqs of its news.
@@ -192,7 +194,22 @@ impl PullRequestInbox {
             session,
             cwd,
             channel: None,
+            wakes: true,
         }
+    }
+
+    /// It for a session nothing wakes, which may link pull requests but not
+    /// watch them.
+    pub(crate) fn without_wakes(self) -> Self {
+        Self {
+            wakes: false,
+            ..self
+        }
+    }
+
+    /// Whether its session may watch pull requests: the daemon wakes it.
+    pub(crate) fn may_watch(&self) -> bool {
+        self.wakes
     }
 
     /// It for `channel`, whose people it only tells of pull requests of the
@@ -362,6 +379,19 @@ impl PullRequestInbox {
         target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
 
+    /// `pr` read at `now`, or why it couldn't be, as the session may be told.
+    pub(super) async fn read_detail(
+        &self,
+        pr: &PrId,
+        now: u64,
+    ) -> Result<Detailed, PullRequestError> {
+        let read = self.shared.read_detail(pr, now).await;
+        read.map_err(|error| match self.channel {
+            Some(_) => NotShared::of(&error, pr.clone()).into(),
+            None => refusal(error, &pr.repo.host),
+        })
+    }
+
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
@@ -377,15 +407,7 @@ impl PullRequestInbox {
         if let Some(Some(detail)) = known {
             return Ok(Watched::of(&detail, /*started*/ false));
         }
-        let detail = self
-            .shared
-            .read_detail(&pr, now)
-            .await
-            .map_err(|error| match self.channel {
-                Some(_) => NotShared::of(&error, pr.clone()).into(),
-                None => refusal(error, &pr.repo.host),
-            })?
-            .detail;
+        let detail = self.read_detail(&pr, now).await?.detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {
             let watching = self.watching(&state.sessions, &pr)?;

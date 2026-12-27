@@ -82,6 +82,7 @@ use crate::{
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
+        pull_requests::PullRequestInbox,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -115,21 +116,12 @@ pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
-/// Whether a session's clients draw A2UI surfaces, which `ui` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SurfaceSupport {
-    Available,
-    Unavailable,
-}
-
 /// What the agent of a definition that grants `reach` is served of
 /// `available`, the host tools the session's config leaves it, on clients
-/// that show `questions` and draw `surfaces` or not: no wider grant than
-/// its definition's.
+/// that show `questions` or not: no wider grant than its definition's.
 fn served_capabilities(
     available: &AgentCapabilities,
     questions: QuestionSupport,
-    surfaces: SurfaceSupport,
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
@@ -140,12 +132,6 @@ fn served_capabilities(
                 // A client that shows no questions gets no tool that asks
                 // them.
                 QuestionSupport::Unavailable => *capability != ToolCapability::Questionnaire,
-            })
-            .filter(|capability| match surfaces {
-                SurfaceSupport::Available => true,
-                // Clients that draw no surfaces get no `ui`, as in a Rho
-                // session.
-                SurfaceSupport::Unavailable => *capability != ToolCapability::Ui,
             })
             .collect(),
     )
@@ -228,12 +214,16 @@ impl ToolsSetup<'_> {
             model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
-        let surface_support = match surfaces {
-            Some(_) => SurfaceSupport::Available,
-            None => SurfaceSupport::Unavailable,
-        };
         let available = rho_tools.of(available);
-        let capabilities = served_capabilities(&available, questions, surface_support, &reach);
+        let capabilities = served_capabilities(&available, questions, &reach);
+        let left_out = rho_tools.left_out(&capabilities);
+        if !left_out.is_empty() {
+            tracing::info!(
+                agent = %agent.agent().id(),
+                tools = left_out.join(", "),
+                "left out tools the agent lists but this session can't have"
+            );
+        }
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(
@@ -248,12 +238,13 @@ impl ToolsSetup<'_> {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
+        let inbox = services.pull_requests.inbox(id, &cwd);
         let options = ToolSetOptions::new(capabilities)
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
             .result_limit(client.result_limit())
-            .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .pull_requests(Some(inbox_for(idle, inbox)))
             .triggers(match idle {
                 IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
                 // Nothing would start a turn for a trigger's run.
@@ -359,6 +350,7 @@ impl ToolsSetup<'_> {
             report,
             client,
             claude_names: rho_tools.claude_names(),
+            left_out,
         }))
     }
 }
@@ -507,6 +499,8 @@ pub(super) struct ServedTools {
     client: McpClient,
     /// Claude's tools for those of rho's its instructions name.
     claude_names: Option<ClaudeNames>,
+    /// The tools the agent lists that the session can't have.
+    left_out: Vec<String>,
 }
 
 /// The served tools' wiring for one mode.
@@ -518,6 +512,14 @@ struct Wired {
     session: Option<ApprovalSession>,
     /// The approvals a person answers, in a mode that asks them.
     receiver: Option<ApprovalRequestReceiver>,
+}
+
+/// `inbox` as the tools of a session woken as `idle` says hold it.
+fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
+    match idle {
+        IdleDelivery::WakeTurn => inbox,
+        IdleDelivery::NextPrompt => inbox.without_wakes(),
+    }
 }
 
 impl ServedTools {
@@ -539,6 +541,7 @@ impl ServedTools {
             idle: self.idle,
             naming: self.client.naming(),
             claude_names: self.claude_names.clone(),
+            left_out: self.left_out.clone(),
         }
     }
 

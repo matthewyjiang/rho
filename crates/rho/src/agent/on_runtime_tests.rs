@@ -39,10 +39,10 @@ fn on_claude(
 }
 
 // Covers: which agents Claude Code runs, each with Claude's tools in place
-// of those it lists, and why it refuses each other one, naming the reason.
+// of those it lists that have one, and why it refuses each other one.
 // Owner: an agent's runtimes (on_runtime).
 #[test]
-fn claude_code_runs_the_agents_it_can_give_what_they_list() {
+fn claude_code_runs_the_agents_that_add_to_its_prompt() {
     let none = BTreeMap::new();
     let own_model: BTreeMap<_, _> = [(
         "mine".to_owned(),
@@ -57,33 +57,39 @@ fn claude_code_runs_the_agents_it_can_give_what_they_list() {
     let high = Some(ReasoningLevel::High);
 
     let cases = [
-        ("lead", builtin("lead"), &none, runs(every, false, high)),
+        (
+            "lead",
+            builtin("lead"),
+            &none,
+            runs(every, /*subagents*/ false, /*reasoning*/ high),
+        ),
         (
             "served tools alone",
             mine("tools: [questionnaire, rho, skill, ui, pull_requests]\n"),
             &none,
-            runs("", false, None),
+            runs("", /*subagents*/ false, /*reasoning*/ None),
         ),
         (
             "served tools within a shell's reach",
             mine("tools: [shell, sessions, process, browser, workflow, agents]\n"),
             &none,
-            runs("Bash", false, None),
+            runs("Bash", /*subagents*/ false, /*reasoning*/ None),
         ),
         (
             "served tools beyond its reach",
             mine("tools: [read_file, sessions, get_search_content, rho]\n"),
             &none,
-            refuses(
-                "mine",
-                "it gets these of its tools there only if it also lists shell, or fetch_content for web results: get_search_content, sessions",
-            ),
+            runs("Read", /*subagents*/ false, /*reasoning*/ None),
         ),
         (
             "subagents",
             mine("tools: [agent, list_dir, bash]\n"),
             &none,
-            runs("Bash Glob", true, None),
+            runs(
+                "Bash Glob",
+                /*subagents*/ true,
+                /*reasoning*/ None,
+            ),
         ),
         (
             "every tool",
@@ -91,15 +97,15 @@ fn claude_code_runs_the_agents_it_can_give_what_they_list() {
             &none,
             runs(
                 "Read Glob Grep Edit Write Bash WebSearch WebFetch TodoWrite",
-                true,
-                None,
+                /*subagents*/ true,
+                /*reasoning*/ None,
             ),
         ),
         (
             "Claude Code's own",
             builtin("claude-cli"),
             &none,
-            runs("its own", true, None),
+            runs("its own", /*subagents*/ true, /*reasoning*/ None),
         ),
         (
             "no instructions",
@@ -138,10 +144,7 @@ fn claude_code_runs_the_agents_it_can_give_what_they_list() {
             "tools nothing stands in for",
             mine("tools: [read_file, powershell, advisor]\n"),
             &none,
-            refuses(
-                "mine",
-                "these of its tools have no counterpart there: advisor, powershell",
-            ),
+            runs("Read", /*subagents*/ false, /*reasoning*/ None),
         ),
         (
             "another runtime's",

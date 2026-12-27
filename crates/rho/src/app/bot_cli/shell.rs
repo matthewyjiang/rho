@@ -25,7 +25,7 @@ pub(super) async fn run(
         .await?;
     if allowed == Some(true) {
         eprintln!(
-            "Everyone who can ask there can now read all the Git history of the projects you share: also what was deleted or never pushed, stashes, and anything ever staged, even if it was never committed."
+            "Everyone who can ask there can now read all the Git history of the projects you share: also what was deleted or never pushed, stashes, and anything ever staged, even if it was never committed. They can also read what your account can of this machine's system settings in /etc and, on Linux, use the keys that the kernel keeps for your login session, and on Windows read the environment variables saved for your account."
         );
     }
     let mut said = line(&added(client, &channel.id).await?).to_owned();

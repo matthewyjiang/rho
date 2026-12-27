@@ -2,51 +2,33 @@ use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
 
-use super::{launchd_program, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
-use crate::app::daemon_http::setup_task::scheduled_task;
+use super::{allowed_hosts, render, Installed, NoPairWith, PairWith, ServiceSpec, Unpairable};
 use crate::daemon::{ServiceFiles, ServiceManager};
 
 fn service(manager: ServiceManager) -> ServiceFiles {
     ServiceFiles::daemon_http(manager, Path::new("/nonexistent"), None)
 }
 
-/// The bridge's service running `program` with `environment`, on a
-/// NetBird address, as every service file test renders it.
+/// The service running `program` with `environment`.
 pub(in crate::app::daemon_http) fn spec(
     program: &str,
     environment: &[(&str, &str)],
 ) -> ServiceSpec {
     ServiceSpec {
         program: PathBuf::from(program),
-        args: [
-            "daemon",
-            "serve",
-            "--http",
-            "100.101.102.103:8766",
-            "--allow-host",
-            "devbox",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
         environment: environment
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect(),
-        pair_with: PairWith {
-            url: "ws://100.101.102.103:8766/ws"
-                .parse()
-                .expect("a bridge URL"),
-            listen: "100.101.102.103:8766".parse().expect("an address"),
-        },
     }
 }
 
-// Covers: the systemd unit runs the bridge as `docs/daemon.md` documents it,
-// with paths and values that hold systemd's special characters (`%`
-// specifiers, `$` variables, quotes, backslashes, spaces) quoted so systemd
+// Covers: the systemd unit starts the daemon every minute, with a path and
+// values that hold systemd's special characters (`%` specifiers, `$`
+// variables, quotes, backslashes, spaces) quoted so systemd
 // reads them back as written. Each escape was checked by running such a unit
 // under systemd 249, which also refuses a quote in the executable's path.
-// Owner: bridge service file (pure).
+// Owner: service file (pure).
 #[test]
 fn the_systemd_unit_quotes_what_systemd_would_expand() {
     let spec = spec(
@@ -63,20 +45,23 @@ fn the_systemd_unit_quotes_what_systemd_would_expand() {
             Path::new("/home/me")
         )
         .expect("a unit"),
-        r#"# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.
-# rho-bridge-pair {"url":"ws://100.101.102.103:8766/ws","listen":"100.101.102.103:8766"}
+        r#"# Written by `rho daemon service on`, which rewrites it; `rho daemon service off` removes it.
 [Unit]
-Description=rho daemon HTTP WebSocket bridge
-After=network.target
+Description=Keeps the rho daemon running
 
 [Service]
-ExecStart="/home/me/50%%$ x/rho" "daemon" "serve" "--http" "100.101.102.103:8766" "--allow-host" "devbox"
+Type=exec
+ExecStart="/home/me/50%%$ x/rho" daemon start
 Environment="PATH=/home/me/.local/bin:/usr/bin"
 Environment="RHO_HOME=/home/me/50%%$ \"x\" \\b"
-# Stop only the bridge. The daemon keeps running its turns.
+StandardOutput=null
+SyslogLevel=warning
+LogLevelMax=notice
+# The daemon it started runs on.
 KillMode=process
+# Checks again every minute.
 Restart=always
-RestartSec=10
+RestartSec=60
 
 [Install]
 WantedBy=default.target
@@ -90,11 +75,10 @@ WantedBy=default.target
     .is_err());
 }
 
-// Covers: the launchd agent runs the bridge as `docs/daemon.md` documents
-// it, logging under the home's `Library/Logs`, with XML's special
+// Covers: the launchd agent starts the daemon every minute, logging under the home's `Library/Logs`, with XML's special
 // characters escaped, and the program it runs reads back unescaped, as the
 // firewall check needs it.
-// Owner: bridge service file (pure).
+// Owner: service file (pure).
 // Unix: the log's path joins the home with `/`.
 #[cfg(unix)]
 #[test]
@@ -108,12 +92,10 @@ fn the_launchd_agent_escapes_xml() {
     )
     .expect("a plist");
     assert_eq!(
-        (text.as_str(), launchd_program(&text)),
-        (
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+        text,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it. -->
-<!-- rho-bridge-pair {"url":"ws://100.101.102.103:8766/ws","listen":"100.101.102.103:8766"} -->
+<!-- Written by `rho daemon service on`, which rewrites it; `rho daemon service off` removes it. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -122,116 +104,86 @@ fn the_launchd_agent_escapes_xml() {
   <array>
     <string>/Applications/R&amp;D &lt;&quot;rho&apos;s&quot;&gt;/rho</string>
     <string>daemon</string>
-    <string>serve</string>
-    <string>--http</string>
-    <string>100.101.102.103:8766</string>
-    <string>--allow-host</string>
-    <string>devbox</string>
+    <string>start</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
     <string>/opt/homebrew/bin:/usr/bin</string>
   </dict>
-  <!-- Stop only the bridge. The daemon keeps running its turns. -->
+  <!-- The daemon it started runs on. -->
   <key>AbandonProcessGroup</key>
   <true/>
   <key>RunAtLoad</key>
   <true/>
-  <key>KeepAlive</key>
-  <true/>
+  <!-- Checks again every minute. -->
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardErrorPath</key>
   <string>/Users/me/Library/Logs/rho-daemon-http.log</string>
 </dict>
 </plist>
-"#,
-            Some(PathBuf::from(program))
-        )
+"#
     );
 }
 
-// Covers: `rho daemon bridge pair` reads back from either service file where
-// setup said clients pair, a proxy's address with `--` included, which an
-// XML comment may not hold as is, and an IPv6 bind.
-// Owner: bridge service file (pure).
+// Covers: where clients pair with the bridge an earlier setup installed is
+// read back from its service file, a proxy's address with its `-` escaped
+// included, and each file it cannot be read from is told apart, since each
+// needs another command.
+// Owner: service file (pure).
 #[test]
-fn the_service_file_records_where_clients_pair() {
-    let pair_with = PairWith {
-        url: "wss://rho-dev--1.example.com/a--b/ws"
+fn an_earlier_bridges_service_says_where_clients_pair() {
+    let earlier = "# Written by `rho daemon bridge setup`, which rewrites it; `rho daemon bridge remove` removes it.\n";
+    let recorded =
+        r#"# rho-bridge-pair {"url":"wss://rho\u002ddev.example.com/ws","listen":"[::1]:8766"}"#;
+    let in_xml = format!("<!-- {} -->", recorded.trim_start_matches("# "));
+    let pair_with = || PairWith {
+        url: "wss://rho-dev.example.com/ws"
             .parse()
             .expect("a bridge URL"),
         listen: "[::1]:8766".parse().expect("an address"),
     };
-    let spec = ServiceSpec {
-        pair_with: pair_with.clone(),
-        ..spec("/usr/bin/rho", &[])
-    };
-    let files = [ServiceManager::Systemd, ServiceManager::Launchd].map(|manager| {
-        (
-            manager,
-            render(&service(manager), &spec, Path::new("/home/me")),
-        )
-    });
-    let task = (
-        ServiceManager::TaskScheduler,
-        scheduled_task(&spec, "S-1-5-21-1-2-3-1001"),
-    );
-    for (manager, text) in files.into_iter().chain([task]) {
-        let text = text.expect("a file");
-        let comments_hold_no_double_dash = text.split("<!--").skip(1).all(|rest| {
-            !rest
-                .split_once("-->")
-                .map_or(rest, |(comment, _)| comment)
-                .contains("--")
+    let home = tempfile::tempdir().expect("a home");
+    let service = ServiceFiles::daemon_http(ServiceManager::Systemd, home.path(), None);
+    std::fs::create_dir_all(service.definition.parent().expect("a directory")).expect("mkdir");
+    let rho = render(&service, &spec("/usr/bin/rho", &[]), home.path()).expect("a unit");
+    let cases = [
+        (None, Err(Unpairable::NotInstalled)),
+        (Some(format!("{earlier}{recorded}\n")), Ok(pair_with())),
+        (Some(format!("{earlier}{in_xml}\n")), Ok(pair_with())),
+        (Some(earlier.to_owned()), Err(Unpairable::Unrecorded)),
+        (Some("[Unit]\n".to_owned()), Err(Unpairable::ByHand)),
+        (Some(rho), Err(Unpairable::NotInstalled)),
+    ];
+    for (text, expected) in cases {
+        if let Some(text) = &text {
+            std::fs::write(&service.definition, text).expect("a unit");
+        }
+        let installed = Installed::of(&service).expect("a readable file");
+        let pairs = installed.pair_with().map_err(|error| match error {
+            NoPairWith::Unpairable(unpairable) => unpairable,
+            NoPairWith::Unreadable(error) => panic!("not an Unpairable: {error:#}"),
         });
-        assert_eq!(
-            (
-                PairWith::read(&text).expect("a record"),
-                comments_hold_no_double_dash
-            ),
-            (Some(pair_with.clone()), true),
-            "{manager:?}"
-        );
+        assert_eq!(pairs, expected, "{text:?}");
     }
 }
 
-// Covers: pair pairs only with a bridge setup installed and recorded, and
-// tells each kind it cannot apart, since each needs another command: none
-// installed, one saved by hand, one an earlier setup wrote without the
-// record.
-// Owner: bridge service file (pure).
+// Covers: the `Host` names a moved bridge allows are those its own service
+// had, from the file of each manager as an earlier rho wrote it.
+// Owner: service file (pure).
 #[test]
-fn pair_finds_where_clients_reach_the_installed_bridge() {
-    let spec = spec("/usr/bin/rho", &[]);
-    let text = render(
-        &service(ServiceManager::Systemd),
-        &spec,
-        Path::new("/home/me"),
-    )
-    .expect("a unit");
-    let unrecorded: String = text
-        .lines()
-        .filter(|line| !line.contains("rho-bridge-pair"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let pairs = |installed: Installed| {
-        installed.pair_with().map_err(|error| match error {
-            NoPairWith::Unpairable(unpairable) => unpairable,
-            NoPairWith::Unreadable(error) => panic!("not an Unpairable: {error:#}"),
-        })
-    };
+fn an_earlier_bridges_hosts_are_read_from_its_service() {
+    let files = [
+        r#"ExecStart="/usr/bin/rho" "daemon" "serve" "--http" "[::1]:8766" "--allow-host" "devbox" "--allow-host" "[fd00::1]:443""#,
+        "<string>--allow-host</string>\n    <string>devbox</string>\n    <string>--allow-host</string>\n    <string>[fd00::1]:443</string>\n  </array>",
+        "<Arguments>--headless cmd.exe /s /c &quot;rho daemon serve --allow-host devbox --allow-host [fd00::1]:443&quot;</Arguments>",
+    ];
     assert_eq!(
-        [
-            pairs(Installed::BySetup(text)),
-            pairs(Installed::Absent),
-            pairs(Installed::ByHand),
-            pairs(Installed::BySetup(unrecorded)),
-        ],
-        [
-            Ok(spec.pair_with.clone()),
-            Err(Unpairable::NotInstalled),
-            Err(Unpairable::ByHand),
-            Err(Unpairable::Unrecorded),
-        ]
+        files.map(allowed_hosts),
+        [(); 3].map(|()| vec!["devbox".to_owned(), "[fd00::1]:443".to_owned()])
     );
+    assert!(allowed_hosts("ExecStart=\"rho\" \"daemon\" \"serve\"").is_empty());
 }

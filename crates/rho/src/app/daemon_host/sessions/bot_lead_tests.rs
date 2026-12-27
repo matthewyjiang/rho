@@ -302,7 +302,7 @@ async fn overlap(cancelling: bool) {
 fn start_task(sessions: &Sessions, lead: &Arc<super::LoadedSession>) {
     sessions
         .start_bot_turn(lead, super::Asker::Other, /*key*/ None, || {
-            Ok(Some(super::AskedTurn {
+            Ok(Some(crate::app::bot::AskedTurn {
                 prompt: "earlier task".to_owned(),
                 images: Vec::new(),
                 origin: rho_protocol::MessageOrigin::discord(

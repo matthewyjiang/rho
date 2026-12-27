@@ -71,7 +71,7 @@ pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
     };
     // The service first: its server would start the daemon again.
     remove_services(&found.services, &mut io::stdout().lock())?;
-    if found.daemon.is_some() {
+    if daemon_install::running_daemon().is_some() {
         daemon_install::stop_for_uninstall().await?;
     }
     execute(plan, &mut io::stdout().lock(), |path, kind| match kind {

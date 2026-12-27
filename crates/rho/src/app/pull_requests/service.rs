@@ -529,8 +529,9 @@ impl PullRequests {
         &self.0.forges
     }
 
-    /// `session`'s handle. `cwd` resolves `#N` against its `origin`. The
-    /// daemon builds one only for a session it can wake with news.
+    /// `session`'s handle. `cwd` resolves `#N` against its `origin`. One
+    /// for a session the daemon can't wake with news is made
+    /// [`PullRequestInbox::without_wakes`].
     pub(crate) fn inbox(&self, session: &SessionId, cwd: &Path) -> PullRequestInbox {
         PullRequestInbox::new(Arc::clone(&self.0), session.clone(), cwd.to_owned())
     }

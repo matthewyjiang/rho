@@ -1,14 +1,10 @@
-//! The tools of a session that answers in a channel of the bot, and when its
-//! model is offered them.
-
-use std::sync::Arc;
-
-use rho_sdk::tool::ToolVisibility;
+//! The tools of a session that answers in a channel of the bot, and when it
+//! has them.
 
 use super::{
     super::{
-        channel_reads, channel_shell, code_mode::CodeModeSurface, message_channel, pull_request,
-        sessions, web,
+        channel_reads, channel_shell, code_mode::ContextExposure, message_channel, pull_request,
+        read_pull_request, sessions, web,
     },
     AppToolSet,
 };
@@ -32,13 +28,13 @@ impl AppToolSet {
         self.recall = Some(recall.clone());
         self.add_bundle(channel_reads::bundle(
             channel,
-            pull_requests,
             max_output_bytes,
             self.seen_files.clone(),
         ));
         if let Some(inbox) = pull_requests {
             let inbox = inbox.clone().in_channel(channel.clone());
             self.add_bundle(pull_request::watch_bundle(&inbox));
+            self.add_bundle(read_pull_request::bundle(inbox, max_output_bytes));
         }
         self.add_bundle(sessions::own_bundle(
             channel.clone(),
@@ -56,22 +52,17 @@ impl AppToolSet {
             self.credentials(),
             web::Audience::Channel,
         ));
-        self.channel = Some(channel.clone());
-    }
-}
-
-/// Offers a channel's model the shell and the web tools only while its turn may
-/// use them. A provider's own search is asked for by offering `web_search`, so
-/// this decides that too.
-pub(super) struct ChannelTools {
-    pub(super) tools: Arc<CodeModeSurface>,
-    pub(super) channel: ChannelSession,
-}
-
-impl ToolVisibility for ChannelTools {
-    fn is_advertised(&self, name: &str) -> bool {
-        (name != channel_shell::TOOL_NAME || self.channel.may_run_commands())
-            && (!web::TOOLS.contains(&name) || self.channel.may_browse())
-            && self.tools.is_advertised(name)
+        let code_mode = self.code_mode().clone();
+        code_mode.set_mode(config.codemode.mode);
+        // A provider's own search is asked for by offering `web_search`, so
+        // this decides that too.
+        let channel = channel.clone();
+        code_mode.limit_to(move |name| match name {
+            channel_shell::TOOL_NAME => channel.may_run_commands(),
+            name if web::TOOLS.contains(&name) => channel.may_browse(),
+            _ => true,
+        });
+        self.inventory
+            .extend(&code_mode.orchestration_tools(), ContextExposure::Direct);
     }
 }

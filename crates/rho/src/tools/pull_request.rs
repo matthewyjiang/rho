@@ -3,7 +3,8 @@
 //!
 //! Each call goes to the session's [`PullRequestInbox`]; the daemon's PR
 //! service reads the pull requests and wakes the session. Only a daemon
-//! session gets an inbox, so only it gets these tools.
+//! session gets an inbox, so only it gets these tools, and it gets the watch
+//! only where the daemon wakes it ([`PullRequestInbox::may_watch`]).
 
 use std::{sync::Arc, time::Duration};
 
@@ -16,7 +17,7 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::sdk_registry::{IdleDelivery, StaticToolBundle, ToolCaller};
+use super::sdk_registry::{StaticToolBundle, ToolCaller};
 use crate::app::{
     bot::ChannelSession,
     pull_requests::{
@@ -72,7 +73,7 @@ impl Action {
                 "Link a pull request to this session without watching it, so clients show its \
                  state beside the session. rho marks the session done once every pull request \
                  linked to it has merged, so link only this session's own work. To be woken on \
-                 changes, call `watch_pull_request` instead."
+                 changes, call `watch_pull_request` instead, if you have it."
             }
             Self::Unlink => {
                 "Remove a pull request's link from this session, and its watch if it has one. \
@@ -179,15 +180,19 @@ impl Tool for PullRequestTool {
 pub(super) fn bundles(
     inbox: &PullRequestInbox,
     caller: ToolCaller,
+    max_output_bytes: usize,
 ) -> impl Iterator<Item = StaticToolBundle> {
     // A watch's news needs a turn the daemon starts to deliver it.
-    let watch = match caller {
-        ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
-            Some(watch_bundle(inbox))
-        }
-        ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => None,
+    let watch = inbox.may_watch().then(|| watch_bundle(inbox));
+    // External agents have no `codemode` to keep it out of their context.
+    let read = match caller {
+        ToolCaller::RhoLoop => Some(super::read_pull_request::bundle(
+            inbox.clone(),
+            max_output_bytes,
+        )),
+        ToolCaller::ExternalAgent(_) => None,
     };
-    watch.into_iter().chain([link_bundle(inbox)])
+    watch.into_iter().chain([link_bundle(inbox)]).chain(read)
 }
 
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
@@ -236,7 +241,7 @@ pub(super) fn target(arguments: &Value) -> Result<&str, ToolError> {
 
 /// The tool error for a call the inbox refused. Its text names the cause,
 /// and a limit's text names the limit and the asked value.
-fn refused(error: PullRequestError) -> ToolError {
+pub(super) fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }

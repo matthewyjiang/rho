@@ -69,7 +69,13 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
-The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, bubblewrap 0.8 or later, systemd 254 or later and a systemd user session. Without them they print why and pass; with `CI` set they fail.
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS.
+
+On Windows they are in `sandbox_windows_tests.rs`, and CI's Windows can't run that sandbox: there it lists them as ignored and checks only that no command runs without it. So a change to the sandbox, or a new version of `mxc-sdk`, needs them run on a Windows 11 PC, from an account that isn't an administrator's elevated shell:
+
+1. `cargo test --locked -p rho-agent-tools --lib sandbox -- --include-ignored --test-threads=1`. All must pass, none ignored. For a test program built elsewhere, set `RHO_HOME` to an empty folder and run it with the arguments from `sandbox` on.
+2. `cargo build --release --locked --bin rho`. Have a channel's bot run a command with that program, and cancel one that sleeps. Then have it run another that sleeps, and end `rho.exe` in Task Manager.
+3. After each, `.rho\sandbox` in your home folder has to be empty, and Task Manager must show no `powershell.exe` of the command.
 
 ## Local validation
 
@@ -93,7 +99,7 @@ Run the full workflow before opening or updating a pull request:
 python3 scripts/validate.py full
 ```
 
-The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes cap Cargo's build jobs. A lower `CARGO_BUILD_JOBS` value remains in effect. They also set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
+The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
 
 Development and test profiles use reduced debug information to keep artifacts and link times smaller while retaining line-number backtraces. Set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2` when a debugging session needs full symbols.
 
@@ -349,8 +355,8 @@ It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and 
 
 ### Regenerate the docs TUI proof plate
 
-Dark and light proof plates are captured from one matrix-mode PTY session (not
-hand-drawn), then rendered with two SVG palettes:
+Dark and light proof plates are captured from matrix-mode PTY sessions (not
+hand-drawn), the dark one in the `rho-blue` theme:
 
 - dark (README + site): `docs/assets/rho-ui-demo.svg` and `docs/public/assets/rho-ui-demo.svg`
 - light (site only): `docs/public/assets/rho-ui-demo-light.svg`
@@ -467,8 +473,8 @@ workspace's dependency graph (and some individual crates such as `hashbrown`,
 as SIGSEGV plus `RUST_MIN_STACK=16777216`, or as a query ICE (`active query
 job entry` / `DepNodeIndex` pack assert). `.cargo/config.toml` sets
 `RUST_MIN_STACK` to 16 MiB when the variable is unset. `validate.py` raises
-any smaller value to that floor and caps Cargo's build jobs. Set
-`CARGO_BUILD_JOBS` to lower that cap.
+any smaller value to that floor. If the crashes come back, try a lower
+`CARGO_BUILD_JOBS`.
 
 When either MSRV changes, update the matching Cargo manifest, this section, and
 CI together. An MSRV increase must not ship as a patch release. On a stable

@@ -12,7 +12,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | --- | --- | --- |
 | `list` | Lists sessions with their id, workspace, state, who opened them, title, parent session, and how many things on their surfaces wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time. | read |
-| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). In a folder that is no repository but holds several, `worktree` lists the ones to add a worktree of, such as `["api", "src/web"]`. The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. | write |
+| `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). In a folder that is no repository but holds several, `worktree` lists the ones to add a worktree of, such as `["api", "src/web"]`. The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. It also takes `projects`, the folders it may work in. | write |
 | `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one; `turn` in the result says `started` or `joined`. See [Prompting a busy session](/sessions#prompting-a-busy-session). | write |
 | `steer` | Sends `prompt` to the running turn only, and fails when none takes it. | write |
 | `cancel` | Stops the turn in progress. | write |
@@ -189,6 +189,14 @@ this server's caller has read access; `new` needs write
 
 ## Over HTTP
 
+To have the [daemon](/daemon#one-service) serve MCP over HTTP from now on, after reboots too:
+
+```bash
+rho mcp setup --http 127.0.0.1:8765
+```
+
+Run it again to change the address or an option; what you leave out goes back to its default. `rho mcp remove` stops it. `rho daemon status` shows the address. To run a server in the foreground instead, with the same options:
+
 ```bash
 rho mcp serve --http 127.0.0.1:8765
 ```
@@ -201,7 +209,7 @@ It binds a loopback address, or this machine's address on a private network: `10
 rho mcp serve --http 100.75.19.168:8765   # this machine's NetBird address
 ```
 
-On a private network address the server speaks plain HTTP, and says so on stderr: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward. [Running as a service](/daemon#running-as-a-service) has a systemd unit and a launchd agent that keep it running.
+On a private network address the server speaks plain HTTP, and says so on stderr: anyone who can read traffic on that network can read the requests, bearer tokens included. Use it on a network that encrypts its own traffic, such as NetBird or Tailscale, or one you trust. Requests to the address are accepted as their `Host` without `--allow-host`. To reach the server from anywhere else, use a tunnel such as an SSH forward.
 
 ### Updates {#http-updates}
 
@@ -453,7 +461,7 @@ flowchart TD
 
 #### Adding a remote
 
-On the remote, run the HTTP server as a [service](/daemon#running-as-a-service) on an address the hub can reach, such as its NetBird address, with `ExecStart=%h/.local/bin/rho mcp serve --http 100.92.10.4:8765 --name lab-box`. Then, from the hub, give the hub a token on the remote and add it, in one line over SSH:
+On the remote, have Rho serve MCP on an address the hub can reach, such as its NetBird address, with `rho mcp setup --http 100.92.10.4:8765 --name lab-box`. Then, from the hub, give the hub a token on the remote and add it, in one line over SSH:
 
 ```bash
 ssh lab-box '~/.local/bin/rho mcp token rotate hub --scope write --workspace ~/src' \

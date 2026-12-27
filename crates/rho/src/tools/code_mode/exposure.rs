@@ -42,8 +42,8 @@ pub(crate) enum ContextExposure {
     /// Declared in every mode: `ui`, which the model then uses without a
     /// script.
     Kept,
-    /// As [`Self::Kept`], and no script can call it: `message_channel` of the
-    /// bot's private chat, whose calls are what the person is shown.
+    /// As [`Self::Kept`], and no script can call it: what the bot does in
+    /// front of people, such as `message_channel`, each by a call of its own.
     Alone,
     /// Never declared: scripts discover and call it, and top-level
     /// `tool_search` returns its schema. Large generated catalogs, such as
@@ -97,10 +97,21 @@ impl ScriptTool {
     }
 }
 
+/// Whether the session may have the tool of a name right now.
+type Limit = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 #[derive(Default)]
 struct SurfaceState {
     tools: Vec<ScriptTool>,
     mode: CodemodeMode,
+    /// `None` if the session always may have all of them.
+    limit: Option<Limit>,
+}
+
+impl SurfaceState {
+    fn allows(&self, tool: &ScriptTool) -> bool {
+        self.limit.as_ref().is_none_or(|allows| allows(&tool.name))
+    }
 }
 
 /// Owns the script-callable siblings. Each script snapshots callable handles;
@@ -143,7 +154,8 @@ impl CodeModeSurface {
     ) -> Result<(ToolHost, Vec<ScriptTool>), ToolError> {
         let state = self.state.read().expect("codemode surface");
         let callable = state.tools.iter();
-        let callable = callable.filter(|sibling| sibling.exposure != ContextExposure::Alone);
+        let callable = callable
+            .filter(|sibling| sibling.exposure != ContextExposure::Alone && state.allows(sibling));
         let callable: Vec<_> = callable.cloned().collect();
         let host = callable
             .iter()
@@ -166,7 +178,7 @@ impl CodeModeSurface {
         let entries: Vec<_> = state
             .tools
             .iter()
-            .filter(|sibling| !sibling.exposure.declared_in(state.mode))
+            .filter(|sibling| !sibling.exposure.declared_in(state.mode) && state.allows(sibling))
             .map(|sibling| {
                 let spec = sibling.tool.spec();
                 ToolCatalogEntry {
@@ -190,6 +202,13 @@ impl CodeModeSurface {
     pub(crate) fn set_mode(&self, mode: CodemodeMode) {
         self.state.write().expect("codemode surface").mode = mode;
     }
+
+    /// Keeps the tools whose name `allows` refuses from the model, its
+    /// searches and its scripts. It is asked anew for each request, search
+    /// and script.
+    pub(crate) fn limit_to(&self, allows: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.state.write().expect("codemode surface").limit = Some(Box::new(allows));
+    }
 }
 
 pub(super) fn is_orchestration_tool(name: &str) -> bool {
@@ -205,6 +224,9 @@ impl ToolVisibility for CodeModeSurface {
         state
             .tools
             .binary_search_by(|sibling| sibling.name.as_str().cmp(name))
-            .is_ok_and(|index| state.tools[index].exposure.declared_in(state.mode))
+            .is_ok_and(|index| {
+                let tool = &state.tools[index];
+                tool.exposure.declared_in(state.mode) && state.allows(tool)
+            })
     }
 }

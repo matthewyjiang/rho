@@ -426,9 +426,14 @@ jobs:
           BUILD_IMAGE: quay.io/pypa/manylinux_2_28_x86_64@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
         run: |
           set -euo pipefail
+          # The image leaves out OpenSSL's headers, which openssl-sys needs.
+          docker build --tag rho-build - <<EOF
+          FROM $BUILD_IMAGE
+          RUN dnf install --assumeyes openssl-devel
+          EOF
           docker run --rm --user "$(id -u):$(id -g)" \
             -e HOME -v "$HOME/.cargo:$HOME/.cargo" -v "$HOME/.rustup:$HOME/.rustup" \
-            -v "$PWD:$PWD" -w "$PWD" "$BUILD_IMAGE" \
+            -v "$PWD:$PWD" -w "$PWD" rho-build \
             "$HOME/.cargo/bin/cargo" build --release --locked --bin rho --target ${{ matrix.target }}
       # Recovery can check out an older tag, so keep this inline in the workflow.
       # README.md, docs/installation.md and docs/src/pages/index.astro name the limit.
@@ -454,6 +459,11 @@ jobs:
           ' <<< "$needed")"
           if [[ -n "$too_new" ]]; then
             printf 'These symbols need a glibc newer than %s:\n%s\n' "$GLIBC_LIMIT" "$too_new" >&2
+            exit 1
+          fi
+          # Systems differ in which OpenSSL they have, if any.
+          if objdump -p "$BINARY" | grep -E 'NEEDED +lib(ssl|crypto)'; then
+            echo "${BINARY} must not need OpenSSL to run" >&2
             exit 1
           fi
           # Amazon Linux 2023 stays on glibc 2.34 and its base image is minimal, so

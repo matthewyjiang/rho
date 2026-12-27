@@ -164,6 +164,7 @@ impl SessionControl {
                 agent: params.agent,
                 setup: SessionSetup {
                     model,
+                    additional_directories: params.projects,
                     ..SessionSetup::default()
                 },
                 // A job of this machine's; another machine's session names

@@ -1,6 +1,6 @@
 //! A channel handoff goes to an existing local lead only.
 
-use rho_protocol::{AgentRuntime, DiscordMessage, ErrorCode, MessageOrigin, RpcError, SessionId};
+use rho_protocol::{AgentRuntime, ErrorCode, RpcError, SessionId};
 
 use super::{
     super::jobs::SessionJob, engine::Engine, reopen::parse_session, unattended::OpenedFor,
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     agent::LEAD_AGENT_ID,
-    app::bot::{AskedTurn, Asker},
+    app::bot::{Asker, FirstMessage},
 };
 
 fn not_lead() -> RpcError {
@@ -92,7 +92,7 @@ impl Sessions {
     pub(super) fn deliver_to_lead(
         &self,
         session: &std::sync::Arc<LoadedSession>,
-        claim: impl FnOnce(/*has_reply*/ bool) -> Result<String, RpcError>,
+        claim: impl FnOnce(/*has_reply*/ bool) -> Result<FirstMessage, RpcError>,
     ) -> Result<(), RpcError> {
         let started = self.start_bot_turn(session, Asker::Other, /*key*/ None, || {
             // Under the turn lock, after any reopen or agent change.
@@ -101,22 +101,8 @@ impl Sessions {
             }
             let has_reply =
                 session.check_builtin_lead(&*session.engine.try_lock().map_err(|_| busy())?)?;
-            let request = claim(has_reply)?;
-            // Discord origin keeps the prompt out of slash command resolution.
-            // The framed request itself carries the attribution.
-            let message = DiscordMessage::new("Discord", &request, /*bot*/ false);
-            let origin = MessageOrigin::discord(
-                "",
-                "Discord",
-                "",
-                vec![message],
-                /*older_left_out*/ false,
-            );
-            Ok(Some(AskedTurn {
-                prompt: request,
-                images: Vec::new(),
-                origin,
-            }))
+            // Its Discord origin keeps the prompt out of slash command resolution.
+            Ok(Some(claim(has_reply)?.into()))
         })?;
         started.map(drop).ok_or_else(busy)
     }

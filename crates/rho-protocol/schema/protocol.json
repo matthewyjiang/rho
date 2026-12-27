@@ -7673,6 +7673,10 @@
           "description": "The name of whoever wrote it, as it was then.",
           "type": "string"
         },
+        "owner": {
+          "description": "Whether the bot's owner wrote it, by account, as names can be shared.\nFor display alone: it grants nothing.",
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         }

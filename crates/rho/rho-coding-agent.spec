@@ -27,6 +27,7 @@ Source0:        %{url}/archive/refs/tags/%{tag}.tar.gz#/%{name}-%{version}.tar.g
 BuildRequires:  cargo
 BuildRequires:  rust
 BuildRequires:  gcc
+BuildRequires:  openssl-devel
 BuildRequires:  sqlite-devel
 # Runtime libraries (glibc, libgcc, sqlite-libs) come from rpm's automatic
 # ELF dependencies; the PKGBUILD lists them only because pacman has none.

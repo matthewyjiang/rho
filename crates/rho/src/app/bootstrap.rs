@@ -24,7 +24,7 @@ use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
-    agent_binding::{host_capabilities, AgentBinder, AgentInvocation, AgentRole},
+    agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
@@ -536,7 +536,10 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         definition,
         AgentInvocation {
             role,
-            available_tools: host_capabilities(&cli, &config, role),
+            available_tools: root_host_tools(
+                &config,
+                LaunchTools::from_flags(cli.no_tools, cli.no_subagents),
+            ),
         },
         &config,
     )?;

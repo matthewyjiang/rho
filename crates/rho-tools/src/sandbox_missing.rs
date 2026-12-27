@@ -6,7 +6,7 @@ use rho_sdk::tool::{ToolError, ToolErrorKind, ToolOutput};
 
 use crate::RunCancellation;
 
-const MISSING: &str = "Rho has a sandbox only on Linux so far, on x86-64 and ARM64";
+const MISSING: &str = "Commands need a machine with Linux, macOS or Windows";
 
 /// Runs nothing.
 ///

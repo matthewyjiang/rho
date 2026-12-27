@@ -21,7 +21,7 @@
 //! - [`reader`]: the one door to the forges, a host at a time.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
-//! - [`shared_read`]: a pull request as text for people who aren't the user.
+//! - [`shared_read`]: a pull request as text for a model.
 //! - [`wire`]: a session's pull requests as `rho-protocol` sends them.
 //!
 //! Branch lookups and the parts of [`model::PrDetail`] no watch reads serve

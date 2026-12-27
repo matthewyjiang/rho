@@ -144,7 +144,7 @@ A lead you open on Claude Code starts with Claude Code as that choice, and you c
 
 What differs from Rho's loop:
 
-- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions`. A note after the agent's instructions gives the names. An agent that reports to its starter also gets `report_to_starter`, which no definition lists. Nothing else the definition leaves out is served, and Claude starts subagents of its own unless the definition's `tools:` leave out `agent`. A definition without `tools:`, such as `pr-worker`, leaves nothing out.
+- **Tools.** Claude's own tools stand in for Rho's, such as `Bash` for `shell`, and Rho serves the listed tools Claude lacks, such as `sessions`. A listed tool that neither has there, such as `advisor`, is left out. A note after the agent's instructions gives the names. An agent that reports to its starter also gets `report_to_starter`, which no definition lists. Nothing else the definition leaves out is served, and Claude starts subagents of its own unless the definition's `tools:` leave out `agent`. A definition without `tools:`, such as `pr-worker`, leaves nothing out.
 - **Compaction.** When Claude Code compacts its conversation, Rho tells the agent, in the same turn or with its next prompt, to reread the files its instructions name, so a lead reads its brief again.
 - **`quiet_handoff`** isn't offered. A lead uses an ordinary `prompt` and ends its turn in one line.
 - **Usage limits.** A turn that hits your Claude usage limit fails with Claude's message, and the session's starter hears it. Nothing retries by itself: prompt the session again after the reset.

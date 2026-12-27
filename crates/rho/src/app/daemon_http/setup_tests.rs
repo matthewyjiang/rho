@@ -2,13 +2,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use pretty_assertions::assert_eq;
 
-use clap::Parser as _;
-
-use super::{plan, serve_args, Listen, Plan};
-use crate::{
-    app::daemon_http::setup_overlay::Overlay,
-    cli::{BridgeSetupArgs, Cli, Command, DaemonCommand},
-};
+use super::{plan, Listen, Plan};
+use crate::{app::daemon_http::setup_overlay::Overlay, cli::BridgeSetupArgs};
 
 fn args(http: Option<&str>, url: Option<&str>, allow_host: &[&str]) -> BridgeSetupArgs {
     BridgeSetupArgs {
@@ -142,37 +137,12 @@ fn setup_refuses_plans_that_would_leak_the_token_or_not_start() {
     }
 }
 
-// Covers: the service's arguments are ones `rho daemon serve` reads as
-// the plan's address and hosts; a flag it no longer takes would leave the
-// service restarting forever.
-// Owner: bridge setup plan, against the CLI it runs.
-#[test]
-fn the_service_serves_the_plan() {
-    let plan = expected(
-        "100.101.102.103:8766",
-        &["devbox.tail1234.ts.net", "devbox"],
-        "ws://100.101.102.103:8766/ws",
-    );
-    let cli = Cli::try_parse_from(std::iter::once("rho".to_owned()).chain(serve_args(&plan)))
-        .expect("rho daemon serve reads the service's arguments");
-    let Some(Command::Daemon {
-        command: Some(DaemonCommand::Serve(serve)),
-    }) = cli.command
-    else {
-        panic!("not rho daemon serve: {:?}", cli.command);
-    };
-    assert_eq!(
-        (serve.http, serve.allow_host),
-        (plan.listen, plan.allow_hosts)
-    );
-}
-
 // Covers: a bridge service saved by hand, as `docs/daemon.md` shows, keeps
 // its own settings (a provider key, a proxy's bind): setup refuses to
 // replace it, before it stops it or asks the service manager anything.
 // Owner: bridge setup install.
-#[test]
-fn setup_leaves_a_service_saved_by_hand_alone() {
+#[tokio::test]
+async fn setup_leaves_a_service_saved_by_hand_alone() {
     let home = tempfile::tempdir().expect("a home");
     let service = crate::daemon::ServiceFiles::daemon_http(
         crate::daemon::ServiceManager::Systemd,
@@ -183,13 +153,10 @@ fn setup_leaves_a_service_saved_by_hand_alone() {
     std::fs::create_dir_all(service.definition.parent().expect("a directory")).expect("mkdir");
     std::fs::write(&service.definition, by_hand).expect("a unit");
 
-    let installed = super::install(
-        &service,
-        "# rendered\n",
-        "127.0.0.1:0".parse().expect("an address"),
-    );
+    let plan = expected("127.0.0.1:0", &[], "ws://127.0.0.1:0/ws");
+    let turned_on = super::turn_on(&service, home.path(), &plan, None).await;
 
-    assert!(installed.is_err());
+    assert!(matches!(turned_on, Err(super::InstallFailed::ByHand(_))));
     assert_eq!(
         std::fs::read_to_string(&service.definition).expect("the unit"),
         by_hand

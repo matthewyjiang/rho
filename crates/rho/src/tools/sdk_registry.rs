@@ -12,7 +12,6 @@ mod channel;
 mod inventory;
 pub(crate) use bundle::{StaticToolBundle, ToolBundle};
 pub(crate) use caller::{IdleDelivery, ToolCaller};
-use channel::ChannelTools;
 use inventory::ToolInventory;
 
 use rho_sdk::tool::Tool;
@@ -259,7 +258,6 @@ pub struct AppToolSet {
     workflow_tracker: super::workflow_tracker::WorkflowRunTracker,
     checkpoint_tracker: Arc<crate::session::workspace_checkpoint::WorkspaceCheckpointTracker>,
     web_access: super::web::WebAccessStore,
-    web_search_capable: bool,
     mcp_report: super::mcp::McpSessionReport,
     mcp_catalog: super::mcp::McpCatalog,
     /// The connected MCP servers, apart from `bundles`, shared with the
@@ -290,9 +288,6 @@ pub struct AppToolSet {
     /// What the tools see of the session's secrets, which the runtime and
     /// processes mask in tool text.
     secrets: crate::session_environment::SecretsView,
-    /// The bot channel the session answers in, which decides whether its web
-    /// tools and its shell are offered.
-    channel: Option<crate::app::bot::ChannelSession>,
 }
 
 impl AppToolSet {
@@ -319,7 +314,6 @@ impl AppToolSet {
                 crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(false),
             ),
             web_access: super::web::WebAccessStore::new(),
-            web_search_capable: false,
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
@@ -335,7 +329,6 @@ impl AppToolSet {
             triggers: None,
             credentials,
             secrets: Default::default(),
-            channel: None,
         }
     }
 
@@ -443,7 +436,7 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            for bundle in super::pull_request::bundles(&inbox, caller) {
+            for bundle in super::pull_request::bundles(&inbox, caller, config.max_output_bytes) {
                 tool_set.add_bundle(bundle);
             }
             tool_set.pull_requests = Some(inbox);
@@ -499,7 +492,6 @@ impl AppToolSet {
                 tool_set.add_bundle(bundle);
             }
         }
-        tool_set.web_search_capable = capabilities.contains(&ToolCapability::WebSearch);
         let web_access = tool_set.web_access.clone();
         tool_set.add_bundle(super::web::sdk_bundle(
             config,
@@ -782,13 +774,7 @@ impl AppToolSet {
 
     /// Live per-request model advertisement, installed by the runtime builder.
     pub fn tool_visibility(&self) -> Arc<dyn rho_sdk::tool::ToolVisibility> {
-        match &self.channel {
-            Some(channel) => Arc::new(ChannelTools {
-                tools: self.code_mode().clone(),
-                channel: channel.clone(),
-            }),
-            None => self.code_mode().clone(),
-        }
+        self.code_mode().clone()
     }
 
     /// What every tool call's text passes through, installed by the runtime
