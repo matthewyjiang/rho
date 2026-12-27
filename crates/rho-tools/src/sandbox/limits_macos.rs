@@ -113,10 +113,9 @@ impl Watch {
                 let may_write = |path: &CString| {
                     sandbox_check(pid, c"file-write-data".as_ptr(), BY_PATH, path.as_ptr()) == 0
                 };
-                if sandbox_check(pid, std::ptr::null(), 0) == 1
-                    && may_write(&scratch)
-                    && !may_write(&around)
-                {
+                let is_sandboxed =
+                    sandbox_check(pid, /*what*/ std::ptr::null(), /*by*/ 0) == 1;
+                if is_sandboxed && may_write(&scratch) && !may_write(&around) {
                     let mut used: libc::rusage_info_v0 = std::mem::zeroed();
                     libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V0, (&raw mut used).cast());
                     tasks += 1;
