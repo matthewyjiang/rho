@@ -122,7 +122,7 @@ impl Surfaces {
                     .resolve(surface, &target.component, &target.scope)?;
             match component.kind.as_str() {
                 "Collapsible" => {
-                    local.sections.insert(target.clone(), true);
+                    local.sections.insert(target.clone(), /*open*/ true);
                 }
                 "Modal" => {
                     local.selections.insert(target.clone(), /*open*/ 1);
