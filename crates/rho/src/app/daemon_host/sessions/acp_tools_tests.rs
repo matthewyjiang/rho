@@ -3,7 +3,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
+    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
     served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
