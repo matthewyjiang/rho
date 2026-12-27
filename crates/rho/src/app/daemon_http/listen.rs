@@ -148,7 +148,7 @@ mod with_service_manager {
                 run_blocking, turn_on, InstallFailed, Linger, Listen,
             },
             setup_overlay::find_overlay,
-            setup_service::{self, NoPairWith, PairWith, Unpairable},
+            setup_service::{self, Installed, NoPairWith, PairWith, Unpairable},
         },
         daemon::ServiceFiles,
     };
@@ -290,13 +290,19 @@ mod with_service_manager {
         rho_home: &Path,
         listen: SocketAddr,
     ) -> Result<Serving, ListenFailed> {
+        // Only an earlier rho's service runs the bridge itself.
+        let log = match Installed::of(service)? {
+            Installed::Bridge(_) => setup_service::log_location(service, home),
+            Installed::Absent | Installed::ByHand | Installed::Rho => {
+                "~/.rho/logs/daemon.log".to_owned()
+            }
+        };
         match self_check::wait_serving(rho_home, listen).await? {
             Check::Serving(serving) => Ok(serving),
             Check::AddressGone => Err(address_gone(listen)),
             Check::NotServing => Err(ListenFailed::Refused(ListenRefusal::NotStarted {
                 why: format!(
-                    "it did not serve on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {}",
-                    setup_service::log_location(service, home)
+                    "it did not serve on {listen} within PROBE_TIMEOUT ({PROBE_TIMEOUT:?}); see {log}"
                 ),
             })),
         }
