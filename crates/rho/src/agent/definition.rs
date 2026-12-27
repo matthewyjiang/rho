@@ -116,8 +116,15 @@ impl AgentCapabilities {
         Self { tools }
     }
 
+    /// Every built-in this platform has: its own shell, not the other's.
     pub fn all_host_tools() -> Self {
-        Self::new(BUILTIN_TOOL_CAPABILITIES.iter().cloned().collect())
+        let mut tools = Self::new(BUILTIN_TOOL_CAPABILITIES.iter().cloned().collect());
+        tools.remove(if cfg!(windows) {
+            &ToolCapability::Bash
+        } else {
+            &ToolCapability::Powershell
+        });
+        tools
     }
 
     pub fn contains(&self, capability: &ToolCapability) -> bool {
