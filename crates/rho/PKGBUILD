@@ -1,6 +1,6 @@
 # Maintainer: Matthew Jiang <matthewyjiang@gmail.com>
 pkgname=rho-coding-agent
-pkgver=3.36.0 # x-release-please-version
+pkgver=3.37.0 # x-release-please-version
 pkgrel=1
 pkgdesc="Lightning-fast coding agents, on all your machines, with any model"
 arch=('x86_64')

@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.37.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.36.0...rho-protocol-v1.37.0) (2026-12-27)
+
+
+### Features
+
+* **bot:** choose the mode work from a channel runs in ([#3192](https://github.com/matthewyjiang/rho/issues/3192)) ([45cff5a](https://github.com/matthewyjiang/rho/commit/45cff5aeda4ac382253adf8f6dd50cfaee0cd09a))
+* **bot:** let the bot run commands in a channel, in a sandbox ([#3178](https://github.com/matthewyjiang/rho/issues/3178)) ([21930a7](https://github.com/matthewyjiang/rho/commit/21930a719584c9d0bc11efd73e71ae27bddb083a))
+* **bot:** let the owner give the bot web access in a channel ([#3174](https://github.com/matthewyjiang/rho/issues/3174)) ([2ae1f58](https://github.com/matthewyjiang/rho/commit/2ae1f58da07ca659d9616b7df70ccc229cae80d3))
+* **bot:** let the owner turn off approval for posts to a channel ([#3166](https://github.com/matthewyjiang/rho/issues/3166)) ([507bf37](https://github.com/matthewyjiang/rho/commit/507bf373b86e1583f282ebfe9dfb89973c2f4e68))
+* **daemon:** keep and run messages sent while a session is busy ([#2892](https://github.com/matthewyjiang/rho/issues/2892)) ([c2b2277](https://github.com/matthewyjiang/rho/commit/c2b2277acea9ef3b85be9520501bef8a44e0c258))
+* **protocol:** list a pull request's artifacts ([#3205](https://github.com/matthewyjiang/rho/issues/3205)) ([056c931](https://github.com/matthewyjiang/rho/commit/056c931632b56c1c0e4190db051674a8e4fd642a))
+* **protocol:** read a pull request that no session has linked ([#3218](https://github.com/matthewyjiang/rho/issues/3218)) ([41ce60f](https://github.com/matthewyjiang/rho/commit/41ce60f5c9a291bcbae6b8439594ee9de5be45e7))
+
+
+### Bug Fixes
+
+* **daemon:** keep your sign-in when a restart interrupts its renewal ([#3193](https://github.com/matthewyjiang/rho/issues/3193)) ([fad47ff](https://github.com/matthewyjiang/rho/commit/fad47ff894df7e988cddb54ad77f05faa3544df0))
+* **daemon:** list a reopened subagent's session under its parent ([#2930](https://github.com/matthewyjiang/rho/issues/2930)) ([9e47e10](https://github.com/matthewyjiang/rho/commit/9e47e10d39a7c0920b02ba3ea8d71c4e43be5fbb))
+
 ## [1.36.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.35.0...rho-protocol-v1.36.0) (2026-12-26)
 
 
