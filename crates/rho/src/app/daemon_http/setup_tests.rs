@@ -206,6 +206,20 @@ fn the_service_state_follows_its_file_and_link() {
             &default,
             Some(EarlierBridge),
         ),
+        (
+            "another home's earlier",
+            Some(earlier.to_owned()),
+            true,
+            &other,
+            None,
+        ),
+        (
+            "an empty home",
+            running(&rho, &[("RHO_HOME", "")]),
+            true,
+            &default,
+            Some(On),
+        ),
         ("ours", ours.clone(), true, &default, Some(On)),
         ("disabled", ours.clone(), false, &default, Some(Off)),
         (

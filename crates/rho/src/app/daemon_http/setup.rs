@@ -695,27 +695,32 @@ fn state_of(
     home: &Path,
     rho_home: &Path,
 ) -> anyhow::Result<Option<ServiceState>> {
-    let disabled = service.manager == ServiceManager::Systemd && service.enabled_by.is_empty();
-    Ok(match Installed::of(service)? {
-        Installed::ByHand => None,
-        Installed::Bridge(_) => Some(ServiceState::EarlierBridge),
-        Installed::Absent => Some(ServiceState::Off),
-        Installed::Rho => {
-            let text = service.read()?;
-            let program = setup_service::program(service.manager, &text)
-                .context("the service names no program")?;
-            let served = setup_service::rho_home(service.manager, &text)
-                .unwrap_or_else(|| home.join(".rho"));
-            // The daemon's is canonical, and the service's as a person set it.
-            let serves = same_file::is_same_file(served, rho_home).unwrap_or(false);
-            match (serves, disabled, program.exists()) {
-                (false, _, _) => None,
-                (true, true, _) => Some(ServiceState::Off),
-                (true, false, true) => Some(ServiceState::On),
-                (true, false, false) => Some(ServiceState::ProgramGone),
-            }
-        }
-    })
+    let installed = Installed::of(service)?;
+    match installed {
+        Installed::ByHand => return Ok(None),
+        Installed::Absent => return Ok(Some(ServiceState::Off)),
+        Installed::Bridge(_) | Installed::Rho => {}
+    }
+    let text = service.read()?;
+    let served =
+        setup_service::rho_home(service.manager, &text).unwrap_or_else(|| home.join(".rho"));
+    // The daemon's is canonical, and the service's as a person set it.
+    if !same_file::is_same_file(served, rho_home).unwrap_or(false) {
+        return Ok(None);
+    }
+    if matches!(installed, Installed::Bridge(_)) {
+        return Ok(Some(ServiceState::EarlierBridge));
+    }
+    if service.manager == ServiceManager::Systemd && service.enabled_by.is_empty() {
+        return Ok(Some(ServiceState::Off));
+    }
+    let program =
+        setup_service::program(service.manager, &text).context("the service names no program")?;
+    Ok(Some(if program.exists() {
+        ServiceState::On
+    } else {
+        ServiceState::ProgramGone
+    }))
 }
 
 /// Stops `service`, and the bridge its manager's stop leaves running where

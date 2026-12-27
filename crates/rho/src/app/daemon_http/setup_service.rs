@@ -199,7 +199,7 @@ pub(super) fn program(manager: ServiceManager, text: &str) -> Option<PathBuf> {
 }
 
 /// The `RHO_HOME` that `text`, a definition [`render`] wrote for `manager`,
-/// sets, if it sets one.
+/// sets, if it sets one: rho takes an empty one as unset.
 pub(super) fn rho_home(manager: ServiceManager, text: &str) -> Option<PathBuf> {
     let (open, close) = match manager {
         ServiceManager::Systemd => ("\"RHO_HOME=", "\"\n"),
@@ -207,7 +207,7 @@ pub(super) fn rho_home(manager: ServiceManager, text: &str) -> Option<PathBuf> {
         ServiceManager::TaskScheduler => ("&quot;RHO_HOME=", "&quot;&amp;&amp;"),
     };
     let (home, _) = text.split_once(open)?.1.split_once(close)?;
-    Some(unescape(manager, home).into())
+    (!home.is_empty()).then(|| unescape(manager, home).into())
 }
 
 /// `escaped`, from a definition [`render`] wrote for `manager`, as it was.
