@@ -324,8 +324,42 @@ fn no_file_check_holds_an_index_connection() {
     matching_session_paths(root.path(), cwd.path(), "saved").unwrap();
     matching_sessions_any_workspace(root.path(), "saved").unwrap();
 
+    // A reconcile reads the header of the one to write and of the one whose row
+    // is to go, each when it finds it and again before it writes.
+    let lists = free.take();
+    write_test_session(root.path(), cwd.path(), "new", 20, "prompt");
+    let saved = session_dir_in_root(root.path(), cwd.path()).join("10_saved.jsonl");
+    fs::write(saved, "no header").unwrap();
+    sync_workspace(root.path(), cwd.path()).unwrap();
+
     BEFORE_FILE_CHECK.set(None);
-    assert_eq!(*free.borrow(), vec![(true, true); 5]);
+    assert_eq!(lists, vec![(true, true); 5]);
+    assert_eq!(free.take(), vec![(true, true); 4]);
+    let left = list_workspace_sessions(root.path(), cwd.path()).unwrap();
+    let left: Vec<_> = left.into_iter().map(|row| row.id).collect();
+    assert_eq!(left, ["new"]);
+}
+
+// Covers: a session deleted after a reconcile read it, and before it writes, must
+// not get its row, and with it its text, back.
+// Owner: session index reconciliation
+#[test]
+fn a_session_deleted_during_a_reconcile_gets_no_row() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let path = write_test_session(root.path(), cwd.path(), "deleted", 10, "private");
+    reconcile_sessions_with_hook(root.path(), ReconcileScope::All, || {
+        Ok(fs::remove_file(&path)?)
+    })
+    .unwrap();
+
+    let index = open_index(root.path()).unwrap();
+    let rows: i64 = index
+        .lock()
+        .unwrap()
+        .query_row("select count(*) from sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
 }
 
 // Covers: a transcript and index row recreated between scan and commit must not

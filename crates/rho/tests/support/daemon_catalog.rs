@@ -739,3 +739,102 @@ async fn a_session_removed_on_the_command_line_leaves_no_job() {
         })
         .await;
 }
+
+// Covers: a session whose row could not be written is listed once the next list
+// had the look at every session's file start again, before it is due.
+// Owner: the daemon's session list over the socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_row_is_made_up_for_behind_the_next_list() {
+    // Under the least rest between two looks.
+    const BEFORE_IT_IS_DUE: Duration = Duration::from_secs(30);
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let ids = async || -> HashSet<SessionId> {
+        let page = list(&client, SessionListParams::default()).await;
+        page.sessions.into_iter().map(|row| row.session).collect()
+    };
+    let first = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    assert_eq!(ids().await, HashSet::from([first.clone()]));
+
+    let sessions = sandbox.isolated.rho_home().join("sessions");
+    let index = rusqlite::Connection::open(sessions.join("index.sqlite3")).unwrap();
+    let refuse = "create trigger refuse before insert on sessions
+                      begin select raise(abort, 'refused'); end";
+    index.execute_batch(refuse).unwrap();
+    let lost = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    index.execute_batch("drop trigger refuse").unwrap();
+    let both = HashSet::from([first, lost]);
+    let made_up = sandbox.poll_until("the lost row to be written", async || {
+        (ids().await == both).then_some(())
+    });
+    tokio::time::timeout(BEFORE_IT_IS_DUE, made_up)
+        .await
+        .unwrap_or_else(|_| panic!("log:\n{}", sandbox.isolated.daemon_log()));
+}
+
+// Covers: the pages Rho UI opens with, one, the rest and the first again, must
+// not wait for the look at every session's file a daemon starts with, which goes
+// on for minutes on a slow disk: here one session's transcript does not open. A
+// page that waited would list that session too.
+// Owner: the daemon's session list over the socket.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pages_answer_while_the_look_at_a_start_hangs() {
+    use std::os::fd::AsRawFd;
+
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let first = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let second = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    // Fills the index.
+    list(&client, SessionListParams::default()).await;
+    drop(client);
+    let mut stop = sandbox.rho("fixed");
+    assert!(stop.args(["daemon", "stop"]).status().unwrap().success());
+    daemon.wait().unwrap();
+
+    let copy = "0199aaaa-0000-7000-8000-000000000001";
+    let folder = sandbox.session_dir(&first).unwrap();
+    let text = std::fs::read_to_string(folder.join("session.jsonl")).unwrap();
+    let folder = folder.with_file_name(format!("1_{copy}"));
+    std::fs::create_dir(&folder).unwrap();
+    let transcript = folder.join("session.jsonl");
+    std::fs::write(&transcript, text.replace(first.as_str(), copy)).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&transcript)
+        .unwrap();
+    // Every open of it now waits, for the kernel's `lease-break-time` at most.
+    // SAFETY: neither call touches memory. The kernel tells a lease's holder of
+    // an open with SIGIO, which would end this process.
+    let leased = unsafe {
+        libc::signal(libc::SIGIO, libc::SIG_IGN);
+        libc::fcntl(held.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK)
+    };
+    assert_eq!(leased, 0, "{}", std::io::Error::last_os_error());
+    let client = sandbox.start_daemon("fixed").await;
+    sandbox
+        .poll_until("the look at the start to hang", async || {
+            // SAFETY: as above. Names another kind once an open waits.
+            let kind = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_GETLEASE) };
+            (kind != libc::F_WRLCK).then_some(())
+        })
+        .await;
+
+    let mut listed = Vec::new();
+    let mut cursor = None;
+    for _ in 0..3 {
+        let params = SessionListParams {
+            cursor: cursor.take(),
+            limit: NonZeroU32::new(1),
+            ..Default::default()
+        };
+        let page = list(&client, params).await;
+        listed.extend(page.sessions.into_iter().map(|row| row.session));
+        cursor = page.next_cursor;
+    }
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed[0], listed[2]);
+    assert_eq!(HashSet::from_iter(listed), HashSet::from([first, second]));
+}

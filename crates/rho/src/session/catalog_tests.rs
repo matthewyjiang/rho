@@ -1,17 +1,22 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
 use super::{
-    list_in_root, owned_in_root, page, retain_listable, CatalogError, CatalogPage, Cursor,
-    DEFAULT_PAGE_SIZE,
+    find_in_root, list_in_root, owned_in_root, reconcile_when_due, retain_listable, CatalogError,
+    CatalogPage, Cursor, DEFAULT_PAGE_SIZE,
 };
 use crate::session::{
-    layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
+    index, layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
     SessionSummary, SessionTarget,
 };
 
@@ -67,6 +72,13 @@ fn following_cursors_lists_each_resumable_session_once() {
     std::fs::create_dir(&first).unwrap();
     std::fs::create_dir(&second).unwrap();
     let gone = root.path().join("deleted-workspace");
+    let summary = |id: &str, cwd: &Path, updated_at, messages| SessionSummary {
+        path: root
+            .path()
+            .join("files")
+            .join(format!("{id}{updated_at}{}", cwd.ends_with("b"))),
+        ..summary(id, cwd, updated_at, messages)
+    };
     let mut saved = (0..size * 2 + 1)
         .map(|n| summary(&format!("{n:04}"), &first, 10_000 - n as u64 / 3, 2))
         .collect::<Vec<_>>();
@@ -86,17 +98,42 @@ fn following_cursors_lists_each_resumable_session_once() {
     store.push(summary("orphan", &gone, 20_000, 2));
     store.push(summary("empty-pruned", &gone, 20_000, 0));
     store.reverse();
+    // Fills the index, before the rows below stand in for saved sessions.
+    list(root.path(), None).unwrap();
+    let index = index::open_index(root.path()).unwrap();
+    for row in &store {
+        std::fs::create_dir_all(row.path.parent().unwrap()).unwrap();
+        std::fs::write(&row.path, "").unwrap();
+        index
+            .lock()
+            .unwrap()
+            .execute(
+                "insert into sessions
+                    (workspace_key, id, cwd, path, created_at, updated_at, message_count)
+                 values (?3, ?1, ?3, ?2, 0, ?4, ?5)",
+                (
+                    &row.id,
+                    row.path.to_str().unwrap(),
+                    row.cwd.to_str().unwrap(),
+                    row.updated_at as i64,
+                    row.message_count as i64,
+                ),
+            )
+            .unwrap();
+    }
 
     let mut listed = Vec::new();
     let mut cursor: Option<String> = None;
     let mut pages = 0;
     loop {
-        let after = cursor
-            .as_deref()
-            .map(|cursor| Cursor::parse(cursor).unwrap());
-        let mut listed_now = store.clone();
-        retain_listable(&mut listed_now, &pruned);
-        let next = page(listed_now, after.as_ref(), DEFAULT_PAGE_SIZE);
+        let next = list_in_root(
+            root.path(),
+            None,
+            cursor.as_deref(),
+            DEFAULT_PAGE_SIZE,
+            &pruned,
+        )
+        .unwrap();
         pages += 1;
         listed.extend(
             next.sessions
@@ -114,6 +151,183 @@ fn following_cursors_lists_each_resumable_session_once() {
         .map(|summary| (summary.id.clone(), summary.cwd.clone()))
         .collect::<Vec<_>>();
     assert_eq!((pages, listed), (3, expected));
+}
+
+// Covers: a list must not wait for a look at every session's file, which took
+// minutes on a slow disk, or for a writer of the index; yet a session whose row
+// was never written, as by a process killed while it saved, is listed once a
+// reconcile ran, and an index that lacks most sessions, as after it was
+// deleted, is filled before the first list rather than taken for complete.
+// Owner: session catalog
+#[test]
+fn a_list_reads_only_the_index_once_it_was_filled() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let ids = || {
+        let page = list(root.path(), None).unwrap();
+        let mut ids: Vec<_> = page.sessions.into_iter().map(|row| row.id).collect();
+        ids.sort();
+        ids
+    };
+    let first = saved_session(root.path(), &cwd);
+    let index = index::open_index(root.path()).unwrap();
+    let forget = |id: &str| {
+        let db = index.lock().unwrap();
+        db.execute("delete from sessions where id = ?1", [id])
+            .unwrap();
+    };
+    forget(&first);
+    // One saved before anything listed the new index.
+    let saved_since = saved_session(root.path(), &cwd);
+    let of_new_index = ids();
+    let copied_in = saved_session(root.path(), &cwd);
+    forget(&copied_in);
+    let writer = rusqlite::Connection::open(root.path().join("index.sqlite3")).unwrap();
+    writer.execute_batch("begin immediate").unwrap();
+    let before = ids();
+    drop(writer);
+    index::reconcile_all_workspaces(root.path()).unwrap();
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    let known = sorted(vec![first, saved_since]);
+    let all = sorted([known.clone(), vec![copied_in]].concat());
+    assert_eq!([of_new_index, before, ids()], [known.clone(), known, all]);
+}
+
+// Covers: a page must not offer a session whose file is gone, but show the next
+// one in its place; and a workspace is listed from its transcripts when the
+// index can't be read.
+// Owner: session catalog against the session store
+#[test]
+fn a_page_is_filled_past_a_deleted_file_and_without_an_index() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    for id in ["deleted", "kept"] {
+        saved(root.path(), &cwd, id, SessionOrigin::Daemon.into());
+    }
+    let index = index::open_index(root.path()).unwrap();
+    let change = |sql| index.lock().unwrap().execute_batch(sql).unwrap();
+    list(root.path(), None).unwrap();
+    change("update sessions set updated_at = 100 + (id = 'deleted')");
+    let first = || {
+        let one = std::num::NonZeroUsize::MIN;
+        let page = list_in_root(root.path(), Some(&cwd), None, one, &HashMap::new()).unwrap();
+        let ids: Vec<_> = page.sessions.iter().map(|row| row.id.clone()).collect();
+        let deleted = page.sessions.into_iter().next().map(|row| row.path);
+        ((ids.join(" "), page.next_cursor.is_some()), deleted)
+    };
+    let (before, path) = first();
+    std::fs::remove_file(path.unwrap()).unwrap();
+    let (after, _) = first();
+    change("drop table sessions");
+    let (without_an_index, _) = first();
+
+    let kept = ("kept".to_owned(), false);
+    assert_eq!(
+        [before, after, without_an_index],
+        [("deleted".to_owned(), true), kept.clone(), kept]
+    );
+}
+
+// Covers: a session looked up by id is the one the list shows, not a copy whose
+// workspace is gone, a script's, or one with nothing saved; and one whose row
+// was never written, or lacks its later saves, is found by its file. A title is
+// that of the copy in the workspace asked for.
+// Owner: session catalog (lookup by id)
+#[test]
+fn a_lookup_by_id_finds_what_the_list_shows_or_lacks() {
+    let root = tempfile::tempdir().unwrap();
+    let (here, gone) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let cwd = crate::paths::canonicalize(here.path()).unwrap();
+    let gone_dir = crate::paths::canonicalize(gone.path()).unwrap();
+    for id in ["twin", "unwritten", "behind"] {
+        saved(root.path(), &cwd, id, SessionOrigin::Daemon.into());
+    }
+    for id in ["twin", "lost"] {
+        saved(root.path(), &gone_dir, id, SessionOrigin::Daemon.into());
+    }
+    saved(root.path(), &cwd, "script", SessionOrigin::Run.into());
+    drop(gone);
+    list(root.path(), None).unwrap();
+    let index = index::open_index(root.path()).unwrap();
+    let change = |sql| index.lock().unwrap().execute_batch(sql).unwrap();
+    change("update sessions set title = cwd where id = 'twin'");
+
+    let found = ["twin", "unwritten", "behind", "lost", "script", "twi"].map(|id| {
+        change("delete from sessions where id = 'unwritten'");
+        change("update sessions set message_count = 0, file_size = 1 where id = 'behind'");
+        find_in_root(root.path(), id).unwrap()
+    });
+    let listed = list(root.path(), None).unwrap().sessions;
+    let shown = |id: &str| listed.iter().find(|row| row.id == id).cloned();
+    assert!(listed.len() == 3, "{listed:?}");
+    let [twin, unwritten, behind] = ["twin", "unwritten", "behind"].map(shown);
+    assert_eq!(found, [twin, unwritten, behind, None, None, None]);
+    let titles = [&gone_dir, &cwd].map(|cwd| index::title(root.path(), cwd, "twin").unwrap());
+    let text = |path: &Path| Some(path.to_str().unwrap().to_owned());
+    assert_eq!(titles, [text(&gone_dir), text(&cwd)]);
+}
+
+// Covers: the look at the files behind a list runs again once its rest is over,
+// or a save lost its row, and not before; one at a time; and soon after one
+// failed. It makes no index, as `--no-save` leaves no file.
+// Owner: session catalog (repair behind a list)
+#[test]
+fn a_look_behind_a_list_runs_when_it_is_due() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = crate::paths::canonicalize(folder.path()).unwrap();
+    let (due, row_missed, start) = (Mutex::new(None), AtomicBool::new(false), Instant::now());
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let look = |seconds| reconcile_when_due(root.path(), &due, &row_missed, at(seconds));
+    look(0).unwrap();
+    assert!(!index::database_path(root.path()).exists());
+
+    let id = saved_session(root.path(), &cwd);
+    let index = index::open_index(root.path()).unwrap();
+    // Whether a look at `seconds` finds the session, whose row is lost.
+    let finds = |seconds| {
+        let db = || index.lock().unwrap();
+        db().execute("delete from sessions", []).unwrap();
+        look(seconds).unwrap();
+        let ids = "select count(*) from sessions where id = ?1";
+        db().query_row(ids, [&id], |row| row.get::<_, i64>(0))
+            .unwrap()
+            == 1
+    };
+    const HOUR: u64 = 3600;
+    let first = finds(0);
+    let resting = finds(1);
+    row_missed.store(true, Ordering::Relaxed);
+    let after_a_lost_row = finds(2);
+    let resting_again = finds(3);
+    let under_way = due.lock().unwrap();
+    let beside_another = finds(HOUR);
+    drop(under_way);
+    let rested = finds(HOUR);
+    assert_eq!(
+        [
+            first,
+            resting,
+            after_a_lost_row,
+            resting_again,
+            beside_another,
+            rested
+        ],
+        [true, false, true, false, false, true]
+    );
+
+    index
+        .lock()
+        .unwrap()
+        .execute_batch("drop table sessions")
+        .unwrap();
+    assert!(look(2 * HOUR).is_err());
+    assert_eq!(*due.lock().unwrap(), Some(at(2 * HOUR + 60)));
 }
 
 // Covers: a cursor Rho did not issue must fail rather than restart the walk

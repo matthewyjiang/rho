@@ -447,6 +447,8 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.load_push().await }
     });
+    // For what a killed process or a lost write left out of the session index.
+    crate::session::catalog::reconcile_behind();
     let unloads = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.unload_idle_sessions(unload_idle_after).await })
