@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     approvals::Pending,
     ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
+    modes::DefaultMode,
     owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,
     service::{At, Refused},
@@ -22,7 +23,6 @@ use super::{
 use crate::{
     app::mesh::state_file,
     paths::{BotPlace, BotRoot},
-    permission::PermissionMode,
 };
 use uuid::Uuid;
 
@@ -391,38 +391,6 @@ impl Approval {
 impl Default for Approval {
     fn default() -> Self {
         Self::new(/*required*/ true)
-    }
-}
-
-/// The mode the owner chose for work from a channel. Never Plan, in which none
-/// starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub(super) struct DefaultMode(PermissionMode);
-
-impl DefaultMode {
-    pub(super) fn new(mode: PermissionMode) -> Option<Self> {
-        (mode != PermissionMode::Plan).then_some(Self(mode))
-    }
-
-    pub(super) fn get(self) -> PermissionMode {
-        self.0
-    }
-}
-
-impl Default for DefaultMode {
-    fn default() -> Self {
-        Self(PermissionMode::Auto)
-    }
-}
-
-impl<'de> Deserialize<'de> for DefaultMode {
-    /// One that can't be read, as of a newer Rho, is the default: it must not
-    /// cost the whole record.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let saved = serde_json::Value::deserialize(deserializer)?;
-        let mode = serde_json::from_value(saved).ok();
-        Ok(mode.and_then(Self::new).unwrap_or_default())
     }
 }
 

@@ -312,6 +312,7 @@ impl Fake {
     pub(in crate::app) async fn propose(&self, bots: &Bots, id: u64, task: &str) {
         self.work_request(
             bots,
+            JOHN,
             id,
             "Please ask our lead to check the shipment.",
             json!({"target":"lead","task":task}),
@@ -327,6 +328,7 @@ impl Fake {
     pub(in crate::app) async fn work_request(
         &self,
         bots: &Bots,
+        who: AccountId,
         id: u64,
         request: &str,
         arguments: Value,
@@ -340,7 +342,7 @@ impl Fake {
         let account = bots.state().record.discord().unwrap().account;
         let text = format!("<@{account}> {request}");
         let session = rho_sdk::SessionId::from_string("channel").unwrap();
-        let ask = self.turn_on(bots, self.wrote(id, JOHN, CHANNEL, &text), session.as_str());
+        let ask = self.turn_on(bots, self.wrote(id, who, CHANNEL, &text), session.as_str());
         let channel = bots.channel_session(CHANNEL, &session);
         channel.turn_began(super::Asker::At(ask.clone()));
         let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();

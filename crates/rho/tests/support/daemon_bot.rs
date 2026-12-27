@@ -33,6 +33,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["can-read", "agents", "."],
         &["approval", "agents", "posts", "off"],
         &["approval", "agents", "work", "on"],
+        &["mode", "agents", "bypass"],
         &["lead", "agents"],
         &["lead", "agents", "3f2a91c0"],
         &["lead", "agents", "--rm"],
@@ -51,6 +52,7 @@ async fn an_agents_shell_gives_nobody_access() {
         &["channel"],
         &["access", "agents"],
         &["approval", "agents"],
+        &["mode", "agents"],
         &["access", "agents", "sam", "none"],
         &["can-read", "agents", ".", "--rm"],
     ];
@@ -165,7 +167,7 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
 // withdrawing what waits for an answer
 // Owner: `rho bot`, with a daemon that never signs in to Discord
 #[tokio::test]
-async fn the_terminal_changes_one_approval_setting() {
+async fn the_terminal_changes_one_setting_of_a_channel() {
     let sandbox = Sandbox::new();
     // One daemon makes the private folder that the next finds the bot in.
     let (mut first, _) = sandbox.spawn_daemon(sandbox.rho("echo"), &[]).await;
@@ -194,11 +196,14 @@ async fn the_terminal_changes_one_approval_setting() {
         assert!(done.status.success(), "{args:?}: {why}");
         done.stdout
     };
-    let settings = || {
+    let channel = || {
         let state: rho_protocol::BotState =
             serde_json::from_slice(&run(&["list", "--json"])).unwrap();
         let bot = state.bots[0].bot.clone().unwrap();
-        let channel = bot.discord.unwrap().channels.remove(0);
+        bot.discord.unwrap().channels.remove(0)
+    };
+    let settings = || {
+        let channel = channel();
         [channel.work_approval, channel.post_approval].map(Option::unwrap)
     };
     let [work, posts] = settings();
@@ -211,5 +216,9 @@ async fn the_terminal_changes_one_approval_setting() {
     assert!(same == posts && !work.required);
     run(&["approval", "agents", "work", "off"]);
     run(&["approval", "agents"]);
+    run(&["mode", "agents", "allow_edits"]);
+    run(&["mode", "agents"]);
+    let mode = rho_protocol::PermissionMode::AllowEdits;
+    assert_eq!(channel().default_mode, Some(mode));
     assert_eq!(settings(), [work, posts]);
 }

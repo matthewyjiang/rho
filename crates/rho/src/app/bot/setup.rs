@@ -14,7 +14,8 @@ use super::{
     },
     folders,
     ids::{AccountId, ChannelId},
-    record::{Account, Bot, Channel, DefaultMode, Discord, Level, Owner, Server},
+    modes::DefaultMode,
+    record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
     shown::{cleaned, shown_account, NAME_CHARS},
 };

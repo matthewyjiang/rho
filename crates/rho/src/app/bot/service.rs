@@ -85,6 +85,8 @@ pub(crate) enum Refused {
     NotADefaultMode,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
+    #[error("the default mode of its channel changed; ask for it again")]
+    ModeChanged,
     #[error("that account can't start work there")]
     MayNotStart,
     #[error(

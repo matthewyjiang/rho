@@ -7,7 +7,7 @@ use rho_protocol::{
 use super::*;
 use crate::{
     app::{
-        bot::test_support::{Fake, CHANNEL, JOHN},
+        bot::test_support::{Fake, CHANNEL, JOHN, OWNER},
         daemon_host::{
             jobs::{JobRegistry, JobStore, TurnRecord},
             sessions::{
@@ -687,7 +687,7 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
         let args = serde_json::json!({"folder":shop,"task":"Write a note"});
         let modes = Box::pin(sessions.modes_of_work(&bots)).await.unwrap();
         let request = "Please write a note in the shop project";
-        Box::pin(fake.work_request(&bots, id, request, args, modes)).await;
+        Box::pin(fake.work_request(&bots, JOHN, id, request, args, modes)).await;
         let asked = bots.open_approvals();
         assert_eq!(asked.len(), usize::from(required));
         for (_, approval) in asked {
@@ -801,4 +801,172 @@ async fn work_runs_in_auto_and_asks_its_person_only_without_a_classifier() {
             assert!(matches!(&open()[0].ask, wire::Ask::Approval(_)));
         }
     }
+}
+
+// Covers: Bypass for someone else in the owner's Bypass channel, also with the
+// owner's yes, or a session looser than the channel's mode; work that waited in
+// Bypass starting, or going on in another mode unasked, once the channel is
+// back in Auto; or work that began cut off or tightened by that
+// Owner: daemon work dispatch and the live worker
+#[tokio::test]
+async fn work_runs_in_its_channels_mode_and_in_bypass_for_the_owner_alone() {
+    use crate::app::daemon_host::sessions::handoff_test_support::run_on;
+    use rho_sdk::{
+        model::{ContentBlock as Block, ModelIdentity, ModelResponse, ToolCall},
+        provider::{ScriptedProvider, ScriptedTurn},
+    };
+    use PermissionMode::{AllowEdits, Auto, Bypass, Supervised};
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let configure = |has_classifier: bool| {
+        let model = r#"
+            provider = "fake"
+            model = "m"
+            auth = "none"
+        "#;
+        let mut config = format!(
+            r#"
+            web_search.mode = "off"
+            [model]
+            {model}
+            [providers.custom.fake]
+            base_url = "http://127.0.0.1:9/v1"
+            [behavior]
+            permission_mode = "supervised"
+            "#
+        );
+        if has_classifier {
+            config += &format!("[internal_agents.permission-classifier]\n{model}");
+        }
+        std::fs::write(home.join("config.toml"), config).unwrap();
+    };
+    configure(/*has_classifier*/ true);
+    let code = tempfile::tempdir().unwrap();
+    let shop = crate::paths::canonicalize(code.path()).unwrap();
+    git(&shop, &["init", "--quiet", "--initial-branch=main"]);
+    git(&shop, &["commit", "--quiet", "--allow-empty", "-m", "base"]);
+    let fake = Fake::start_in(home.clone()).await;
+    let bots = fake.in_channel().await;
+    bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+    bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+    let sessions = sessions_with(&fake, &bots);
+    let chat = Box::pin(sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere))
+        .await
+        .unwrap();
+    let set = |mode: PermissionMode| bots.set_default_mode(CHANNEL, mode.into()).unwrap();
+    // `who` asks for work, whose question names the mode returned.
+    let asks = async |who, id| {
+        let args = serde_json::json!({"folder": shop, "task": "Write a note"});
+        let modes = Box::pin(sessions.modes_of_work(&bots)).await.unwrap();
+        let request = "Please write a note in the shop project";
+        Box::pin(fake.work_request(&bots, who, id, request, args, modes)).await;
+        let asked = bots.open_approvals();
+        let [(_, approval)] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        let wire::BotAction::StartWork(work) = &approval.action else {
+            panic!("{approval:?}");
+        };
+        work.mode
+    };
+    // The owner says yes. Returns the session that is to do the work, if any.
+    let says_yes = async || {
+        let before = bots.works();
+        Box::pin(sessions.show_bot_approvals_now(&bots)).await;
+        let asked = chat.feed.attach(ResumeFrom::default()).inputs;
+        let allow = SessionAnswerParams {
+            session: session_to_wire(chat.id.clone()),
+            request: asked[0].id,
+            answer: InputAnswer::AllowOnce,
+        };
+        Box::pin(sessions.answer(SessionAnswerQuery::from(allow)))
+            .await
+            .unwrap();
+        assert!(bots.open_approvals().is_empty());
+        let work = bots
+            .works()
+            .into_iter()
+            .find(|work| !before.contains(work))?;
+        let id = parse_session(&wire::SessionId::new(&work)).unwrap();
+        Some(sessions.loaded().get(&id).cloned().unwrap())
+    };
+    let mut id = 201..;
+    let mut id = || id.next().unwrap();
+
+    for (default, who, has_classifier, mode) in [
+        (Bypass, OWNER, false, Bypass),
+        (Bypass, JOHN, true, Auto),
+        (Bypass, JOHN, false, Supervised),
+        (AllowEdits, OWNER, true, AllowEdits),
+        (AllowEdits, JOHN, true, AllowEdits),
+        (Supervised, OWNER, true, Supervised),
+        (Supervised, JOHN, true, Supervised),
+    ] {
+        configure(has_classifier);
+        set(default);
+        assert_eq!(asks(who, id()).await, mode.into(), "{default} {who}");
+        let worker = says_yes().await.expect("no new worker");
+        assert_eq!(sessions.loaded_mode(&worker.id), Some(mode));
+    }
+
+    // Stricter before the yes.
+    set(Bypass);
+    asks(OWNER, id()).await;
+    set(Auto);
+    assert!(says_yes().await.is_none());
+
+    // Stricter after it, before the work begins.
+    set(Bypass);
+    asks(OWNER, id()).await;
+    let worker = says_yes().await.expect("no new worker");
+    set(Auto);
+    let work = worker.id.as_str().to_owned();
+    let end = sessions.work_ended(&bots, &work, /*earlier*/ None).await;
+    assert!(matches!(end.unwrap(), WorkEnd::NotStarted(_)));
+    assert_eq!(prompts_shown(&worker), 0);
+
+    // Stricter while it runs.
+    set(Bypass);
+    asks(OWNER, id()).await;
+    let worker = says_yes().await.expect("no new worker");
+    let work = worker.id.as_str().to_owned();
+    let call = |id: &str, tool: &str, arguments| {
+        Block::ToolCall(ToolCall::new(id.into(), tool.into(), arguments))
+    };
+    let form = serde_json::json!({"questions": [
+        {"question": "Which color?", "type": "choice", "choices": ["red", "blue"]}
+    ]});
+    let note = serde_json::json!({"path": "note.txt", "content": "red"});
+    let turns = [
+        call("1", "questionnaire", form),
+        call("2", "write", note),
+        Block::Text("done".into()),
+    ];
+    let turns = turns.map(|block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block])));
+    run_on(
+        &worker,
+        ScriptedProvider::new(ModelIdentity::new("fake", "test", "m"), turns),
+    )
+    .await;
+    let mut end = Box::pin(sessions.work_ended(&bots, &work, /*earlier*/ None));
+    let open = || worker.feed.attach(ResumeFrom::default()).inputs;
+    tokio::select! {
+        ended = &mut end => panic!("it asked nothing: {ended:?}"),
+        () = until(|| !open().is_empty(), "the work never began") => {}
+    }
+    set(Auto);
+    let decline = SessionAnswerParams {
+        session: session_to_wire(worker.id.clone()),
+        request: open()[0].id,
+        answer: InputAnswer::Decline,
+    };
+    Box::pin(sessions.answer(SessionAnswerQuery::from(decline)))
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(TEST_BUDGET, end).await;
+    let ended = ended.expect("it waits for someone").unwrap();
+    assert_eq!(ended, WorkEnd::Answered("done".to_owned()));
+    assert!(worker.workspace.join("note.txt").exists());
 }

@@ -11,11 +11,12 @@ use super::{
         wire::Message,
     },
     ids::{AccountId, ChannelId, MessageId},
+    modes::Modes,
     owed::{Say, Sentence, Talk, TurnWas},
     post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
-    work::{Modes, OverWork},
+    work::OverWork,
 };
 
 /// A turn to start: what its model is sent, and who asked.
@@ -185,7 +186,15 @@ impl Bots {
         was: TurnWas,
         modes: Option<Modes>,
     ) {
-        self.change_channel(channel, |added| added.turn_was(channel, was, modes));
+        let changed = self.change(|record, _| {
+            if let Ok(discord) = record.discord_mut() {
+                discord.turn_was(channel, was, modes);
+            }
+            Ok(())
+        });
+        if let Err(error) = changed {
+            tracing::warn!(%channel, %error, "could not save how a turn of the bot ended");
+        }
     }
 
     /// A message was posted that answers `ask`.

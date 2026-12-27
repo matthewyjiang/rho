@@ -96,10 +96,16 @@ pub(crate) struct WorkSession {
 }
 
 impl Work {
-    /// Whether its mode is one that work runs in, now or when an earlier Rho
-    /// asked for it.
+    /// Whether its mode is one that work runs in. Whether whoever wants it may
+    /// have that one, [`Discord::limit`] says.
     pub(crate) fn may_run(&self) -> bool {
-        matches!(self.mode, PermissionMode::Auto | PermissionMode::Supervised)
+        match self.mode {
+            PermissionMode::Plan => false,
+            PermissionMode::Supervised
+            | PermissionMode::AllowEdits
+            | PermissionMode::Auto
+            | PermissionMode::Bypass => true,
+        }
     }
 
     /// `session`, which does it.
@@ -504,6 +510,7 @@ impl Bots {
             bots: self,
             id: id.clone(),
             channel,
+            asker: item.ask.asker,
             target: item.target.clone(),
             chat,
         })
@@ -523,6 +530,7 @@ pub(crate) struct Deciding<'a> {
     bots: &'a Bots,
     id: QuestionId,
     pub(crate) channel: ChannelId,
+    pub(crate) asker: AccountId,
     pub(crate) target: Target,
     chat: Option<String>,
 }

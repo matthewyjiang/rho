@@ -25,6 +25,7 @@
 //! - [`approvals`]: work that waits for the person's yes.
 //! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
 //!   without an answer.
+//! - [`modes`]: what mode work runs in.
 //! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
@@ -50,6 +51,7 @@ mod history;
 mod ids;
 mod lent;
 mod memory;
+mod modes;
 mod open_work;
 mod outbound;
 mod owed;
@@ -77,6 +79,7 @@ pub(crate) use approvals::{
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
+pub(crate) use modes::Modes;
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
 pub(crate) use record::{canonical_id, Ask};
@@ -86,5 +89,5 @@ pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused,
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
-pub(crate) use work::{FirstMessage, Modes, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work::{FirstMessage, Told, FOLDER_ELSE, LONGEST_TASK};
 pub(crate) use work_stop::WorkStop;

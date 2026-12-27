@@ -202,9 +202,38 @@ Rho captures the original message when you send it. **Editing or deleting the Di
 
 **Work on a linked machine always asks for approval**, even when the setting is off. Turn it off only if everyone with **Can start work** in that channel may start local work or message the designated lead without that first question. Someone taking over their Discord account can do the same. Changing the setting doesn't grant anyone work access, share folders, choose a lead or approve a Discord post. It cancels pending requests rather than granting them retroactively.
 
-New work runs in a new worktree in [**Auto**](/configuration/permissions#auto), whoever asked and whatever mode your own sessions default to: a classifier model reviews commands and other risky steps instead of you. A denied step fails and the work goes on. You don't have to be there: where another Auto session would [wait for you](/configuration/permissions#auto), after three denials in a row or twenty in all, a step of the work is denied and told that nobody is there, so it can do without it or say in its last message what it couldn't do. A question that no fallback would answer in time is declined the same way. After twenty denials every step that needs approval is denied, and the third such step ends the work. Once you write in its session, approvals and questions wait for you again. Work on a linked machine still waits for you there, and so does a session that the work starts itself.
+New work runs in a new worktree, in the channel's [default mode](#default-mode), whatever mode your own sessions default to. Unless you change it, that is [**Auto**](/configuration/permissions#auto): a classifier model reviews commands and other risky steps instead of you. A denied step fails and the work goes on. You don't have to be there: where another Auto session would [wait for you](/configuration/permissions#auto), after three denials in a row or twenty in all, a step of the work is denied and told that nobody is there, so it can do without it or say in its last message what it couldn't do. A question that no fallback would answer in time is declined the same way. After twenty denials every step that needs approval is denied, and the third such step ends the work. Once you write in its session, approvals and questions wait for you again. Work on a linked machine still waits for you there, and so does a session that the work starts itself.
 
-Work runs in **Supervised** instead, where writes and commands wait for your approval, if Auto can't run: you set no permission classifier model, or you chose another runtime than Rho's own for the sessions your private chat starts. On a linked machine, that machine's classifier model counts, and work also runs in Supervised if its default mode, or the most it lets this machine use, is stricter than Auto. A linked machine before Rho 3.37 whose sessions default to Bypass doesn't say whether it has a classifier model, so work there runs in Supervised until you update it. One that says Auto without a classifier model can't do the work: its risky steps are denied. The approval names the mode. The work can start, prompt or steer other sessions only in that mode or a stricter one, even after you write in its session yourself. No work starts while you have chosen Plan for the sessions your private chat starts. If Plan is only your default mode, no local work starts, but a linked machine goes by its own.
+Work that would run in Auto runs in **Supervised** instead, where writes and commands wait for your approval, if Auto can't run: you set no permission classifier model, or you chose another runtime than Rho's own for the sessions your private chat starts. On a linked machine, that machine's classifier model counts, and work also runs in Supervised if its default mode, or the most it lets this machine use, is stricter than Auto. A linked machine before Rho 3.37 whose sessions default to Bypass doesn't say whether it has a classifier model, so work there runs in Supervised until you update it. One that says Auto without a classifier model can't do the work: its risky steps are denied. The approval names the mode. The work can start, prompt or steer other sessions only in that mode or a stricter one, even after you write in its session yourself. No work starts while you have chosen Plan for the sessions your private chat starts. If Plan is only your default mode, no local work starts, but a linked machine goes by its own.
+
+### Default mode
+
+**Default mode** is the mode for new work from a channel. Each channel has its own, and it is **Auto** until you change it:
+
+```bash
+rho bot mode agents              # show it
+rho bot mode agents supervised   # or allow_edits, auto, bypass
+```
+
+| Default mode | Work you ask for | Work anyone else asks for |
+| --- | --- | --- |
+| Supervised | Supervised | Supervised |
+| Allow edits | Allow edits | Allow edits |
+| Auto | Auto | Auto |
+| Bypass | Bypass | Auto |
+
+"You" is the Discord account that owns the bot's app. Approving someone else's request doesn't loosen it. On a linked machine, work runs in the default mode or in what that machine allows, whichever is stricter, so never in Bypass. [Supervised, Allow edits and Bypass](/configuration/permissions) need no classifier model. Outside Auto, approvals and questions wait for you. Plan isn't a choice, because no work starts in it.
+
+**In Bypass nothing checks a step.** Before you choose it, know that:
+
+- The rules against merging, releasing and sharing secrets are then only instructions to the model.
+- Someone who takes over your Discord account, or channel text that misleads the bot, could run commands on this machine.
+- With **Require approval for work requests** off, no one sees the request first.
+- The session can do whatever your account on this machine can, and that includes changing Rho's settings.
+
+A change counts for new requests, and work that has begun keeps its mode. A request, or approved work that hasn't begun, is refused if it would run in a looser mode than you now allow: ask for it again. The mode goes back to Auto when you remove the channel and add it again, or when the app gets another owner.
+
+### What work can do and tell
 
 Project safeguards and linked machine restrictions still apply. Rho won't start work where it can't enforce the mode. A linked machine must allow the worktree, which lies outside the project. An existing lead keeps its own mode and receives untrusted context, not an authorization to act.
 
@@ -271,6 +300,6 @@ rho bot --json
 
 ### In an agent's shell
 
-There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
+There, `rho bot` refuses to add or remove a bot, Discord or a channel, to give someone access, to change what needs approval or the mode work runs in, and to let the bot read a folder. Looking and taking away work. This keeps an agent from being talked into it by something it reads.
 
 It is no sandbox. A command runs as your user, so it can unset `RHO_SESSION_ID`, by which Rho recognizes an agent's shell, or talk to Rho directly. An agent in a plain `rho run`, a hook, and what cron or tmux runs aren't recognized either.

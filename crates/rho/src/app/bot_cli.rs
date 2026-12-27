@@ -36,6 +36,7 @@ use crate::{
 };
 
 mod approval;
+mod mode;
 
 /// Where an app is created and its token copied.
 const APPS: &str = "https://discord.com/developers/applications";
@@ -85,12 +86,14 @@ fn for_a_person(command: &BotCommand) -> Option<&'static str> {
         } => Some("give someone access"),
         BotCommand::Lead { .. } => Some("see or change a channel's lead"),
         BotCommand::Approval { what: Some(_), .. } => Some("change what needs approval"),
+        BotCommand::Mode { mode: Some(_), .. } => Some("change the mode work runs in"),
         BotCommand::CanRead { rm: false, .. } => Some("let the bot read a folder"),
         BotCommand::Access {
             level: Some(BotLevelName::None) | None,
             ..
         }
         | BotCommand::Approval { what: None, .. }
+        | BotCommand::Mode { mode: None, .. }
         | BotCommand::CanRead { rm: true, .. }
         | BotCommand::Channel { command: None }
         | BotCommand::List
@@ -324,6 +327,9 @@ async fn ask(
         } => {
             let set = what.zip(required);
             println!("{}", approval::run(client, &channel, set).await?);
+        }
+        BotCommand::Mode { channel, mode } => {
+            println!("{}", mode::run(client, &channel, mode).await?);
         }
         BotCommand::CanRead {
             channel,
@@ -948,6 +954,7 @@ fn text_of(bot: &Bot) -> String {
         }
         text += &format!("  {}\n", can_read_line(channel));
         text += &format!("  {}\n", approval::line(channel));
+        text += &format!("  {}\n", mode::line(channel));
     }
     text
 }
