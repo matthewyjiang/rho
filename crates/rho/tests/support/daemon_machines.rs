@@ -831,7 +831,8 @@ mod listening {
 
     // Covers: with the service off, `rho/mesh/listen` right after the daemon
     // started, before it listens on its recorded address, waits for that
-    // instead of starting a service that is not there.
+    // instead of starting a service that is not there, and leaves linger, which
+    // only the service needs, as it is.
     // Owner: daemon mesh listen, against a stand-in systemd.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn listening_waits_for_the_daemons_own_bridge_while_the_service_is_off() {
@@ -857,10 +858,10 @@ mod listening {
             .map_err(rpc_error);
 
         assert_eq!(
-            listened.map(|answer| answer.url),
-            Ok(format!("ws://{address}/ws"))
+            listened,
+            Ok(MeshListenResponse::already(format!("ws://{address}/ws")))
         );
-        let asked = |call: &String| call.contains("enable --now");
+        let asked = |call: &String| call.contains("enable");
         assert!(!lab.calls().iter().any(asked), "{:?}", lab.calls());
     }
 
