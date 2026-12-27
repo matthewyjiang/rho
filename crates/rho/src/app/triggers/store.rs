@@ -33,6 +33,7 @@ struct FileOut<'a> {
     version: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     requires: Vec<Requirement>,
+    /// Read by Rho 3.36 only, which refuses a protected file without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_at: Option<SystemTime>,
     #[serde(flatten)]
@@ -44,7 +45,6 @@ struct FileIn {
     version: u32,
     #[serde(default)]
     requires: Vec<Requirement>,
-    saved_at: Option<SystemTime>,
     #[serde(flatten)]
     book: Book,
 }
@@ -62,27 +62,25 @@ impl Store {
     ///
     /// When the file is there and can't be read: a write would then lose
     /// what it holds.
-    pub(super) fn load(&self) -> io::Result<(Book, Option<SystemTime>)> {
+    pub(super) fn load(&self) -> io::Result<Book> {
         let read = match fs::read(&self.path) {
             Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((Book::default(), None))
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Book::default()),
             Err(error) => return Err(error),
         };
         let file: FileIn = serde_json::from_slice(&read)?;
         let valid = match file.version {
-            ORIGINAL => file.requires.is_empty() && file.saved_at.is_none(),
-            PROTECTED => !file.requires.is_empty() && file.saved_at.is_some(),
+            ORIGINAL => file.requires.is_empty(),
+            PROTECTED => !file.requires.is_empty(),
             _ => false,
         };
         if !valid
             || file.book.has_unknown_kind()
-            || file.book.has_once()
-                != file
+            || (file.book.has_once()
+                && !file
                     .requires
                     .iter()
-                    .any(|req| matches!(req, Requirement::TriggerOnce))
+                    .any(|req| matches!(req, Requirement::TriggerOnce)))
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -96,7 +94,7 @@ impl Store {
         if file.version == ORIGINAL && file.book.requires_trigger_limits() {
             self.save(&file.book)?;
         }
-        Ok((file.book.after_restart(), file.saved_at))
+        Ok(file.book.after_restart())
     }
 
     /// Replaces the file. Flushed, as a run no session took yet must survive

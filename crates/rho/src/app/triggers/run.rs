@@ -156,6 +156,11 @@ impl Pending {
         }
     }
 
+    /// Whether it was given up, and its text with it.
+    pub(super) fn is_given_up(&self) -> bool {
+        self.place == Place::GivenUp
+    }
+
     /// The unix second its next try waits for, if that is after `now`.
     pub(super) fn waits_until(&self, now: u64) -> Option<u64> {
         // One further off was set by a clock since set back.
@@ -272,7 +277,7 @@ impl Pending {
 
     /// `session` was deleted, or left before it saved anything. A run opened
     /// for it alone normally waits for the next run. A one-time trigger has
-    /// no next run, so retry it after the usual delay if still unclaimed.
+    /// no next run, so it is tried again after the usual delay.
     pub(super) fn forget(&mut self, session: &SessionId, retry_from: Option<u64>) -> bool {
         if self.session.as_ref() != Some(session) {
             return false;

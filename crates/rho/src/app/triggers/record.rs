@@ -121,11 +121,10 @@ pub(crate) struct Saved {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
     pub(super) trigger: Trigger,
-    /// One identity for the schedule, its winning result and the receipt in the session.
+    /// The id of a one-time trigger, which tells it from one of its name that
+    /// it replaced, whose check or turn may still be under way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) once: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) claimed: Option<SessionId>,
     /// Where its check runs: its session's folder, or the one its new
     /// sessions open in.
     pub(super) folder: PathBuf,
@@ -278,7 +277,6 @@ impl Record {
         Self {
             once: matches!(trigger.when, Some(TriggerTime::Once { .. }))
                 .then(|| uuid::Uuid::new_v4().to_string()),
-            claimed: None,
             trigger,
             folder,
             added_by: adder.map(|adder| adder.session.clone()),
@@ -366,15 +364,6 @@ impl Record {
 
     /// The trigger as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
-        if self.once.is_some() {
-            if self.claimed.is_none() {
-                // An opening alone need not have left a session on disk.
-                if let Some(pending) = &mut self.pending {
-                    pending.session = None;
-                }
-            }
-            return self;
-        }
         self.pending = self.pending.map(Pending::after_restart);
         // Every other run waits again.
         self.tell_not_opened(Problem::GivenUp);
@@ -396,6 +385,13 @@ impl Record {
     /// Whether it sends to `session` each time.
     pub(super) fn targets(&self, session: &SessionId) -> bool {
         matches!(&self.trigger.target, TriggerTarget::Session { session: to } if to == session)
+    }
+
+    /// Whether it is a one-time trigger that has its result, the only one it
+    /// takes. A run given up lost it.
+    pub(super) fn has_once_result(&self) -> bool {
+        let has_result = |run: &Pending| !run.is_given_up();
+        self.once.is_some() && self.pending.as_ref().is_some_and(has_result)
     }
 
     /// The schedule it runs on by itself now. What was saved had a valid
@@ -474,7 +470,7 @@ impl Record {
 
     /// `session` is gone.
     pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
-        let retry = (self.once.is_some() && self.claimed.is_none()).then_some(now);
+        let retry = self.once.is_some().then_some(now);
         if self
             .pending
             .as_mut()
@@ -665,9 +661,6 @@ impl Record {
     }
 
     fn held(&self, now: u64) -> Option<TriggerHold> {
-        if self.claimed.is_some() {
-            return Some(TriggerHold::NotOpened { message: "Delivery unconfirmed. Check the session before replacing or removing this trigger.".into() });
-        }
         if let Some(message) = self.check_failed.clone() {
             return Some(TriggerHold::CheckFailed { message });
         }

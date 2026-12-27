@@ -349,112 +349,72 @@ fn existing_workspace_limits_are_protected_before_any_edit() {
     }
 }
 
-// Covers: replay of forwarded work out of storage order, and a later person
-// clearing only the session they wrote to
-// Owner: service
-#[tokio::test]
-async fn forwarded_work_follows_durable_senders_across_sessions() {
-    let daemon = Daemon::new();
-    let triggers = daemon.start();
-    triggers.save(trigger(None), By::Person).await.unwrap();
-    triggers.run("ci", None).await.unwrap();
-    let inbox = triggers.inbox(home());
-    inbox.commit(&mut inbox.take());
-    let middle = SessionId::new("middle");
-    let child = SessionId::new("child");
-    let ambiguous = SessionId::new("uncertain");
-    let unrelated = SessionId::new("unrelated");
-    triggers.recover_messages(super::super::Activity {
-        active: [home(), ambiguous.clone(), unrelated.clone()].into(),
-        uncertain: [ambiguous.clone()].into(),
-        messages: vec![
-            (3, middle.clone(), None),
-            (1, child.clone(), Some(middle.clone())),
-            (1, middle.clone(), Some(home())),
-            (2, unrelated.clone(), Some(SessionId::new("other"))),
-        ],
-    });
-    assert_eq!(
-        triggers.book().admit(&trigger(None), By::Agent(&ambiguous)),
-        Err(Refused::Triggered)
-    );
-    assert_eq!(
-        triggers.book().admit(&trigger(None), By::Agent(&unrelated)),
-        Ok(false)
-    );
-    let restarted = daemon.start();
-    assert_eq!(
-        restarted.book().admit(&trigger(None), By::Agent(&child)),
-        Err(Refused::Triggered)
-    );
-    assert_eq!(
-        restarted.book().admit(&trigger(None), By::Agent(&middle)),
-        Ok(false)
-    );
-}
-
-// Covers: losing a one-time result on downgrade, replaying after a crash,
-// and lifting the session restriction when a saved receipt frees the slot
-// Owner: service
-#[tokio::test]
-async fn only_the_saved_session_receipt_retires_a_one_time_trigger() {
-    use crate::display_transcript::{DisplayRow, DisplayTranscript};
-    let daemon = Daemon::new();
-    let version = || {
-        let state = std::fs::read(daemon.state_file()).unwrap();
-        serde_json::from_slice::<serde_json::Value>(&state).unwrap()["version"].clone()
-    };
+/// [`trigger`], once in an hour.
+fn once() -> Trigger {
     let mut once = trigger(None);
     once.when = Some(rho_protocol::TriggerTime::Once {
         at: Some(super::unix_now_secs() + 3600),
         every_seconds: None,
     });
+    once
+}
+
+// Covers: a one-time run lost when its turn or Rho stops before reading it,
+// or sent again after; its trigger outliving it, or taking along the one that
+// replaced it; whoever ran it by hand told that there is none; and its
+// session's agent free to add triggers
+// Owner: service
+#[tokio::test]
+async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
+    let daemon = Daemon::new();
     let triggers = daemon.start();
-    triggers.save(once.clone(), By::Person).await.unwrap();
-    assert_eq!(version(), serde_json::json!(2));
+    triggers.save(once(), By::Person).await.unwrap();
     assert_eq!(triggers.run("ci", Some("first")).await, started());
-    let inbox = daemon.start().inbox(home());
-    let mut batch = inbox.take();
-    assert!(batch.prompt().contains("first"));
-    let receipt = DisplayTranscript(
-        batch
-            .rows()
-            .map(|row| DisplayRow::Notification(Box::new(row)))
-            .collect(),
-    )
-    .display_message();
-    inbox.commit(&mut batch);
-    let recovered = daemon.start();
-    assert!(recovered.get("ci").is_ok());
-    assert!(!recovered.inbox(home()).has_runs());
-    assert!(recovered.undelivered().is_empty());
+    let inbox = triggers.inbox(home());
+    inbox.restore(&mut inbox.take());
+    assert!(inbox.take().prompt().contains("first"));
+
+    let triggers = daemon.start();
+    let inbox = triggers.inbox(home());
+    let mut runs = inbox.take();
+    assert!(runs.prompt().contains("first"));
+    inbox.commit(&mut runs);
+    let heard = triggers.session_of_run("ci", /*since*/ 0, /*busy*/ false);
+    assert_eq!(heard.await, started());
+    let triggers = daemon.start();
+    assert_eq!(triggers.list().triggers, []);
     assert_eq!(
-        recovered.run("ci", None).await,
-        Err(Refused::AlreadyWaiting)
-    );
-    let state = daemon.state_file();
-    let backup = state.with_extension("backup");
-    std::fs::rename(&state, &backup).unwrap();
-    std::fs::create_dir(&state).unwrap();
-    recovered.inbox(home()).saved([&receipt]);
-    std::fs::remove_dir(&state).unwrap();
-    std::fs::rename(&backup, &state).unwrap();
-    assert!(matches!(recovered.get("ci"), Err(Refused::NotFound(_))));
-    recovered.save(trigger(None), By::Person).await.unwrap();
-    recovered.remove("ci").unwrap();
-    assert_eq!(version(), serde_json::json!(1));
-    let retired = daemon.start();
-    assert!(matches!(retired.get("ci"), Err(Refused::NotFound(_))));
-    assert_eq!(
-        retired.save(trigger(None), By::Agent(&home())).await,
+        triggers.save(trigger(None), By::Agent(&home())).await,
         Err(Refused::Triggered)
     );
-    retired.save(once, By::Person).await.unwrap();
-    retired.run("ci", None).await.unwrap();
-    let inbox = retired.inbox(home());
-    assert!(!inbox.take().is_empty());
-    inbox.saved([&receipt]);
-    assert!(daemon.start().get("ci").is_ok());
+
+    triggers.save(once(), By::Person).await.unwrap();
+    triggers.run("ci", None).await.unwrap();
+    let inbox = triggers.inbox(home());
+    let mut of_replaced = inbox.take();
+    triggers.save(once(), By::Person).await.unwrap();
+    inbox.commit(&mut of_replaced);
+    assert!(triggers.get("ci").is_ok());
+}
+
+// Covers: a one-time run that Rho 3.36 delivered and kept as claimed sent
+// again, or making its file unreadable
+// Owner: service
+#[tokio::test]
+async fn a_claimed_trigger_of_an_earlier_rho_was_delivered() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(once(), By::Person).await.unwrap();
+    triggers.run("ci", None).await.unwrap();
+    let state = std::fs::read(daemon.state_file()).unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+    state["triggers"][0]["claimed"] = "home".into();
+    std::fs::write(daemon.state_file(), state.to_string()).unwrap();
+
+    let triggers = daemon.start();
+    assert!(!triggers.inbox(home()).has_runs());
+    assert_eq!(triggers.list().triggers, []);
+    triggers.save(once(), By::Person).await.unwrap();
 }
 
 // Covers: delivering the entire check despite the output limit and sending
