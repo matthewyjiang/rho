@@ -92,7 +92,7 @@ Each bot needs its own Discord app. The app must belong to you, not to a team. T
 | `Can ask` | It gets answers. |
 | `Can start work` | It gets answers and can request [work](#work). By default you approve each request. |
 
-You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. To stop the work, stop its session, or @ the bot from an account that can still start work there.
+You own the app, so you always have the highest level. If the app gets another owner, that account has it instead of you. A level holds for one channel. A lower one counts at once, and stops an answer under way to an account that has no access any more. A higher one counts from the account's next @. Work you already approved still starts and runs on when the level goes down: with `Can ask`, the account still hears how it ended, and with `No access` nobody in the channel does. The same goes for changes to the channel's folders and settings, though work can't start in a new session once its folder is off the channel. To stop the work, stop its session, or @ the bot from an account that can still start work there.
 
 An account you give access can learn what was said in the channel before.
 
@@ -302,7 +302,7 @@ rho bot mode agents supervised   # or allow_edits, auto, bypass
 - With **Require approval for work requests** off, no one sees the request first.
 - The session can do whatever your account on this machine can, and that includes changing Rho's settings.
 
-A change counts for new requests, and work that has begun keeps its mode. A request, or approved work that hasn't begun, is refused if it would run in a looser mode than you now allow: ask for it again. The mode goes back to Auto when you remove the channel and add it again, or when the app gets another owner.
+A change counts for new requests. Work you were already asked about or approved keeps the mode its question named. The mode goes back to Auto when you remove the channel and add it again, or when the app gets another owner.
 
 ### What work can do and tell
 
@@ -310,7 +310,7 @@ Project safeguards and linked machine restrictions still apply. Rho won't start 
 
 Other people in the channel can read a new worker's outcome. Private information can get out with it. If the worker ends without an answer, the bot is told only what kind of end it was, such as cancelled, a time limit, or a provider that needs a new sign-in. It isn't given the error message or anything the worker wrote. You can see those in the worker session. If you write in that session yourself, the bot announces that you took over and hears no more of it.
 
-Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there. The bot can't stop work on a linked machine: stop it in its session. It still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Its background commands, agents and pull request watches end too, and so do the triggers it added. Triggers you added stay, but their runs may wait until you next write in the session. Workflows and other sessions it started go on: stop those yourself.
+Until the outcome is told, the bot can say whether the work waits, runs or is being stopped. Anyone with **Can start work** in the channel can @ the bot to stop any work started there. On a linked machine, that works only until the work is sent there, as while that machine is off. After that, stop it in its session. It still can't read the worker session, send it more instructions, or reach a session you took over. A worker that is stopped keeps its worktree and what it changed. Its background commands, agents and pull request watches end too, and so do the triggers it added. Triggers you added stay, but their runs may wait until you next write in the session. Workflows and other sessions it started go on: stop those yourself.
 
 ## What it remembers
 

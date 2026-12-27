@@ -1,12 +1,11 @@
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{BotLevel, DaemonId, DaemonIdentity};
+use rho_protocol::BotLevel;
 use serde_json::json;
 
 use super::{
     super::{
-        approvals::There,
         session::tests::{call, tools_of},
         test_support::{Fake, CHANNEL, JOHN, OTHER},
         Asker, ChannelSession,
@@ -30,24 +29,33 @@ async fn on_work(channel: &ChannelSession, arguments: serde_json::Value) -> Resu
     call(&host, "sessions", arguments).await
 }
 
-// Covers: a stop that only this Rho remembers, or that lets work begin after it
+// Covers: a stop that only this Rho remembers, or that lets work be sent after
+// it, also to a linked machine that is off
 // Owner: the channel session's tool and the bot's record
 #[tokio::test]
 async fn a_stop_outlives_a_restart_and_keeps_work_from_beginning() {
-    let fake = Fake::start().await;
-    let bots = with_work(&fake).await;
-    let channel = fake.answering(&bots, 202);
-    let listed = on_work(&channel, json!({"action": "list"})).await.unwrap();
-    assert!(listed.contains("work: ") && listed.contains("Fix the door"));
-    assert!(!bots.work_of("work").unwrap().stop);
+    for is_there in [false, true] {
+        let fake = Fake::start().await;
+        let bots = with_work(&fake).await;
+        if is_there {
+            fake.on_linked_machine(&bots);
+        }
+        let channel = fake.answering(&bots, 202);
+        let listed = on_work(&channel, json!({"action": "list"})).await.unwrap();
+        assert!(listed.contains("work: ") && listed.contains("Fix the door"));
+        assert!(!bots.work_of("work").unwrap().stop);
 
-    let stop = json!({"action": "cancel", "session": "work"});
-    on_work(&channel, stop).await.unwrap();
+        let stop = json!({"action": "cancel", "session": "work"});
+        on_work(&channel, stop).await.unwrap();
 
-    let bots = fake.bots();
-    assert!(bots.work_of("work").unwrap().stop);
-    assert!(!bots.may_begin("work"));
-    bots.stop_wanted("work").await;
+        let bots = fake.bots();
+        assert!(bots.work_of("work").unwrap().stop);
+        assert!(matches!(
+            bots.telling_work("work"),
+            Err(Refused::HadStopped)
+        ));
+        bots.stop_wanted("work").await;
+    }
 }
 
 // Covers: work stopped by a turn nobody in the channel asked for, by an account
@@ -63,7 +71,7 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
         TakenOver,
         Ended,
         ElsewhereStarted,
-        OnLinkedMachine,
+        SentToLinkedMachine,
     }
     for (but, is_listed) in [
         (But::NobodyAsked, true),
@@ -71,7 +79,7 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
         (But::TakenOver, false),
         (But::Ended, true),
         (But::ElsewhereStarted, false),
-        (But::OnLinkedMachine, true),
+        (But::SentToLinkedMachine, true),
     ] {
         let fake = Fake::start().await;
         let bots = with_work(&fake).await;
@@ -87,15 +95,10 @@ async fn only_open_work_of_the_channel_is_stopped_and_only_by_who_may_start_some
                 bots.change_channel(CHANNEL, |channel| moved.append(&mut channel.works));
                 bots.change_channel(OTHER, |channel| channel.works.append(&mut moved));
             }
-            But::OnLinkedMachine => bots.change_channel(CHANNEL, |channel| {
-                channel.works[0].work.there = Some(There {
-                    machine: DaemonIdentity::new(
-                        DaemonId::new("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap(),
-                        "mac",
-                    ),
-                    shown: "~/shop".to_owned(),
-                });
-            }),
+            But::SentToLinkedMachine => {
+                fake.on_linked_machine(&bots);
+                bots.telling_work("work").unwrap();
+            }
         }
 
         let listed = on_work(&channel, json!({"action": "list"})).await.unwrap();

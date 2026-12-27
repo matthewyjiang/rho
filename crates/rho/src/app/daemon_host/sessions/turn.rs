@@ -246,9 +246,6 @@ impl TurnTask {
                             message: format!("{error:#}"),
                         })?;
                     }
-                    if !session.may_begin_work() {
-                        return Ok(Ran::Cancelled);
-                    }
                     let environment = session.environment.current();
                     let run = async {
                         match input {
@@ -332,9 +329,6 @@ impl TurnTask {
                         };
                         if matches!(slot, budget::Slot::Budgeted { .. }) {
                             session.take_stricter_mode(runtime).await?;
-                        }
-                        if !session.may_begin_work() {
-                            return Ok(Ran::Cancelled);
                         }
                         // Global settings that changed since the last turn,
                         // or while this one waited for its slot, reach the

@@ -188,10 +188,7 @@ impl Sessions {
                     }
                 }
             }
-            bot::Target::Project(work) => match bot
-                .may_start(deciding.channel, deciding.asker, work)
-                .await
-            {
+            bot::Target::Project(work) => match bot.may_start(deciding.channel, work).await {
                 Err(why @ Refused::FolderAway(_)) if id.is_some() => return Err(not_counted(why)),
                 Err(why) => Ended::Closed(why.to_string()),
                 Ok(()) => match self.open_work(session, work).await {

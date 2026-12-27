@@ -4,10 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    approvals::Work,
     ids::AccountId,
     record::{Channel, Discord},
-    service::Refused,
 };
 use crate::{caller_context::ModeCap, permission::PermissionMode};
 
@@ -104,20 +102,6 @@ impl Discord {
         match asker == self.owner.id {
             true => chosen.0,
             false => chosen.lower(ModeCap(PermissionMode::Auto)).0,
-        }
-    }
-
-    /// Whether `work`, which `asker` wants, may still run in the mode it was
-    /// asked for in.
-    pub(super) fn check_mode(
-        &self,
-        channel: &Channel,
-        asker: AccountId,
-        work: &Work,
-    ) -> Result<(), Refused> {
-        match ModeCap(self.limit(channel, asker)).allows(work.mode) {
-            true => Ok(()),
-            false => Err(Refused::ModeChanged),
         }
     }
 }

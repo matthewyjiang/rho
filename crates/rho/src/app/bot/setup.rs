@@ -447,8 +447,8 @@ impl Bots {
         })
     }
 
-    /// The loosest mode new work from `channel` runs in. What waits keeps the
-    /// mode its question named, and is refused if that is too loose by then.
+    /// The loosest mode new work from `channel` runs in. What was asked for
+    /// keeps the mode its question named.
     pub(crate) fn set_default_mode(
         &self,
         channel: ChannelId,

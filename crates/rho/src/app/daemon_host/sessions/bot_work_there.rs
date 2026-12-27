@@ -11,11 +11,10 @@ use std::time::Duration;
 
 use rho_protocol::{
     self as wire,
-    methods::{SessionCancel, SessionNewQueried, SessionPromptQueried},
+    methods::{SessionNewQueried, SessionPromptQueried},
     BotWorkFor, ClientEnvironment, ClientError, DaemonIdentity, ErrorCode, IdempotencyKey,
-    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionCancelParams,
-    SessionNewParams, SessionNewQuery, SessionPromptParams, SessionPromptQuery, SessionSetup,
-    StreamId,
+    IdleWake, JobState, PromptAuthor, RpcError, SessionAddress, SessionNewParams, SessionNewQuery,
+    SessionPromptParams, SessionPromptQuery, SessionSetup, StreamId,
 };
 
 use super::{
@@ -32,14 +31,13 @@ use crate::{
     app::{
         bot::{
             link_for_work, link_to, refused, said_there, Bots, NoAnswer, NoStart, Refused, There,
-            Told, Work, WorkStop, FOLDER_ELSE,
+            Told, Work, WorkStop,
         },
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
         daemon_http::device_pair::machine_name,
         mesh::{
             children::{ChildStarter, Heard, RemoteChild},
             reach::MeshReach,
-            supervisor::PeerLink,
         },
         pull_requests::unix_ms,
         session_control::{look, Look, WaitResult},
@@ -266,31 +264,9 @@ impl Sessions {
             tokio::select! {
                 () = self.stopping.cancelled() => return WorkEnd::Stopped(WorkStop::Unknown),
                 () = tokio::time::sleep(LOOK_EVERY) => {}
-                () = access_lost(bot, session) => {}
+                () = bot.stop_wanted(session) => {}
             }
         }
-    }
-
-    /// The work of `session` went with its channel: one that waits on `machine`
-    /// for its turn to begin isn't to.
-    async fn call_off(&self, machine: &DaemonIdentity, session: &str) -> Result<Looked, String> {
-        let link = match link_to(&machine.id) {
-            Ok(link) => link,
-            Err(NoAnswer::Unlinked | NoAnswer::TooOld) => {
-                return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
-            }
-            Err(why) => return Err(refused(why, &machine.name).to_string()),
-        };
-        let id = wire::SessionId::new(session);
-        match look(machine.name.clone(), link.clone(), id, /*after*/ None).await {
-            Ok(look) if waits_to_begin(&look) => {
-                cancel_there(&link, session).await?;
-            }
-            Ok(_) => {}
-            Err(error) if error.is_unknown_session() => {}
-            Err(error) => return Err(error.to_string()),
-        }
-        Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
     }
 
     async fn look_there(
@@ -301,8 +277,12 @@ impl Sessions {
         last: &mut LastLook,
     ) -> Result<Looked, String> {
         let Ok(on) = bot.work_of(session) else {
-            return self.call_off(machine, session).await;
+            return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)));
         };
+        // Only before it was sent: see `Bots::stop_work`.
+        if on.stop {
+            return Ok(Looked::Over(WorkEnd::no_longer(&Refused::HadStopped)));
+        }
         let link = match link_to(&machine.id) {
             Ok(link) => link,
             // It never had the task, and it may stay so for good.
@@ -317,83 +297,59 @@ impl Sessions {
         };
         let id = wire::SessionId::new(session);
         let look_from = |cursor| look(machine.name.clone(), link.clone(), id.clone(), cursor);
-        if on.told != Told::Yes {
+        if on.told == Told::Not {
             let look = match look_from(/*cursor*/ None).await {
                 Ok(look) => look,
+                // That Rho restarted before it was told anything.
                 Err(error) if error.is_unknown_session() => {
-                    return match on.told {
-                        // That Rho restarted before it was told anything.
-                        Told::Not => self
-                            .open_work_again(bot, session)
-                            .await
-                            .map(|()| Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
-                            .map_err(|error| error.to_string()),
-                        // It may have run there, and been deleted since.
-                        Told::Sending => Ok(Looked::Over(WorkEnd::Unknown)),
-                        Told::Yes => Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown))),
-                    };
+                    return self
+                        .open_work_again(bot, session)
+                        .await
+                        .map(|()| Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
+                        .map_err(|error| error.to_string());
                 }
                 Err(error) => return Err(error.to_string()),
             };
             if look.person_wrote {
                 return Ok(taken_over(bot, session));
             }
-            if on.told == Told::Sending {
-                if look.at.turn.is_none() {
-                    return Ok(Looked::Over(WorkEnd::Unknown));
-                }
-            } else {
-                if look.at.turn.is_none() {
-                    if let Some(end) = no_longer_there(bot, &on.work, session).await? {
-                        return Ok(Looked::Over(end));
+            let first = bot.first_message(session);
+            // From here on it may run there, whatever this Rho still hears.
+            let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
+            let first = match first {
+                Ok(first) => first,
+                Err(why) => return Ok(Looked::Over(WorkEnd::no_longer(&why))),
+            };
+            let query = first_prompt(session, on.work.mode, first.work);
+            match link.client.request::<SessionPromptQueried>(&query).await {
+                Ok(_) => {}
+                Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
+                    // Its person may have been first by a moment.
+                    let look = look_from(/*cursor*/ None)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    if look.person_wrote {
+                        return Ok(taken_over(bot, session));
                     }
+                    tracing::warn!(session, %error, "a linked machine refused the bot's work");
+                    let why = said_there(machine, &error.message, &machine_name());
+                    return Ok(Looked::Over(WorkEnd::NotStarted(why)));
                 }
-                let first = bot.first_message(session);
-                // From here on it may run there, whatever this Rho still hears.
-                let first = first.and_then(|first| bot.telling_work(session).map(|()| first));
-                let first = match first {
-                    Ok(first) => first,
-                    Err(why) => return Ok(Looked::Over(WorkEnd::no_longer(&why))),
-                };
-                let query = first_prompt(session, on.work.mode, first.work);
-                match link.client.request::<SessionPromptQueried>(&query).await {
-                    Ok(_) => {}
-                    Err(ClientError::Rpc { error, .. }) if cannot_open(&error) => {
-                        // Its person may have been first by a moment.
-                        let look = look_from(/*cursor*/ None)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                        if look.person_wrote {
-                            return Ok(taken_over(bot, session));
-                        }
-                        tracing::warn!(session, %error, "a linked machine refused the bot's work");
-                        let why = said_there(machine, &error.message, &machine_name());
-                        return Ok(Looked::Over(WorkEnd::NotStarted(why)));
-                    }
-                    Err(error) => return Err(error.to_string()),
-                }
+                Err(error) => return Err(error.to_string()),
             }
-            bot.work_began(session);
         }
         let look = match look_from(last.cursor.as_deref()).await {
             Ok(look) => look,
-            Err(error) if error.is_unknown_session() => {
-                return Ok(Looked::Over(WorkEnd::Stopped(WorkStop::Unknown)))
-            }
+            // It may have run there, and been deleted since.
+            Err(error) if error.is_unknown_session() => return Ok(Looked::Over(WorkEnd::Unknown)),
             Err(error) => return Err(error.to_string()),
         };
         if look.person_wrote {
             return Ok(taken_over(bot, session));
         }
-        if let (JobState::Queued, Err(why)) = (look.at.state, bot.still_allowed(session)) {
-            // Work that began goes on, so this one looks at all of it.
-            let whole = look_from(/*cursor*/ None)
-                .await
-                .map_err(|error| error.to_string())?;
-            if waits_to_begin(&whole) {
-                cancel_there(&link, session).await?;
-                return Ok(Looked::Over(WorkEnd::no_longer(&why)));
-            }
+        // The task may have got lost on its way.
+        if look.at.turn.is_none() {
+            return Ok(Looked::Over(WorkEnd::Unknown));
         }
         if let Some(reach) = MeshReach::get() {
             let heard = Heard {
@@ -444,60 +400,6 @@ fn judged(at: &WaitResult, went_on_after: Option<&str>) -> Looked {
 fn taken_over(bot: &Bots, session: &str) -> Looked {
     bot.person_wrote_in(session);
     Looked::Over(WorkEnd::Stopped(WorkStop::Unknown))
-}
-
-/// Whether the first turn of the session waits for others to end, as a `look`
-/// from its start has it.
-fn waits_to_begin(look: &Look) -> bool {
-    look.at.state == JobState::Queued && !look.has_begun
-}
-
-async fn cancel_there(link: &PeerLink, session: &str) -> Result<(), String> {
-    let params = SessionCancelParams {
-        session: wire::SessionId::new(session),
-    };
-    let cancelled = link.client.request::<SessionCancel>(&params).await;
-    cancelled.map(drop).map_err(|error| error.to_string())
-}
-
-/// Resolves once whoever asked for the work of `session` may start none any
-/// more; never if that was so before.
-async fn access_lost(bot: &Bots, session: &str) {
-    if bot.still_allowed(session).is_err() {
-        return std::future::pending().await;
-    }
-    loop {
-        let changed = bot.changed();
-        tokio::pin!(changed);
-        // Before the look, so no change after it is missed.
-        if bot.still_allowed(session).is_err() {
-            return;
-        }
-        changed.await;
-    }
-}
-
-/// The end of `work` of `session`, which has not been told it, if it may not
-/// start any more, by this machine or by the linked one.
-async fn no_longer_there(
-    bot: &Bots,
-    work: &Work,
-    session: &str,
-) -> Result<Option<WorkEnd>, String> {
-    let Some(there) = &work.there else {
-        return Ok(None);
-    };
-    let end = match link_for_work(there, &work.folder, work.mode).await {
-        // Last, as that machine may have taken its time.
-        Ok(_) => match bot.may_still_start(session).await {
-            Ok(()) => return Ok(None),
-            Err(why) => WorkEnd::no_longer(&why),
-        },
-        Err(NoStart::NoAnswer(why)) => return Err(refused(why, &there.machine.name).to_string()),
-        Err(NoStart::FolderElse) => WorkEnd::no_longer(&Refused::Folder(FOLDER_ELSE.to_owned())),
-        Err(NoStart::NotThere(why)) => WorkEnd::NotStarted(format!("{why}.")),
-    };
-    Ok(Some(end))
 }
 
 /// The prompt that tells `session` its work, which that machine words itself.
