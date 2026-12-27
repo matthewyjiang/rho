@@ -39,8 +39,9 @@ pub(crate) struct LostSubagent {
     pub(crate) task: String,
     /// The session it was recorded under, when it had one.
     pub(crate) session: Option<SessionId>,
-    /// It waits for the session's next turn: a client asked that results do,
-    /// or an idle unload left it untold.
+    /// It waits for the session's next turn and wakes nobody: a client asked
+    /// that results do, an idle unload or a turn left it untold, or no
+    /// restart handed it over.
     pub(crate) held: bool,
     pub(crate) end: SubagentEnd,
     /// `None` until read, and for a run whose file is gone.

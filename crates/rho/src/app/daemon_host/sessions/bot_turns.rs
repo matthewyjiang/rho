@@ -417,10 +417,7 @@ impl Sessions {
                 /*limit*/ None,
                 by,
             )? {
-                Entered::Started(turn) => {
-                    self.background_history.prompted(&session.id);
-                    (turn, message, prompt)
-                }
+                Entered::Started(turn) => (turn, message, prompt),
                 Entered::SentAgain(_) | Entered::Queued { .. } | Entered::BehindWakeWait => {
                     return Ok(None)
                 }

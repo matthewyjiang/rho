@@ -77,7 +77,7 @@ async fn a_restart_drains_on_a_budget_of_its_own() {
 // Covers: a restart or an update that ran out of time to close a session
 // hands over the background task it took all the same, one the session had
 // not recorded yet included, so the next daemon wakes the session for it,
-// once. After a plain stop it waits for a prompt.
+// once. After a plain stop it waits for the next turn.
 // Owner: daemon session teardown.
 #[tokio::test]
 async fn a_stop_out_of_time_hands_over_the_background_work() {
@@ -123,7 +123,6 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
         let woken = next.sessions_with_lost_tasks();
         let inbox = next.lost(&session.id);
         let has_waking = inbox.has_waking();
-        next.prompted(&session.id);
         let mut batch = inbox.take();
         let told = batch.processes().len();
         inbox.commit(&mut batch);
@@ -134,7 +133,6 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
         }
         .conversation_saved();
         let later = BackgroundHistory::open(home.path());
-        later.prompted(&session.id);
         let told_later = later.lost(&session.id).take().processes().len();
 
         assert_eq!(

@@ -30,10 +30,10 @@ fn subagent(held: bool) -> LostWork {
     }))
 }
 
-// Covers: a lost task or subagent wakes only a session that may be woken; a
-// lost service, and work whose results a client held for the next turn, wake
-// none; what a turn took and never read waits again, and what it read is
-// told once the conversation is saved with it, and once.
+// Covers: a lost task or subagent wakes its session; a lost service, and work
+// held for the next turn, wake none; what a turn took and never read waits
+// again, and what it read is told once the conversation is saved with it, and
+// once.
 // Owner: lost work inbox.
 #[test]
 fn a_lost_task_wakes_once_and_waits_until_a_turn_read_it() {
@@ -59,11 +59,9 @@ fn a_lost_task_wakes_once_and_waits_until_a_turn_read_it() {
         });
         let look = || {
             let told = told.lock().unwrap().len();
-            (inbox.wakes(), inbox.has_any(), told)
+            (inbox.has_waking(), inbox.has_any(), told)
         };
 
-        let asleep = look();
-        inbox.set_may_wake(true);
         let waiting = look();
         let mut unread = inbox.take();
         inbox.restore(&mut unread);
@@ -74,9 +72,8 @@ fn a_lost_task_wakes_once_and_waits_until_a_turn_read_it() {
         inbox.conversation_saved();
 
         assert_eq!(
-            [asleep, waiting, restored, read, look()],
+            [waiting, restored, read, look()],
             [
-                (false, true, 0),
                 (wakes, true, 0),
                 (wakes, true, 0),
                 (false, false, 0),

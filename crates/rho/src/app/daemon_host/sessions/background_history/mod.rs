@@ -180,13 +180,7 @@ impl BackgroundHistory {
             .map_err(io::Error::from)
             .and_then(|bytes| write_bytes_atomically(&path, &bytes));
         if let Err(error) = saved {
-            tracing::warn!(%error, "background work will wait for a prompt after restart");
-        }
-    }
-
-    pub(super) fn prompted(&self, session: &SessionId) {
-        if let Some(inbox) = self.0.lost().get(session) {
-            inbox.prompted();
+            tracing::warn!(%error, "background work will wait for the next turn after restart");
         }
     }
 
@@ -288,14 +282,11 @@ impl Shared {
             let history = Arc::downgrade(self);
             let told_to = session.clone();
             let handoff = self.handoff.get(session).map_or(&[][..], Vec::as_slice);
-            let (ready, deferred) = record.recover(handoff);
-            let inbox = LostInbox::new(ready, move |told| {
+            LostInbox::new(record.recover(handoff), move |told| {
                 if let Some(history) = history.upgrade() {
                     history.update_logged(&told_to, |record| record.tell(told));
                 }
-            });
-            inbox.defer_until_prompt(deferred);
-            inbox
+            })
         })
     }
 

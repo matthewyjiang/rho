@@ -443,21 +443,18 @@ impl Record {
             .collect()
     }
 
-    pub(super) fn recover(&self, handoff: &[WorkId]) -> (Vec<LostWork>, Vec<LostWork>) {
-        let mut ready = Vec::new();
-        let mut deferred = Vec::new();
-        for entry in self.ended.iter().chain(&self.running) {
-            if let Some(work) = entry.untold_work() {
-                if entry.untold.is_some_and(|end| end.kind == LostKind::Task)
-                    && !handoff.contains(&entry.id())
-                {
-                    deferred.push(work);
-                } else {
-                    ready.push(work);
-                }
+    /// What an earlier daemon left untold. Only what is in its `handoff` may
+    /// wake the session; the rest is held for the next turn.
+    pub(super) fn recover(&self, handoff: &[WorkId]) -> Vec<LostWork> {
+        let entries = self.ended.iter().chain(&self.running);
+        let untold = entries.filter_map(|entry| {
+            let mut work = entry.untold_work()?;
+            if !handoff.contains(&entry.id()) {
+                work.set_held(true);
             }
-        }
-        (ready, deferred)
+            Some(work)
+        });
+        untold.collect()
     }
 
     #[cfg(test)]

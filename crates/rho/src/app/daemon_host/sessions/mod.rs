@@ -637,6 +637,12 @@ impl LoadedSession {
     /// tells it then (see [`peer_wake`]).
     fn end_turn(&self, turn: rho_protocol::TurnId, outcome: Option<TurnOutcome>, end: TurnEnd) {
         self.report_background();
+        // Lost work this turn left, as a cancelled one does, starts no turn.
+        // Not held as the turn starts: a delivery turn that finds no waking
+        // result then skips itself (see `run_daemon_turn`).
+        if let Some(lost) = self.background.lost_work() {
+            lost.set_held(true);
+        }
         // Before the job says it ended, which lets a trigger's next run start.
         self.background.tell_triggers(&turn, &end);
         // First, so a client that hears of the end has the count that stays.
@@ -854,7 +860,7 @@ impl Sessions {
         entry.forget_begun_messages(&self.jobs, job.job());
         entry.feed.seed_spend(spend);
         // Before its idle watcher starts.
-        self.let_lost_wake(&entry).await;
+        self.hold_lost_if_through(&entry).await;
         let cap = job.job().grant.scope.max_mode;
         let seeded = self.seed_choice(&entry, cap).await;
         match first {

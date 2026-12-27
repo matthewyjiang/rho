@@ -286,7 +286,7 @@ impl AwaitedWork {
             .as_ref()
             .is_some_and(PullRequestInbox::has_news)
             || self.triggers.as_ref().is_some_and(TriggerInbox::has_runs)
-            || self.lost_work.as_ref().is_some_and(LostInbox::wakes)
+            || self.lost_work.as_ref().is_some_and(LostInbox::has_waking)
     }
 
     /// Whether a result of the session's own processes, workflow runs,
