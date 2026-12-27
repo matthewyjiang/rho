@@ -287,7 +287,7 @@ impl Bots {
     ) -> Result<Option<AskedTurn>, Refused> {
         let api = self.api().await?;
         let place = ask.thread.unwrap_or(channel);
-        let (me, avatars, read, channel_name, role, my_name) = {
+        let (me, owner, avatars, read, channel_name, role, my_name) = {
             let state = self.state();
             let discord = state.record.discord()?;
             let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;
@@ -302,6 +302,7 @@ impl Bots {
             let my_name = state.record.name()?.to_owned();
             (
                 discord.account,
+                discord.owner.id,
                 avatars,
                 read,
                 added.name.clone(),
@@ -329,7 +330,15 @@ impl Bots {
             }
         };
         let mut files = Files::new(&api);
-        let asked = Asked::read(&mut files, &message, me, &avatars, ask.thread.is_some()).await;
+        let asked = Asked::read(
+            &mut files,
+            &message,
+            me,
+            owner,
+            &avatars,
+            ask.thread.is_some(),
+        )
+        .await;
         if let Some(to) = &message.referenced_message {
             // Before those of the backlog, which can use up the limit.
             for image in to.attachments.iter().filter(|file| file.is_image()) {
@@ -341,7 +350,8 @@ impl Bots {
             after: read.unwrap_or(MessageId(0)),
             ask: ask.message,
         };
-        let mut backlog = Backlog::read(&mut files, &span, me, avatars, asked.bytes()).await?;
+        let mut backlog =
+            Backlog::read(&mut files, &span, me, owner, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&mut files, to, me).await;
         }
