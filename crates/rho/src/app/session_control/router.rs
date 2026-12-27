@@ -25,8 +25,9 @@
 use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
-    methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError,
-    JobState, SessionAddress, SessionId,
+    methods::{JobListQueried, Method},
+    ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError, JobListQuery, JobState,
+    JobSummary, SessionAddress, SessionId,
 };
 
 use super::{
@@ -176,6 +177,25 @@ impl Reached<'_> {
             Self::Local(_) => self.request::<M>(params).await,
             Self::Peer { .. } => unless_ending(self.request::<M>(params)).await,
         }
+    }
+
+    /// The jobs that write one of `sessions`. An older daemon answers with
+    /// others too.
+    pub(super) async fn jobs_of(
+        &self,
+        sessions: impl Into<Vec<SessionId>>,
+    ) -> Result<Vec<JobSummary>, ControlError> {
+        let sessions = sessions.into();
+        if sessions.is_empty() {
+            // Refused once the daemon ends, as its list would be.
+            return tokio::select! {
+                biased;
+                () = crate::daemon::ending_here() => Err(ControlError::Stopping),
+                () = std::future::ready(()) => Ok(Vec::new()),
+            };
+        }
+        let query = JobListQuery::of_sessions(sessions);
+        Ok(self.read::<JobListQueried>(&query).await?.jobs)
     }
 
     /// Sends `M`, waiting on a linked machine for as long as its link

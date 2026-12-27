@@ -11979,7 +11979,7 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
       "properties": {
         "counts_turn_time": {
           "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
@@ -11999,6 +11999,13 @@
         "follow": {
           "description": "Subscribe this connection to [`JOB_CHANGED`] for the jobs the\nanswer lists, replacing an earlier follow, until the connection\nends.",
           "type": "boolean"
+        },
+        "sessions": {
+          "description": "List only the jobs that write one of these sessions; empty for every\njob. Not read with `follow`. An older daemon lists every job, so look\nfor the session's own in the answer.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "type": "object"

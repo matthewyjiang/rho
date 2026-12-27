@@ -662,7 +662,7 @@ protocol! {
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
-        // NEXT_MAJOR(rho-protocol): add follow, finished and counts_turn_time to JobListParams and remove JobListQuery and JobListQueried.
+        // NEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
