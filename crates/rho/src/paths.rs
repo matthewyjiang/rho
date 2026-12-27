@@ -185,14 +185,17 @@ pub(crate) fn same(left: &Path, right: &Path) -> bool {
 
 /// `path` on the plain drive its verbatim prefix names, for comparing and
 /// not for opening: unlike [`without_verbatim_prefix`] this drops the prefix
-/// from a path only the prefix makes valid.
+/// from a path only the prefix makes valid. Where paths have no drives, a
+/// linked Windows machine's is written with `/`, its drive in upper case.
 fn comparable(path: &Path) -> PathBuf {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         // Only Windows reads a prefix: elsewhere this is a linked machine's
         // path, which would read as one name.
-        if starts_at_a_drive(path) {
-            let mut slashed = path.to_string_lossy().replace('\\', "/");
+        let written = path.to_string_lossy();
+        let plain = written.strip_prefix(r"\\?\").unwrap_or(&written);
+        if starts_at_a_drive(Path::new(plain)) {
+            let mut slashed = plain.replace('\\', "/");
             slashed[..1].make_ascii_uppercase();
             return PathBuf::from(slashed);
         }
@@ -777,8 +780,16 @@ mod tests {
 
         let within = |path: &str| is_within(Path::new(path), Path::new("c:/src"));
         assert_eq!(
-            [r"C:\src", r"C:\src\app", r"C:\srcs", r"D:\src", "/src"].map(within),
-            [true, true, false, false, false]
+            [
+                r"C:\src",
+                r"C:\src\app",
+                r"\\?\C:\src\aux",
+                r"C:\srcs",
+                r"D:\src",
+                "/src",
+            ]
+            .map(within),
+            [true, true, true, false, false, false]
         );
     }
 

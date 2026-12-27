@@ -101,8 +101,8 @@ pub(crate) enum Workspaces {
 
 impl Workspaces {
     /// Whether `workspace`, a canonical path, is one the grant reaches,
-    /// however each canonicalize wrote it: on Windows a root and a
-    /// workspace may differ by the verbatim prefix alone.
+    /// however each is written: a Windows root and workspace, here or on a
+    /// linked machine, may differ by the verbatim prefix or by separators.
     pub(crate) fn allows(&self, workspace: &std::path::Path) -> bool {
         match self {
             Self::Any => true,
