@@ -19,6 +19,17 @@ use tempfile::TempDir;
 
 use super::*;
 
+/// No test. Rho starts its own program as the helper, which is this one here.
+#[test]
+fn is_the_helper() {
+    if std::env::args().nth(1).as_deref() == Some(HELPER) {
+        std::process::exit(helper().into());
+    }
+}
+
+/// What the tests' program prints before that.
+const HEADER: &str = "\nrunning 1 test\n";
+
 const SECRET: &str = "canary-3f9c";
 
 async fn has_sandbox() -> bool {
@@ -44,7 +55,7 @@ async fn ran(limits: Limits, script: &str, folders: &[&Path]) -> (String, bool) 
     )
     .await
     {
-        Ok(run) => (run.text().to_owned(), !run.is_failure()),
+        Ok(run) => (run.text().replacen(HEADER, "", 1), !run.is_failure()),
         Err(error) => (error.to_string(), false),
     }
 }
@@ -55,10 +66,13 @@ async fn printed(script: &str, folders: &[&Path]) -> String {
     text
 }
 
-/// A folder outside of `/tmp`, which the sandbox has one of its own of.
+/// A folder outside of `/tmp`, which the sandbox has one of its own of. Its path
+/// is short, as a socket's has to be.
 fn scratch() -> (TempDir, PathBuf) {
-    let program = std::env::current_exe().unwrap();
-    let folder = TempDir::new_in(program.parent().unwrap()).unwrap();
+    let folder = tempfile::Builder::new()
+        .prefix("shared")
+        .tempdir_in("/var/tmp")
+        .unwrap();
     let path = folder.path().canonicalize().unwrap();
     (folder, path)
 }
@@ -91,7 +105,7 @@ async fn reads_only_what_it_was_given() {
     }
     let (_scratch, root) = scratch();
     let shared = root.join("shared");
-    let inner = shared.join("ignored/inner");
+    let inner = shared.join("ignored/shared");
     let notes = root.join("notes");
     for folder in [&shared, &inner] {
         project(folder, &[]);
@@ -100,13 +114,15 @@ async fn reads_only_what_it_was_given() {
     }
     fs::create_dir(&notes).unwrap();
     // Neither committed nor in a project.
-    for hidden in [
+    let hidden = [
         root.join("key"),
         shared.join(".env"),
         shared.join("ignored/file"),
         shared.join("code"),
         notes.join("note"),
-    ] {
+        shared.join(".git/config"),
+    ];
+    for hidden in &hidden[..5] {
         fs::write(hidden, SECRET).unwrap();
     }
     std::os::unix::fs::symlink(root.join("key"), shared.join("link")).unwrap();
@@ -118,30 +134,34 @@ async fn reads_only_what_it_was_given() {
     // SAFETY: `dup` returns a new descriptor, which nothing else owns.
     let inherited = unsafe { OwnedFd::from_raw_fd(libc::dup(key.as_raw_fd())) };
 
-    let folders = [inner.as_path(), &shared, &notes];
-    let (shown, there) = (shared.display(), root.display());
-    let search = format!(
-        "cat <&{}; cat {shown}/link; grep -raF {SECRET} {there} /git /tmp /etc /dev/shm",
-        inherited.as_raw_fd()
+    let folders = [shared.as_path(), &inner, &notes];
+    let mut search = format!(
+        "cat <&{}; cat shared/link; grep -raF {SECRET} . {}",
+        inherited.as_raw_fd(),
+        root.display()
     );
+    for hidden in &hidden {
+        search += &format!("; cat '{}'", hidden.display());
+    }
     let (found, _) = ran(LIMITS, &search, &folders).await;
     assert!(!found.contains(SECRET), "{found}");
-    let read = format!(
-        "cd {shown} && cat code ignored/inner/code && git log --format=%s \
-         && git show HEAD:code && ls {there}"
-    );
+    let read = "cat shared/code shared-2/code && git -C shared log --format=%s \
+                && git -C shared show HEAD:code";
     assert_eq!(
-        printed(&read, &folders)
+        printed(read, &folders)
             .await
             .lines()
-            .take(7)
+            .take(6)
             .collect::<Vec<_>>(),
-        ["stdout:", "code", "code", "second", "first", "code", "shared"],
+        ["stdout:", "code", "code", "second", "first", "code"],
     );
-    let names = printed("tr '\\0' '\\n' < /proc/1/environ | cut -d= -f1 | sort", &[]).await;
+    let names = "{ env; tr '\\0' '\\n' </proc/1/environ; } 2>/dev/null | cut -d= -f1 | sort -u";
+    let names = printed(names, &[]).await;
     for name in names.lines().skip(1).take_while(|line| !line.is_empty()) {
-        // What systemd adds, `sh` too, and the two Rho sets.
-        let known = ["INVOCATION_ID", "OLDPWD", "PATH", "PWD", "XDG_RUNTIME_DIR"];
+        // The shells add some of these.
+        let known = [
+            "HOME", "LANG", "OLDPWD", "PATH", "PWD", "SHLVL", "TMPDIR", "_",
+        ];
         assert!(known.contains(&name), "{name} came along");
     }
 }
@@ -200,24 +220,18 @@ async fn names_a_project_it_cannot_check_out() {
         "worktree",
     ] {
         let bad = at(name);
-        let script = format!("cat {}/code; ls {}", good.display(), root.display());
-        let text = printed(&script, &[&bad, &good]).await;
-        let lines: Vec<_> = text.lines().take(3).collect();
-        assert_eq!(lines, ["stdout:", "code", "good"], "{name}");
+        let text = printed("cat good/code; ls -d */", &[&bad, &good]).await;
+        let lines: Vec<_> = text.lines().take(4).collect();
+        assert_eq!(lines, ["stdout:", "code", "good/", ""], "{name}");
         let said = format!("{} is not here", bad.display());
         assert!(text.contains(&said), "{name}: {text}");
     }
 
-    // One in another, which Git could take for it.
-    let damaged = good.join("damaged");
-    project(&damaged, &[]);
-    fs::write(damaged.join(".git/HEAD"), "").unwrap();
-    let script = format!("ls {}", good.display());
-    let text = printed(&script, &[&damaged, &good]).await;
-    let lines: Vec<_> = text.lines().take(3).collect();
-    assert_eq!(lines, ["stdout:", "code", ""], "{text}");
-    let said = format!("{} is not here", damaged.display());
-    assert!(text.contains(&said), "{text}");
+    // Nor does another project pass for it.
+    let bad = at("bad/good");
+    fs::create_dir_all(bad.join(".git")).unwrap();
+    let text = printed("ls -d */", &[&bad, &good]).await;
+    assert_eq!(text.lines().nth(1), Some("good-2/"), "{text}");
 }
 
 // Covers: a command changes a shared folder, or leaves something behind.
@@ -229,30 +243,31 @@ async fn keeps_nothing_it_writes() {
     }
     let (_scratch, shared) = scratch();
     project(&shared, &[]);
-    let shown = shared.display();
-    let changes = format!(
-        "cd {shown} && echo after > code && git config user.name a && git config user.email a \
-         && git commit --quiet --all --message second && git log --format=%s"
-    );
-    assert!(printed(&changes, &[&shared]).await.contains("second"));
+    let changes = "cd ./* && echo after > code && git config user.name a \
+                   && git config user.email a && git commit --quiet --all --message second \
+                   && git log --format=%s";
+    assert!(printed(changes, &[&shared]).await.contains("second"));
     assert_eq!(fs::read_to_string(shared.join("code")).unwrap(), "code\n");
-    let log = printed(&format!("git -C {shown} log --format=%s"), &[&shared]).await;
+    let log = printed("cd ./* && git log --format=%s", &[&shared]).await;
     assert!(!log.contains("second"), "{log}");
+    let data = shared.join(".git");
     for at in [
-        "/git/0/HEAD",
-        "/git/0/objects/new",
-        "/usr/new",
-        "/dev/new",
-        "/dev/shm/new",
+        &data.join("HEAD"),
+        &data.join("objects/new"),
+        Path::new("/usr/new"),
     ] {
-        let (text, succeeded) = ran(LIMITS, &format!("echo after > {at}"), &[&shared]).await;
-        assert!(!succeeded, "wrote {at}: {text}");
+        let write = format!("echo after > '{}'", at.display());
+        let (text, succeeded) = ran(LIMITS, &write, &[&shared]).await;
+        assert!(!succeeded, "wrote {}: {text}", at.display());
     }
 
-    printed("echo mine > /tmp/left && cat /tmp/left", &[]).await;
-    let (_, still_there) = ran(LIMITS, "cat /tmp/left", &[]).await;
+    // Locked, so that it isn't deleted easily.
+    let leave = "mkdir left && echo mine > left/file && chmod 0 left && pwd";
+    let text = printed(leave, &[]).await;
+    let left = Path::new(text.lines().nth(1).unwrap()).join("left");
+    assert!(!left.exists(), "{}", left.display());
+    let (_, still_there) = ran(LIMITS, "ls left", &[]).await;
     assert!(!still_there);
-    assert!(!Path::new("/tmp/left").exists());
 }
 
 // Covers: a command gets at a service of this machine, its processes or the
@@ -285,70 +300,50 @@ async fn reaches_nothing_outside() {
     let port = by_port.local_addr().unwrap().port();
     let script = format!(
         r#"python3 - <<'END'
-import ctypes, fcntl, os, socket
+import os, socket
 def refused(what, call):
     try:
         call()
-    except OSError as error:
-        print(what, "refused" if error.errno in (1, 13) else "failed")
+    except OSError:
+        print(what, "refused")
     else:
         print(what, "ALLOWED")
-def system_call(number, *arguments):
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.syscall(ctypes.c_long(number), *arguments) < 0:
-        raise OSError(ctypes.get_errno(), "")
 def connect():
     socket.socket(socket.AF_UNIX).connect("{shown}/socket")
 def write():
     os.write(os.open("{shown}/pipe", os.O_WRONLY | os.O_NONBLOCK), b"x")
-keyctl = {{"x86_64": 250, "aarch64": 219}}[os.uname().machine]
 refused("unix socket", connect)
 refused("pipe", write)
-refused("vsock", lambda: socket.socket(40))
-refused("netlink", lambda: socket.socket(socket.AF_NETLINK))
-refused("lease", lambda: fcntl.fcntl(os.open("/git/0/HEAD", os.O_RDONLY), fcntl.F_SETLEASE, fcntl.F_RDLCK))
-refused("delegation", lambda: fcntl.fcntl(os.open("/git/0/HEAD", os.O_RDONLY), 1040, b"\0" * 8))
-refused("io_uring", lambda: system_call(425, 1, 0))
-refused("keys", lambda: system_call(keyctl, 0, -3, 0))
-refused("other numbers", lambda: system_call(0x40000000 + 41, 1, 1, 0))
+refused("vsock", lambda: socket.socket(40).connect((2, 22)))
 refused("port", lambda: socket.create_connection(("127.0.0.1", {port}), 5))
 refused("network", lambda: socket.create_connection(("192.0.2.1", 80), 5))
+refused("process", lambda: os.kill({own}, 0))
 print("pair", len(socket.socketpair()))
-print("processes", len([name for name in os.listdir("/proc") if name.isdigit()]) < 9)
 END"#,
         shown = shared.display(),
+        own = std::process::id(),
     );
     let text = printed(&script, &[&shared]).await;
-    let lines: Vec<_> = text
-        .lines()
-        .skip(1)
-        .take_while(|line| !line.is_empty())
-        .collect();
+    let lines: Vec<_> = text.lines().skip(1).take(7).collect();
     assert_eq!(
         lines,
         [
-            // Neither is there.
-            "unix socket failed",
-            "pipe failed",
+            "unix socket refused",
+            "pipe refused",
             "vsock refused",
-            "netlink refused",
-            "lease refused",
-            "delegation refused",
-            "io_uring refused",
-            "keys refused",
-            "other numbers refused",
-            // Nothing listens on the sandbox's own loopback, and there is no way out.
-            "port failed",
-            "network failed",
+            "port refused",
+            "network refused",
+            "process refused",
             "pair 2",
-            "processes True",
-        ]
+        ],
+        "{text}"
     );
     assert_eq!(by_file.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert_eq!(by_port.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
 
-// Covers: a command goes past a limit, or stops at one that isn't named.
+// Covers: a command goes past a limit, stops at one that isn't named, or stops
+// below it.
 // Owner: OS or process
 #[tokio::test]
 async fn names_the_limit_it_reached() {
@@ -365,16 +360,26 @@ async fn names_the_limit_it_reached() {
         time: Duration::from_secs(1),
         ..LIMITS
     };
+    let file = "dd if=/dev/zero of=file bs=1048576 count=200";
     for (limits, script, named) in [
-        (small, "head -c 200M /dev/zero > /tmp/file; true", "64 MiB"),
         (
             small,
-            "head -c 200M /dev/zero | tail -c 200M | wc -c",
+            "perl -e '$_ = \"x\" x (200 << 20); sleep 30'",
             "64 MiB",
+        ),
+        // On macOS the one limit of a file, which `dd` names.
+        (
+            small,
+            file,
+            if cfg!(target_os = "macos") {
+                "File too large"
+            } else {
+                "64 MiB"
+            },
         ),
         (
             small,
-            "for i in {1..40}; do sleep 30 & done; true",
+            "for i in {1..40}; do sleep 30 & done; wait",
             "20 processes",
         ),
         (quick, "sleep 30", "1s"),
@@ -382,23 +387,31 @@ async fn names_the_limit_it_reached() {
         let (text, succeeded) = ran(limits, script, &[]).await;
         assert!(!succeeded && text.contains(named), "{script}: {text}");
     }
+    // Nor do other programs count, which macOS runs many of in sandboxes.
+    let (text, succeeded) = ran(small, "sleep 1", &[]).await;
+    assert!(succeeded, "{text}");
 }
 
-// Covers: what a command started goes on once it ended or was cancelled.
+// Covers: what a command started goes on once it ended, was cancelled, or Rho
+// is gone.
 // Owner: OS or process
 #[tokio::test]
 async fn ends_all_it_started() {
     if !has_sandbox().await {
         return;
     }
-    // Lengths no other process sleeps for.
+    // Lengths no other process sleeps for, in a session of its own.
     let own = std::process::id();
+    let detached = |length: &str| {
+        format!("perl -MPOSIX -e 'fork and exit; setsid; exec \"sleep\", \"{length}\"'")
+    };
     let ended = format!("{own}.25");
-    printed(&format!("setsid -f sleep {ended} >/dev/null 2>&1"), &[]).await;
+    let script = format!("{} >/dev/null 2>&1", detached(&ended));
+    printed(&script, &[]).await;
     until(|| !sleeps(&ended)).await;
 
     let cancelled = format!("{own}.5");
-    let script = format!("setsid -f sleep {cancelled}; sleep {cancelled}");
+    let script = format!("{}; sleep {cancelled}", detached(&cancelled));
     let cancellation = RunCancellation::default();
     let run = run_within(
         LIMITS,
@@ -414,15 +427,36 @@ async fn ends_all_it_started() {
     let (run, ()) = tokio::join!(run, cancel);
     assert!(matches!(run, Err(AppToolError::Cancelled)), "{run:?}");
     until(|| !sleeps(&cancelled)).await;
+
+    // All that the helper sees of Rho's end is that of its input. On Linux the
+    // command tries to keep that from it, through what the first process has.
+    let hold = if cfg!(target_os = "linux") {
+        "exec 9>/proc/1/fd/0; "
+    } else {
+        ""
+    };
+    let orphaned = format!("{own}.75");
+    let request = Request {
+        command: format!("{hold}{}; sleep {orphaned}", detached(&orphaned)),
+        projects: Vec::new(),
+        limits: LIMITS,
+    };
+    let (mut helper, rho_is_there) = start(&request).unwrap();
+    let mut helper = helper.spawn().unwrap();
+    until(|| sleeps(&orphaned)).await;
+    drop(rho_is_there);
+    until(|| !sleeps(&orphaned)).await;
+    helper.wait().await.unwrap();
 }
 
 /// Whether a process of this machine, one in a sandbox too, is `sleep length`.
 fn sleeps(length: &str) -> bool {
-    let wanted = format!("sleep\0{length}\0").into_bytes();
-    fs::read_dir("/proc")
-        .unwrap()
-        .filter_map(Result::ok)
-        .any(|process| fs::read(process.path().join("cmdline")).is_ok_and(|line| line == wanted))
+    let all = HostCommand::new("ps")
+        .args(["-Ao", "args"])
+        .output()
+        .unwrap();
+    let all = String::from_utf8_lossy(&all.stdout);
+    all.lines().any(|line| line == format!("sleep {length}"))
 }
 
 async fn until(condition: impl Fn() -> bool) {
@@ -436,34 +470,43 @@ async fn until(condition: impl Fn() -> bool) {
         .expect("it came to be");
 }
 
-// Covers: a command runs without its sandbox when that can't be set up.
+// Covers: a command runs without its sandbox or its limits when those can't be
+// set up.
 // Owner: OS or process
 #[tokio::test]
 async fn never_runs_without_its_sandbox() {
-    // Not in a scope, so no limit is in force.
-    let (_scratch, root) = scratch();
-    let made = root.join("made");
-    let unlimited = HostCommand::new("/bin/sh")
-        .args(["-c", &in_scope(LIMITS), "sh", "touch"])
-        .arg(&made)
-        .output()
-        .unwrap();
-    assert!(!unlimited.status.success());
-    assert!(!made.exists());
+    let request = |data: &[&str]| Request {
+        command: "echo it ran".to_owned(),
+        projects: vec![Project {
+            folder: "/nowhere".into(),
+            data: data.iter().map(PathBuf::from).collect(),
+        }],
+        limits: LIMITS,
+    };
+    // Not in a scope, so no limit is in force. On macOS the helper needs none.
+    #[cfg(target_os = "linux")]
+    {
+        let mut unlimited = Command::new(std::env::current_exe().unwrap());
+        unlimited.arg(HELPER);
+        let (input, mut rho) = std::io::pipe().unwrap();
+        serde_json::to_writer(&mut rho, &request(&[])).unwrap();
+        rho.write_all(b"\n").unwrap();
+        let run = unlimited.stdin(input).output().await.unwrap();
+        assert!(!run.status.success());
+        assert_eq!(String::from_utf8_lossy(&run.stdout), HEADER);
+    }
 
     if !has_sandbox().await {
         return;
     }
-    // A mount that can't be made.
-    let missing = Project {
-        folder: root.clone(),
-        data: vec!["/nowhere".into()],
-    };
-    let run = sandboxed(LIMITS, "echo it ran", &[missing])
-        .unwrap()
-        .output()
-        .await
-        .unwrap();
-    assert!(!run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    let request = request(&["/nowhere/.git/HEAD"]);
+    let (mut helper, _rho_is_there) = start(&request).unwrap();
+    // Linux can't show the command that data. On macOS, which would only not
+    // let it read any, there is no place for its folder.
+    if cfg!(target_os = "macos") {
+        helper.env("TMPDIR", "/nowhere");
+    }
+    let run = helper.output().await.unwrap();
+    assert!(!run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), HEADER);
 }

@@ -1,25 +1,23 @@
 //! Runs a command where it can't harm or read the machine: offline, with
-//! nothing of the disk but the system's programs and the Git data of the
-//! projects it is given, read-only, and with no way to keep what it writes.
-//! Linux only.
+//! nothing of the disk but the system's programs and settings and the Git data
+//! of the projects it is given, read-only, and with no way to keep what it
+//! writes. On Linux and macOS.
 //!
 //! It never sees a project's folder, where ignored files, changes and sockets
-//! are. `checkout.sh` makes it a checkout of its own instead, in memory.
+//! are. `checkout.sh` makes it a checkout of its own instead.
 //!
-//! Three programs hold it, and none of them is weakened when it can't do its
-//! part: the command doesn't start then, and the result says why.
-//!
-//! - `systemd-run` puts all of it in a scope of its own, which limits its
-//!   memory and tasks, and ends it should Rho be gone.
-//! - A few lines of `sh` in that scope check that the limits hold, start
-//!   `bwrap`, and name a limit that was hit. They run outside of the sandbox.
-//! - `bwrap` builds the sandbox: namespaces of its own for files, processes,
-//!   users and the network, and the system calls [`filter`] refuses.
+//! Rho starts itself again as [`helper`], which has Microsoft's MXC build the
+//! sandbox, with `bwrap` or Seatbelt, and holds the limits MXC has none for.
+//! It ends all the command started once Rho cancels it or is gone. Where any
+//! of it can't do its part, the command doesn't start, and the result says why.
 //!
 //! What a command may see is the caller's to decide, and nobody is asked
 //! before one runs.
 
-mod filter;
+mod helper;
+#[cfg_attr(target_os = "linux", path = "sandbox/limits_linux.rs")]
+#[cfg_attr(target_os = "macos", path = "sandbox/limits_macos.rs")]
+mod limits;
 
 use std::{
     io::Write,
@@ -32,8 +30,10 @@ use rho_sdk::{
     tool::{OperationKind, ToolError, ToolMetadata, ToolOutput},
     ProcessOutputLimits,
 };
+use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
+pub use self::helper::helper;
 use crate::{
     bash::ProcessGroupGuard,
     sdk_support::map_app_error,
@@ -45,12 +45,13 @@ use crate::{
 /// What a command may use. The heaviest job tried, which downloaded Node and
 /// installed two npm packages, took 4 s, 517 MiB with its files, and 15
 /// tasks; a whole clone of rho 6.5 s.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 struct Limits {
     time: Duration,
-    /// Also for what it writes, which is all in memory.
+    /// On Linux what it writes counts too. On macOS, where that is on the disk,
+    /// each file can be as large.
     memory_mib: u64,
-    /// Processes and threads at once.
+    /// Processes at once, on Linux with their threads.
     tasks: u32,
 }
 
@@ -66,19 +67,25 @@ const LIMITS: Limits = Limits {
     tasks: 512,
 };
 
-/// How much longer than Rho systemd waits before it ends a command, which it
-/// has to only if Rho is gone.
-const GRACE: Duration = Duration::from_secs(10);
+/// The argument by which Rho's own program knows that it is to be the [`helper`].
+#[cfg(not(test))]
+pub const HELPER: &str = "__sandbox";
+/// The tests' program runs the test of this name.
+#[cfg(test)]
+pub const HELPER: &str = "sandbox::tests::is_the_helper";
 
-/// How long the sandbox may take to run nothing. It took 85 ms at the most
-/// in 40 runs, so one that takes this long doesn't work.
+/// How long the sandbox may take to run nothing. It took 115 ms at the
+/// most in 80 runs, so one that takes this long doesn't work.
 const LONGEST_CHECK: Duration = Duration::from_secs(10);
 
-/// Runs `command` with `bash` in a sandbox, in its `/tmp`. Those of `folders`
-/// that are Git projects are there at their own paths, as they were last
+/// Runs `command` with `bash` in a sandbox, in an empty folder. Those of
+/// `folders` that are Git projects are in it by their names, as they were last
 /// committed. It can read all else in their Git data too, but not Git's
 /// settings, which can hold passwords. One that can't be checked out is not
 /// there, and the output says so. `folders` are absolute and resolved.
+///
+/// The program that calls this has to run [`helper`] when its first argument
+/// is [`HELPER`].
 ///
 /// # Errors
 ///
@@ -119,8 +126,8 @@ pub async fn unavailable() -> Option<String> {
     match checked {
         Ok(run) if !run.is_failure() => None,
         Ok(run) => {
-            let said = run.data().map(|outcome| outcome.stderr.trim());
-            let why = said.filter(|said| !said.is_empty());
+            // The last line is the helper's. `bwrap` may have said more before.
+            let why = run.data().and_then(|ran| ran.stderr.trim().lines().last());
             Some(why.unwrap_or(run.text().trim()).to_owned())
         }
         Err(error) => Some(error.to_string()),
@@ -137,23 +144,77 @@ async fn run_within(
     let projects = tokio::task::spawn_blocking(move || projects(folders))
         .await
         .map_err(not_run)?;
-    let command = sandboxed(limits, command, &projects)?;
+    let request = Request {
+        command: command.to_owned(),
+        projects,
+        limits,
+    };
+    let (helper, rho_is_there) = start(&request)?;
     let output = ProcessOutputLimits::new(max_output_bytes, Some(limits.time));
-    shell_process::run_command::<ProcessGroupGuard>(
-        command,
+    let ran = shell_process::run_command::<ProcessGroupGuard>(
+        helper,
         &output,
         cancellation.clone(),
         &mut |_| {},
         /*hand_over*/ None,
     )
-    .await
+    .await;
+    drop(rho_is_there);
+    ran
+}
+
+/// The helper for `request`, ready to start. It ends the command once what
+/// comes with it is dropped, as it is when Rho ends.
+fn start(request: &Request) -> Result<(Command, impl Sized), AppToolError> {
+    let mut line = serde_json::to_vec(request).map_err(not_run)?;
+    line.push(b'\n');
+    let (input, mut rho) = std::io::pipe()?;
+    // Rho's own program, also once an upgrade replaced its file.
+    let program = if cfg!(target_os = "linux") {
+        format!("/proc/{}/exe", std::process::id()).into()
+    } else {
+        std::env::current_exe()?
+    };
+    let mut helper = limits::shell(request.limits)?;
+    // Rho kills only the shell, and the helper then ends the command, which
+    // could go on without it. systemd may send SIGTERM to both once the memory
+    // ran out, which they have to say yet.
+    let script = r#"trap "" TERM; { "$0" "$1" <&3 3<&- & } 3<&0; wait $!"#;
+    let at_end = limits::at_end(request.limits);
+    helper.arg("-c").arg(format!("{script}\n{at_end}"));
+    helper.arg(program).arg(HELPER);
+    // SAFETY: geteuid has no arguments or memory-safety preconditions.
+    let user = unsafe { libc::geteuid() };
+    helper
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", std::env::temp_dir())
+        .env("XDG_RUNTIME_DIR", format!("/run/user/{user}"))
+        .current_dir("/")
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    // On a thread, as it may not fit the pipe. The pipe's end is what that
+    // returns, so it closes with the thread's handle.
+    let rho = std::thread::spawn(move || rho.write_all(&line).map(|()| rho));
+    Ok((helper, rho))
 }
 
 fn not_run(why: impl std::fmt::Display) -> AppToolError {
     AppToolError::Message(format!("The command was not run. {why}."))
 }
 
-/// A folder of a Git project, and what of its Git data a command gets.
+/// What [`helper`] reads, as one line of JSON.
+#[derive(Serialize, Deserialize)]
+struct Request {
+    command: String,
+    projects: Vec<Project>,
+    limits: Limits,
+}
+
+/// A Git project, and what of its Git data a command gets.
+#[derive(Serialize, Deserialize)]
 struct Project {
     folder: PathBuf,
     data: Vec<PathBuf>,
@@ -166,13 +227,12 @@ const DATA: [&str; 5] = ["HEAD", "objects", "packed-refs", "refs", "shallow"];
 
 /// Those of `folders` that are Git projects.
 fn projects(mut folders: Vec<PathBuf>) -> Vec<Project> {
-    // One in another comes after it, which would take its place otherwise.
     folders.sort();
     folders.dedup();
     folders.retain(|folder| folder.join(".git").symlink_metadata().is_ok());
     let project = |folder: PathBuf| {
         let git = folder.join(".git");
-        // A link could lead anywhere, and `bwrap` would follow it.
+        // A link could lead anywhere, and the sandbox would follow it.
         let is_real = |path: &Path| {
             path.symlink_metadata()
                 .is_ok_and(|found| !found.is_symlink())
@@ -182,150 +242,6 @@ fn projects(mut folders: Vec<PathBuf>) -> Vec<Project> {
         Project { folder, data }
     };
     folders.into_iter().map(project).collect()
-}
-
-/// `command` as systemd runs it, for `projects`.
-fn sandboxed(limits: Limits, command: &str, projects: &[Project]) -> Result<Command, AppToolError> {
-    for (program, package) in [
-        (SYSTEMD_RUN, "systemd, version 254 or later"),
-        (BWRAP, "bubblewrap, version 0.8 or later"),
-    ] {
-        if !Path::new(program).exists() {
-            return Err(not_run(format!(
-                "The sandbox needs {program}. Install {package}"
-            )));
-        }
-    }
-    let memory = limits.memory_bytes();
-    let mut sandboxed = Command::new(SYSTEMD_RUN);
-    sandboxed
-        .args(["--user", "--scope", "--quiet", "--collect"])
-        // Or it is the command, which the journal would keep.
-        .arg("--description=A command that Rho runs in a sandbox")
-        // Or it puts its own environment in for each `${name}` of the command.
-        .arg("--expand-environment=no")
-        .arg(format!("--property=MemoryMax={memory}"))
-        .arg("--property=MemorySwapMax=0")
-        .arg(format!("--property=TasksMax={}", limits.tasks))
-        .arg(format!(
-            "--property=RuntimeMaxSec={}",
-            (limits.time + GRACE).as_secs()
-        ))
-        .args(["/bin/sh", "-c"])
-        .arg(in_scope(limits))
-        .args(["sh", BWRAP])
-        .args(SYSTEM)
-        .args(["--size", &memory.to_string(), "--tmpfs", "/tmp"]);
-    for (number, project) in projects.iter().enumerate() {
-        for path in &project.data {
-            let name = path.file_name().unwrap_or_default();
-            let at = Path::new("/git").join(number.to_string()).join(name);
-            sandboxed.arg("--ro-bind").arg(path).arg(at);
-        }
-    }
-    sandboxed
-        .args(["--chdir", "/tmp", "--", "/usr/bin/bash", "-c"])
-        .args([include_str!("sandbox/checkout.sh"), "bash", command])
-        .args(projects.iter().map(|project| &project.folder));
-    // The first process in the sandbox shows the environment `bwrap` was
-    // started with, whatever that sets for the command. So this is all of it.
-    // SAFETY: geteuid has no arguments or memory-safety preconditions.
-    let user = unsafe { libc::geteuid() };
-    sandboxed
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("XDG_RUNTIME_DIR", format!("/run/user/{user}"));
-    // It fits a pipe many times over, so writing it waits for nobody.
-    let (filter, mut writer) = std::io::pipe()?;
-    writer.write_all(&filter::program())?;
-    drop(writer);
-    sandboxed
-        .current_dir("/")
-        .stdin(Stdio::from(filter))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // What started Rho may have left it open files that every child gets, and
-    // `bwrap` would pass them on.
-    // SAFETY: only makes a system call, which is allowed between fork and exec.
-    unsafe {
-        sandboxed.pre_exec(|| {
-            let closed = libc::syscall(
-                libc::SYS_close_range,
-                3,
-                libc::c_uint::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            );
-            if closed == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error())
-            }
-        });
-    }
-    Ok(sandboxed)
-}
-
-const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
-const BWRAP: &str = "/usr/bin/bwrap";
-
-/// What `bwrap` is told whatever it runs.
-#[rustfmt::skip]
-const SYSTEM: &[&str] = &[
-    "--unshare-user", "--unshare-all", "--disable-userns",
-    "--die-with-parent", "--new-session",
-    "--hostname", "sandbox",
-    // The script below hands the filter over there.
-    "--seccomp", "3",
-    "--clearenv",
-    "--setenv", "PATH", "/usr/bin",
-    "--setenv", "HOME", "/tmp",
-    "--setenv", "LANG", "C.UTF-8",
-    "--ro-bind", "/usr", "/usr",
-    "--symlink", "usr/bin", "/bin",
-    "--symlink", "usr/sbin", "/sbin",
-    "--symlink", "usr/lib", "/lib",
-    "--symlink", "usr/lib64", "/lib64",
-    // Where Debian's `awk`, `cc` and others lead, and where libraries are.
-    "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
-    "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
-    "--proc", "/proc",
-    "--dev", "/dev",
-    "--remount-ro", "/dev",
-];
-
-/// What runs its arguments in the scope. systemd takes a limit it can't
-/// enforce without a word, so it looks at the control group itself. Once the
-/// memory ran out, systemd may send SIGTERM to all of the scope: that ends the
-/// sandbox, and this only after it said why. So no other program reads the
-/// counts, which the signal would end.
-fn in_scope(limits: Limits) -> String {
-    let memory = limits.memory_bytes();
-    let Limits {
-        memory_mib, tasks, ..
-    } = limits;
-    format!(
-        r#"trap : TERM
-# Some systems keep what a crashed program had in memory.
-ulimit -c 0
-group=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
-if [ "$(cat "$group/memory.max")" != {memory} ] || [ "$(cat "$group/pids.max")" != {tasks} ]; then
-    echo "The command was not run. systemd can't limit its memory and tasks here." >&2
-    exit 1
-fi
-"$@" 3<&0 </dev/null
-code=$?
-check() {{
-    while read -r name count; do
-        [ "$name" = "$2" ] && [ "$count" != 0 ] || continue
-        echo "Limit reached: $3." >&2
-        [ "$code" != 0 ] || code=1
-    done <"$group/$1"
-}}
-check memory.events oom_kill "{memory_mib} MiB of memory, with the files it wrote"
-check pids.events max "{tasks} processes and threads at once"
-exit $code"#
-    )
 }
 
 #[cfg(test)]
