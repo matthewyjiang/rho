@@ -6582,6 +6582,11 @@
           "type": "string"
         },
         {
+          "const": "forge_show",
+          "description": "It serves [`super::FORGE_SHOW`], which reads a pull request that no\nsession has linked. A client opens such a one itself only once the\ndaemon names this, and else in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeShow feature gate; every daemon serves rho/forge/show.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
@@ -8252,6 +8257,19 @@
         }
       ],
       "description": "What to do to a pull request. Protocol minors may add actions, each with\nits [`PullRequestActionKind`]."
+    },
+    "ForgeShowParams": {
+      "description": "Params of [`FORGE_SHOW`].",
+      "properties": {
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it."
+        }
+      },
+      "required": [
+        "pull_request"
+      ],
+      "type": "object"
     },
     "ForgeSource": {
       "anyOf": [
@@ -35321,6 +35339,14 @@
       },
       "result": {
         "$ref": "#/$defs/ForgePullRequestActResponse"
+      }
+    },
+    "rho/forge/show": {
+      "params": {
+        "$ref": "#/$defs/ForgeShowParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PullRequestDetail"
       }
     },
     "rho/forge/status": {
