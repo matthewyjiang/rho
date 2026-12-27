@@ -322,7 +322,7 @@ into the current turn, use [subagents](/subagents) instead.
 | Action | What it does |
 | --- | --- |
 | `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
-| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
+| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` and takes `projects` ([below](#starting-a-lead)). Returns the session id right away. |
 | `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one: `turn` in the result says `started` or `joined`. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
@@ -391,7 +391,7 @@ one:
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
   session storage. The approval of `new` names what the call sets: a new
   worktree and the repositories it lists for one, the agent, the runtime, its
-  options, and the model. "Allow for session" covers only the same start again.
+  options, the model, and a lead's projects. "Allow for session" covers only the same start again.
 - A new session runs in its workspace's permission mode, which can be looser
   than the agent's, unless a person chose the permission mode and model of the
   sessions this agent's session starts. A Rho frontend sets that choice with
@@ -467,7 +467,7 @@ A `lead` keeps its brief in `BRIEF.md` in its workspace, so each lead needs a fo
 
 - `<name>` comes from the prompt, here `fix-the-flaky-tests-in-home-me-src-app`, with `-2`, `-3` and so on after it when that is taken. The result's `workspace` names the folder.
 - The approval shows the folder. Rho makes it only once the start is approved, and removes it again if the session doesn't open.
-- Name the repositories the lead may work in in the prompt, by absolute path. It gets no other access to them, and asks before it works in any other.
+- To attach projects, add `"projects":["/home/me/src/app","/home/me/src/api"]`. Use absolute paths to existing directories the caller may reach on this machine. The approval lists them. The lead sees them as added directories from its first turn and keeps them when reopened. Naming paths in the prompt alone doesn't attach them.
 - A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `BRIEF.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
 - Rho makes the folder on this machine only: with `machine`, or with `worktree`, name a `workspace`. So must a session that runs outside the daemon, such as a foreground `rho run`. Rho doesn't check that folder, so a lead there must name one other than its own.
 - An agent limited to some folders gets a lead's folder only if it may reach `~/.rho/leads`.

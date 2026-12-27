@@ -166,7 +166,7 @@ impl SessionControl {
                 (CheckedCall::Wait { params, at }, None)
             }
             Action::New => {
-                let params: NewParams = parse_arguments(action.name(), arguments)?;
+                let mut params: NewParams = parse_arguments(action.name(), arguments)?;
                 let target = self.machine(caller, params.machine.as_deref())?;
                 // Refused for good before the link or the cap is asked, so
                 // a caller never reads it as one that may pass.
@@ -197,6 +197,10 @@ impl SessionControl {
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };
+                for project in &mut params.projects {
+                    *project = canonical(caller, project)?;
+                    caller.grant.reach(project)?;
+                }
                 prompt_content(&params.prompt)?;
                 caller.check_depth()?;
                 // A machine out of reach fails now, before anyone approves.

@@ -5,16 +5,17 @@ use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionAnswer, SessionNew},
-    InputAnswer, InputRequestId, JobState, SessionAnswerParams, SessionNewParams, SessionSetup,
+    methods::{SessionAnswer, SessionAttach, SessionNew},
+    InputAnswer, InputRequestId, JobState, SessionAnswerParams, SessionAttachParams, SessionId,
+    SessionNewParams, SessionSetup,
 };
 use serde_json::json;
 
 use super::super::{answer, ask, native};
 use super::{children, new_lead, Children};
 use crate::{
-    mcp::{stdio_server, stopped, Sandbox, DEADLINE},
-    sessions::settled_job,
+    mcp::{call, elsewhere, stdio_server, stopped, Sandbox, DEADLINE},
+    sessions::{settled_job, UNLOAD_SOON},
 };
 
 /// The folders in the sandbox's `leads`, by name; none while it is not made.
@@ -27,6 +28,59 @@ fn lead_folders(sandbox: &Sandbox) -> Vec<PathBuf> {
         .collect();
     folders.sort();
     folders
+}
+
+// Covers: a lead sees both projects before it acts and keeps them after
+// unload. A bad project refuses the whole start.
+// Owner: session-control new, through the daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_opens_with_its_projects() {
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon_with("inspect", &UNLOAD_SOON).await;
+    let host = stdio_server(&sandbox, "inspect", &[], &[]).await;
+    let workspace = elsewhere(&sandbox);
+    let projects = ["api", "web"].map(|name| {
+        let path = workspace.with_file_name(name);
+        std::fs::create_dir(&path).unwrap();
+        path
+    });
+    let start = |projects: serde_json::Value| json!({"workspace": workspace, "agent": "lead", "projects": projects, "prompt": "Fix the parser"});
+    let file = sandbox.workspace.join("note.txt");
+    std::fs::write(&file, "").unwrap();
+    for bad in [
+        PathBuf::from("relative"),
+        sandbox.workspace.join("missing"),
+        file,
+    ] {
+        let args = start(json!([projects[0], bad]));
+        let error = call(&host, "new", args).await.unwrap_err();
+        assert!(error.contains(&bad.display().to_string()), "{error}");
+    }
+
+    let started = call(&host, "new", start(json!(projects))).await.unwrap();
+    let session = SessionId::new(started["session"].as_str().unwrap());
+    let first = stopped(&host, &session).await;
+    let request: serde_json::Value =
+        serde_json::from_str(first["outcome"]["text"].as_str().unwrap()).unwrap();
+    let system = request["messages"][0]["System"].as_str().unwrap();
+    for project in &projects {
+        let path = project.to_string_lossy().replace('\\', "/");
+        assert!(
+            system.contains(&path),
+            "missing {path} in the first model request"
+        );
+    }
+    sandbox.wait_unloaded(&session, /*times*/ 1).await;
+    let reopened = client
+        .request::<SessionAttach>(&SessionAttachParams {
+            session,
+            after: None,
+            environment: sandbox.client_environment(),
+            setup: SessionSetup::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(reopened.options.added_dirs, projects.to_vec());
 }
 
 // Covers: a lead that starts two leads with the same prompt and no
@@ -51,7 +105,7 @@ async fn each_lead_a_lead_starts_works_in_a_folder_of_its_own() {
     };
 
     let starts = json!([
-        start("first", json!({})),
+        start("first", json!({"projects": [elsewhere(&sandbox)]})),
         start("second", json!({})),
         // Its open fails on a model no provider has.
         start(

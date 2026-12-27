@@ -135,9 +135,10 @@ fn another_machines_workspace_is_never_a_folder_here() {
 }
 
 // Covers: "Allow for session" given to a start that covers one with the same
-// prompt but another worktree, list of repositories, agent, runtime, model or
-// option, which the person was never shown; a prompt that passes for rho's
-// words, or a repository's name for two; and the same call asked about twice.
+// prompt but another worktree, list of repositories, agent, runtime, model,
+// option or project, which the person was never shown; a prompt that passes
+// for rho's words, or a repository's name for two; and the same call asked
+// about twice.
 // Owner: the sessions tool's approval of a start.
 #[tokio::test]
 async fn an_approval_of_a_start_covers_only_that_start() {
@@ -159,6 +160,7 @@ async fn an_approval_of_a_start_covers_only_that_start() {
         let checked = core.check(&caller, Action::New, arguments).await.unwrap();
         capability(checked.acted_on().unwrap()).unwrap()
     };
+    let project = folder.path().canonicalize().unwrap();
     let one = "In a new git worktree of one repository";
     let two = "In a new git worktree of each of 2 repositories";
     let own = "In a new git worktree of the folder's repository, or of the one it holds";
@@ -197,6 +199,10 @@ async fn an_approval_of_a_start_covers_only_that_start() {
         (
             json!({"runtime": "devin", "options": {"platform": "macos"}}),
             Some(r#"On runtime devin, with options {"platform": "macos"}"#.to_owned()),
+        ),
+        (
+            json!({"agent": "lead", "projects": [&project]}),
+            Some(format!(r#"As agent "lead", with projects [{project:?}]"#)),
         ),
         (
             json!({"agent": "a", "model": "m", "worktree": ["api"]}),

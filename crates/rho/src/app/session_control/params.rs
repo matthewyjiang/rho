@@ -308,9 +308,11 @@ pub(crate) struct NewParams {
     /// its own.
     #[serde(default)]
     pub(crate) workspace: Option<PathBuf>,
-    /// The first prompt, which starts the session's first turn; for the agent
-    /// `lead`, name in it the repositories the lead may work in, by absolute
-    /// path.
+    /// For `lead` on this machine: the projects it may work in, absolute
+    /// paths to existing directories.
+    #[serde(default)]
+    pub(crate) projects: Vec<PathBuf>,
+    /// The first prompt, which starts the session's first turn.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
     /// default agent when absent. Only an agent of rho's runtime, which
@@ -381,6 +383,7 @@ impl NewParams {
         let Self {
             machine: _,
             workspace: _,
+            projects,
             prompt: _,
             agent,
             runtime,
@@ -408,6 +411,7 @@ impl NewParams {
             runtime.map(|runtime| format!("on runtime {runtime}")),
             model.as_ref().map(|model| format!("with model {model:?}")),
             (!options.is_empty()).then(|| format!("with options {options:?}")),
+            (!projects.is_empty()).then(|| format!("with projects {projects:?}")),
         ]
         .into_iter()
         .flatten()

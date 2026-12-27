@@ -38,7 +38,8 @@ fn a_first_prompt_names_the_leads_folder() {
 
 // Covers: only a lead on this machine, in no worktree, may leave
 // `workspace` out, so no other start is put in a folder nobody named; a
-// named folder is taken as meant, a lead's included.
+// named folder is taken as meant, a lead's included. No other start takes
+// `projects`.
 // Owner: session-control lead folder.
 #[test]
 fn only_a_lead_on_this_machine_may_leave_its_workspace_out() {
@@ -54,6 +55,16 @@ fn only_a_lead_on_this_machine_may_leave_its_workspace_out() {
         (json!({"agent": "lead", "worktree": true}), &here, None),
         (json!({"agent": "orchestrator"}), &here, None),
         (json!({}), &here, None),
+        (
+            json!({"workspace": "/repo", "projects": ["/api"]}),
+            &here,
+            None,
+        ),
+        (
+            json!({"agent": "lead", "workspace": "/repo", "projects": ["/api"]}),
+            &there,
+            None,
+        ),
         (
             json!({"agent": "lead", "workspace": "/repo", "worktree": true}),
             &here,
