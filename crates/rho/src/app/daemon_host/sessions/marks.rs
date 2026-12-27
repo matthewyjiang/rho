@@ -85,7 +85,7 @@ impl Sessions {
         &self,
         ids: impl IntoIterator<Item = &'a str> + Clone,
     ) -> Vec<Listing> {
-        let service = self.pull_requests.service();
+        let standings = self.pull_requests.service().standings();
         let listed = self.jobs.listing_of(ids.clone());
         // The bot's sessions last, whatever work they did or watched.
         let bots = self.bots.all();
@@ -100,7 +100,8 @@ impl Sessions {
                     let mut work = job.work;
                     work.started_runs |= self.runs_on(&id);
                     work.waits |= self.queues.waits(&id);
-                    let finished_at = work.finished_at(service.standing(&id))?;
+                    let standing = standings.get(&id).copied().unwrap_or_default();
+                    let finished_at = work.finished_at(standing)?;
                     (!lasts(&id)).then_some(finished_at)
                 });
                 Listing { job, finished_at }
