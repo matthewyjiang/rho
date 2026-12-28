@@ -1,7 +1,7 @@
 //! The stdio transport of `rho mcp serve`, which lets the calls it read
 //! finish once its host closed stdin.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc};
 
 use rmcp::{
     model::{GetExtensions, JsonRpcMessage},
@@ -11,11 +11,7 @@ use rmcp::{
 };
 use tokio::{sync::watch, time::Instant};
 
-use crate::app::session_control::MAX_WAIT_SECS;
-
-/// How long calls may run on after the end of input: longer than `wait`, the
-/// slowest, and an end for a host that is gone.
-const LAST_CALLS: Duration = Duration::from_secs(MAX_WAIT_SECS + 10);
+use super::remotes::CALL_TIMEOUT;
 
 /// Serves `service` over `inner` until its input ended and its calls finished.
 pub(super) async fn serve<T>(service: impl ServerHandler, inner: T) -> anyhow::Result<()>
@@ -32,13 +28,14 @@ where
     anyhow::ensure!(
         running.is_closed(),
         "stdin closed and a call was still running after {} s, so it got no answer",
-        LAST_CALLS.as_secs()
+        CALL_TIMEOUT.as_secs()
     );
     Ok(())
 }
 
 /// `inner`, holding back its end of input while calls run, at most
-/// [`LAST_CALLS`]: rmcp drops those still running 5 s after it.
+/// [`CALL_TIMEOUT`], the longest one may take: rmcp drops those still running
+/// 5 s after it.
 struct FinishCalls<T> {
     inner: T,
     /// Every request carries a receiver, dropped with its handler.
@@ -67,7 +64,7 @@ impl<T: Transport<RoleServer>> Transport<RoleServer> for FinishCalls<T> {
                 return Some(message);
             }
         }
-        let end = || Instant::now() + LAST_CALLS;
+        let end = || Instant::now() + CALL_TIMEOUT;
         let ends_by = *self.ends_by.get_or_insert_with(end);
         let _ = tokio::time::timeout_at(ends_by, self.running.closed()).await;
         None

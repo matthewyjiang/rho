@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 use rmcp::{
     model::{CallToolRequestParams, CallToolResponse, CallToolResult},
@@ -71,10 +73,10 @@ async fn answered(seconds: &[u64]) -> (Vec<u64>, u64, bool) {
 
 #[tokio::test(start_paused = true)]
 async fn the_calls_read_before_stdin_closed_are_answered() {
-    assert_eq!(answered(&[50, 0, 7]).await, (vec![0, 2, 3, 1], 50, true));
+    assert_eq!(answered(&[70, 0, 7]).await, (vec![0, 2, 3, 1], 70, true));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_closed_stdin_ends_the_server_though_a_call_never_answers() {
-    assert_eq!(answered(&[3600, 1]).await, (vec![0, 2], 65, false));
+    assert_eq!(answered(&[3600, 1]).await, (vec![0, 2], 75, false));
 }
