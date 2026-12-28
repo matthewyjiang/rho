@@ -8,6 +8,7 @@
     "crates/rho/src/main.rs": 50
   },
   "forbidden_dependencies": [
+    { "path": "crates/rho/src/workflow", "modules": ["runtime_options"], "reason": "a frozen plan holds plain values, so its saved form does not depend on the options live runtimes offer" },
     {
       "path": "crates/rho-sdk/src",
       "modules": ["app", "cli", "config", "keybindings", "tui", "update"],

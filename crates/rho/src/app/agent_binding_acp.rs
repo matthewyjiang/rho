@@ -167,7 +167,7 @@ pub(super) fn frozen_antigravity_runtime(
         model: frozen.model.clone(),
         tools,
         permission_mode,
-        options: frozen.options.clone(),
+        options: frozen.options.clone().into(),
     })
 }
 
@@ -186,7 +186,7 @@ pub(super) fn frozen_devin_runtime(
     Ok(BoundRuntime::Devin {
         model: frozen.model.clone(),
         permission_mode,
-        options: frozen.options.clone(),
+        options: frozen.options.clone().into(),
     })
 }
 
@@ -205,7 +205,7 @@ pub(super) fn frozen_kiro_runtime(
     Ok(BoundRuntime::Kiro {
         model: frozen.model.clone(),
         permission_mode,
-        options: frozen.options.clone(),
+        options: frozen.options.clone().into(),
     })
 }
 

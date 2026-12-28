@@ -93,7 +93,7 @@ impl AgentBinder {
                     max_turns: frozen.step_limit,
                     reasoning: crate::claude_runtime::fence::require_claude_reasoning(reasoning)
                         .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?,
-                    options: frozen.options.clone(),
+                    options: frozen.options.clone().into(),
                 }
             }
         };

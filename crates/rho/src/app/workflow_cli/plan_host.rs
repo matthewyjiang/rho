@@ -381,7 +381,7 @@ fn resolve_agent(
                 executable_identity: Some(executable_identity),
                 // The adapter takes no arguments; the session carries identity.
                 arguments: Vec::new(),
-                options: options.clone(),
+                options: options.clone().into(),
                 ..common
             }
         }
@@ -411,7 +411,7 @@ fn resolve_agent(
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
-                options: options.clone(),
+                options: options.clone().into(),
                 ..common
             }
         }
@@ -433,7 +433,7 @@ fn resolve_agent(
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
-                options: options.clone(),
+                options: options.clone().into(),
                 ..common
             }
         }
@@ -458,7 +458,7 @@ fn resolve_agent(
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
-                options: options.clone(),
+                options: options.clone().into(),
                 ..common
             }
         }

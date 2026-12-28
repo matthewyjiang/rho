@@ -41,7 +41,7 @@ fn frozen(options: RuntimeOptions) -> ResolvedAgent {
             .iter()
             .map(|arg| (*arg).to_owned())
             .collect(),
-        options,
+        options: options.into(),
     }
 }
 
