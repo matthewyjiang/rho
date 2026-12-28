@@ -9,7 +9,7 @@
 //! ([`JobRegistry::delivered`]): a daemon restart before then tells it
 //! again as the starter loads.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -141,7 +141,7 @@ impl JobRegistry {
     /// completed, as the latest job of its turns recorded them. One whose
     /// last turn ended otherwise was told so.
     pub(in crate::app::daemon_host) fn reporters(&self) -> Vec<Reporter> {
-        latest_session_jobs(&self.lock())
+        latest_session_jobs(self.lock().values())
             .into_iter()
             .filter(|(_, record)| matches!(record.state, JobState::Ended(TurnEnd::Completed)))
             .filter_map(|(session, record)| {
@@ -569,11 +569,11 @@ fn owed_as(turn: &TurnRecord, session: &Addressed) -> Option<OwedAs> {
 
 /// The job of each session's turns in `jobs`, the last one of a session
 /// that has several.
-pub(super) fn latest_session_jobs(
-    jobs: &BTreeMap<JobId, JobRecord>,
-) -> HashMap<&rho_sdk::SessionId, &JobRecord> {
+pub(super) fn latest_session_jobs<'a>(
+    jobs: impl IntoIterator<Item = &'a JobRecord>,
+) -> HashMap<&'a rho_sdk::SessionId, &'a JobRecord> {
     let mut latest: HashMap<&rho_sdk::SessionId, &JobRecord> = HashMap::new();
-    for record in jobs.values() {
+    for record in jobs {
         let JobSubject::Session { session } = &record.subject else {
             continue;
         };

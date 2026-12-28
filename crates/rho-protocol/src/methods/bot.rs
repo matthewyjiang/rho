@@ -177,10 +177,16 @@ pub struct Bot {
     /// The bot on Discord; absent for one that isn't there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discord: Option<BotDiscord>,
+    /// Its place among the bots, the earliest first: when it was added, until
+    /// the person moves it. Absent for a bot added before the daemon kept
+    /// it, whose place is [`super::Place::since`] 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<super::Place>,
 }
 
 impl Bot {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its fields but [`Self::place`], which
+    /// [`Self::at_place`] sets.
     pub fn new(
         name: impl Into<String>,
         face: BotFace,
@@ -192,7 +198,14 @@ impl Bot {
             face,
             chat,
             discord,
+            place: None,
         }
+    }
+
+    /// It, at `place` among the bots.
+    #[must_use]
+    pub fn at_place(self, place: Option<super::Place>) -> Self {
+        Self { place, ..self }
     }
 }
 
@@ -487,21 +500,33 @@ pub struct BotSetParams {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<BotFace>,
+    /// Where to put it among the bots ([`Bot::place`]). Requires
+    /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<super::Place>,
 }
 
 impl BotSetParams {
+    /// Puts the bot at `place` among the bots.
+    pub fn at_place(place: super::Place) -> Self {
+        Self {
+            place: Some(place),
+            ..Self::default()
+        }
+    }
+
     /// Target exactly this bot on the connected machine.
     pub fn for_bot(mut self, id: BotId) -> Self {
         self.bot_id = Some(id);
         self
     }
 
-    /// Builds it from each of its fields.
+    /// Sets its name, its face or both.
     pub fn new(name: Option<String>, face: Option<BotFace>) -> Self {
         Self {
-            bot_id: None,
             name,
             face,
+            ..Self::default()
         }
     }
 }

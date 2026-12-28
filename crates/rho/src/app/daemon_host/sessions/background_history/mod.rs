@@ -202,6 +202,12 @@ impl BackgroundHistory {
         inbox.set_read(subagents);
     }
 
+    /// Whether `session` has yet to be told of a task or subagent a clean
+    /// restart took, which would wake it.
+    pub(super) fn lost_in_restart(&self, session: &SessionId) -> bool {
+        self.0.handoff.contains_key(session) && self.lost(session).has_waking()
+    }
+
     pub(super) fn sessions_with_lost_tasks(&self) -> Vec<SessionId> {
         self.0.handoff.keys().cloned().collect()
     }
@@ -461,4 +467,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "wake_tests.rs"]
-mod tests;
+pub(super) mod tests;

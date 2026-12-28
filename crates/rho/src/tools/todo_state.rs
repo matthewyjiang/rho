@@ -24,10 +24,15 @@ use super::{
 };
 
 const METADATA_KEY: &str = "rho.todo.v1";
+/// The words every restatement opens with, for a full-text index to find the
+/// ones it holds.
+pub(crate) const RESTATEMENT_TITLE: &str = "task checklist restated after compaction";
 const RESTATEMENT_HEADER: &str = "[task checklist restated after compaction] Your current checklist, which later todo calls replace or change. This is context, not a new request.";
 /// The header of restatements in sessions saved before calls could change
 /// single items.
 const REPLACEMENT_ONLY_HEADER: &str = "[task checklist restated after compaction] Your latest successful todo replacement, which a later todo call replaces. This is context, not a new request.";
+
+const HEADERS: [&str; 2] = [RESTATEMENT_HEADER, REPLACEMENT_ONLY_HEADER];
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TodoState(Arc<Mutex<Option<TodoList>>>);
@@ -179,8 +184,14 @@ pub(crate) fn is_restatement(message: &Message) -> bool {
     matches!(
         message,
         Message::User(blocks)
-            if matches!(blocks.as_ref(), [ContentBlock::Text(header), ContentBlock::Text(_)] if [RESTATEMENT_HEADER, REPLACEMENT_ONLY_HEADER].contains(&header.as_str()))
+            if matches!(blocks.as_ref(), [ContentBlock::Text(header), ContentBlock::Text(_)] if HEADERS.contains(&header.as_str()))
     )
+}
+
+/// Whether `text`, a user message's as the session index keeps it, reads as a
+/// restatement.
+pub(crate) fn reads_as_restatement(text: &str) -> bool {
+    HEADERS.iter().any(|header| text.starts_with(header))
 }
 
 /// History message restating `list`; `None` for a cleared list.
@@ -194,6 +205,13 @@ fn restatement(list: &TodoList) -> Option<Message> {
             .into(),
         )
     })
+}
+
+/// The restatement of a checklist whose one item is `task`.
+#[cfg(test)]
+pub(crate) fn restated_for_tests(task: &str) -> Message {
+    let list = serde_json::json!({"todos": [{"content": task, "status": "pending"}]});
+    restatement(&serde_json::from_value(list).unwrap()).unwrap()
 }
 
 fn decorate(snapshot: SessionSnapshot, list: Option<TodoList>) -> SessionSnapshot {

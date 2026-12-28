@@ -125,7 +125,7 @@ async fn applications_stay_reserved_until_their_own_cleanup_finishes() {
         .unwrap();
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
-    third.set(Some("Finch"), None).unwrap();
+    third.set(Some("Finch"), None, None).unwrap();
     assert!(changes.has_changed().unwrap());
     fake.world().app = app(if winner.id() == second.id() {
         "9"

@@ -13,11 +13,10 @@
 //!
 //! With no client asking, a PR linked and not watched is still read, at
 //! [`LINKED_POLL`], until a read finds it merged or closed: the session
-//! whose linked pull requests have all merged is told to the daemon, which
-//! marks it done. The pull request of the branch a session's own worktree
-//! has counts once a lookup finds it open, or finds it merged and opened
-//! after the worktree was added: the tick links it
-//! ([`link_branch_pull_requests`]).
+//! whose linked pull requests have all merged then shows as done. The pull
+//! request of the branch a session's own worktree has counts once a lookup
+//! finds it open, or finds it merged and opened after the worktree was
+//! added: the tick links it ([`link_branch_pull_requests`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -37,7 +36,7 @@ use super::{
     reader::Reader,
     reads::{keep, read_into, Read, Reads},
     record::{LinkOrigin, SessionRecord, Stood, NEWS_PER_SESSION},
-    service::{AllMerged, Applied, Detailed, Shared, ShowRead, State, Told, Trouble},
+    service::{Detailed, Shared, ShowRead, State, Told, Trouble},
     state::{CheckTally, News},
     watch::{self, Report},
 };
@@ -356,9 +355,9 @@ impl Shared {
     /// it, queues and saves each session's news, and keeps how each linked
     /// pull request stands as the newest read of it says, a read outside a
     /// tick included. Returns what to tell.
-    fn apply(&self, state: &mut State, reads: &Reads, now: u64) -> Applied {
+    fn apply(&self, state: &mut State, reads: &Reads, now: u64) -> Vec<Told> {
         keep(state, reads, now);
-        let merged_on_branch = link_branch_pull_requests(state, reads, now);
+        let linked_merged = link_branch_pull_requests(state, reads, now);
         let shown = due::shown(state, now);
         let kept: HashSet<BranchId> = state
             .interest
@@ -373,7 +372,7 @@ impl Shared {
             branches,
             default_branches: _,
         } = state;
-        let mut applied = Applied::default();
+        let mut told = Vec::new();
         for (session, entry) in sessions.iter_mut() {
             let (changed, news) = evaluate(&mut entry.record, &reads.prs, now);
             let has_news = !news.is_empty();
@@ -391,28 +390,12 @@ impl Shared {
                 let summary = snapshots.get(pr)?.summary.as_ref()?;
                 Some(summary.url.as_str())
             });
-            let linked_merged = merged_on_branch.get(session).copied();
-            if changed || has_news || standing.changed || named || linked_merged.is_some() {
+            if changed || has_news || standing || named || linked_merged.contains(session) {
                 // A failed save is logged; the news stays queued in memory.
                 let _ = self.save(session, &entry.record);
             }
-            // A merge this tick read is as of now; one found already
-            // merged, as of when it merged.
-            let merged_at = if standing.found_merge {
-                Some(now)
-            } else {
-                linked_merged
-            };
-            if let Some(at) = merged_at {
-                if entry.record.all_merged() {
-                    applied.all_merged.push(AllMerged {
-                        session: session.clone(),
-                        at,
-                    });
-                }
-            }
             if has_news {
-                applied.told.push(Told {
+                told.push(Told {
                     session: session.clone(),
                     notify: Arc::clone(&entry.notify),
                 });
@@ -452,7 +435,7 @@ impl Shared {
             }
             true
         });
-        applied
+        told
     }
 }
 
@@ -462,7 +445,7 @@ impl Shared {
 /// daemon added the worktree, which is the session's own work whose merge
 /// no read saw coming, as when no client listed the session while it was
 /// open. Its merge then settles the session as any link's does (see
-/// [`SessionRecord::all_merged`]), also once the worktree is gone and its
+/// [`SessionRecord::all_merged_at`]), also once the worktree is gone and its
 /// branch no longer looked up. A session in a shared checkout gets none:
 /// another session's, or a person's, branch may be checked out there for a
 /// while, nor does one whose workspace holds repositories
@@ -475,15 +458,9 @@ impl Shared {
 /// checked out again, is not the session's work, nor one closed without
 /// merging, nor a default branch's. The same tick's
 /// [`SessionRecord::keep_standing`] keeps an open link as open, which saves
-/// the record. Returns the sessions given a link already merged, each with
-/// when it merged (unix milliseconds; `now` when the answer did not say),
-/// whose record the caller saves and whose merge counts as one found, as of
-/// then: a person who put the session back since keeps it so.
-fn link_branch_pull_requests(
-    state: &mut State,
-    reads: &Reads,
-    now: u64,
-) -> HashMap<SessionId, u64> {
+/// the record. Returns the sessions given a link already merged, whose record the
+/// caller saves.
+fn link_branch_pull_requests(state: &mut State, reads: &Reads, now: u64) -> HashSet<SessionId> {
     let found: Vec<(SessionId, BranchPr)> = state
         .interest
         .sessions()
@@ -509,13 +486,10 @@ fn link_branch_pull_requests(
             Some((session.clone(), found))
         })
         .collect();
-    // The last merge, of a session with several branches.
-    let mut linked_merged: HashMap<SessionId, u64> = HashMap::new();
+    let mut linked_merged = HashSet::new();
     for (session, found) in found {
-        let record = &mut state.entry(&session).record;
-        if let Some(at) = found.link(record, now) {
-            let last = linked_merged.entry(session).or_default();
-            *last = at.max(*last);
+        if found.link(&mut state.entry(&session).record, now) {
+            linked_merged.insert(session);
         }
     }
     linked_merged
@@ -574,19 +548,16 @@ enum BranchStood {
 
 impl BranchPr {
     /// Links it to the session `record` keeps, as of `now` (unix
-    /// milliseconds), as [`LinkOrigin::Branch`]. Returns when it merged
-    /// when it is newly linked already merged, which the caller saves and
-    /// counts as a merge found.
-    fn link(self, record: &mut SessionRecord, now: u64) -> Option<u64> {
+    /// milliseconds), as [`LinkOrigin::Branch`]. Whether it is newly
+    /// linked already merged, which the caller saves.
+    fn link(self, record: &mut SessionRecord, now: u64) -> bool {
         let Self { pr, url, stood } = self;
         match stood {
             BranchStood::Open => {
                 record.link(pr, url, LinkOrigin::Branch, now / 1000);
-                None
+                false
             }
-            BranchStood::Merged { at } => {
-                record.link_merged_branch(pr, url, now / 1000).then_some(at)
-            }
+            BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now / 1000),
         }
     }
 }
@@ -596,10 +567,9 @@ impl Shared {
     /// `added_at` (unix seconds), up at `now`, and links the pull request it
     /// finds to `session` as a tick's lookup would
     /// ([`link_branch_pull_requests`]), saving the record when that linked one: as a session-control turn
-    /// ends, so a pull request the turn opened counts before the session is
-    /// marked done again, though no client lists it. One found open is kept
-    /// as read open, so its merge settles the session even when no tick
-    /// reads it open first. [`NoAnswer`] when the branch may have one the
+    /// ends, so a pull request the turn opened counts before the session shows
+    /// as done again, though no client lists it. One found open is kept as
+    /// read open, so its merge counts even when no tick reads it open first. [`NoAnswer`] when the branch may have one the
     /// forge didn't tell of.
     pub(super) async fn look_up_own_branch(
         self: &Arc<Self>,
@@ -624,7 +594,7 @@ impl Shared {
             let record = &mut state.entry(session).record;
             let linked = match stood {
                 BranchStood::Open => record.link_open_branch(pr, url, now / 1000),
-                BranchStood::Merged { .. } => record.link_merged_branch(pr, url, now / 1000),
+                BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now / 1000),
             };
             if linked {
                 // A failed save is logged; the link stays in memory.

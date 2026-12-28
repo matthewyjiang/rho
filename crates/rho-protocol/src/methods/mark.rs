@@ -14,7 +14,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SessionId;
+use super::{Place, SessionId};
 
 /// Set or clear a saved session's mark. A daemon from before this method
 /// answers [`crate::ErrorCode::MethodNotFound`], and one that has
@@ -27,17 +27,17 @@ pub const SESSION_MARK: &str = "rho/session/mark";
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SessionMark {
-    /// The person is finished with the session, as of `at`. The daemon
-    /// marks a session done itself when the last of the pull requests
-    /// linked to it merges: as it reads the merge, and, when the agent
-    /// watched that pull request, again at or after the last save of the
-    /// turn that told it. A turn a prompt sent through session control
-    /// started marks a finished session done again as it ends, while its
-    /// linked pull requests are all still merged.
+    /// The person is finished with the session, as of `at`. The daemon saves
+    /// none itself, but shows a session whose work is over as done: all of
+    /// the pull requests linked to it merged with nothing it started still
+    /// running, or it reported so to its starter. One in which something
+    /// waits, as a question for the person, is not.
     Done { at: u64 },
     /// Hide the session until `until`, which the client chose.
     Snoozed { until: u64 },
-    /// Keep the session on top; pinned at `at`.
+    /// Keep the session on top; pinned at `at`. The later its place among the
+    /// pinned sessions ([`super::DetailedSessionSummary::place`]), the
+    /// higher it stands.
     Pinned { at: u64 },
     /// The person put the session back on the active list at `at`, as by
     /// restoring a done one or unpinning a pinned one.
@@ -74,18 +74,45 @@ pub struct SessionMarkParams {
     /// The mark to save in place of the session's own; absent clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<NewSessionMark>,
+    /// Where to put the session among the pinned ones, with
+    /// [`NewSessionMark::Pinned`] alone: with another mark or none the call
+    /// is [`crate::ErrorCode::InvalidParams`]. Without it, the session is
+    /// pinned anew. With it, a pinned session keeps the time it was pinned.
+    /// Requires [`super::DaemonFeature::CustomOrder`]: an earlier daemon
+    /// ignores it.
+    ///
+    /// It is beside the mark because a new field in the public
+    /// `Pinned` variants breaks semver.
+    ///
+    /// NEXT_MAJOR(rho-protocol): move the place into NewSessionMark::Pinned and SessionMark::Pinned, and remove it beside the mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
 }
 
 impl SessionMarkParams {
-    /// Builds it from each of its fields.
+    /// Sets or clears the mark, with no [`Self::place`].
     pub fn new(session: SessionId, mark: Option<NewSessionMark>) -> Self {
-        Self { session, mark }
+        Self {
+            session,
+            mark,
+            place: None,
+        }
+    }
+
+    /// Pins the session at `place` among the pinned ones.
+    pub fn pinned_at(session: SessionId, place: Place) -> Self {
+        Self {
+            session,
+            mark: Some(NewSessionMark::Pinned),
+            place: Some(place),
+        }
     }
 }
 
 /// Result of [`SESSION_MARK`]: the mark is saved, on a session the daemon
 /// has not loaded too, and clients attached to the session receive it as
-/// [`super::SessionEvent::MarkChanged`] if it changed. The session's
+/// [`super::SessionEvent::MarkChanged`] if it or the session's place
+/// changed. The session's
 /// [`super::SessionSummary::updated_at`] is as it was. A session nothing
 /// is saved under is [`crate::ErrorCode::SessionNotFound`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

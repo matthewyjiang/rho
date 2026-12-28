@@ -149,7 +149,6 @@ impl Sessions {
             if let Some(guest) = turn.guest.take() {
                 guest.cancel();
             }
-            turn.end_settling();
             turn.residency = Residency::Unloaded;
         }
         true
@@ -291,10 +290,12 @@ impl Sessions {
             .iter()
             .map(|(id, session)| (id.clone(), Arc::clone(session)))
             .collect();
+        // Asked once: the registry's lock is a busy one.
+        let busy = self.jobs.busy_sessions();
         loaded
             .iter()
             .filter(|(id, session)| {
-                !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
+                !busy.contains(id)
                     && (session.keeps_upgrade_waiting()
                         || self.queue_due(session)
                         || self.has_active_upload(session))
@@ -306,8 +307,7 @@ impl Sessions {
 impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
     /// own; see [`Sessions::upgrade_blockers`]. Waits for no lock: a client
-    /// of another build gets its hello answered only after this count, and a
-    /// turn's end holds the turn lock while it saves the session's mark.
+    /// of another build gets its hello answered only after this count.
     fn keeps_upgrade_waiting(&self) -> bool {
         let turn = match self.turn.try_lock() {
             Ok(turn) => turn,
@@ -315,7 +315,7 @@ impl LoadedSession {
             // Whoever holds it starts, ends or changes something there.
             Err(TryLockError::WouldBlock) => return true,
         };
-        if turn.hold.is_some() || turn.is_settling() {
+        if turn.hold.is_some() {
             return true;
         }
         drop(turn);
@@ -352,7 +352,6 @@ impl LoadedSession {
             .chain(self.runtime_keeps())
             .chain(self.word_keeps())
             .chain(holding([
-                (KeptBy::Settling, turn.is_settling()),
                 (KeptBy::Client, self.feed.followed()),
                 (KeptBy::QuietCompaction, self.quiet_compaction_due()),
             ]))

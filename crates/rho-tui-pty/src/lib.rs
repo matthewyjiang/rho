@@ -37,7 +37,7 @@ pub use harness::{PtyHarness, WaitTimeout};
 pub use keys::{encode_key, encode_paste, encode_sgr_mouse, Key, MouseButton};
 pub use program::copy_program;
 #[cfg(unix)]
-pub use program::write_program;
+pub use program::{process_is_running, write_program};
 pub use pty::{PtyController, PtySize};
 pub use scenario::{Scenario, ScenarioOutcome, ScenarioRunner, Step};
 pub use scenarios::{all_scenarios, run_named, smoke_scenario_ids};

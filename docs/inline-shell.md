@@ -14,6 +14,8 @@ Type a command with `!` at the start of the composer, then press `enter`:
 
 Rho runs the command locally and adds the command, its output, and its exit status to the next model context. Use this mode when you want the model to inspect or act on the result.
 
+When the result is longer than [`output.max_output_bytes`](/configuration#tool-output-limit), the model still gets the command, stderr, and the exit status. A stream that is too long keeps its start and more of its end, with a line that says how many bytes are left out. The card on screen shows the first part of each stream instead. Rho doesn't save what is left out, so write long output to a file if you may need all of it.
+
 Use `!!` when you want to see the result without sending it to the model:
 
 ```text

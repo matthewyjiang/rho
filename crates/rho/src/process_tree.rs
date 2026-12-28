@@ -5,6 +5,8 @@
 //! child suspended, assigns it to the job, and only then resumes its primary
 //! thread. Dropping the owner terminates descendants, including on cancellation.
 
+#[cfg(all(test, unix))]
+pub(crate) use rho_tui_pty::process_is_running;
 use std::{
     io,
     pin::pin,
@@ -310,28 +312,6 @@ pub(crate) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
     // process takes its id while the group has members, and once it has
     // none, killpg finds nothing to signal.
     unsafe { libc::killpg(group, signal) == 0 }
-}
-
-/// Test probe for whether a killed tree's member is still running.
-#[cfg(all(test, unix))]
-pub(crate) fn process_is_running(pid: i32) -> bool {
-    if unsafe { libc::kill(pid, 0) } == -1 {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        // A container's PID 1 may not reap orphaned grandchildren. Zombies are
-        // terminated even though kill(pid, 0) continues to find their PID.
-        let Some((_, fields)) = stat.rsplit_once(") ") else {
-            return true;
-        };
-        !fields.starts_with("Z ")
-    }
-    #[cfg(not(target_os = "linux"))]
-    true
 }
 
 #[cfg(all(test, unix))]

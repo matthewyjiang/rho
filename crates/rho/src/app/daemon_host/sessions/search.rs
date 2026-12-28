@@ -30,6 +30,7 @@ use super::{catalog::summary_to_wire, Sessions};
 use crate::{
     app::row_locations,
     session::{
+        catalog,
         search_index::{self, Refresh},
         search_page::{self, SearchError, SearchRequest},
     },
@@ -167,8 +168,8 @@ impl Sessions {
         let stopping = self.stopping.clone();
         let jobs = self.jobs.clone();
         let searched = tokio::task::spawn_blocking(move || {
-            // Listing reconciles the catalog, which journals transcripts it
-            // only now found for the refresh below to read.
+            // Listing fills a new session index, which journals its
+            // transcripts for the refresh below to read.
             let listed =
                 search_page::listed(&root, params.cwd.as_deref(), &jobs.pruned_worktrees())?;
             let (connection, refresh) = build
@@ -180,7 +181,8 @@ impl Sessions {
         .await
         .map_err(|error| failed(&error.into()))?;
         let (page, indexing) = searched.map_err(refused)?;
-        let seen = (self.jobs).listing_of(page.hits.iter().map(|hit| hit.summary.id.as_str()));
+        catalog::reconcile_behind();
+        let seen = self.listing_of(page.hits.iter().map(|hit| hit.summary.id.as_str()));
         Ok(SessionSearchResponse::new(
             page.hits
                 .into_iter()

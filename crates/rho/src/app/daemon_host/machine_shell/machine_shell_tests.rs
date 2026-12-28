@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use crate::process_tree::process_is_running as running;
 use std::{num::NonZeroU16, num::NonZeroU32, path::Path, time::Duration};
 
 use base64::Engine as _;
@@ -326,20 +328,6 @@ async fn the_daemon_names_the_program_in_a_shells_foreground() {
 
     assert_eq!(end, HostStreamEnd::exited(0));
     assert_eq!(shell.foreground(), None);
-}
-
-/// Whether process `pid` runs; on Linux, a zombie not counted.
-#[cfg(unix)]
-fn running(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 only checks the process exists.
-    let exists = unsafe { libc::kill(pid, 0) } == 0;
-    let zombie = cfg!(target_os = "linux")
-        && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit(") ")
-                .next()
-                .is_some_and(|rest| rest.starts_with('Z'))
-        });
-    exists && !zombie
 }
 
 /// The number `text` prints after `label=`.

@@ -1,5 +1,7 @@
 //! Private path validation and permission helpers for the file credential store.
 
+#[cfg(unix)]
+use std::io;
 use std::{
     fs::{self, File, OpenOptions},
     path::Path,
@@ -50,18 +52,32 @@ pub(super) fn open_private_file(path: &Path, mode: PrivateFileOpen) -> Credentia
         ))
     })?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|err| {
-                CredentialError::StoreUnavailable(format!(
-                    "could not set permissions on {}: {err}",
-                    path.display()
-                ))
-            })?;
-    }
+    ensure_mode(path, 0o600, file.metadata(), |mode| {
+        file.set_permissions(mode)
+    })?;
     validate_private_file(&file, path)?;
     Ok(file)
+}
+
+/// Sets `mode` unless `metadata` shows exactly that: setting it again would
+/// still write to the file system's journal, at each read of a credential.
+#[cfg(unix)]
+fn ensure_mode(
+    path: &Path,
+    mode: u32,
+    metadata: io::Result<fs::Metadata>,
+    set: impl FnOnce(fs::Permissions) -> io::Result<()>,
+) -> CredentialResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if metadata.is_ok_and(|found| found.permissions().mode() & 0o7777 == mode) {
+        return Ok(());
+    }
+    set(fs::Permissions::from_mode(mode)).map_err(|err| {
+        CredentialError::StoreUnavailable(format!(
+            "could not set permissions on {}: {err}",
+            path.display()
+        ))
+    })
 }
 
 pub(super) fn ensure_private_directory(path: &Path) -> CredentialResult<()> {
@@ -142,15 +158,9 @@ pub(super) fn validate_owner(metadata: &fs::Metadata, path: &Path) -> Credential
 
 pub(super) fn set_private_directory_permissions(path: &Path) -> CredentialResult<()> {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|err| {
-            CredentialError::StoreUnavailable(format!(
-                "could not set permissions on {}: {err}",
-                path.display()
-            ))
-        })?;
-    }
+    ensure_mode(path, 0o700, fs::metadata(path), |mode| {
+        fs::set_permissions(path, mode)
+    })?;
     #[cfg(windows)]
     set_private_windows_acl(path, /*directory*/ true)?;
     Ok(())
@@ -158,15 +168,9 @@ pub(super) fn set_private_directory_permissions(path: &Path) -> CredentialResult
 
 pub(super) fn set_private_file_permissions(path: &Path) -> CredentialResult<()> {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| {
-            CredentialError::StoreUnavailable(format!(
-                "could not set permissions on {}: {err}",
-                path.display()
-            ))
-        })?;
-    }
+    ensure_mode(path, 0o600, fs::metadata(path), |mode| {
+        fs::set_permissions(path, mode)
+    })?;
     #[cfg(windows)]
     set_private_windows_acl(path, /*directory*/ false)?;
     Ok(())

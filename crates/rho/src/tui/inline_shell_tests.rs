@@ -59,22 +59,53 @@ fn parses_context_and_local_prefixes_distinctly() {
     assert_eq!(InlineShellMode::parse("hello"), None);
 }
 
+/// A stream short enough to be kept whole.
+fn short_stream(text: &str) -> CapturedStream {
+    CapturedStream::new(text.as_bytes(), &StreamTail::new(/*limit*/ 1))
+}
+
 #[test]
 fn formats_context_with_command_and_both_streams() {
     let output = ShellOutput {
         shell: "bash".into(),
         command: "echo hello".into(),
-        stdout: "hello\n".into(),
-        stderr: "warning\n".into(),
+        stdout: short_stream("hello\n"),
+        stderr: short_stream("warning\n"),
         exit_code: "0".into(),
         ok: true,
     };
 
-    let context = context_text(&output);
+    let context = context_text(&output, /*max*/ 512);
     assert!(context.contains("echo hello"));
     assert!(context.contains("hello\n"));
     assert!(context.contains("warning\n"));
     assert!(context.contains("exit code: 0"));
+
+    // A limit with no room for the output still says what ran and how it ended.
+    let context = context_text(&output, /*max*/ 1);
+    assert!(context.contains("echo hello"));
+    assert!(context.contains("exit code: 0"));
+}
+
+// Covers: a long stdout must not push stderr, either stream's last line or the
+// exit code out of what the model gets.
+// Owner: inline shell capture through context formatting. The card shows
+// another part of the output, so a PTY can't see this.
+#[cfg(unix)]
+#[tokio::test]
+async fn long_output_keeps_both_stream_ends_and_the_exit_code_in_context() {
+    let limit = 512;
+    let command = "for fd in 1 2; do printf 'start%s' $fd >&$fd; i=0; while [ $i -lt 300 ]; do printf '界🦀' >&$fd; i=$((i+1)); done; printf 'error%s' $fd >&$fd; done; exit 23";
+    let output = execute_streaming("sh", command, Path::new("."), /*updates*/ None, limit)
+        .await
+        .unwrap();
+    let text = context_text(&output, limit);
+    assert!(text.ends_with("exit code: 23"), "{text}");
+    assert!(text.len() <= limit, "{} bytes", text.len());
+    assert!(!text.contains('�'), "{text}");
+    for part in [command, "start1", "error1", "start2", "error2"] {
+        assert!(text.contains(part), "missing {part}: {text}");
+    }
 }
 
 // Covers: the parent-PATH wrapper must only reach shells that parse POSIX
@@ -124,7 +155,7 @@ async fn executes_with_selected_shell() {
         .unwrap();
 
     assert!(output.ok);
-    assert_eq!(output.stdout, "inline-shell");
+    assert_eq!(output.stdout.card, "inline-shell");
 }
 
 // The command blocks on a FIFO until the test has seen the first chunk, so
@@ -164,7 +195,7 @@ async fn streams_output_before_command_finishes() {
         .unwrap()
         .unwrap();
     let output = task.await.unwrap().unwrap();
-    assert_eq!(output.stdout, "streamedfinished");
+    assert_eq!(output.stdout.card, "streamedfinished");
 }
 
 // Covers: a character split across two pipe reads must not stream as U+FFFD.
@@ -225,7 +256,7 @@ async fn collect_stream(chunks: &[&[u8]], max_output_bytes: usize) -> (String, V
     while let Ok(update) = updates_rx.try_recv() {
         streamed.push(update.text);
     }
-    (output, streamed)
+    (output.card, streamed)
 }
 
 // Covers: streamed shell output must be decoded on character boundaries, so the
@@ -258,8 +289,8 @@ fn display_text_preserves_command_output() {
     let output = ShellOutput {
         shell: "bash".into(),
         command: "printf hello".into(),
-        stdout: "hello".into(),
-        stderr: String::new(),
+        stdout: short_stream("hello"),
+        stderr: short_stream(""),
         exit_code: "0".into(),
         ok: true,
     };

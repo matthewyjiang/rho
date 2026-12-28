@@ -954,7 +954,8 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
         );
     }
 
-    // An older Rho saved it under the link, and nothing listed it since.
+    // An older Rho saved it under the link, which the check behind a list
+    // sets right.
     let index = crate::session::index::open_index(&roots[0]).unwrap();
     for change in [
         "update sessions set path=?1 where path=?2",
@@ -966,6 +967,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     search
         .execute("delete from files where path=?1", [stored])
         .unwrap();
+    crate::session::index::reconcile_all_workspaces(&roots[0]).unwrap();
     assert_eq!(
         found("secondneedle"),
         ([1, 1], [1, 1]),

@@ -391,6 +391,14 @@ pub struct DetailedSessionSummary {
     /// absent while it has no mark, and from a daemon that keeps none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<SessionMark>,
+    /// Where the person put a pinned session among the pinned ones, the
+    /// latest place on top. Absent while they never moved it, and from a
+    /// daemon that does not name [`super::DaemonFeature::CustomOrder`]: its
+    /// place is then [`super::Place::since`] it was pinned.
+    ///
+    /// NEXT_MAJOR(rho-protocol): move the place into SessionMark::Pinned and remove DetailedSessionSummary::place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<super::Place>,
     /// What runs the session's turns, for a sidebar's runtime chip: rho's
     /// own loop, or an agent of another runtime. Absent from a daemon that
     /// predates it, whose sessions all run on rho's own loop.
@@ -425,10 +433,17 @@ impl DetailedSessionSummary {
             parent_address: None,
             started_by_machine: None,
             mark,
+            place: None,
             engine: None,
             seen: super::SessionSeen::default(),
             bot_channel: None,
         }
+    }
+
+    /// It, put at `place` among the pinned sessions ([`Self::place`]).
+    #[must_use]
+    pub fn with_place(self, place: Option<super::Place>) -> Self {
+        Self { place, ..self }
     }
 
     /// It, answering in the Discord channel `channel`

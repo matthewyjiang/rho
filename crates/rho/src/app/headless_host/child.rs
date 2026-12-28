@@ -324,8 +324,8 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
         &config,
         open,
         |runtime, view, scope, process_config| {
-            // A reopened session saved before its prompt reached the model,
-            // or not at all, holds no conversation and still needs it.
+            // A reopened session that saved nothing of its prompt holds no
+            // conversation and still needs it.
             let start = match (first_turn, runtime.has_conversation()) {
                 (FirstTurn::PromptUnlessConversation, true) => TurnStart::Continue,
                 (FirstTurn::PromptUnlessConversation, false) | (FirstTurn::Prompt, _) => {

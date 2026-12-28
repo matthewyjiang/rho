@@ -1,5 +1,4 @@
-//! How a session that reports to its starter is marked once it reports
-//! `done`, as `rho/session/list_detailed` lists it.
+//! What a session that reports to its starter shows once it reports `done`, as `rho/session/list_detailed` lists it.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -33,11 +32,11 @@ async fn listed(client: &Client, session: &SessionId) -> (Option<SessionMark>, b
 }
 
 // Covers: an `orchestrator` a lead started, which links no pull request of
-// its own, is marked done once its turn reports `done` to the lead, at or
-// after its last save, so clients fold it as finished; the mark is saved
-// with the session, so `rho daemon restart` and the lead's client
-// attaching again leave it as it was. A daemon that marks a session done
-// only when its pull requests merge never marks it.
+// its own, shows as done once its turn reports `done` to the lead, at or
+// after its last save, so clients fold it as finished. Its job keeps when it
+// reported, so `rho daemon restart` and the lead's client attaching again
+// leave it as it was. A daemon that shows a session done only once its pull
+// requests merged never does.
 // Owner: daemon session marks (a reporting session's), through the native
 // `sessions` tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -59,7 +58,6 @@ async fn an_orchestrator_that_reports_done_is_marked_done_across_a_restart() {
         None,
     );
     notified_times(&sandbox, &client, &lead, 1).await;
-    // Marked just after the end the lead heard of.
     let marked = sandbox
         .poll_until("the orchestrator to be marked done", async || {
             let listed = listed(&client, &orchestrator).await;

@@ -31,7 +31,7 @@ use tokio::sync::OwnedMutexGuard;
 use super::{
     being_deleted,
     engine::Engine,
-    marks,
+    marks::{self, Listing},
     reopen::{not_found, parse_session},
     stopping,
     store::{store_blocking, store_failed},
@@ -39,15 +39,13 @@ use super::{
 };
 use crate::{
     app::{
-        background_delivery::CountedWork,
-        daemon_host::jobs::{JobListing, SessionJob},
-        mesh::children::RemoteChildren,
-        session_runtime::CancelCause,
+        background_delivery::CountedWork, daemon_host::jobs::SessionJob,
+        mesh::children::RemoteChildren, session_runtime::CancelCause,
     },
     session::{
         catalog::{self, CatalogError},
-        DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionOrigin,
-        SessionSummary,
+        DeleteOptions, ExactDelete, NoSessionFound, Session as StoredSession, SessionMark,
+        SessionOrigin, SessionSummary,
     },
     sqlite_support::extended_code,
 };
@@ -103,9 +101,7 @@ impl Sessions {
         .await?
         .map_err(catalog_failed("list the sessions"))?;
         catalog::reconcile_behind();
-        let seen = self
-            .jobs
-            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
+        let seen = self.listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         Ok(SessionListDetailedResponse::new(
             page.sessions
                 .into_iter()
@@ -144,9 +140,7 @@ impl Sessions {
         let page = listed
             .map_err(catalog_failed("list the sessions a session owns"))?
             .ok_or_else(|| not_found(&owner))?;
-        let seen = self
-            .jobs
-            .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
+        let seen = self.listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
         let sessions = page
             .sessions
             .into_iter()
@@ -717,11 +711,11 @@ fn owned_as(origin: Option<SessionOrigin>) -> wire::OwnedAs {
     }
 }
 
-/// `summary` as a listed row, with what the job of its turns says of it
-/// (`JobRegistry::listing_of`).
+/// `summary` as a listed row, with what the daemon says of it beside
+/// (`Sessions::listing_of`).
 pub(super) fn summary_to_wire(
     summary: SessionSummary,
-    listing: JobListing,
+    listing: Listing,
 ) -> wire::DetailedSessionSummary {
     let engine = summary.runtime();
     let bot_channel = crate::paths::rho_dir()
@@ -745,6 +739,8 @@ pub(super) fn summary_to_wire(
         runs_on: _,
         mark,
     } = summary;
+    let Listing { job, finished_at } = listing;
+    let mark = SessionMark::shown(mark, finished_at, updated_at);
     let summary = wire::SessionSummary {
         session: wire::SessionId::new(id),
         cwd,
@@ -758,11 +754,16 @@ pub(super) fn summary_to_wire(
     // `parent` on the wire, as `rho/session/new` names the session that
     // starts another.
     let parent = started_by.map(wire::SessionId::new);
+    let place = match &mark {
+        Some(SessionMark::Pinned { place, .. }) => place.clone(),
+        _ => None,
+    };
     wire::DetailedSessionSummary::new(summary, agent, parent, mark.map(marks::mark_to_wire))
+        .with_place(place)
         .on_engine(engine)
-        .with_seen(listing.seen)
-        .with_parent_address(listing.parent_address)
-        .with_started_by_machine(listing.started_by_machine)
+        .with_seen(job.seen)
+        .with_parent_address(job.parent_address)
+        .with_started_by_machine(job.started_by_machine)
         .with_bot_channel(bot_channel)
 }
 

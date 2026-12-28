@@ -40,12 +40,11 @@ async fn restart_leaves_none(
         .unwrap();
 
     assert!(restarted.success());
-    let left: Vec<i32> = started.into_iter().filter(|pid| running(*pid)).collect();
-    assert!(
-        left.is_empty(),
-        "{left:?} left; daemon log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
+    sandbox
+        .poll_until(&format!("the programs {started:?} to end"), async || {
+            started.iter().all(|&pid| !running(pid)).then_some(())
+        })
+        .await;
 }
 
 fn hanging(sandbox: &Sandbox) -> String {

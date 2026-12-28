@@ -42,6 +42,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "fixture response: fixture summary until release",
             timeout: STREAM,
         },
+        TURN_IDLE,
         Step::Phase("switch_runs"),
         Step::SubmitText("/model xai/grok-4.6"),
         Step::WaitText {
@@ -78,6 +79,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "fixture response: after the switch",
             timeout: STREAM,
         },
+        TURN_IDLE,
         Step::Phase("handoff_command"),
         Step::SubmitText("/handoff keep the plan"),
         Step::WaitText {
@@ -97,6 +99,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "fixture response: before the delay",
             timeout: STREAM,
         },
+        TURN_IDLE,
         Step::SubmitText("fixture delay"),
         Step::WaitText {
             text: "partial assistant before cancellation",
@@ -129,6 +132,7 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             text: "fixture response: fixture summary fails",
             timeout: STREAM,
         },
+        TURN_IDLE,
         Step::SubmitText("/model xai/grok-4.6"),
         Step::WaitText {
             text: "Switch to xai/grok-4.6?",

@@ -1432,6 +1432,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its place among the bots, the earliest first: when it was added, until\nthe person moves it. Absent for a bot added before the daemon kept\nit, whose place is [`super::Place::since`] 0."
         }
       },
       "required": [
@@ -2884,6 +2895,17 @@
             "string",
             "null"
           ]
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where to put it among the bots ([`Bot::place`]). Requires\n[`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it."
         }
       },
       "type": "object"
@@ -2973,7 +2995,7 @@
           "description": "What the session may do without asking."
         },
         "request": {
-          "description": "The original human message, quoted for display on newer daemons.",
+          "description": "The original message, quoted for display on newer daemons.",
           "type": [
             "string",
             "null"
@@ -6642,6 +6664,11 @@
           "type": "string"
         },
         {
+          "const": "custom_order",
+          "description": "It keeps where the person put a pinned session among the pinned ones\n([`super::SessionMarkParams::place`]) and a bot among the bots\n([`super::BotSetParams::place`]). An earlier daemon ignores both, so a\nclient sends either only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the CustomOrder feature gate; every daemon keeps the person's order.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -7134,6 +7161,17 @@
             }
           ],
           "description": "The session of another machine that started this one through\nsession control, as its job keeps it\n([`super::JobSummary::parent_address`]); `parent` is then absent.\nAbsent for a session no job of the daemon runs.\n\nNEXT_MAJOR(rho-protocol): make DetailedSessionSummary::parent a SessionAddress and remove parent_address."
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the person put a pinned session among the pinned ones, the\nlatest place on top. Absent while they never moved it, and from a\ndaemon that does not name [`super::DaemonFeature::CustomOrder`]: its\nplace is then [`super::Place::since`] it was pinned.\n\nNEXT_MAJOR(rho-protocol): move the place into SessionMark::Pinned and remove DetailedSessionSummary::place."
         },
         "seen_at_ms": {
           "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
@@ -17611,6 +17649,19 @@
           "type": "object"
         },
         {
+          "description": "The answer to something the session asked without waiting: a question\nof its own, or a surface it showed. The card's title says what.",
+          "properties": {
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Something none of the other kinds names.",
           "properties": {
             "kind": {
@@ -18323,6 +18374,10 @@
         "available"
       ],
       "type": "object"
+    },
+    "Place": {
+      "description": "A row's place in an order the person makes. Moving a row writes its own\nplace and no other's: there is always room between two.\n\nIt is a time in Unix seconds, written in digits: ten for the whole\nseconds, then any number for a fraction, with no point between and no 0\nat the end of the fraction. So places compare as text, also across\nmachines: `1792133980` < `17921339805` < `1792133981`. The ten digits\nalways stand, as a shortened `179213398` would leave no room before\n`1792133980`, and neither would a fraction `50` after `5`, or anything\nbefore zeros alone.\n\nThe time only makes a place fit among rows nobody moved, which have one\nof when they came ([`Self::since`]).",
+      "type": "string"
     },
     "PlanApprovalAsk": {
       "description": "The session, in plan mode, asks to carry out its plan.",
@@ -25319,7 +25374,7 @@
     "SessionMark": {
       "anyOf": [
         {
-          "description": "The person is finished with the session, as of `at`. The daemon\nmarks a session done itself when the last of the pull requests\nlinked to it merges: as it reads the merge, and, when the agent\nwatched that pull request, again at or after the last save of the\nturn that told it. A turn a prompt sent through session control\nstarted marks a finished session done again as it ends, while its\nlinked pull requests are all still merged.",
+          "description": "The person is finished with the session, as of `at`. The daemon saves\nnone itself, but shows a session whose work is over as done: all of\nthe pull requests linked to it merged with nothing it started still\nrunning, or it reported so to its starter. One in which something\nwaits, as a question for the person, is not.",
           "properties": {
             "at": {
               "format": "uint64",
@@ -25357,7 +25412,7 @@
           "type": "object"
         },
         {
-          "description": "Keep the session on top; pinned at `at`.",
+          "description": "Keep the session on top; pinned at `at`. The later its place among the\npinned sessions ([`super::DetailedSessionSummary::place`]), the\nhigher it stands.",
           "properties": {
             "at": {
               "format": "uint64",
@@ -25424,6 +25479,17 @@
           ],
           "description": "The mark to save in place of the session's own; absent clears it."
         },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Place"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where to put the session among the pinned ones, with\n[`NewSessionMark::Pinned`] alone: with another mark or none the call\nis [`crate::ErrorCode::InvalidParams`]. Without it, the session is\npinned anew. With it, a pinned session keeps the time it was pinned.\nRequires [`super::DaemonFeature::CustomOrder`]: an earlier daemon\nignores it.\n\nIt is beside the mark because a new field in the public\n`Pinned` variants breaks semver.\n\nNEXT_MAJOR(rho-protocol): move the place into NewSessionMark::Pinned and SessionMark::Pinned, and remove it beside the mark."
+        },
         "session": {
           "$ref": "#/$defs/SessionId"
         }
@@ -25434,7 +25500,7 @@
       "type": "object"
     },
     "SessionMarkResponse": {
-      "description": "Result of [`SESSION_MARK`]: the mark is saved, on a session the daemon\nhas not loaded too, and clients attached to the session receive it as\n[`super::SessionEvent::MarkChanged`] if it changed. The session's\n[`super::SessionSummary::updated_at`] is as it was. A session nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
+      "description": "Result of [`SESSION_MARK`]: the mark is saved, on a session the daemon\nhas not loaded too, and clients attached to the session receive it as\n[`super::SessionEvent::MarkChanged`] if it or the session's place\nchanged. The session's\n[`super::SessionSummary::updated_at`] is as it was. A session nothing\nis saved under is [`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "mark": {
           "anyOf": [

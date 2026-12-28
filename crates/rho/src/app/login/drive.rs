@@ -100,7 +100,7 @@ async fn approve_aws(
         Some(region) => region.clone(),
         None => cli.default_region(profile).await.ok_or_else(|| {
             AuthenticationError::Flow(
-                "no AWS region; choose one with /login aws-bedrock, or set AWS_REGION".into(),
+                "no AWS region; choose one for AWS Bedrock, or set AWS_REGION".into(),
             )
         })?,
     };

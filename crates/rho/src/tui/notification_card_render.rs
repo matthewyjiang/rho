@@ -19,7 +19,11 @@ use super::{
 /// about nothing that opens elsewhere asks for nothing and leads nowhere, so
 /// its title is all the reader needs.
 pub(super) fn fits_its_title(info: &NotificationInfo) -> bool {
-    info.urgency == NotificationUrgency::Routine && info.subject == NotificationSubject::Other
+    info.urgency == NotificationUrgency::Routine
+        && matches!(
+            info.subject,
+            NotificationSubject::Answer | NotificationSubject::Other
+        )
 }
 
 pub(super) fn notification_card_sections(

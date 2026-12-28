@@ -6,8 +6,9 @@
 //! Readers of model history match on [`HistoryMessage`] so a restated
 //! checklist is handled on purpose rather than attributed to a person.
 //!
-//! Display history never holds restatements, so display-only readers can keep
-//! using [`Message::semantic`].
+//! No save writes a restatement to display history, and a load hides those that
+//! Rho 3.36 and 3.37 wrote there (`SessionNode::shown_rows`), so display-only readers
+//! can keep using [`Message::semantic`].
 //!
 //! Classification is attribution, not authentication: user-controlled history
 //! can forge a checklist, so no variant may grant trust or permissions.

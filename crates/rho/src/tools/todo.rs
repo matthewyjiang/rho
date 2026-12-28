@@ -15,7 +15,11 @@ mod change;
 mod state;
 use change::TodoChange;
 pub(crate) use change::UpdateStatus;
-pub(crate) use state::{is_restatement, TodoCheckpoint, TodoState};
+#[cfg(test)]
+pub(crate) use state::restated_for_tests;
+pub(crate) use state::{
+    is_restatement, reads_as_restatement, TodoCheckpoint, TodoState, RESTATEMENT_TITLE,
+};
 
 // Product tripwire: five times the default ten-row collapsed card budget, not a
 // storage allocation. Larger projects should keep this list at milestone level.

@@ -82,6 +82,9 @@ impl JobRegistry {
             if let Some(turn) = current.filter(|current| current.id == *turn && !current.began) {
                 turn.began = true;
                 turn.message = message;
+                if turn.written {
+                    record.work.person_wrote();
+                }
                 record.queue_ran.append(&mut turn.waited_as);
                 persist(&self.store, record);
             }

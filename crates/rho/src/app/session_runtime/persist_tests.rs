@@ -22,7 +22,10 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     permission::PermissionMode,
     session::{settled_turn::TurnEnd, tree::SessionTree},
-    tools::sdk_registry::{AppToolSet, ToolSetOptions},
+    tools::{
+        sdk_registry::{AppToolSet, ToolSetOptions},
+        todo::restated_for_tests,
+    },
 };
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
@@ -33,8 +36,8 @@ fn shown(stored: &StoredSession) -> Vec<Message> {
     SessionTree::load(stored.path())
         .unwrap()
         .nodes_in_storage_order()
-        .flat_map(|node| node.display_messages())
-        .map(|row| row.message.clone())
+        .flat_map(|node| node.shown_rows())
+        .map(|(_, row)| row.message.clone())
         .collect()
 }
 
@@ -211,6 +214,63 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
             (rows, keys.into_iter().collect())
         );
         display.mark_written(pending);
+    }
+}
+
+// Covers: a compaction's checklist restatement, which only the model reads, is
+// saved as a row someone sees, or keeps a step save from the rows after it;
+// or the keys, or where the next save begins, go wrong past it, also when the
+// next compaction moves it. A steer with its text still shows.
+// Owner: session runtime turn persistence
+#[test]
+fn a_checklist_restatement_is_no_row_of_a_turn() {
+    let reply = |text: &str| {
+        Message::assistant(AssistantMessage::from_content(vec![ContentBlock::Text(
+            text.into(),
+        )]))
+    };
+    let input = Message::user_text("input");
+    let summary = Message::user_text("summary");
+    let (first, second) = (restated_for_tests("first"), restated_for_tests("second"));
+    let steer = restated_for_tests("pasted");
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer.clone(),
+        origin: None,
+    });
+    let names = display.turn_keys.clone();
+
+    let mut history = vec![input.clone(), reply("a"), first.clone()];
+    for (then, rows, keys) in [
+        (
+            vec![input.clone(), reply("a"), first.clone(), reply("b")],
+            vec![input, reply("a")],
+            vec![(1, names.reply(1))],
+        ),
+        (
+            vec![summary.clone(), reply("b"), second.clone()],
+            vec![reply("b")],
+            vec![(0, names.reply(2))],
+        ),
+        (
+            vec![summary, reply("b"), second, reply("c"), steer.clone()],
+            Vec::new(),
+            Vec::new(),
+        ),
+        (
+            Vec::new(),
+            vec![reply("c"), steer],
+            vec![(0, names.reply(3)), (1, names.steer(1))],
+        ),
+    ] {
+        let pending = display.pending_rows(&history, SaveScope::Step);
+        assert_eq!(
+            (pending.rows.clone(), pending.marks.keys.clone()),
+            (rows, keys)
+        );
+        display.mark_written(pending);
+        history = then;
     }
 }
 
@@ -400,6 +460,81 @@ async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
         (read, wrote, std::fs::read_to_string(&notes).unwrap()),
         (true, false, "a person's change\n".to_owned())
     );
+}
+
+/// The conversation a daemon that opens `stored`'s file gives the model.
+fn model_reads(stored: &StoredSession) -> Vec<Message> {
+    let tree = SessionTree::load(stored.path()).unwrap();
+    let leaf = tree.active_leaf_id().expect("a saved session has a leaf");
+    tree.state_for(leaf).unwrap().model
+}
+
+// Covers: a message is saved for the model with the row that shows it, and
+// still only once after the run saved it too. Saved later, a daemon killed in
+// between, or before a compaction at the turn's start is done, shows a message
+// that no later request has.
+// Owner: session runtime turn persistence
+#[tokio::test]
+async fn a_shown_message_is_saved_for_the_model_too_and_once() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let (display, model) = (UserInput::text("/shown"), UserInput::text("read"));
+    let checkpoint = runtime
+        .install_turn_checkpoint(&display, &model, /*origin*/ None)
+        .unwrap();
+    let stored = runtime.storage.file().unwrap().clone();
+    let session = runtime.built.session.clone();
+    let before = session.history();
+    let [display, model] = [display, model].map(|input| Message::User(input.blocks().into()));
+    let reply = Message::assistant_text("reply");
+
+    runtime.insert_user_message(&checkpoint, &prompt).unwrap();
+    let cut_off = (shown(&stored), model_reads(&stored));
+    // The run adds it itself.
+    let live = session.history();
+    session.append_message(model.clone()).unwrap();
+    session.append_message(reply.clone()).unwrap();
+    checkpoint.0.save(session.snapshot()).await.unwrap();
+
+    let with = |rows: &[&Message]| {
+        let rows = rows.iter().map(|row| (*row).clone());
+        before.iter().cloned().chain(rows).collect::<Vec<_>>()
+    };
+    assert_eq!(cut_off, (vec![display.clone()], with(&[&model])));
+    assert_eq!(live, before);
+    assert_eq!(
+        (shown(&stored), model_reads(&stored)),
+        (vec![display, reply.clone()], with(&[&model, &reply]))
+    );
+}
+
+// Covers: a turn that fails before its run took the message on still saves how
+// it ended. The live history lacks the message then, and a save of it under
+// the revision that has it is refused.
+// Owner: session runtime turn persistence
+#[tokio::test]
+async fn a_turn_that_fails_before_its_run_saves_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let mut runtime = idle_runtime(home.path(), &config).await;
+    let prompt = runtime.begin_prompt(&config).await.unwrap();
+    let input = UserInput::text("prompt");
+    let checkpoint = runtime
+        .install_turn_checkpoint(&input, &input, /*origin*/ None)
+        .unwrap();
+    let stored = runtime.storage.file().unwrap().clone();
+
+    runtime.insert_user_message(&checkpoint, &prompt).unwrap();
+    let saved = runtime.persist_turn(
+        &checkpoint,
+        TurnEnd::Failed.into(),
+        /*assistant_text*/ None,
+    );
+
+    assert_eq!(saved.map_err(|error| error.to_string()), Ok(()));
+    assert_eq!(shown(&stored), [Message::User(input.blocks().into())]);
 }
 
 /// Runs `save` on the runtime's one worker while `disk` holds it up, and

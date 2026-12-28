@@ -3,6 +3,7 @@
 //! daemon's stop ends the processes its sessions started, as closing a
 //! session ends them in every rho host (#1661).
 
+pub(super) use rho_tui_pty::process_is_running as running;
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
@@ -44,22 +45,6 @@ fn recorded_pid(workspace: &Path, file: &str) -> Option<libc::pid_t> {
         .trim()
         .parse()
         .ok()
-}
-
-/// Whether process `pid` still runs. A killed grandchild is reparented, and
-/// a container's PID 1 may never reap it, so on Linux a zombie counts as
-/// ended, as in `process_tree::process_is_running`, which tests outside
-/// the crate cannot call.
-pub(super) fn running(pid: libc::pid_t) -> bool {
-    // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
-    // exists without sending anything.
-    let exists = unsafe { libc::kill(pid, 0) } == 0;
-    exists
-        && (!cfg!(target_os = "linux")
-            || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                stat.rsplit_once(") ")
-                    .is_none_or(|(_, fields)| !fields.starts_with("Z "))
-            }))
 }
 
 /// Kills the process groups of the sleepers still running when dropped, so
@@ -940,4 +925,39 @@ WORKFLOW = define(inputs = {}, build = build)
     }
 
     assert_eq!(seen, expected, "log:\n{}", sandbox.isolated.daemon_log());
+}
+
+// Covers: what a session's `bash` or `process` starts keeps the daemon's
+// priority, so it takes CPU time from every session; or the daemon slows
+// itself, which it can't undo.
+// Owner: daemon session tools.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_give_way_to_the_daemon() {
+    let niceness = |pid: libc::pid_t| {
+        // SAFETY: takes plain integers.
+        unsafe { libc::getpriority(libc::PRIO_PROCESS as _, pid as libc::id_t) }
+    };
+    let own = niceness(0);
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    for (tool, mut arguments) in [("process", json!({"action": "start"})), ("bash", json!({}))] {
+        arguments["command"] = sleeper(tool).into();
+        let call = json!({"id": "work", "name": tool, "arguments": arguments});
+        let session = sandbox.new_session(&client).await;
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        let pid = sandbox
+            .poll_until("the sleeper", async || {
+                recorded_pid(&sandbox.workspace, tool)
+            })
+            .await;
+        let _leftover = Sleepers(vec![pid]);
+        // Polled: it can start before the daemon has set its niceness.
+        sandbox
+            .poll_until(&format!("the {tool} command to give way"), async || {
+                (niceness(pid) == (own + 10).min(19)).then_some(())
+            })
+            .await;
+    }
+    let daemon = sandbox.isolated.daemon_pid().unwrap();
+    assert_eq!(niceness(daemon as libc::pid_t), own);
 }

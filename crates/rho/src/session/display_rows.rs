@@ -15,7 +15,8 @@
 use rho_providers::model::Message;
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::persistence::StoredDisplayMessage;
+use super::{persistence::StoredDisplayMessage, tree::LoadedNode};
+use crate::tools::todo::is_restatement;
 
 /// First session version whose node display rows may reference model messages.
 pub(super) const MODEL_REF_VERSION: u32 = 5;
@@ -152,6 +153,21 @@ impl StoredDisplayRow {
                 }
             })
             .collect()
+    }
+}
+
+impl LoadedNode {
+    /// The display rows a person sees, each with its place among those saved.
+    /// Every reader of a transcript gets its rows here.
+    ///
+    /// Rho 3.36 and 3.37 also saved the checklist restatement a compaction
+    /// gives the model. Those are left out, but keep their places, since ids
+    /// clients hold name rows by them. A row with a key or an origin is a
+    /// message someone sent, whatever its text.
+    pub(super) fn shown_rows(&self) -> impl Iterator<Item = (usize, &StoredDisplayMessage)> {
+        self.display_messages.iter().enumerate().filter(|(_, row)| {
+            row.key.is_some() || row.message_origin.is_some() || !is_restatement(&row.message)
+        })
     }
 }
 

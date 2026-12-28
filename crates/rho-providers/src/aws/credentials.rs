@@ -193,8 +193,13 @@ impl AwsCliCredentials {
                     .await
                     .map_err(|AwsCliFailure { message, kind }| match kind {
                         AwsCliFailureKind::NotRun => message,
-                        AwsCliFailureKind::SsoSessionExpired | AwsCliFailureKind::Failed => {
-                            format!("{message}. Run /login aws-bedrock to sign in again")
+                        AwsCliFailureKind::SsoSessionExpired => {
+                            let of = profile
+                                .map_or_else(String::new, |name| format!(" of profile `{name}`"));
+                            format!("the AWS login{of} expired. Sign in to AWS Bedrock again")
+                        }
+                        AwsCliFailureKind::Failed => {
+                            format!("{message}. Sign in to AWS Bedrock again")
                         }
                     })
             }

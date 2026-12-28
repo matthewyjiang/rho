@@ -8,6 +8,7 @@ use std::{path::Path, process::Stdio};
 
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
 use rho_sdk::TRUNCATION_MARKER;
+use rho_tools::{LongText, StreamTail};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -117,14 +118,36 @@ struct ShellStreamUpdate {
     text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct ShellOutput {
     pub(super) shell: String,
     pub(super) command: String,
-    pub(super) stdout: String,
-    pub(super) stderr: String,
+    stdout: CapturedStream,
+    stderr: CapturedStream,
     pub(super) exit_code: String,
     pub(super) ok: bool,
+}
+
+#[derive(Debug)]
+struct CapturedStream {
+    /// The first part, and a marker if there was more.
+    card: String,
+    /// The start and the end, for the model.
+    ends: LongText,
+}
+
+impl CapturedStream {
+    /// `head` is what the card shows, `tail` holds what came after it.
+    fn new(head: &[u8], tail: &StreamTail) -> Self {
+        let mut card = String::from_utf8_lossy(head).into_owned();
+        if !tail.bytes().is_empty() {
+            card.push_str(TRUNCATION_NOTICE);
+        }
+        Self {
+            card,
+            ends: LongText::captured(head, tail),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -263,20 +286,20 @@ fn incomplete_utf8_suffix_len(bytes: &[u8]) -> usize {
     0
 }
 
-/// Reads a child pipe until EOF or `deadline`, keeping at most `max_output_bytes`.
+/// Reads a child pipe until EOF or `deadline`, keeping its first and its last
+/// `max_output_bytes`. Only the first go to `updates`.
 ///
-/// Reading continues after the cap so the child never blocks on a full pipe; the
-/// extra bytes are dropped instead of buffered.
+/// Reading continues after the cap so the child never blocks on a full pipe.
 async fn read_stream(
     mut stream: impl AsyncRead + Unpin,
     kind: ShellStreamKind,
     updates: Option<mpsc::UnboundedSender<ShellStreamUpdate>>,
     deadline: tokio::time::Instant,
     max_output_bytes: usize,
-) -> std::io::Result<String> {
+) -> std::io::Result<CapturedStream> {
     let mut output = Vec::new();
     let mut undecoded = Vec::new();
-    let mut truncated = false;
+    let mut tail = StreamTail::new(max_output_bytes);
     let mut buffer = [0; 4096];
     loop {
         let read = match tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await {
@@ -289,13 +312,12 @@ async fn read_stream(
         }
         let chunk = &buffer[..read];
         let free = max_output_bytes.saturating_sub(output.len());
-        if free == 0 {
-            truncated = true;
+        let kept = free.min(chunk.len());
+        output.extend_from_slice(&chunk[..kept]);
+        tail.push(&chunk[kept..]);
+        if kept == 0 {
             continue;
         }
-        let kept = free.min(chunk.len());
-        truncated |= kept < chunk.len();
-        output.extend_from_slice(&chunk[..kept]);
         if let Some(updates) = &updates {
             undecoded.extend_from_slice(&chunk[..kept]);
             let complete = undecoded.len() - incomplete_utf8_suffix_len(&undecoded);
@@ -307,30 +329,33 @@ async fn read_stream(
         }
     }
     if let Some(updates) = &updates {
-        let mut tail = String::from_utf8_lossy(&undecoded).into_owned();
-        if truncated {
-            tail.push_str(TRUNCATION_NOTICE);
+        let mut text = String::from_utf8_lossy(&undecoded).into_owned();
+        if !tail.bytes().is_empty() {
+            text.push_str(TRUNCATION_NOTICE);
         }
-        if !tail.is_empty() {
-            let _ = updates.send(ShellStreamUpdate { kind, text: tail });
+        if !text.is_empty() {
+            let _ = updates.send(ShellStreamUpdate { kind, text });
         }
     }
-    let mut text = String::from_utf8_lossy(&output).into_owned();
-    if truncated {
-        text.push_str(TRUNCATION_NOTICE);
-    }
-    Ok(text)
+    Ok(CapturedStream::new(&output, &tail))
 }
 
-pub(super) fn context_text(output: &ShellOutput) -> String {
-    format!(
-        "Inline shell command executed with {}:\n```shell\n{}\n```\nstdout:\n```text\n{}\n```\nstderr:\n```text\n{}\n```\nexit code: {}",
-        output.shell,
-        output.command,
-        output.stdout,
-        output.stderr,
-        output.exit_code
-    )
+/// What the model gets, in `max` bytes. Only the streams are cut, each in its
+/// middle: the command and the exit code stay, even where `max` is too small
+/// for them.
+fn context_text(output: &ShellOutput, max: usize) -> String {
+    let format_context = |stdout: &str, stderr: &str| {
+        format!(
+            "Inline shell command executed with {}:\n```shell\n{}\n```\nstdout:\n```text\n{stdout}\n```\nstderr:\n```text\n{stderr}\n```\nexit code: {}",
+            output.shell, output.command, output.exit_code
+        )
+    };
+    let room = max.saturating_sub(format_context("", "").len());
+    // No advice to run it again: a person's command may have side effects.
+    let note = |bytes| format!("[{bytes} bytes left out here]");
+    let (stdout, stderr) =
+        rho_tools::streams_within(&output.stdout.ends, &output.stderr.ends, room, note);
+    format_context(&stdout, &stderr)
 }
 
 pub(super) fn display_text(output: &ShellOutput, included_in_context: bool) -> String {
@@ -371,8 +396,8 @@ impl<'a> ShellCardParts<'a> {
         Self {
             shell: &output.shell,
             command: &output.command,
-            stdout: &output.stdout,
-            stderr: &output.stderr,
+            stdout: &output.stdout.card,
+            stderr: &output.stderr.card,
             exit_code: &output.exit_code,
             ok: output.ok,
         }
@@ -476,17 +501,13 @@ impl super::App {
         for mut task in std::mem::take(&mut self.pending_inline_shells) {
             task.drain_updates();
             task.handle.abort();
-            let output = ShellOutput {
-                shell: task.shell,
-                command: task.command,
-                stdout: task.stdout,
-                stderr: task.stderr,
-                exit_code: "cancelled".into(),
+            let card = ShellCardParts {
+                exit_code: "cancelled",
                 ok: false,
-            };
-            self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(
-                display_card(&output, task.mode.included_in_context()),
-            )));
+                ..ShellCardParts::running(&task)
+            }
+            .card();
+            self.insert_entry(&super::Entry::Tool(super::ToolEntry::of_person(card)));
         }
         self.set_status("inline shell cancelled");
         true
@@ -597,7 +618,7 @@ impl super::App {
             // The daemon queues it behind the turn under way. A `!!` card is
             // never sent: it stays on this screen only.
             self.configure_daemon(rho_protocol::SessionChange::Context {
-                text: rho_tools::tool::truncate(context_text(&output), task.max_output_bytes),
+                text: context_text(&output, task.max_output_bytes),
                 display: rho_tools::tool::truncate(
                     format!(
                         "!{}\n\n{}",

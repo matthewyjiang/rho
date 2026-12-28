@@ -1,3 +1,4 @@
+use rho_tui_pty::process_is_running as running;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -109,20 +110,6 @@ fn lifecycle(log: &[Value]) -> Vec<String> {
             Some(format!("reply {} {code}", message["id"].as_str()?))
         })
         .collect()
-}
-
-/// Whether process `pid` still runs; on Linux, a zombie the daemon has yet
-/// to reap counts as ended.
-fn running(pid: libc::pid_t) -> bool {
-    // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
-    // exists without sending anything.
-    let exists = unsafe { libc::kill(pid, 0) } == 0;
-    exists
-        && (!cfg!(target_os = "linux")
-            || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                stat.rsplit_once(") ")
-                    .is_none_or(|(_, rest)| !rest.starts_with("Z "))
-            }))
 }
 
 /// Kills the sleeper still running when dropped, so a failed test leaves

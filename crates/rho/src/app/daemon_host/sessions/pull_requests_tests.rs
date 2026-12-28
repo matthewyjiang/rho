@@ -14,7 +14,8 @@ use crate::app::{
         },
         wire::session_to_wire,
     },
-    pull_requests::ScriptedForge,
+    mesh::children::RemoteChildren,
+    pull_requests::{LinkOrigin, ScriptedForge},
 };
 
 /// When each test's requests and polls start, in unix milliseconds.
@@ -126,6 +127,44 @@ async fn a_change_reaches_an_attached_client_once() {
             ]
         )
     );
+}
+
+// Covers: a merge that may finish a session that is not loaded tells those who
+// follow the jobs to list the sessions again, and a poll that reads the same
+// pull request again does not. Otherwise such a client shows the session as
+// active until something else makes it list.
+// Owner: daemon session pull requests.
+#[tokio::test]
+async fn a_merge_of_a_session_not_loaded_has_the_list_read_again() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let forge = ScriptedForge::new();
+    let sessions = daemon_sessions(&home, &forge);
+    let children = RemoteChildren::load(home.path());
+    sessions.list_remote_children(children.clone());
+    let told = children.changes();
+    let after = |minutes: u64| NOW + minutes * 60_000;
+    let service = sessions.pull_requests.service();
+    let inbox = sessions
+        .pull_requests
+        .inbox(&rho_sdk::SessionId::new(), root.path());
+    forge.set_open(TEST_PULL_REQUEST, &[], &[]);
+    let linked = inbox.link(TEST_PULL_REQUEST, LinkOrigin::Agent, NOW);
+    linked.await.unwrap();
+    service.tick(after(6)).await;
+
+    let reporter = sessions.report_pull_requests(|| NOW);
+    tokio::pin!(reporter);
+    assert!(futures_util::poll!(reporter.as_mut()).is_pending());
+    forge.take_asked();
+    service.tick(after(12)).await;
+    let read_again = forge.take_asked().len();
+    assert!(futures_util::poll!(reporter.as_mut()).is_pending());
+    assert_eq!((read_again, told.has_changed().unwrap()), (1, false));
+
+    forge.set_merged(TEST_PULL_REQUEST);
+    service.tick(after(18)).await;
+    assert!(futures_util::poll!(reporter.as_mut()).is_pending());
+    assert!(told.has_changed().unwrap());
 }
 
 /// What a case's session works in.
@@ -462,13 +501,12 @@ async fn a_folder_of_its_own_worktrees_links_the_pull_request_of_each() {
         forge.set_branch(pull_request, "made");
     }
     let service = sessions.pull_requests.service();
-    let mut merges = service.take_all_merged().unwrap();
     let id = session_to_wire(session.id.clone());
-    let mut list_and_poll = async |now: u64| {
+    let list_and_poll = async |now: u64| {
         let list = wire::SessionPullRequestListParams::new(vec![id.clone()]);
         sessions.pull_request_list(list, now).await.unwrap();
         service.tick(now).await;
-        merges.try_recv().is_ok()
+        service.standing(&session.id).all_merged_at.is_some()
     };
 
     let mut merged = vec![list_and_poll(NOW).await];

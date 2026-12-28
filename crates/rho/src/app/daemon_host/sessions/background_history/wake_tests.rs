@@ -57,7 +57,7 @@ fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
 }
 
 /// A session that lost a task with an earlier daemon.
-fn session_with_lost_task(dir: &Path) -> SessionId {
+pub(in crate::app::daemon_host::sessions) fn session_with_lost_task(dir: &Path) -> SessionId {
     session_that_lost(dir, BackgroundItem::Process { id: "p1".into() })
 }
 

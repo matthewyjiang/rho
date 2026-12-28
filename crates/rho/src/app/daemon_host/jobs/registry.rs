@@ -1,7 +1,7 @@
 //! Every job the daemon knows, in memory and in the store.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::{
@@ -54,6 +54,10 @@ pub(in crate::app::daemon_host) struct JobRegistry {
     restarting: AtomicBool,
     /// Woken after every job is added, moves, or is forgotten.
     changed: tokio::sync::Notify,
+    /// Told each job as what says whether its session is finished may have
+    /// changed; see `registry_finished.rs`.
+    work: tokio::sync::mpsc::UnboundedSender<JobId>,
+    work_moves: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<JobId>>>,
 }
 
 /// The daemon found idle, as of [`JobRegistry::idle`]: no job was in
@@ -179,6 +183,7 @@ impl JobRegistry {
             tracing::error!(%error, "could not read job records; listing none from earlier daemons");
             Vec::new()
         });
+        let (work, work_moves) = tokio::sync::mpsc::unbounded_channel();
         let registry = Self {
             store,
             jobs: Mutex::new(
@@ -191,6 +196,8 @@ impl JobRegistry {
             started: AtomicU64::new(0),
             restarting: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
+            work,
+            work_moves: Mutex::new(Some(work_moves)),
         };
         {
             let mut jobs = registry.lock();
@@ -295,8 +302,7 @@ impl JobRegistry {
     }
 
     /// Whether a job that writes `session` started a job still queued,
-    /// running, or waiting for input, which keeps a merge from marking the
-    /// session done (see `sessions::marks`). Every job that writes the
+    /// running, or waiting for input. Every job that writes the
     /// session counts, its turns' and a subagent run's alike, so the answer
     /// does not turn on which of them is under way.
     pub(in crate::app::daemon_host) fn session_started_in_progress(
@@ -365,6 +371,15 @@ impl JobRegistry {
         last.map_or(SessionJob::New, |record| {
             SessionJob::Last(Box::new(record.clone()))
         })
+    }
+
+    /// The sessions a job under way writes, each [`SessionJob::Busy`].
+    pub(in crate::app::daemon_host) fn busy_sessions(&self) -> HashSet<rho_sdk::SessionId> {
+        self.lock()
+            .values()
+            .filter(|record| record.state.in_progress())
+            .filter_map(|record| record.subject.session().cloned())
+            .collect()
     }
 
     /// The root of the git worktree the daemon added for each of
@@ -646,6 +661,11 @@ impl JobRegistry {
         }
         persist(&self.store, record);
         self.changed.notify_waiters();
+        self.work_moved(&record.id);
+        // The one that started it waits on it.
+        if let Some(parent) = &record.parent {
+            self.work_moved(parent);
+        }
         record.moved()
     }
 
@@ -672,9 +692,7 @@ impl JobRegistry {
             starter.record(turn);
         }
         word.apply(record);
-        persist(&self.store, record);
-        self.changed.notify_waiters();
-        Ok(record.moved())
+        Ok(self.wrote(record, /*was_in_progress*/ true))
     }
 
     /// Rests job `id` idle, without its last turn's outcome, once the
@@ -837,7 +855,9 @@ fn apply(record: &mut JobRecord, event: JobEvent) -> Result<(), TransitionRefuse
     if drops_outcome {
         record.outcome = None;
     }
-    seen::turn_moved(record, &event, super::unix_now_ms());
+    let now_ms = super::unix_now_ms();
+    seen::turn_moved(record, &event, now_ms);
+    finished::turn_moved(record, &event, now_ms);
     record.updated_at = unix_now();
     Ok(())
 }
@@ -882,6 +902,10 @@ use keeping::{persist, save};
 #[path = "registry_questions.rs"]
 mod questions;
 pub(in crate::app::daemon_host) use questions::{HeldBy, QuestionState, SavedQuestion};
+
+#[path = "registry_finished.rs"]
+mod finished;
+pub(in crate::app::daemon_host) use finished::{Left, WorkFacts};
 
 #[path = "registry_gone.rs"]
 mod gone;

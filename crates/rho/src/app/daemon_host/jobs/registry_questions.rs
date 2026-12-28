@@ -117,6 +117,7 @@ impl JobRegistry {
         if let Some(record) = jobs.get_mut(id) {
             if change(&mut record.questions) {
                 persist(&self.store, record);
+                self.work_moved(id);
             }
         }
     }

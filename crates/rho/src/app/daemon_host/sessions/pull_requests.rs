@@ -25,6 +25,7 @@
 //! that differs from the last.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -292,23 +293,34 @@ impl Sessions {
     /// Tells each loaded session's clients its pull requests whenever they
     /// may have changed, as of `clock` (unix milliseconds), until the
     /// daemon starts stopping. A session loaded since the last change is
-    /// told at the next.
+    /// told at the next. A merge may finish a session that is not loaded too,
+    /// which only those who list the sessions show.
     pub(super) async fn report_pull_requests(&self, clock: impl Fn() -> u64) {
         let service = self.pull_requests.service();
+        let mut stood = service.standings();
         loop {
             // Before the reads, so a change during them wakes the next pass.
             let changed = service.changes();
             // Copied out, so the daemon-wide map is not held under a feed.
-            let loaded: Vec<_> = self
-                .loaded()
-                .iter()
-                .map(|(id, session)| (id.clone(), Arc::clone(session)))
-                .collect();
-            for (id, session) in loaded {
+            let loaded = self.loaded().clone();
+            for (id, session) in &loaded {
                 session
                     .feed
-                    .update_pull_requests(|| service.view(&id, clock()));
+                    .update_pull_requests(|| service.view(id, clock()));
             }
+            let stand = service.standings();
+            let ids: HashSet<_> = stood.keys().chain(stand.keys()).collect();
+            let (here, elsewhere): (Vec<_>, Vec<_>) = ids
+                .into_iter()
+                .filter(|id| stood.get(*id) != stand.get(*id))
+                .partition(|id| loaded.contains_key(*id));
+            for id in here {
+                self.jobs.work_moved(&loaded[id].job);
+            }
+            if !elsewhere.is_empty() {
+                self.tell_lists_changed();
+            }
+            stood = stand;
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = changed => {}

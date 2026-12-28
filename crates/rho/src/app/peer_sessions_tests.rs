@@ -144,9 +144,11 @@ fn a_question_passed_up_quotes_the_note_of_the_session_that_passed_it() {
 // Covers: an answer the model cut off or refused does not read as a success,
 // and a question needs the reader while a finished answer is only notable. A
 // report reads as its kind: only done as a success, and one left blank, or a
-// session that stopped without a report, as a warning. A miss tells the
-// starter that a refused or blocked turn did its work, or files a question
-// among routine cards.
+// session that stopped without a report, as a warning. Only a batch with a
+// report that waits for an answer says how to give it. A miss tells the
+// starter that a refused or blocked turn did its work, files a question
+// among routine cards, or leaves the reporting session waiting on an answer
+// written where it never hears it.
 // Owner: started-session notices.
 #[test]
 fn a_notice_reads_as_what_its_session_did() {
@@ -283,6 +285,39 @@ fn a_notice_reads_as_what_its_session_did() {
                 )][..]
             ),
             "{name}"
+        );
+    }
+
+    let plain = PeerBatch::default().footer();
+    let reports: [(&[Option<ReportKind>], bool); 5] = [
+        (&[None], false),
+        (&[Some(ReportKind::Done)], false),
+        (&[Some(ReportKind::NeedsDecision)], true),
+        (&[Some(ReportKind::Blocked)], true),
+        (&[Some(ReportKind::Blocked), Some(ReportKind::Done)], true),
+    ];
+    for (kinds, says_how_to_answer) in reports {
+        let notices = kinds
+            .iter()
+            .map(|&report| PeerNotice {
+                session: here("child"),
+                from: None,
+                name: None,
+                event: PeerEvent::TurnEnded(PeerTurnEnd::Answered {
+                    answer: "merged both".into(),
+                    stop: AnswerStop::EndTurn,
+                    report,
+                }),
+            })
+            .collect();
+        let batch = PeerBatch {
+            notices,
+            ..PeerBatch::default()
+        };
+        assert_eq!(
+            !batch.prompt().ends_with(&plain),
+            says_how_to_answer,
+            "{kinds:?}"
         );
     }
 }

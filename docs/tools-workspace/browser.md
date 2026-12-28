@@ -34,7 +34,7 @@ the model with the `codemode` result.
 | `left_click`, `right_click`, `middle_click`, `double_click`, `triple_click` | Click a referenced element or a viewport coordinate, optionally holding keys such as `shift` |
 | `hover` | Move the pointer over a referenced element or a viewport coordinate |
 | `type` | Type text at the focus |
-| `key` | Press a key (`Enter`), a chord (`ctrl+a`) or a sequence (`Backspace Backspace`), up to 100 times |
+| `key` | Press a key (`Enter`), a chord (select all with `meta+a` on macOS or `ctrl+a` elsewhere) or a sequence (`Backspace Backspace`), up to 100 times |
 | `form_input` | Set a text field, checkbox, radio button or select directly |
 | `wait` | Wait up to 30 seconds, such as for a page to update |
 | `new_tab`, `list_tabs`, `switch_tab`, `close_tab` | Manage the session's tabs |

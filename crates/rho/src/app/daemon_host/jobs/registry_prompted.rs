@@ -105,8 +105,8 @@ impl JobRegistry {
         let Some(record) = jobs.get_mut(id) else {
             return;
         };
-        let before = (record.person_waits, prompted_by(record));
-        let came_back = record.waiting.person_came();
+        record.waiting.person_came();
+        record.work.person_wrote();
         match &mut record.turn {
             Some(turn) if record.state.in_progress() => {
                 turn.prompted_by = Some(PromptedBy::Person);
@@ -116,11 +116,9 @@ impl JobRegistry {
             Some(_) | None if record.person_waits == PersonWaits::NextTurn => {}
             Some(_) | None => record.person_waits = idle,
         }
-        if (record.person_waits, prompted_by(record)) == before && !came_back {
-            return;
-        }
         persist(&self.store, record);
         self.changed.notify_waiters();
+        self.work_moved(id);
     }
 }
 

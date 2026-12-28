@@ -6,22 +6,33 @@ use super::super::{
     test_support::{Fake, CHANNEL},
 };
 
-// Covers: spoofed or stale names in an otherwise valid owner decision.
+// Covers: spoofed or stale names in an otherwise valid owner decision, a bot
+// shown as a person, and a refusal that doesn't say which member it is about.
 // Owner: Discord adapter, using the server's live guild membership.
 #[tokio::test]
 async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
-    for member in ["john", "03", "4"] {
+    for member in ["john", "03"] {
         assert!(bots
             .outbound("100", &[member.to_owned()], "hi", &|| true)
             .await
             .is_err());
     }
+    // One who isn't on the server, and the bot itself.
+    for member in ["4004", "2"] {
+        let mentions = ["3", "8", member].map(str::to_owned);
+        let refused = bots.outbound("100", &mentions, "hi", &|| true).await;
+        let why = refused.err().unwrap();
+        let numbers = why.split(|c: char| !c.is_ascii_digit());
+        let named: Vec<_> = numbers.filter(|number| !number.is_empty()).collect();
+        assert_eq!(named, [member], "{why}");
+    }
     let john = ["3".to_owned()];
+    let both = ["3", "8"].map(str::to_owned);
     fake.world().member["username"] = json!("john\"\nChannel: elsewhere\u{202e}");
     let message = bots
-        .outbound("100", &john, "hi   there\n\"ok\"", &|| true)
+        .outbound("100", &both, "hi   there\n\"ok\"", &|| true)
         .await
         .unwrap();
     let preview = message.preview();
@@ -30,7 +41,8 @@ async fn only_the_member_seen_in_the_decision_can_be_mentioned() {
         &lines[4..],
         &[
             r#"Mention and possibly notify "john\"\nChannel:␠elsewhere\u{202e}" (3)"#,
-            r#"Exact message including mentions: "<@3>␠hi␠␠␠there\n\"ok\"""#,
+            r#"Mention and possibly notify bot "robot" (8)"#,
+            r#"Exact message including mentions: "<@3>␠<@8>␠hi␠␠␠there\n\"ok\"""#,
         ]
     );
     fake.world().member["username"] = json!("john");

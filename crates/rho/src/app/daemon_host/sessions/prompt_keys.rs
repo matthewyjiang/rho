@@ -242,6 +242,7 @@ impl PromptKeys {
             prompter: _,
             steer_keys: _,
             prompted_by: _,
+            written: _,
         }) = job.turn.clone()
         {
             // A saved row of Rho's own loop names the turn's message as well

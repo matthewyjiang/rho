@@ -209,14 +209,14 @@ pub const PROVIDERS: &[ProviderDescriptor] = &[
                     env_var: "AWS_BEARER_TOKEN_BEDROCK",
                     account: AWS_BEDROCK_API_KEY_ACCOUNT,
                     entry_label: "Bedrock API key",
-                    missing_message: "missing Bedrock API key; run /login aws-bedrock in the TUI or set AWS_BEARER_TOKEN_BEDROCK as a CI/dev override",
+                    missing_message: "missing Bedrock API key; sign in to AWS Bedrock, or set AWS_BEARER_TOKEN_BEDROCK as a CI/dev override",
                 },
             },
             AuthMode {
                 id: "aws-login",
                 login_label: "AWS login",
                 auth_kind: ProviderAuthKind::AwsCli {
-                    missing_message: "AWS Bedrock is not set up; run /login aws-bedrock in the TUI",
+                    missing_message: "AWS Bedrock is not set up; sign in to it first",
                 },
             },
         ],

@@ -33,26 +33,26 @@ fn file_store_uses_private_unix_permissions() {
     let root = TempDir::new().unwrap();
     let store = FileCredentialStore::with_rho_home(root.path()).unwrap();
     store.set_secret("acct", "secret").unwrap();
+    let directory = store.directory().to_owned();
+    let paths = [
+        directory.clone(),
+        store.secrets_path().to_owned(),
+        directory.join("secrets.lock"),
+    ];
+    let modes = || {
+        paths
+            .each_ref()
+            .map(|path| fs::metadata(path).unwrap().permissions().mode() & 0o7777)
+    };
+    assert_eq!(modes(), [0o700, 0o600, 0o600]);
 
-    let dir_mode = fs::metadata(store.directory())
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    let file_mode = fs::metadata(store.secrets_path())
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    let lock_mode = fs::metadata(store.directory().join("secrets.lock"))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-
-    assert_eq!(dir_mode, 0o700);
-    assert_eq!(file_mode, 0o600);
-    assert_eq!(lock_mode, 0o600);
+    // Somebody opened them up: the next open and read close them again.
+    for (path, mode) in paths.iter().zip([0o755, 0o644, 0o4600]) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let store = FileCredentialStore::with_rho_home(root.path()).unwrap();
+    store.get_secret("acct").unwrap();
+    assert_eq!(modes(), [0o700, 0o600, 0o600]);
 }
 
 #[cfg(windows)]

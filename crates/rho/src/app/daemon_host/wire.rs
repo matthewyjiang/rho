@@ -171,6 +171,8 @@ pub(super) fn job_summary(
         opening: _,
         // Not on the wire: a removal answers from it.
         queue_ran: _,
+        // On the wire as the `done` a session shows.
+        work: _,
     } = record;
     let session = subject.session().cloned().map(session_to_wire);
     let child = child_role(&subject, listed_parent.kind).map(|role| {

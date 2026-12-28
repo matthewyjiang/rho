@@ -11,7 +11,7 @@ use anyhow::{ensure, Context, Result};
 
 use super::{
     assert_helpers::wait_for_turn_completion_after,
-    workflow_background::{assert_live_rail, release_gate, setup_workflow},
+    workflow_background::{assert_live_rail, release_gate, setup_workflow, COMPLETED_CARD},
     DEFAULT_SIZE, STARTUP, STREAM,
 };
 use crate::{
@@ -20,7 +20,6 @@ use crate::{
 };
 
 const FINISHED_ROW: &str = "✓ done · 3/3 tasks";
-const RESULT: &str = "(pty-background) finished - success";
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "workflow_result_rail",
@@ -53,7 +52,7 @@ fn finished_row_waits_for_its_result(harness: &mut PtyHarness) -> Result<()> {
     release_gate(harness)?;
     harness.wait_for_text(FINISHED_ROW, STREAM)?;
     ensure!(
-        !harness.screen().contains_text(RESULT),
+        !harness.screen().contains_text(COMPLETED_CARD),
         "the result arrived during a model call:\n{}",
         harness.screen().debug_dump()
     );
@@ -68,6 +67,6 @@ fn finished_row_waits_for_its_result(harness: &mut PtyHarness) -> Result<()> {
     )?;
     harness.wait_for_text_gone("└ workflow pty-background", STREAM)?;
     // The daemon gives the result to the idle session in a turn of its own.
-    harness.wait_for_text(RESULT, STREAM)?;
-    wait_for_turn_completion_after(harness, RESULT)
+    harness.wait_for_text(COMPLETED_CARD, STREAM)?;
+    wait_for_turn_completion_after(harness, COMPLETED_CARD)
 }

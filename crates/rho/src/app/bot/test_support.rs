@@ -638,6 +638,9 @@ impl World {
             ["users", id] => json!({ "id": id, "username": "john" }),
             ["guilds", SERVER] => json!({ "id": SERVER, "name": "Lunar" }),
             ["guilds", SERVER, "members", "3"] => json!({ "user": self.member }),
+            ["guilds", SERVER, "members", "8"] => {
+                json!({ "user": { "id": ROBOT, "username": name_of(ROBOT), "bot": true } })
+            }
             ["guilds", _, "members", _] => return (404, json!({})),
             ["guilds", _, "channels"] => json!([name(CHANNEL), name(OTHER)]),
             ["guilds", ..] => json!({ "threads": self.open }),

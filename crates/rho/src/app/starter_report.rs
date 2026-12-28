@@ -51,6 +51,14 @@ impl ReportKind {
             Self::Blocked => "blocked",
         }
     }
+
+    /// Whether the session waits for its starter's answer to go on.
+    pub(crate) fn needs_answer(self) -> bool {
+        match self {
+            Self::Done => false,
+            Self::NeedsDecision | Self::Blocked => true,
+        }
+    }
 }
 
 /// Which report one is, from when it is written until its starter took it,

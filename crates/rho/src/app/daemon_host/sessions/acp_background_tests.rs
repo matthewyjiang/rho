@@ -64,7 +64,7 @@ fn workflow(workflows: &WorkflowRunTracker, run: &str, finished: bool) {
             run,
             WorkflowFinishedSnapshot {
                 lifecycle: "completed".into(),
-                outcome: Some("success".into()),
+                outcome: Some(crate::workflow::WorkflowOutcome::Success),
                 nodes: Vec::new(),
                 error: None,
                 outputs: Vec::new(),

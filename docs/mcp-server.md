@@ -171,6 +171,8 @@ A Rho host starts stdio servers with a [sanitized environment](/integrations/mcp
 
 Add `--max-depth` or `--max-sessions` after `serve` to change the [limits](#limits).
 
+When the host closes stdin, the server answers the calls it has already read, for up to 70 seconds, and exits. If a call is still running then, it exits with an error.
+
 ### Read-only over stdio
 
 Add `--scope read` for a host that should watch sessions but never start or change one:
