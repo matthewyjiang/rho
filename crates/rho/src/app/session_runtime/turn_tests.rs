@@ -7,6 +7,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
+use rho_protocol::{SessionId, Trigger, TriggerTarget};
 use rho_sdk::{
     model::{
         AssistantMessage, ContentBlock, Message, MessageTime, ModelEvent, ModelIdentity,
@@ -33,6 +34,7 @@ use crate::{
             test_support::unattended_runtime_on, QuestionSupport, SessionEvent, SessionRuntime,
             Turn, TurnIo, TurnOutcome,
         },
+        triggers::{test_support::triggers_in, By},
     },
     compaction::CompactionConfig,
     config::{CompactionLevels, CompactionPercents, Config},
@@ -319,6 +321,51 @@ async fn run_prompt(runtime: &mut SessionRuntime, config: &Config, text: &str) {
     .expect("the turn ends")
     .unwrap();
     assert!(matches!(ended, TurnOutcome::Completed(_)), "{ended:?}");
+}
+
+// Covers: a trigger's run staying in the triggers' file though the session was
+// saved with it, so that a Rho killed later in the turn tells it again
+// Owner: session runtime turn (saves that settle what the turn read)
+#[tokio::test]
+async fn a_step_saved_with_a_triggers_run_takes_it_from_the_triggers_file() {
+    let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider::new(
+        ModelIdentity::new("test", "test", "triggers"),
+        [ScriptedTurn::completed(ModelResponse::Assistant(vec![
+            ContentBlock::Text("looked".into()),
+        ]))],
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let tools = AppToolSet::disabled();
+    let sdk = agent_runtime(Arc::clone(&provider), &tools, root.path(), no_compaction());
+    let mut runtime = unattended_runtime_on(
+        root.path(),
+        &config,
+        QuestionSupport::Unavailable,
+        sdk,
+        provider,
+    )
+    .await;
+    let session = SessionId::new(runtime.session_id().to_string());
+    let triggers = triggers_in(root.path());
+    runtime
+        .built
+        .tools
+        .set_triggers_for_tests(triggers.inbox(session.clone()));
+    let target = TriggerTarget::Session {
+        session: session.clone(),
+    };
+    let trigger = Trigger::new("ci", "Look at the build.", target);
+    triggers.save(trigger, By::Person).await.unwrap();
+    triggers.run("ci", /*text*/ None).await.unwrap();
+    let waits = |session: &SessionId| triggers_in(root.path()).inbox(session.clone()).has_runs();
+    assert!(waits(&session));
+
+    // Its host, which tells the triggers as a turn ends, is not here.
+    run_prompt(&mut runtime, &config, "hello").await;
+
+    assert!(!waits(&session));
+    runtime.shutdown().await;
 }
 
 /// The exact bytes `prefix` would send as messages.

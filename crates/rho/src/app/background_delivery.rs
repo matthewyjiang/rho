@@ -53,6 +53,7 @@ impl<'a> BackgroundSources<'a> {
             processes: self.processes.cloned(),
             subagents: self.subagents.cloned(),
             lost: self.lost_work.cloned(),
+            triggers: self.triggers.cloned(),
         }
     }
 
@@ -302,6 +303,14 @@ impl BackgroundDelivery {
     /// The conversation was saved with all that was delivered so far.
     pub(crate) fn conversation_saved(&self) {
         self.read_ends.conversation_saved();
+    }
+
+    /// The agent keeps the conversation itself, and has the triggers' runs
+    /// delivered so far.
+    pub(crate) fn agent_has_runs(&self) {
+        if let Some(triggers) = &self.read_ends.triggers {
+            triggers.conversation_saved();
+        }
     }
 
     /// Ends the delivery but keeps its notice binding, with every notice not

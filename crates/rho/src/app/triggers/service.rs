@@ -24,6 +24,7 @@ use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
+    reading::Reading,
     record::{By, Check, HeldTrigger, Refused, Saved},
     rights::{Act, Rights},
     run::{Opened, Opening, Run, RunTurn},
@@ -106,6 +107,8 @@ struct Shared {
     saving: Mutex<()>,
     /// The book as the state file has it. Held only to read or replace it.
     saved: Mutex<Book>,
+    /// The runs turns read that are to leave the book.
+    reading: Reading,
     /// Why the state file could not be read, which then takes no change.
     store: Result<Store, String>,
     host: Arc<dyn TriggerHost>,
@@ -135,6 +138,7 @@ impl Triggers {
             saved: Mutex::new(book.clone()),
             book: Mutex::new(book),
             saving: Mutex::default(),
+            reading: Reading::default(),
             store,
             host,
             changed: Arc::default(),
@@ -689,12 +693,31 @@ impl Triggers {
         self.record(|book| book.give_back(runs));
     }
 
-    pub(super) fn taken(&self, session: &SessionId, runs: &[Run]) {
-        self.record(|book| book.taken(session, runs));
+    /// The turn of `session` is about to be offered runs.
+    pub(super) fn offered(&self, session: &SessionId) {
+        self.0.reading.offered(session);
+    }
+
+    /// The turn of `session` read `runs`.
+    pub(super) fn read(&self, session: &SessionId, runs: Vec<Run>) {
+        self.taken(session, &self.0.reading.read(session, runs));
+    }
+
+    /// `session` was saved with all its turn read so far.
+    pub(super) fn session_saved(&self, session: &SessionId) {
+        self.taken(session, &self.0.reading.saved(session));
+    }
+
+    fn taken(&self, session: &SessionId, runs: &[Run]) {
+        // Asked at each save of each session.
+        if !runs.is_empty() {
+            self.record(|book| book.taken(session, runs));
+        }
     }
 
     /// The turn of `session` under way ended so.
     pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
+        self.taken(session, &self.0.reading.ended(session));
         // Asked at the end of each turn.
         if self.book().is_read_in(session) {
             self.record(|book| book.turn_ended(session, turn));

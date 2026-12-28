@@ -4,7 +4,8 @@
 //! A run goes the way every result of a session's background work does (see
 //! `app::boundary_sources`): the turn under way takes it at its next step,
 //! and an idle session gets a turn started for it. It leaves the state file
-//! once a turn read it, so a crash before then delivers it again.
+//! once its session is saved with it, so a crash before then delivers it
+//! again.
 
 use std::{fmt, future::Future};
 
@@ -84,12 +85,25 @@ impl TriggerInbox {
         }
     }
 
+    /// A turn is about to be offered the runs, which it may read, and its
+    /// session be saved with, before [`Self::commit`].
+    pub(crate) fn offered(&self, batch: &RunBatch) {
+        if !batch.is_empty() {
+            self.triggers.offered(&self.session);
+        }
+    }
+
     /// A turn read the runs.
     pub(crate) fn commit(&self, batch: &mut RunBatch) {
         if !batch.is_empty() {
             self.triggers
-                .taken(&self.session, &std::mem::take(&mut batch.0));
+                .read(&self.session, std::mem::take(&mut batch.0));
         }
+    }
+
+    /// The session was saved with all its turn read so far.
+    pub(crate) fn conversation_saved(&self) {
+        self.triggers.session_saved(&self.session);
     }
 
     /// The session's turn ended.

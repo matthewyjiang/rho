@@ -5,6 +5,7 @@
 //! - [`seen`]: which lines of a check's output are new.
 //! - [`limits`]: how many triggers there may be, and how often one runs.
 //! - [`run`]: one run, until a turn read it.
+//! - [`reading`]: the runs turns read, until their sessions are saved.
 //! - [`record`]: one trigger as it was set, and where it stands.
 //! - [`told`]: which of its problems the user's hooks heard of.
 //! - [`rights`]: what an agent may do with one that sends beyond its session.
@@ -27,6 +28,7 @@ mod check;
 mod delivery;
 mod due;
 mod limits;
+mod reading;
 mod record;
 mod rights;
 mod run;

@@ -428,6 +428,9 @@ impl TurnDelivery {
     /// each delivery offers them all.
     fn commit(&mut self, in_flight: InFlight) {
         self.delivery.commit(in_flight.batch, Notices::Offered);
+        // Its turn may do a run's task for hours, which a Rho killed meanwhile
+        // must not start again.
+        self.delivery.agent_has_runs();
     }
 }
 

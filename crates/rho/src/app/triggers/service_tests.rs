@@ -8,6 +8,7 @@ use tempfile::TempDir;
 
 use super::{
     super::test_support::{triggers_in, triggers_under, UNKNOWN},
+    super::{RunBatch, TriggerInbox},
     By, Refused, RunTurn, Triggers,
 };
 use crate::{
@@ -91,8 +92,35 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     let mut runs = inbox.take();
     assert!(runs.prompt().contains("from a person"));
     inbox.commit(&mut runs);
+    inbox.conversation_saved();
 
     assert!(!daemon.start().inbox(home()).has_runs());
+}
+
+// Covers: a run lost when Rho is killed after a turn read it and before its
+// session is saved with it; and one told again after that save, when the turn
+// went on to it, or ended, before the run counted as read
+// Owner: service
+#[tokio::test]
+async fn a_run_leaves_the_file_once_its_session_is_saved_with_it() {
+    type Step = fn(&TriggerInbox, &mut RunBatch);
+    let commit = |inbox: &TriggerInbox, runs: &mut RunBatch| inbox.commit(runs);
+    let save = |inbox: &TriggerInbox, _: &mut RunBatch| inbox.conversation_saved();
+    let end = |inbox: &TriggerInbox, _: &mut RunBatch| inbox.turn_ended(&RunTurn::Done);
+    let steps: [[Step; 2]; 3] = [[commit, save], [save, commit], [commit, end]];
+    for (at, [first, second]) in steps.into_iter().enumerate() {
+        let daemon = Daemon::new();
+        let triggers = daemon.start();
+        triggers.save(trigger(None), By::Person).await.unwrap();
+        assert_eq!(triggers.run("ci", None).await, started());
+        let inbox = triggers.inbox(home());
+        let mut runs = inbox.take();
+        inbox.offered(&runs);
+        first(&inbox, &mut runs);
+        assert!(daemon.start().inbox(home()).has_runs(), "lost in {at}");
+        second(&inbox, &mut runs);
+        assert!(!daemon.start().inbox(home()).has_runs(), "again in {at}");
+    }
 }
 
 // Covers: a trigger whose session is gone running its check, or opening
@@ -458,6 +486,7 @@ async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
     let mut runs = inbox.take();
     assert!(runs.prompt().contains("first"));
     inbox.commit(&mut runs);
+    inbox.conversation_saved();
     let heard = triggers.session_of_run("ci", /*since*/ 0, /*busy*/ false);
     assert_eq!(heard.await, started());
     let triggers = daemon.start();
@@ -473,6 +502,7 @@ async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
     let mut of_replaced = inbox.take();
     triggers.save(once(), By::Person).await.unwrap();
     inbox.commit(&mut of_replaced);
+    inbox.conversation_saved();
     assert!(triggers.get("ci").is_ok());
 }
 
