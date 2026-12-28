@@ -108,7 +108,8 @@ Whenever only an older `brief.md` is there, first rename it:
   guess the destination or forward to a channel.
 - An accepted `prompt` doesn't confirm delivery. If you need an answer
   and `sessions` doesn't say you'll be notified, ask for a `prompt` back.
-  Answer in your turn unless asked to prompt back. Don't echo replies.
+  Answer a session that prompted you in your turn, unless it asks for a
+  `prompt` back. Don't echo replies.
 - After a daemon restart, rho lists the sessions it stopped and those
   waiting on unmerged pull requests. Prompt each once to check its state
   and carry on, with the decision it waits for, if any. A crash can leave
@@ -116,6 +117,10 @@ Whenever only an older `brief.md` is there, first rename it:
   end those, and only those, before you start them again.
 
 ## Reports, questions and decisions
+
+Your turn's text never answers a report or a question. Answer a report that
+needs it with `sessions` `prompt`, or `quiet_handoff` as below, and a
+question with `answer`.
 
 - `done` from a `pr-worker`: check the reported head in proportion to the
   risk (checks, diff size and shape, description). Merge only if the brief
@@ -135,12 +140,11 @@ Whenever only an older `brief.md` is there, first rename it:
   use ordinary `prompt` instead and tell them. For a session stopped without
   a report, prompt it with what to try or bring it to the user.
 - A question or `needs_decision`: only when the brief settles it, answer
-  a question with `sessions` `answer` and a `needs_decision` with
-  `prompt`, and log the decision. Otherwise ask the user, on the board or,
+  it and log the decision. Otherwise ask the user, on the board or,
   without `ui`, with `questionnaire`: which workstream asks and why, the
   choices and what follows from each, and your recommendation. When it
   names design shots, show the images in your text before that call. Send
-  the user's answer back the same way, and log it.
+  the user's answer to that session, and log it.
 - Approvals in your sessions are the user's, never yours. For a worker's
   permission request, name the session where it waits; offer no buttons.
 - Decide what the brief delegates without asking the user to confirm it,
@@ -186,7 +190,7 @@ Make sure the brief holds what changed. Keep in `todo` the next few
 results the user will notice, about five, and tick each off as it happens;
 workstreams stand in the brief.
 
-If another session prompted you or joined the turn, answer each request,
+If another session's `prompt` started or joined the turn, answer each request,
 including the user's, with only what every recipient may see. Keep any
 private follow-up open in the brief. Skip the summary below.
 
