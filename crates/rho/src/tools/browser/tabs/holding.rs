@@ -35,7 +35,6 @@ use rho_browser::frames::FramePath;
 use rho_browser::tab::Tab;
 use rho_browser::{CdpError, EventStream, PageSession, StreamEnd};
 use rho_sdk::tool::ToolError;
-use serde_json::Value;
 use std::time::Duration;
 
 /// How long the frame of a drag may take to say where in it the pointer is, or
@@ -57,21 +56,22 @@ const RELEASE_LIMIT: Duration = Duration::from_secs(1);
 /// A place outside any viewport, where a release clicks nothing but the document.
 const OUTSIDE: (f64, f64) = (-1.0, -1.0);
 
-/// Has a document note whether a drag and drop begins in it, for [`BEGAN`]: the
-/// browser does not say where one began, and the page can move another frame
-/// under the pointer just before the press.
+/// Has a document note the start and the end of a drag and drop that begins in
+/// it, for [`NOTED`]: the browser does not say where one began, and the page can
+/// move another frame under the pointer just before the press.
 const NOTE_DRAGS: &str = r##"(() => {
   const noted = globalThis[Symbol.for("rho.drag")] ??= {
-    note(event) { noted.began ||= event.isTrusted; },
+    note(event) { if (event.isTrusted) noted.last = event.type; },
   };
-  noted.began = false;
+  noted.last = null;
   // Each time, as `document.open()` takes listeners away.
-  EventTarget.prototype.addEventListener.call(window, "dragstart", noted.note, true);
+  for (const type of ["dragstart", "dragend"])
+    EventTarget.prototype.addEventListener.call(window, type, noted.note, true);
 })()"##;
 
-/// Whether one began since. Misses one whose event the page stops at its window
-/// before rho hears it, which then drops nothing.
-const BEGAN: &str = r##"globalThis[Symbol.for("rho.drag")]?.began === true"##;
+/// The last of these events since. Misses one that the page stops at its window
+/// before rho hears it: without the start, nothing is dropped.
+const NOTED: &str = r##"globalThis[Symbol.for("rho.drag")]?.last"##;
 
 #[derive(Debug, Default)]
 pub(super) struct Holding {
@@ -101,7 +101,7 @@ struct Source {
     path: FramePath,
     /// Where the pointer last was, for the frame's session.
     last: (f64, f64),
-    /// Whether [`NOTE_DRAGS`] ran for this press. If not, [`BEGAN`] may tell of
+    /// Whether [`NOTE_DRAGS`] ran for this press. If not, [`NOTED`] may tell of
     /// an earlier one.
     notes: bool,
 }
@@ -186,10 +186,10 @@ impl Source {
         let begins = async {
             self.session().call(&enter).await?;
             // After it, so that no other document can have come in before it.
-            self.path.frame().evaluate(BEGAN).await
+            self.path.frame().evaluate(NOTED).await
         };
         let began = tokio::time::timeout(END_LIMIT, begins).await;
-        self.notes && matches!(began, Ok(Ok(Value::Bool(true))))
+        self.notes && matches!(began, Ok(Ok(noted)) if noted == "dragstart")
     }
 }
 
@@ -283,6 +283,7 @@ impl Press {
     async fn drags(&mut self, tab: &Tab, event: &DispatchMouseEvent, data: DragData) {
         let is_release = event.kind == MouseEventKind::Released;
         let limit = if is_release { END_LIMIT } else { PLACE_LIMIT };
+        let mut answered = false;
         if let Some(source) = &mut self.source {
             if source.moves_to((event.x, event.y), limit).await.is_ok() {
                 let over = DispatchDragEvent {
@@ -299,12 +300,24 @@ impl Press {
                     Ok::<_, CdpError>(())
                 };
                 // A page that is gone takes no drop.
-                let _ = answer(sent).await;
+                answered = answer(sent).await.is_ok();
             }
         }
-        if is_release {
+        if is_release && !(answered && self.is_ended().await) {
             self.cancel(tab).await;
         }
+    }
+
+    /// Whether the document that the press was in heard its drag and drop end, as
+    /// after most drops. Telling it again would have it hear a second end, with
+    /// no drop, if the first was in another document.
+    async fn is_ended(&self) -> bool {
+        let Some(source) = &self.source else {
+            return false;
+        };
+        let noted = source.path.frame().evaluate(NOTED);
+        let noted = tokio::time::timeout(END_LIMIT, noted).await;
+        matches!(noted, Ok(Ok(noted)) if noted == "dragend")
     }
 
     /// Tells the document that the press was in that its drag and drop is over.

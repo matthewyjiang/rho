@@ -191,9 +191,11 @@ for (const type of ["mousedown", "mouseup", "mousemove", "keyup"]) addEventListe
 const LOGS: &str = r##"<iframe src="http://127.0.0.2:PORT/logged"></iframe>"##;
 const LOGGED: &str = "<script>console.log('from the frame')</script>";
 
-/// Where a page's frame at [`FRAME_HOST`] is from. Never the page's origin.
+/// Where a page's frame at [`FRAME_HOST`] is from.
 #[derive(Debug, Clone, Copy)]
 pub(in super::super) enum FrameOf {
+    /// The page's own origin.
+    PagesOrigin,
     /// The page's host, on another port. It runs in the page's process.
     PagesSite,
     /// Another host. It runs in a process of its own.
@@ -205,6 +207,7 @@ async fn serve(moves: Arc<Moves>, frame: FrameOf) -> (u16, String) {
     let page = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = page.local_addr().unwrap().port();
     let origin = match frame {
+        FrameOf::PagesOrigin => format!("http://{PAGE_HOST}:{port}"),
         FrameOf::AnotherSite => format!("http://{FRAME_HOST}:{port}"),
         FrameOf::PagesSite => {
             let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();

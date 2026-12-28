@@ -97,7 +97,11 @@ async fn told(fixture: &Fixture) -> String {
 
 /// `/holds` with a frame of another site, and a person driving.
 async fn person() -> (Fixture, Arc<dyn PersonTabs>) {
-    let fixture = holds(FrameOf::AnotherSite).await;
+    person_with(FrameOf::AnotherSite).await
+}
+
+async fn person_with(frame: FrameOf) -> (Fixture, Arc<dyn PersonTabs>) {
+    let fixture = holds(frame).await;
     let person: Arc<dyn PersonTabs> = fixture.tabs.clone();
     fixture.tabs.browser().drive_with(Arc::downgrade(&person));
     take_over(&fixture, 1).await;
@@ -283,7 +287,7 @@ async fn what_a_person_holds_ends_with_their_turn_and_presses_nothing() {
         // The page's viewport ends at -200 of a frame in its process.
         let outside = match frame_of {
             FrameOf::AnotherSite => "mouseup -1,-1",
-            FrameOf::PagesSite => "mouseup -202,-202",
+            FrameOf::PagesOrigin | FrameOf::PagesSite => "mouseup -202,-202",
         };
         ended[..releases].sort_unstable();
         assert_eq!(
@@ -331,30 +335,32 @@ async fn a_drag_and_drop_that_a_turn_ends_leaves_no_document_deaf() {
     }
 }
 
-// Covers: what a person drags out of one origin's document and lets go over
-// another's, in another process, is not dropped there, and the document it
-// began in hears once that nothing took it, and of the mouse again. Otherwise a
-// site reads what a person moved about in another, and the page ignores every
-// click until it loads again.
+// Covers: what a person drags out of the page and lets go over a frame is dropped
+// there only if the frame is of the page's origin. Either way the page hears once
+// that it ended, and of the mouse again. Otherwise a site reads what a person
+// moved about in another, the page undoes a move that was made, or it ignores
+// every click until it loads again.
 // Owner: person driving the session's tabs
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
-async fn nothing_is_dropped_on_another_origin() {
+async fn a_drop_reaches_the_pages_origin_alone_and_ends_the_drag_once() {
     use BrowserMouseAction::{Moved, Released};
-    let (fixture, _person) = person().await;
-    let target = (150.0, 235.0);
-    drags(&fixture, (40.0, 20.0), target).await;
-    does(&fixture, [mouse(Released, target.0, target.1)]).await;
-    let [page, frame] = titles(&fixture).await;
-    does(&fixture, [mouse(Moved, 600.0, 500.0)]).await;
-    let [after, _] = titles(&fixture).await;
-    let [page, after] = [page, after].map(|title| title.parse::<u32>().unwrap());
-    assert_eq!(
-        (page / 1000, after > page, frame.contains("dropped")),
-        (1, true, false),
-        "{page}, then {after}, {frame}"
-    );
-    fixture.browsers.close().await;
+    for (frame_of, drops) in [(FrameOf::PagesOrigin, 1), (FrameOf::AnotherSite, 0)] {
+        let (fixture, _person) = person_with(frame_of).await;
+        let target = (150.0, 235.0);
+        drags(&fixture, (40.0, 20.0), target).await;
+        does(&fixture, [mouse(Released, target.0, target.1)]).await;
+        let [page, frame] = titles(&fixture).await;
+        does(&fixture, [mouse(Moved, 600.0, 500.0)]).await;
+        let [after, _] = titles(&fixture).await;
+        let [page, after] = [page, after].map(|title| title.parse::<u32>().unwrap());
+        assert_eq!(
+            (page / 1000, after > page, frame.matches("dropped").count()),
+            (1, true, drops),
+            "{frame_of:?}: {page}, then {after}, {frame}"
+        );
+        fixture.browsers.close().await;
+    }
 }
 
 /// The fixture's tab.

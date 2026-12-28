@@ -114,8 +114,8 @@ pub enum DragEventKind {
     Over,
     #[serde(rename = "drop")]
     Drop,
-    /// Ends it for the document it began in, with no drop. Does nothing once
-    /// that document has had one.
+    /// Ends it for the document it began in, with no drop. After a drop in
+    /// another document, that one may hear a second `dragend`.
     #[serde(rename = "dragCancel")]
     Cancel,
 }
