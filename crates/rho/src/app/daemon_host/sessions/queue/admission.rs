@@ -56,9 +56,23 @@ impl Sessions {
                     {
                         return Err(busy());
                     }
-                    self.tally(message.sender(), message.prompter(), &session)?;
+
                     // Never pass a message waiting to start its own turn.
                     message.steers = session.queue.lock().waiting().all(|earlier| earlier.steers);
+                }
+                // Reserve each unread reply until the turn charges it on read.
+                if let Some(hop) = message
+                    .prompter()
+                    .and_then(|sender| sender.local())
+                    .and_then(|from| self.hop(from, &session))
+                {
+                    let waiting = session
+                        .queue
+                        .lock()
+                        .waiting()
+                        .filter(|earlier| earlier.owner == message.owner)
+                        .count();
+                    hop.check(&self.jobs, waiting)?;
                 }
                 let steers = message.steers;
                 session

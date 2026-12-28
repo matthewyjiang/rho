@@ -94,7 +94,7 @@ impl Sessions {
             Addressed::There(_) => None,
         };
         if let Some(hop) = &hop {
-            hop.check(&self.jobs)?;
+            hop.check(&self.jobs, /*waiting*/ 0)?;
         }
         Ok(Tally::Session {
             from: from.clone(),
@@ -103,7 +103,7 @@ impl Sessions {
     }
 
     /// The hop that session `from`'s prompt of `to` is, if it is one.
-    fn hop(&self, from: &SessionId, to: &LoadedSession) -> Option<Hop> {
+    pub(super) fn hop(&self, from: &SessionId, to: &LoadedSession) -> Option<Hop> {
         let from = self.loaded().get(from).cloned()?;
         let to_address = to.address();
         if !from.peer_wake.heard_from(&to_address) {
@@ -151,7 +151,7 @@ impl Sessions {
             to: to.clone(),
             limit: from.config().max_peer_conversation_hops,
         };
-        hop.check(&self.jobs)?;
+        hop.check(&self.jobs, /*waiting*/ 0)?;
         Ok(Some(hop))
     }
 
@@ -206,11 +206,12 @@ impl Tally {
 impl Hop {
     /// Refuses the hop when the conversation already took as many as the
     /// limit allows.
-    fn check(&self, jobs: &JobRegistry) -> Result<(), RpcError> {
+    pub(super) fn check(&self, jobs: &JobRegistry, waiting: usize) -> Result<(), RpcError> {
         let hops = match &self.to_job {
             Some(to_job) => jobs.hops_between((&self.from_job, &self.from), (to_job, &self.to)),
             None => jobs.hops_sent(&self.from_job, &self.to),
         };
+        let hops = hops.saturating_add(u32::try_from(waiting).unwrap_or(u32::MAX));
         let asked = hops.saturating_add(1);
         if asked <= self.limit {
             return Ok(());
