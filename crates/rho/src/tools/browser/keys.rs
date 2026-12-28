@@ -15,6 +15,7 @@ pub(super) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
     "ctrl+a"
 };
 
+// NEXT_MAJOR(rho-browser): move commands into DispatchKeyEvent and drop KeyPress.
 #[derive(serde::Serialize)]
 pub(super) struct KeyPress {
     #[serde(flatten)]
@@ -34,12 +35,12 @@ pub(super) fn dispatch(event: DispatchKeyEvent) -> KeyPress {
         && event.kind == KeyEventKind::RawKeyDown
         && event.modifiers == Modifiers::META
     {
-        match event.code.as_deref() {
-            Some("KeyA") => Some(["selectAll"]),
-            Some("KeyC") => Some(["copy"]),
-            Some("KeyX") => Some(["cut"]),
-            Some("KeyV") => Some(["paste"]),
-            Some("KeyZ") => Some(["undo"]),
+        match event.key.as_str() {
+            "a" | "A" => Some(["selectAll"]),
+            "c" | "C" => Some(["copy"]),
+            "x" | "X" => Some(["cut"]),
+            "v" | "V" => Some(["paste"]),
+            "z" | "Z" => Some(["undo"]),
             _ => None,
         }
     } else {
