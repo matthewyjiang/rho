@@ -39,7 +39,7 @@ irm https://matthewyjiang.github.io/rho/install.ps1 | iex
 ```
 
 <details>
-<summary>Scoop, Fedora and Cargo</summary>
+<summary>Scoop and Fedora</summary>
 
 With Scoop:
 
@@ -53,12 +53,6 @@ On Fedora 44 or newer (x86_64) with dnf:
 ```bash
 sudo dnf config-manager addrepo --from-repofile=https://repo.matthewyjiang.com/mjiang-extras.repo
 sudo dnf install rho-coding-agent
-```
-
-From crates.io with Cargo:
-
-```bash
-cargo install rho-coding-agent
 ```
 
 </details>

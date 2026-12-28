@@ -80,19 +80,19 @@ A checklist entry is not evidence. Link CI runs, local command logs, reports, or
 3. Set matching prerelease identifiers, for example `rho-sdk 1.0.0-rc.1` and `rho-coding-agent 1.0.0-rc.1`, while preserving independent package versions.
 4. Make the application depend on the exact compatible SDK RC version plus the workspace path.
 5. Run the complete gate against the frozen commit.
-6. Run package and publish dry-runs for each crate and inspect included files.
+6. Run package and publish dry-runs for each library crate and inspect included files.
    Use `scripts/check_crate_publish_prep.sh` so internal deps already on
    crates.io are verified against the registry rather than path-patched from
    the workspace.
 7. Prepare separate coordinated release notes using the template below.
 8. Publish `rho-sdk` RC first.
 9. Wait for registry indexing, then create a clean external fixture that installs the exact registry package and runs completion, streaming, tool, cancellation, and snapshot scenarios.
-10. Publish `rho-coding-agent` RC against the registry-available SDK RC.
+10. Build the `rho-coding-agent` RC's release binaries. The app is not published on crates.io.
 11. Verify clean installation of the `rho` executable through supported package paths.
 12. Tag packages independently, for example `rho-sdk-v1.0.0-rc.1` and `rho-coding-agent-v1.0.0-rc.1`.
 13. Publish both release records and link them to each other, the frozen commit, evidence, docs, and feedback channel.
 
-Never publish the application first or rely on an unpublished path dependency. If SDK indexing or clean-fixture verification fails, stop before publishing the application.
+Never release the application first. If SDK indexing or clean-fixture verification fails, stop before releasing the application.
 
 ## Coordinated release-note template
 
@@ -175,7 +175,7 @@ Feedback is addressed when each item is fixed, documented as intended behavior, 
 5. Update final coordinated notes and upgrade guidance.
 6. Publish `rho-sdk 1.0.0` first.
 7. Wait for indexing and verify a clean registry-only integration.
-8. Publish `rho-coding-agent 1.0.0` against the released SDK.
+8. Release `rho-coding-agent 1.0.0` on GitHub.
 9. Verify supported installation flows.
 10. Tag independently as `rho-sdk-v1.0.0` and `rho-coding-agent-v1.0.0`.
 
@@ -188,17 +188,20 @@ than transactionally atomic across registries:
 
 1. release-please creates **draft** GitHub releases and tags for the exact SHA
 2. release evidence jobs validate that same SHA
-3. `scripts/publish_workspace_crates.sh` publishes crates in dependency order
-   and waits for crates.io indexing before continuing
-4. only after crates succeed are draft GitHub crate releases published
+3. `scripts/publish_workspace_crates.sh` publishes the library crates in
+   dependency order and waits for crates.io indexing before continuing
+4. only after crates succeed are the libraries' draft GitHub releases published
 5. binary assets and the Arch and Fedora package **builds** start after the
-   app draft tag exists, beside crate publication
+   app draft tag exists, beside the release evidence
 6. Arch and Fedora package **publication** to mjiang-extras starts only after
-   crates succeed, and its jobs pass only once the public repositories have the
-   new version
-7. the app GitHub release is undrafted only after crates succeed and every
-   binary asset uploads; package publication stays asynchronous and does not
-   block that flip
+   the evidence succeeds, and its jobs pass only once the public repositories
+   have the new version
+7. the app GitHub release is undrafted only after the evidence succeeds and
+   every binary asset uploads; package publication stays asynchronous and does
+   not block that flip
+
+The app is not published on crates.io and doesn't wait for the libraries: if
+their publication fails, rerun the failed job.
 
 `release-please.yml` and the manual `publish-crates.yml` recovery workflow
 authenticate with crates.io Trusted Publishing. Each exchanges a GitHub OIDC
@@ -208,7 +211,7 @@ so `.github/workflows/yank-crate.yml` still uses `CARGO_REGISTRY_TOKEN`.
 If an RC or final candidate is defective:
 
 - stop dependent publication if it has not started
-- leave draft GitHub releases unpublished when crates fail
+- leave the libraries' draft GitHub releases unpublished when crates fail
 - yank crates.io versions only when appropriate and document why
 - fix forward with the next RC identifier
 - revoke exposed credentials and follow security response if secrets leaked
@@ -216,4 +219,4 @@ If an RC or final candidate is defective:
 - preserve evidence and clearly supersede defective release notes
 
 Do not promote a known-defective RC because the final release is expected to fix it.
-Do not undraft a GitHub release for a SHA whose crates.io publication failed.
+Do not undraft a library's GitHub release for a SHA whose crates.io publication failed.

@@ -208,20 +208,20 @@ If the run is red, fix `main` and start again from step 1.
 
 CI runs `scripts/check_crate_publish_prep.sh` before release packaging. That
 script calls `scripts/crate_publish_prep.py`, which dry-runs `cargo publish` for
-each independently released crate.
+each library crate. The app, `rho-coding-agent`, is not published on crates.io
+(`publish = false`), so it may depend on workspace crates that aren't either. A
+published crate may not.
 
 Internal path dependencies use this registry-boundary rule:
 
 - If every internal dependency's exact workspace version already exists on
   crates.io (including yanked releases), verify against the registry. Do not
   path-patch any dependency.
-- If any direct internal dependency version is not on crates.io yet, path-patch
-  the full transitive internal dependency closure of the package under test.
-  Path-source crates keep `path =` edges to siblings; patching only the
-  unpublished leaf would load a second copy of shared crates such as
-  `rho-sdk` and break type identity. The closure patch keeps one graph so a
-  coordinated same-PR version cut can still package before dependencies are
-  published.
+- If any internal dependency version is not on crates.io yet, path-patch all of
+  them. Path-source crates keep `path =` edges to siblings; patching only the
+  unpublished one could load a second copy of a shared crate such as `rho-sdk`
+  and break type identity. One graph lets a coordinated same-PR version cut
+  package before dependencies are published.
 - crates.io transport or HTTP failures fail the check. A timeout or 500 is not
   treated as "unpublished".
 

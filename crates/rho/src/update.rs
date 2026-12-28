@@ -43,6 +43,9 @@ const RELEASE_TAG_PREFIX: &str = "rho-coding-agent-v";
 const PACMAN_PACKAGE_TARGET: &str = "mjiang-extras/rho-coding-agent";
 const DNF_PACKAGE: &str = "rho-coding-agent";
 const SCOOP_PACKAGE: &str = "rho";
+const REPOSITORY: &str = "https://github.com/matthewyjiang/rho";
+/// The mise tool of a rho that mise installed from crates.io.
+const MISE_CRATES_IO_TOOL: &str = "cargo:rho-coding-agent";
 /// Shell command that fetches and runs `install.sh` from `git_ref`. Pinned to
 /// the release tag being installed so an update runs reviewed, released code
 /// rather than whatever `main` holds at that moment.
@@ -132,6 +135,9 @@ impl InstallMethod {
 
     /// How `by` installs a release for this method on this platform.
     fn updater(self, by: By) -> Updater {
+        if self.leaves_cargo() {
+            return Updater::PrintsCommand(Printed::LeavesCargo);
+        }
         if !cfg!(windows) {
             return Updater::Command;
         }
@@ -155,12 +161,21 @@ impl InstallMethod {
         }
     }
 
+    /// Whether this is a Cargo install on a machine the installer has a rho
+    /// for. crates.io gets no new versions of rho (the last is 3.38), so its
+    /// update is a switch to the installer. Elsewhere, as on an Intel Mac,
+    /// Cargo builds the release from its tag.
+    fn leaves_cargo(self) -> bool {
+        self == Self::Cargo && lookup::ARCHIVE.is_some()
+    }
+
     /// Where this method's update puts the new rho, which decides whether
     /// a running daemon can re-execute it in place. Who runs the update
     /// does not change it.
     fn installs(self) -> Installed {
         match self {
             Self::Script if cfg!(windows) => Installed::MovingTheRunningAside,
+            Self::Cargo if self.leaves_cargo() => Installed::AtAnotherPath,
             Self::Cargo | Self::Pacman | Self::Dnf | Self::Script => Installed::OverTheExecutable,
             Self::Mise | Self::Scoop | Self::ScoopGlobal => Installed::AtAnotherPath,
         }
@@ -189,7 +204,7 @@ impl InstallMethod {
     /// [`Self::update_command`], naming what `lookups` found.
     fn update_command_in(self, git_ref: &str, lookups: &Lookups) -> anyhow::Result<String> {
         Ok(match self {
-            Self::Cargo => cargo_update_command_display(lookups.cargo_root()),
+            Self::Cargo => cargo_update_command_display(git_ref, lookups.cargo_root()),
             Self::Mise => mise_update_command_display(lookups.mise_tool()?),
             Self::Pacman => pacman_update_command_display(),
             Self::Dnf => dnf_update_command_display(),
@@ -222,13 +237,16 @@ enum Updater {
     /// running the script meant a hidden PowerShell (rho#106).
     InPlace,
     /// Prints the install method's command for a person to run, for the
-    /// reason it holds: on Windows only.
+    /// reason it holds.
     PrintsCommand(Printed),
 }
 
 /// Why an update prints the install method's command rather than run it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Printed {
+    /// The command replaces Cargo's rho with the installer's
+    /// ([`InstallMethod::leaves_cargo`]), which is for a person to decide.
+    LeavesCargo,
     /// rho starts no package manager's shell on Windows (rho#106), where
     /// only a Scoop install updates unattended.
     NoShellOnWindows,
@@ -246,6 +264,12 @@ impl Printed {
     /// The reason, as `rho update` says it before the command.
     fn why(self) -> &'static str {
         match self {
+            Self::LeavesCargo if cfg!(windows) => {
+                "new versions of rho no longer come through crates.io, so Cargo can't update it. This PowerShell command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay."
+            }
+            Self::LeavesCargo => {
+                "new versions of rho no longer come through crates.io, so Cargo can't update it. This command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay."
+            }
             Self::NoShellOnWindows => {
                 "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
             }
@@ -344,14 +368,21 @@ impl Lookups {
         }
     }
 
-    /// The mise tool that installed rho.
+    /// The mise tool that installed rho. Fails for the one from crates.io,
+    /// which gets no new versions, saying how to switch.
     fn mise_tool(&self) -> anyhow::Result<&str> {
-        match self {
-            Self::OfThisProcess => current_mise_tool(),
+        let tool = match self {
+            Self::OfThisProcess => current_mise_tool()?,
             Self::Found { mise_tool, .. } => mise_tool.as_deref().map_err(|err| {
                 anyhow::anyhow!("could not find the mise tool that installed rho: {err}")
-            }),
+            })?,
+        };
+        if tool == MISE_CRATES_IO_TOOL {
+            anyhow::bail!(
+                "new versions of rho no longer come through crates.io, so mise can't update {tool}. Switch to rho's GitHub releases: mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]' && mise unuse -g {tool}"
+            );
         }
+        Ok(tool)
     }
 
     /// The root of Scoop's `scope`, which holds a Scoop install's rho. A
@@ -590,14 +621,6 @@ fn update_command(
         command
     };
     Ok(match method {
-        InstallMethod::Cargo => {
-            let mut command = program("cargo");
-            command.args(["install", CRATE_NAME, "--locked"]);
-            if let Some(root) = lookups.cargo_root() {
-                command.arg("--root").arg(root);
-            }
-            command
-        }
         InstallMethod::Mise => {
             // Never a bare `mise upgrade`, which would upgrade every tool.
             let tool = lookups.mise_tool()?;
@@ -615,7 +638,7 @@ fn update_command(
             command.args(["dnf", "upgrade", "--refresh", DNF_PACKAGE]);
             command
         }
-        InstallMethod::Scoop | InstallMethod::ScoopGlobal => {
+        InstallMethod::Cargo | InstallMethod::Scoop | InstallMethod::ScoopGlobal => {
             let mut command = program("sh");
             command.args(["-c", &method.update_command_in(git_ref, lookups)?]);
             command
@@ -624,13 +647,35 @@ fn update_command(
     })
 }
 
-fn cargo_update_command_display(root: Option<PathBuf>) -> String {
-    let mut command = format!("cargo install {CRATE_NAME} --locked");
-    if let Some(root) = root {
-        command.push_str(" --root ");
-        command.push_str(&shell_quote_path(&root));
+/// The command for rho in the Cargo root `root`, or in Cargo's default one:
+/// the switch to the installer where that has a rho for this machine
+/// ([`InstallMethod::leaves_cargo`]), else a build of the release `tag`.
+fn cargo_update_command_display(tag: &str, root: Option<PathBuf>) -> String {
+    let in_root = root
+        .as_deref()
+        .map(|root| format!(" --root {}", shell_quote_path(root)))
+        .unwrap_or_default();
+    if !InstallMethod::Cargo.leaves_cargo() {
+        return format!(
+            "cargo install --git {REPOSITORY} --tag {tag} --locked{in_root} {CRATE_NAME}"
+        );
     }
-    command
+    let uninstall = format!("cargo uninstall{in_root} {CRATE_NAME}");
+    if cfg!(windows) {
+        return format!(
+            "irm https://matthewyjiang.github.io/rho/install.ps1 | iex; if ($?) {{ {uninstall} }}"
+        );
+    }
+    let install = "curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh";
+    // Where the installer puts rho. In a Cargo root there, `cargo uninstall`
+    // would remove the new rho, so it goes first.
+    let installs_into =
+        crate::paths::home_dir().and_then(|home| std::fs::canonicalize(home.join(".local")).ok());
+    if root.is_some() && root == installs_into {
+        return format!("{uninstall} && {install}");
+    }
+    // Cargo's rho goes only once the new one runs.
+    format!("{install} && ~/.local/bin/rho --version && {uninstall}")
 }
 
 // `mise upgrade` keeps the tool's configured version request, so a pinned

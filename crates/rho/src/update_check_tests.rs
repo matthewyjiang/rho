@@ -89,7 +89,7 @@ fn check_report_is_the_client_contract() {
 // Covers: the command names what lookups found, as the daemon finds them in
 // the login environment, and a lookup that failed fails only a check whose
 // update needs its command, as `rho update --check` resolves the command
-// only then.
+// only then. mise's rho from crates.io fails too, as no version follows there.
 // Owner: update check report
 #[test]
 fn check_command_names_what_the_lookups_found() {
@@ -109,15 +109,23 @@ fn check_command_names_what_the_lookups_found() {
             update("3.1.0"),
             InstallMethod::Cargo,
             found(Some("/opt/cargo"), not_found),
-            Some(Some(
-                "cargo install rho-coding-agent --locked --root /opt/cargo",
-            )),
+            Some(Some(if cfg!(windows) {
+                "irm https://matthewyjiang.github.io/rho/install.ps1 | iex; if ($?) { cargo uninstall --root /opt/cargo rho-coding-agent }"
+            } else {
+                "curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh && ~/.local/bin/rho --version && cargo uninstall --root /opt/cargo rho-coding-agent"
+            })),
         ),
         (
             update("3.1.0"),
             InstallMethod::Mise,
             found(None, Ok("rho")),
             Some(Some("mise upgrade --global rho")),
+        ),
+        (
+            update("3.1.0"),
+            InstallMethod::Mise,
+            found(None, Ok("cargo:rho-coding-agent")),
+            None,
         ),
         (
             update("3.1.1"),

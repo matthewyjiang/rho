@@ -6,16 +6,7 @@ rust-version = "1.92"
 description = "Lightning-fast coding agents, on all your machines, with any model"
 license = "MIT AND Apache-2.0"
 repository = "https://github.com/matthewyjiang/rho"
-readme = "../../README.md"
-include = [
-    "/src/**",
-    "/tests/**",
-    "/build.rs",
-    "/CHANGELOG.md",
-    "/README.md",
-    "/LICENSE",
-    "/THIRD-PARTY-NOTICES",
-]
+publish = false
 
 [[bin]]
 name = "rho"
@@ -173,17 +164,6 @@ default = ["bundled-sqlite", "browser"]
 # The browser reads the user's proxy settings as reqwest does.
 browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-proxy-system"]
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
-
-# Cargo reads profiles only from the root package. Workspace builds use the
-# copy in the repo-root Cargo.toml; this copy applies when the published crate
-# is the root (`cargo install rho-coding-agent`). Keep both tables in sync.
-# Do not add `panic = "abort"`: the TUI recovers from some panics with
-# `catch_unwind` (tui/handled_panic.rs).
-[profile.release]
-opt-level = "s"
-lto = "fat"
-codegen-units = 1
-strip = "symbols"
 
 [dev-dependencies]
 pretty_assertions = "1"

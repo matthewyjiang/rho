@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify workspace crates can be packaged for crates.io.
+# Verify the library crates can be packaged for crates.io.
 #
 # Path patches cover only internal dependencies whose exact workspace version
 # is not yet on crates.io (coordinated same-PR cuts). Dependencies that already

@@ -175,7 +175,6 @@ jobs:
           cargo package --list -p rho-sdk > /tmp/rho-sdk-package-files
           cargo package --list -p rho-providers > /tmp/rho-providers-package-files
           cargo package --list -p rho-agent-tools > /tmp/rho-agent-tools-package-files
-          cargo package --list -p rho-coding-agent > /tmp/rho-application-package-files
           cargo package --list -p rho-a2ui > /tmp/rho-a2ui-package-files
           cargo package --list -p rho-browser > /tmp/rho-browser-package-files
           grep -Fxq Cargo.toml /tmp/rho-sdk-package-files
@@ -186,10 +185,6 @@ jobs:
           grep -Fxq src/lib.rs /tmp/rho-providers-package-files
           grep -Fxq Cargo.toml /tmp/rho-agent-tools-package-files
           grep -Fxq src/lib.rs /tmp/rho-agent-tools-package-files
-          grep -Fxq Cargo.toml /tmp/rho-application-package-files
-          grep -Fxq src/main.rs /tmp/rho-application-package-files
-          grep -Fxq tests/automation_cli.rs /tmp/rho-application-package-files
-          grep -Fxq build.rs /tmp/rho-application-package-files
           # The vendored A2UI files are compiled in and run as the tests, and
           # their Apache-2.0 license ships with them.
           grep -Fxq src/lib.rs /tmp/rho-a2ui-package-files
@@ -200,7 +195,3 @@ jobs:
           grep -Fxq tests/conformance.rs /tmp/rho-a2ui-package-files
           grep -Fxq src/lib.rs /tmp/rho-browser-package-files
           grep -Fxq LICENSE /tmp/rho-browser-package-files
-          if grep -Eq '^(\.github|docs|fixtures)/' /tmp/rho-application-package-files; then
-            echo "application crate contains repository-only files" >&2
-            exit 1
-          fi

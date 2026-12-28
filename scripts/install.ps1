@@ -116,7 +116,7 @@ function Get-LatestTagFromApi {
         $_.assets.name -contains $Asset -and $_.assets.name -contains "$Asset.sha256"
     } | Select-Object -First 1
     if (-not $Release) {
-        throw "GitHub lists no rho-coding-agent release with the files this machine needs, $Asset and $Asset.sha256. Install from source instead: cargo install rho-coding-agent"
+        throw "GitHub lists no rho-coding-agent release with the files this machine needs, $Asset and $Asset.sha256"
     }
     return $Release.tag_name
 }
@@ -226,7 +226,7 @@ function Set-CredentialStorePreference($RhoPath, $FreshInstall) {
 }
 
 if (-not [Environment]::Is64BitOperatingSystem) {
-    throw "rho prebuilt binaries currently require 64-bit Windows. Install with Cargo instead: cargo install rho-coding-agent"
+    throw "rho prebuilt binaries currently require 64-bit Windows"
 }
 
 $Url = Get-AssetUrl

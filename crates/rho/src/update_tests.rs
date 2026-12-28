@@ -35,7 +35,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
     let mut recorded = Recorded::default();
 
     let plan = Plan::new(
-        InstallMethod::Cargo,
+        InstallMethod::Mise,
         By::RhoUpdate,
         Err(anyhow::anyhow!("offline")),
         &mut recorded,
@@ -56,7 +56,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
         recorded.0,
         [
             Said::Stderr("warning: could not check latest release: offline".to_owned()),
-            Said::Stdout("continuing with Cargo update command.".to_owned()),
+            Said::Stdout("continuing with mise update command.".to_owned()),
         ]
     );
 }
@@ -67,7 +67,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
 // once something does, as `rho update`, itself a process in that folder,
 // always does; a global Scoop install, which needs an administrator, needs
 // a terminal for both. Elsewhere only pacman and dnf, which ask for sudo's
-// password, do.
+// password, do. A person always runs a Cargo install's switch to the installer.
 // Owner: update planning
 #[test]
 fn who_can_update_each_method_unattended() {
@@ -77,11 +77,12 @@ fn who_can_update_each_method_unattended() {
     // and the daemon with it blocked update, and whether each needs a
     // terminal.
     let no_shell = (Updater::PrintsCommand(Printed::NoShellOnWindows), true);
+    let leaves = (Updater::PrintsCommand(Printed::LeavesCargo), true);
     let skips = (Updater::PrintsCommand(Printed::ScoopSkipsRunningRho), true);
     let admin = (Updater::PrintsCommand(Printed::ScoopGlobalNeedsAdmin), true);
     let in_place = (Updater::InPlace, false);
     let windows = [
-        (Cargo, no_shell, no_shell, no_shell),
+        (Cargo, leaves, leaves, leaves),
         (Mise, no_shell, no_shell, no_shell),
         (Pacman, no_shell, no_shell, no_shell),
         (Dnf, no_shell, no_shell, no_shell),
@@ -89,7 +90,10 @@ fn who_can_update_each_method_unattended() {
         (ScoopGlobal, admin, admin, admin),
         (Script, in_place, in_place, in_place),
     ];
-    let runs = |method| (Updater::Command, matches!(method, Pacman | Dnf));
+    let runs = |method| match method {
+        Cargo => leaves,
+        method => (Updater::Command, matches!(method, Pacman | Dnf)),
+    };
     let elsewhere = windows.map(|(method, ..)| (method, runs(method), runs(method), runs(method)));
     let expected = if cfg!(windows) { windows } else { elsewhere };
 

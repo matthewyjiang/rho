@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish workspace crates in dependency order from an exact commit.
+# Publish the library crates in dependency order from an exact commit.
 #
 # crates.io cannot roll back a successful publish. This script fails closed:
 # it never continues past the first failed package and never mutates GitHub
@@ -16,7 +16,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [--providers] [--protocol] [--a2ui] [--browser] [--app] [--dry-run]
+Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [--providers] [--protocol] [--a2ui] [--browser] [--dry-run]
 
   --sha <full-sha>  Exact 40-character commit that must be checked out
   --sdk             Publish rho-sdk
@@ -25,7 +25,6 @@ Usage: scripts/publish_workspace_crates.sh --sha <full-sha> [--sdk] [--tools] [-
   --protocol        Publish rho-protocol
   --a2ui            Publish rho-a2ui
   --browser         Publish rho-browser
-  --app             Publish rho-protocol, rho-agent-tools, rho-providers, then rho-coding-agent
   --dry-run         Validate packages without publishing
 EOF
 }
@@ -37,7 +36,6 @@ publish_providers=false
 publish_protocol=false
 publish_a2ui=false
 publish_browser=false
-publish_app=false
 dry_run=false
 
 while [[ $# -gt 0 ]]; do
@@ -70,13 +68,6 @@ while [[ $# -gt 0 ]]; do
       publish_browser=true
       shift
       ;;
-    --app)
-      publish_tools=true
-      publish_providers=true
-      publish_protocol=true
-      publish_app=true
-      shift
-      ;;
     --dry-run)
       dry_run=true
       shift
@@ -104,8 +95,8 @@ if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-if [[ "$publish_sdk" != true && "$publish_tools" != true && "$publish_providers" != true && "$publish_protocol" != true && "$publish_a2ui" != true && "$publish_browser" != true && "$publish_app" != true ]]; then
-  echo "Select at least one of --sdk, --tools, --providers, --protocol, --a2ui, --browser, or --app" >&2
+if [[ "$publish_sdk" != true && "$publish_tools" != true && "$publish_providers" != true && "$publish_protocol" != true && "$publish_a2ui" != true && "$publish_browser" != true ]]; then
+  echo "Select at least one of --sdk, --tools, --providers, --protocol, --a2ui, or --browser" >&2
   exit 2
 fi
 
@@ -139,7 +130,6 @@ providers_version="$(crate_version rho-providers)"
 protocol_version="$(crate_version rho-protocol)"
 a2ui_version="$(crate_version rho-a2ui)"
 browser_version="$(crate_version rho-browser)"
-app_version="$(crate_version rho-coding-agent)"
 
 prep="$root/scripts/crate_publish_prep.py"
 
@@ -176,7 +166,7 @@ publish_crate() {
   local validation_flags=()
 
   # Exact crate versions are immutable on crates.io. Skip packaging work when
-  # the version is already public so a later app/providers release cannot fail
+  # the version is already public so a later release cannot fail
   # by re-verifying drifted workspace sources under an already-shipped version.
   answer="$(python3 "$prep" --is-published "$name" "$version")" || exit 1
   if [[ "$answer" == published ]]; then
@@ -223,9 +213,6 @@ if [[ "$publish_tools" == true ]]; then
 fi
 if [[ "$publish_providers" == true ]]; then
   publish_crate rho-providers "$providers_version"
-fi
-if [[ "$publish_app" == true ]]; then
-  publish_crate rho-coding-agent "$app_version"
 fi
 
 echo "Workspace crate publication finished for ${sha}"

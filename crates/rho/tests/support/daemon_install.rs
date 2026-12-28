@@ -96,7 +96,7 @@ mod unix {
     fn tools(dir: &Path) -> String {
         let tools = dir.join("tools");
         fs::create_dir(&tools).unwrap();
-        for tool in ["cargo", "mise", "systemctl", "launchctl"] {
+        for tool in ["sudo", "mise", "systemctl", "launchctl"] {
             symlink(
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -125,7 +125,7 @@ mod unix {
         }
 
         /// `rho update` from the installed path, which takes the install
-        /// for Cargo's and so runs the stand-in `cargo install`. The
+        /// for pacman's and so runs the stand-in `sudo pacman`. The
         /// sandbox is offline, so the update goes ahead without knowing
         /// the latest release.
         fn update(&self, sandbox: &Sandbox, mode: &str) -> Output {
@@ -137,7 +137,7 @@ mod unix {
             command
                 .arg("update")
                 .env("PATH", tools(self.dir.path()))
-                .env("RHO_INSTALL_METHOD", "cargo")
+                .env("RHO_INSTALL_METHOD", "pacman")
                 .env("RHO_TEST_INSTALL_PATH", &self.path)
                 .env("RHO_TEST_RHO", env!("CARGO_BIN_EXE_rho"));
             command

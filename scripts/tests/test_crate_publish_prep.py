@@ -71,37 +71,27 @@ class PathPatchPolicyTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(calls, [("rho-sdk", "1.18.0")])
 
-    def test_select_patches_full_internal_closure_when_any_unpublished(self) -> None:
+    def test_select_patches_every_internal_dependency_when_any_unpublished(self) -> None:
         # Covers: path-patch only the unpublished leaf would dual-load rho-sdk
         # Owner: release packaging scripts
         metadata = prep.load_metadata()
         packages = prep.load_workspace_packages(metadata)
         available = {
-            (name, packages[name].version): name != "rho-agent-tools"
+            (name, packages[name].version): name != "rho-protocol"
             for name in prep.INTERNAL_PACKAGE_NAMES
         }
         patches = prep.select_path_patches(
-            "rho-coding-agent",
+            "rho-agent-tools",
             metadata=metadata,
             version_available=lambda name, version: available[(name, version)],
         )
         patched = {patch.package_name for patch in patches}
-        self.assertEqual(
-            patched,
-            {
-                "rho-sdk",
-                "rho-protocol",
-                "rho-providers",
-                "rho-agent-tools",
-                "rho-a2ui",
-                "rho-browser",
-            },
-        )
+        self.assertEqual(patched, {"rho-sdk", "rho-protocol"})
 
     def test_select_patches_empty_when_all_direct_deps_published(self) -> None:
         metadata = prep.load_metadata()
         patches = prep.select_path_patches(
-            "rho-coding-agent",
+            "rho-agent-tools",
             metadata=metadata,
             version_available=lambda _name, _version: True,
         )
@@ -192,16 +182,6 @@ class CratesIoProbeTests(unittest.TestCase):
 
 
 class WorkspaceGraphTests(unittest.TestCase):
-    def test_resolves_renamed_tools_dependency_to_package_name(self) -> None:
-        metadata = prep.load_metadata(root=ROOT)
-        deps = prep.internal_dependencies_for("rho-coding-agent", metadata)
-        names = {dep.package_name for dep in deps}
-        self.assertIn("rho-agent-tools", names)
-        self.assertIn("rho-providers", names)
-        self.assertIn("rho-sdk", names)
-        tools = next(dep for dep in deps if dep.package_name == "rho-agent-tools")
-        self.assertTrue(str(tools.package_root).endswith("crates/rho-tools"))
-
     def test_providers_only_depends_on_sdk(self) -> None:
         metadata = prep.load_metadata(root=ROOT)
         deps = prep.internal_dependencies_for("rho-providers", metadata)
@@ -261,12 +241,6 @@ class VerifyCommandTests(unittest.TestCase):
                     "name": "rho-browser",
                     "version": "0.1.0",
                     "manifest_path": str(ROOT / "crates" / "rho-browser" / "Cargo.toml"),
-                    "dependencies": [],
-                },
-                {
-                    "name": "rho-coding-agent",
-                    "version": "1.32.0",
-                    "manifest_path": str(ROOT / "crates" / "rho" / "Cargo.toml"),
                     "dependencies": [],
                 },
             ]
