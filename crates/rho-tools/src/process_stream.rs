@@ -29,9 +29,9 @@ impl StreamKind {
 ///
 /// The capture keeps the start of the output. Readers also need its end,
 /// where errors usually are, so this keeps the last `limit` dropped bytes.
-/// [`Self::lost`] counts those gone between the retained start and this tail.
+/// `lost` counts those gone between the retained start and this tail.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct StreamTail {
+pub struct StreamTail {
     /// Up to twice `limit`, so that a push seldom moves the kept bytes.
     recent: Vec<u8>,
     limit: usize,
@@ -39,7 +39,8 @@ pub(crate) struct StreamTail {
 }
 
 impl StreamTail {
-    pub(crate) fn new(limit: usize) -> Self {
+    /// Keeps the last `limit` bytes pushed.
+    pub fn new(limit: usize) -> Self {
         Self {
             recent: Vec::new(),
             limit,
@@ -47,7 +48,8 @@ impl StreamTail {
         }
     }
 
-    pub(crate) fn push(&mut self, dropped: &[u8]) {
+    /// Adds bytes that followed the retained start.
+    pub fn push(&mut self, dropped: &[u8]) {
         self.pushed += dropped.len();
         self.recent.extend_from_slice(dropped);
         if self.recent.len() > self.limit.saturating_mul(2) {
@@ -55,7 +57,8 @@ impl StreamTail {
         }
     }
 
-    pub(crate) fn bytes(&self) -> &[u8] {
+    /// The bytes kept.
+    pub fn bytes(&self) -> &[u8] {
         &self.recent[self.recent.len().saturating_sub(self.limit)..]
     }
 

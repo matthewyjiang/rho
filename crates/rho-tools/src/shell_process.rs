@@ -9,7 +9,7 @@ use crate::long_command::{
     split_still_running, still_running_line, CommandTree, HandOver, LongCommand, LongCommandOutput,
     RecentReads,
 };
-use crate::long_text::{most_start, LongText};
+use crate::long_text::{most_start, streams_within, LongText};
 use crate::process_env::apply_process_environment;
 use crate::process_stream::{read_pipe, StreamKind, StreamTail, FINAL_OUTPUT_GRACE};
 use crate::tool::{ToolError, ToolSpec};
@@ -706,9 +706,8 @@ pub(crate) fn timeout_error(
     ToolError::Message(format!("{notice}\n\n{streams}"))
 }
 
-/// [`format_shell_output`] in at most `max` bytes. Only the streams are cut,
-/// each in its middle; labels and footer always stay. A stream shorter than
-/// half the room stays whole and leaves the rest of its half to the other.
+/// [`format_shell_output`] in at most `max` bytes. Only the streams are cut, as
+/// [`streams_within`] does; labels and footer always stay.
 fn shell_output_within(
     stdout: &LongText,
     stderr: &LongText,
@@ -729,12 +728,8 @@ fn shell_output_within(
     let (out, err) = (filler(stdout), filler(stderr));
     let envelope = format_shell_output(out, err, footer).len() - out.len() - err.len();
     let room = max.saturating_sub(envelope);
-    let share = |other: &LongText| room.saturating_sub(other.len()).max(room / 2);
-    format_shell_output(
-        &stdout.within(share(stderr), note),
-        &stderr.within(share(stdout), note),
-        footer,
-    )
+    let (stdout, stderr) = streams_within(stdout, stderr, room, note);
+    format_shell_output(&stdout, &stderr, footer)
 }
 
 #[derive(Clone, Copy)]

@@ -15,7 +15,8 @@ pub(crate) fn most_start(max: usize) -> usize {
 }
 
 /// Text of which a middle part may already be gone.
-pub(crate) struct LongText {
+#[derive(Debug)]
+pub struct LongText {
     start: String,
     /// Bytes lost between `start` and `end`. The others count as decoded, where
     /// a byte that isn't UTF-8 takes three.
@@ -33,7 +34,7 @@ impl LongText {
     }
 
     /// A stream's retained start and what was kept of the bytes after it.
-    pub(crate) fn captured(head: &[u8], tail: &StreamTail) -> Self {
+    pub fn captured(head: &[u8], tail: &StreamTail) -> Self {
         let lost = tail.lost();
         if lost == 0 {
             // Contiguous: one decode keeps a character the two share whole.
@@ -104,6 +105,23 @@ impl LongText {
         };
         format!("{start}{line_end}{}\n{end}", note(left_out))
     }
+}
+
+/// A command's stdout and stderr in `room` bytes together, each cut in its
+/// middle, where the line `note` makes says how many bytes are left out. A
+/// stream shorter than half the room stays whole and leaves the rest of its
+/// half to the other.
+pub fn streams_within(
+    stdout: &LongText,
+    stderr: &LongText,
+    room: usize,
+    note: impl Fn(usize) -> String,
+) -> (String, String) {
+    let share = |other: &LongText| room.saturating_sub(other.len()).max(room / 2);
+    (
+        stdout.within(share(stderr), &note),
+        stderr.within(share(stdout), &note),
+    )
 }
 
 /// The first bytes of `text`, at most `budget`, up to a line end unless that

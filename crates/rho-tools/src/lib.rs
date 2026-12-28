@@ -23,7 +23,7 @@ mod long_command;
 pub use long_command::{is_still_running, LongCommand, LongCommandOutput, LongCommands};
 mod long_text;
 #[doc(hidden)]
-pub use long_text::end_within;
+pub use long_text::{end_within, streams_within, LongText};
 #[doc(hidden)]
 pub mod niceness;
 mod path_glob;
@@ -35,6 +35,8 @@ pub use process_env::SharedProcessEnvironment;
 pub mod process_session;
 mod process_stream;
 pub use process_stream::StreamKind;
+#[doc(hidden)]
+pub use process_stream::StreamTail;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod process_supervision;
