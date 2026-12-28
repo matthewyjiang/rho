@@ -47,6 +47,7 @@ mod history_message;
 mod hooks;
 mod installation;
 mod keybindings;
+mod keyed_locks;
 mod kiro_runtime;
 mod logging;
 mod login_prompt_print;

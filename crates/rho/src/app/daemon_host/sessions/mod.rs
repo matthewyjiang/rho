@@ -54,6 +54,7 @@ use crate::app::{
     mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
     session_runtime::SessionHandle, triggers::Triggers,
 };
+use crate::keyed_locks::{self, KeyedLocks};
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
@@ -129,7 +130,6 @@ mod inputs;
 mod inspect;
 mod job_record;
 mod kept_loaded;
-mod keyed_locks;
 mod last_turn;
 mod limit;
 mod line;
@@ -223,7 +223,6 @@ use hold::{Held, Hold};
 use idle_wake::IdleWatch;
 use inputs::Inputs;
 use job_record::{JobOpening, SessionJobRecord};
-use keyed_locks::KeyedLocks;
 pub(super) use limit::SessionLimit;
 pub(super) use new::{Opener, RemoteStarter};
 use open::OpenedSession;

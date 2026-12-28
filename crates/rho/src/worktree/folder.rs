@@ -22,6 +22,7 @@ use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -35,6 +36,12 @@ use super::{
     told::git_on,
     unowned, WorktreeError,
 };
+use crate::keyed_locks::KeyedLocks;
+
+/// Held, by a repository's [`Linked::common`], while git removes a worktree
+/// of it. Git then reads what it keeps of the others, and fails when one goes
+/// meanwhile.
+static REMOVING: LazyLock<KeyedLocks<PathBuf>> = LazyLock::new(KeyedLocks::default);
 
 /// What a folder of the worktree directory is.
 #[derive(Clone, Debug)]
@@ -477,6 +484,7 @@ impl Linked {
     async fn remove(&self, path: &Path, force: &[&str]) -> Result<(), WorktreeError> {
         let remove = ["worktree", "remove"].iter().chain(force);
         let args = remove.map(OsStr::new).chain([path.as_os_str()]);
+        let _alone = REMOVING.lock(&self.common).await;
         succeeded(
             &self.common,
             "worktree remove",
