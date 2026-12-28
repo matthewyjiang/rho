@@ -104,6 +104,7 @@ fn run_to_completion(
         if code != 0 {
             anyhow::bail!("workflow process exited with code {code}");
         }
+        assert_log_kept_off_screen(&harness)?;
         assert_terminal_restored(&harness)
     })();
     finish(harness, result)
@@ -130,6 +131,7 @@ fn cancel_then_resume(
         if code != 0 {
             anyhow::bail!("cancelled workflow process exited with code {code}");
         }
+        assert_log_kept_off_screen(&first)?;
         assert_terminal_restored(&first)
     })();
     let first_timing = finish(first, first_result)?;
@@ -153,6 +155,7 @@ fn cancel_then_resume(
         if code != 0 {
             anyhow::bail!("resumed workflow process exited with code {code}");
         }
+        assert_log_kept_off_screen(&resumed)?;
         assert_terminal_restored(&resumed)
     })();
     let resumed_timing = finish(resumed, resume_result)?;
@@ -164,7 +167,7 @@ fn cancel_then_resume(
 
 fn workflow_plan(runner: &ScenarioRunner, home: &IsolatedHome, args: &[&str]) -> RhoLaunchPlan {
     args.iter().fold(
-        RhoLaunchPlan::matrix(&runner.binary, home, SIZE),
+        RhoLaunchPlan::matrix(&runner.binary, home, SIZE).with_env("RHO_LOG", "warn"),
         |plan, arg| plan.with_arg(*arg),
     )
 }
@@ -188,6 +191,16 @@ fn finish(mut harness: PtyHarness, result: Result<()>) -> Result<crate::timing::
             Err(error)
         }
     }
+}
+
+/// The view says where its log is only when it doesn't log to the screen.
+fn assert_log_kept_off_screen(harness: &PtyHarness) -> Result<()> {
+    let drawn = String::from_utf8_lossy(harness.raw_output());
+    anyhow::ensure!(
+        drawn.contains("RHO_LOG: logging to"),
+        "the view logs to its screen"
+    );
+    Ok(())
 }
 
 fn assert_terminal_restored(harness: &PtyHarness) -> Result<()> {

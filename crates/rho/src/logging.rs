@@ -34,7 +34,10 @@ pub(crate) fn install_from_env(cli: &Cli) {
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        let sink = if cli.opens_terminal() && std::io::stderr().is_terminal() {
+        let sink = if cli.draws_screen()
+            && std::io::stdout().is_terminal()
+            && std::io::stderr().is_terminal()
+        {
             // A line on stderr would overwrite what the UI drew.
             let opened = DaemonPaths::of_this_process().and_then(|paths| {
                 let path = paths.log_file.display();

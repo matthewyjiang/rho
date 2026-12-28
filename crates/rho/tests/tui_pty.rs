@@ -660,7 +660,8 @@ fn smoke_minimal_mode() {
 }
 
 // Covers: an interactive workflow must use its own resizable screen, show typed parallel and
-// exclusive node states, and restore the terminal after a durable completion.
+// exclusive node states, keep log lines off that screen, and restore the terminal after a
+// durable completion.
 // Owner: interactive TUI
 #[test]
 fn workflow_run_uses_separate_terminal_mode() {

@@ -34,7 +34,7 @@ RHO_FIRST_RUN=1 rho
 
 `signin` opens the provider menu. `model` opens the model list. `1` opens whichever step a real first launch would open. On a configured machine that already lists models, `1` goes to the model step. To see the signed-out session, run `/logout` for the active provider.
 
-Set `RHO_LOG` to a tracing env-filter to print spans on stderr. The terminal UI adds them to `~/.rho/logs/daemon.log` instead, unless you redirect stderr to a file or a pipe. It is off by default. Examples: `RHO_LOG=rho=info` or `RHO_LOG=rho=debug`.
+Set `RHO_LOG` to a tracing env-filter to print spans on stderr. The terminal UI and the view of a workflow run add them to `~/.rho/logs/daemon.log` instead, unless you redirect stderr to a file or a pipe. It is off by default. Examples: `RHO_LOG=rho=info` or `RHO_LOG=rho=debug`.
 
 ```mermaid
 flowchart LR
