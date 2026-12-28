@@ -240,7 +240,7 @@ pub(crate) fn set_internal_agent_override(
         selection.map(|selection| ModelSetting::from_selection(selection, current.as_ref()));
     set_internal_agent_model(config, id, model);
     if let Some(entry) = config.internal_agents.get_mut(id) {
-        entry.reasoning = crate::agent::fit_internal_agent_reasoning(entry, reasoning);
+        entry.reasoning = entry.fit_reasoning(reasoning);
     }
 }
 

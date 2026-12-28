@@ -37,9 +37,7 @@
 //! modes refuse unless every declared tool is proven to stay inside the Rho
 //! approval class ([`ClaudeFence::new`]).
 
-use std::sync::LazyLock;
-
-use rho_providers::{model::ReasoningLevelSet, reasoning::ReasoningLevel};
+use rho_providers::reasoning::ReasoningLevel;
 use rho_sdk::{CapabilityKind, PolicyDecision};
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolKind};
@@ -392,19 +390,6 @@ fn tool_base_name(tool: &str) -> &str {
     tool.split_once('(').map_or(tool, |(base, _)| base)
 }
 
-/// Claude effort for a Rho `reasoning:` level. Claude accepts `low`,
-/// `medium`, `high`, `xhigh`, and `max`; `off` and `minimal` have none.
-pub(crate) fn claude_effort(level: ReasoningLevel) -> Option<&'static str> {
-    match level {
-        ReasoningLevel::Off | ReasoningLevel::Minimal => None,
-        ReasoningLevel::Low => Some("low"),
-        ReasoningLevel::Medium => Some("medium"),
-        ReasoningLevel::High => Some("high"),
-        ReasoningLevel::Xhigh => Some("xhigh"),
-        ReasoningLevel::Max => Some("max"),
-    }
-}
-
 /// Keep Claude inherit (`None`) or a level that maps to a Claude effort.
 ///
 /// Parse already rejects `off` / `minimal` on Claude definitions. Bind and
@@ -414,24 +399,13 @@ pub(crate) fn require_claude_reasoning(
 ) -> anyhow::Result<Option<ReasoningLevel>> {
     match reasoning {
         None => Ok(None),
-        Some(level) if claude_effort(level).is_some() => Ok(Some(level)),
+        Some(level) if crate::config::claude_effort(level).is_some() => Ok(Some(level)),
         Some(level) => anyhow::bail!(
             "reasoning '{level}' is not a Claude Code effort level; \
 expected one of: low, medium, high, xhigh, max (omit to inherit Claude's default)"
         ),
     }
 }
-
-/// Reasoning levels a Claude run can actually be asked for, derived from
-/// [`claude_effort`] so the mapping is stated once.
-pub(crate) static CLAUDE_EFFORT_LEVELS: LazyLock<ReasoningLevelSet> = LazyLock::new(|| {
-    ReasoningLevelSet::new(
-        ReasoningLevel::ALL
-            .into_iter()
-            .filter(|level| claude_effort(*level).is_some())
-            .collect(),
-    )
-});
 
 #[cfg(test)]
 #[path = "fence_tests.rs"]
