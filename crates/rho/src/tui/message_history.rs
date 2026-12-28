@@ -1,18 +1,4 @@
-use super::{ChatMedia, Entry};
-
-pub(super) fn render_user_entry(prompt: &str, media: &[ChatMedia]) -> String {
-    let mut parts = Vec::new();
-    if !prompt.is_empty() {
-        parts.push(prompt.to_string());
-    }
-    parts.extend(
-        media
-            .iter()
-            .enumerate()
-            .map(|(index, media)| media.composer_label(index + 1)),
-    );
-    parts.join("\n")
-}
+use super::Entry;
 
 impl super::App {
     pub(super) fn set_history_entries(&mut self, entries: Vec<Entry>) {

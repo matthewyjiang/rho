@@ -123,7 +123,7 @@ impl App {
         // Part of the draft now.
         self.drafts.aside = None;
         self.drafts.copies = Default::default();
-        let unsent = self.unsent_messages();
+        let unsent = self.held_turns.len();
         self.held_turns.clear();
         self.pending = Default::default();
         let side_chat = self.take_side_chat();
@@ -183,10 +183,6 @@ impl App {
         opened: DaemonSession,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<usize> {
-        anyhow::ensure!(
-            self.take_back_unread(terminal).await?,
-            "the turn is ending; try again in a moment"
-        );
         self.info.session.session_id = opened.saved_id().map(str::to_owned);
         let unsent = self.leave_for(opened);
         self.drop_daemon_inputs();

@@ -40,6 +40,7 @@ use crate::{
     tui::{
         daemon_events::{DaemonView, PreviewAsked},
         daemon_failure::DaemonFailure,
+        during_turn::Delivery,
     },
 };
 
@@ -79,6 +80,8 @@ pub(super) struct Configure {
 pub(super) struct Prompt {
     pub(super) content: Vec<ContentBlock>,
     pub(super) author: PromptAuthor,
+    /// When it reaches the model, if a turn is under way.
+    pub(super) delivery: Delivery,
     /// One for every send of this prompt: a daemon that stopped may have
     /// saved it before, and the next one then answers with that turn instead
     /// of running it again.
@@ -347,10 +350,11 @@ async fn ask_prompt(mut prompt: Prompt, attached: Option<(Arc<Link>, SessionId)>
         grant: None,
         author: prompt.author,
     });
-    // What the person writes waits its turn. A workflow the hub starts does
-    // not: its row says at once that the session is busy.
-    let query = match prompt.author {
-        PromptAuthor::Person => query.queued(),
+    // What the person writes waits in the session's queue. A workflow the hub
+    // starts does not: its row says at once that the session is busy.
+    let query = match (prompt.author, prompt.delivery) {
+        (PromptAuthor::Person, Delivery::Steer) => query.steering(),
+        (PromptAuthor::Person, Delivery::AfterTurn) => query.queued(),
         _ => query,
     };
     let answer = link.ask::<SessionPromptQueried>(&query).await;

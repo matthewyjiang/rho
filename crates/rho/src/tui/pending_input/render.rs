@@ -8,7 +8,6 @@ use super::*;
 use crate::presentation::label::plural;
 use crate::tui::{
     idle_input::HeldOrigin,
-    message_history::render_user_entry,
     render::{display_width, truncate_one_line},
     sent_message::sender_name,
     theme::Theme,
@@ -26,7 +25,7 @@ impl App {
             0 => 0,
             count => 1 + count.min(MAX_VISIBLE_ITEMS),
         };
-        let listed = section(self.pending.steers()) + section(self.pending.queue().messages.len());
+        let listed = section(self.steers()) + section(self.pending.len() - self.steers());
         let hint = usize::from(listed > 0 && self.pending.input_panel().focused);
         self.held_turns.len().min(MAX_VISIBLE_ITEMS) + listed + hint
     }
@@ -48,7 +47,7 @@ impl App {
                 keybindings.manage_pending_input.chrome_label()
             )
         });
-        let steers = self.pending.steers();
+        let steers = self.steers();
         if steers > 0 {
             let header = format!("  pending input · {}", plural(steers, "steer"));
             lines.push(header_line(
@@ -62,16 +61,17 @@ impl App {
             }
         }
         let queue = self.pending.queue();
-        if !queue.messages.is_empty() {
-            let (header, style) = queue_header(queue);
+        let after = &queue.messages[steers..];
+        if !after.is_empty() {
+            let (header, style) = queue_header(queue, after.len());
             lines.push(header_line(width, &header, style, hint.take()));
             // A steer is selected otherwise, and the first goes next.
             let selected = selected.checked_sub(steers);
-            for index in visible(selected.unwrap_or(0), queue.messages.len()) {
+            for index in visible(selected.unwrap_or(0), after.len()) {
                 lines.push(message_line(
                     width,
                     index + 1,
-                    &queue.messages[index],
+                    &after[index],
                     selected == Some(index),
                 ));
             }
@@ -107,34 +107,38 @@ impl App {
             .collect()
     }
 
-    /// Steer `index`, those the daemon has before those it does not.
+    /// Message `index` of the queue, which the turn under way is to read.
     fn steer_line(&self, width: usize, index: usize, selected: bool) -> Line<'static> {
-        let marker = if selected { "▸ " } else { "  " };
-        let accepted = self.pending.accepted_steering();
-        let (context, prompt) = match accepted.get(index) {
-            Some(steer) if steer.delivered => ("delivered", &steer.prompt),
-            Some(steer) => ("current run", &steer.prompt),
-            None => (
-                "sending",
-                &self.pending.steering_prompts()[index - accepted.len()],
-            ),
+        let message = &self.pending.queue().messages[index];
+        let context = if self.pending.is_delivered(message) {
+            "delivered"
+        } else {
+            "current run"
         };
-        // A steer shows its attachments as the composer labelled them.
-        let prompt = render_user_entry(&prompt.display_prompt, &prompt.media);
         pending_item_line(
             width,
-            marker,
+            if selected { "▸ " } else { "  " },
             "STEER",
             context,
-            &prompt,
+            &whole_line(message),
             Theme::warning(),
             selected,
         )
     }
 }
 
-/// What the queue waits for, and how many when not all show.
-fn queue_header(queue: &SessionQueue) -> (String, Style) {
+/// `message` as a steer's row says it.
+fn whole_line(message: &QueuedMessage) -> String {
+    let attachments =
+        (message.attachments > 0).then(|| plural(message.attachments as usize, "attachment"));
+    let text = (!message.text.is_empty()).then(|| message.text.clone());
+    let parts: Vec<_> = text.into_iter().chain(attachments).collect();
+    parts.join(" · ")
+}
+
+/// What the `count` messages for later wait for, and how many when not all
+/// show.
+fn queue_header(queue: &SessionQueue, count: usize) -> (String, Style) {
     if let Some(problem) = &queue.problem {
         return (format!("  {problem}"), Theme::error());
     }
@@ -143,7 +147,6 @@ fn queue_header(queue: &SessionQueue) -> (String, Style) {
     } else {
         "After this turn"
     };
-    let count = queue.messages.len();
     let header = if count > MAX_VISIBLE_ITEMS {
         format!("  {waits_for} · {count} messages")
     } else {

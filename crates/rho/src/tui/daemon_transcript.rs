@@ -282,13 +282,6 @@ impl App {
                         self.owe_daemon_jobs();
                     }
                 }
-                DaemonView::DeliveredSteersSaved => {
-                    let steers = self.pending.accepted_steering().iter();
-                    let delivered = steers.filter(|steer| steer.delivered);
-                    let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
-                    self.take_accepted_steering(&ids);
-                }
-                DaemonView::EventsSkipped => self.pending.doubt_accepted_steering(),
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     self.show_pull_request_list(&jobs);
@@ -333,11 +326,11 @@ impl App {
                     answer,
                 } => self.show_rewind_preview(checkpoint, asked, answer),
                 DaemonView::Turn(state) => self.show_daemon_turn(state).await,
-                DaemonView::SteerApplied(id) => {
+                DaemonView::SteerApplied(turn) => {
                     // The user row that follows shows it.
-                    let _ = self.take_accepted_steering(std::slice::from_ref(&id));
+                    self.show_read(&turn);
                 }
-                DaemonView::SteerDelivered(id) => self.record_delivered_steering(&id),
+                DaemonView::SteerDelivered(turn) => self.pending.deliver(turn),
                 DaemonView::InputOpened(request) => {
                     // The reply so far shows above what it asks.
                     self.finish_streams();
@@ -551,9 +544,8 @@ impl App {
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
     ///
-    /// Steers the turn never read are sent as messages once it completed, and
-    /// otherwise go back in the message box (`unread_steers`). The daemon says
-    /// what became of the messages that waited for the turn's end.
+    /// The daemon says what became of the messages that waited, for the turn
+    /// or for its end.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
@@ -586,7 +578,7 @@ impl App {
             if !self.held_turns.is_empty() {
                 self.give_back_held_turns();
             }
-            self.pending.hold_queue();
+            self.pending.hold_queue(end == Some(TurnEnd::Stopped));
         }
         if !self.turn.is_provider_turn() {
             return;
@@ -596,12 +588,6 @@ impl App {
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
         let took = self.turn.elapsed_at(Instant::now());
-        match rest {
-            Rest::Ready => self.keep_unread_steers(),
-            Rest::Interrupted | Rest::Failed { .. } | Rest::Unfollowed => {
-                self.give_back_unread_steers();
-            }
-        }
         if let Some(end) = end.filter(|_| compact_turn.is_none()) {
             self.show_turn_end(end, took);
         }
@@ -619,9 +605,6 @@ impl App {
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
-                // Said only here, after unread steers are back in the composer:
-                // a person told sooner could clear or type into it first
-                // (#2712).
                 (
                     Some("model interrupted".to_owned()),
                     ProgramStatus::Idle,

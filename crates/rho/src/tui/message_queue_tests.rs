@@ -17,14 +17,15 @@ fn queue(held: bool, turns: &[&str]) -> SessionQueue {
 fn edited(app: &mut App) -> Option<String> {
     app.recall_latest_pending_input();
     match app.pending.take_input_action() {
-        Some(PendingInputAction::EditQueued(turn)) => Some(turn.as_str().to_owned()),
+        Some(PendingInputAction::Edit(turn)) => Some(turn.as_str().to_owned()),
         _ => None,
     }
 }
 
 // Covers: the edit key takes the last of the messages that wait for the
 // person, which would run ahead of the others once sent again, or another
-// session's message instead of the person's own.
+// session's message instead of the person's own, or a message for later
+// instead of the one sent for the turn under way.
 // Owner: which queued message the edit key takes
 #[test]
 fn the_edit_key_takes_the_message_to_go_on_with() {
@@ -36,6 +37,12 @@ fn the_edit_key_takes_the_message_to_go_on_with() {
         MessageOrigin::session(rho_protocol::SessionId::new("other"), /*title*/ None);
     let mut runs_on = queue(/*held*/ false, &["first", "last"]);
     runs_on.messages.push(message("theirs", Some(session)));
-    app.show_queue(runs_on);
+    app.show_queue(runs_on.clone());
     assert_eq!(edited(&mut app).as_deref(), Some("last"));
+
+    let steer = |turn| message(turn, /*from*/ None).steering();
+    let steers = [steer("steer"), steer("later steer")];
+    runs_on.messages.splice(..0, steers);
+    app.show_queue(runs_on);
+    assert_eq!(edited(&mut app).as_deref(), Some("later steer"));
 }

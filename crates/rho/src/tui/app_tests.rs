@@ -268,17 +268,13 @@ fn queued_pasted_prompt_preserves_leading_space_segment_offsets() {
     let pasted = collapsible_paste();
     app.insert_input_text(" ");
     app.insert_pasted_input_text(&pasted);
-    let queued = QueuedPrompt {
-        prompt: app.expanded_input().trim().to_string(),
-        display_prompt: app.input_ui.text().to_string(),
-        paste_segments: app.input_ui.paste_segments().to_vec(),
-        media: Vec::new(),
-    };
+    let (text, pastes) = (app.input_ui.text(), app.input_ui.paste_segments());
+    let queued = drafts::unsent(text, pastes, &[]);
     app.input_ui.clear_text();
     app.input_ui.clear_paste_segments();
-    app.pending.steering_prompts_mut().push_back(queued);
 
-    assert!(app.handle_pending_input_key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT,)));
+    app.show_draft(queued);
+
     assert_eq!(
         app.input_ui.text(),
         format!(" {}", collapsed_paste_marker())

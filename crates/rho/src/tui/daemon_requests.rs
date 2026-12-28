@@ -59,6 +59,7 @@ use super::{
     daemon_failure::DaemonFailure,
     daemon_options::change_failure,
     daemon_reports::ReportRefusal,
+    during_turn::Delivery,
     mcp_marks::McpMark,
     missing_hooks::MissingHooksOf,
 };
@@ -779,6 +780,7 @@ impl DaemonRequests {
         &self,
         content: Vec<ContentBlock>,
         author: PromptAuthor,
+        delivery: Delivery,
         key: IdempotencyKey,
         pinned: Option<Arc<Link>>,
     ) -> anyhow::Result<oneshot::Receiver<anyhow::Result<SessionPromptAnswer>>> {
@@ -787,6 +789,7 @@ impl DaemonRequests {
             .send(Request::InLine(InLine::Prompt(Prompt {
                 content,
                 author,
+                delivery,
                 key,
                 pinned,
                 refused: None,

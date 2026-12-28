@@ -1,9 +1,7 @@
 //! What the person typed and did not send, kept for each session: the
 //! message box's text, cursor, pastes and attachments, and above it the
-//! messages that never left this TUI: a first one held for MCP servers, and
-//! what the running turn has not read once the session is left
-//! ([`App::take_back_unread`]). Those that wait in the session's queue are the
-//! daemon's (`message_queue`).
+//! messages that never left this TUI, held for MCP servers. Those that wait in
+//! the session's queue are the daemon's (`message_queue`).
 //!
 //! The draft is saved after each frame that shows a change, so a crash loses
 //! at most the last key, unless two rhos show the same draft: the file has
@@ -24,8 +22,7 @@ use std::{
 
 use super::{
     chat_media::ChatTextDocument, idle_input::HeldTurn, inline_shell::InlineShellMode, App,
-    ChatMedia, ComposerAttachment, DefaultTerminal, Entry, InputDraft, InputSubmissionMode,
-    PasteSegment, QueuedPrompt,
+    ChatMedia, ComposerAttachment, Entry, InputDraft, InputSubmissionMode, PasteSegment,
 };
 use crate::drafts::{
     DaemonCopies, Draft, DraftAttachment, DraftMessage, DraftOwner, DraftPaste, DraftShell,
@@ -93,11 +90,10 @@ pub(super) fn kept_as_draft(unsent: usize) -> Option<String> {
     (unsent > 0).then(|| format!("{} kept as draft", plural(unsent, "unsent message")))
 }
 
-/// `held`, then `steers`, then `message`, as one draft. It shares `known`'s
+/// `held`, then `message`, as one draft. It shares `known`'s
 /// attachments when they are the same ones.
 fn with_unsent<'a>(
     held: impl IntoIterator<Item = &'a HeldTurn>,
-    steers: impl IntoIterator<Item = &'a QueuedPrompt>,
     message: &Draft,
     known: &Draft,
 ) -> Draft {
@@ -106,10 +102,6 @@ fn with_unsent<'a>(
     for held in held {
         parts.push(typed(&held.turn.display, &held.paste_segments));
         media.extend(&held.media);
-    }
-    for prompt in steers {
-        parts.push(typed(&prompt.display_prompt, &prompt.paste_segments));
-        media.extend(&prompt.media);
     }
     if parts.is_empty() {
         return message.clone();
@@ -327,12 +319,7 @@ impl App {
             Some(aside) => stacked(aside.clone(), shown.clone()),
             None => shown.clone(),
         };
-        let draft = with_unsent(
-            &self.held_turns,
-            self.pending.unsent(),
-            &message,
-            &self.drafts.saved,
-        );
+        let draft = with_unsent(&self.held_turns, &message, &self.drafts.saved);
         self.drafts.message = shown;
         if moved || draft != self.drafts.saved {
             self.drafts.saved = draft;
@@ -436,21 +423,10 @@ impl App {
         false
     }
 
-    /// The messages that still wait to be sent, which are part of the draft.
-    pub(super) fn unsent_messages(&self) -> usize {
-        self.held_turns.len() + self.pending.unsent().count()
-    }
-
     /// Saves the draft as the TUI quits. Returns what became drafts, as
     /// [`kept_as_draft`] says it; `None` when they could not be saved.
-    pub(super) async fn finish_drafts(&mut self, terminal: &mut DefaultTerminal) -> Option<String> {
+    pub(super) async fn finish_drafts(&mut self) -> Option<String> {
         self.flush_pending_paste_burst();
-        if let Err(error) = self.take_back_unread(terminal).await {
-            tracing::warn!(%error, "could not take back the messages the turn has not read");
-        }
-        // Quitting cannot wait on: what no turn said it applied is unsent, as
-        // it is once a turn ended.
-        self.pending.take_back_accepted_steering();
         // An open list of sessions leaves its text too.
         if self.sessions_view_open() {
             drop(self.input_ui.take_composer());
@@ -460,7 +436,7 @@ impl App {
         let unsent = self.keep_leftovers();
         self.keep_draft();
         self.leave_draft();
-        let unsent = unsent + self.unsent_messages();
+        let unsent = unsent + self.held_turns.len();
         let saved = self.drafts.writer.flush();
         kept_as_draft(unsent).filter(|_| saved)
     }
@@ -483,6 +459,7 @@ impl App {
             shell_mode: message.shell.map(InlineShellMode::from),
         });
         self.input_ui.set_cursor(message.cursor);
+        let below = self.input_ui.attachment_slots().len();
         for attachment in attachments.iter() {
             match ChatMedia::from(attachment) {
                 ChatMedia::Image(image) => self.attach_ready_image(image),
@@ -491,6 +468,8 @@ impl App {
                 }
             }
         }
+        // Ahead of the others, as their text is.
+        self.input_ui.move_first_attachments_last(below);
         self.reset_input_history_navigation();
         self.input_changed();
         // It was typed before: a palette must not take the next Enter.

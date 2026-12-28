@@ -13,8 +13,19 @@ impl DaemonSession {
     /// Whether messages can wait in the daemon. One the TUI is not connected
     /// to now is taken to be able to.
     pub(in crate::tui) fn keeps_messages(&self) -> bool {
+        self.may_do(DaemonFeature::PromptQueue)
+    }
+
+    /// Whether the daemon keeps a message until the turn under way read it. An
+    /// earlier one runs it after the turn. One the TUI is not connected to now
+    /// is taken to.
+    pub(in crate::tui) fn keeps_steers(&self) -> bool {
+        self.may_do(DaemonFeature::PromptSteers)
+    }
+
+    fn may_do(&self, feature: DaemonFeature) -> bool {
         match &*self.target.borrow() {
-            Target::Attached { link, .. } => link.names(DaemonFeature::PromptQueue),
+            Target::Attached { link, .. } => link.names(feature),
             Target::Unopened | Target::Reconnecting | Target::Ended => true,
         }
     }

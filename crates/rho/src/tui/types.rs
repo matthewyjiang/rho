@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 
 use super::{
     approval::ApprovalComposer,
-    chat_media::ChatMedia,
     commands::{self, CommandSpec},
     doctor_overlay,
     feed_image::FeedImage,
@@ -354,31 +353,12 @@ pub(super) struct PasteSegment {
     pub(in crate::tui) content: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct QueuedPrompt {
-    pub(in crate::tui) prompt: String,
-    pub(in crate::tui) display_prompt: String,
-    pub(in crate::tui) paste_segments: Vec<PasteSegment>,
-    pub(in crate::tui) media: Vec<ChatMedia>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct InputDraft {
     pub(in crate::tui) input: String,
     pub(in crate::tui) paste_segments: Vec<PasteSegment>,
     pub(in crate::tui) submission_mode: InputSubmissionMode,
     pub(in crate::tui) shell_mode: Option<InlineShellMode>,
-}
-
-impl From<&str> for QueuedPrompt {
-    fn from(prompt: &str) -> Self {
-        Self {
-            prompt: prompt.to_string(),
-            display_prompt: prompt.to_string(),
-            paste_segments: Vec::new(),
-            media: Vec::new(),
-        }
-    }
 }
 
 impl PasteSegment {

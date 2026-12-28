@@ -346,10 +346,7 @@ printf '%s\n' "$replacement" > "$1"
         .unwrap();
     harness.inject_key(&Key::Enter).unwrap();
     harness
-        .wait_for_text(
-            "queued steer 1 for after the current assistant turn",
-            WaitTimeout::secs(10, "edited steering queued"),
-        )
+        .wait_for_text("STEER", WaitTimeout::secs(10, "edited steering queued"))
         .unwrap();
 
     harness.inject_key(&Key::Esc).unwrap();

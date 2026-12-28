@@ -1,20 +1,10 @@
-use std::collections::VecDeque;
 use std::time::Instant;
 
 use ratatui::text::Line;
 use rho_protocol::{QueuedMessage, SessionQueue};
 
 use super::*;
-use crate::tui::{tests::test_app, Entry, StreamKind};
-
-fn prompt(text: &str) -> QueuedPrompt {
-    QueuedPrompt {
-        prompt: text.into(),
-        display_prompt: text.into(),
-        paste_segments: Vec::new(),
-        media: Vec::new(),
-    }
-}
+use crate::tui::tests::test_app;
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
@@ -43,92 +33,30 @@ fn line_text(line: &Line<'_>) -> String {
         .collect()
 }
 
+// Covers: a message sent to go on after a stop hides that the turn is to read
+// those behind it; once it read them, the panel has another message selected
+// than the person chose, and Enter or Delete acts on that.
+// Owner: interactive TUI pending-input
 #[test]
-fn alt_up_takes_the_latest_steer_first_and_keeps_what_is_typed() {
+fn a_read_steer_leaves_a_later_message_selected() {
     let mut app = test_app();
-    app.input_ui.set_text("draft".to_string());
-    app.pending.set_queue(queue(&["future turn"]));
-    app.pending
-        .steering_prompts_mut()
-        .push_back(prompt("first steer"));
-    app.pending
-        .steering_prompts_mut()
-        .push_back(prompt("latest steer"));
-
-    assert!(app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::ALT)));
-
-    assert_eq!(app.input_ui.text(), "latest steer\n\ndraft");
-    assert_eq!(
-        *app.pending.steering_prompts(),
-        VecDeque::from([prompt("first steer")])
-    );
-    assert!(app.pending.input_action().is_none());
-}
-
-#[test]
-fn alt_up_requests_retraction_for_accepted_steer() {
-    let mut app = test_app();
-    let id = rho_sdk::SteeringId::new();
-    app.pending
-        .accepted_steering_mut()
-        .push_back(AcceptedSteering {
-            id: id.clone(),
-            prompt: prompt("retract me"),
-            delivered: false,
-            in_doubt: false,
-        });
-
-    app.handle_pending_input_key(key(KeyCode::Up, KeyModifiers::ALT));
-
-    assert!(matches!(
-        app.pending.input_action(),
-        Some(PendingInputAction::EditAccepted {
-            id: ref action_id,
-            ..
-        }) if action_id == &id
-    ));
-    assert!(app.input_ui.text().is_empty());
-    assert_eq!(app.pending.accepted_steering().len(), 1);
-}
-
-#[test]
-fn applied_event_preserves_selection_of_a_later_pending_item() {
-    let mut app = test_app();
-    let applied = rho_sdk::SteeringId::new();
-    app.pending
-        .accepted_steering_mut()
-        .push_back(AcceptedSteering {
-            id: applied.clone(),
-            prompt: prompt("first steer"),
-            delivered: false,
-            in_doubt: false,
-        });
-    app.pending
-        .accepted_steering_mut()
-        .push_back(AcceptedSteering {
-            id: rho_sdk::SteeringId::new(),
-            prompt: prompt("second steer"),
-            delivered: false,
-            in_doubt: false,
-        });
-    app.pending.set_queue(queue(&["next turn", "future turn"]));
+    let mut waiting = queue(&["next turn", "first steer", "second steer", "future turn"]);
+    for steer in &mut waiting.messages[1..3] {
+        *steer = steer.clone().steering();
+    }
+    app.show_queue(waiting);
+    assert_eq!(app.steers(), 2);
     app.pending.input_panel_mut().focused = true;
     app.pending.input_panel_mut().selected = 3;
 
-    app.record_applied_steering(&[applied]);
-    app.show_queue(queue(&["future turn"]));
+    app.show_read(&TurnId::new("first steer"));
+    app.show_read(&TurnId::new("second steer"));
+    app.show_queue(queue(&["next turn", "future turn"]));
+    app.handle_pending_input_key(key(KeyCode::Backspace, KeyModifiers::NONE));
 
-    let selected: Vec<_> = app
-        .pending_input_lines(80)
-        .iter()
-        .map(line_text)
-        .filter(|line| line.contains('▸'))
-        .collect();
-    assert_eq!(selected.len(), 1);
-    assert!(selected[0].contains("future turn"), "{selected:?}");
     assert!(matches!(
-        app.history.entries(),
-        [Entry::User(text)] if text == "first steer"
+        app.pending.input_action(),
+        Some(PendingInputAction::Remove(turn)) if *turn == TurnId::new("future turn")
     ));
 }
 
@@ -143,7 +71,7 @@ fn backspace_removes_the_selected_message() {
 
     assert!(matches!(
         app.pending.input_action(),
-        Some(PendingInputAction::RemoveQueued(turn)) if *turn == TurnId::new("first")
+        Some(PendingInputAction::Remove(turn)) if *turn == TurnId::new("first")
     ));
 }
 
@@ -160,51 +88,6 @@ async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
     assert!(!app.handle_pending_input_key(key(KeyCode::Delete, KeyModifiers::NONE)));
 
     assert!(app.pending.input_action().is_none());
-}
-
-// Covers: a rejected retraction must wait for SteeringApplied before changing the transcript.
-// Owner: interactive TUI pending-input
-#[test]
-fn already_applied_retraction_keeps_the_live_stream_intact() {
-    let mut app = test_app();
-    let id = rho_sdk::SteeringId::new();
-    app.pending
-        .accepted_steering_mut()
-        .push_back(AcceptedSteering {
-            id: id.clone(),
-            prompt: prompt("keep me"),
-            delivered: false,
-            in_doubt: false,
-        });
-    app.streams.current_stream_kind = Some(StreamKind::Assistant);
-    app.streams
-        .push_delta(StreamKind::Assistant, "held assistant tail", Instant::now());
-    app.finish_steering_retraction(
-        id,
-        /*edit_prompt*/ None,
-        Ok(rho_sdk::SteeringRetraction::AlreadyApplied),
-    );
-
-    assert_eq!(app.pending.accepted_steering().len(), 1);
-    assert!(app.history.entries().is_empty());
-    assert!(!app.streams.hold.is_empty());
-    assert_eq!(app.streams.current_stream_kind, Some(StreamKind::Assistant));
-}
-
-// Covers: a late or empty SteeringApplied must not cut a live post-steer stream
-// Owner: interactive TUI pending-input
-#[test]
-fn late_applied_event_does_not_cut_a_live_stream() {
-    let mut app = test_app();
-    app.streams.current_stream_kind = Some(StreamKind::Assistant);
-    app.streams
-        .push_delta(StreamKind::Assistant, "post-steer reply", Instant::now());
-
-    app.record_applied_steering(&[rho_sdk::SteeringId::new()]);
-
-    assert!(app.history.entries().is_empty());
-    assert!(!app.streams.hold.is_empty());
-    assert_eq!(app.streams.current_stream_kind, Some(StreamKind::Assistant));
 }
 
 // Covers: with a subagent, a live process, and a queued message all on screen,

@@ -79,7 +79,9 @@ impl<'a> Sandbox<'a> {
     }
 }
 
-// Covers: a queued image is lost on its way back; what the person sends
+// Covers: Stop gives back only some of the messages the turn did not read,
+// or not those another terminal sent, in another order, over what was typed,
+// or with the queued one, or runs them; a queued image is lost on its way back; what the person sends
 // instead does not run first; both terminals that stop a turn get the first
 // message, or one of them gets the second; with the daemon or the TUI killed
 // before or after the daemon took the message off its list, that message is
@@ -92,6 +94,7 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
     std::fs::write(sandbox.home.workspace.join("queued.png"), PNG_4X4)?;
     let mut harness = sandbox.start_turn()?;
     let result = (|| -> Result<()> {
+        stop_with_messages_for_the_turn(runner)?;
         stop_and_send_another(&sandbox, &mut harness)?;
         stop_in_two_terminals(&sandbox, &mut harness)?;
         for killed in [Killed::Daemon, Killed::Tui] {
@@ -121,6 +124,41 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         timing: harness.timing().clone(),
         artifact_dir: runner.artifact_root.clone(),
     })
+}
+
+/// Stops the turn with two messages it has yet to read, one from each of two
+/// terminals, a queued one, and a text in the message box.
+fn stop_with_messages_for_the_turn(runner: &ScenarioRunner) -> Result<()> {
+    let sandbox = Sandbox::new(runner)?;
+    let harness = &mut sandbox.start_turn()?;
+    harness.set_phase("messages_for_the_turn_come_back");
+    let mut other = sandbox.resume()?;
+    other.wait_for_text("reply waiting for release", STREAM)?;
+    other.submit_text("unread there")?;
+    harness.wait_for_text("unread there", SETTLE)?;
+    other.kill()?;
+    harness.submit_text("unread here")?;
+    harness.wait_for_text("2 steers", SETTLE)?;
+    queue(harness, 1, "hello later")?;
+    harness.type_text("typed since")?;
+    wait_for_composer(harness, "typed since")?;
+    harness.settle_plain_text_input();
+    harness.inject_key(&Key::Esc)?;
+    wait_for_list(harness, HELD, &["hello later"])?;
+    harness.wait_for_screen("both above what was typed", SETTLE, |screen| {
+        let rows = screen.rows_text();
+        let row = |text: &str| rows.iter().rposition(|row| row.contains(text));
+        let [there, here, typed] = ["unread there", "unread here", "typed since"].map(row);
+        there.is_some() && there < here && here < typed
+    })?;
+
+    // Cleared, they are gone, and do not run with what waited.
+    harness.inject_key(&Key::Ctrl('c'))?;
+    harness.wait_for_text(EMPTY_BOX, SETTLE)?;
+    harness.submit_text("next")?;
+    harness.wait_for_text("fixture response: hello later", STREAM)?;
+    ensure_answers(harness, &["next", "hello later"])?;
+    harness.kill()
 }
 
 /// Stops the turn with an image and a text waiting, and sends something else

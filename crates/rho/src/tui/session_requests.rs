@@ -7,43 +7,25 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{SessionNewQueried, SessionPromptQueried, SessionSteer},
-    ClientEnvironment, ContentBlock, ErrorCode, PromptAuthor, SessionId, SessionNewParams,
-    SessionNewQuery, SessionPart, SessionPromptParams, SessionPromptQuery, SessionSteerParams,
+    methods::{SessionNewQueried, SessionPromptQueried},
+    ClientEnvironment, ContentBlock, DaemonFeature, PromptAuthor, SessionId, SessionNewParams,
+    SessionNewQuery, SessionPart, SessionPromptParams, SessionPromptQuery,
 };
 
 use super::{daemon_failure::DaemonFailure, daemon_launch::DaemonLaunch};
 use crate::app::daemon_client::Daemon;
 
-/// Hands `text` to `session`: steers its turn when one is `under_way`,
-/// else starts its next. The list that said which may be out of date, so
-/// a turn that ended or began since takes the message the other way.
+/// Hands `text` to `session`: the turn under way reads it, else it starts the
+/// next. Returns whether the daemon can have a turn read it; an earlier one
+/// runs it after the turn.
 pub(super) async fn message(
     daemon: Arc<Daemon>,
     session: SessionId,
     text: String,
-    under_way: bool,
-) -> Result<(), DaemonFailure> {
-    let steer = |daemon: Arc<Daemon>, session: SessionId, text: String| async move {
-        let params = SessionSteerParams { session, text };
-        daemon.ask::<SessionSteer>(&params).await.map(|_| ())
-    };
-    let refused_as = |error: &DaemonFailure, code: ErrorCode| error.error_code() == Some(code);
-    if under_way {
-        match steer(Arc::clone(&daemon), session.clone(), text.clone()).await {
-            Err(error) if refused_as(&error, ErrorCode::NotSteerable) => {
-                prompt(daemon, session, text).await
-            }
-            steered => steered,
-        }
-    } else {
-        match prompt(Arc::clone(&daemon), session.clone(), text.clone()).await {
-            Err(error) if refused_as(&error, ErrorCode::SessionBusy) => {
-                steer(daemon, session, text).await
-            }
-            prompted => prompted,
-        }
-    }
+) -> Result<bool, DaemonFailure> {
+    let steers = daemon.reach().await?.names(DaemonFeature::PromptSteers);
+    send(&daemon, prompt_of(session, text).steering()).await?;
+    Ok(steers)
 }
 
 /// Starts a turn of `session` on `text`, as the person at this TUI.
@@ -52,7 +34,11 @@ pub(super) async fn prompt(
     session: SessionId,
     text: String,
 ) -> Result<(), DaemonFailure> {
-    let query = SessionPromptQuery::from(SessionPromptParams {
+    send(&daemon, prompt_of(session, text)).await
+}
+
+fn prompt_of(session: SessionId, text: String) -> SessionPromptQuery {
+    SessionPromptQuery::from(SessionPromptParams {
         session,
         content: vec![ContentBlock::Text { text }],
         timeout_ms: None,
@@ -60,12 +46,13 @@ pub(super) async fn prompt(
         idempotency_key: None,
         grant: None,
         author: PromptAuthor::Person,
-    });
+    })
+}
+
+async fn send(daemon: &Daemon, query: SessionPromptQuery) -> Result<(), DaemonFailure> {
     // Nothing here shows what the session would warn of.
-    daemon
-        .ask::<SessionPromptQueried>(&query.unattended())
-        .await
-        .map(|_| ())
+    let query = query.unattended();
+    daemon.ask::<SessionPromptQueried>(&query).await.map(|_| ())
 }
 
 /// What opens a session in `workspace`, in a git worktree of its own there

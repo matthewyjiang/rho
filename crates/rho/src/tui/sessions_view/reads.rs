@@ -39,7 +39,7 @@ pub(super) enum Update {
     /// The daemon changed a saved session as asked, so the list reads again.
     Changed,
     Deleted(SessionId),
-    /// Why the daemon refused what was asked.
+    /// Why the daemon refused what was asked, or does it otherwise.
     Refused(String),
     /// An answer the daemon did not take, and why.
     NotAnswered {
