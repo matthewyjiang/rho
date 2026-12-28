@@ -36,7 +36,7 @@ pub(super) struct Said {
 pub(super) enum Speaker {
     /// The bot sent it, in Markdown.
     Bot,
-    /// The model wrote it in a turn that gave no answer.
+    /// The model wrote it in a turn that owed an answer and gave none.
     Unsent,
     /// The bot put this emoji on the message above it.
     Reaction,
@@ -95,6 +95,9 @@ pub(super) struct BotTalk {
     shown: SavedTalk,
     /// The `message_channel` and `react` calls under way, with what each says.
     calls: HashMap<ToolCallId, Pending>,
+    /// Whether the person here wrote in the turn under way or acted on a
+    /// surface that it heard of.
+    joined: bool,
     /// Whether the turn under way sent a message or a reaction here, or showed
     /// a surface.
     sent: bool,
@@ -115,6 +118,7 @@ impl BotTalk {
         Self {
             shown,
             calls: HashMap::new(),
+            joined: false,
             sent: false,
             posted: false,
             wrote: None,
@@ -128,6 +132,21 @@ impl BotTalk {
     /// The same talk, from its start.
     pub(super) fn again(&self) -> Self {
         Self::with(self.shown.clone())
+    }
+
+    /// Reads whose `event` is: `origin` is who wrote a message the person here
+    /// did not, and `about` what a card is about.
+    pub(super) fn heard(
+        &mut self,
+        event: &SessionEvent,
+        origin: Option<&MessageOrigin>,
+        about: Option<&NotificationSubject>,
+    ) {
+        self.joined |= match event {
+            SessionEvent::UserMessage { .. } => origin.is_none(),
+            SessionEvent::Card { .. } => matches!(about, Some(NotificationSubject::Answer)),
+            _ => false,
+        };
     }
 
     /// What `update` shows, if it is of a call that sends a message or a
@@ -192,7 +211,9 @@ impl BotTalk {
 
     /// What says so if `event` ends a turn that answered and sent nothing here:
     /// in the chat with the model's last text, which in a channel only the
-    /// details show. A post in a channel says enough of a turn without text.
+    /// details show, as they do in the chat of a turn the person had no part
+    /// in, of which nothing is said. A post in a channel says enough of a turn
+    /// without text.
     pub(super) fn unsent(&mut self, event: &SessionEvent) -> Option<DaemonView> {
         let mut whole = None;
         let answered = match event {
@@ -220,10 +241,11 @@ impl BotTalk {
             _ => return None,
         };
         let turn = std::mem::replace(self, self.again());
+        let is_chat = turn.shown.channel.is_none();
         let wrote = whole.or(turn.wrote.map(|(_, text)| text));
-        let wrote = wrote.filter(|_| turn.shown.channel.is_none());
-        let wrote = wrote.unwrap_or_default();
-        let silent = answered && !turn.sent && !(turn.posted && wrote.is_empty());
+        let wrote = wrote.filter(|_| is_chat).unwrap_or_default();
+        let owed = turn.joined || !is_chat;
+        let silent = answered && owed && !turn.sent && !(turn.posted && wrote.is_empty());
         silent.then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
     }
 

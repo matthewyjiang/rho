@@ -47,6 +47,20 @@ fn message(text: &str, by: Speaker) -> DaemonView {
     DaemonView::Said(said("Pip", text, by))
 }
 
+fn prompt() -> SessionEvent {
+    SessionEvent::UserMessage {
+        message: MessageId::new("p"),
+        content: Vec::new(),
+        steer: None,
+    }
+}
+
+/// What `event` says of a turn the person wrote in.
+fn unsent(talk: &mut BotTalk, event: &SessionEvent) -> Option<DaemonView> {
+    talk.heard(&prompt(), /*origin*/ None, /*about*/ None);
+    talk.unsent(event)
+}
+
 // Covers: a message shown as sent that was refused, or not shown at all
 // Owner: tui bot talk
 #[test]
@@ -93,25 +107,25 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     };
     let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
     for event in [wrote("a", "first"), wrote("b", "se"), wrote("b", "cond")] {
-        assert_eq!(talk.unsent(&event), None);
+        assert_eq!(unsent(&mut talk, &event), None);
     }
     assert_eq!(
-        talk.unsent(&past(PastEnd::Answered)),
+        unsent(&mut talk, &past(PastEnd::Answered)),
         Some(message("second", Speaker::Unsent))
     );
     assert_eq!(
-        talk.unsent(&past(PastEnd::Answered)),
+        unsent(&mut talk, &past(PastEnd::Answered)),
         Some(message("", Speaker::Unsent))
     );
-    assert_eq!(talk.unsent(&past(PastEnd::Failed)), None);
-    talk.unsent(&wrote("d", "cut of"));
+    assert_eq!(unsent(&mut talk, &past(PastEnd::Failed)), None);
+    unsent(&mut talk, &wrote("d", "cut of"));
     assert_eq!(
-        talk.unsent(&past(PastEnd::TokenLimit)),
+        unsent(&mut talk, &past(PastEnd::TokenLimit)),
         Some(message("cut of", Speaker::Unsent))
     );
-    assert_eq!(talk.unsent(&command), None);
+    assert_eq!(unsent(&mut talk, &command), None);
     talk.call(&call("1", Some("hi"), ToolStatus::Completed));
-    assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    assert_eq!(unsent(&mut talk, &past(PastEnd::Answered)), None);
     let react = ToolCallUpdate {
         title: Some(REACT.to_owned()),
         raw_input: Some(json!({ "emoji": "👍" })),
@@ -119,7 +133,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     };
     let shown = Some(vec![message("👍", Speaker::Reaction)]);
     assert_eq!(talk.call(&react), shown);
-    assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    assert_eq!(unsent(&mut talk, &past(PastEnd::Answered)), None);
     for (text, ends) in [
         ("It's out.", Some(message("It's out.", Speaker::Unsent))),
         ("", None),
@@ -127,8 +141,8 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
         let mut post = call("4", Some("hi"), ToolStatus::Completed);
         post.raw_input = Some(json!({ "destination": "100", "text": "hi" }));
         talk.call(&post);
-        talk.unsent(&wrote("e", text));
-        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{text}");
+        unsent(&mut talk, &wrote("e", text));
+        assert_eq!(unsent(&mut talk, &past(PastEnd::Answered)), ends, "{text}");
     }
     let silent = Some(message("", Speaker::Unsent));
     for (does, ends) in [("createSurface", None), ("deleteSurface", silent)] {
@@ -140,7 +154,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
             ..call("3", None, ToolStatus::Completed)
         };
         assert_eq!(talk.call(&card), None);
-        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{does}");
+        assert_eq!(unsent(&mut talk, &past(PastEnd::Answered)), ends, "{does}");
     }
 
     let whole = SessionEvent::TurnEnded {
@@ -150,10 +164,11 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
             stop: AnswerStop::EndTurn,
         },
     };
-    talk.unsent(&wrote("c", "before a tool"));
+    unsent(&mut talk, &wrote("c", "before a tool"));
     let shown = Some(message("in one piece", Speaker::Unsent));
-    assert_eq!(talk.unsent(&whole), shown);
+    assert_eq!(unsent(&mut talk, &whole), shown);
 
+    // In a channel, whoever began the turn.
     let mut talk = BotTalk::with(SavedTalk {
         channel: Some("agents".into()),
         ..SavedTalk::chat_with("Pip")
@@ -163,6 +178,46 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
         talk.unsent(&past(PastEnd::Answered)),
         Some(message("", Speaker::Unsent))
     );
+}
+
+// Covers: the bot's notes to itself, in a turn that another session, Rho or
+// news of its work began, shown to the person as unsent messages; or its
+// answer to them lost since something else began the turn, or they acted on a
+// surface
+// Owner: tui bot talk
+#[test]
+fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
+    let session = MessageOrigin::session(SessionId::new("s"), /*title*/ None);
+    let restart = MessageOrigin::rho(rho_protocol::RhoNotice::Restart);
+    let card = || SessionEvent::Card {
+        title: "Ready?".into(),
+        markdown: String::new(),
+        plain: String::new(),
+        tone: rho_protocol::CardTone::Neutral,
+        display: None,
+    };
+    let process = NotificationSubject::Process { id: "p1".into() };
+    let news = (card(), None, Some(process));
+    let answer = (card(), None, Some(NotificationSubject::Answer));
+    let from_session = (prompt(), Some(session), None);
+    let from_person = (prompt(), None, None);
+    let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
+    for (heard, joined) in [
+        (vec![news.clone()], false),
+        (vec![from_person], true),
+        // The turn before was theirs, this one isn't.
+        (vec![from_session.clone()], false),
+        (vec![(prompt(), Some(restart), None)], false),
+        (vec![from_session, (prompt(), None, None)], true),
+        (vec![news, answer], true),
+    ] {
+        for (event, origin, about) in &heard {
+            talk.heard(event, origin.as_ref(), about.as_ref());
+        }
+        talk.unsent(&wrote("a", "Nothing new."));
+        let shown = joined.then(|| message("Nothing new.", Speaker::Unsent));
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), shown, "{heard:?}");
+    }
 }
 
 // Covers: a reaction under the bot's own message, what the person wrote to it

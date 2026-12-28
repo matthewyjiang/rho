@@ -1,0 +1,89 @@
+//! The private chat with the machine's bot.
+
+use anyhow::Result;
+
+use super::{release_fixture, DEFAULT_SIZE, STARTUP, STREAM};
+use crate::{
+    env::IsolatedHome,
+    harness::PtyHarness,
+    keys::Key,
+    scenario::{Scenario, Step},
+};
+
+/// What the empty composer says while no turn runs.
+const IDLE: &str = "Message Pip";
+/// The bot's text in the turn that the ended task began.
+const NOTE: &str = "fixture response: [process";
+const UNSENT: &str = "not sent as a message";
+
+/// Saves a bot as the daemon does, for the chat to open.
+fn add_bot(home: &IsolatedHome) -> Result<()> {
+    let daemon = home.rho_home().join("daemon");
+    // Private, or the daemon refuses it.
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&daemon)?;
+    let bot = r#"{"bot":{"name":"Pip","face":"cat"}}"#;
+    Ok(std::fs::write(daemon.join("bot.json"), bot)?)
+}
+
+fn end_task(harness: &mut PtyHarness) -> Result<()> {
+    release_fixture(harness, ".rho-fixture-end-task")
+}
+
+fn wait_for_note(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("the ended task's turn, with its text", STREAM, |screen| {
+        screen.contains_text(NOTE) && screen.contains_text(IDLE)
+    })
+}
+
+// Covers: the bot's text in a turn that a finished task began shown among the
+// messages of its chat, or lost from the details; and its unsent answer to the
+// person no longer shown.
+// Owner: interactive TUI
+pub(super) const SCENARIO: Scenario = Scenario::new(
+    "bot_chat_silent_turns",
+    "Keep what the bot wrote in a turn of its own among the details of its chat",
+    DEFAULT_SIZE,
+    &[
+        Step::Phase("startup"),
+        Step::WaitText {
+            text: IDLE,
+            timeout: STARTUP,
+        },
+        Step::Phase("answered"),
+        // The task works in the chat's folder, not in the terminal's.
+        Step::SubmitText(
+            r#"fixture tools call [{"tool":"message_channel","arguments":{"text":"On it."}},{"tool":"process","arguments":{"action":"start","command":"until [ -e $HOME/../workspace/.rho-fixture-end-task ]; do sleep 0.05; done"}}]"#,
+        ),
+        Step::WaitText {
+            text: "On it.",
+            timeout: STREAM,
+        },
+        // Ended within the turn, its result would reach the model there.
+        Step::WaitText {
+            text: IDLE,
+            timeout: STREAM,
+        },
+        Step::Phase("task_ended_with_details"),
+        Step::Key(Key::Ctrl('o')),
+        Step::Custom(end_task),
+        Step::Custom(wait_for_note),
+        Step::Phase("task_ended"),
+        Step::Key(Key::Ctrl('o')),
+        Step::WaitTextGone {
+            text: NOTE,
+            timeout: STREAM,
+        },
+        Step::AssertTextGone(UNSENT),
+        Step::Phase("not_answered"),
+        Step::SubmitText("hello"),
+        Step::WaitText {
+            text: UNSENT,
+            timeout: STREAM,
+        },
+        Step::ExitCommand,
+    ],
+    /*smoke*/ false,
+)
+.with_args(&["bot", "chat"])
+.with_setup(add_bot);

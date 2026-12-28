@@ -570,9 +570,13 @@ impl DaemonSession {
                         }
                         _ => {}
                     }
+                    let about = notification.as_ref().map(|info| &info.subject);
+                    // Before `map`, which reads it when the turn ends.
+                    if let Some(talk) = &mut attachment.events.talk {
+                        talk.heard(&event, origin.as_deref(), about);
+                    }
                     let mut mapped = attachment.events.map(event, origin.map(|origin| *origin));
-                    if attachment.events.bot().is_some() {
-                        let about = notification.as_ref().map(|info| &info.subject);
+                    if attachment.events.talk.is_some() {
                         count_as_work(&mut mapped, about);
                     }
                     views.extend(match notification.as_deref() {

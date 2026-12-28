@@ -11,6 +11,9 @@ mod attach_view;
 mod background_agents;
 mod background_work;
 mod basic_steps;
+// Its task waits in a POSIX shell.
+#[cfg(unix)]
+mod bot_chat;
 mod boundary_notifications;
 mod calibrated_context;
 mod changelog;
@@ -312,6 +315,8 @@ use basic_steps::{
 
 /// All registered scenarios.
 const ALL_SCENARIOS: &[Scenario] = &[
+    #[cfg(unix)]
+    bot_chat::SCENARIO,
     INIT_COMMAND_SCENARIO,
     INIT_EXISTING_SCENARIO,
     INIT_PLAN_SCENARIO,
