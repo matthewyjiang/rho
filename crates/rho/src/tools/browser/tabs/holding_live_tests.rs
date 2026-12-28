@@ -12,6 +12,7 @@ use rho_protocol::{
     BrowserInput, BrowserKeyAction, BrowserModifiers, BrowserMouseAction, BrowserMouseButton,
     ConnectionId,
 };
+use serde_json::Value;
 use std::sync::Arc;
 
 fn mouse(action: BrowserMouseAction, x: f64, y: f64) -> BrowserInput {
@@ -356,51 +357,57 @@ async fn nothing_is_dropped_on_another_origin() {
     fixture.browsers.close().await;
 }
 
-// Covers: what a person drags in a frame that shows another document by the time
-// they let go is not dropped on that one. Otherwise a frame that leaves for
-// another origin in mid-drag hands it what was dragged.
+// Covers: what a person drags in a frame, or in the page, that shows another
+// document by the time they let go is not dropped on that one, and the browser
+// goes on. Otherwise a frame that leaves for another origin in mid-drag hands it
+// what was dragged, or every session loses its tabs.
 // Owner: person driving the session's tabs
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn nothing_is_dropped_on_a_document_that_came_in_mid_drag() {
-    let (fixture, _person) = person().await;
-    let target = (150.0, 235.0);
-    drags(&fixture, (150.0, 210.0), target).await;
-    let mut held = fixture.tabs.hold_now().await.unwrap();
-    let tab = held.tabs.get(None).unwrap().tab().clone();
-    drop(held);
-    let shown = async || {
-        let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
-        let frame = frames.into_iter().find(|frame| frame.parent.is_some());
-        frame.expect("the page keeps its frame")
-    };
-    let before = shown().await;
-    // Fails if the document is gone before it can answer.
-    let _ = before.evaluate("location.reload()").await;
-    // The new one takes a drop once it hears of the drag.
-    const OVER: &str = r##"(() => {
-  if (globalThis.over === undefined) {
-    globalThis.over = false;
-    addEventListener("dragover", () => { globalThis.over = true }, true);
-  }
-  return globalThis.over;
-})()"##;
-    let comes = async {
-        for step in 0.. {
-            let x = target.0 + f64::from(step % 2);
-            does(&fixture, [mouse(BrowserMouseAction::Moved, x, target.1)]).await;
-            let now = shown().await;
-            let over = now.evaluate(OVER).await;
-            if now.document != before.document && matches!(over, Ok(Value::Bool(true))) {
-                break;
+    use BrowserMouseAction::{Moved, Released};
+    // The same frame again, or that document in the page's place, each with
+    // where its target is.
+    for (from, leaves, target) in [
+        (
+            (150.0, 210.0),
+            "(frame => { frame.src = frame.src })(document.querySelector('iframe'))",
+            (150.0, 235.0),
+        ),
+        (
+            (40.0, 20.0),
+            "location = document.querySelector('iframe').src",
+            (150.0, 270.0),
+        ),
+    ] {
+        let (fixture, _person) = person().await;
+        drags(&fixture, from, (from.0 + 20.0, from.1)).await;
+        let mut held = fixture.tabs.hold_now().await.unwrap();
+        let tab = held.tabs.get(None).unwrap().tab().clone();
+        drop(held);
+        let shown = async || {
+            let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
+            frames.into_iter().last().unwrap()
+        };
+        let before = shown().await;
+        let page = tab.page_frame().await.unwrap();
+        // Fails if the page is gone before it can answer.
+        let _ = page.evaluate(leaves).await;
+        let comes = async {
+            loop {
+                let now = shown().await;
+                let ready = now.evaluate("document.readyState === 'complete'").await;
+                if now.document != before.document && matches!(ready, Ok(Value::Bool(true))) {
+                    break;
+                }
             }
-        }
-    };
-    let comes = tokio::time::timeout(CALL_LIMIT, comes).await;
-    comes.expect("the new document hears of the drag");
-    let released = mouse(BrowserMouseAction::Released, target.0, target.1);
-    does(&fixture, [released]).await;
-    let told = told(&fixture).await;
-    assert!(!told.contains("dropped"), "{told}");
-    fixture.browsers.close().await;
+        };
+        let comes = tokio::time::timeout(CALL_LIMIT, comes).await;
+        comes.expect("the new document comes");
+        let ends = [Moved, Released].map(|action| mouse(action, target.0, target.1));
+        does(&fixture, ends).await;
+        let title = shown().await.evaluate("document.title").await.unwrap();
+        assert!(!title.as_str().unwrap().contains("dropped"), "{title}");
+        fixture.browsers.close().await;
+    }
 }

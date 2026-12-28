@@ -1,7 +1,8 @@
 //! The `Input` domain.
 
-use super::{Command, Empty};
-use serde::Serialize;
+use super::{Command, Empty, EventKind};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// `Input.dispatchMouseEvent`. It answers once the renderer has the event,
 /// which may be before the page acts on it: a wheel event scrolls the page
@@ -56,48 +57,67 @@ impl Command for DispatchMouseEvent {
     type Response = Empty;
 }
 
-/// `Input.cancelDragging`: ends a drag of the page's own drag and drop, if
-/// one is under way, with no drop.
+/// `Input.setInterceptDrags`: from now on the browser starts no drag and drop
+/// that the session's page or a frame in it begins, and reports
+/// [`DragIntercepted`] instead. It lasts across loads and crashes. The document
+/// it began in ignores the mouse and the keyboard until a [`DispatchDragEvent`]
+/// ends it.
 #[derive(Debug, Clone, Serialize)]
-pub struct CancelDragging {}
+pub struct SetInterceptDrags {
+    pub enabled: bool,
+}
 
-impl Command for CancelDragging {
-    const METHOD: &'static str = "Input.cancelDragging";
+impl Command for SetInterceptDrags {
+    const METHOD: &'static str = "Input.setInterceptDrags";
     type Response = Empty;
 }
 
-/// `Input.dispatchDragEvent`, to cancel a drag and drop of the page's own: the
-/// document under the point, in the session it is sent on, takes it as the end
-/// of the one it began.
+/// `Input.dragIntercepted`, on the page's session whichever frame it began in.
+/// May come after the answer to the move that began it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DragIntercepted {
+    pub data: DragData,
+}
+
+impl EventKind for DragIntercepted {
+    const METHOD: &'static str = "Input.dragIntercepted";
+}
+
+/// What is dragged, without the files the browser may name.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DragData {
+    items: Vec<Value>,
+    /// Which effects the source allows, as a bit field; -1 for all.
+    drag_operations_mask: i32,
+}
+
+/// `Input.dispatchDragEvent`: carries on an intercepted drag and drop. Only the
+/// document that got [`DragEventKind::Enter`] takes the rest, and lets no frame
+/// of another origin have it (chrome-headless-shell 158).
 #[derive(Debug, Clone, Serialize)]
 pub struct DispatchDragEvent {
     #[serde(rename = "type")]
-    kind: &'static str,
-    x: f64,
-    y: f64,
-    data: DragData,
+    pub kind: DragEventKind,
+    pub x: f64,
+    pub y: f64,
+    pub data: DragData,
+    #[serde(skip_serializing_if = "Modifiers::is_empty")]
+    pub modifiers: Modifiers,
 }
 
-/// What is dragged, which the browser wants with every event.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DragData {
-    items: [(); 0],
-    drag_operations_mask: u32,
-}
-
-impl DispatchDragEvent {
-    pub fn cancel(x: f64, y: f64) -> Self {
-        Self {
-            kind: "dragCancel",
-            x,
-            y,
-            data: DragData {
-                items: [],
-                drag_operations_mask: 0,
-            },
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum DragEventKind {
+    #[serde(rename = "dragEnter")]
+    Enter,
+    #[serde(rename = "dragOver")]
+    Over,
+    #[serde(rename = "drop")]
+    Drop,
+    /// Ends it for the document it began in, with no drop. Does nothing once
+    /// that document has had one.
+    #[serde(rename = "dragCancel")]
+    Cancel,
 }
 
 impl Command for DispatchDragEvent {

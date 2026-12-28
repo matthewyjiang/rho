@@ -54,7 +54,7 @@ impl EventStream {
     }
 
     /// The next event already queued, if any, without waiting for one.
-    pub(crate) fn queued(&mut self) -> Result<Option<Arc<Event>>, StreamEnd> {
+    pub fn queued(&mut self) -> Result<Option<Arc<Event>>, StreamEnd> {
         match self.receiver.try_recv() {
             Ok(event) => Ok(Some(event)),
             Err(TryRecvError::Empty) => Ok(None),

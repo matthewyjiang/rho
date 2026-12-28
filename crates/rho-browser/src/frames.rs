@@ -657,13 +657,6 @@ impl Tab {
         asked.join_all().await.concat()
     }
 
-    /// Whether some frame of the tab runs in a process apart from the page's,
-    /// or may, as capture does not cover the tab. Asks the browser nothing.
-    pub fn has_isolated_frames(&self) -> bool {
-        self.isolated_frames()
-            .is_none_or(|frames| !frames.is_empty())
-    }
-
     /// The frame that gets a pointer at `(x, y)` of the viewport.
     pub async fn frame_at(&self, x: f64, y: f64) -> Result<FramePath, FrameError> {
         self.node_at(x, y).await.map(|hit| hit.path)
