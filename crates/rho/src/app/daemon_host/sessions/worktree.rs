@@ -57,6 +57,7 @@ use rho_protocol::{
 };
 
 use super::{
+    errors::stopping,
     keyed_locks::KeyedLocks,
     worktree_delete::{Checked, NotTaken},
     worktree_folder::{kept_by_changes, verdicts},
@@ -400,8 +401,9 @@ impl Sessions {
         &self,
         pass: Pass,
     ) -> Result<Vec<WorktreeReport>, RpcError> {
-        let surveyed = join_all(self.worktree_targets().await.into_iter().map(
-            |target| async move {
+        let survey = async {
+            let targets = self.worktree_targets().await;
+            join_all(targets.into_iter().map(|target| async move {
                 let checking = self.worktrees.checks.acquire().await;
                 let mut report = self.check_target(&target, pass.prune, Act::Report).await?;
                 // Walked once the session may load again, and with no check or
@@ -413,11 +415,12 @@ impl Sessions {
                 };
                 report.bytes = pass.measure(&report.worktree).await;
                 Some((target, report))
-            },
-        ))
-        .await;
-        // It may lack some.
-        self.refuse_when_stopping()?;
+            }))
+            .await
+        };
+        let Some(surveyed) = self.unless_stopping(survey).await else {
+            return Err(stopping());
+        };
         let mut reports = Vec::with_capacity(surveyed.len());
         let mut removed: Vec<PathBuf> = Vec::new();
         for (target, surveyed) in surveyed.into_iter().flatten() {

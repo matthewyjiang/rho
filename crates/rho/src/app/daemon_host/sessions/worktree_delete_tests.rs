@@ -17,7 +17,7 @@ use crate::{
             jobs::{JobId, JobRegistry, JobStore, TurnRecord},
             sessions::{
                 test_sessions::{files, load_in, Load, TEST_BUDGET},
-                worktree::{Restore, Restored},
+                worktree::{Pass, Prune, Restore, Restored},
             },
         },
         pull_requests::ScriptedForge,
@@ -447,30 +447,36 @@ async fn a_delete_does_not_wait_for_sizes() {
     assert_eq!(listing.await.unwrap().len(), 1);
 }
 
-// Covers: a list of worktrees whose checks still wait when the daemon stops
-// is refused at once, so it doesn't hold up the stop until each was checked.
-// Owner: daemon worktree list (what it waits for).
+// Covers: a list or a prune of worktrees whose checks still wait when the
+// daemon stops is refused at once, so it doesn't hold up the stop until each
+// was checked.
+// Owner: daemon worktree list and prune (what they wait for).
 #[tokio::test]
-async fn a_stop_ends_a_worktree_list_under_way() {
+async fn a_stop_ends_a_worktree_list_or_prune_under_way() {
     let fixture = Fixture::new();
     fixture.leftover("left").await;
     let checks = &fixture.sessions.worktrees.checks;
     let permits = checks.available_permits() as u32;
     let _stuck = checks.acquire_many(permits).await.unwrap();
 
-    let (listed, ()) = tokio::time::timeout(TEST_BUDGET, async {
+    let pass = Pass {
+        prune: Prune::Now,
+        measure: true,
+    };
+    let (listed, pruned, ()) = tokio::time::timeout(TEST_BUDGET, async {
         tokio::join!(
-            // First, so it waits for its check as the stop begins.
+            // First, so they wait for their checks as the stop begins.
             fixture.sessions.list_worktree_folders(/*measure*/ true),
+            fixture.sessions.prune_worktrees(pass),
             async { fixture.sessions.begin_stop(DetachReason::Restarting) },
         )
     })
     .await
-    .expect("the list waits for its checks");
+    .expect("the list or the prune waits for its checks");
 
     assert_eq!(
-        listed.unwrap_err().error_code(),
-        Some(ErrorCode::DaemonStopping)
+        [listed.unwrap_err(), pruned.unwrap_err()].map(|error| error.error_code()),
+        [Some(ErrorCode::DaemonStopping); 2]
     );
 }
 
