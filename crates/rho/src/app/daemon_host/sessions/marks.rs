@@ -114,13 +114,15 @@ impl Sessions {
         // Copied out, so the daemon-wide map is not held while its work is read.
         let loaded = self.loaded().get(id).cloned();
         let here = loaded.is_some_and(|session| session.background.runs());
-        here || crate::app::mesh::reach::MeshReach::get()
-            .is_some_and(|reach| reach.children.working_for(id))
+        here || self.background_history.lost_in_restart(id)
+            || crate::app::mesh::reach::MeshReach::get()
+                .is_some_and(|reach| reach.children.working_for(id))
     }
 
     /// Tells a loaded session's clients as its work is over, or no longer
-    /// is, until the daemon starts stopping. Only the session of a job that
-    /// moved is looked at.
+    /// is, until the daemon starts stopping, and those who follow the jobs as
+    /// that of one not loaded may be. Only the session of a job that moved is
+    /// looked at.
     pub(super) async fn tell_finished(&self) {
         let Some(mut moves) = self.jobs.take_work_moves() else {
             return;
@@ -138,16 +140,17 @@ impl Sessions {
             // all jobs gone over, which turns that start or save wait for.
             let standings = self.pull_requests.service().standings();
             let (mut open, mut may_be_over) = (Vec::new(), Vec::new());
+            let mut unloaded = false;
             for job in &moved {
-                let Some(id) = self.loaded_session_of(job) else {
-                    continue;
-                };
-                let standing = standings.get(&id).copied().unwrap_or_default();
-                if self.jobs.may_be_over(job, standing) {
-                    may_be_over.push(id);
-                } else {
-                    open.push((id, Listing::default()));
+                let may = self.jobs.may_be_over(job, &standings);
+                match self.loaded_session_of(job) {
+                    Some(id) if may => may_be_over.push(id),
+                    Some(id) => open.push((id, Listing::default())),
+                    None => unloaded |= may,
                 }
+            }
+            if unloaded {
+                self.tell_lists_changed();
             }
             let listings = self.listing_of(may_be_over.iter().map(SessionId::as_str));
             for (id, listing) in std::iter::zip(may_be_over, listings).chain(open) {

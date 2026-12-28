@@ -3,7 +3,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::daemon_host::jobs::{JobEvent, JobStore, TurnRecord},
+    app::daemon_host::jobs::{JobEvent, JobState, JobStore, TurnRecord},
     caller_context::CallerContext,
 };
 
@@ -141,8 +141,9 @@ fn a_sessions_own_job_tells_whether_it_may_be_over() {
     let looks = || {
         let listed = jobs.listing_of([session.as_str()]);
         let over = listed[0].work.finished_at(merged).is_some();
-        let alone = jobs.may_be_over(&id, Standing::default());
-        (alone, jobs.may_be_over(&id, merged), over)
+        let merged = HashMap::from([(session.clone(), merged)]);
+        let alone = jobs.may_be_over(&id, &HashMap::new());
+        (alone, jobs.may_be_over(&id, &merged), over)
     };
     let turn = TurnRecord::starting(/*key_digest*/ None);
     jobs.start_turn(&id, turn, CallerContext::ROOT).unwrap();
@@ -159,6 +160,88 @@ fn a_sessions_own_job_tells_whether_it_may_be_over() {
     );
     jobs.register(run).unwrap();
     assert_eq!(looks(), (false, true, false), "what it started runs");
+}
+
+// Covers: work that a restart, or a crash, cut off keeps the session that
+// started it active, whatever kind of job it was, until a turn of the session
+// ends. One that reported done before a turn that told nothing started it would
+// otherwise show as done with its work lost.
+// Owner: job registry (finished work)
+#[test]
+fn work_a_daemons_end_cut_off_is_open_until_the_next_turn() {
+    type Started = fn(&JobId) -> JobRecord;
+    let run = |parent: &JobId| {
+        let (session, worktree) = (None, None);
+        JobRecord::new_subagent(
+            parent.clone(),
+            "/work".into(),
+            session,
+            "run".into(),
+            worktree,
+        )
+    };
+    let workflow = |parent: &JobId| {
+        JobRecord::new_workflow(
+            parent.clone(),
+            "/work".into(),
+            crate::workflow::RunId::new(),
+        )
+    };
+    let worker = |parent: &JobId| {
+        let session = rho_sdk::SessionId::new();
+        let mut job = JobRecord::new_session(JobId::generate(), "/work".into(), session);
+        job.parent = Some(parent.clone());
+        job.state = JobState::Running;
+        job
+    };
+    let kinds: [(&str, Started); 3] = [
+        ("subagent", run),
+        ("workflow", workflow),
+        ("worker", worker),
+    ];
+    for (kind, started) in kinds {
+        for clean in [true, false] {
+            let home = TempDir::new().unwrap();
+            let open = || JobRegistry::open(JobStore::open(home.path()).unwrap());
+            let session = rho_sdk::SessionId::new();
+            let job = JobRecord::new_session(JobId::generate(), "/work".into(), session.clone());
+            let id = job.id.clone();
+            let turn = |jobs: &JobRegistry, left| {
+                let turn = TurnRecord::starting(/*key_digest*/ None);
+                jobs.start_turn(&id, turn, CallerContext::ROOT).unwrap();
+                let ended = jobs.work_left(&id, left).unwrap();
+                jobs.branches_read(&id, ended);
+                jobs.record(&id, JobEvent::TurnEnded(TurnEnd::Completed))
+                    .unwrap();
+            };
+            let done = |jobs: &JobRegistry| {
+                let listed = jobs.listing_of([session.as_str()]);
+                listed[0].work.finished_at(Standing::default()).is_some()
+            };
+            let jobs = open();
+            jobs.register(job).unwrap();
+            turn(&jobs, Left::Done);
+            let reported = done(&jobs);
+            jobs.register(started(&id)).unwrap();
+            turn(&jobs, Left::AsItWas);
+            let runs = done(&jobs);
+            if clean {
+                jobs.close();
+            }
+            drop(jobs);
+            let jobs = open();
+            let cut = done(&jobs);
+            turn(&jobs, Left::AsItWas);
+            // A job keeps whole seconds: the turn ended in a later one.
+            let ended = jobs.lock()[&id].seen.turn_ended_at_ms.unwrap();
+            jobs.lock().get_mut(&id).unwrap().seen.turn_ended_at_ms = Some(ended + 1000);
+            assert_eq!(
+                (reported, runs, cut, done(&jobs)),
+                (true, false, false, true),
+                "{kind}, clean: {clean}"
+            );
+        }
+    }
 }
 
 // Covers: a turn that failed after the merge, or that the daemon's end cut
