@@ -110,16 +110,17 @@ impl SessionHandle {
             .map_err(SteerError::from_sdk)
     }
 
-    /// [`Self::steer`] with a message of the person's that its host keeps
+    /// [`Self::steer`] with a message that its host keeps
     /// until the conversation has it, as `kept` says.
     pub(crate) fn steer_kept(
         &self,
         input: UserInput,
+        origin: Option<MessageOrigin>,
         kept: KeptSteer,
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
         self.gate
-            .steer(input, /*origin*/ None, Some(kept))
+            .steer(input, origin, Some(kept))
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
     }

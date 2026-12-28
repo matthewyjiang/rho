@@ -16,8 +16,8 @@ use serde_json::Value;
 use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
 use crate::agent::{agent_display_name_on, AgentRuntime};
 use crate::app::session_control::{
-    Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
-    SteerResult, Titled, WaitResult,
+    Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
+    ReadResult, SteerResult, Titled, WaitResult,
 };
 use crate::paths::dir_name;
 use crate::presentation::label::plural;
@@ -168,11 +168,18 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
             card
         }
         Action::Prompt | Action::Steer => {
-            let name = match action {
-                Action::Steer => titled(content, |steered: &SteerResult| &steered.session)?.0,
-                _ => titled(content, |prompted: &PromptResult| &prompted.session)?.0,
+            let mut card = if action == Action::Steer {
+                card(titled(content, |steered: &SteerResult| &steered.session)?.0)
+            } else {
+                let (name, prompt) = titled(content, |prompt: &PromptResult| &prompt.session)?;
+                let mut card = card(name);
+                match prompt.turn {
+                    PromptedTurn::Started => {}
+                    PromptedTurn::Queued => card.push_fact(meta("queued".into())),
+                    PromptedTurn::Joined => card.push_fact(meta("joined running turn".into())),
+                }
+                card
             };
-            let mut card = card(name);
             // NEXT_MAJOR(rho mcp serve): read `prompt` alone once its `text` alias goes.
             let message = string_arg(arguments, "prompt").or_else(|| string_arg(arguments, "text"));
             if let Some(message) = &message {

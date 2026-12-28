@@ -36,6 +36,7 @@ use crate::{
     session::SessionPersistence,
 };
 
+mod admission;
 mod aside;
 mod change;
 mod joins;
@@ -251,7 +252,7 @@ impl State {
     /// The messages a list shows.
     fn waiting(&self) -> impl Iterator<Item = &Arc<Message>> {
         self.not_starting()
-            .filter(|message| self.joins.get(&message.turn) != Some(&Joining::Shown))
+            .filter(|message| !matches!(self.joins.get(&message.turn), Some(Joining::Shown)))
     }
 
     fn not_starting(&self) -> impl Iterator<Item = &Arc<Message>> {

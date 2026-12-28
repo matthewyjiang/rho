@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rho_protocol::{MessageId, SessionEvent as WireEvent};
+use rho_protocol::{MessageId, MessageOrigin, SessionEvent as WireEvent};
 use rho_sdk::{SteeringId, UserInput};
 
 use super::{LiveEvents, MessageStream, Noted};
@@ -66,12 +66,18 @@ impl Steers {
 }
 
 impl LiveEvents {
-    /// [`Self::steered`] for one of the person's whose row is saved under
+    /// [`Self::steered`] for a message whose row is saved under
     /// `key`.
-    pub(crate) fn kept_steered(&mut self, id: SteeringId, input: &UserInput, key: MessageKey) {
+    pub(crate) fn kept_steered(
+        &mut self,
+        id: SteeringId,
+        input: &UserInput,
+        origin: Option<MessageOrigin>,
+        key: MessageKey,
+    ) {
         let noted = Noted {
             key: Some(key),
-            ..Noted::of(input, /*origin*/ None)
+            ..Noted::of(input, origin)
         };
         self.steers.record(id, noted);
     }

@@ -258,7 +258,9 @@ pub struct SessionPromptQuery {
     pub queue: bool,
     /// Have the turn under way read the prompt at its next model request, as
     /// a [`super::SESSION_STEER`] is, instead of leaving it for a turn of its
-    /// own. Only with [`Self::queue`], and only a person's: the message is in
+    /// own. Only with [`Self::queue`]. For agents this requires
+    /// [`super::DaemonFeature::AgentPromptSteers`] and saves the prompt
+    /// before opening even an idle session. The message is in
     /// the session's queue ([`super::QueuedMessage::steer`]) until the turn
     /// read it, which shows as a user message with a steer id. A turn that
     /// ends without reading it leaves it in the queue, before the messages

@@ -49,21 +49,9 @@ impl Sessions {
             Err(refused) if !is_busy(&refused) => return Err(refused),
             admitted => admitted,
         };
-        if let Some(sent) = turn.keys.sent_before(&message.key) {
-            return Ok(Entered::SentAgain(sent));
+        if let Some(known) = self.check_prompt(session, turn, message)? {
+            return Ok(known);
         }
-        if let Some(turn) = session.queue.waits_with(&message.key) {
-            session.queue_sent_again(&turn, &message.owner);
-            return Ok(Entered::Queued {
-                turn,
-                sent_again: true,
-            });
-        }
-        if turn.hold == Some(Hold::Deleting) {
-            return Err(being_deleted());
-        }
-        // Again as it starts: what the chat misses may change by then.
-        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
         let work_waits = message.kept && self.work_waits_to_begin(session);
         let may_wait = message.kept && !session.lists_command(message) && !work_waits;
         // One that may wait does so for a setting too, which holds it when it
@@ -94,6 +82,33 @@ impl Sessions {
             )),
             started => started,
         }
+    }
+
+    /// Check for a previous receipt before applying rules for a new message.
+    pub(super) fn check_prompt(
+        &self,
+        session: &LoadedSession,
+        turn: &TurnSlot,
+        message: &Message,
+    ) -> Result<Option<Entered>, RpcError> {
+        if let Some(sent) = turn.keys.sent_before(&message.key) {
+            return Ok(Some(Entered::SentAgain(sent)));
+        }
+        if let Some(turn) = session.queue.waits_with(&message.key) {
+            if !message.kept || message.owner == super::Owner::Person {
+                session.queue_sent_again(&turn, &message.owner);
+            }
+            return Ok(Some(Entered::Queued {
+                turn,
+                sent_again: true,
+            }));
+        }
+        if turn.hold == Some(Hold::Deleting) {
+            return Err(being_deleted());
+        }
+        // Again as it starts: what the chat misses may change by then.
+        session.check_chat_prompt(message.prompted_by(), message.has_nobody_there())?;
+        Ok(None)
     }
 
     /// Whether `message` may start a turn on `session`: checked as it is
@@ -234,6 +249,7 @@ impl Sessions {
         self.may_hold(id, || {
             self.change_queue_of(id, &queue, |queue| queue.hold(problem));
         });
+        self.tell_held_messages(id, &queue);
     }
 
     /// Runs `change`, which may hold what waits in session `id`: a session

@@ -257,12 +257,12 @@ fn held(dir: &std::path::Path) -> Value {
 
 // Covers: A prompts B, whose turn writes back three times while A's turn
 // still runs: with `behavior.max_peer_conversation_hops = 2`, two of the
-// messages join A's turn and the third is refused, naming the limit, the
+// messages queue for A and the third is refused, naming the limit, the
 // count and what starts it over, as a refused prompt does. A miss lets two
 // sessions talk past the budget as long as neither ends its turn.
 // Owner: daemon peer conversation budget, joined turns.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn messages_that_join_a_turn_count_toward_the_budget() {
+async fn messages_queued_for_a_busy_session_count_toward_the_budget() {
     let sandbox = Sandbox::new();
     sandbox.set_config("bypass", "max_peer_conversation_hops = 2\n");
     let hold = workspace_named(&sandbox, "hold");
@@ -294,14 +294,14 @@ async fn messages_that_join_a_turn_count_toward_the_budget() {
     std::fs::write(hold.join("go"), "").unwrap();
     notified_times(&sandbox, &client, &a, 1).await;
     let answers: Vec<String> = serde_json::from_str(&answered).unwrap();
-    let joined = |answer: &String| {
+    let queued = |answer: &String| {
         let result = answer.lines().next().unwrap_or_default();
-        serde_json::from_str::<Value>(result).is_ok_and(|result| result["turn"] == "joined")
+        serde_json::from_str::<Value>(result).is_ok_and(|result| result["turn"] == "queued")
     };
 
     assert_eq!(
         (
-            answers.iter().map(joined).collect::<Vec<_>>(),
+            answers.iter().map(queued).collect::<Vec<_>>(),
             answers.last(),
             messages(&sandbox, &a)
                 .iter()

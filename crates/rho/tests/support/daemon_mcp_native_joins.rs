@@ -1,6 +1,5 @@
-//! `prompt` from the native `sessions` tool to a session whose turn already
-//! runs: the message joins that turn, or starts the next one once the turn
-//! ends without taking it, and goes in once either way.
+//! A native `sessions` prompt queues a message for a session. A turn in
+//! progress may read it; until then, it remains in the session's queue.
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{Client, SessionId};
@@ -11,10 +10,8 @@ use super::{
     taking_turns,
 };
 use crate::{
-    mcp::{
-        bash_call, call, daemon_logging_waits, elsewhere, stdio_server, stopped,
-        waits_to_try_again, McpClient, Sandbox,
-    },
+    mcp::{bash_call, call, elsewhere, stdio_server, stopped, McpClient, Sandbox},
+    queue::queue_of,
     sessions::settled_job,
 };
 
@@ -73,28 +70,19 @@ fn parts(answer: &str) -> (Value, Option<&str>) {
     )
 }
 
-/// Whether a joined prompt's last line says that rho tells the caller of the
-/// turn's end, rather than that it will not.
-fn hears(line: Option<&str>) -> bool {
-    line.is_some_and(|line| line.contains("rho tells you when it ends"))
-}
-
-/// Who started the turn an agent's prompt joins.
+/// Who started the turn that reads the queued messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StartedBy {
     Person,
     TheAgent,
 }
 
-// Covers: an agent's prompts to a session whose turn runs join that turn,
-// each saying so and that the agent hears of its end; the turn reads each
-// message once, and the agent, idle by then, is told of the end exactly once
-// for both, whether a person or the agent's own earlier call started the
-// turn. Kills: a prompt refused as busy, a message sent twice, an agent told
-// once per message, or never.
+// Covers: an agent's messages wait in the running session's queue without
+// promising a notice. The turn reads both once and tells the sender once,
+// even when that sender started the turn.
 // Owner: session control's `prompt`, and the daemon's peer wake.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_prompt_joins_the_running_turn_and_hears_its_end_once() {
+async fn a_turn_that_reads_two_queued_messages_tells_the_sender_once() {
     for by in [StartedBy::Person, StartedBy::TheAgent] {
         let sandbox = Sandbox::new();
         sandbox.set_permission_mode("bypass");
@@ -123,29 +111,37 @@ async fn a_prompt_joins_the_running_turn_and_hears_its_end_once() {
         };
         blocks(&sandbox, &workspace).await;
 
-        let mut joined = Vec::new();
+        let mut replies = Vec::new();
         for text in ["use tabs", "and no semicolons"] {
             send(&sandbox, &client, &agent, &worker, text).await;
             let prompted = turn_answer(&sandbox, &client, &host, &agent).await;
             let (result, line) = parts(&prompted);
-            joined.push((
+            replies.push((
                 result["session"].clone(),
                 result["turn"].clone(),
-                hears(line),
+                line.is_some_and(|line| line.contains("rho tells you when it ends")),
             ));
         }
+        let waiting = queue_of(&sandbox, &worker).await.unwrap();
+        let messages: Vec<_> = waiting
+            .messages
+            .iter()
+            .map(|message| (message.text.as_str(), message.steer))
+            .collect();
         std::fs::write(workspace.join("go"), "").unwrap();
         let notices = notified(&sandbox, &client, &agent).await;
 
         assert_eq!(
             (
-                joined,
+                replies,
+                messages,
                 times(&sandbox, &worker, "use tabs"),
                 times(&sandbox, &worker, "and no semicolons"),
                 told(&notices),
             ),
             (
-                vec![(json!(worker), json!("joined"), true); 2],
+                vec![(json!(worker), json!("queued"), false); 2],
+                vec![("use tabs", true), ("and no semicolons", true)],
                 1,
                 1,
                 vec![(worker.to_string(), "completed".to_owned())],
@@ -156,18 +152,15 @@ async fn a_prompt_joins_the_running_turn_and_hears_its_end_once() {
     }
 }
 
-// Covers: a prompt to a session whose turn is queued for the agent budget,
-// which takes neither a prompt nor a steer, waits in the call and goes in
-// once when the turn gets its slot, rather than failing. Kills: a prompt
-// that gives up at the first two refusals, or sends its message with each
-// try.
-// Owner: session control's `prompt`, its tries.
+// Covers: a prompt queues while the target awaits an agent slot, counts
+// against its sender's session cap, and arrives once the slot frees up.
+// Owner: session control's prompt admission through rho mcp serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_prompt_waits_out_a_turn_that_takes_no_input_yet() {
+async fn a_prompt_queues_while_the_target_waits_for_an_agent_slot() {
     let sandbox = Sandbox::new();
     sandbox.set_config("bypass", "agent_concurrency = 1\n");
     let workspace = elsewhere(&sandbox);
-    let (_daemon, client) = daemon_logging_waits(&sandbox).await;
+    let client = sandbox.start_daemon("tool-call").await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let agent = sandbox.new_session(&client).await;
     let ask = async |arguments| ask(&sandbox, &client, &host, &agent, arguments).await;
@@ -176,18 +169,25 @@ async fn a_prompt_waits_out_a_turn_that_takes_no_input_yet() {
     blocks(&sandbox, &workspace).await;
     let queued = started(&ask(start("hello")).await);
 
-    let prompt = json!({"action": "prompt", "session": queued, "prompt": "use tabs"});
-    sandbox
-        .prompt_tool_call(&client, &agent, &native(prompt))
-        .await;
-    waits_to_try_again(&sandbox).await;
+    let capped = stdio_server(&sandbox, "tool-call", &["--max-sessions", "1"], &[]).await;
+    let prompt = json!({"session": queued, "prompt": "use tabs"});
+    let prompted = call(&capped, "prompt", prompt).await;
+    let new = json!({"workspace": workspace, "prompt": "hello"});
+    let extra = call(&capped, "new", new).await;
     std::fs::write(workspace.join("go"), "").unwrap();
-    let prompted: Value = serde_json::from_str(&answer(&host, &agent).await).unwrap();
-    settled_job(&sandbox, &client, &queued).await;
+    stopped(&host, &queued).await;
 
     assert_eq!(
-        (&prompted["session"], times(&sandbox, &queued, "use tabs"),),
-        (&json!(queued), 1),
+        (
+            prompted.map(|result| result["turn"].clone()),
+            extra,
+            times(&sandbox, &queued, "use tabs"),
+        ),
+        (
+            Ok(json!("queued")),
+            Err("concurrent sessions budget for this server's caller: limit 1, asked 2".into()),
+            1,
+        ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -242,8 +242,139 @@ async fn send(
         .await;
 }
 
+// Covers: prompting an unloaded session returns before its MCP server opens,
+// and the queued prompt still runs after the server lets it open.
+// Owner: native sessions tool over daemon session control.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prompt_returns_while_target_reopens() {
+    let sandbox = Sandbox::new();
+    let home = &sandbox.isolated.home;
+    let script = r#"cd "$1" || exit 1
+        test -f armed || exit 0
+        touch opening
+        while test -f armed; do sleep 0.02; done
+        touch released"#;
+    sandbox.set_config(
+        "bypass",
+        &format!(
+            "[mcp.servers.probe]\ntransport = \"stdio\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", {script:?}, \"probe\", {home:?}]\n"
+        ),
+    );
+    let client = sandbox
+        .start_daemon_with("tool-call", &crate::sessions::UNLOAD_SOON)
+        .await;
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let target = sandbox.new_session(&client).await;
+    sandbox
+        .prompt_tool_call(&client, &target, &bash_call("echo first"))
+        .await;
+    stopped(&host, &target).await;
+    sandbox.wait_unloaded(&target, 1).await;
+    let agent = sandbox.new_session(&client).await;
+    let armed = home.join("armed");
+    std::fs::write(&armed, "").unwrap();
+    let command = bash_call("touch delivered").to_string();
+    send(&sandbox, &client, &agent, &target, &command).await;
+    sandbox
+        .poll_until("MCP startup", async || {
+            home.join("opening").exists().then_some(())
+        })
+        .await;
+    let reply = turn_answer(&sandbox, &client, &host, &agent).await;
+    std::fs::remove_file(&armed).unwrap();
+    sandbox
+        .poll_until("target delivery", async || {
+            sandbox.workspace.join("delivered").exists().then_some(())
+        })
+        .await;
+
+    // The server saw the release, rather than timing out before the reply.
+    assert_eq!(
+        (
+            parts(&reply).0["turn"].clone(),
+            home.join("released").exists()
+        ),
+        (json!("queued"), true),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: an accepted prompt whose target cannot reopen still tells the
+// loaded sender its message is saved, not that the turn ran.
+// Owner: native sessions tool's turn notifications.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prompt_reports_a_failed_reopen() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox
+        .start_daemon_with("tool-call", &crate::sessions::UNLOAD_SOON)
+        .await;
+    let target = sandbox.new_session(&client).await;
+    sandbox
+        .prompt_tool_call(&client, &target, &bash_call("echo first"))
+        .await;
+    sandbox.wait_unloaded(&target, 1).await;
+    // Leave the session in the catalog but make its history unreadable.
+    let history = sandbox.session_dir(&target).unwrap().join("session.jsonl");
+    let original = std::fs::read(&history).unwrap();
+    std::fs::write(&history, "invalid history\n").unwrap();
+    let agent = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    send(&sandbox, &client, &agent, &target, "continue").await;
+    let notices = notified(&sandbox, &client, &agent).await;
+    std::fs::write(history, original).unwrap();
+    check_held(&sandbox, &target, &notices).await;
+}
+
+/// The sender got one notice that the message was saved, not a turn's
+/// end, and the person can still see the unread message in the queue.
+async fn check_held(sandbox: &Sandbox, target: &SessionId, notices: &[String]) {
+    let queue = queue_of(sandbox, target).await.unwrap();
+    let messages: Vec<_> = queue
+        .messages
+        .iter()
+        .map(|message| message.text.as_str())
+        .collect();
+    assert_eq!(
+        (
+            queue.held,
+            messages,
+            times(sandbox, target, "continue"),
+            matches!(notices, [notice] if notice.contains(target.as_str()) && notice.contains("saved"))
+        ),
+        (true, vec!["continue"], 0, true),
+        "{notices:?}"
+    );
+}
+
+// Covers: stopping the turn before it reads a peer's message leaves that
+// message held and tells the peer that, not that the turn answered it.
+// Owner: peer notices for unread queued messages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_a_turn_holds_its_unread_peer_message() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+    let agent = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    let target = sandbox.new_session(&client).await;
+    sandbox.prompt_tool_call(&client, &target, &blocked()).await;
+    blocks(&sandbox, &sandbox.workspace).await;
+    send(&sandbox, &client, &agent, &target, "continue").await;
+    settled_job(&sandbox, &client, &agent).await;
+    call(&host, "cancel", json!({"session": target}))
+        .await
+        .unwrap();
+    let notices = notified(&sandbox, &client, &agent).await;
+    check_held(&sandbox, &target, &notices).await;
+}
+
 // Covers: a prompt to a session that waits for an answer to its question
-// joins the turn without answering it, and says the session waits.
+// queues without answering it, and says the session waits.
 // Owner: session control's `prompt`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prompt_does_not_answer_the_question_a_session_waits_on() {
@@ -273,17 +404,14 @@ async fn a_prompt_does_not_answer_the_question_a_session_waits_on() {
             &prompted["waiting_for_input"],
             &waited["state"],
         ),
-        (&json!("joined"), &json!(true), &json!("waiting_for_input")),
+        (&json!("queued"), &json!(true), &json!("waiting_for_input")),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
 }
 
-// Covers: three agents join one turn, which tells two of them of its end and
-// says so to each, and a restart interrupts it: once it continued and ended,
-// each of the two hears of that end once, and the third, told to `wait`,
-// hears nothing. Kills: a joined agent forgotten across a restart, told of
-// the interruption too, or promised a notice that never comes.
+// Covers: a restart interrupts a turn before it reads three senders' messages.
+// Once it continues, the first two hear of its end once, the third not at all.
 // Owner: daemon wake for joined turns, across a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_two_agents_joined_tells_both_of_its_end_across_a_restart() {
@@ -302,11 +430,11 @@ async fn a_turn_two_agents_joined_tells_both_of_its_end_across_a_restart() {
     let (worker, agents) = sessions.split_first().unwrap();
     sandbox.prompt_tool_call(&client, worker, &blocked()).await;
     blocks(&sandbox, &sandbox.workspace).await;
-    let mut promised = Vec::new();
+    let mut replies = Vec::new();
     for agent in agents {
         send(&sandbox, &client, agent, worker, "use tabs").await;
         let prompted = turn_answer(&sandbox, &client, &host, agent).await;
-        promised.push(hears(parts(&prompted).1));
+        replies.push(parts(&prompted).0["turn"].clone());
     }
 
     let client = restart(&sandbox).await;
@@ -326,9 +454,9 @@ async fn a_turn_two_agents_joined_tells_both_of_its_end_across_a_restart() {
 
     let ended = vec![(worker.to_string(), "completed".to_owned())];
     assert_eq!(
-        (promised, heard),
+        (replies, heard),
         (
-            vec![true, true, false],
+            vec![json!("queued"); 3],
             vec![ended.clone(), ended, Vec::new()]
         ),
         "log:\n{}",
@@ -336,16 +464,15 @@ async fn a_turn_two_agents_joined_tells_both_of_its_end_across_a_restart() {
     );
 }
 
-// Covers: a prompt that is a command, to a session whose turn runs, joins no
-// turn, which would read it as text: it waits in the call and starts the
-// session's next turn. Kills: `/compact` handed to the model as words.
+// Covers: a busy session refuses a command instead of treating it as
+// ordinary text or running it later when the person is no longer there.
 // Owner: session control's `prompt`, what joins.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_command_starts_the_next_turn_rather_than_joining_one() {
+async fn a_busy_session_refuses_a_command() {
     let sandbox = Sandbox::new();
     sandbox.set_permission_mode("bypass");
     let workspace = elsewhere(&sandbox);
-    let (_daemon, client) = daemon_logging_waits(&sandbox).await;
+    let client = sandbox.start_daemon("tool-call").await;
     let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
     let agent = sandbox.new_session(&client).await;
     let new = json!({"action": "new", "workspace": workspace, "prompt": blocked().to_string()});
@@ -353,64 +480,17 @@ async fn a_command_starts_the_next_turn_rather_than_joining_one() {
     blocks(&sandbox, &workspace).await;
 
     send(&sandbox, &client, &agent, &worker, "/$nope use tabs").await;
-    waits_to_try_again(&sandbox).await;
+    let reply = turn_answer(&sandbox, &client, &host, &agent).await;
     std::fs::write(workspace.join("go"), "").unwrap();
-    let (prompted, _) = parts(&answer(&host, &agent).await);
-    settled_job(&sandbox, &client, &worker).await;
+    stopped(&host, &worker).await;
 
     assert_eq!(
-        (&prompted["turn"], times(&sandbox, &worker, "use tabs")),
-        (&json!("started"), 1),
-        "log:\n{}",
-        sandbox.isolated.daemon_log()
-    );
-}
-
-// Covers: the daemon dies while an outside agent's prompt is under way in
-// it, so nothing says whether the session got the message: the agent is told
-// that it may have arrived and to look first, not that it was not sent.
-// Kills: an agent that sends its message twice after a lost answer.
-// Owner: `rho mcp serve`'s calls, a lost answer.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_prompt_whose_answer_is_lost_says_the_message_may_have_arrived() {
-    let sandbox = Sandbox::new();
-    sandbox.set_permission_mode("bypass");
-    let workspace = elsewhere(&sandbox);
-    let (mut daemon, _client) = daemon_logging_waits(&sandbox).await;
-    let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
-    let new = json!({"workspace": workspace, "prompt": blocked().to_string()});
-    let worker = started(&call(&host, "new", new).await);
-    blocks(&sandbox, &workspace).await;
-
-    let (prompted, ()) = tokio::join!(
-        call(
-            &host,
-            "prompt",
-            // A command, which waits out the turn in the daemon.
-            json!({"session": worker, "prompt": "/$nope"})
+        (
+            reply.contains("turn in progress"),
+            times(&sandbox, &worker, "use tabs")
         ),
-        async {
-            waits_to_try_again(&sandbox).await;
-            daemon.kill().unwrap();
-            daemon.wait().unwrap();
-        }
-    );
-    std::fs::write(workspace.join("go"), "").unwrap();
-    // The killed daemon left the command running: it must see `go` before the
-    // sandbox removes its folder.
-    sandbox
-        .poll_until("the command to end", async || {
-            workspace.join("ended").exists().then_some(())
-        })
-        .await;
-
-    assert_eq!(
-        prompted,
-        Err(format!(
-            "whether session {worker} got the message is unknown: rho daemon closed the \
-             connection; it may have arrived, so look with `read` or `wait` before sending it again"
-        )),
-        "log:\n{}",
+        (true, 0),
+        "{reply}, log:\n{}",
         sandbox.isolated.daemon_log()
     );
 }
@@ -443,12 +523,25 @@ async fn a_message_joins_no_turn_above_its_senders_permission_mode() {
         let error = call(&host, tool, message).await.unwrap_err();
         refused.push(error.contains("more permissive than the plan"));
     }
+    // At the same cap, a sender allowed to steer can still join the turn.
+    let capped = stdio_server(&sandbox, "tool-call", &["--max-sessions", "0"], &[]).await;
+    let joined = call(
+        &capped,
+        "prompt",
+        json!({"session": worker, "prompt": "use spaces"}),
+    )
+    .await;
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     settled_job(&sandbox, &client, &worker).await;
 
     assert_eq!(
-        (refused, times(&sandbox, &worker, "use tabs")),
-        (vec![true; 3], 0),
+        (
+            refused,
+            times(&sandbox, &worker, "use tabs"),
+            joined.map(|reply| reply["turn"].clone()),
+            times(&sandbox, &worker, "use spaces")
+        ),
+        (vec![true; 3], 0, Ok(json!("joined")), 1),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

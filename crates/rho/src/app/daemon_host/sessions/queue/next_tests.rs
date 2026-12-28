@@ -377,6 +377,37 @@ async fn a_prompt_does_not_wait_for_an_interrupted_turn() {
     }
 }
 
+// Covers: only a sender owed a result hears that its message waits, and
+// the notice says why when the queue could not run.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_sender_hears_why_its_message_is_held() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, target) = answered(&root, &home).await;
+    let sender = load(&sessions, &root, Load::Waking).await;
+    let inbox = sender.peer_wake.inbox().unwrap();
+    let sent = |text| message(text, Owner::Session(sender.address()));
+    target.queue.add(&sent("quiet"), Place::Last).unwrap();
+    stop(&sessions, &target).await;
+    assert!(!inbox.has_notices());
+
+    let mut waits = sent("tell me");
+    Arc::get_mut(&mut waits).unwrap().owed = true;
+    target.queue_message(&waits).unwrap();
+    assert!(!target.queue.runs_on());
+    assert!(inbox.take().prompt().contains("saved"));
+    target.queue.release();
+    stop(&sessions, &target).await;
+    let batch = inbox.take();
+    assert_eq!(batch.notices.len(), 1);
+    assert_eq!(batch.notices[0].session, target.address());
+    assert!(batch.prompt().contains("still queued"));
+
+    target.queue.hold(Some("could not open workspace".into()));
+    sessions.tell_held_messages(&target.id, &target.queue);
+    assert!(inbox.take().prompt().contains("could not open workspace"));
+}
+
 // Covers: a session whose call sent a message that was to run on after a
 // restart hears nothing of the turn the restart cut off, until a stop, or a
 // session that does not open, holds the message: then it hears that once.

@@ -163,6 +163,8 @@ pub(crate) enum PeerEvent {
     /// A daemon's end stopped it before it began this session's message,
     /// which waits in its queue (see [`Stop::Held`]).
     Held,
+    /// This session sent a message that now waits in a held queue.
+    QueueHeld { problem: Option<String> },
     /// A session that reports to its starter stopped, a daemon's end
     /// having unloaded it, while it waited for the answer to the question
     /// it asked without waiting, which asks `ask` (see
@@ -601,6 +603,19 @@ impl PeerInbox {
         );
     }
 
+    /// Tells the sender its message waits, without settling the turn it is owed.
+    pub(crate) fn tell_queue_held(&self, session: Addressed, problem: Option<String>) {
+        self.queue(
+            PeerNotice {
+                session,
+                from: None,
+                name: None,
+                event: PeerEvent::QueueHeld { problem },
+            },
+            /*receipt*/ None,
+        );
+    }
+
     /// Whether a notice of session `session` waits that no turn took.
     pub(crate) fn holds_notice_of(&self, session: &Addressed) -> bool {
         self.state()
@@ -694,7 +709,10 @@ impl PeerInbox {
 impl State {
     /// [`PeerInbox::queue`], without telling waiters.
     fn queue(&mut self, notice: PeerNotice, receipt: Option<Receipt>) -> bool {
-        let yields = matches!(notice.event, PeerEvent::Restarted { .. });
+        let yields = matches!(
+            notice.event,
+            PeerEvent::Restarted { .. } | PeerEvent::QueueHeld { .. }
+        );
         if yields
             && self
                 .notices

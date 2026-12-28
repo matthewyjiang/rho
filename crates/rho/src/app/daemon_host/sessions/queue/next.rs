@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rho_protocol::{methods::SESSION_PROMPT, ErrorCode, RpcError};
 use rho_sdk::SessionId;
 
-use super::{Message, Owner};
+use super::{Message, Owner, Queue};
 use crate::app::{
     bot::{Asker, BotSession},
     daemon_host::{
@@ -160,11 +160,45 @@ impl Sessions {
         if self.may_hold(&session.id, refuse) {
             let error = error.message.clone();
             self.tell_sender(&session.id, message, PeerTurnEnd::Failed { error });
+        } else {
+            self.tell_held_messages(&session.id, &session.queue);
         }
     }
 }
 
 impl Sessions {
+    /// One notice per sender that is here to hear it. Drop the queue lock
+    /// before looking up loaded sessions: a load takes them in reverse.
+    pub(super) fn tell_held_messages(&self, id: &SessionId, queue: &Queue) {
+        let (senders, problem) = {
+            let state = queue.lock();
+            if !state.held {
+                return;
+            }
+            let senders: std::collections::HashSet<_> = state
+                .waiting()
+                .filter(|message| message.owed)
+                .filter_map(|message| message.prompter().cloned())
+                .collect();
+            (senders, state.problem.clone())
+        };
+        for sender in senders {
+            self.tell_held_sender(id, &sender, problem.as_deref());
+        }
+    }
+
+    pub(super) fn tell_held_sender(
+        &self,
+        id: &SessionId,
+        sender: &Addressed,
+        problem: Option<&str>,
+    ) {
+        let loaded = self.loaded_at(sender);
+        if let Some(inbox) = loaded.as_ref().and_then(|sender| sender.peer_wake.inbox()) {
+            inbox.tell_queue_held(Addressed::Here(id.clone()), problem.map(str::to_owned));
+        }
+    }
+
     /// Tells the session here that sent `message`, if it waits to hear of
     /// its turn, that it never runs, ended as `end`.
     pub(super) fn tell_sender(&self, id: &SessionId, message: &Message, end: PeerTurnEnd) {
@@ -203,7 +237,7 @@ impl Sessions {
 
 /// What the linked machine `message` came from may reach here now, if one
 /// sent it.
-async fn limit_of(message: &Message) -> Result<Option<SessionLimit>, RpcError> {
+pub(super) async fn limit_of(message: &Message) -> Result<Option<SessionLimit>, RpcError> {
     let machine = match &message.owner {
         Owner::Machine(machine) => machine,
         Owner::Session(Addressed::There(sender)) => &sender.machine,

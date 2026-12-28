@@ -309,8 +309,8 @@ fn outcome(waited: &Value) -> Value {
 // opens there in the workspace named, with no parent there and the agent's
 // session, by address, as the one that started it; every other action
 // takes its qualified id, `b:<id>`: `wait` follows it, its question is the
-// starter's to `answer`, `read` pages its transcript, `prompt` starts its
-// next turn, which `steer` reaches and `cancel` ends. A `list` of that
+// starter's to `answer`, `read` pages its transcript, `prompt` queues for
+// idle and busy sessions, and `cancel` ends the turn. A `list` of that
 // machine names it with its starter, and this machine's own session list
 // keeps it as a remote child of the agent's session.
 // Owner: session-control router, through the native tool and two linked
@@ -359,11 +359,12 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
         .unwrap()
         .remote;
 
+    let block = bash(&format!("touch started; {BLOCKED}"));
     let prompted = linked
-        .ask(json!({"action": "prompt", "session": worker, "prompt": bash(BLOCKED)}))
+        .ask(json!({"action": "prompt", "session": worker, "prompt": block}))
         .await;
-    // Its turn starts or runs by now, so this one joins it.
-    let joined = linked
+    super::joins::blocks(&linked.b, &workspace).await;
+    let follow_up = linked
         .ask(json!({"action": "prompt", "session": worker, "prompt": "hurry"}))
         .await;
     let cancelled = linked
@@ -416,14 +417,14 @@ async fn an_agent_drives_a_session_on_a_linked_machine() {
     );
     assert_eq!(
         (
-            prompted.map(|prompted| prompted["session"].clone()),
-            joined.map(|joined| (joined["session"].clone(), joined["turn"].clone())),
+            prompted.map(|reply| (reply["session"].clone(), reply["turn"].clone())),
+            follow_up.map(|reply| (reply["session"].clone(), reply["turn"].clone())),
             cancelled.map(|cancelled| cancelled["session"].clone()),
             ended["state"].clone(),
         ),
         (
-            Ok(json!(worker)),
-            Ok((json!(worker), json!("joined"))),
+            Ok((json!(worker), json!("queued"))),
+            Ok((json!(worker), json!("queued"))),
             Ok(json!(worker)),
             json!("cancelled"),
         )

@@ -332,3 +332,35 @@ fn a_cut_off_write_leaves_no_file() {
         (vec![format!("{SESSION}.json")], vec!["first".into()])
     );
 }
+
+// Covers: an unloaded target's queued starts count before its job starts,
+// and restart after acknowledgement keeps their order and identities.
+// Owner: the queue and the job list used for session admission.
+#[tokio::test]
+async fn starts_count_while_unloaded_and_run_in_order_after_restart() {
+    use crate::app::daemon_host::job_feed;
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, session) = super::next::tests::answered(&root, &home).await;
+    let id = &session.id;
+    sessions.loaded().remove(id);
+    let messages = [
+        message("first", Owner::Agent),
+        message("second", Owner::Agent),
+    ];
+    let queue = sessions.queues.of(id, SessionPersistence::Saved);
+    for sent in &messages {
+        queue.add(sent, Place::Last).unwrap();
+    }
+    let jobs = job_feed::list(&sessions.jobs, &sessions);
+    assert_eq!(jobs.jobs[0].state, rho_protocol::JobState::Queued);
+    sessions.queues.leave_running();
+    let restart = || Queues::open(&home.path().join("daemon"), &sessions.jobs, Weak::new());
+    let after = restart().of(id, SessionPersistence::Saved);
+    for sent in messages {
+        let next = after.next().unwrap();
+        assert_eq!(next.turn, sent.turn);
+        after.starts(&next.turn);
+        after.left(&next.turn);
+    }
+    assert!(restart().of(id, SessionPersistence::Saved).is_empty());
+}

@@ -865,6 +865,8 @@ A person's client can read and remove every message. A session names itself in `
 
 #### Messages for the turn under way
 
+With `agent_prompt_steers`, a session-control agent sends `rho/session/prompt` with `queue: true` and `steer: true`. The response says `queued` once the daemon saves the message, even before opening an idle session. A running turn can read it as a steer. A command cannot join a turn. If the session cannot open, the message stays in the held queue. A loaded local sender can get a notice; this is best effort. Older daemons and senders that can only join at their session cap still use `rho/session/steer` for a running turn.
+
 A steer (`rho/session/steer`) is in the daemon's memory until the turn reads it, so a client that wants an unread one back must hold it itself. A daemon that names the feature `prompt_steers` can keep it instead: send a person's `rho/session/prompt` with `queue: true` and `steer: true`. In a session with no turn under way it starts one, as any prompt does. Otherwise it waits in the queue, saved, before the messages sent without `steer`, and the turn reads it at its next model request, as it does a steer.
 
 The turn shows it as a `user_message` whose `steer` id is the `turn` the queue lists it by, and it leaves the queue right after: a client that has both leaves it out of its queue. The prompt's answer still names it by the `turn` it would start, which it never does then: `remove` answers `started`, and the prompt sent again under its `idempotency_key` answers with the turn that read it once the conversation is saved, until another turn starts on the session. Until it is read, `read` and `remove` work as for any message, and one that is `removed` is never read by the turn.

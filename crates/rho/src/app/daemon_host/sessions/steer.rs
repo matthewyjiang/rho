@@ -168,7 +168,7 @@ impl Sessions {
                     // Only a session here registers a key to hear by.
                     (Addressed::There(_), _) => self.asked_more(&session, prompter),
                     (Addressed::Here(_), Some(key)) => {
-                        self.owe_for_joined(&session, &turn, prompter, key);
+                        self.owe_for_joined(&session, &turn, prompter, Some(key));
                     }
                     (Addressed::Here(_), None) => {}
                 }
@@ -270,15 +270,24 @@ impl LoadedSession {
         self: &Arc<Self>,
         message: &Message,
         turn: &TurnId,
+        limit: Option<&SessionLimit>,
     ) -> Result<(), RpcError> {
         self.require(SessionCapability::Steer)?;
         let input = Prompt::parse(&message.content)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?
             .person;
+        let cap = match limit {
+            Some(limit) => {
+                limit.admits(self)?;
+                message.grant.within(&limit.grant()).scope.max_mode
+            }
+            None => message.grant.scope.max_mode,
+        };
+        let written_by = message.written_by.clone();
         let staging = Staging {
             expected: Some(turn),
-            cap: None,
-            by_person: true,
+            cap,
+            by_person: message.prompted_by() == PromptedBy::Person,
         };
         match self.runtime {
             AgentRuntime::Rho => {}
@@ -288,7 +297,8 @@ impl LoadedSession {
             | AgentRuntime::Kiro => {
                 let staged = |id: &SteerId| self.queue_staged(&message.turn, id);
                 let undelivered = Undelivered::StaysQueued;
-                return stage_acp(self, input, None, staging, undelivered, staged).map(|_| ());
+                return stage_acp(self, input, written_by, staging, undelivered, staged)
+                    .map(|_| ());
             }
         }
         let key = row_key(&message.key, turn);
@@ -305,7 +315,7 @@ impl LoadedSession {
         };
         let (receipt, _) = staging.enqueue(self, || {
             self.handle
-                .steer_kept(input.clone(), kept)
+                .steer_kept(input.clone(), written_by.clone(), kept)
                 .map_err(|error| refused(error, "steer session"))
         })?;
         let id = receipt
@@ -314,7 +324,7 @@ impl LoadedSession {
         // First, so the turn can name the message as it shows it.
         self.queue_staged(&message.turn, &steer_to_wire(&id));
         self.handle.kept_accepted(&key, id.clone());
-        self.live().kept_steered(id, &input, key);
+        self.live().kept_steered(id, &input, written_by, key);
         Ok(())
     }
 }

@@ -491,8 +491,8 @@ pub(crate) struct NewResult {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PromptParams {
     pub(crate) session: SessionId,
-    /// The prompt, which starts the session's next turn or joins its
-    /// running one.
+    /// The message, which queues or starts the session's next turn or
+    /// joins its running one.
     // NEXT_MAJOR(rho mcp serve): drop the `text` alias of `prompt` and `steer`'s `prompt`.
     #[serde(alias = "text")]
     pub(crate) prompt: String,
@@ -506,8 +506,8 @@ pub(crate) struct PromptResult {
     /// join a turn, when each started one.
     #[serde(default)]
     pub(crate) turn: PromptedTurn,
-    /// Whether the joined turn waits for an answer or an approval, which
-    /// the message is not: the turn reads it after.
+    /// Whether the session waits for an answer or approval. The message
+    /// does not answer it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) waiting_for_input: bool,
 }
@@ -516,9 +516,11 @@ pub(crate) struct PromptResult {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PromptedTurn {
-    /// It started the session's next turn.
+    /// Older daemons waited for the session's next turn to start.
     #[default]
     Started,
+    /// The daemon accepted the message without waiting for the turn to start.
+    Queued,
     /// It joined the running turn, which reads it at its next model
     /// request.
     Joined,

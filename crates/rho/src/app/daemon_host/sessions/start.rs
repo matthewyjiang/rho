@@ -121,7 +121,7 @@ pub(super) fn trust_mismatch(mismatch: &TrustMismatch) -> RpcError {
 }
 
 /// The answer to a prompt that waits in its session's queue.
-fn queued(turn: TurnId, sent_again: bool) -> SessionPromptAnswer {
+pub(super) fn queued(turn: TurnId, sent_again: bool) -> SessionPromptAnswer {
     let response = SessionPromptResponse { turn };
     let answer = match sent_again {
         true => SessionPromptAnswer::retry(response, /*message*/ None),
@@ -230,6 +230,7 @@ impl Sessions {
             Owner::Person => PromptedBy::Person,
             Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
         };
+        let save_first = steers && kept && !with.grant.is_root() && for_bot.is_none();
         let steers = steers && kept && owner == Owner::Person && prompt.context.is_empty();
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
@@ -271,10 +272,19 @@ impl Sessions {
                 environment: with.environment.clone(),
                 hooks: with.hooks,
             }),
-            claim: key,
+            // A queued agent prompt owes by address, as after a restart:
+            // the sender drops its registration when it hears "queued".
+            claim: key.filter(|_| !save_first),
         };
         let agent = message.agent();
         message.triggered = agent.is_some_and(|agent| self.triggers.is_triggered(&agent));
+        if save_first {
+            let answer = self
+                .save_prompt(&params.session, with, message, limit)
+                .await?;
+            super::line::took_place(&params.session);
+            return Ok(answer);
+        }
         let message = Arc::new(message);
         let (sent, sent_again) = loop {
             let (session, entered) = self
@@ -487,7 +497,7 @@ impl Sessions {
 
     /// `session` reads `message` now, as its triggers count it (see
     /// [`speaker`]).
-    fn message_spoke(&self, session: &LoadedSession, message: &Message) {
+    pub(super) fn message_spoke(&self, session: &LoadedSession, message: &Message) {
         let id = session_to_wire(session.id.clone());
         if message.triggered {
             self.triggers.reads_triggered(&id);

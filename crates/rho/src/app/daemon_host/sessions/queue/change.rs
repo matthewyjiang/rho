@@ -49,13 +49,22 @@ impl LoadedSession {
         &self,
         message: &Arc<Message>,
     ) -> io::Result<()> {
-        let place = match self.queue.lock().held && self.queue_releases(message) {
+        let held = self.queue.lock().held;
+        let place = match held && message.owner == Owner::Person {
             true => Place::FirstReleasing,
             false => Place::Last,
         };
         self.save_file()?;
         self.change_queue(|queue| queue.add(message, place))?;
         self.queued_by(&message.owner);
+        if held && message.owed {
+            if let (Some(sessions), Some(sender)) =
+                (self.queue.sessions.upgrade(), message.prompter())
+            {
+                let problem = self.queue.lock().problem.clone();
+                sessions.tell_held_sender(&self.id, sender, problem.as_deref());
+            }
+        }
         Ok(())
     }
 
@@ -154,6 +163,9 @@ impl LoadedSession {
                     }
                     queue.put_back(turn)
                 });
+                if !goes_on || put_back.is_some() {
+                    self.tell_held_messages();
+                }
                 if let Some(key) = put_back {
                     slot.keys.forget(&key);
                 }
@@ -166,6 +178,13 @@ impl LoadedSession {
     pub(in crate::app::daemon_host::sessions) fn hold_queue(&self) {
         if !self.queue.is_empty() {
             self.change_queue(|queue| queue.hold(/*problem*/ None));
+            self.tell_held_messages();
+        }
+    }
+
+    fn tell_held_messages(&self) {
+        if let Some(sessions) = self.queue.sessions.upgrade() {
+            sessions.tell_held_messages(&self.id, &self.queue);
         }
     }
 
@@ -195,9 +214,5 @@ impl LoadedSession {
         self.choice
             .ensure_file()
             .map_err(|error| io::Error::other(format!("{error:#}")))
-    }
-
-    fn queue_releases(&self, message: &Message) -> bool {
-        self.queue.releases(&message.owner)
     }
 }
