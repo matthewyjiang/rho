@@ -386,6 +386,7 @@ fn command(input: BrowserInput, held: Option<MouseButton>) -> Command {
                 code,
                 text,
                 modifiers,
+                commands: Vec::new(),
             })
         }
         BrowserInput::Text { text } => Command::Text(InsertText { text }),

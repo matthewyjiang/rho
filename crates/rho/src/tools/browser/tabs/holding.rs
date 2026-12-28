@@ -145,6 +145,7 @@ impl Holding {
             text: None,
             windows_virtual_key_code: held.windows_virtual_key_code,
             modifiers: Modifiers::NONE,
+            commands: Vec::new(),
         })
     }
 
