@@ -101,6 +101,9 @@ struct Source {
     path: FramePath,
     /// Where the pointer last was, for the frame's session.
     last: (f64, f64),
+    /// Whether [`NOTE_DRAGS`] ran for this press. If not, [`BEGAN`] may tell of
+    /// an earlier one.
+    notes: bool,
 }
 
 /// The drag and drop a press may begin.
@@ -186,7 +189,7 @@ impl Source {
             self.path.frame().evaluate(BEGAN).await
         };
         let began = tokio::time::timeout(END_LIMIT, begins).await;
-        matches!(began, Ok(Ok(Value::Bool(true))))
+        self.notes && matches!(began, Ok(Ok(Value::Bool(true))))
     }
 }
 
@@ -271,11 +274,8 @@ impl Press {
                 self.drag = Drag::Caught(data);
                 return;
             }
-            self.cancel(tab).await;
-            // It may have begun in another frame, which is where the press was.
-            self.source = None;
         }
-        self.cancel(tab).await;
+        self.cancel_unsure(tab).await;
     }
 
     /// Carries the drag and drop of `data` on to where `event` is, and drops it
@@ -320,6 +320,16 @@ impl Press {
         let _ = tokio::time::timeout(PLACE_LIMIT, session.call(&cancel)).await;
     }
 
+    /// As [`Press::cancel`], when the drag may have begun in another frame than
+    /// the press was taken for: that one is where the press was.
+    async fn cancel_unsure(&mut self, tab: &Tab) {
+        if self.source.is_some() {
+            self.cancel(tab).await;
+            self.source = None;
+        }
+        self.cancel(tab).await;
+    }
+
     /// Ends the press without a click or a drop.
     async fn let_go(mut self, tab: &Tab) {
         let (x, y) = OUTSIDE;
@@ -336,8 +346,10 @@ impl Press {
         let source = self.source.as_ref().map(Source::session);
         // A tab or frame that is gone holds nothing any more.
         let _ = answer(source.unwrap_or(tab.page()).call(&outside)).await;
-        if matches!(self.drag, Drag::Caught(_)) || self.reported().is_some() {
+        if matches!(self.drag, Drag::Caught(_)) {
             self.cancel(tab).await;
+        } else if self.reported().is_some() {
+            self.cancel_unsure(tab).await;
         }
     }
 }
@@ -365,8 +377,10 @@ impl OpenTab {
             (MouseEventKind::Pressed, Some(button)) => {
                 if let Some(index) = held.iter().position(|held| held.button == button) {
                     // Its release never came.
-                    let lost = held.remove(index).let_go(&tab);
-                    let _ = tokio::time::timeout(END_LIMIT, lost).await;
+                    let (lost, tab) = (held.remove(index), tab.clone());
+                    // In a task of its own, so that a busy frame still gets it.
+                    let ended = tokio::spawn(async move { lost.let_go(&tab).await });
+                    let _ = tokio::time::timeout(END_LIMIT, ended).await;
                 }
                 let press = self.pressed(button, (event.x, event.y)).await?;
                 self.holding.takeover = takeover;
@@ -420,13 +434,17 @@ impl OpenTab {
         let source = async {
             let path = self.tab().frame_at(at.0, at.1).await.ok()?;
             let last = path.inward(at.0, at.1).await.ok()?;
-            Some(Source { path, last })
+            Some(Source {
+                path,
+                last,
+                notes: false,
+            })
         };
-        let source = tokio::time::timeout(END_LIMIT, source).await.ok().flatten();
-        if let (Some(source), Drag::Watched(_)) = (&source, &drag) {
-            // A frame too slow to answer still runs it, ahead of the press.
+        let mut source = tokio::time::timeout(END_LIMIT, source).await.ok().flatten();
+        if let (Some(source), Drag::Watched(_)) = (&mut source, &drag) {
             let noting = source.path.frame().evaluate(NOTE_DRAGS);
-            let _ = tokio::time::timeout(PLACE_LIMIT, noting).await;
+            let noted = tokio::time::timeout(PLACE_LIMIT, noting).await;
+            source.notes = matches!(noted, Ok(Ok(_)));
         }
         Ok(Press {
             button,

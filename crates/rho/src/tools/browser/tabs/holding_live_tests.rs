@@ -483,6 +483,7 @@ async fn a_drag_that_began_in_another_frame_is_not_carried_on() {
     let source = Source {
         path: tab.frame_at(40.0, 20.0).await.unwrap(),
         last: (150.0, 210.0),
+        notes: true,
     };
     held.tabs.get(None).unwrap().holding.presses[0].source = Some(source);
     drop(held);
