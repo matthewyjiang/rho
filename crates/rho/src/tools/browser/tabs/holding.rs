@@ -35,6 +35,7 @@ use rho_browser::frames::FramePath;
 use rho_browser::tab::Tab;
 use rho_browser::{CdpError, EventStream, PageSession, StreamEnd};
 use rho_sdk::tool::ToolError;
+use serde_json::Value;
 use std::time::Duration;
 
 /// How long the frame of a drag may take to say where in it the pointer is, or
@@ -56,6 +57,22 @@ const RELEASE_LIMIT: Duration = Duration::from_secs(1);
 /// A place outside any viewport, where a release clicks nothing but the document.
 const OUTSIDE: (f64, f64) = (-1.0, -1.0);
 
+/// Has a document note whether a drag and drop begins in it, for [`BEGAN`]: the
+/// browser does not say where one began, and the page can move another frame
+/// under the pointer just before the press.
+const NOTE_DRAGS: &str = r##"(() => {
+  const noted = globalThis[Symbol.for("rho.drag")] ??= {
+    note(event) { noted.began ||= event.isTrusted; },
+  };
+  noted.began = false;
+  // Each time, as `document.open()` takes listeners away.
+  EventTarget.prototype.addEventListener.call(window, "dragstart", noted.note, true);
+})()"##;
+
+/// Whether one began since. Misses one whose event the page stops at its window
+/// before rho hears it, which then drops nothing.
+const BEGAN: &str = r##"globalThis[Symbol.for("rho.drag")]?.began === true"##;
+
 #[derive(Debug, Default)]
 pub(super) struct Holding {
     /// The takeover, as [`SessionBrowser::takeovers`] counts them, the rest
@@ -72,7 +89,8 @@ struct Press {
     button: MouseButton,
     /// Where in the tab's viewport.
     at: (f64, f64),
-    /// `None` when it could not be told, such as at a frame's edge.
+    /// `None` when it could not be told, such as at a frame's edge, or was not
+    /// this one after all.
     source: Option<Source>,
     drag: Drag,
 }
@@ -156,17 +174,19 @@ impl Source {
         }
     }
 
-    /// Carries on the drag of `data` in the document it began in, unless the
-    /// frame shows another by now, which would take it as its own.
+    /// Begins to carry on the drag of `data` in the document that got the press.
+    /// Whether that is the one it began in, and still there: any other would
+    /// take the drag as its own, so nothing may follow then.
     async fn begins(&self, data: &DragData) -> bool {
         // Outside, as the pointer may be over another origin's frame already.
         let enter = drag_event(DragEventKind::Enter, OUTSIDE, data.clone());
         let begins = async {
             self.session().call(&enter).await?;
-            // Answers only while the frame still shows the document.
-            self.path.frame().evaluate("0").await
+            // After it, so that no other document can have come in before it.
+            self.path.frame().evaluate(BEGAN).await
         };
-        answer(begins).await.is_ok()
+        let began = tokio::time::timeout(END_LIMIT, begins).await;
+        matches!(began, Ok(Ok(Value::Bool(true))))
     }
 }
 
@@ -198,8 +218,7 @@ impl Press {
         let source = self
             .source
             .as_mut()
-            // As most clicks end.
-            .filter(|source| self.at != to && source.session().session_id() != page.session_id());
+            .filter(|source| source.session().session_id() != page.session_id());
         let Some(source) = source else {
             return answer(page.call(event)).await.map(drop);
         };
@@ -220,10 +239,11 @@ impl Press {
         answer(source.session().call(&event)).await.map(drop)
     }
 
-    /// Takes over the drag and drop that the press began, if it did by now.
-    async fn catch(&mut self, tab: &Tab) {
+    /// Whether the browser told of a drag and drop that the press began, and
+    /// then what is dragged, unless that was missed.
+    fn reported(&mut self) -> Option<Option<DragData>> {
         let Drag::Watched(events) = &mut self.drag else {
-            return;
+            return None;
         };
         let data = loop {
             match events.queued() {
@@ -232,23 +252,30 @@ impl Press {
                         break Some(data);
                     }
                 }
-                Ok(None) | Err(StreamEnd::Closed) => return,
+                Ok(None) | Err(StreamEnd::Closed) => return None,
                 // One may be among the events missed.
                 Err(StreamEnd::Lagged) => break None,
             }
         };
-        let begun = match (&self.source, data) {
-            (Some(source), Some(data)) => {
-                // Before the wait, as the caller may be cancelled in it.
-                self.drag = Drag::Caught(data.clone());
-                source.begins(&data).await
-            }
-            (None, _) | (_, None) => false,
+        self.drag = Drag::Idle;
+        Some(data)
+    }
+
+    /// Takes over the drag and drop that the press began, if it did by now.
+    async fn catch(&mut self, tab: &Tab) {
+        let Some(data) = self.reported() else {
+            return;
         };
-        if !begun {
+        if let (Some(source), Some(data)) = (&self.source, data) {
+            if source.begins(&data).await {
+                self.drag = Drag::Caught(data);
+                return;
+            }
             self.cancel(tab).await;
-            self.drag = Drag::Idle;
+            // It may have begun in another frame, which is where the press was.
+            self.source = None;
         }
+        self.cancel(tab).await;
     }
 
     /// Carries the drag and drop of `data` on to where `event` is, and drops it
@@ -295,24 +322,21 @@ impl Press {
 
     /// Ends the press without a click or a drop.
     async fn let_go(mut self, tab: &Tab) {
-        if !matches!(self.drag, Drag::Caught(_)) {
-            let (x, y) = OUTSIDE;
-            let outside = DispatchMouseEvent {
-                kind: MouseEventKind::Released,
-                x,
-                y,
-                button: Some(self.button),
-                click_count: None,
-                modifiers: Modifiers::NONE,
-                delta_x: None,
-                delta_y: None,
-            };
-            let source = self.source.as_ref().map(Source::session);
-            // A tab or frame that is gone holds nothing any more.
-            let _ = answer(source.unwrap_or(tab.page()).call(&outside)).await;
-            self.catch(tab).await;
-        }
-        if matches!(self.drag, Drag::Caught(_)) {
+        let (x, y) = OUTSIDE;
+        let outside = DispatchMouseEvent {
+            kind: MouseEventKind::Released,
+            x,
+            y,
+            button: Some(self.button),
+            click_count: None,
+            modifiers: Modifiers::NONE,
+            delta_x: None,
+            delta_y: None,
+        };
+        let source = self.source.as_ref().map(Source::session);
+        // A tab or frame that is gone holds nothing any more.
+        let _ = answer(source.unwrap_or(tab.page()).call(&outside)).await;
+        if matches!(self.drag, Drag::Caught(_)) || self.reported().is_some() {
             self.cancel(tab).await;
         }
     }
@@ -341,7 +365,8 @@ impl OpenTab {
             (MouseEventKind::Pressed, Some(button)) => {
                 if let Some(index) = held.iter().position(|held| held.button == button) {
                     // Its release never came.
-                    held.remove(index).let_go(&tab).await;
+                    let lost = held.remove(index).let_go(&tab);
+                    let _ = tokio::time::timeout(END_LIMIT, lost).await;
                 }
                 let press = self.pressed(button, (event.x, event.y)).await?;
                 self.holding.takeover = takeover;
@@ -397,10 +422,16 @@ impl OpenTab {
             let last = path.inward(at.0, at.1).await.ok()?;
             Some(Source { path, last })
         };
+        let source = tokio::time::timeout(END_LIMIT, source).await.ok().flatten();
+        if let (Some(source), Drag::Watched(_)) = (&source, &drag) {
+            // A frame too slow to answer still runs it, ahead of the press.
+            let noting = source.path.frame().evaluate(NOTE_DRAGS);
+            let _ = tokio::time::timeout(PLACE_LIMIT, noting).await;
+        }
         Ok(Press {
             button,
             at,
-            source: tokio::time::timeout(END_LIMIT, source).await.ok().flatten(),
+            source,
             drag,
         })
     }
