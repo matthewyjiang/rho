@@ -1,3 +1,4 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 use rho_protocol::{MessageOrigin, QueuedMessage, TurnId};
 
@@ -45,4 +46,36 @@ fn the_edit_key_takes_the_message_to_go_on_with() {
     runs_on.messages.splice(..0, steers);
     app.show_queue(runs_on);
     assert_eq!(edited(&mut app).as_deref(), Some("later steer"));
+}
+
+// Covers: the edit key, or Enter in the panel, moves an agent's message into
+// the message box, from where it goes out again as the person's own.
+// Owner: which queued message the edit key takes
+#[test]
+fn an_agents_message_can_only_be_removed() {
+    let session =
+        MessageOrigin::session(rho_protocol::SessionId::new("other"), /*title*/ None);
+    let theirs = message("theirs", Some(session)).steering();
+    let mut app = test_app();
+    let mut waiting = queue(/*held*/ true, &["first", "last"]);
+    waiting.messages.insert(0, theirs.clone());
+    app.show_queue(waiting);
+    assert_eq!(edited(&mut app).as_deref(), Some("first"));
+
+    app.show_queue(SessionQueue::new(
+        /*held*/ true,
+        vec![theirs],
+        /*problem*/ None,
+    ));
+    assert_eq!(edited(&mut app), None);
+    let mut press = |code, modifiers| {
+        app.handle_pending_input_key(KeyEvent::new(code, modifiers));
+        app.pending.take_input_action()
+    };
+    press(KeyCode::Char('q'), KeyModifiers::ALT);
+    assert!(press(KeyCode::Enter, KeyModifiers::NONE).is_none());
+    assert!(matches!(
+        press(KeyCode::Backspace, KeyModifiers::NONE),
+        Some(PendingInputAction::Remove(turn)) if turn == TurnId::new("theirs")
+    ));
 }

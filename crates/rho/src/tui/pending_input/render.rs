@@ -18,6 +18,9 @@ const MAX_VISIBLE_ITEMS: usize = 3;
 
 const FOCUSED_HINT: &str = "  ↑↓ select · Enter edit · Backspace remove · Esc close";
 
+/// [`FOCUSED_HINT`] on a message the person did not send.
+const REMOVE_HINT: &str = "  ↑↓ select · Backspace remove · Esc close";
+
 impl App {
     pub(in crate::tui) fn pending_input_height(&self) -> usize {
         // Under a header each.
@@ -41,11 +44,12 @@ impl App {
         let keybindings = &self.info.runtime.keybindings;
         // On the first header; with the keys, the panel's own go below.
         let mut hint = (!focused).then(|| {
-            format!(
-                "{} edit · {} manage",
-                keybindings.edit_pending_input.chrome_label(),
-                keybindings.manage_pending_input.chrome_label()
-            )
+            let manage = keybindings.manage_pending_input.chrome_label();
+            if self.selects_anothers() {
+                return format!("{manage} manage");
+            }
+            let edit = keybindings.edit_pending_input.chrome_label();
+            format!("{edit} edit · {manage} manage")
         });
         let steers = self.steers();
         if steers > 0 {
@@ -77,10 +81,11 @@ impl App {
             }
         }
         if focused {
-            lines.push(Line::styled(
-                truncate_one_line(FOCUSED_HINT, width),
-                Theme::dim(),
-            ));
+            let hint = match self.selects_anothers() {
+                true => REMOVE_HINT,
+                false => FOCUSED_HINT,
+            };
+            lines.push(Line::styled(truncate_one_line(hint, width), Theme::dim()));
         }
         lines
     }

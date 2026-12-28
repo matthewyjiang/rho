@@ -3,7 +3,7 @@
 //! back into the message box or remove it.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rho_protocol::TurnId;
+use rho_protocol::{QueuedMessage, TurnId};
 
 use super::{App, ComposerMode};
 
@@ -115,24 +115,21 @@ impl App {
         }
     }
 
-    /// Selects what the edit key takes back: the first that waits for the
-    /// person, so that sending it again keeps the order, else the last they
-    /// sent for the turn under way, else the last they sent.
+    /// Selects what the edit key takes back, of the messages the person sent:
+    /// the first when they are held, so that sending it again keeps the
+    /// order, else the last for the turn under way, else the last. With none
+    /// of theirs, the last that waits, which can only be removed.
     pub(super) fn select_pending_recall_target(&mut self) {
         let steers = self.steers();
         let queue = self.pending.queue();
-        let target = if queue.held {
-            0
+        let sent = |message: &QueuedMessage| message.from.is_none();
+        let own = if queue.held {
+            queue.messages.iter().position(sent)
         } else {
-            let last_sent = |count: usize| {
-                let mut messages = queue.messages[..count].iter();
-                messages.rposition(|message| message.from.is_none())
-            };
-            let all = queue.messages.len();
-            last_sent(steers)
-                .or_else(|| last_sent(all))
-                .unwrap_or(all.saturating_sub(1))
+            let last = queue.messages[..steers].iter().rposition(sent);
+            last.or_else(|| queue.messages.iter().rposition(sent))
         };
+        let target = own.unwrap_or(queue.messages.len().saturating_sub(1));
         self.pending.input_panel_mut().selected = target;
     }
 
@@ -184,8 +181,20 @@ impl App {
             self.notify_status("return to the message box before editing pending input");
             return;
         }
+        // In the message box it would go out again as the person's.
+        if self.selects_anothers() {
+            self.notify_status("another sender's message can only be removed");
+            return;
+        }
         self.act_on_selected(PendingInputAction::Edit);
         self.pending.input_panel_mut().focused = false;
+    }
+
+    /// Whether the person did not send the message the panel has selected.
+    fn selects_anothers(&self) -> bool {
+        let messages = &self.pending.queue().messages;
+        let selected = messages.get(self.pending.input_panel().selected);
+        selected.is_some_and(|message| message.from.is_some())
     }
 
     fn discard_selected_pending_input(&mut self) {
