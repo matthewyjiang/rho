@@ -5,6 +5,7 @@ use rho_sdk::{
     provider::{ModelProvider, ProviderFuture},
     UserInput,
 };
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
 
@@ -20,7 +21,7 @@ use super::*;
 use crate::app::{
     bot::{test_support::Fake, Asker, BotSession, Part},
     daemon_host::{
-        jobs::{JobRegistry, JobStore, PersonWaits},
+        jobs::{JobEvent, JobRegistry, JobStore, TurnEnd, TurnRecord},
         sessions::{
             prompt_keys::KeyDigest,
             queue::{tests::message, Message, Owner},
@@ -40,6 +41,7 @@ use crate::app::{
 use crate::{
     caller_context::CallerContext,
     session::{session_root_in, Session as StoredSession},
+    tools::ui::SurfaceRequest,
 };
 
 // Covers: a request paid for a next message suggested in the bot's chat,
@@ -201,8 +203,10 @@ impl ModelProvider for Silent {
 enum Starts {
     /// Another session's turn ended.
     Notice,
-    /// As [`Self::Notice`], once the owner acted on a surface.
-    NoticeAfterOwnerActed,
+    /// The owner acted on a surface.
+    OwnerActed,
+    /// They did as the turn before ended, too late for it to read.
+    OwnerActedAsTurnEnded,
     Prompt(fn() -> Owner),
 }
 
@@ -213,6 +217,33 @@ enum Then {
     AgentSteers,
     OwnerSteers,
     AnsweredThenOwnerSteers,
+}
+
+/// Presses the button of a surface that the `ui` tool showed in `session`.
+async fn act(sessions: &Sessions, session: &LoadedSession) {
+    let request = SurfaceRequest {
+        express: r#"root = Button(Text("Merge"), action=Event("merge", {branch: "fix"}))"#.into(),
+        surface: Some("merge".into()),
+    };
+    let surfaces = session.background.surfaces().unwrap();
+    surfaces.show("call", &request).unwrap();
+    let action = json!({
+        "version": "1.0",
+        "action": {
+            "name": "merge",
+            "surfaceId": "merge",
+            "sourceComponentId": "root",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "context": {"branch": "fix"},
+        },
+    });
+    let acted = sessions.surface_action(wire::SessionSurfaceActionParams {
+        session: session_to_wire(session.id.clone()),
+        surface: "merge".into(),
+        action,
+        data_model: None,
+    });
+    acted.await.unwrap();
 }
 
 // Covers: the bot told at each end of a turn its owner had no part in that it
@@ -230,7 +261,8 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         (Prompt(agent), Nothing, 1),
         (Notice, AgentSteers, 2),
         (Prompt(owner), Nothing, 2),
-        (NoticeAfterOwnerActed, Nothing, 2),
+        (OwnerActed, Nothing, 2),
+        (OwnerActedAsTurnEnded, Nothing, 2),
         (Notice, OwnerSteers, 3),
         (Prompt(owner), AnsweredThenOwnerSteers, 3),
     ] {
@@ -238,7 +270,12 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
-        let sessions = Sessions::with_bot(jobs, home.path(), ScriptedForge::new(), bots.clone());
+        let sessions = Sessions::with_bot(
+            jobs.clone(),
+            home.path(),
+            ScriptedForge::new(),
+            bots.clone(),
+        );
         let model = Arc::new(Silent {
             requests: AtomicUsize::new(0),
             may: Semaphore::new(0),
@@ -252,23 +289,31 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
             let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
             runtime.enable_host_prompt_for_tests(root.path());
             runtime.answer_as_for_tests(bot.clone());
+            session.background.refresh(runtime);
         }
         session.bot = Some(bot.clone());
         let session = insert(&sessions, session);
-        sessions.watch_idle_results(&session);
-
-        if let Prompt(by) = starts {
-            session.queue_message(&message("hi", by())).unwrap();
-            session.run_what_waits();
-        } else {
-            if let NoticeAfterOwnerActed = starts {
-                let next = PersonWaits::NextTurn;
-                session.jobs.person_joined(&session.job, next);
+        match starts {
+            Notice => {
+                let inbox = session.peer_wake.inbox().unwrap();
+                let child = inbox.expect_for_tests("child");
+                child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
             }
-            let inbox = session.peer_wake.inbox().unwrap();
-            let child = inbox.expect_for_tests("child");
-            child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
+            OwnerActed => act(&sessions, &session).await,
+            OwnerActedAsTurnEnded => {
+                let turn = TurnRecord::starting(/*key_digest*/ None);
+                let started = jobs.start_turn(&session.job, turn, CallerContext::ROOT);
+                assert!(started.is_ok());
+                act(&sessions, &session).await;
+                let ended = JobEvent::TurnEnded(TurnEnd::Completed);
+                jobs.record(&session.job, ended).unwrap();
+            }
+            Prompt(by) => {
+                session.queue_message(&message("hi", by())).unwrap();
+                session.run_what_waits();
+            }
         }
+        sessions.watch_idle_results(&session);
         let asked = || model.requests.load(Ordering::SeqCst);
         until(|| asked() == 1, "no turn started").await;
         if let (AnsweredThenOwnerSteers, BotSession::Chat(chat)) = (then, &bot) {

@@ -361,6 +361,7 @@ impl Staging<'_> {
             session
                 .jobs
                 .person_joined(&session.job, PersonWaits::NextTurn);
+            // After the job knows, which a turn that begins just now asks.
             if let Some(BotSession::Chat(chat)) = &session.bot {
                 chat.owner_joined();
             }

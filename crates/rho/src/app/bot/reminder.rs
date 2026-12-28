@@ -41,9 +41,10 @@ pub(super) struct Tallies {
 
 #[derive(Debug, Default)]
 pub(super) struct Tally {
-    /// The turns that were reminded.
+    /// The reminders given.
     pub(super) needed: AtomicU64,
-    /// Those of them that then ended without an answer all the same.
+    /// Those of them after which the turn ended without an answer all the
+    /// same.
     pub(super) failed: AtomicU64,
 }
 

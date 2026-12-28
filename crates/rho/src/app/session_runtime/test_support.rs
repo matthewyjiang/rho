@@ -421,9 +421,11 @@ impl SessionRuntime {
             ));
     }
 
-    /// Has its turns run as `bot`'s, as those of a session opened there do.
+    /// Has its turns run as `bot`'s, as those of a session opened there do,
+    /// and gives it surfaces.
     pub(in crate::app) fn answer_as_for_tests(&mut self, bot: crate::app::bot::BotSession) {
         self.build.host.bot = Some(bot);
+        self.built.tools.set_surfaces_for_tests(Default::default());
     }
 
     /// The session's live history, for host tests that compare it with what
