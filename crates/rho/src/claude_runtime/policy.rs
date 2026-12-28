@@ -164,7 +164,7 @@ impl ClaudeAcpPolicy {
         if let Some(model) = &shape.model {
             options.insert("model".into(), json!(model));
         }
-        if let Some(effort) = shape.reasoning.and_then(fence::claude_effort) {
+        if let Some(effort) = shape.reasoning.and_then(crate::config::claude_effort) {
             options.insert("effort".into(), json!(effort));
         }
         if shape.persistence == SessionPersistence::Discard {

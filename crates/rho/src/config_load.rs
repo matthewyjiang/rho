@@ -11,9 +11,7 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{
-        compaction::CompactionPercents, model_aliases::ModelAliases, tools::mcp::config::McpConfig,
-    },
+    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -24,8 +22,8 @@ use super::{
     provider_config::{PartialProviderConfigs, PersistedProviderConfigs},
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
-    AuthSource, Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind,
-    CLAUDE_CLI_RUNTIME_KEY,
+    AuthSource, CompactionPercents, Config, InternalAgentModelConfig, InternalAgentTarget,
+    ModelKind, CLAUDE_CLI_RUNTIME_KEY,
 };
 
 /// Non-fatal issue found while loading config.

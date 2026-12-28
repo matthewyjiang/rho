@@ -732,7 +732,7 @@ fn selectable_agent_reasoning_levels(
     let (capabilities, fallback) = match draft.runtime.runtime() {
         AgentRuntime::ClaudeCli => (
             ReasoningCapabilities::Unknown,
-            crate::claude_runtime::fence::CLAUDE_EFFORT_LEVELS.levels(),
+            crate::config::CLAUDE_EFFORT_LEVELS.levels(),
         ),
         AgentRuntime::Antigravity | AgentRuntime::Devin | AgentRuntime::Kiro => {
             (ReasoningCapabilities::Unknown, &[] as &[ReasoningLevel])

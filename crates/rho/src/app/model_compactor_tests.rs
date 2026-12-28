@@ -18,8 +18,9 @@ use super::{
     ModelCompactor,
 };
 use crate::{
-    compaction::{CompactionConfig, CompactionLevels, CompactionPercents},
+    compaction::CompactionConfig,
     compaction_metrics::CompactionTier,
+    config::{CompactionLevels, CompactionPercents},
 };
 
 #[derive(Clone, Default)]

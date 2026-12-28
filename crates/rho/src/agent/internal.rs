@@ -1,11 +1,8 @@
 use std::{collections::BTreeSet, sync::LazyLock};
 
-use rho_providers::{
-    model::{models_dev, ReasoningCapabilities, ReasoningRequestSource},
-    reasoning::ReasoningLevel,
-};
+use rho_providers::{model::ReasoningRequestSource, reasoning::ReasoningLevel};
 
-use crate::config::{InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs};
+use crate::config::{InternalAgentModelConfig, ProviderConfigs};
 
 use super::{
     read_only_tools, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
@@ -196,28 +193,6 @@ pub(crate) fn is_internal_agent_id(id: &str) -> bool {
         .any(|definition| definition.id.as_str() == id)
 }
 
-/// Reasoning levels a selection can take.
-///
-/// Rho selections read the model's advertised controls. Claude Code resolves
-/// the model itself and never appears in the models.dev catalog, so a
-/// delegating selection uses Claude's fixed effort ladder instead.
-pub(crate) fn internal_agent_reasoning_capabilities(
-    selection: &InternalAgentModelConfig,
-) -> ReasoningCapabilities {
-    match &selection.target {
-        InternalAgentTarget::Rho(rho) => {
-            models_dev::current_reasoning_capabilities(&rho.provider, &rho.model)
-        }
-        InternalAgentTarget::ClaudeCli { .. } => CLAUDE_REASONING_CAPABILITIES.clone(),
-    }
-}
-
-/// Claude's fixed effort ladder as selection capabilities. Built once:
-/// picker render paths ask for this on every frame.
-static CLAUDE_REASONING_CAPABILITIES: LazyLock<ReasoningCapabilities> = LazyLock::new(|| {
-    ReasoningCapabilities::Levels(crate::claude_runtime::fence::CLAUDE_EFFORT_LEVELS.clone())
-});
-
 /// Reasoning for an overridden model of an internal agent whose definition
 /// inherits the session's reasoning.
 const OVERRIDE_DEFAULT_REASONING: ReasoningLevel = ReasoningLevel::Low;
@@ -287,7 +262,7 @@ pub(crate) fn effective_internal_agent_reasoning(
             .reasoning()
             .unwrap_or(OVERRIDE_DEFAULT_REASONING)
     });
-    let capabilities = internal_agent_reasoning_capabilities(selection);
+    let capabilities = selection.reasoning_capabilities();
     match capabilities.resolve(requested, ReasoningRequestSource::PersistedOrDefault) {
         // One-shot still needs a concrete level; the provider ignores it when
         // the model has no selectable control.
@@ -304,23 +279,7 @@ pub(crate) fn carry_internal_agent_reasoning(
     selection: &InternalAgentModelConfig,
     previous: Option<&InternalAgentModelConfig>,
 ) -> Option<ReasoningLevel> {
-    fit_internal_agent_reasoning(selection, previous.and_then(|prev| prev.reasoning))
-}
-
-/// Reasoning override to store for `selection` when `requested` is asked
-/// for: fitted to the levels the selection takes, and `None` when it takes
-/// none or nothing was asked.
-pub(crate) fn fit_internal_agent_reasoning(
-    selection: &InternalAgentModelConfig,
-    requested: Option<ReasoningLevel>,
-) -> Option<ReasoningLevel> {
-    let capabilities = internal_agent_reasoning_capabilities(selection);
-    if capabilities == ReasoningCapabilities::NotConfigurable {
-        return None;
-    }
-    capabilities
-        .resolve(requested?, ReasoningRequestSource::PersistedOrDefault)
-        .effective()
+    selection.fit_reasoning(previous?.reasoning)
 }
 
 #[cfg(test)]

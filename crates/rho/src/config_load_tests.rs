@@ -2,8 +2,7 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 
-use super::super::{Config, ConfigWarning};
-use crate::compaction::{CompactionLevels, CompactionPercents};
+use super::super::{CompactionLevels, CompactionPercents, Config, ConfigWarning};
 use rho_providers::reasoning::ReasoningLevel;
 
 fn parse_settings(text: &str) -> anyhow::Result<(Config, Vec<ConfigWarning>)> {

@@ -4,80 +4,10 @@ use pretty_assertions::assert_eq;
 use rho_providers::credentials::{CredentialStoreBackend, WebSearchCredential};
 
 use super::{upgrade_2x, Upgraded};
-use crate::{
-    config::{Config, StreamingMode},
-    keybindings::{EditingMode, Keybindings},
-    permission::PermissionMode,
-    settled_file::clock,
-    tui::TuiSettings,
-};
+use crate::{config::Config, permission::PermissionMode, settled_file::clock};
 
 /// A `config.toml` as rho 2.x saved it: every group, every key.
-const SAVED_BY_2X: &str = r#"[model]
-provider = "openai"
-model = "gpt-5.5"
-auth = "api-key"
-reasoning = "medium"
-fast_mode = false
-favorite_models = []
-
-[display]
-show_reasoning_output = false
-zen_mode = true
-output_streaming = "paragraph"
-theme = "nord"
-max_tool_output_lines = 25
-prompt_history_limit = 500
-cache_miss_notices = true
-show_header_hints = false
-notifications = false
-
-[output]
-max_output_bytes = 51200
-
-[compaction]
-auto_compact = true
-compact_threshold_percent = 80
-compact_target_percent = 40
-
-[web_search]
-mode = "auto"
-backend = "openai"
-
-[behavior]
-check_for_updates = false
-enable_subagents = true
-agent_concurrency = 10
-advisor_mode = false
-workspace_rewind = true
-keep_cache_warm = false
-edit_tool = "auto"
-permission_mode = "plan"
-credential_store = "file"
-rtk = true
-inline_shell = "bash"
-
-[keybindings]
-editing_mode = "vim"
-search_prompt_history = "ctrl+r"
-search_transcript = "ctrl+f"
-open_editor = "ctrl+g"
-jump_to_bottom = "ctrl+end"
-toggle_tool_output = "ctrl+o"
-cycle_streaming_mode = "alt+s"
-cycle_permission_mode = "alt+m"
-insert_newline = "ctrl+j"
-queue_prompt = "alt+q"
-paste_image = "ctrl+v"
-edit_pending_input = "alt+up"
-manage_pending_input = "alt+p"
-cycle_pinned_model = "ctrl+p"
-cycle_pinned_model_back = "ctrl+shift+p"
-undo = "ctrl+u"
-redo = "ctrl+shift+z"
-
-[prompt_templates]
-"#;
+const SAVED_BY_2X: &str = include_str!("fixtures/config-saved-by-2x.toml");
 
 fn write(dir: &Path, relative: &str, text: &str) {
     let path = dir.join(relative);
@@ -97,9 +27,9 @@ fn upgrade(dir: &Path) -> Option<Upgraded> {
     .unwrap()
 }
 
-// Covers: a home rho 2.x saved loads on 3.0, with the display, update-check
-// and keybinding values it held read from their 3.0 files, the original
-// kept, and nothing left for a second start to do.
+// Covers: a home rho 2.x saved loads on 3.0, the original kept, and nothing
+// left for a second start to do. What the TUI reads from it is covered in
+// `tui/client_settings_tests.rs`.
 // Owner: config upgrade
 #[test]
 fn a_home_saved_by_2x_loads_with_its_settings() {
@@ -108,37 +38,15 @@ fn a_home_saved_by_2x_loads_with_its_settings() {
 
     let upgraded = upgrade(dir.path()).expect("the file holds 2.x keys");
 
-    let mut keybindings = toml::from_str::<Keybindings>(
-        "queue_prompt = \"alt+q\"\nmanage_pending_input = \"alt+p\"\nundo = \"ctrl+u\"\n",
-    )
-    .unwrap();
-    keybindings.editing_mode = EditingMode::Vim;
     let config = Config::load(Some(dir.path().join("config.toml"))).unwrap();
     assert_eq!(
         (
-            TuiSettings::load(dir.path()).unwrap(),
             config.permission_mode,
             config.credential_store,
             std::fs::read_to_string(&upgraded.backup).unwrap(),
             upgraded.backup,
         ),
         (
-            TuiSettings {
-                zen_mode: true,
-                show_reasoning_output: false,
-                output_streaming: StreamingMode::Paragraph,
-                show_header_hints: false,
-                notifications: false,
-                // 2.x had none.
-                window_title: true,
-                max_tool_output_lines: 25,
-                prompt_history_limit: 500,
-                check_for_updates: false,
-                theme: "nord".into(),
-                keybindings,
-                minimal_mode: false,
-                icons: crate::config::IconMode::Auto,
-            },
             PermissionMode::Plan,
             Some(CredentialStoreBackend::File),
             SAVED_BY_2X.to_owned(),
@@ -434,7 +342,9 @@ fn a_config_that_cannot_be_written_is_upgraded_in_memory() {
         (config.permission_mode, refused, unchanged),
         (PermissionMode::Plan, true, true)
     );
-    assert!(TuiSettings::load(home).unwrap().zen_mode);
+    let client = read(home, "clients/tui.toml").unwrap();
+    let client = toml::from_str::<toml::Table>(&client).unwrap();
+    assert_eq!(client["zen_mode"].as_bool(), Some(true));
     assert_eq!(crate::config::take_upgrade_note(home), None);
     assert_eq!(
         read(linked.store.path(), "config.toml").as_deref(),

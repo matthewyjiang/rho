@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::compaction::{CompactionLevels, CompactionPercents};
+use crate::config::{CompactionLevels, CompactionPercents};
 
 #[test]
 fn config_excludes_credentials_and_user_content() {

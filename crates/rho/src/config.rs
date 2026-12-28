@@ -9,14 +9,9 @@ use std::{
 };
 
 use {
-    crate::compaction::{CompactionConfig, CompactionLevels},
-    crate::model_aliases::ModelAliases,
-    crate::paths,
-    crate::permission::PermissionMode,
-    crate::tools::mcp::config::McpConfig,
-    rho_providers::credentials::CredentialStoreBackend,
-    rho_providers::model::catalog,
-    rho_providers::provider,
+    crate::model_aliases::ModelAliases, crate::paths, crate::permission::PermissionMode,
+    crate::tools::mcp::config::McpConfig, rho_providers::credentials::CredentialStoreBackend,
+    rho_providers::model::catalog, rho_providers::provider,
     rho_providers::reasoning::ReasoningLevel,
 };
 
@@ -30,6 +25,10 @@ pub(crate) use auth::{
     auth_to_run, filled_in_auth, provider_auth_with_credentials, provider_auths_with_credentials,
     provider_default_auth, stored_key_over_keyless, unchosen_auth, AuthOrigin,
 };
+
+#[path = "config_compaction.rs"]
+mod compaction_levels;
+pub(crate) use compaction_levels::{CompactionLevels, CompactionPercents, DEFAULT_AUTO_COMPACT};
 
 #[path = "config_conversation_model.rs"]
 mod conversation_model;
@@ -46,7 +45,7 @@ pub use icons::IconMode;
 
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
-pub(crate) use internal_agent::{searches_x, AuthSource};
+pub(crate) use internal_agent::{claude_effort, searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
 pub use internal_agent::{
     InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
 };
@@ -304,7 +303,6 @@ pub(crate) fn default_inline_shell() -> String {
 
 impl Default for Config {
     fn default() -> Self {
-        let compaction = CompactionConfig::default();
         Self {
             questionnaire: QuestionnaireConfig::default(),
             codemode: CodemodeConfig::default(),
@@ -314,7 +312,7 @@ impl Default for Config {
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             reasoning: ReasoningLevel::Medium,
             fast_mode: false,
-            auto_compact: compaction.auto_compact,
+            auto_compact: DEFAULT_AUTO_COMPACT,
             compact_threshold_percent: None,
             compact_target_percent: None,
             internal_agents: BTreeMap::new(),
@@ -937,27 +935,6 @@ pub(crate) fn take_permission_classifier_models(
             None => {
                 agents.remove(id);
             }
-        }
-    }
-}
-
-impl From<&Config> for CompactionConfig {
-    fn from(config: &Config) -> Self {
-        let summarizer = config
-            .internal_agent_model(crate::agent::COMPACTION_AGENT_ID)
-            .and_then(|selection| {
-                // The compaction agent cannot delegate, so config load keeps
-                // every selection on Rho's stack.
-                crate::agent::ResolvedRhoModel::for_agent(
-                    crate::agent::COMPACTION_AGENT_ID,
-                    &config.providers,
-                    selection,
-                )
-            });
-        Self {
-            auto_compact: config.auto_compact,
-            levels: config.compaction_levels(),
-            summarizer,
         }
     }
 }
