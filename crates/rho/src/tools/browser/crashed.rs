@@ -116,7 +116,6 @@ pub(super) fn frame_gone(crash: &Crash) -> String {
     )
 }
 
-// Its fixture turns site isolation on by a shell script around the browser.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "crashed_live_tests.rs"]
 mod live_tests;

@@ -51,7 +51,7 @@ async fn call(fixture: &Fixture, action: Action, input: Value) -> Option<ToolErr
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_dead_page_fails_at_once_until_it_loads_again() {
-    let fixture = Fixture::new(/*isolated*/ false, "/").await;
+    let fixture = Fixture::new("/").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let tab = held.tabs.get(None).unwrap().tab().clone();
     drop(held);
@@ -95,7 +95,7 @@ async fn a_dead_page_fails_at_once_until_it_loads_again() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_dead_frame_leaves_the_rest_of_the_page_working() {
-    let fixture = Fixture::new(/*isolated*/ true, "/").await;
+    let fixture = Fixture::new("/").await;
     let mut held = fixture.tabs.hold().await.unwrap();
     let tab = held.tabs.get(None).unwrap().tab().clone();
     drop(held);

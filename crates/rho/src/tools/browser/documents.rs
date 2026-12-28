@@ -549,7 +549,6 @@ async fn tree_of(frame: &Frame) -> Result<AxTree, CdpError> {
     frame.session().call(&tree).await
 }
 
-// Site isolation is turned on by a shell script around the browser.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "documents_live_tests.rs"]
 mod live_tests;

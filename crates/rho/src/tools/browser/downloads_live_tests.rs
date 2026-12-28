@@ -191,17 +191,15 @@ async fn replies_say_where_downloads_were_saved() {
 // downloads, as for the page itself. Otherwise the file goes on arriving, and
 // keeps the browser open, for a tab that is gone.
 // Owner: browser tools, as a session runs them
-#[cfg(unix)]
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn closing_a_tab_cancels_the_downloads_of_its_isolated_frames() {
-    use crate::tools::browser::recipient::live_tests::isolating;
     use crate::tools::browser::tabs::{SessionTabs, CALL_LIMIT};
     let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
         .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
     let home = tempfile::tempdir().unwrap();
     let config = BrowserConfig {
-        executable: Some(isolating(executable.as_ref(), home.path())),
+        executable: Some(executable.into()),
         ..BrowserConfig::default()
     };
     let browsers = Browsers::for_tests(home.path(), config);

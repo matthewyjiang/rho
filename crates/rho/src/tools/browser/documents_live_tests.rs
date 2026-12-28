@@ -1,10 +1,12 @@
 //! Reading frames, and acting in them by ref, against a real
-//! chrome-headless-shell, with the frames in the page's process and in their
-//! own. Set `RHO_BROWSER_EXECUTABLE` to one and run with
+//! chrome-headless-shell, which runs those from the page's site in its process
+//! and others in their own. Set `RHO_BROWSER_EXECUTABLE` to one and run with
 //! `cargo test -p rho-coding-agent --lib tools::browser::documents -- --ignored`.
 
 use super::super::reads;
-use super::super::recipient::live_tests::{click, type_text, Fixture, FRAME_HOST, PAGE_HOST};
+use super::super::recipient::live_tests::{
+    click, type_text, Fixture, FrameOf, FRAME_HOST, PAGE_HOST,
+};
 use super::super::schema::Action;
 use super::super::tabs::CALL_LIMIT;
 use super::super::text::READ_LIMIT;
@@ -62,7 +64,7 @@ async fn in_frame(fixture: &Fixture, expression: &str) {
     tokio::time::timeout(CALL_LIMIT, holds).await.unwrap();
 }
 
-// Covers: another site's frame reads the same in the page's process and in its
+// Covers: another origin's frame reads the same in the page's process and in its
 // own, under its element, with its origin. While it has taken the focus,
 // typing goes on after a form_input there, which asks the policy about both
 // sites, but not after a scroll_to, which asks about neither: otherwise a
@@ -71,12 +73,12 @@ async fn in_frame(fixture: &Fixture, expression: &str) {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_frames_field_is_read_and_set_by_ref() {
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/").await;
+    for frame_of in [FrameOf::PagesSite, FrameOf::AnotherSite] {
+        let fixture = Fixture::with(frame_of, "/").await;
         let text = read(&fixture, Filter::All).await;
         let page = fixture.address(PAGE_HOST, "/");
-        let frame = fixture.address(FRAME_HOST, "/frame");
-        let origin = fixture.address(FRAME_HOST, "");
+        let frame = fixture.frame_address("/frame");
+        let origin = fixture.frame_address("");
         assert_eq!(
             text.lines().skip(1).collect::<Vec<_>>(),
             [
@@ -84,7 +86,7 @@ async fn a_frames_field_is_read_and_set_by_ref() {
                 &format!("Iframe from \"{origin}\" [ref_2]"),
                 "  textbox [ref_3]",
             ],
-            "isolated: {isolated}"
+            "{frame_of:?}"
         );
         // The third character has the frame take the focus.
         fixture
@@ -105,10 +107,10 @@ async fn a_frames_field_is_read_and_set_by_ref() {
                 (vec![None, Some(ToolErrorKind::Execution)], vec![page]),
                 (vec![None, None], [both.clone(), both].concat()),
             ],
-            "isolated: {isolated}"
+            "{frame_of:?}"
         );
         let [_, field] = fixture.fields().await;
-        assert_eq!(field, "set yes", "isolated: {isolated}");
+        assert_eq!(field, "set yes", "{frame_of:?}");
         fixture.browsers.close().await;
     }
 }
@@ -120,10 +122,10 @@ async fn a_frames_field_is_read_and_set_by_ref() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_click_by_ref_in_a_frame_lands_on_its_element_or_fails() {
-    for isolated in [false, true] {
+    for frame_of in [FrameOf::PagesSite, FrameOf::AnotherSite] {
         let mut outcomes = Vec::new();
         for (path, clicks) in [("/drawn", "1"), ("/covered", "0")] {
-            let fixture = Fixture::new(isolated, path).await;
+            let fixture = Fixture::with(frame_of, path).await;
             let button = last(&read(&fixture, Filter::All).await, "button");
             let calls = [on(Action::LeftClick, &button)];
             outcomes.push(fixture.call(&HOSTS, &calls).await.0);
@@ -133,7 +135,7 @@ async fn a_click_by_ref_in_a_frame_lands_on_its_element_or_fails() {
         assert_eq!(
             outcomes,
             [vec![None], vec![Some(ToolErrorKind::Execution)]],
-            "isolated: {isolated}"
+            "{frame_of:?}"
         );
     }
 }
@@ -145,25 +147,19 @@ async fn a_click_by_ref_in_a_frame_lands_on_its_element_or_fails() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn a_frame_that_navigates_takes_only_its_own_refs() {
-    for isolated in [false, true] {
-        let fixture = Fixture::new(isolated, "/").await;
-        let text = read(&fixture, Filter::All).await;
-        let old = last(&text, "textbox");
-        let mut held = fixture.tabs.hold().await.unwrap();
-        let away = "document.querySelector('iframe').src = '/field'";
-        held.tabs.get(None).unwrap().evaluate(away).await.unwrap();
-        drop(held);
-        fixture.gone("/frame").await;
-        let new = last(&read(&fixture, Filter::All).await, "textbox");
-        let calls = [&old, &new, "ref_1"].map(|name| on(Action::FormInput, name));
-        let (outcomes, _) = fixture.call(&HOSTS, &calls).await;
-        assert_eq!(
-            outcomes,
-            [Some(ToolErrorKind::Execution), None, None],
-            "isolated: {isolated}"
-        );
-        fixture.browsers.close().await;
-    }
+    let fixture = Fixture::new("/").await;
+    let text = read(&fixture, Filter::All).await;
+    let old = last(&text, "textbox");
+    let mut held = fixture.tabs.hold().await.unwrap();
+    let away = "document.querySelector('iframe').src = '/field'";
+    held.tabs.get(None).unwrap().evaluate(away).await.unwrap();
+    drop(held);
+    fixture.gone("/frame").await;
+    let new = last(&read(&fixture, Filter::All).await, "textbox");
+    let calls = [&old, &new, "ref_1"].map(|name| on(Action::FormInput, name));
+    let (outcomes, _) = fixture.call(&HOSTS, &calls).await;
+    assert_eq!(outcomes, [Some(ToolErrorKind::Execution), None, None]);
+    fixture.browsers.close().await;
 }
 
 // Covers: a read of the viewport has what the frames in it show, and one of
@@ -174,7 +170,7 @@ async fn a_frame_that_navigates_takes_only_its_own_refs() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn frames_are_read_where_a_person_could_see_them() {
-    let fixture = Fixture::new(/*isolated*/ false, "/places").await;
+    let fixture = Fixture::new("/places").await;
     let mut shown = Vec::new();
     for filter in [Filter::Visible, Filter::All] {
         let text = read(&fixture, filter).await;
