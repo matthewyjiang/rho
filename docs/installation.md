@@ -123,7 +123,7 @@ rm ~/.local/bin/rho
 
 ### Switch from Cargo
 
-Rho 3.38 is the last version on crates.io, so a Rho from `cargo install rho-coding-agent` gets no newer one there. `rho update` in Rho 3.38 and earlier doesn't know that: Cargo says that 3.38 is already installed, and nothing changes. Switch to the installer once, on Apple Silicon macOS and x86_64 Linux:
+Rho 3.38 is the last version on crates.io, so a Rho from `cargo install rho-coding-agent` gets no newer one there. `rho update` in Rho 3.38 and earlier doesn't know that: it installs 3.38 at most, and then changes nothing. Switch to the installer once, on Apple Silicon macOS and x86_64 Linux:
 
 ```bash
 script=$(curl -fsSL https://matthewyjiang.github.io/rho/install.sh) && RHO_INSTALL_DIR=~/.local/bin sh -c "$script" && ~/.local/bin/rho --version && cargo uninstall rho-coding-agent
