@@ -225,6 +225,7 @@ async fn run_exact_process(
     let mut child = command
         .spawn()
         .map_err(|error| execution_error(error.to_string()))?;
+    rho_tools::niceness::give_way(&child);
     let tree = ProcessTree::attach(&child).map_err(execution_error)?;
     let stdout = child
         .stdout

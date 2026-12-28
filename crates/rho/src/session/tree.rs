@@ -334,8 +334,9 @@ impl RestoredNode {
         &self.record.timestamp
     }
 
-    pub(crate) fn display_messages(&self) -> &[StoredDisplayMessage] {
-        &self.record.display_messages
+    /// See [`LoadedNode::shown_rows`].
+    pub(crate) fn shown_rows(&self) -> impl Iterator<Item = (usize, &StoredDisplayMessage)> {
+        self.record.shown_rows()
     }
 
     pub(crate) fn turn_end(&self) -> Option<TurnEnd> {
@@ -576,9 +577,7 @@ impl SessionTree {
                 row,
             };
             display.extend(
-                node.display_messages()
-                    .iter()
-                    .enumerate()
+                node.shown_rows()
                     .map(|(row, message)| (origin(row), message.clone())),
             );
             attach_outputs(&mut display, &node.record.display_outputs);
@@ -610,7 +609,7 @@ impl SessionTree {
                     .compaction_facts()
                     .and_then(|facts| facts.instructions.as_ref())
                     .map(|_| DisplayRow::InstructionsUpdated);
-                let first = node.display_messages().len();
+                let first = node.record.display_messages.len();
                 display.extend(
                     [row]
                         .into_iter()
@@ -893,7 +892,7 @@ impl SessionTree {
     fn state_from_snapshot(
         &self,
         snapshot: SessionSnapshot,
-        display_messages: &[StoredDisplayMessage],
+        display: Vec<StoredDisplayMessage>,
     ) -> anyhow::Result<PersistedSessionState> {
         let session_id = self
             .session_id
@@ -908,7 +907,7 @@ impl SessionTree {
         }
         Ok(PersistedSessionState {
             model: snapshot.history().to_vec(),
-            display: display_messages.to_vec(),
+            display,
             revision: snapshot.revision(),
             compaction: snapshot.compaction().clone(),
             snapshot: Some(snapshot),

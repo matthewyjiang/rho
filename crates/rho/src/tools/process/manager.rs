@@ -197,6 +197,7 @@ impl ProcessManager {
         self.started.notify_waiters();
         match cmd.spawn() {
             Ok(mut child) => {
+                rho_tools::niceness::give_way(&child);
                 let tree = match ProcessTree::attach(&child) {
                     Ok(tree) => Arc::new(tree),
                     Err(error) => {

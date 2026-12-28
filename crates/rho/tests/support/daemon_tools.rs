@@ -941,3 +941,38 @@ WORKFLOW = define(inputs = {}, build = build)
 
     assert_eq!(seen, expected, "log:\n{}", sandbox.isolated.daemon_log());
 }
+
+// Covers: what a session's `bash` or `process` starts keeps the daemon's
+// priority, so it takes CPU time from every session; or the daemon slows
+// itself, which it can't undo.
+// Owner: daemon session tools.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_give_way_to_the_daemon() {
+    let niceness = |pid: libc::pid_t| {
+        // SAFETY: takes plain integers.
+        unsafe { libc::getpriority(libc::PRIO_PROCESS as _, pid as libc::id_t) }
+    };
+    let own = niceness(0);
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("tool-call").await;
+    for (tool, mut arguments) in [("process", json!({"action": "start"})), ("bash", json!({}))] {
+        arguments["command"] = sleeper(tool).into();
+        let call = json!({"id": "work", "name": tool, "arguments": arguments});
+        let session = sandbox.new_session(&client).await;
+        sandbox.prompt_tool_call(&client, &session, &call).await;
+        let pid = sandbox
+            .poll_until("the sleeper", async || {
+                recorded_pid(&sandbox.workspace, tool)
+            })
+            .await;
+        let _leftover = Sleepers(vec![pid]);
+        // Polled: it can start before the daemon has set its niceness.
+        sandbox
+            .poll_until(&format!("the {tool} command to give way"), async || {
+                (niceness(pid) == (own + 10).min(19)).then_some(())
+            })
+            .await;
+    }
+    let daemon = sandbox.isolated.daemon_pid().unwrap();
+    assert_eq!(niceness(daemon as libc::pid_t), own);
+}

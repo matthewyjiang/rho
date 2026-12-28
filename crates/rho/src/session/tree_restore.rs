@@ -20,6 +20,11 @@ pub(super) struct ReplayState {
     display: Vec<StoredDisplayMessage>,
 }
 
+/// What the active state keeps of `node`'s display rows.
+fn shown(node: &LoadedNode) -> impl Iterator<Item = StoredDisplayMessage> + '_ {
+    node.shown_rows().map(|(_, row)| row.clone())
+}
+
 impl super::SessionTree {
     pub(super) fn insert_explicit_node(&mut self, mut node: SessionNode) -> anyhow::Result<()> {
         if node.kind == SessionNodeKind::Commit && node.compaction_facts.is_some() {
@@ -36,7 +41,7 @@ impl super::SessionTree {
                 if node.kind == SessionNodeKind::Compaction {
                     anyhow::bail!("root node '{}' cannot be a compaction", node.id);
                 }
-                self.state_from_snapshot(snapshot.as_ref().clone(), &node.display_messages)?
+                self.state_from_snapshot(snapshot.as_ref().clone(), shown(&node).collect())?
             }
             (None, StoredStateTransition::SnapshotDelta { .. }) => {
                 anyhow::bail!("root node '{}' cannot store a snapshot delta", node.id)
@@ -74,9 +79,9 @@ impl super::SessionTree {
                         node.id
                     );
                 }
-                let mut state = self.state_from_snapshot(snapshot, &[])?;
+                let mut state = self.state_from_snapshot(snapshot, Vec::new())?;
                 state.display = self.display_from_parent(parent_id)?;
-                state.display.extend(node.display_messages.iter().cloned());
+                state.display.extend(shown(&node));
                 state
             }
         };
@@ -170,7 +175,7 @@ impl super::SessionTree {
             model_len: replay.snapshot.history.len(),
             compaction: replay.snapshot.header.compaction().clone(),
         };
-        replay.display.extend(node.display_messages.iter().cloned());
+        replay.display.extend(shown(node));
         Ok((facts, replay))
     }
 
@@ -214,7 +219,7 @@ impl super::SessionTree {
     }
 
     fn state_from_replay(&self, replay: ReplayState) -> anyhow::Result<PersistedSessionState> {
-        let mut state = self.state_from_snapshot(replay.snapshot.into_snapshot(), &[])?;
+        let mut state = self.state_from_snapshot(replay.snapshot.into_snapshot(), Vec::new())?;
         state.display = replay.display;
         Ok(state)
     }
@@ -224,7 +229,7 @@ impl super::SessionTree {
         target_id: &NodeId,
     ) -> anyhow::Result<PersistedSessionState> {
         let snapshot = self.reconstruct_snapshot(target_id)?;
-        let mut state = self.state_from_snapshot(snapshot, &[])?;
+        let mut state = self.state_from_snapshot(snapshot, Vec::new())?;
         state.display = self.accumulated_display(target_id)?;
         Ok(state)
     }
@@ -277,7 +282,7 @@ impl super::SessionTree {
     fn accumulated_display(&self, target_id: &NodeId) -> anyhow::Result<Vec<StoredDisplayMessage>> {
         let mut display = Vec::new();
         for node in self.path_to(target_id)? {
-            display.extend(node.display_messages().iter().cloned());
+            display.extend(node.shown_rows().map(|(_, row)| row.clone()));
         }
         Ok(display)
     }
