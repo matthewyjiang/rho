@@ -437,6 +437,7 @@ python3 scripts/check_architecture.py --self-test
 
 The script uses only the Python standard library and reads policy from `scripts/architecture.json`. It enforces these repository policies:
 
+- `crates/rho/src/workflow`, tests included, must not name `runtime_options`. A frozen plan holds the options as plain values, and `app` converts them where it plans and binds agents (`forbidden_dependencies`).
 - Hand-written production Rust files under workspace crate `src/` directories, plus crate `build.rs` files, have a 1,000-line default budget (`default_production_line_budget`).
 - Dedicated test files, including files under a `tests/` directory and `*_test.rs`, `*_tests.rs`, or `tests.rs`, are excluded. Inline tests still count toward their production file's budget.
 - Generated Rust files are excluded only when their exact path and reason are recorded in `generated_files` in `scripts/architecture.json`. There are currently no generated-file exclusions.

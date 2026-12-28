@@ -1,0 +1,133 @@
+{
+  "schema_version": 4,
+  "planner": {
+    "name": "rho",
+    "format_version": 1,
+    "starlark_version": "0.14.2"
+  },
+  "program_digest": "sha256:991e70c5a2f5df92d4aa887e126082c99772420f831df0e3c305bcae9adb496e",
+  "sources": {
+    "entry_label": "//workflow.star",
+    "modules": {
+      "//workflow.star": {
+        "digest": "sha256:a5c059fd4fd0193f7778541d9f8baecd730bbb76a1b3ed86ca5a5eeea33085b6",
+        "bytes": 15
+      }
+    }
+  },
+  "inputs": {},
+  "program": {
+    "name": "test",
+    "root": {
+      "parameters": {},
+      "nodes": {
+        "cloud": {
+          "id": "cloud",
+          "display_name": "cloud",
+          "needs": [],
+          "condition": null,
+          "execution": {
+            "kind": "agent",
+            "agent": "reviewer",
+            "prompt": [
+              {
+                "type": "literal",
+                "value": "review"
+              }
+            ],
+            "output": null
+          },
+          "access": "mutating",
+          "allow_failure": false,
+          "timeout_seconds": 5,
+          "max_output_bytes": 1024
+        },
+        "inspect": {
+          "id": "inspect",
+          "display_name": "inspect",
+          "needs": [],
+          "condition": null,
+          "execution": {
+            "kind": "agent",
+            "agent": "reviewer",
+            "prompt": [
+              {
+                "type": "literal",
+                "value": "review"
+              }
+            ],
+            "output": null
+          },
+          "access": "read_only",
+          "allow_failure": false,
+          "timeout_seconds": 5,
+          "max_output_bytes": 1024
+        }
+      },
+      "exports": {}
+    }
+  },
+  "resolved_nodes": {
+    "cloud": {
+      "type": "agent",
+      "value": {
+        "agent_id": "reviewer",
+        "fingerprint": "fingerprint",
+        "runtime": "devin",
+        "source_origin": "builtin",
+        "trust_required": false,
+        "prompt_policy": "review",
+        "provider": null,
+        "model": null,
+        "reasoning": null,
+        "step_limit": 100,
+        "capabilities": [],
+        "permission_ceiling": "auto",
+        "auth_profile": null,
+        "executable": null,
+        "executable_identity": null,
+        "arguments": [],
+        "options": {
+          "agent": "fast",
+          "platform": "macos",
+          "repos": "rho"
+        }
+      }
+    },
+    "inspect": {
+      "type": "agent",
+      "value": {
+        "agent_id": "reviewer",
+        "fingerprint": "fingerprint",
+        "runtime": "rho",
+        "source_origin": "builtin",
+        "trust_required": false,
+        "prompt_policy": "review",
+        "provider": null,
+        "model": null,
+        "reasoning": null,
+        "step_limit": 100,
+        "capabilities": [],
+        "permission_ceiling": "auto",
+        "auth_profile": null,
+        "executable": null,
+        "executable_identity": null,
+        "arguments": []
+      }
+    }
+  },
+  "scheduler": {
+    "max_parallel_nodes": 8,
+    "max_parallel_agents": 8,
+    "max_parallel_commands": 8
+  },
+  "runtime_limits": {
+    "retained_output_per_stream_bytes": 1048576,
+    "retained_output_total_bytes": 2097152,
+    "rendered_template_bytes": 1048576,
+    "node_timeout_seconds": 86400,
+    "prompt_expansion_bytes": 1048576,
+    "argv_expansion_bytes": 1048576,
+    "environment_expansion_bytes": 1048576
+  }
+}
