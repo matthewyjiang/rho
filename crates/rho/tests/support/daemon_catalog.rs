@@ -470,6 +470,57 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
     );
 }
 
+// Covers: `rho sessions rename` has the daemon that runs tell its clients the
+// title it saved: those attached to the session, and those that follow only the
+// jobs, also of a session the daemon has unloaded.
+// Owner: what the daemon keeps of a session, over `rho sessions rename`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rename_on_the_command_line_reaches_the_daemons_clients() {
+    let sandbox = Sandbox::new();
+    let (_daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho("fixed"), &UNLOAD_SOON)
+        .await;
+    let unloaded = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    sandbox.wait_unloaded(&unloaded, /*times*/ 1).await;
+    let open = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let (_watcher, mut notifications) = follow(&sandbox, &open).await;
+    let (_viewer, mut heard) = follow_jobs(&sandbox).await;
+
+    for (session, title) in [(&open, "Release notes"), (&unloaded, "Old notes")] {
+        let mut rename = sandbox.rho("fixed");
+        rename.args(["sessions", "rename", session.as_str(), title]);
+        assert!(rename.status().unwrap().success());
+        list_changed(&mut heard).await;
+    }
+
+    let told = next_notification(&mut notifications, |notification| match notification {
+        DaemonNotification::SessionEvent(params) => match params.event {
+            SessionEvent::TitleChanged { title } => Some((params.session, title)),
+            _ => None,
+        },
+        notification => panic!("expected the session's events, got {notification:?}"),
+    })
+    .await;
+    let jobs = call::<JobList>(&client, &JobListParams {})
+        .await
+        .unwrap()
+        .jobs;
+    let titles: HashSet<_> = jobs
+        .into_iter()
+        .filter_map(|job| Some((job.session?, job.title?)))
+        .collect();
+    assert_eq!(
+        (told, titles),
+        (
+            (open.clone(), "Release notes".to_owned()),
+            HashSet::from([
+                (open, "Release notes".to_owned()),
+                (unloaded, "Old notes".to_owned()),
+            ]),
+        )
+    );
+}
+
 /// Each session `rho/session/list_detailed` lists, in every workspace, as
 /// `rho/session/list` lists it, with its mark.
 async fn marks(client: &Client) -> Vec<(SessionSummary, Option<SessionMark>)> {
