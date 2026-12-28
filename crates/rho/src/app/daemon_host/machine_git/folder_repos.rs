@@ -44,7 +44,7 @@ use std::{
 
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{methods::GitHead, ClientEnvironment};
-use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::sync::{mpsc, watch, OnceCell, Semaphore};
 
 use super::dot_git;
 use crate::{
@@ -258,6 +258,7 @@ fn followed(repos: Vec<Repo>, whose: Worktree) -> Checkout {
 /// and read by then; git still running is ended.
 async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walked>) -> Found {
     let gits = Semaphore::new(RESOLVES_AT_ONCE);
+    let trusted = OnceCell::new();
     let (mut in_repo, mut ended) = (false, false);
     let mut repos: Vec<(Option<SystemTime>, Repo)> = Vec::new();
     let mut unread: HashSet<PathBuf> = HashSet::new();
@@ -270,7 +271,9 @@ async fn read(forges: &ForgeRegistry, walked: &mut mpsc::UnboundedReceiver<Walke
                     Walked::End => ended = true,
                     Walked::Repo { folder, used, held } => {
                         let (ix, gits, at) = (repos.len(), &gits, folder.clone());
+                        let trusted = &trusted;
                         checkouts.push(async move {
+                            let forges = trusted.get_or_init(|| forges.as_of_now()).await;
                             let by_files = match held {
                                 Some(held) => by_files(forges, held).await,
                                 None => Err(checkout::AskGit),

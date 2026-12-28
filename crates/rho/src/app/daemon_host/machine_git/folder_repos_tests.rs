@@ -20,7 +20,6 @@ use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walk
 #[cfg(unix)]
 use crate::{
     app::pull_requests::{checkout::resolve, PullRequests},
-    config::ForgesConfig,
     daemon::user_login::UserLogin,
     executable::write_program,
 };
@@ -29,6 +28,7 @@ use crate::{
         checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
         BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
+    config::ForgesConfig,
     git::test_git::git,
 };
 
@@ -491,6 +491,41 @@ async fn a_folders_repositories_are_looked_up_by_commit_as_a_single_one_is() {
         }
         assert_eq!(folders(NOW), left, "{says}: once it did");
     }
+}
+
+// Covers: a search of many repositories reads the config once, not for each
+// answer, and the next search reads it again.
+// Owner: daemon host (`folder_repos`)
+#[tokio::test]
+async fn a_search_reads_the_config_once() {
+    let dir = TempDir::new().unwrap();
+    for name in ["one", "two", "three"] {
+        let origin = format!("https://git.example.com/acme/{name}.git");
+        let folder = dir.path().join(name);
+        repo(&folder, "feature", Some(&origin), Some("main"), 0);
+    }
+    let entry: ForgesConfig = toml_edit::de::from_str(r#""git.example.com".gh = "gh""#).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&reads);
+    // Its entry is added after the first read.
+    let forges = ForgeRegistry::from(ScriptedForge::new()).following(Box::new(move || {
+        let now = match count.fetch_add(1, Ordering::SeqCst) {
+            0 => ForgesConfig::default(),
+            _ => entry.clone(),
+        };
+        Box::pin(std::future::ready(now))
+    }));
+    let forges = Arc::new(forges);
+
+    let mut followed = Vec::new();
+    for _ in 0..2 {
+        let Found::Folder { repos, .. } = find(&forges, dir.path()).await else {
+            panic!("in a repository");
+        };
+        followed.push(repos.iter().filter(|repo| repo.checkout.is_some()).count());
+    }
+
+    assert_eq!((followed, reads.load(Ordering::SeqCst)), (vec![0, 3], 2));
 }
 
 /// How many times [`tell_then_hang`] started, and whether one returned.
