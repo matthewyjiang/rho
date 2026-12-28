@@ -15,8 +15,8 @@ use crate::app::{
             handoff_test_support::{answered_session, model, native_answer, run_on},
             held_context::UnsentContext,
             test_sessions::{
-                agent_session, isolated_delete_home, load_budgeted, prompts_shown, saved,
-                TEST_BUDGET,
+                agent_session, isolated_delete_home, load_budgeted, load_budgeted_as,
+                prompts_shown, saved, Load, TEST_BUDGET,
             },
             LoadedSession, Sessions,
         },
@@ -176,6 +176,38 @@ async fn an_accepted_prompt_is_kept_though_its_wait_is_cut_short() {
         expected.push((case, [Ok(()), Ok(())], kept, kept, 1, JobState::Ended(end)));
     }
     assert_eq!(found, expected);
+}
+
+// Covers: a new session's first prompt is refused, not accepted to wait for
+// a slot, when the session's file can't be made: a later daemon could not
+// open the session. Sent again once it can be, it is accepted.
+// Owner: daemon session queue.
+#[tokio::test]
+async fn a_prompt_is_not_accepted_into_a_session_that_cannot_be_saved() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = daemon(home.path());
+    let budget = sessions.subagents.concurrency();
+    budget.set_total(Some(NonZeroUsize::MIN));
+    let never = CancellationToken::new();
+    let _only_slot = budget.join(CapacityClass::Rho).acquire(&never).await;
+    let session = load_budgeted_as(&sessions, &root, Load::Unsaved).await;
+    // A file where the session's folder goes.
+    std::fs::remove_dir_all(root.path()).unwrap();
+    std::fs::write(root.path(), "").unwrap();
+
+    let refused = send(&sessions, prompt(&session, "go on", None)).await;
+    turn_ended(&session).await;
+    let waits = !sessions.queues.sessions().is_empty();
+    std::fs::remove_file(root.path()).unwrap();
+    std::fs::create_dir(root.path()).unwrap();
+    let accepted = send(&sessions, prompt(&session, "go on", None)).await;
+
+    assert_eq!(
+        (refused, waits, accepted),
+        (Err(Some(ErrorCode::TurnEnded)), false, Ok(()))
+    );
+    session.cancel_turn();
+    turn_ended(&session).await;
 }
 
 // Covers: a message its client asked to keep, whose accepted turn is

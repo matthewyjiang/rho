@@ -217,9 +217,17 @@ pub(super) async fn load_started(
 /// A saved session loaded in `sessions` as [`load`] loads it, whose turns
 /// wait for a slot in the daemon-wide budget.
 pub(super) async fn load_budgeted(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession> {
+    load_budgeted_as(sessions, root, Load::Saved).await
+}
+
+/// As [`load_budgeted`], loaded as `load` says.
+pub(super) async fn load_budgeted_as(
+    sessions: &Sessions,
+    root: &TempDir,
+    load: Load,
+) -> Arc<LoadedSession> {
     let provider = Arc::new(HangUntilCancel);
-    let (record, opened) =
-        opened_unadded(sessions, root, Load::Saved, provider, /*parent*/ None).await;
+    let (record, opened) = opened_unadded(sessions, root, load, provider, /*parent*/ None).await;
     let job = record.id.clone();
     let record = JobRecord {
         admission: Admission::SharedBudget,

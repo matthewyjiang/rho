@@ -48,7 +48,7 @@ impl LoadedSession {
             true => Place::FirstReleasing,
             false => Place::Last,
         };
-        self.save_file();
+        self.save_file()?;
         self.change_queue(|queue| queue.add(message, place))?;
         self.queued_by(&message.owner);
         Ok(())
@@ -83,7 +83,7 @@ impl LoadedSession {
         if message.owner == Owner::Bot || self.queue.holds(&message.turn) {
             return Ok(false);
         }
-        self.save_file();
+        self.save_file()?;
         self.change_queue(|queue| queue.add_starting(message))?;
         if let Some(sessions) = self.queue.sessions.upgrade() {
             sessions.jobs.turn_waits(&self.job, &message.turn);
@@ -186,15 +186,11 @@ impl LoadedSession {
     }
 
     /// A message can only outlive the daemon in a session that can be
-    /// opened again.
-    fn save_file(&self) {
-        if let Err(error) = self.choice.ensure_file() {
-            tracing::warn!(
-                session = %self.id,
-                error = format!("{error:#}"),
-                "could not save the session a message waits in"
-            );
-        }
+    /// opened again, so its sender hears when that one could not be saved.
+    fn save_file(&self) -> io::Result<()> {
+        self.choice
+            .ensure_file()
+            .map_err(|error| io::Error::other(format!("{error:#}")))
     }
 
     fn queue_releases(&self, message: &Message) -> bool {
