@@ -20,13 +20,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
         JobList, Method, SessionAttach, SessionCancel, SessionDelete, SessionList,
-        SessionListDetailed, SessionMarkMethod, SessionNew, SessionRename,
+        SessionListDetailed, SessionMarkMethod, SessionNew, SessionRename, SessionSearch,
     },
     Client, ClientError, DaemonNotification, DetachReason, ErrorCode, JobKind, JobListParams,
     NewSessionMark, Notifications, Place, RpcError, SessionAttachParams, SessionCancelParams,
     SessionDeleteParams, SessionDetachedParams, SessionEvent, SessionId, SessionListParams,
     SessionListResponse, SessionMark, SessionMarkParams, SessionMarkResponse, SessionNewParams,
-    SessionRenameParams, SessionRenameResponse, SessionSetup, SessionSummary,
+    SessionRenameParams, SessionRenameResponse, SessionSearchParams, SessionSetup, SessionSummary,
 };
 
 use super::sessions::{
@@ -826,36 +826,54 @@ async fn a_session_removed_on_the_command_line_leaves_no_job() {
         .await;
 }
 
-// Covers: a session whose row could not be written is listed once the next list
-// had the look at every session's file start again, before it is due.
-// Owner: the daemon's session list over the socket.
+// Covers: a session whose row could not be written is listed, or found, once the
+// next list, or search, had the look at every session's file start again, before
+// it is due.
+// Owner: the daemon's session list and search over the socket.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_lost_row_is_made_up_for_behind_the_next_list() {
+async fn a_lost_row_is_made_up_for_behind_the_next_list_or_search() {
     // Under the least rest between two looks.
     const BEFORE_IT_IS_DUE: Duration = Duration::from_secs(30);
     let sandbox = Sandbox::new();
     let client = sandbox.start_daemon("fixed").await;
-    let ids = async || -> HashSet<SessionId> {
-        let page = list(&client, SessionListParams::default()).await;
-        page.sessions.into_iter().map(|row| row.session).collect()
+    #[derive(Clone, Copy, Debug)]
+    enum Asks {
+        List,
+        Search,
+    }
+    let ids = async |asks: Asks| -> HashSet<SessionId> {
+        match asks {
+            Asks::List => {
+                let page = list(&client, SessionListParams::default()).await;
+                page.sessions.into_iter().map(|row| row.session).collect()
+            }
+            Asks::Search => {
+                let hello = SessionSearchParams::new("hello", None, None, None);
+                let page = call::<SessionSearch>(&client, &hello).await.unwrap();
+                let hits = page.sessions.into_iter();
+                hits.map(|hit| hit.session.summary.session).collect()
+            }
+        }
     };
     let first = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
-    assert_eq!(ids().await, HashSet::from([first.clone()]));
+    let mut saved = HashSet::from([first]);
+    assert_eq!(ids(Asks::List).await, saved);
 
     let sessions = sandbox.isolated.rho_home().join("sessions");
     let index = rusqlite::Connection::open(sessions.join("index.sqlite3")).unwrap();
     let refuse = "create trigger refuse before insert on sessions
                       begin select raise(abort, 'refused'); end";
-    index.execute_batch(refuse).unwrap();
-    let lost = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
-    index.execute_batch("drop trigger refuse").unwrap();
-    let both = HashSet::from([first, lost]);
-    let made_up = sandbox.poll_until("the lost row to be written", async || {
-        (ids().await == both).then_some(())
-    });
-    tokio::time::timeout(BEFORE_IT_IS_DUE, made_up)
-        .await
-        .unwrap_or_else(|_| panic!("log:\n{}", sandbox.isolated.daemon_log()));
+    for asks in [Asks::List, Asks::Search] {
+        index.execute_batch(refuse).unwrap();
+        saved.insert(saved_session(&sandbox, &client, sandbox.workspace.clone()).await);
+        index.execute_batch("drop trigger refuse").unwrap();
+        let made_up = sandbox.poll_until("the lost row to be written", async || {
+            (ids(asks).await == saved).then_some(())
+        });
+        tokio::time::timeout(BEFORE_IT_IS_DUE, made_up)
+            .await
+            .unwrap_or_else(|_| panic!("{asks:?}, log:\n{}", sandbox.isolated.daemon_log()));
+    }
 }
 
 // Covers: the pages Rho UI opens with, one, the rest and the first again, must

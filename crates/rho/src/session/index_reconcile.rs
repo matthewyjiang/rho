@@ -1,13 +1,13 @@
 //! Brings the index in line with the transcripts on disk.
 //!
-//! A daemon does this behind its session lists, and `rho sessions list`,
-//! searches and deletes do it first, in every Rho process that shares the
-//! index, and SQLite allows one writer at a time. So the scan, which reads
-//! the header of each transcript whose size or time differs from its row's,
-//! runs without the write lock, and the lock is taken only to write rows that
-//! changed, checking again just those. A session whose saves in this process
-//! write its row ([`FollowingRows`]) is not read when its file is ahead: that
-//! save's own row write follows.
+//! A daemon does this behind its session lists and searches, and
+//! `rho sessions list` and deletes do it first, in every Rho process that
+//! shares the index, and SQLite allows one writer at a time. So the scan,
+//! which reads the header of each transcript whose size or time differs from
+//! its row's, runs without the write lock, and the lock is taken only to write
+//! rows that changed, checking again just those. A session whose saves in this
+//! process write its row ([`FollowingRows`]) is not read when its file is
+//! ahead: that save's own row write follows.
 
 use std::{
     collections::{HashMap, HashSet},
