@@ -61,7 +61,7 @@ fn parses_context_and_local_prefixes_distinctly() {
 
 /// A stream short enough to be kept whole.
 fn short_stream(text: &str) -> CapturedStream {
-    CapturedStream::new(text.as_bytes(), &StreamTail::new(1))
+    CapturedStream::new(text.as_bytes(), &StreamTail::new(/*limit*/ 1))
 }
 
 #[test]
@@ -75,14 +75,14 @@ fn formats_context_with_command_and_both_streams() {
         ok: true,
     };
 
-    let context = context_text(&output, 512);
+    let context = context_text(&output, /*max*/ 512);
     assert!(context.contains("echo hello"));
     assert!(context.contains("hello\n"));
     assert!(context.contains("warning\n"));
     assert!(context.contains("exit code: 0"));
 
     // A limit with no room for the output still says what ran and how it ended.
-    let context = context_text(&output, 1);
+    let context = context_text(&output, /*max*/ 1);
     assert!(context.contains("echo hello"));
     assert!(context.contains("exit code: 0"));
 }
