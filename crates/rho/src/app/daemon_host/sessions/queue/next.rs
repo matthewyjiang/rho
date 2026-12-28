@@ -40,6 +40,7 @@ impl LoadedSession {
     /// start. Call whenever what held it back may be over.
     pub(in crate::app::daemon_host::sessions) fn look_at_queue(self: &Arc<Self>) {
         self.queue.moved.notify_waiters();
+        self.join_turn();
         self.run_what_waits();
     }
 

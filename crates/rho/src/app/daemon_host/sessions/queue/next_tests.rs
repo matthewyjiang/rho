@@ -270,12 +270,13 @@ async fn a_message_that_ran_reads_as_started_under_each_of_its_turns() {
     );
     let id = session_to_wire(session.id.clone());
     for daemon in [&sessions, &next_daemon] {
-        let removal = |turn: &TurnId| {
-            let removed = daemon.remove_queued(&id, turn, &Asker::Person);
-            removed.unwrap().outcome
-        };
+        let mut removals = Vec::new();
+        for turn in [&first, &second, &third, &TurnId::new("no")] {
+            let removed = daemon.remove_queued(&id, turn, &Asker::Person).await;
+            removals.push(removed.unwrap().outcome);
+        }
         assert_eq!(
-            [&first, &second, &third, &TurnId::new("no")].map(removal),
+            removals,
             [
                 QueueRemoval::Started,
                 QueueRemoval::Started,

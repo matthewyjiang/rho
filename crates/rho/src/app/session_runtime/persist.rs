@@ -53,8 +53,8 @@ use super::{
 use crate::{
     added_dirs::AddedDirs,
     app::{
-        active_prompt::ActivePrompt, lost_work::ReadEnds, starter_report::StarterReport,
-        subagent_manager::SubagentManager,
+        active_prompt::ActivePrompt, lost_work::ReadEnds, peer_sessions::Receipt,
+        starter_report::StarterReport, subagent_manager::SubagentManager,
     },
     config::Config,
     display_transcript::{DisplayRow, DisplayTranscript},
@@ -351,7 +351,8 @@ impl SessionRuntime {
         self.started_sessions.commit(snapshot, |snapshot| {
             stored.save_turn(snapshot, &pending.rows, marks, turn)
         })?;
-        store.lock_display().mark_written(pending);
+        let saved = store.lock_display().mark_written(pending);
+        saved.iter().for_each(Receipt::run);
         store.read_ends.notices_saved();
         Ok(())
     }
@@ -547,22 +548,6 @@ impl TurnCheckpoint {
         self.0.lock_display().turn_keys.clone()
     }
 
-    /// Records the row shown for a steer the run may apply as `model`, so
-    /// saves write `shown` in place of the stamped copy, marked with
-    /// `origin` when the person did not write it.
-    pub(super) fn record_steer(
-        &self,
-        model: &UserInput,
-        shown: &UserInput,
-        origin: Option<MessageOrigin>,
-    ) {
-        self.0.lock_display().steered.push(Steered {
-            model: Message::User(model.blocks().into()),
-            shown: Message::User(shown.blocks().into()),
-            origin,
-        });
-    }
-
     /// Records the row shown for a background result the run applied as
     /// `input`, so saves write it in place of the model's copy.
     pub(super) fn record_display(&self, input: &UserInput, shown: Message) {
@@ -641,7 +626,8 @@ impl CheckpointStore {
             self.state.started_sessions.commit(snapshot, |snapshot| {
                 stored.save_turn(snapshot, &pending.rows, marks, turn)
             })?;
-            self.lock_display().mark_written(pending);
+            let saved = self.lock_display().mark_written(pending);
+            saved.iter().for_each(Receipt::run);
             // No call runs during a save, so it has every answer.
             self.read_ends.conversation_saved();
         }
@@ -711,24 +697,11 @@ struct TurnDisplay {
     /// Background results applied and not yet written: the model's copy
     /// and the row shown for it, in the order the run applied them.
     applied: VecDeque<(Message, Message)>,
-    /// Steers offered to the run. A withdrawn steer never matches a
-    /// history row.
-    steered: Vec<Steered>,
+    steered: Steers,
     /// What finished calls showed that the model did not get.
     outputs: UnsavedOutputs,
     /// What saves key the rows of model replies and steers with.
     turn_keys: TurnKeys,
-}
-
-/// A steer offered to the run.
-#[derive(Debug)]
-struct Steered {
-    /// The model's stamped copy, which the run appends to history.
-    model: Message,
-    /// The row shown for it.
-    shown: Message,
-    /// Who wrote it, when the person did not.
-    origin: Option<MessageOrigin>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -760,6 +733,8 @@ struct PendingRows {
     /// are `agent` call results.
     marks: DisplayMarks,
     applied_written: usize,
+    /// The steers among `rows`, by their place in [`Steers`].
+    steers_written: Vec<usize>,
     /// How many outputs the display held as the save took its own from
     /// them.
     outputs_recorded: usize,
@@ -792,7 +767,7 @@ impl TurnDisplay {
                 counted: Counted::default(),
             },
             applied: VecDeque::new(),
-            steered: Vec::new(),
+            steered: Steers::default(),
             outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
@@ -810,6 +785,7 @@ impl TurnDisplay {
             ..DisplayMarks::default()
         };
         let mut applied = self.applied.iter().peekable();
+        let mut steers_written = Vec::new();
         let Some((appended, written, mut counted)) = self.appended(history) else {
             let applied_written = match scope {
                 SaveScope::Step => 0,
@@ -818,11 +794,13 @@ impl TurnDisplay {
                     self.applied.len()
                 }
             };
+            self.add_read_steers(&mut rows, &mut marks, &mut steers_written, &[]);
             return PendingRows {
                 rows,
                 // History no longer shows which reply is which.
                 marks,
                 applied_written,
+                steers_written,
                 outputs_recorded: self.outputs.recorded(),
                 followed: Followed::Lost,
                 first: None,
@@ -836,7 +814,8 @@ impl TurnDisplay {
         };
         let mut taken = 0;
         for row in appended {
-            let steered = self.steered.iter().find(|steered| steered.model == *row);
+            let new_steer = self.steered.unwritten(row, &steers_written);
+            let steered = new_steer.map(|at| self.steered.at(at));
             if let Some((_, shown)) = applied.next_if(|(model, _)| model == row) {
                 rows.push(shown.clone());
             } else if steered.is_none() && is_restatement(row) {
@@ -859,7 +838,12 @@ impl TurnDisplay {
                 let key = match (shown, is_reply(row)) {
                     (Some(_), _) => {
                         counted.steers += 1;
-                        Some(self.turn_keys.steer(counted.steers))
+                        steers_written.extend(new_steer);
+                        let kept = new_steer.and_then(|at| self.steered.at(at).kept.as_ref());
+                        Some(match kept {
+                            Some(kept) => kept.key.clone(),
+                            None => self.turn_keys.steer(counted.steers),
+                        })
                     }
                     (None, true) => {
                         counted.replies += 1;
@@ -872,10 +856,13 @@ impl TurnDisplay {
             }
             taken += 1;
         }
+        let later = &appended[taken..];
+        self.add_read_steers(&mut rows, &mut marks, &mut steers_written, later);
         PendingRows {
             rows,
             marks,
             applied_written: self.applied.len() - applied.len(),
+            steers_written,
             outputs_recorded: self.outputs.recorded(),
             followed: Followed::Tracking {
                 written: written + taken,
@@ -904,7 +891,7 @@ impl TurnDisplay {
                 counted: Counted::default(),
             },
             applied: VecDeque::new(),
-            steered: Vec::new(),
+            steered: Steers::default(),
             outputs: UnsavedOutputs::default(),
             turn_keys: TurnKeys::new(),
         }
@@ -916,8 +903,10 @@ impl TurnDisplay {
         self.unsaved_user = None;
     }
 
-    /// Records that a save wrote `pending`'s rows.
-    fn mark_written(&mut self, pending: PendingRows) {
+    /// Records that a save wrote `pending`'s rows. Returns the receipts of
+    /// the kept steers among them.
+    #[must_use]
+    fn mark_written(&mut self, pending: PendingRows) -> Vec<Receipt> {
         self.next_save = TurnSave::Step;
         self.unsaved_user = None;
         self.outputs
@@ -928,6 +917,7 @@ impl TurnDisplay {
             *first = Some(row);
         }
         self.last = pending.last.or_else(|| self.last.take());
+        self.steered.mark_written(&pending.steers_written)
     }
 
     /// Where this turn's input sits in `history` when everything after it is
@@ -993,6 +983,11 @@ fn is_reply(row: &Message) -> bool {
         Message::EnrichedAssistant(_) | Message::AbortedAssistant(_)
     )
 }
+
+#[path = "persist_steers.rs"]
+mod steers;
+pub(crate) use steers::KeptSteer;
+use steers::Steers;
 
 #[cfg(test)]
 #[path = "persist_tests.rs"]

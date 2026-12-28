@@ -13,7 +13,7 @@ use super::{
         inputs::{Asker, Inputs},
         options::available_auths,
         prompt_keys::PromptMessage,
-        queue::{Message, Owner},
+        queue::{Message, Owner, ReadUpTo},
         titling, LoadedSession,
     },
     failed, PromptStart, UNEXPECTED_STOP,
@@ -115,6 +115,20 @@ impl DaemonView {
         });
         if let Some(message) = prompt {
             self.message.set(message.clone());
+        }
+    }
+
+    /// Shows `events`, of an agent of another runtime. The run holds only so
+    /// many steers, so one it took makes way for the next.
+    pub(in crate::app::daemon_host::sessions) fn publish(
+        &self,
+        mut events: Vec<wire::SessionEvent>,
+    ) {
+        let shown = self.session.name_queued(&mut events);
+        self.session.feed.publish(events);
+        if !shown.is_empty() {
+            self.session.queued_shown(&self.turn, shown);
+            self.session.join_turn();
         }
     }
 
@@ -386,11 +400,12 @@ impl DaemonView {
                 }
                 wire
             };
-            let wire = cost.priced(&event, wire, &self.session.id).await;
+            let mut wire = cost.priced(&event, wire, &self.session.id).await;
             let inserted = matches!(event, SessionEvent::MessageInserted(_));
             if inserted {
                 self.inserted(wire.iter().map(|shown| &shown.event));
             }
+            let shown = (self.session).name_queued(wire.iter_mut().map(|shown| &mut shown.event));
             if inserted
                 || matches!(
                     event,
@@ -400,6 +415,16 @@ impl DaemonView {
                 self.session.feed.publish_conversation(wire);
             } else {
                 self.session.feed.publish(wire);
+            }
+            self.session.queued_shown(&self.turn, shown);
+            match event {
+                SessionEvent::RunStarted { .. } => self.session.join_turn(),
+                // Another run of the turn may follow, as once a plan is
+                // approved.
+                SessionEvent::RunFinished { .. } => {
+                    self.session.turn_reads_no_more(ReadUpTo::ItsRun);
+                }
+                _ => {}
             }
             if let Some(keep) = &self.session.cache_warm {
                 match &event {

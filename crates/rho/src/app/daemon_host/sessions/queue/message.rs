@@ -82,6 +82,13 @@ pub(in crate::app::daemon_host) struct Message {
     /// Whether its client asked to keep it while the session is busy
     /// ([`rho_protocol::SessionPromptQuery::queue`]).
     pub(in crate::app::daemon_host::sessions) kept: bool,
+    /// Whether the turn under way is to read it, if one is and it can
+    /// ([`super::joins`]). The daemon's jobs keep it, not the queue's file: an
+    /// earlier Rho sets a file aside for a field it does not know.
+    ///
+    /// NEXT_MAJOR(rho): keep Message::steers in the queue's file and remove TurnRecord::queued_steers.
+    #[serde(skip)]
+    pub(in crate::app::daemon_host::sessions) steers: bool,
     /// Whether the session that sent it registered for the notice of its
     /// turn's end, which the turn owes it after a restart too.
     pub(in crate::app::daemon_host::sessions) owed: bool,
@@ -214,12 +221,16 @@ impl Message {
             text.truncate(end);
             text.push('…');
         }
-        QueuedMessage::new(
+        let listed = QueuedMessage::new(
             self.turn.clone(),
             text,
             attachments,
             self.written_by.clone(),
-        )
+        );
+        match self.steers {
+            true => listed.steering(),
+            false => listed,
+        }
     }
 }
 

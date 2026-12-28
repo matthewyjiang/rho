@@ -429,6 +429,7 @@ impl Sessions {
                 answers: false,
                 unattended: false,
                 kept: false,
+                steers: false,
                 owed: false,
                 sent_ms: unix_ms(),
                 brought: None,

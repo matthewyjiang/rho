@@ -370,6 +370,7 @@ impl rho_protocol::QueueService for Machine {
         let asker = asker_of(&params)?;
         self.sessions()?
             .remove_queued(&params.session, &params.turn, &asker)
+            .await
     }
 
     async fn stop_turn(

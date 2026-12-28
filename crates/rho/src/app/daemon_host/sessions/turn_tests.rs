@@ -59,6 +59,7 @@ fn message(text: &str, author: rho_protocol::PromptAuthor) -> Arc<Message> {
         answers: false,
         unattended: false,
         kept: false,
+        steers: false,
         owed: false,
         sent_ms: unix_ms(),
         brought: None,

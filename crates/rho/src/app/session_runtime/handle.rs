@@ -8,9 +8,11 @@ use rho_protocol::MessageOrigin;
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::{
+    persist::KeptSteer,
     prompt_gate::{CancelCause, PromptGate},
     tree::SavedTree,
 };
+use crate::session::tree::MessageKey;
 
 /// Why [`SessionHandle::steer`] staged nothing, or
 /// [`SessionHandle::retract`] asked nothing.
@@ -103,9 +105,35 @@ impl SessionHandle {
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
         self.gate
-            .steer(input, origin)
+            .steer(input, origin, /*kept*/ None)
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
+    }
+
+    /// [`Self::steer`] with a message of the person's that its host keeps
+    /// until the conversation has it, as `kept` says.
+    pub(crate) fn steer_kept(
+        &self,
+        input: UserInput,
+        kept: KeptSteer,
+    ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
+    {
+        self.gate
+            .steer(input, /*origin*/ None, Some(kept))
+            .ok_or(SteerError::NotRunning)?
+            .map_err(SteerError::from_sdk)
+    }
+
+    /// The run accepted the steer kept under `key` as `id`.
+    pub(crate) fn kept_accepted(&self, key: &MessageKey, id: SteeringId) {
+        self.gate
+            .with_checkpoint(|checkpoint| checkpoint.accept_kept(key, id));
+    }
+
+    /// The steer kept under `key` was withdrawn: no save writes it.
+    pub(crate) fn kept_withdrawn(&self, key: &MessageKey) {
+        self.gate
+            .with_checkpoint(|checkpoint| checkpoint.forget_kept(key));
     }
 
     /// Asks the running prompt's model run to withdraw steer `id`. The

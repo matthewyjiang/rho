@@ -253,9 +253,22 @@ pub struct SessionPromptQuery {
     /// while a turn is under way it is refused with `SessionBusy` all the
     /// same. Keep its text, and say that it can run once the turn ends.
     ///
-    /// NEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.
+    /// [`Self::steer`] says what a major makes of both.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+    /// Have the turn under way read the prompt at its next model request, as
+    /// a [`super::SESSION_STEER`] is, instead of leaving it for a turn of its
+    /// own. Only with [`Self::queue`], and only a person's: the message is in
+    /// the session's queue ([`super::QueuedMessage::steer`]) until the turn
+    /// read it, which shows as a user message with a steer id. A turn that
+    /// ends without reading it leaves it in the queue, before the messages
+    /// sent without this. So does a session that takes no steers, or a prompt
+    /// with a [`super::ContentBlock::Context`] block. A daemon that does not
+    /// name [`super::DaemonFeature::PromptSteers`] ignores it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steer: bool,
     /// As [`super::SessionNewQuery::unattended`], for a session this prompt
     /// reopens. One that is loaded runs as it is, and one another session
     /// prompts follows that session instead.
@@ -297,6 +310,7 @@ impl SessionPromptQuery {
             from: None,
             from_address: None,
             queue: false,
+            steer: false,
             unattended: false,
             for_bot: None,
             frontend: false,
@@ -311,6 +325,16 @@ impl SessionPromptQuery {
         Self {
             queue: true,
             ..self
+        }
+    }
+
+    /// The prompt, kept while the session has a turn under way, which reads
+    /// it as soon as it can ([`Self::steer`]).
+    #[must_use]
+    pub fn steering(self) -> Self {
+        Self {
+            steer: true,
+            ..self.queued()
         }
     }
 

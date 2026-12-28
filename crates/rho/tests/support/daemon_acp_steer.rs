@@ -13,6 +13,7 @@ use super::{
         answer, fake_claude_journal, fake_claude_playing, journaled, new_claude_session,
         next_input, prompt, Part,
     },
+    queue::{keyed, queue_of, send},
     sessions::{settled_job, Follower, Sandbox},
 };
 
@@ -126,6 +127,66 @@ async fn a_session_steers_a_claude_turn_with_an_image_over_acp_v2() {
                     { "type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=" },
                 ]),
             ],
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a message the queue keeps for a Claude Code session's turn under
+// way goes to the agent once: the turn shows it under a steer's id, it leaves
+// the queue then, and no turn of its own follows.
+// Sent again under its key, after a restart too, it answers as read.
+// Kills: a kept message the agent took that runs again once the turn ended,
+// or as its client sends it again.
+// Owner: daemon session queue (`sessions/queue/joins.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_message_joins_a_claude_turn_once() {
+    let sandbox = Sandbox::new();
+    let environment = fake_claude_playing(&sandbox, "session_v2_steer.json");
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = new_claude_session(&sandbox, &client, environment.clone()).await;
+    let (mut live, _) = Follower::attach(&sandbox, &session, Vec::new(), None).await;
+    prompt(&client, &session, "Start.", &environment).await;
+    let mut query = keyed(&sandbox, &session, "Look at this.").steering();
+    query.params.environment = environment;
+    let (_, queued) = send(&client, query.clone()).await;
+    live.read_until(|event| matches!(event, SessionEvent::UserMessage { steer: Some(_), .. }))
+        .await;
+    settled_job(&sandbox, &client, &session).await;
+    let restarted = sandbox
+        .rho("tool-call")
+        .args(["daemon", "restart"])
+        .status()
+        .unwrap();
+    assert!(
+        restarted.success(),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+    let client = sandbox.connect().await;
+    let (_, queued_again) = send(&client, query).await;
+    settled_job(&sandbox, &client, &session).await;
+    let prompted = journaled(
+        &fake_claude_journal(&sandbox),
+        "session/prompt",
+        Part::Param("prompt"),
+    );
+
+    assert_eq!(
+        (
+            (queued, queued_again),
+            prompted,
+            queue_of(&sandbox, &session).await
+        ),
+        (
+            (true, false),
+            vec![
+                serde_json::json!([{ "type": "text", "text": "Start." }]),
+                serde_json::json!([{ "type": "text", "text": "Look at this." }]),
+            ],
+            None,
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

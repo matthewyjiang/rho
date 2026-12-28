@@ -15,6 +15,8 @@ enum Last {
     First {
         began: bool,
     },
+    /// Another message's, which read the first.
+    ReadFirst,
 }
 
 // Covers: whichever moment the last daemon ended at, a message it had
@@ -67,6 +69,14 @@ fn a_new_daemon_goes_on_with_what_the_last_one_left() {
             same_turn: false,
         },
         Case {
+            ended: "by a kill, once the turn under way read it",
+            run_on: false,
+            last: Last::ReadFirst,
+            waits: &["second"],
+            held: true,
+            same_turn: false,
+        },
+        Case {
             ended: "by a restart, in a session no daemon ran since",
             run_on: true,
             last: Last::None,
@@ -84,6 +94,10 @@ fn a_new_daemon_goes_on_with_what_the_last_one_left() {
         let last = match case.last {
             Last::None => None,
             Last::Other => Some(TurnRecord::starting(/*key_digest*/ None)),
+            Last::ReadFirst => Some(TurnRecord {
+                read_queued: vec![first.key.clone()],
+                ..TurnRecord::starting(/*key_digest*/ None)
+            }),
             Last::First { began } => Some(TurnRecord {
                 began,
                 ..TurnRecord::of_prompt(first.turn.clone(), first.key.clone())

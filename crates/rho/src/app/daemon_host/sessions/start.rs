@@ -167,6 +167,7 @@ impl Sessions {
     ) -> Result<SessionPromptAnswer, RpcError> {
         let answers = query.from_frontend();
         let kept = query.queue;
+        let steers = query.steer;
         let from_person = query.from_person();
         let from = query.from;
         let unattended = query.unattended;
@@ -229,6 +230,7 @@ impl Sessions {
             Owner::Person => PromptedBy::Person,
             Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
         };
+        let steers = steers && kept && owner == Owner::Person && prompt.context.is_empty();
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
             self.limit_hooks_to(&parse_session(&params.session)?, &mut with);
@@ -262,6 +264,7 @@ impl Sessions {
             answers,
             unattended,
             kept: kept && !is_for_bot,
+            steers: steers && !is_for_bot,
             owed: key.as_ref().is_some_and(PeerInbox::may_claim),
             sent_ms: unix_ms(),
             brought: Some(Brought {
@@ -341,6 +344,10 @@ impl Sessions {
                 }
                 Entered::Queued { turn, sent_again } => {
                     session.release_wake_for_prompt();
+                    if message.steers {
+                        // The job keeps that it is for the turn under way.
+                        self.jobs.wait_saved(&session.job);
+                    }
                     // Whatever kept it from starting may be over by now.
                     session.look_at_queue();
                     super::line::took_place(&params.session);

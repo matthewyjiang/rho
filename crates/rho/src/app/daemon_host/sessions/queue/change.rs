@@ -1,12 +1,13 @@
 //! Every change to a loaded session's queue, which tells its clients in the
-//! order things happened: a message leaves the list before its turn shows
-//! it, and comes back before that turn's end.
+//! order things happened: a message leaves the list before a turn of its own
+//! shows it, or right after the turn under way does, and comes back before
+//! that turn's end.
 
 use std::{io, sync::Arc};
 
 use rho_protocol::TurnId;
 
-use super::{Message, Owner, Place, Queue};
+use super::{Message, Owner, Place, Queue, ReadUpTo};
 use crate::app::daemon_host::{
     jobs::{JobRecord, JobRegistry, TurnEnd},
     sessions::{LoadedSession, TurnKind, TurnSlot},
@@ -17,7 +18,13 @@ impl LoadedSession {
     /// and what that makes of its activity.
     pub(super) fn change_queue<T>(&self, change: impl FnOnce(&Queue) -> T) -> T {
         let ran_on = self.queue.runs_on();
+        let steers = self.queue.steers();
         let changed = change(&self.queue);
+        // After its file, as an earlier Rho reads only that.
+        let steers_now = self.queue.steers();
+        if steers_now != steers {
+            self.jobs.note_queued_steers(&self.job, steers_now);
+        }
         self.feed.update_queue(|| self.queue.listed());
         self.queue.moved.notify_waiters();
         self.jobs.work_moved(&self.job);
@@ -127,6 +134,7 @@ impl LoadedSession {
         turn: &TurnId,
         end: &TurnEnd,
     ) {
+        self.turn_reads_no_more(ReadUpTo::TheEnd);
         match end {
             // The daemon is ending: the file says what the next one makes
             // of it.

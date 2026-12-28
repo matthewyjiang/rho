@@ -154,8 +154,10 @@ impl Sessions {
             })
     }
 
-    /// Takes message `turn` out of session `session`'s queue for `asker`.
-    pub(in crate::app::daemon_host) fn remove_queued(
+    /// Takes message `turn` out of session `session`'s queue for `asker`,
+    /// and back from the turn that is to read it, once that turn said that it
+    /// has not.
+    pub(in crate::app::daemon_host) async fn remove_queued(
         &self,
         session: &rho_protocol::SessionId,
         turn: &TurnId,
@@ -166,6 +168,13 @@ impl Sessions {
             return Ok(SessionQueueRemoveResponse::new(self.left_queue(&id, turn)));
         };
         let message = queue.read(turn, asker);
+        let _joining = queue.joining.lock().await;
+        if let Some(message) = &message {
+            let session = self.loaded().get(&id).cloned();
+            if let Some(session) = session {
+                session.take_back(message).await?;
+            }
+        }
         let removed = self
             .change_queue_of(&id, &queue, |queue| queue.remove(turn, asker))
             .map_err(|error| {

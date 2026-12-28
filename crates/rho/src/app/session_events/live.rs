@@ -34,7 +34,7 @@ use crate::{
         session_runtime::{context_window, InsertedMessage, SessionEvent, SessionTools},
     },
     display_transcript::DisplayRow,
-    session::tree::ProjectedMessage,
+    session::tree::{MessageKey, ProjectedMessage},
     tools::{mcp::exported_name::McpToolNames, todo::TodoState},
 };
 
@@ -158,6 +158,9 @@ struct Noted {
     content: Vec<ContentBlock>,
     /// Who wrote it, when the person did not.
     origin: Option<MessageOrigin>,
+    /// What its row is saved under, for a steer its host keeps; its saves
+    /// number any other.
+    key: Option<MessageKey>,
 }
 
 impl Noted {
@@ -165,6 +168,7 @@ impl Noted {
         Self {
             content: user_content(input.blocks()),
             origin,
+            key: None,
         }
     }
 }
@@ -489,7 +493,9 @@ impl LiveEvents {
     /// The prompt as the user message the turn saved. Nothing when no
     /// prompt was noted, since the event does not carry the message.
     fn user_message(&mut self, inserted: &InsertedMessage) -> Option<FeedEvent> {
-        let Noted { content, origin } = self.prompt.take()?;
+        let Noted {
+            content, origin, ..
+        } = self.prompt.take()?;
         Some(FeedEvent {
             origin,
             ..FeedEvent::from(WireEvent::UserMessage {

@@ -152,6 +152,10 @@ mod steer_retries;
 mod linked_bot;
 #[path = "support/daemon_queue.rs"]
 mod queue;
+// Unix: the turns block in a shell command.
+#[cfg(unix)]
+#[path = "support/daemon_queue_steers.rs"]
+mod queue_steers;
 
 #[path = "support/git_repo.rs"]
 mod git_repo;

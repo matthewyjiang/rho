@@ -653,6 +653,15 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the CustomOrder feature gate; every daemon keeps the person's order.
     CustomOrder,
+    /// A prompt it keeps can be one for the turn under way to read
+    /// ([`super::SessionPromptQuery::steer`]). An earlier daemon runs such a
+    /// prompt as a turn of its own, so a client that wants it read sooner
+    /// sends [`super::SESSION_STEER`] there, which nothing keeps.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PromptSteers feature gate; every daemon keeps a prompt the turn under way reads.
+    PromptSteers,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]

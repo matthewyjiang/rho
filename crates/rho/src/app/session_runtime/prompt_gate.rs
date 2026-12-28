@@ -8,7 +8,10 @@ use rho_sdk::{
     UserInput,
 };
 
-use super::{origin_stamp::stamp_origin, persist::TurnCheckpoint};
+use super::{
+    origin_stamp::stamp_origin,
+    persist::{KeptSteer, TurnCheckpoint},
+};
 
 /// Carries cancellation for the session's current prompt, and steering for
 /// its model run. A runtime runs one prompt at a time, since its host holds
@@ -207,11 +210,12 @@ impl PromptGate {
     ///
     /// The run gets `input` stamped with the time it arrived, and with the
     /// session that sent it when `origin` names one; the saved transcript
-    /// shows it as sent, marked with `origin`.
+    /// shows it as sent, marked with `origin`, and under the key `kept` names.
     pub(super) fn steer(
         &self,
         input: UserInput,
         origin: Option<MessageOrigin>,
+        kept: Option<KeptSteer>,
     ) -> Option<
         Result<
             impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static,
@@ -223,7 +227,9 @@ impl PromptGate {
                 work.steering.as_ref().map(|steering| {
                     let model =
                         stamp_origin(input.clone(), origin.as_ref()).stamped(MessageTime::now());
-                    steering.checkpoint.record_steer(&model, &input, origin);
+                    steering
+                        .checkpoint
+                        .record_steer(&model, &input, origin, kept);
                     steering.handle.request_steer_retractable(model)
                 })
             }
@@ -255,6 +261,15 @@ impl PromptGate {
             | PromptGateState::Idle
             | PromptGateState::Starting(_)
             | PromptGateState::Closed => None,
+        }
+    }
+
+    /// Has `tell` tell the checkpoint of the current prompt's model run.
+    pub(super) fn with_checkpoint(&self, tell: impl FnOnce(&TurnCheckpoint)) {
+        if let PromptGateState::Active(work) = &self.slot().state {
+            if let Some(steering) = &work.steering {
+                tell(&steering.checkpoint);
+            }
         }
     }
 

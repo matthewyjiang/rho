@@ -21,10 +21,12 @@
 //! but asks more of a session that reports to it.
 //! Either is held to the mode its sender's grant allows ([`super::mode_cap`]).
 
+use std::sync::Arc;
+
 use rho_protocol::{
     ContentBlock, ErrorCode, IdempotencyKey, MessageOrigin, PromptedBy, RpcError,
     SessionCapability, SessionSteerQuery, SessionSteerResponse, SessionUnsteerParams,
-    SessionUnsteerResponse, TurnId, UnsteerOutcome,
+    SessionUnsteerResponse, SteerId, TurnId, UnsteerOutcome,
 };
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
@@ -33,9 +35,11 @@ use super::{
         jobs::{PersonWaits, SentSteer, SessionJob},
         wire::session_to_wire,
     },
-    acp_steer::{AcpSteerError, STEER_SLOTS},
+    acp_steer::{AcpSteerError, Undelivered, STEER_SLOTS},
     marks::Sender,
     mode_cap,
+    prompt_keys::row_key,
+    queue::Message,
     reopen::parse_session,
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
@@ -45,9 +49,10 @@ use crate::{
     app::{
         bot::BotSession,
         mesh::addressed::Addressed,
-        prompt_content::steer_input,
-        session_events::steer_to_wire,
-        session_runtime::{stamp_origin, SteerError},
+        peer_sessions::Receipt,
+        prompt_content::{steer_input, Prompt},
+        session_events::{steer_to_wire, user_message_id},
+        session_runtime::{stamp_origin, KeptSteer, SteerError},
     },
     caller_context::ModeCap,
     cli_runtime::CliPrompt,
@@ -223,38 +228,94 @@ impl Sessions {
             return Err(not_steerable());
         };
         session.require(SessionCapability::Steer)?;
-        match session.runtime {
+        let outcome = session.withdraw_steer(&params.id).await?;
+        Ok(SessionUnsteerResponse { outcome })
+    }
+}
+
+impl LoadedSession {
+    /// Withdraws steer `id` if the running turn has not applied it yet, and
+    /// says what became of it.
+    pub(super) async fn withdraw_steer(&self, id: &SteerId) -> Result<UnsteerOutcome, RpcError> {
+        match self.runtime {
             AgentRuntime::Rho => {}
             AgentRuntime::ClaudeCli
             | AgentRuntime::Antigravity
             | AgentRuntime::Devin
-            | AgentRuntime::Kiro => {
-                let outcome = session
-                    .acp_steers
-                    .unsteer(&params.id)
-                    .map_err(acp_refused)?;
-                return Ok(SessionUnsteerResponse { outcome });
-            }
+            | AgentRuntime::Kiro => return self.acp_steers.unsteer(id).map_err(acp_refused),
         }
-        let id = SteeringId::from_string(params.id.as_str())
+        let id = SteeringId::from_string(id.as_str())
             .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "not a steer id"))?;
-        let retraction = session
+        let retraction = self
             .handle
             .retract(id.clone())
             .map_err(|error| refused(error, "withdraw the steer"))?;
         let retraction = retraction
             .await
             .map_err(|error| refused(SteerError::from_sdk(error), "withdraw the steer"))?;
-        let outcome = match retraction {
+        Ok(match retraction {
             SteeringRetraction::Retracted => {
-                session.live().withdrawn(&id);
+                self.live().withdrawn(&id);
                 UnsteerOutcome::Withdrawn
             }
             SteeringRetraction::Delivered => UnsteerOutcome::Delivered,
             SteeringRetraction::AlreadyApplied => UnsteerOutcome::Applied,
             SteeringRetraction::NotFound => UnsteerOutcome::NotFound,
+        })
+    }
+
+    /// Stages `message`, which waits in the queue, for the turn under way to
+    /// read, unless none is or it is not `turn`.
+    pub(super) async fn stage_queued(
+        self: &Arc<Self>,
+        message: &Message,
+        turn: &TurnId,
+    ) -> Result<(), RpcError> {
+        self.require(SessionCapability::Steer)?;
+        let input = Prompt::parse(&message.content)
+            .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?
+            .person;
+        let staging = Staging {
+            expected: Some(turn),
+            cap: None,
+            by_person: true,
         };
-        Ok(SessionUnsteerResponse { outcome })
+        match self.runtime {
+            AgentRuntime::Rho => {}
+            AgentRuntime::ClaudeCli
+            | AgentRuntime::Antigravity
+            | AgentRuntime::Devin
+            | AgentRuntime::Kiro => {
+                let staged = |id: &SteerId| self.queue_staged(&message.turn, id);
+                let undelivered = Undelivered::StaysQueued;
+                return stage_acp(self, input, None, staging, undelivered, staged).map(|_| ());
+            }
+        }
+        let key = row_key(&message.key, turn);
+        let session = Arc::downgrade(self);
+        let (read, by) = (message.turn.clone(), turn.clone());
+        let shown_as = user_message_id(&key);
+        let kept = KeptSteer {
+            key: key.clone(),
+            saved: Receipt::new(move || {
+                if let Some(session) = session.upgrade() {
+                    session.queued_was_read(&read, &by, shown_as.clone());
+                }
+            }),
+        };
+        let (receipt, _) = staging.enqueue(self, || {
+            self.handle
+                .steer_kept(input.clone(), kept)
+                .map_err(|error| refused(error, "steer session"))
+        })?;
+        let id = receipt
+            .await
+            .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
+        // First, so the turn can name the message as it shows it.
+        self.queue_staged(&message.turn, &steer_to_wire(&id));
+        self.handle.kept_accepted(&key, id.clone());
+        self.live().kept_steered(id, &input, key);
+        Ok(())
     }
 }
 
@@ -276,22 +337,8 @@ async fn stage(
         | AgentRuntime::Antigravity
         | AgentRuntime::Devin
         | AgentRuntime::Kiro => {
-            let prompt = |input: &UserInput| {
-                CliPrompt::from_user_input(input)
-                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
-            };
-            let shown = prompt(&input)?.to_wire_blocks();
-            let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
-            let (id, turn) = staging.enqueue(session, || {
-                session
-                    .acp_steers
-                    .steer(content, shown)
-                    .map_err(acp_refused)
-            })?;
-            return Ok(Staged {
-                steer: SessionSteerResponse { id },
-                turn,
-            });
+            let undelivered = Undelivered::SendAgain;
+            return stage_acp(session, input, written_by, staging, undelivered, |_| {});
         }
     }
     let (receipt, turn) = staging.enqueue(session, || {
@@ -308,6 +355,36 @@ async fn stage(
         steer: SessionSteerResponse {
             id: steer_to_wire(&id),
         },
+        turn,
+    })
+}
+
+/// [`stage`] for a session an agent of another runtime runs. `staged` hears
+/// the steer's id before the turn can show it.
+fn stage_acp(
+    session: &LoadedSession,
+    input: UserInput,
+    written_by: Option<MessageOrigin>,
+    staging: Staging<'_>,
+    undelivered: Undelivered,
+    staged: impl FnOnce(&SteerId),
+) -> Result<Staged, RpcError> {
+    let prompt = |input: &UserInput| {
+        CliPrompt::from_user_input(input)
+            .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
+    };
+    let shown = prompt(&input)?.to_wire_blocks();
+    let content = prompt(&stamp_origin(input, written_by.as_ref()))?;
+    let (id, turn) = staging.enqueue(session, || {
+        let id = session
+            .acp_steers
+            .steer(content, shown, undelivered)
+            .map_err(acp_refused)?;
+        staged(&id);
+        Ok(id)
+    })?;
+    Ok(Staged {
+        steer: SessionSteerResponse { id },
         turn,
     })
 }

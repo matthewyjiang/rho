@@ -13,13 +13,27 @@ use super::sessions::{settled_job, Sandbox, DEADLINE};
 
 /// Sends `session` the message `text` under itself as its key, to be kept
 /// while a turn is under way: its turn, and whether it waits in the queue.
-async fn queue(
+pub(super) async fn queue(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
     text: &str,
 ) -> (TurnId, bool) {
-    let query = SessionPromptQuery::new(SessionPromptParams {
+    send(client, keyed(sandbox, session, text).queued()).await
+}
+
+/// Sends `query`: its turn, and whether it waits in the queue.
+pub(super) async fn send(client: &Client, query: SessionPromptQuery) -> (TurnId, bool) {
+    let answer = client
+        .request::<SessionPromptQueried>(&query)
+        .await
+        .unwrap();
+    (answer.response.turn, answer.queued)
+}
+
+/// The prompt `text` of `session`, under itself as its key.
+pub(super) fn keyed(sandbox: &Sandbox, session: &SessionId, text: &str) -> SessionPromptQuery {
+    SessionPromptQuery::new(SessionPromptParams {
         author: rho_protocol::PromptAuthor::Person,
         session: session.clone(),
         content: vec![ContentBlock::Text { text: text.into() }],
@@ -27,17 +41,15 @@ async fn queue(
         environment: sandbox.client_environment(),
         idempotency_key: Some(IdempotencyKey::new(text)),
         grant: None,
-    });
-    let answer = client
-        .request::<SessionPromptQueried>(&query.queued())
-        .await
-        .unwrap();
-    (answer.response.turn, answer.queued)
+    })
 }
 
 /// What a client that attaches to `session` now is told: its queue, and the
 /// text of each user message of its conversation.
-async fn attached(sandbox: &Sandbox, session: &SessionId) -> (Option<SessionQueue>, Vec<String>) {
+pub(super) async fn attached(
+    sandbox: &Sandbox,
+    session: &SessionId,
+) -> (Option<SessionQueue>, Vec<String>) {
     let (queue, events, _) = follow(sandbox, session, |attach| attach).await;
     let blocks = events.into_iter().flat_map(|event| match event {
         SessionEvent::UserMessage { content, .. } => content,
@@ -85,7 +97,7 @@ async fn follow(
     (answer.queue, events, (client, notifications))
 }
 
-async fn queue_of(sandbox: &Sandbox, session: &SessionId) -> Option<SessionQueue> {
+pub(super) async fn queue_of(sandbox: &Sandbox, session: &SessionId) -> Option<SessionQueue> {
     attached(sandbox, session).await.0
 }
 
@@ -109,7 +121,7 @@ fn held(messages: &[(&TurnId, &str)]) -> Option<SessionQueue> {
 
 /// The text of each user message of `session`'s conversation, once the last
 /// is `last` and its turn ended.
-async fn texts_up_to(
+pub(super) async fn texts_up_to(
     sandbox: &Sandbox,
     client: &Client,
     session: &SessionId,
