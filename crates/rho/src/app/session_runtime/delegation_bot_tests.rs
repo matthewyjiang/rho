@@ -60,14 +60,16 @@ fn answering(session: &Session, bot: BotSession) -> Delegation {
 // Owner: session runtime
 #[tokio::test]
 async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
-    for (place, did, requests) in [
-        (BotPlace::Chat, Did::Nothing, Err(1)),
-        (BotPlace::Chat, Did::Posted, Ok(1)),
-        (CHANNEL.place(), Did::Nothing, Err(1)),
-        (CHANNEL.place(), Did::Posted, Ok(1)),
-        (CHANNEL.place(), Did::Reacted, Ok(1)),
+    for (place, by_owner, did, requests) in [
+        (BotPlace::Chat, true, Did::Nothing, Err(1)),
+        (BotPlace::Chat, true, Did::Posted, Ok(1)),
+        // Nobody waits for an answer.
+        (BotPlace::Chat, false, Did::Nothing, Ok(1)),
+        (CHANNEL.place(), false, Did::Nothing, Err(1)),
+        (CHANNEL.place(), false, Did::Posted, Ok(1)),
+        (CHANNEL.place(), false, Did::Reacted, Ok(1)),
         // Whoever asked has no answer yet, so it is reminded once.
-        (CHANNEL.place(), Did::AskedForWork, Ok(2)),
+        (CHANNEL.place(), false, Did::AskedForWork, Ok(2)),
     ] {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
@@ -96,6 +98,9 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
             assert!(bots.take_ask(CHANNEL, &ask, session.id().as_str()).unwrap());
         }
         bot.turn_began(Asker::At(ask));
+        if let (BotSession::Chat(chat), true) = (&bot, by_owner) {
+            chat.owner_joined();
+        }
         match (&bot, did) {
             (_, Did::Nothing) => {}
             (BotSession::Chat(chat), _) => chat.say("Done.").unwrap(),
@@ -125,7 +130,7 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
         let ended = run.outcome().await.is_ok();
         let made = provider.recorded_requests().len();
         let got = if ended { Ok(made) } else { Err(made) };
-        assert_eq!(got, requests, "{place:?}, {did:?}");
+        assert_eq!(got, requests, "{place:?}, by owner: {by_owner}, {did:?}");
     }
 }
 
@@ -147,6 +152,10 @@ async fn a_reminder_refused_for_a_steer_is_given_once() {
     let session = runtime.session(SessionOptions::new()).await.unwrap();
     let bot = bots.session_in(BotPlace::Chat, session.id());
     bot.turn_began(Asker::Owner);
+    let BotSession::Chat(chat) = &bot else {
+        unreachable!("the chat's place")
+    };
+    chat.owner_joined();
     let mut host = answering(&session, bot);
     let mut run = session.start(UserInput::text("look")).await.unwrap();
     let request = loop {

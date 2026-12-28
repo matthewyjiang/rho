@@ -1,17 +1,17 @@
 //! A person's client of the sessions under test, on a real connection:
-//! only the server says who sent a prompt.
+//! only the server says who sent a prompt or a steer.
 
 use std::sync::Arc;
 
 use rho_protocol::{
     self as wire, BuildId, Client, ClientHello, ClientInfo, DaemonInfo, DaemonStatus, RestartCost,
     RpcError, Service, SessionConfigureParams, SessionConfigureResponse, SessionPromptAnswer,
-    SessionPromptQuery, SettingsService,
+    SessionPromptQuery, SessionSteerQuery, SessionSteerResponse, SettingsService,
 };
 
 use super::Sessions;
 
-/// Serves prompts and changes as the daemon does, from `Sessions`, which
+/// Serves prompts, steers and changes as the daemon does, from `Sessions`, which
 /// lines them up.
 struct Serving(Arc<Sessions>);
 
@@ -54,6 +54,13 @@ impl Service for Serving {
         params: SessionConfigureParams,
     ) -> Result<SessionConfigureResponse, RpcError> {
         self.0.configure(params).await
+    }
+
+    async fn steer_session_query(
+        &self,
+        query: SessionSteerQuery,
+    ) -> Result<SessionSteerResponse, RpcError> {
+        self.0.steer(query).await
     }
 
     fn session_order(&self) -> &impl wire::SessionOrder {
