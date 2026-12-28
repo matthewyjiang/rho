@@ -1,6 +1,7 @@
 use crate::app::bot::{
     approval_ask,
     approvals::Ended,
+    discord::gateway::Event,
     handoff::MOST_HANDED,
     session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
@@ -11,7 +12,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{BotLevel, DiscordMessage, MessageOrigin, SessionId};
 use serde_json::{json, Value};
 
-// Covers: malformed targets, bots, history and stale decisions borrowing a human's work access.
+// Covers: malformed targets, accounts that may only ask, history and stale decisions borrowing
+// another's work access.
 // Owner: the real channel tool host and bot authorization record
 #[tokio::test]
 async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
@@ -40,9 +42,7 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     assert!(propose().await.is_err());
     let lead = SessionId::new("local");
     bots.set_lead(CHANNEL, Some(lead.clone())).unwrap();
-    bots.set_level(CHANNEL, ROBOT, BotLevel::Work)
-        .await
-        .unwrap();
+    bots.set_level(CHANNEL, ROBOT, BotLevel::Ask).await.unwrap();
     begin(203, ROBOT);
     assert!(propose().await.is_err());
     begin(204, JOHN);
@@ -113,6 +113,50 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     let reopened = fake.bots();
     assert!(reopened.open_approvals().is_empty());
     assert_eq!(reopened.lead(CHANNEL).unwrap(), Some(lead));
+}
+
+// Covers: a live @ refused for its form or for being a bot's, though its account may
+// start work, or a quoted @ taken for a request
+// Owner: the channel's tool and the bot's record
+#[tokio::test]
+async fn a_live_mention_may_be_a_reply_have_a_file_or_come_from_a_bot() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+    bots.set_lead(CHANNEL, Some(SessionId::new("local")))
+        .unwrap();
+    for who in [JOHN, ROBOT] {
+        bots.set_level(CHANNEL, who, BotLevel::Work).await.unwrap();
+    }
+    let reply = |mut event: Event| {
+        let Event::Message { message, .. } = &mut event else {
+            panic!("no message")
+        };
+        message["type"] = json!(19);
+        // Discord adds whom it replies to, here the bot.
+        message["mentions"] = json!([{ "id": BOT, "username": "matt-rho" }]);
+        message["referenced_message"] = json!({
+            "id": "202", "type": 0, "author": { "id": BOT, "username": "matt-rho", "bot": true },
+            "content": format!("<@{BOT}> ask the lead"),
+        });
+        event
+    };
+    for (what, event) in [
+        ("a reply", reply(fake.at(203, JOHN, CHANNEL))),
+        (
+            "with a file",
+            fake.with_picture(fake.at(204, JOHN, CHANNEL), "/a.png"),
+        ),
+        ("a bot's", fake.at(205, ROBOT, CHANNEL)),
+    ] {
+        session.turn_began(Asker::At(fake.turn_on(&bots, event, "session")));
+        let arguments = json!({"target":"lead", "task":"check the shipment"});
+        let proposed = call(&host, "start_work", arguments).await;
+        assert!(proposed.is_ok(), "{what}: {proposed:?}");
+        bots.turn_was(CHANNEL, TurnWas::Finished);
+    }
+    bots.hear(reply(fake.wrote(206, JOHN, CHANNEL, "thanks")));
+    assert_eq!(bots.next_ask(CHANNEL).unwrap(), None);
 }
 
 // Covers: a refused message to the lead that hides which requirement failed, so

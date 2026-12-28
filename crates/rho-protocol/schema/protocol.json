@@ -2973,7 +2973,7 @@
           "description": "What the session may do without asking."
         },
         "request": {
-          "description": "The original human message, quoted for display on newer daemons.",
+          "description": "The original message, quoted for display on newer daemons.",
           "type": [
             "string",
             "null"
