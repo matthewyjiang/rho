@@ -3,6 +3,7 @@
 //! daemon's stop ends the processes its sessions started, as closing a
 //! session ends them in every rho host (#1661).
 
+pub(super) use rho_tui_pty::process_is_running as running;
 use std::path::Path;
 
 use pretty_assertions::assert_eq;
@@ -44,22 +45,6 @@ fn recorded_pid(workspace: &Path, file: &str) -> Option<libc::pid_t> {
         .trim()
         .parse()
         .ok()
-}
-
-/// Whether process `pid` still runs. A killed grandchild is reparented, and
-/// a container's PID 1 may never reap it, so on Linux a zombie counts as
-/// ended, as in `process_tree::process_is_running`, which tests outside
-/// the crate cannot call.
-pub(super) fn running(pid: libc::pid_t) -> bool {
-    // SAFETY: `kill` takes plain integers; signal 0 checks that `pid`
-    // exists without sending anything.
-    let exists = unsafe { libc::kill(pid, 0) } == 0;
-    exists
-        && (!cfg!(target_os = "linux")
-            || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-                stat.rsplit_once(") ")
-                    .is_none_or(|(_, fields)| !fields.starts_with("Z "))
-            }))
 }
 
 /// Kills the process groups of the sleepers still running when dropped, so
