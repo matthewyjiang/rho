@@ -33,6 +33,7 @@ use std::{
 };
 
 use rho_protocol::SessionWorktree;
+use rho_sdk::CancellationToken;
 
 use crate::process_tree::supervised_output;
 
@@ -230,7 +231,7 @@ pub(crate) enum WorktreeError {
     #[error("it runs {0}, which only the repository's own git settings name, and rho doesn't start that by itself")]
     FetchNeedsPrograms(String),
     /// The daemon began to stop before every worktree was added.
-    #[error("the daemon is stopping, so the rest of the worktrees were not added")]
+    #[error("the daemon is stopping, so no worktree was added")]
     Stopping,
     /// The daemon answered a request for a worktree without one, as a
     /// daemon of a build before session worktrees does: it ignores the
@@ -274,6 +275,19 @@ pub(crate) async fn add(
     start: Start,
     allowed: Allowed,
 ) -> Result<Added, WorktreeError> {
+    let never = CancellationToken::new();
+    add_unless(root, workspace, start, allowed, &never).await
+}
+
+/// [`add`], unless the daemon is `stopping` before the checkout starts: a
+/// fetch ends then, but a checkout that runs finishes.
+pub(crate) async fn add_unless(
+    root: &Path,
+    workspace: &Path,
+    start: Start,
+    allowed: Allowed,
+    stopping: &CancellationToken,
+) -> Result<Added, WorktreeError> {
     let toplevel = repository::toplevel(workspace).await?;
     let name = new_name(&toplevel);
     let branch = format!("rho/{name}");
@@ -288,7 +302,11 @@ pub(crate) async fn add(
     let opening = opening(&path);
     let programs = allowed.in_checkout(&toplevel).await;
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
-    let (started, commit) = start_by(&toplevel, start, deadline, programs).await;
+    let (started, commit) = tokio::select! {
+        biased;
+        () = stopping.cancelled() => return Err(WorktreeError::Stopping),
+        start = start_by(&toplevel, start, deadline, programs) => start,
+    };
     // Fails where something is, so undoing removes no folder it did not make.
     std::fs::create_dir(&path).map_err(|error| WorktreeError::Io {
         path: path.clone(),
