@@ -4,15 +4,16 @@
 
 use std::sync::{Arc, OnceLock};
 
+use rho_protocol::{display::NotificationAnswer, Resolution};
 use rho_sdk::{
     tool::{
         OperationKind, Tool as SdkTool, ToolContext as SdkToolContext, ToolError as SdkToolError,
         ToolErrorKind, ToolFuture, ToolInvocation, ToolMetadata, ToolOutput, ToolSecurity,
     },
-    HostChoice, HostInputRequest, HostInputResponse, HostQuestion, SelectionMode,
+    HostChoice, HostInputRequest, HostInputResponse, HostInputSource, HostQuestion, SelectionMode,
 };
 
-use crate::app::self_questions::{Form, SelfQuestions};
+use crate::app::self_questions::{Form, FormAnswers, SelfQuestions};
 
 /// Where a session's `questionnaire` asks without waiting, once its host
 /// binds it (see `AppToolSet::bind_self_questions`). Cheap to clone; clones
@@ -102,6 +103,56 @@ pub(crate) fn answer_content(response: &HostInputResponse) -> String {
         answers,
         response.source(),
     ))
+}
+
+/// What `content`, the [`answer_content`] of `request`, answers. Read from
+/// the text because it is all a session's job saves of an answer.
+pub(crate) fn form_answers(request: &HostInputRequest, content: &str) -> FormAnswers {
+    let Ok(response) = serde_json::from_str::<crate::questionnaire::QuestionnaireResponse>(content)
+    else {
+        return FormAnswers::default();
+    };
+    let resolution = match response.source {
+        HostInputSource::User => None,
+        HostInputSource::TimeoutFallback => Some(Resolution::TimedOut),
+        HostInputSource::Session => Some(Resolution::AnsweredBySession),
+        // `Agent`, and any source a newer SDK adds: not the person.
+        _ => Some(Resolution::AnsweredByAgent),
+    };
+    let answers: Vec<_> = request
+        .questions()
+        .iter()
+        .filter_map(|question| {
+            let given = response
+                .answers
+                .iter()
+                .find(|given| given.id == question.id())?;
+            let values = match &given.answer {
+                serde_json::Value::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            };
+            let replies: Vec<&str> = values
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(|value| {
+                    let mut choices = question.choices().iter();
+                    let chosen = choices.find(|choice| choice.value() == value);
+                    chosen.map_or(value, HostChoice::label)
+                })
+                .collect();
+            (!replies.is_empty()).then(|| {
+                NotificationAnswer::new(Some(question.prompt().into()), replies.join(", "))
+            })
+        })
+        .collect();
+    if answers.is_empty() {
+        return FormAnswers::default();
+    }
+    FormAnswers {
+        answers,
+        resolution,
+    }
 }
 
 /// What a session that asks without waiting reads back as it asks.

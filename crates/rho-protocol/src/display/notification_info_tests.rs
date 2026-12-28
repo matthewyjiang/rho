@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::methods::{PullRequestId, SessionId};
+use crate::methods::{PullRequestId, Resolution, SessionId};
 
 fn pull_request() -> NotificationSubject {
     NotificationSubject::PullRequest {
@@ -13,8 +13,9 @@ fn pull_request() -> NotificationSubject {
 
 // Covers: a card's typed side keeps the wire form clients build chips and
 // timeline rows from: snake_case values, each subject tagged by `kind`, each
-// item with its own urgency and tone, which may differ from the card's, and a
-// subagent's absent session left out; it reads back as written.
+// item with its own urgency and tone, which may differ from the card's, a
+// subagent's absent session left out, and each answer's reply apart from its
+// question, if it has one; it reads back as written.
 // Owner: protocol wire contract.
 #[test]
 fn notification_info_wire_form() {
@@ -135,6 +136,30 @@ fn notification_info_wire_form() {
                     "subject": {"kind": "session", "id": "s2"},
                     "text": "done",
                 }],
+            }),
+        ),
+        (
+            NotificationInfo::new(
+                NotificationId::new("card-4"),
+                NotificationUrgency::Routine,
+                NotificationSubject::Answer,
+                vec![],
+            )
+            .with_answers(vec![
+                NotificationAnswer::new(Some("Which store?".into()), "File"),
+                NotificationAnswer::new(None, "Email me"),
+            ])
+            .with_resolution(Some(Resolution::AnsweredBySession)),
+            json!({
+                "id": "card-4",
+                "urgency": "routine",
+                "subject": {"kind": "answer"},
+                "items": [],
+                "answers": [
+                    {"question": "Which store?", "reply": "File"},
+                    {"reply": "Email me"},
+                ],
+                "resolution": "answered_by_session",
             }),
         ),
     ];

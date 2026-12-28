@@ -21,9 +21,12 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rho_protocol::display::{
-    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
-    NotificationSubject, NotificationTone, NotificationVisibility,
+use rho_protocol::{
+    display::{
+        NotificationAnswer, NotificationCard, NotificationDelivery, NotificationOutcome,
+        NotificationPreview, NotificationSubject, NotificationTone, NotificationVisibility,
+    },
+    Resolution,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, Notify};
@@ -144,6 +147,16 @@ struct State {
     open: usize,
 }
 
+/// A form's answers as a client shows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FormAnswers {
+    /// Each question answered, with the reply in the words the form showed;
+    /// empty when nobody answered.
+    pub(crate) answers: Vec<NotificationAnswer>,
+    /// Who or what gave them, when no person did.
+    pub(crate) resolution: Option<Resolution>,
+}
+
 /// One answer, as the model reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Answer {
@@ -151,6 +164,8 @@ pub(crate) struct Answer {
     pub(crate) title: String,
     /// The answer, as the `questionnaire` tool reads one back.
     pub(crate) content: String,
+    /// The same for a client: each question with its reply.
+    pub(crate) given: FormAnswers,
 }
 
 impl Answer {
@@ -176,6 +191,7 @@ impl Answer {
             NotificationSubject::Answer,
             NotificationOutcome::Completed,
         )
+        .with_answers(self.given.answers.clone(), self.given.resolution)
     }
 }
 
@@ -264,7 +280,7 @@ impl AnswerBatch {
     /// What the model reads of the answers.
     pub(crate) fn prompt(&self) -> String {
         self.answers()
-            .map(|Answer { title, content }| {
+            .map(|Answer { title, content, .. }| {
                 format!("The answer to the question you asked, \"{title}\":\n\n{content}")
             })
             .collect::<Vec<_>>()

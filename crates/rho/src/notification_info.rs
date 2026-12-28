@@ -4,9 +4,12 @@
 //! subjects, outcomes and tones; the urgency an outcome carries is decided
 //! here once, so every source reads the same way.
 
-use rho_protocol::display::{
-    NotificationCard, NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
-    NotificationSubject, NotificationTone, NotificationUrgency,
+use rho_protocol::{
+    display::{
+        NotificationAnswer, NotificationCard, NotificationId, NotificationInfo, NotificationItem,
+        NotificationOutcome, NotificationSubject, NotificationTone, NotificationUrgency,
+    },
+    Resolution,
 };
 
 use crate::display_transcript::NotificationRow;
@@ -41,6 +44,19 @@ impl NotificationRow {
     ) -> Self {
         let item = notification_item(outcome, card.tone, subject.clone(), card.title.clone());
         Self::typed(card, subject, vec![item])
+    }
+
+    /// The same row, whose typed side tells of `answers`, and of who gave
+    /// them if no person did.
+    pub(crate) fn with_answers(
+        mut self,
+        answers: Vec<NotificationAnswer>,
+        resolution: Option<Resolution>,
+    ) -> Self {
+        self.info = self
+            .info
+            .map(|info| info.with_answers(answers).with_resolution(resolution));
+        self
     }
 }
 
