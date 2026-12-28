@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -98,8 +96,8 @@ fn check_command_names_what_the_lookups_found() {
         latest_version: "3.1.1".into(),
         current_version: current.into(),
     };
-    let found = |cargo_root: Option<&str>, mise_tool: Result<&str, &str>| Lookups::Found {
-        cargo_root: cargo_root.map(PathBuf::from),
+    let found = |mise_tool: Result<&str, &str>| Lookups::Found {
+        cargo_root: None,
         mise_tool: mise_tool.map(str::to_owned).map_err(str::to_owned),
         scoop_root: None,
     };
@@ -107,38 +105,23 @@ fn check_command_names_what_the_lookups_found() {
     let cases = [
         (
             update("3.1.0"),
-            InstallMethod::Cargo,
-            found(Some("/opt/cargo"), not_found),
-            Some(Some(if cfg!(windows) {
-                "irm https://matthewyjiang.github.io/rho/install.ps1 | iex; if ($?) { cargo uninstall --root /opt/cargo rho-coding-agent }"
-            } else {
-                "curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh && ~/.local/bin/rho --version && cargo uninstall --root /opt/cargo rho-coding-agent"
-            })),
-        ),
-        (
-            update("3.1.0"),
             InstallMethod::Mise,
-            found(None, Ok("rho")),
+            found(Ok("rho")),
             Some(Some("mise upgrade --global rho")),
         ),
         (
             update("3.1.0"),
             InstallMethod::Mise,
-            found(None, Ok("cargo:rho-coding-agent")),
+            found(Ok("cargo:rho-coding-agent")),
             None,
         ),
         (
             update("3.1.1"),
             InstallMethod::Mise,
-            found(None, not_found),
+            found(not_found),
             Some(None),
         ),
-        (
-            update("3.1.0"),
-            InstallMethod::Mise,
-            found(None, not_found),
-            None,
-        ),
+        (update("3.1.0"), InstallMethod::Mise, found(not_found), None),
     ];
     for (update, method, lookups, expected) in cases {
         let command = UpdateCheck::new(update, method, By::Daemon(ScoopFolder::Free), &lookups)

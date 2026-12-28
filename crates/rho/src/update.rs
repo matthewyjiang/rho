@@ -204,7 +204,11 @@ impl InstallMethod {
     /// [`Self::update_command`], naming what `lookups` found.
     fn update_command_in(self, git_ref: &str, lookups: &Lookups) -> anyhow::Result<String> {
         Ok(match self {
-            Self::Cargo => cargo_update_command_display(git_ref, lookups.cargo_root()),
+            Self::Cargo if self.leaves_cargo() => leave_cargo_command_display(
+                lookups.cargo_root().as_deref(),
+                rho_is_where_the_installer_writes(),
+            ),
+            Self::Cargo => cargo_build_command_display(git_ref, lookups.cargo_root().as_deref()),
             Self::Mise => mise_update_command_display(lookups.mise_tool()?),
             Self::Pacman => pacman_update_command_display(),
             Self::Dnf => dnf_update_command_display(),
@@ -268,7 +272,7 @@ impl Printed {
                 "new versions of rho no longer come through crates.io, so Cargo can't update it. This PowerShell command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay."
             }
             Self::LeavesCargo => {
-                "new versions of rho no longer come through crates.io, so Cargo can't update it. This command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay."
+                "new versions of rho no longer come through crates.io, so Cargo can't update it. This command switches to rho's installer and then removes Cargo's rho; your settings, logins and sessions stay. A running daemon stays on the old rho until you run `rho daemon restart`, which interrupts work in progress; if you turned on `rho daemon service`, run `rho daemon service on` first."
             }
             Self::NoShellOnWindows => {
                 "automatic updates are disabled on Windows to avoid launching background shells that can trigger security software."
@@ -378,8 +382,13 @@ impl Lookups {
             })?,
         };
         if tool == MISE_CRATES_IO_TOOL {
+            let instead = if lookup::ARCHIVE.is_some() {
+                format!("Switch to rho's GitHub releases: mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]' && mise unuse -g {tool}")
+            } else {
+                "Build it from source: https://matthewyjiang.github.io/rho/installation#build-from-source".to_owned()
+            };
             anyhow::bail!(
-                "new versions of rho no longer come through crates.io, so mise can't update {tool}. Switch to rho's GitHub releases: mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]' && mise unuse -g {tool}"
+                "new versions of rho no longer come through crates.io, so mise can't update {tool}. {instead}"
             );
         }
         Ok(tool)
@@ -412,8 +421,8 @@ enum Plan {
 
 impl Plan {
     /// `latest` is the release when one is newer, or why it could not be
-    /// looked up. Only the in-place update fails without it: a command
-    /// goes on, pinned to `main`, which `report` hears.
+    /// looked up. The in-place update and a build with Cargo fail without
+    /// it: another command goes on, pinned to `main`, which `report` hears.
     fn new(
         method: InstallMethod,
         by: By,
@@ -432,6 +441,14 @@ impl Plan {
             }
         };
         Ok(match method.updater(by) {
+            // It builds a release's tag, and `main` is none.
+            Updater::Command if method == InstallMethod::Cargo => Self::Run {
+                git_ref: install_script_ref(
+                    latest
+                        .context("could not check the latest rho release")?
+                        .latest_tag,
+                ),
+            },
             Updater::Command => Self::Run {
                 git_ref: git_ref(latest),
             },
@@ -531,6 +548,8 @@ pub async fn run_update(current_version: &str) -> anyhow::Result<()> {
             println!("{}", why.why());
             println!("copy and run this command yourself to update:");
             println!("{}", method.update_command(&git_ref)?);
+            // Nothing is installed yet for the daemon to follow.
+            return Ok(());
         }
         Plan::InPlace(update) => update_in_place(method, &update, &mut terminal).await?,
     }
@@ -647,35 +666,47 @@ fn update_command(
     })
 }
 
-/// The command for rho in the Cargo root `root`, or in Cargo's default one:
-/// the switch to the installer where that has a rho for this machine
-/// ([`InstallMethod::leaves_cargo`]), else a build of the release `tag`.
-fn cargo_update_command_display(tag: &str, root: Option<PathBuf>) -> String {
-    let in_root = root
-        .as_deref()
-        .map(|root| format!(" --root {}", shell_quote_path(root)))
-        .unwrap_or_default();
-    if !InstallMethod::Cargo.leaves_cargo() {
-        return format!(
-            "cargo install --git {REPOSITORY} --tag {tag} --locked{in_root} {CRATE_NAME}"
-        );
-    }
-    let uninstall = format!("cargo uninstall{in_root} {CRATE_NAME}");
+/// Whether the running rho is in `~/.local/bin`, or a link leads from there
+/// to its directory, so the installer replaces it.
+fn rho_is_where_the_installer_writes() -> bool {
+    let real = |dir: PathBuf| std::fs::canonicalize(dir).ok();
+    let installer = crate::paths::home_dir().and_then(|home| real(home.join(".local/bin")));
+    installer.is_some() && installer == current_exe_parent().and_then(real)
+}
+
+/// The command that replaces the rho in the Cargo root `root`, or in Cargo's
+/// default one, with the installer's ([`InstallMethod::leaves_cargo`]).
+/// `same_directory` is [`rho_is_where_the_installer_writes`].
+fn leave_cargo_command_display(root: Option<&Path>, same_directory: bool) -> String {
+    let uninstall = format!("cargo uninstall{} {CRATE_NAME}", cargo_root_flag(root));
     if cfg!(windows) {
         return format!(
             "irm https://matthewyjiang.github.io/rho/install.ps1 | iex; if ($?) {{ {uninstall} }}"
         );
     }
-    let install = "curl -fsSL https://matthewyjiang.github.io/rho/install.sh | sh";
-    // Where the installer puts rho. In a Cargo root there, `cargo uninstall`
-    // would remove the new rho, so it goes first.
-    let installs_into =
-        crate::paths::home_dir().and_then(|home| std::fs::canonicalize(home.join(".local")).ok());
-    if root.is_some() && root == installs_into {
-        return format!("{uninstall} && {install}");
+    // Not `curl | sh`, which succeeds when the download fails.
+    let download = "script=$(curl -fsSL https://matthewyjiang.github.io/rho/install.sh)";
+    let install = "RHO_INSTALL_DIR=~/.local/bin sh -c \"$script\"";
+    if same_directory {
+        // `cargo uninstall` would remove the new rho, so it goes first.
+        return format!("{download} && {uninstall} && {install}");
     }
     // Cargo's rho goes only once the new one runs.
-    format!("{install} && ~/.local/bin/rho --version && {uninstall}")
+    format!("{download} && {install} && ~/.local/bin/rho --version && {uninstall}")
+}
+
+/// The command that builds the release `tag` into the Cargo root `root`, or
+/// into Cargo's default one.
+fn cargo_build_command_display(tag: &str, root: Option<&Path>) -> String {
+    format!(
+        "cargo install --git {REPOSITORY} --tag {tag} --locked{} {CRATE_NAME}",
+        cargo_root_flag(root)
+    )
+}
+
+fn cargo_root_flag(root: Option<&Path>) -> String {
+    root.map(|root| format!(" --root {}", shell_quote_path(root)))
+        .unwrap_or_default()
 }
 
 // `mise upgrade` keeps the tool's configured version request, so a pinned

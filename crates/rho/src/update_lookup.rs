@@ -23,7 +23,11 @@ use super::{release_tag_to_version, CRATE_NAME};
 /// The archive of a release that runs on this machine, as `release-please.yml`
 /// uploads it, next to its `.sha256`. `None` where rho publishes none and is
 /// built from source.
-pub(super) const ARCHIVE: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+pub(super) const ARCHIVE: Option<&str> = if cfg!(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+)) {
     Some("rho-x86_64-unknown-linux-gnu.tar.gz")
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Some("rho-aarch64-apple-darwin.tar.gz")
