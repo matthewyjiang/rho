@@ -111,7 +111,8 @@ impl JobRegistry {
     }
 
     /// Changes job `id`'s questions with `change`, saving the record when
-    /// it says it changed them.
+    /// it says it changed them, before anyone is told: one asked would else
+    /// never be answered, and one answered be asked again.
     fn change_questions(&self, id: &JobId, change: impl FnOnce(&mut Vec<SavedQuestion>) -> bool) {
         let mut jobs = self.lock();
         if let Some(record) = jobs.get_mut(id) {
@@ -120,6 +121,8 @@ impl JobRegistry {
                 self.work_moved(id);
             }
         }
+        drop(jobs);
+        self.wait_saved(id);
     }
 }
 

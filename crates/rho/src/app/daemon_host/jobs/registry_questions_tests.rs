@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -203,4 +206,29 @@ fn a_stop_names_the_open_question_it_waits_on() {
         };
         assert_eq!(stopped.stop, expected, "{name}");
     }
+}
+
+// Covers: a question, and then its answer, is on disk before anyone is told.
+// One asked and lost would leave the session waiting for good, and one
+// answered and lost would be asked again.
+// Owner: daemon job registry.
+#[test]
+fn a_question_and_its_answer_are_saved_before_they_are_told() {
+    let home = TempDir::new().unwrap();
+    let job = session_job();
+    let id = job.id.clone();
+    let registry = open(&home);
+    registry.register(job).unwrap();
+    let waits = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&waits);
+    registry.on_wait(move |job| seen.lock().unwrap().push(job.clone()));
+
+    registry.ask_question(&id, asked("color"));
+    let once_asked = waits.lock().unwrap().len();
+    registry.answer_saved_question(&id, &question_id("color"), "Blue".into());
+
+    assert_eq!(
+        (once_asked, waits.lock().unwrap().as_slice()),
+        (1, [id.clone(), id].as_slice())
+    );
 }

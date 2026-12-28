@@ -60,6 +60,8 @@ impl JobRegistry {
             .is_some_and(|opening| opening.set_mode(mode))
         {
             persist(&self.store, record);
+            drop(jobs);
+            self.wait_saved(id);
         }
     }
 
@@ -125,6 +127,9 @@ impl JobRegistry {
         record.word = None;
         persist(&self.store, record);
         self.changed.notify_waiters();
+        drop(jobs);
+        // Its starter is told next, once.
+        self.wait_saved(id);
         true
     }
 }

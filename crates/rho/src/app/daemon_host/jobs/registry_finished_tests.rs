@@ -224,7 +224,7 @@ fn a_deleted_worker_that_was_cut_off_holds_nothing_open() {
     };
 
     let cut_off = done();
-    jobs.forget_session(&worker).unwrap();
+    jobs.forget_sessions(&[&worker]).unwrap();
     assert_eq!((cut_off, done()), (false, true));
     assert_eq!(moves.try_recv(), Ok(id));
 }

@@ -29,17 +29,27 @@ impl Sessions {
     /// its job and the ended subagent runs under it, which tells the clients
     /// that follow the jobs, and what [`Self::forget_watched`] does.
     pub(super) fn forget_session(&self, id: &SessionId) {
-        if let Err(error) = self.try_forget_session(id) {
-            tracing::error!(session = %id, %error, "could not clear what the daemon kept of a deleted session");
+        self.forget_sessions(&[id]);
+    }
+
+    /// [`Self::forget_session`] for each of `ids`, with one wait for the disk.
+    pub(super) fn forget_sessions(&self, ids: &[&SessionId]) {
+        if let Err(error) = self.try_forget_sessions(ids) {
+            tracing::error!(sessions = ?ids, %error, "could not clear what the daemon kept of a deleted session");
         }
     }
 
     /// [`Self::forget_session`], for a caller that tries again when the
     /// job's or the queue's file could not be cleared.
     pub(super) fn try_forget_session(&self, id: &SessionId) -> std::io::Result<()> {
+        self.try_forget_sessions(&[id])
+    }
+
+    fn try_forget_sessions(&self, ids: &[&SessionId]) -> std::io::Result<()> {
         super::marks::lists_changed();
-        let watched = self.forget_watched(id);
-        self.jobs.forget_session(id).and(watched)
+        let watched = ids.iter().map(|id| self.forget_watched(id));
+        let watched = watched.fold(Ok(()), Result::and);
+        self.jobs.forget_sessions(ids).and(watched)
     }
 
     /// Drops session `id`'s pull requests, triggers, queued messages and

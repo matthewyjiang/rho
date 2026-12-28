@@ -58,6 +58,7 @@ impl Sessions {
                 }
             }
         }
+        self.jobs.wait_saved(&session.job);
         Ok(SessionAnswerResponse {})
     }
 

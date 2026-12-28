@@ -3,8 +3,9 @@
 //! closes.
 
 use rho_protocol::methods::DetachReason;
+use tokio::time::Instant;
 
-use super::DaemonHost;
+use super::{sessions::drain_timeout, DaemonHost};
 use crate::daemon::Ending;
 
 impl DaemonHost {
@@ -34,6 +35,10 @@ impl DaemonHost {
 
     fn begin(&self, ending: Ending) {
         self.shutdown.request(ending, |ending| {
+            // First: the stop waits for the requests under way, and one of
+            // them may wait for a disk that hangs.
+            let (_, timeout) = drain_timeout(ending);
+            self.jobs.limit_waits((Instant::now() + timeout).into_std());
             // Before any turn stops, so the registry records each turn the
             // stop interrupts as this ending leaves it.
             self.jobs.stopping_for(ending);

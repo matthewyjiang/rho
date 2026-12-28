@@ -1,34 +1,62 @@
 //! Writing job records as each says it is kept ([`Keeping`]), and forgetting
 //! the job of a session that was reopened and unloaded again unused.
 
-use std::io;
+use std::sync::atomic::Ordering;
 
-use super::JobRegistry;
+use super::{JobRegistry, RegisterError};
 use crate::app::daemon_host::jobs::{JobId, JobRecord, JobStore, Keeping};
 
-/// Writes `record`'s file, if it has one. A transition that cannot be
-/// written still applies in memory: the job goes on, and its next transition
-/// rewrites the file; until then a restarted daemon sees the job one step
-/// behind.
+/// Has `record`, which just changed, written, unless it is kept in memory
+/// alone. A change is a use: a record kept [`Keeping::OnceUsed`] is kept for
+/// good from here on. One that cannot be written still applies in memory: the
+/// job goes on, and its next change writes the file.
+///
+/// The disk has it only a moment later. Before anyone is told what it promises,
+/// let go of the jobs' lock and call [`JobRegistry::wait_saved`].
 pub(super) fn persist(store: &JobStore, record: &mut JobRecord) {
-    if let Err(error) = save(store, record) {
-        tracing::error!(job = %record.id, state = %record.state, %error, "could not write job record");
-    }
-}
-
-/// Writes `record`, which just changed, unless it is kept in memory alone.
-/// A change is a use: a record kept [`Keeping::OnceUsed`] is kept for good
-/// from here on, even if this write fails.
-pub(super) fn save(store: &JobStore, record: &mut JobRecord) -> io::Result<()> {
     match record.keeping {
-        Keeping::MemoryOnly => return Ok(()),
+        Keeping::MemoryOnly => return,
         Keeping::OnceUsed => record.keeping = Keeping::Stored,
         Keeping::Stored => {}
     }
-    store.write(record)
+    store.change(record);
 }
 
 impl JobRegistry {
+    /// Saves `record` ahead of [`Self::add`], which a caller does under a lock
+    /// of its own.
+    pub(in crate::app::daemon_host) fn save_new(
+        &self,
+        record: &JobRecord,
+    ) -> Result<(), RegisterError> {
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(RegisterError::Closed);
+        }
+        let in_memory = record.parent.as_ref().is_some_and(|parent| {
+            let jobs = self.lock();
+            let parent = jobs.get(parent);
+            parent.is_some_and(|parent| parent.keeping == Keeping::MemoryOnly)
+        });
+        if record.keeping != Keeping::Stored || in_memory {
+            return Ok(());
+        }
+        Ok(self.store.write(record)?)
+    }
+
+    /// See [`JobStore::limit_waits`].
+    pub(in crate::app::daemon_host) fn limit_waits(&self, until: std::time::Instant) {
+        self.store.limit_waits(until);
+    }
+
+    /// Has each flush of a record's file run `flushing` first.
+    #[cfg(test)]
+    pub(in crate::app::daemon_host) fn on_flush(
+        &self,
+        flushing: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.store.on_flush(flushing);
+    }
+
     /// Forgets job `id`, whose session unloads, if nothing used it since a
     /// reopen registered it ([`Keeping::OnceUsed`]).
     pub(in crate::app::daemon_host) fn forget_unused(&self, id: &JobId) {

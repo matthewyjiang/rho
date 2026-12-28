@@ -30,8 +30,9 @@ enum Before {
 // Covers: a session that could not be opened shows it as a failed turn, and
 // again only for another reason; never over a turn under way, nor over an
 // end its starter has yet to take, which this would lose; and the
-// session's next turn clears it. A miss hides why a session never woke, or
-// drops a worker's report.
+// session's next turn clears it. It is on disk before the starter can be
+// told. A miss hides why a session never woke, drops a worker's report, or
+// has a restarted daemon tell it twice.
 // Owner: daemon job registry.
 #[test]
 fn a_session_that_could_not_be_opened_shows_a_failed_turn() {
@@ -87,7 +88,16 @@ fn a_session_that_could_not_be_opened_shows_a_failed_turn() {
             Before::FailedOther => assert!(jobs.not_opened(&id, "locked")),
         }
 
+        let (told, waited) = std::sync::mpsc::channel();
+        jobs.on_wait(move |id| told.send(id.clone()).unwrap_or_default());
+
         let shown = jobs.not_opened(&id, "gone");
+        let waits: Vec<_> = waited.try_iter().collect();
+        assert_eq!(
+            waits.contains(&id),
+            recorded,
+            "{before:?}: waits for the disk"
+        );
         // What the next daemon reads.
         let kept = if matches!(before, Before::Running) {
             jobs.get(&id).unwrap().state

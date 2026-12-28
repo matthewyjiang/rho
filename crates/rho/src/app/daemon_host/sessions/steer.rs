@@ -181,6 +181,8 @@ impl Sessions {
             self.jobs
                 .note_steer(&session.job, SentSteer { digest, steer });
         }
+        // Its sender may be owed the turn's end, or a report.
+        self.jobs.wait_saved(&session.job);
         Ok(response)
     }
 

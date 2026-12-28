@@ -1,16 +1,22 @@
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{mpsc, Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::JobStore;
+use super::{Disk, JobStore};
 use crate::app::{
     daemon_host::jobs::{
-        HeldBy, JobId, JobRecord, JobState, OwedWord, QuestionState, SavedQuestion, SentSteer,
-        TurnEnd, TurnRecord, Word,
+        HeldBy, JobEvent, JobId, JobRecord, JobRegistry, JobState, OwedWord, QuestionState,
+        RegisterError, SavedQuestion, SentSteer, TurnEnd, TurnRecord, Word,
     },
     mesh::addressed::{here, Addressed},
 };
+use crate::caller_context::CallerContext;
 
 fn record(state: JobState) -> JobRecord {
     JobRecord {
@@ -53,8 +59,10 @@ fn records_round_trip_and_rewrites_replace_them() {
     store.write(&running).unwrap();
     let removed = record(JobState::Idle);
     store.write(&removed).unwrap();
-    store.remove(&removed.id).unwrap();
-    store.remove(&removed.id).unwrap();
+    store.remove(&removed.id);
+    store.saved(&removed.id).unwrap();
+    store.remove(&removed.id);
+    store.saved(&removed.id).unwrap();
 
     assert_eq!(sorted(store.load().unwrap()), sorted(vec![failed, running]));
 }
@@ -212,5 +220,213 @@ fn records_name_this_daemons_sessions_by_bare_id_and_another_machines_by_address
     assert_eq!(
         (loaded, written, store.load().unwrap()),
         (vec![expected], earlier, vec![elsewhere])
+    );
+}
+
+// Covers: while the disk answers nothing, a job moves, is added and is listed,
+// and only who asks whether it is saved waits. A write under the registry's
+// lock would hold up every one of them.
+// Owner: daemon job registry.
+#[test]
+fn a_disk_that_hangs_holds_up_no_job() {
+    let home = TempDir::new().unwrap();
+    let mut store = JobStore::open(home.path()).unwrap();
+    // The queue of a store whose thread never runs: a disk that hangs.
+    let disk = Arc::new(Disk::at(home.path().join("jobs")));
+    store.disk = Arc::clone(&disk);
+    let (saved, waited) = mpsc::channel();
+    let waiting = store.clone();
+    let (done, moved) = mpsc::channel();
+    std::thread::spawn(move || {
+        let jobs = JobRegistry::open(store);
+        let record = record(JobState::Idle);
+        let id = record.id.clone();
+        jobs.add(record).unwrap();
+        jobs.start_turn(&id, TurnRecord::starting(/*key*/ None), CallerContext::ROOT)
+            .unwrap();
+        jobs.record(&id, JobEvent::InputOpened).unwrap();
+        done.send((id.clone(), jobs.list()[0].state.clone()))
+            .unwrap();
+        saved.send(waiting.saved(&id).is_ok()).unwrap();
+    });
+
+    let (id, state) = moved.recv_timeout(Duration::from_secs(30)).unwrap();
+    let early = waited.try_recv();
+    assert!(disk.queue().waiting.contains_key(&id));
+    while disk.write_waiting() && !disk.queue().waiting.is_empty() {}
+
+    assert_eq!(state, JobState::WaitingForInput);
+    assert_eq!(early, Err(mpsc::TryRecvError::Empty));
+    assert_eq!(waited.recv_timeout(Duration::from_secs(30)), Ok(true));
+}
+
+// Covers: a new job whose file can't be written is refused and not listed,
+// and a change that can't be written still applies and is written with the
+// job's next one. A file in the way of the record's makes the write fail.
+// Owner: daemon job registry.
+#[test]
+fn a_new_job_that_cannot_be_saved_is_refused_and_a_change_is_not() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let jobs = JobRegistry::open(store.clone());
+    let path = |id: &JobId| {
+        home.path()
+            .join("jobs")
+            .join(format!("{}.json", id.as_str()))
+    };
+    let (refused, kept) = (record(JobState::Idle), record(JobState::Idle));
+    let id = kept.id.clone();
+    jobs.register(kept).unwrap();
+    for blocked in [&refused.id, &id] {
+        let _ = fs::remove_file(path(blocked));
+        fs::create_dir_all(path(blocked).join("in the way")).unwrap();
+    }
+
+    let added = jobs.register(refused);
+    jobs.start_turn(&id, TurnRecord::starting(/*key*/ None), CallerContext::ROOT)
+        .unwrap();
+    let failed = store.saved(&id);
+    fs::remove_dir_all(path(&id)).unwrap();
+    jobs.record(&id, JobEvent::InputOpened).unwrap();
+
+    assert!(matches!(added, Err(RegisterError::Io(_))));
+    assert!(failed.is_err());
+    store.saved(&id).unwrap();
+    let states: Vec<_> = jobs.list().into_iter().map(|job| job.state).collect();
+    assert_eq!(states, [JobState::WaitingForInput]);
+    let on_disk = store.load().unwrap();
+    assert_eq!(on_disk.len(), 1);
+    assert_eq!(on_disk[0].state, JobState::WaitingForInput);
+}
+
+/// Says as each flush of a record begins, and holds it until the sender it
+/// gives is dropped.
+fn hold_flushes(store: &JobStore) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (began, begins) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let began = Mutex::new(began);
+    store.on_flush(move || {
+        let _ = began.lock().unwrap().send(());
+        let _ = held.lock().unwrap().recv();
+    });
+    (begins, release)
+}
+
+// Covers: a stop waits for the flush of each record in turn, so that it takes
+// longer the more turns are under way.
+// Owner: daemon job store.
+#[test]
+fn records_that_wait_together_are_flushed_side_by_side() {
+    const RECORDS: usize = 20;
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let (begins, release) = hold_flushes(&store);
+    store.change(&record(JobState::Idle));
+    begins.recv_timeout(Duration::from_secs(30)).unwrap();
+    let inside = Arc::new((Mutex::new(0), Condvar::new()));
+    let together = Arc::clone(&inside);
+    // Each goes on once all are in one: never, one after the other.
+    store.on_flush(move || {
+        let (count, more) = &*together;
+        let mut count = count.lock().unwrap();
+        *count += 1;
+        more.notify_all();
+        let all = |count: &mut usize| *count < RECORDS;
+        drop(
+            more.wait_timeout_while(count, Duration::from_secs(10), all)
+                .unwrap(),
+        );
+    });
+
+    for _ in 0..RECORDS {
+        store.change(&record(JobState::Running));
+    }
+    drop(release);
+    let (count, more) = &*inside;
+    let (inside, waited) = more
+        .wait_timeout_while(count.lock().unwrap(), Duration::from_secs(5), |count| {
+            *count < RECORDS
+        })
+        .unwrap();
+
+    drop(inside);
+    assert!(!waited.timed_out(), "they wait for each other's flush");
+    store.all_saved();
+    assert_eq!(store.load().unwrap().len(), RECORDS + 1);
+}
+
+// Covers: with a disk that hangs, a stop waits for good, or ends its wait with
+// a record missing or stale for the next daemon, which then continues no turn
+// of it; or a flush that ends later puts the older record back.
+// Owner: daemon job store.
+#[test]
+fn a_stop_out_of_time_leaves_every_record_to_the_next_daemon() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let mut flushing = record(JobState::Idle);
+    let removed = record(JobState::Idle);
+    store.write(&removed).unwrap();
+    let (begins, release) = hold_flushes(&store);
+    store.change(&flushing);
+    begins.recv_timeout(Duration::from_secs(30)).unwrap();
+    let unchanged = flushing.clone();
+    let next = || {
+        let found = JobStore::open(home.path()).unwrap().load().unwrap();
+        sorted(found)
+    };
+
+    store.limit_waits(Instant::now());
+    store.all_saved();
+    let in_flight = next();
+    flushing.state = JobState::Ended(TurnEnd::Interrupted);
+    let waits = record(JobState::Ended(TurnEnd::Interrupted));
+    store.change(&flushing);
+    store.change(&waits);
+    store.remove(&removed.id);
+    // The stop's own limit, after one that ran out while requests ended.
+    store.limit_waits(Instant::now() + Duration::from_secs(3600));
+    let (done, ends) = mpsc::channel();
+    let waiting = store.clone();
+    std::thread::spawn(move || {
+        waiting.all_saved();
+        drop(waiting);
+        done.send(()).unwrap();
+    });
+    ends.recv_timeout(Duration::from_secs(30)).unwrap();
+    let all = next();
+    let writer = Arc::downgrade(&store.disk);
+    drop(store);
+    drop(release);
+    while writer.strong_count() > 0 {
+        std::thread::yield_now();
+    }
+
+    assert_eq!(in_flight, sorted(vec![unchanged, removed]));
+    let expected = sorted(vec![flushing, waits]);
+    assert_eq!(all, expected);
+    assert_eq!(next(), expected);
+}
+
+// Covers: what a killed daemon had staged stays on disk for good, with the
+// text of a session that is deleted later; or one that can't be deleted keeps
+// every later daemon from starting.
+// Owner: daemon job store.
+#[test]
+fn a_write_cut_off_leaves_no_file_to_the_next_daemon() {
+    let home = TempDir::new().unwrap();
+    let saved = record(JobState::Idle);
+    JobStore::open(home.path()).unwrap().write(&saved).unwrap();
+    let staged = format!(".rho-{}.tmp", uuid::Uuid::new_v4());
+    let staged = home.path().join("jobs").join(staged);
+    fs::write(&staged, "text").unwrap();
+    let undeletable = format!(".rho-{}.tmp", uuid::Uuid::new_v4());
+    fs::create_dir(home.path().join("jobs").join(undeletable)).unwrap();
+
+    let store = JobStore::open(home.path()).unwrap();
+
+    assert_eq!(
+        (staged.exists(), store.load().unwrap()),
+        (false, vec![saved])
     );
 }

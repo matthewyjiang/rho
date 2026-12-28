@@ -19,7 +19,7 @@ use crate::{
     agent::AgentRuntime,
     app::{
         daemon_host::{
-            jobs::{JobRegistry, JobStore, TurnEnd, TurnRecord},
+            jobs::{JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
             wire::session_to_wire,
         },
         pull_requests::ScriptedForge,
@@ -87,6 +87,12 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         stop: AnswerStop::EndTurn,
     };
     session.end_turn(id, Some(answered), TurnEnd::Completed);
+    let (told, waited) = std::sync::mpsc::channel();
+    let jobs = Arc::downgrade(&sessions.jobs);
+    sessions.jobs.on_wait(move |id| {
+        let job = jobs.upgrade().and_then(|jobs| jobs.get(id));
+        let _ = told.send(job.map(|job| job.state));
+    });
 
     sessions
         .configure(SessionConfigureParams {
@@ -97,6 +103,10 @@ async fn a_reopened_session_attaches_to_the_conversation_its_restore_left() {
         })
         .await
         .unwrap();
+    assert!(
+        waited.try_iter().any(|state| state == Some(JobState::Idle)),
+        "answered before the disk has the move"
+    );
     let runtime = session.engine.lock().await;
     let runtime = runtime.as_ref().unwrap().as_rho().unwrap();
     let (reopened, _, _) = opening_feed(
