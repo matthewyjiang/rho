@@ -2,6 +2,7 @@
 //! members of Anthropic's `browser_toolset_20260801`, which current models
 //! are trained on.
 
+use super::keys::SELECT_ALL;
 use super::text::READ_LIMIT;
 use crate::browser::config::BrowserConfig;
 use crate::browser::VIEWPORT;
@@ -205,7 +206,7 @@ impl Action {
             Self::Hover => "Move the pointer over a coordinate or element without clicking.".to_owned(),
             Self::Type => "Type a literal string at the current focus. A line break presses Enter.".to_owned(),
             Self::Key => format!(
-                "Press a key or chord: a single key (\"Enter\"), a chord joined with + (\"ctrl+a\"), or a space-separated sequence (\"Backspace Backspace\"). repeat is {} to {}, default 1.",
+                "Press a key or chord: a single key (\"Enter\"), a chord joined with + (\"{SELECT_ALL}\" to select all), or a space-separated sequence (\"Backspace Backspace\"). repeat is {} to {}, default 1.",
                 KEY_REPEAT.start(),
                 KEY_REPEAT.end()
             ),
@@ -319,7 +320,7 @@ impl Action {
                 json!({
                     "text": {
                         "type": "string",
-                        "description": "A key (\"Enter\"), a chord (\"ctrl+a\") or keys separated by spaces (\"Backspace Backspace\")."
+                        "description": format!("A key (\"Enter\"), a chord (\"{SELECT_ALL}\" to select all) or keys separated by spaces (\"Backspace Backspace\").")
                     },
                     "repeat": {
                         "type": "integer",
