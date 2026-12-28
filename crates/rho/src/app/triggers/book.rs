@@ -744,15 +744,8 @@ impl Book {
         self.triggered.remove(session);
     }
 
-    /// Whether something is to be told of a trigger. Save the book before
-    /// [`Self::take_held`].
-    pub(super) fn has_held(&self) -> bool {
-        self.triggers
-            .iter()
-            .any(|record| !record.to_tell.is_empty())
-    }
-
-    /// What keeps triggers from running and was not told yet.
+    /// What keeps triggers from running and was not told yet. Save the book
+    /// before a hook hears it.
     pub(super) fn take_held(&mut self) -> Vec<HeldTrigger> {
         self.triggers
             .iter_mut()

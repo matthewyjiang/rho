@@ -8,7 +8,8 @@ use tempfile::TempDir;
 
 use super::{
     super::test_support::{triggers_in, triggers_under, UNKNOWN},
-    By, Refused, Triggers,
+    super::{RunBatch, TriggerInbox},
+    By, Refused, RunTurn, Triggers,
 };
 use crate::{
     caller_context::{CallerContext, ModeCap, Scope},
@@ -91,8 +92,35 @@ async fn a_run_survives_restarts_until_a_turn_read_it() {
     let mut runs = inbox.take();
     assert!(runs.prompt().contains("from a person"));
     inbox.commit(&mut runs);
+    inbox.conversation_saved();
 
     assert!(!daemon.start().inbox(home()).has_runs());
+}
+
+// Covers: a run lost when Rho is killed after a turn read it and before its
+// session is saved with it; and one told again after that save, when the turn
+// went on to it, or ended, before the run counted as read
+// Owner: service
+#[tokio::test]
+async fn a_run_leaves_the_file_once_its_session_is_saved_with_it() {
+    type Step = fn(&TriggerInbox, &mut RunBatch);
+    let commit = |inbox: &TriggerInbox, runs: &mut RunBatch| inbox.commit(runs);
+    let save = |inbox: &TriggerInbox, _: &mut RunBatch| inbox.conversation_saved();
+    let end = |inbox: &TriggerInbox, _: &mut RunBatch| inbox.turn_ended(&RunTurn::Done);
+    let steps: [[Step; 2]; 3] = [[commit, save], [save, commit], [commit, end]];
+    for (at, [first, second]) in steps.into_iter().enumerate() {
+        let daemon = Daemon::new();
+        let triggers = daemon.start();
+        triggers.save(trigger(None), By::Person).await.unwrap();
+        assert_eq!(triggers.run("ci", None).await, started());
+        let inbox = triggers.inbox(home());
+        let mut runs = inbox.take();
+        inbox.offered(&runs);
+        first(&inbox, &mut runs);
+        assert!(daemon.start().inbox(home()).has_runs(), "lost in {at}");
+        second(&inbox, &mut runs);
+        assert!(!daemon.start().inbox(home()).has_runs(), "again in {at}");
+    }
 }
 
 // Covers: a trigger whose session is gone running its check, or opening
@@ -278,6 +306,85 @@ async fn what_was_told_is_saved_before_a_hook_hears_it() {
     assert_eq!(starts(), []);
 }
 
+/// Longer than any of this takes on a slow machine, so a hang fails.
+const HANG: std::time::Duration = std::time::Duration::from_secs(60);
+
+// Covers: every session waiting for the disk at its next step while what a
+// message changed in one is saved
+// Owner: service
+#[test]
+fn a_slow_save_holds_up_no_other_session() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    let (begins, release) = triggers.hold_next_save();
+    let saver = triggers.clone();
+    let saving = std::thread::spawn(move || saver.reads_triggered(&home()));
+    begins.recv_timeout(HANG).unwrap();
+
+    let (done, others) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let other = SessionId::new("other");
+        triggers.spoke(By::Person, &other);
+        let taken = triggers.inbox(other.clone()).take().is_empty();
+        triggers.turn_ended(&other, &RunTurn::UnderWay);
+        let _ = done.send(taken);
+    });
+    let others = others.recv_timeout(HANG);
+    drop(release);
+    saving.join().unwrap();
+    assert_eq!(others, Ok(true), "another session waited for the disk");
+}
+
+// Covers: a session's agent free to add triggers after a restart, though a
+// message a trigger's run led to was read there, as the mark was in memory only
+// Owner: service
+#[tokio::test]
+async fn a_second_message_does_not_go_by_a_mark_that_is_not_saved() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    // The first message's save fails.
+    std::fs::create_dir(daemon.state_file()).unwrap();
+    triggers.reads_triggered(&home());
+    std::fs::remove_dir(daemon.state_file()).unwrap();
+
+    triggers.reads_triggered(&home());
+    let added = daemon.start().save(trigger(None), By::Agent(&home())).await;
+    assert_eq!(added, Err(Refused::Triggered));
+}
+
+// Covers: a run lost, or told more than three times, when Rho is killed while
+// it is in memory and not yet in the file
+// Owner: service
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_found_but_not_saved_is_found_again_after_a_kill() {
+    let daemon = Daemon::new();
+    let lines = daemon.0.path().join("lines");
+    std::fs::write(&lines, "").unwrap();
+    let triggers = daemon.start();
+    let saved = triggers.save(trigger(Some("cat lines")), By::Person).await;
+    saved.unwrap();
+    std::fs::write(&lines, "one\n").unwrap();
+
+    let (begins, release) = triggers.hold_next_save();
+    let running = triggers.clone();
+    let run = tokio::spawn(async move { running.run("ci", None).await });
+    let begun = tokio::task::spawn_blocking(move || begins.recv_timeout(HANG));
+    begun.await.unwrap().unwrap();
+    let killed = Daemon::new();
+    std::fs::copy(daemon.state_file(), killed.state_file()).unwrap();
+    drop(release);
+    assert_eq!(run.await.unwrap(), started());
+
+    let restarted = killed.start();
+    assert!(!restarted.inbox(home()).has_runs());
+    assert_eq!(restarted.run("ci", None).await, started());
+    let told: Vec<_> = (0..4)
+        .map(|_| killed.start().inbox(home()).take().prompt())
+        .map(|prompt| prompt.contains("one"))
+        .collect();
+    assert_eq!(told, [true, true, true, false]);
+}
+
 // Covers: a state file this Rho can't read overwritten with nothing, or shown
 // as no triggers
 // Owner: service
@@ -379,6 +486,7 @@ async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
     let mut runs = inbox.take();
     assert!(runs.prompt().contains("first"));
     inbox.commit(&mut runs);
+    inbox.conversation_saved();
     let heard = triggers.session_of_run("ci", /*since*/ 0, /*busy*/ false);
     assert_eq!(heard.await, started());
     let triggers = daemon.start();
@@ -394,6 +502,7 @@ async fn a_one_time_trigger_ends_once_a_turn_read_its_run() {
     let mut of_replaced = inbox.take();
     triggers.save(once(), By::Person).await.unwrap();
     inbox.commit(&mut of_replaced);
+    inbox.conversation_saved();
     assert!(triggers.get("ci").is_ok());
 }
 

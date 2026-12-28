@@ -15,12 +15,16 @@ use rho_protocol::{
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
-use crate::{caller_context::ModeCap, permission::PermissionMode, subagent::unix_now_secs};
+use crate::{
+    blocking::in_place, caller_context::ModeCap, permission::PermissionMode,
+    subagent::unix_now_secs,
+};
 
 use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
+    reading::Reading,
     record::{By, Check, HeldTrigger, Refused, Saved},
     rights::{Act, Rights},
     run::{Opened, Opening, Run, RunTurn},
@@ -98,6 +102,13 @@ pub(crate) struct Triggers(Arc<Shared>);
 
 struct Shared {
     book: Mutex<Book>,
+    /// Held while the state file is written. Taken before `book`, never with
+    /// it held, so that a slow disk holds up only who waits for it.
+    saving: Mutex<()>,
+    /// The book as the state file has it. Held only to read or replace it.
+    saved: Mutex<Book>,
+    /// The runs turns read that are to leave the book.
+    reading: Reading,
     /// Why the state file could not be read, which then takes no change.
     store: Result<Store, String>,
     host: Arc<dyn TriggerHost>,
@@ -106,6 +117,9 @@ struct Shared {
     /// Each session a run starts to wait for, once it is there.
     arrivals: broadcast::Sender<SessionId>,
     list: watch::Sender<Arc<TriggerList>>,
+    /// A test's hold on the next write: told once it began, which then waits.
+    #[cfg(test)]
+    held_save: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
 impl Triggers {
@@ -121,12 +135,17 @@ impl Triggers {
             }
         };
         Self(Arc::new(Shared {
+            saved: Mutex::new(book.clone()),
             book: Mutex::new(book),
+            saving: Mutex::default(),
+            reading: Reading::default(),
             store,
             host,
             changed: Arc::default(),
             arrivals: broadcast::Sender::new(ARRIVALS),
             list: watch::Sender::default(),
+            #[cfg(test)]
+            held_save: Mutex::default(),
         }))
     }
 
@@ -139,6 +158,14 @@ impl Triggers {
         // A change that panicked halfway left the last whole one saved, and
         // each is a few field writes.
         self.0.book.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saved(&self) -> MutexGuard<'_, Book> {
+        self.0.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saving(&self) -> MutexGuard<'_, ()> {
+        self.0.saving.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Resolves after the next change from now on, subscribed when called.
@@ -175,18 +202,34 @@ impl Triggers {
         }
     }
 
+    /// Writes the state file. Call with `saving` held.
     fn save_file(&self, book: &Book) -> io::Result<()> {
-        match &self.0.store {
-            Ok(store) => store.save(book),
-            Err(why) => Err(io::Error::other(why.clone())),
+        #[cfg(test)]
+        if let Some((begun, held)) = self.0.held_save.lock().unwrap().take() {
+            begun.send(()).unwrap();
+            let _ = held.recv();
         }
+        match &self.0.store {
+            Ok(store) => store.save(book)?,
+            Err(why) => return Err(io::Error::other(why.clone())),
+        }
+        *self.saved() = book.clone();
+        Ok(())
     }
 
-    /// Saves a change that happened, which a restart forgets when it can't be.
-    fn save_or_warn(&self, book: &Book) {
-        if let Err(error) = self.save_file(book) {
-            tracing::warn!(%error, "could not save the triggers");
-        }
+    /// Returns once what happened is saved, by this call or by one that wrote
+    /// the file meanwhile. A restart forgets it when it can't be.
+    fn save_newest(&self) {
+        in_place(|| {
+            let _saving = self.saving();
+            let newest = self.book().clone();
+            if newest == *self.saved() {
+                return;
+            }
+            if let Err(error) = self.save_file(&newest) {
+                tracing::warn!(%error, "could not save the triggers");
+            }
+        });
     }
 
     /// Makes a change someone asked for: it holds only once it is saved.
@@ -195,6 +238,7 @@ impl Triggers {
         change: impl FnOnce(&mut Book) -> Result<T, Refused>,
     ) -> Result<T, Refused> {
         self.readable()?;
+        let saving = in_place(|| self.saving());
         let mut book = self.book();
         let mut changed = book.clone();
         let answer = change(&mut changed)?;
@@ -205,6 +249,7 @@ impl Triggers {
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
         *book = changed;
         drop(book);
+        drop(saving);
         self.tell_changed();
         Ok(answer)
     }
@@ -217,10 +262,18 @@ impl Triggers {
         if *book == before {
             return answer;
         }
-        self.save_or_warn(&book);
         drop(book);
+        self.save_newest();
         self.tell_changed();
         answer
+    }
+
+    /// Waits until it is saved that `session` goes back to a trigger's run,
+    /// if it does. Another message may have found that and still be saving it.
+    fn save_mark(&self, session: &SessionId) {
+        if self.is_triggered(session) && !self.saved().is_triggered(session) {
+            self.save_newest();
+        }
     }
 
     /// Adds `trigger`, or changes the one of its name. A new check runs
@@ -560,10 +613,10 @@ impl Triggers {
         let now = unix_now_secs();
         let mut book = self.book();
         let (step, next) = book.look(now, &chrono::Local);
-        if matches!(step, Some(Step::Waits(_))) || book.has_held() {
-            self.save_or_warn(&book);
-        }
         drop(book);
+        if matches!(step, Some(Step::Waits(_))) {
+            self.save_newest();
+        }
         let check = match step {
             Some(Step::Check(check)) => Some(check),
             Some(Step::Waits(name)) => {
@@ -577,18 +630,22 @@ impl Triggers {
         (check, wait)
     }
 
-    /// What keeps triggers from running and is to be told now, each once.
-    /// Call after [`Self::look`], which saves that it was told.
+    /// What keeps triggers from running and is to be told now, each once: it
+    /// is saved that it was told.
     pub(crate) fn take_held(&self) -> Vec<HeldTrigger> {
-        self.book().take_held()
+        let held = self.book().take_held();
+        if !held.is_empty() {
+            self.save_newest();
+        }
+        held
     }
 
     /// Saves where each trigger's clock stands as the daemon stops, which a
     /// check that found nothing leaves unsaved.
     pub(crate) fn save_clocks(&self) {
-        let book = self.book();
-        if !book.is_empty() {
-            self.save_or_warn(&book);
+        let is_empty = self.book().is_empty();
+        if !is_empty {
+            self.save_newest();
         }
     }
 
@@ -636,12 +693,31 @@ impl Triggers {
         self.record(|book| book.give_back(runs));
     }
 
-    pub(super) fn taken(&self, session: &SessionId, runs: &[Run]) {
-        self.record(|book| book.taken(session, runs));
+    /// The turn of `session` is about to be offered runs.
+    pub(super) fn offered(&self, session: &SessionId) {
+        self.0.reading.offered(session);
+    }
+
+    /// The turn of `session` read `runs`.
+    pub(super) fn read(&self, session: &SessionId, runs: Vec<Run>) {
+        self.taken(session, &self.0.reading.read(session, runs));
+    }
+
+    /// `session` was saved with all its turn read so far.
+    pub(super) fn session_saved(&self, session: &SessionId) {
+        self.taken(session, &self.0.reading.saved(session));
+    }
+
+    fn taken(&self, session: &SessionId, runs: &[Run]) {
+        // Asked at each save of each session.
+        if !runs.is_empty() {
+            self.record(|book| book.taken(session, runs));
+        }
     }
 
     /// The turn of `session` under way ended so.
     pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
+        self.taken(session, &self.0.reading.ended(session));
         // Asked at the end of each turn.
         if self.book().is_read_in(session) {
             self.record(|book| book.turn_ended(session, turn));
@@ -669,6 +745,7 @@ impl Triggers {
     /// either.
     pub(crate) fn spoke(&self, by: By<'_>, session: &SessionId) {
         self.record(|book| book.spoke(by, session));
+        self.save_mark(session);
     }
 
     /// Whether what `session` does goes back to a trigger's run, which no
@@ -681,6 +758,7 @@ impl Triggers {
     /// trigger's run as it was sent, whatever its sender did since.
     pub(crate) fn reads_triggered(&self, session: &SessionId) {
         self.record(|book| book.reads_triggered(session));
+        self.save_mark(session);
     }
 
     /// The triggers the agent of `session` added end; those a person added
@@ -757,6 +835,16 @@ impl Triggers {
             }
             differs
         });
+    }
+
+    /// Holds the next write of the state file until the sender is dropped.
+    /// The receiver hears that it began.
+    #[cfg(test)]
+    fn hold_next_save(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (began, begins) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        *self.0.held_save.lock().unwrap() = Some((began, held));
+        (begins, release)
     }
 }
 

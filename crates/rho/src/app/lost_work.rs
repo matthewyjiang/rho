@@ -21,7 +21,10 @@ use std::{
 };
 
 use super::{lost_processes::LostProcess, lost_subagents::LostSubagent};
-use crate::{app::subagent_manager::SubagentManager, tools::process::ProcessManager};
+use crate::{
+    app::{subagent_manager::SubagentManager, triggers::TriggerInbox},
+    tools::process::ProcessManager,
+};
 
 /// One piece of work its agent has yet to be told of.
 #[derive(Clone, Debug, PartialEq)]
@@ -190,8 +193,8 @@ impl LostInbox {
     }
 }
 
-/// Where a session's agent reads how its background work ended: this daemon's
-/// and an earlier one's. A save of its conversation settles those it read, which
+/// Where a session's agent reads how its background work ended, this daemon's
+/// and an earlier one's, and its triggers' runs. A save of its conversation settles those it read, which
 /// a later daemon then does not tell again. Settling them as the agent reads
 /// them would lose those of a daemon that dies before the save.
 #[derive(Clone)]
@@ -199,6 +202,7 @@ pub(crate) struct ReadEnds {
     pub(crate) processes: Option<ProcessManager>,
     pub(crate) subagents: Option<SubagentManager>,
     pub(crate) lost: Option<LostInbox>,
+    pub(crate) triggers: Option<TriggerInbox>,
 }
 
 impl ReadEnds {
@@ -212,6 +216,9 @@ impl ReadEnds {
         }
         if let Some(lost) = &self.lost {
             lost.conversation_saved();
+        }
+        if let Some(triggers) = &self.triggers {
+            triggers.conversation_saved();
         }
     }
 
@@ -229,6 +236,9 @@ impl ReadEnds {
         }
         if let Some(lost) = &self.lost {
             lost.conversation_saved();
+        }
+        if let Some(triggers) = &self.triggers {
+            triggers.conversation_saved();
         }
     }
 }

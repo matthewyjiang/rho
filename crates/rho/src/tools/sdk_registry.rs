@@ -940,6 +940,13 @@ impl AppToolSet {
         self.pull_requests = Some(inbox);
     }
 
+    /// Gives a tool set built without a config a session's side of the
+    /// triggers.
+    #[cfg(test)]
+    pub(crate) fn set_triggers_for_tests(&mut self, inbox: crate::app::triggers::TriggerInbox) {
+        self.triggers = Some(inbox);
+    }
+
     /// Gives a tool set built without a config a session's surfaces.
     #[cfg(test)]
     pub(crate) fn set_surfaces_for_tests(&mut self, surfaces: super::ui::SurfaceHost) {
