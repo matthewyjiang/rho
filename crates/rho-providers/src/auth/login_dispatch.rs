@@ -263,7 +263,7 @@ impl ProviderAuthentication {
             // entry point takes.
             ProviderAuthKind::AwsCli { .. } => {
                 return Err(AuthenticationError::Flow(
-                    "AWS login needs an AWS profile and region; sign in with /login aws-bedrock"
+                    "AWS login needs an AWS profile and region, which this sign-in does not take"
                         .into(),
                 ));
             }

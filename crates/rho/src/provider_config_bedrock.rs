@@ -89,6 +89,19 @@ pub(crate) struct PartialBedrockConfig {
     profile: Option<String>,
 }
 
+impl PartialBedrockConfig {
+    /// The settings a form or a sign-in was given. A refusal calls the setting
+    /// what the form does, `region` or `profile`, not by its key in a file the
+    /// person may never have opened.
+    pub(crate) fn resolve_form(self) -> Result<BedrockConfig, String> {
+        BedrockConfig::resolve(self).map_err(|ConfigError { key, message }| {
+            let key = key.unwrap_or_default();
+            let setting = key.rsplit('.').next().unwrap_or_default();
+            format!("{setting} {message}")
+        })
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct PersistedBedrockConfig<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,10 +134,11 @@ impl ProviderConfigs {
         profile: Option<&str>,
         region: &str,
     ) -> Result<(), ConfigError> {
-        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
+        let given = PartialBedrockConfig {
             region: Some(region.to_owned()),
             profile: profile.map(str::to_owned),
-        })?);
+        };
+        self.aws_bedrock = Some(given.resolve_form().map_err(ConfigError::unkeyed)?);
         Ok(())
     }
 
@@ -135,11 +149,7 @@ impl ProviderConfigs {
             .aws_bedrock
             .as_ref()
             .and_then(|bedrock| bedrock.profile.clone());
-        self.aws_bedrock = Some(BedrockConfig::resolve(PartialBedrockConfig {
-            region: Some(region.to_owned()),
-            profile,
-        })?);
-        Ok(())
+        self.set_bedrock_aws_login(profile.as_deref(), region)
     }
 
     /// The region and profile `[providers.aws-bedrock]` records, when it

@@ -193,7 +193,7 @@ fn a_bedrock_authentication_failure_says_what_failed() {
     };
     let missing =
         "the AWS CLI (`aws`) was not found on PATH; install AWS CLI v2 to sign Bedrock requests";
-    let expired = "`aws configure export-credentials --profile work` exited with status 255: the profile's SSO session expired. Run /login aws-bedrock to sign in again";
+    let expired = "the AWS login of profile `work` expired. Sign in to AWS Bedrock again";
     for (auth, message, status, expected) in [
         (
             "aws-login",
@@ -217,7 +217,7 @@ fn a_bedrock_authentication_failure_says_what_failed() {
             "aws-bedrock-api-key",
             "HTTP 403",
             Some(403),
-            "AWS Bedrock refused the request (HTTP 403): the credentials or API key may have expired, or may not invoke this model; run /login aws-bedrock to sign in again".to_owned(),
+            "AWS Bedrock refused the request (HTTP 403): the credentials or API key may have expired, or may not invoke this model; sign in to AWS Bedrock again".to_owned(),
         ),
     ] {
         let error = turn_error(&failed(message, status), &model("aws-bedrock", auth));
@@ -227,4 +227,10 @@ fn a_bedrock_authentication_failure_says_what_failed() {
             "{auth}: {message}"
         );
     }
+
+    // Signed out, the provider is never built, so no request fails.
+    let signed_out = rho_providers::model::ModelError::missing_credentials("no key");
+    let error = turn_error(&signed_out.into(), &model("aws-bedrock", "aws-login"));
+    assert_eq!(error.kind, TurnErrorKind::Authentication);
+    assert!(!error.message.contains("login"), "{}", error.message);
 }

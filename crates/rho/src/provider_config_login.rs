@@ -83,7 +83,7 @@ impl ProviderConfigs {
             Some(descriptor) if self.awaits_endpoint_login(*descriptor) => {
                 Err(rho_providers::model::ModelError::missing_credentials(
                     if descriptor.enabled_by_config_table() {
-                        "AWS Bedrock is not set up; run /login aws-bedrock in the TUI"
+                        "AWS Bedrock is not set up; sign in to it first"
                     } else {
                         "not logged in to Ollama; run /login ollama in the TUI"
                     },
