@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.37.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.36.0...rho-agent-tools-v2.37.0) (2026-12-28)
+
+
+### Features
+
+* **bot:** mark the owner's own Discord messages ([#3235](https://github.com/matthewyjiang/rho/issues/3235)) ([6a872b1](https://github.com/matthewyjiang/rho/commit/6a872b1250c05d24a400936cd66386ea7701aff7))
+* **bot:** run channel commands on macOS too, in one sandbox for both systems ([#3230](https://github.com/matthewyjiang/rho/issues/3230)) ([435db11](https://github.com/matthewyjiang/rho/commit/435db1157ce6bf28d7e56b6eb9cdee0399c1d735))
+* **bot:** run channel commands on Windows 11 too ([#3247](https://github.com/matthewyjiang/rho/issues/3247)) ([2070380](https://github.com/matthewyjiang/rho/commit/207038079fa9bc0f62cda04589ce86f01456d016))
+* **tools:** let the commands agents run give way to rho ([#3200](https://github.com/matthewyjiang/rho/issues/3200)) ([ba1df8b](https://github.com/matthewyjiang/rho/commit/ba1df8bd20fbd65c45e465fe0a1ff1dd9d60d08f))
+
+
+### Bug Fixes
+
+* **process:** end what a tool moved to another process group ([#3066](https://github.com/matthewyjiang/rho/issues/3066)) ([59212bc](https://github.com/matthewyjiang/rho/commit/59212bcc890eadeb0396316651fbb7aa5faae5c8))
+* **tui:** keep stderr and exit status in long inline shell results ([#3080](https://github.com/matthewyjiang/rho/issues/3080)) ([7d7f33a](https://github.com/matthewyjiang/rho/commit/7d7f33a00d9791ae0e681356098a0e83aeec7469))
+
+
+### Performance Improvements
+
+* **triggers:** start a trigger's check without forking the daemon ([#3222](https://github.com/matthewyjiang/rho/issues/3222)) ([89243c8](https://github.com/matthewyjiang/rho/commit/89243c88246b6a60c857fa3b99e4c3d54c7db08d))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.13.0 to 6.13.1
+
 ## [2.36.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.35.0...rho-agent-tools-v2.36.0) (2026-12-27)
 
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.23.1](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.23.0...rho-providers-v3.23.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **providers:** say in any client how an AWS login or region went wrong ([#3058](https://github.com/matthewyjiang/rho/issues/3058)) ([b60b3e1](https://github.com/matthewyjiang/rho/commit/b60b3e107524d72efd0f59ae12198573d7d2e241))
+
+
+### Performance Improvements
+
+* **credentials:** set the mode of the file store only when it differs ([#3270](https://github.com/matthewyjiang/rho/issues/3270)) ([a17eaff](https://github.com/matthewyjiang/rho/commit/a17eafff0af45b66f32d321b600086397fa9dec3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.13.0 to 6.13.1
+
 ## [3.23.0](https://github.com/matthewyjiang/rho/compare/rho-providers-v3.22.1...rho-providers-v3.23.0) (2026-12-27)
 
 
