@@ -405,7 +405,7 @@ pub(super) struct DaemonEvents {
     inputs: OpenInputs,
     handoff_need: HandoffNeed,
     /// What the bot said, if the session is a talk with it.
-    talk: Option<BotTalk>,
+    pub(super) talk: Option<BotTalk>,
     /// The model the launch asked for, which waits for the replay to say
     /// whether switching to it hands conversation off.
     launch_switch: Option<LaunchSwitch>,
