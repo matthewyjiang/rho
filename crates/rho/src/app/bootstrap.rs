@@ -48,7 +48,7 @@ pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let daemon = daemon_cli::runs_daemon(cli.command.as_ref());
     if !daemon {
-        crate::logging::install_from_env();
+        crate::logging::install_from_env(&cli);
     }
     // `rho update` on Windows moves the rho it replaces aside; a later run
     // removes it once nothing runs it, and what a killed update staged.

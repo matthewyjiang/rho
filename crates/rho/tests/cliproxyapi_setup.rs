@@ -256,7 +256,13 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     tui.inject_key(&Key::Esc)?;
     tui.wait_for_text_gone("blank: no key", settle)?;
     assert_eq!(tui.quit_with_exit_command()?, 0);
-    assert!(!String::from_utf8_lossy(tui.raw_output()).contains(KEY));
+    let drawn = String::from_utf8_lossy(tui.raw_output());
+    assert!(!drawn.contains(KEY));
+    assert!(!drawn.contains("DEBUG"), "a log line on the screen");
+    assert!(
+        drawn.contains("daemon.log"),
+        "nothing says where the log is"
+    );
     evidence.passed = true;
     Ok(())
 }
