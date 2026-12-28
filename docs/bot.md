@@ -46,7 +46,7 @@ The chat is where you work with the bot without adding noise to a channel. It is
 - In a channel only your @ brings the line, nobody else's. The bot is told not to bring this chat up there by itself, but nothing enforces that.
 - It holds over a restart, and each bot has its own.
 
-You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn that sent and showed you nothing, though it may have posted in a channel, shows its last text, marked "not sent as a message".
+You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn you had a part in that sent and showed you nothing, though it may have posted in a channel, shows its last text, marked "not sent as a message". The text of any other such turn is among the rest of the bot's work.
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
 
