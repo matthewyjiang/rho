@@ -140,6 +140,12 @@ impl Queues {
         })
     }
 
+    /// Whether a message waits in session `id`, or it is yet to tell of a
+    /// file that did not read.
+    pub(super) fn waits(&self, id: &SessionId) -> bool {
+        self.untold().contains_key(id) || self.existing(id).is_some_and(|queue| !queue.is_empty())
+    }
+
     /// The sessions in which messages wait, or that are yet to tell of a
     /// file that did not read.
     pub(super) fn sessions(&self) -> Vec<SessionId> {

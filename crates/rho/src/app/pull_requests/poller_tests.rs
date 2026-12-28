@@ -23,7 +23,7 @@ use crate::app::pull_requests::{
         Rollup,
     },
     record::LinkOrigin,
-    service::{AllMerged, Detailed, PullRequests, ShowRead, ShowTarget},
+    service::{Detailed, PullRequests, ShowRead, ShowTarget},
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News},
     test_forge::{ScriptedForge, DEFAULT_BRANCH},
 };
@@ -756,29 +756,26 @@ async fn an_end_drops_the_watch_and_keeps_the_link() {
     );
 }
 
-// Covers: the merge that leaves every pull request linked to a session
-// merged is told to the daemon, once, with when rho found it, and counts
-// as told to the agent once the turn that took its news acknowledged it,
-// once. A merge beside a linked pull request that is open, watched or
-// not, or closed, is told to neither, so a session with work left is not
-// marked done; the open one's merge then is, though nobody watches it.
-// Owner: PR service
+// Covers: a session's linked pull requests have all merged as of when rho
+// found the last merge, watched or not, and not while one beside it is open or
+// closed. Owner: PR service
 #[tokio::test]
-async fn a_merge_is_told_once_every_linked_pull_request_has_merged() {
+async fn a_session_has_all_merged_once_every_linked_pull_request_has() {
     let fixture = Fixture::new();
-    let mut merges = fixture.service.take_all_merged().unwrap();
-    let (alone, beside_open, beside_closed) =
-        (SessionId::new(), SessionId::new(), SessionId::new());
-    let inboxes = [&alone, &beside_open, &beside_closed].map(|session| fixture.inbox(session));
-    for (inbox, numbers) in inboxes.iter().zip([vec![12], vec![13, 14], vec![15, 16]]) {
+    let sessions = [(); 3].map(|()| SessionId::new());
+    for (session, numbers) in sessions.iter().zip([vec![12], vec![13, 14], vec![15, 16]]) {
         for number in numbers {
             fixture.forge.set(open(number, CheckStatus::Passed));
+            let inbox = fixture.inbox(session);
             inbox.watch(&target(number), NOW).await.unwrap();
         }
     }
-    inboxes[1].unwatch(&target(14)).await.unwrap();
-    let mut merges_told = || std::iter::from_fn(|| merges.try_recv().ok()).collect::<Vec<_>>();
-    let mut told = Vec::new();
+    let unwatched = fixture.inbox(&sessions[1]);
+    unwatched.unwatch(&target(14)).await.unwrap();
+    let merged_at = || {
+        let service = &fixture.service;
+        (sessions.each_ref()).map(|session| service.standing(session).all_merged_at)
+    };
 
     for number in [12, 13, 15] {
         fixture.forge.set(merged(open(number, CheckStatus::Passed)));
@@ -787,47 +784,14 @@ async fn a_merge_is_told_once_every_linked_pull_request_has_merged() {
     closed.summary.state = PrState::Closed;
     fixture.forge.set(closed);
     fixture.service.tick(TICK).await;
-    let news = inboxes.each_ref().map(PullRequestInbox::take_news);
-    let in_flight = inboxes[0].take_merge_told();
-    for (inbox, news) in inboxes.iter().zip(&news) {
-        inbox.acknowledge(news);
-    }
-    let acknowledged = inboxes.each_ref().map(PullRequestInbox::take_merge_told);
-    told.push((merges_told(), in_flight, acknowledged));
-
+    let first = merged_at();
     let later = TICK + millis(LINKED_POLL);
     fixture.forge.set(merged(open(14, CheckStatus::Passed)));
     fixture.service.tick(later).await;
-    let news = inboxes[1].has_news();
-    told.push((
-        merges_told(),
-        None,
-        inboxes.each_ref().map(PullRequestInbox::take_merge_told),
-    ));
 
     assert_eq!(
-        (told, news),
-        (
-            vec![
-                (
-                    vec![AllMerged {
-                        session: alone,
-                        at: TICK,
-                    }],
-                    None,
-                    [Some(TICK), None, None],
-                ),
-                (
-                    vec![AllMerged {
-                        session: beside_open,
-                        at: later,
-                    }],
-                    None,
-                    [None, None, None],
-                ),
-            ],
-            false,
-        )
+        (first, merged_at()),
+        ([Some(TICK), None, None], [Some(TICK), Some(later), None])
     );
 }
 
@@ -838,7 +802,6 @@ async fn a_merge_is_told_once_every_linked_pull_request_has_merged() {
 #[tokio::test]
 async fn a_pull_request_linked_after_it_merged_is_no_merge_found() {
     let fixture = Fixture::new();
-    let mut merges = fixture.service.take_all_merged().unwrap();
     let (worked_on, reference, late_reference) =
         (SessionId::new(), SessionId::new(), SessionId::new());
     let link = async |session: &SessionId, number: u32, now: u64| {
@@ -863,14 +826,9 @@ async fn a_pull_request_linked_after_it_merged_is_no_merge_found() {
     fixture.service.tick(found_at).await;
 
     assert_eq!(
-        (merges.try_recv().ok(), merges.try_recv().ok()),
-        (
-            Some(AllMerged {
-                session: worked_on,
-                at: found_at,
-            }),
-            None,
-        )
+        [worked_on, reference, late_reference]
+            .map(|session| fixture.service.standing(&session).all_merged_at),
+        [Some(found_at), None, None]
     );
 }
 
@@ -880,7 +838,6 @@ async fn a_pull_request_linked_after_it_merged_is_no_merge_found() {
 #[tokio::test]
 async fn a_read_as_a_pull_request_is_linked_counts_as_read_unmerged() {
     let fixture = Fixture::new();
-    let mut merges = fixture.service.take_all_merged().unwrap();
     let session = SessionId::new();
     fixture.forge.set(open(12, CheckStatus::Passed));
     fixture
@@ -895,11 +852,8 @@ async fn a_read_as_a_pull_request_is_linked_counts_as_read_unmerged() {
     fixture.service.tick(found_at).await;
 
     assert_eq!(
-        merges.try_recv().ok(),
-        Some(AllMerged {
-            session,
-            at: found_at,
-        })
+        fixture.service.standing(&session).all_merged_at,
+        Some(found_at)
     );
 }
 
@@ -921,15 +875,11 @@ async fn a_merge_while_the_daemon_was_down_is_found_after_it_restarts() {
     let forge = ScriptedForge::new();
     forge.set(merged(open(12, CheckStatus::Passed)));
     let restarted = PullRequests::open(fixture.dir.path(), forge);
-    let mut merges = restarted.take_all_merged().unwrap();
     restarted.tick(TICK + MINUTE).await;
 
     assert_eq!(
-        merges.try_recv().ok(),
-        Some(AllMerged {
-            session,
-            at: TICK + MINUTE,
-        })
+        restarted.standing(&session).all_merged_at,
+        Some(TICK + MINUTE)
     );
 }
 
@@ -1584,7 +1534,6 @@ async fn a_shown_branch_that_finds_a_pull_request_reads_its_detail() {
 #[tokio::test]
 async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_closes() {
     let fixture = Fixture::new();
-    let mut merges = fixture.service.take_all_merged().unwrap();
     let (worked_on, finished, on_default) = (SessionId::new(), SessionId::new(), SessionId::new());
     let (landed, undated, unknown) = (SessionId::new(), SessionId::new(), SessionId::new());
     // An hour before the first list.
@@ -1645,9 +1594,10 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
             .service
             .list(&on_default, checkout(DEFAULT_BRANCH), now);
         fixture.service.tick(now).await;
-        let mut merged: Vec<_> = std::iter::from_fn(|| merges.try_recv().ok()).collect();
-        merged.sort_by_key(|merge| merge.session.to_string());
-        told.push(merged);
+        told.push(
+            [&worked_on, &landed, &undated]
+                .map(|session| fixture.service.standing(session).all_merged_at),
+        );
     }
 
     let linked = |session: &SessionId| -> Vec<(u32, LinkOrigin)> {
@@ -1657,22 +1607,9 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
             .map(|listed| (listed.pr.number, listed.origin))
             .collect()
     };
-    let mut first_tick = vec![
-        AllMerged {
-            session: landed.clone(),
-            at: landed_at * 1000,
-        },
-        AllMerged {
-            session: undated.clone(),
-            at: NOW,
-        },
-    ];
-    first_tick.sort_by_key(|merge| merge.session.to_string());
-    let merged_at = |session: &SessionId, step: u64| {
-        vec![AllMerged {
-            session: session.clone(),
-            at: NOW + step * millis(LISTED_POLL),
-        }]
+    let as_of = |step: Option<u64>| {
+        let worked_on = step.map(|step| NOW + step * millis(LISTED_POLL));
+        [worked_on, Some(landed_at * 1000), Some(NOW)]
     };
     assert_eq!(
         (
@@ -1686,12 +1623,12 @@ async fn each_open_pull_request_of_a_listed_branch_counts_until_it_merges_or_clo
         ),
         (
             vec![
-                first_tick,
-                vec![],
-                vec![],
-                merged_at(&worked_on, 3),
-                vec![],
-                merged_at(&worked_on, 5),
+                as_of(None),
+                as_of(None),
+                as_of(None),
+                as_of(Some(3)),
+                as_of(None),
+                as_of(Some(5)),
             ],
             vec![
                 (12, LinkOrigin::Branch),

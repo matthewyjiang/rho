@@ -25332,7 +25332,7 @@
     "SessionMark": {
       "anyOf": [
         {
-          "description": "The person is finished with the session, as of `at`. The daemon\nmarks a session done itself when the last of the pull requests\nlinked to it merges: as it reads the merge, and, when the agent\nwatched that pull request, again at or after the last save of the\nturn that told it. A turn a prompt sent through session control\nstarted marks a finished session done again as it ends, while its\nlinked pull requests are all still merged.",
+          "description": "The person is finished with the session, as of `at`. The daemon saves\nnone itself, but shows a session whose work is over as done: all of\nthe pull requests linked to it merged with nothing it started still\nrunning, or it reported so to its starter. One in which something\nwaits, as a question for the person, is not.",
           "properties": {
             "at": {
               "format": "uint64",

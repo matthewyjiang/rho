@@ -61,6 +61,11 @@ pub(crate) struct Link {
     /// the daemon was down still reads as one.
     #[serde(default)]
     pub(crate) stood: Option<Stood>,
+    /// When rho found it merged, or when it merged for one of the session's
+    /// own branch first found so, in unix milliseconds. `None` for one first
+    /// read as merged, as one linked for reference: no merge found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merged_at: Option<u64>,
 }
 
 /// How a linked pull request stood at a read.
@@ -106,17 +111,6 @@ impl Link {
     }
 }
 
-/// What [`SessionRecord::keep_standing`] changed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StandingKept {
-    /// Whether any link's standing changed, so the record needs saving.
-    pub(crate) changed: bool,
-    /// Whether a link that an earlier read found unmerged now reads
-    /// merged. A pull request first read as merged, as one linked after it
-    /// merged, is no merge found.
-    pub(crate) found_merge: bool,
-}
-
 /// Who linked a pull request to a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -147,21 +141,22 @@ impl SessionRecord {
             told_head: None,
             told_seen: None,
             stood: None,
+            merged_at: None,
         });
         true
     }
 
     /// Links `pr` as the pull request of the session's own branch that a
     /// lookup first found already merged: the session's own work, which
-    /// merged before any read found it open. Its merge then counts as one
-    /// found, as no other link first read as merged does (see
-    /// [`StandingKept::found_merge`]). Whether it was new.
-    pub(crate) fn link_merged_branch(&mut self, pr: PrId, url: String, now: u64) -> bool {
+    /// merged, at `at` (unix milliseconds), before any read found it open.
+    /// Whether it was new.
+    pub(crate) fn link_merged_branch(&mut self, pr: PrId, url: String, at: u64, now: u64) -> bool {
         if !self.link(pr.clone(), url, LinkOrigin::Branch, now) {
             return false;
         }
         if let Some(link) = self.link_mut(&pr) {
             link.stood = Some(Stood::Merged);
+            link.merged_at = Some(at);
         }
         true
     }
@@ -169,8 +164,7 @@ impl SessionRecord {
     /// Links `pr` as the pull request of the session's own branch that a
     /// lookup outside a tick just read open, as a session-control turn's end
     /// does: its merge then counts as one found, though no tick read it open
-    /// before it merged (see [`StandingKept::found_merge`]). Whether it was
-    /// new.
+    /// before it merged. Whether it was new.
     pub(crate) fn link_open_branch(&mut self, pr: PrId, url: String, now: u64) -> bool {
         if !self.link(pr.clone(), url, LinkOrigin::Branch, now) {
             return false;
@@ -222,12 +216,12 @@ impl SessionRecord {
     /// reads, and a read older than the link may show as open a pull
     /// request that had merged by the time it was linked. A read in the
     /// second of the link counts, as the one a new link to a session a
-    /// client looks at wakes the poller for.
+    /// client looks at wakes the poller for. Whether any changed.
     pub(crate) fn keep_standing(
         &mut self,
         last_read: impl Fn(&PrId) -> Option<(Stood, u64)>,
-    ) -> StandingKept {
-        let mut kept = StandingKept::default();
+    ) -> bool {
+        let mut changed = false;
         for link in &mut self.links {
             let Some((read, at)) = last_read(&link.pr) else {
                 continue;
@@ -235,11 +229,11 @@ impl SessionRecord {
             if at / 1000 < link.linked_at || link.stood == Some(read) {
                 continue;
             }
-            kept.changed = true;
-            kept.found_merge |= read == Stood::Merged && link.stood.is_some();
+            changed = true;
+            link.merged_at = (read == Stood::Merged && link.stood.is_some()).then_some(at);
             link.stood = Some(read);
         }
-        kept
+        changed
     }
 
     /// Takes the URL a read gave each linked pull request, `None` for one
@@ -260,12 +254,13 @@ impl SessionRecord {
         changed
     }
 
-    /// Whether every linked pull request the session's work waits on has
-    /// merged, and one has: the session's work on them is over. A pull
-    /// request of the session's branch that closed without merging does
-    /// not count (see [`Link::holds_work`]).
-    pub(crate) fn all_merged(&self) -> bool {
-        self.held().next().is_some() && self.none_unmerged()
+    /// When rho found the last merge of the linked pull requests the
+    /// session's work waits on, all merged now, in unix milliseconds. A pull
+    /// request of the session's branch that closed without merging does not
+    /// count (see [`Link::holds_work`]).
+    pub(crate) fn all_merged_at(&self) -> Option<u64> {
+        let last = self.held().filter_map(|link| link.merged_at).max();
+        last.filter(|_| self.none_unmerged())
     }
 
     /// Whether no linked pull request the session's work waits on is left

@@ -172,9 +172,9 @@ impl PullRequestWake {
 
 impl Sessions {
     /// Polls the pull requests that are linked to sessions or that clients
-    /// look at, wakes the unloaded sessions that get news, marks done the
-    /// sessions whose linked pull requests have all merged (see `marks`),
-    /// and tells loaded sessions' clients their pull requests as they change,
+    /// look at, wakes the unloaded sessions that get news, tells
+    /// loaded sessions' clients their pull requests as they change, and
+    /// whether their work is over (see `marks`),
     /// until the daemon starts stopping; then drops every kept opening.
     /// News opens no closed session for the first `reconnect`, which is what a
     /// client may take to come back to a daemon that restarted: the time a
@@ -184,7 +184,7 @@ impl Sessions {
         tokio::join!(
             self.pull_requests.service.run(self.stopping.cancelled()),
             self.wake_unloaded(reconnect),
-            self.mark_merged_done(),
+            self.tell_finished(),
             self.report_pull_requests(unix_ms),
         );
         self.pull_requests.kept().clear();

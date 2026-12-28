@@ -88,7 +88,7 @@ pub(crate) use engine_change::{HandedOff, TurnEngine};
 pub(crate) use id_match::SavedInManyWorkspaces;
 pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
-pub(crate) use mark::{MarkChange, NewMark, SessionMark};
+pub(crate) use mark::{NewMark, SessionMark};
 pub(crate) use persistence::{discord_line, discord_writer, NoSessionFound};
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;

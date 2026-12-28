@@ -58,7 +58,14 @@ pub(super) struct Shared {
     /// The record files, or why they could not be opened: then every tool
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
+    /// Held while a record is written.
     state: Mutex<State>,
+    /// How the pull requests of each session with any stand, as the last
+    /// [`Self::update`] left them, so no list of sessions waits for a disk.
+    standings: Mutex<Arc<HashMap<SessionId, Standing>>>,
+    /// Told as the next save begins, which then waits, in a test.
+    #[cfg(test)]
+    held_save: Mutex<Option<(mpsc::UnboundedSender<()>, std::sync::mpsc::Receiver<()>)>>,
     /// Only a host's task reads through them ([`super::reader::Reader`]);
     /// the rest ask which hosts they serve.
     pub(super) forges: Arc<ForgeRegistry>,
@@ -73,29 +80,31 @@ pub(super) struct Shared {
     poke: Notify,
     wakes: mpsc::UnboundedSender<SessionId>,
     wake_requests: Mutex<Option<mpsc::UnboundedReceiver<SessionId>>>,
-    merges: mpsc::UnboundedSender<AllMerged>,
-    merge_requests: Mutex<Option<mpsc::UnboundedReceiver<AllMerged>>>,
 }
 
-/// A read found the last of a session's linked pull requests merged:
-/// every one linked to it has now, watched or not.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AllMerged {
-    pub(crate) session: SessionId,
-    /// When rho found the merge, or, for a pull request of the session's
-    /// own branch first found already merged, when it merged; in unix
-    /// milliseconds.
-    pub(crate) at: u64,
+/// How the linked pull requests a session's work waits on stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// See [`SessionRecord::all_merged_at`].
+    pub(crate) all_merged_at: Option<u64>,
+    /// Whether one is left unmerged.
+    pub(crate) unmerged: bool,
 }
 
-/// What a tick has to tell.
-#[derive(Default)]
-pub(super) struct Applied {
-    /// The sessions it queued news for.
-    pub(super) told: Vec<Told>,
-    /// The sessions whose last unmerged linked pull request it found
-    /// merged.
-    pub(super) all_merged: Vec<AllMerged>,
+impl Standing {
+    fn of_each(sessions: &HashMap<SessionId, Entry>) -> Arc<HashMap<SessionId, Self>> {
+        let linked = sessions
+            .iter()
+            .filter(|(_, entry)| !entry.record.links().is_empty());
+        let each = linked.map(|(session, Entry { record, .. })| {
+            let standing = Self {
+                all_merged_at: record.all_merged_at(),
+                unmerged: !record.none_unmerged(),
+            };
+            (session.clone(), standing)
+        });
+        Arc::new(each.collect())
+    }
 }
 
 /// A session a tick queued news for.
@@ -241,11 +250,6 @@ pub(super) struct Entry {
     pub(super) in_flight: Vec<u64>,
     /// Told when news arrives or is put back.
     pub(super) notify: Arc<Notify>,
-    /// When rho found the newest merge a turn has told the session's agent
-    /// of, in unix milliseconds, until
-    /// [`PullRequestInbox::take_merge_told`] takes it. In memory only: a
-    /// daemon that stops first forgets it.
-    pub(super) merge_told: Option<u64>,
 }
 
 impl Entry {
@@ -254,7 +258,6 @@ impl Entry {
             record,
             in_flight: Vec::new(),
             notify: Arc::new(Notify::new()),
-            merge_told: None,
         }
     }
 
@@ -450,9 +453,25 @@ impl Shared {
     /// way to change what a view shows. Telling when nothing changed is
     /// free: a session's feed sends only a set that differs.
     pub(super) fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
-        let changed = change(&mut self.state());
+        let mut state = self.state();
+        let changed = change(&mut state);
+        *self.standings() = Standing::of_each(&state.sessions);
+        drop(state);
         self.changed.notify_waiters();
         changed
+    }
+
+    /// As [`Self::update`], of what clients look at alone, which each list
+    /// renews for every session it names.
+    fn look<T>(&self, change: impl FnOnce(&mut Interest) -> T) -> T {
+        let changed = change(&mut self.state().interest);
+        self.changed.notify_waiters();
+        changed
+    }
+
+    fn standings(&self) -> MutexGuard<'_, Arc<HashMap<SessionId, Standing>>> {
+        let standings = self.standings.lock();
+        standings.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The store, or [`PullRequestError::Store`] with why it is missing.
@@ -465,6 +484,11 @@ impl Shared {
     /// Saves `session`'s `record`; a failure is logged and returned, and
     /// what is in memory stands. Call with `state` held.
     pub(super) fn save(&self, session: &SessionId, record: &SessionRecord) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some((begun, held)) = self.held_save.lock().unwrap().take() {
+            let _ = begun.send(());
+            let _ = held.recv();
+        }
         let store = self.store.as_ref().map_err(Clone::clone)?;
         store.save(session, record).map_err(|error| {
             tracing::warn!(%session, %error, "could not save the session's pull request record");
@@ -472,17 +496,10 @@ impl Shared {
         })
     }
 
-    /// Tells what a tick `applied`. Each session whose linked pull requests
-    /// have all merged is told to the daemon, which marks the session on
-    /// its own task: before, during or after the turn its news starts, if
-    /// it has any. Each session with news is told it arrived: its inbox's
-    /// waiters, and the daemon's waker for unloaded sessions.
-    pub(super) fn tell(&self, applied: Applied) {
-        let Applied { told, all_merged } = applied;
-        for merged in all_merged {
-            // A closed channel means the daemon takes no merges.
-            let _ = self.merges.send(merged);
-        }
+    /// Tells each session of `told`, which a tick queued news for, that it
+    /// arrived, its inbox's waiters and the daemon's waker for unloaded
+    /// sessions.
+    pub(super) fn tell(&self, told: Vec<Told>) {
         for Told { session, notify } in told {
             notify.notify_waiters();
             // A closed channel means no waker runs: the news waits, queued,
@@ -533,11 +550,13 @@ impl PullRequests {
         let sessions = records
             .into_iter()
             .map(|(session, record)| (session, Entry::new(record)))
-            .collect();
+            .collect::<HashMap<_, _>>();
         let (wakes, wake_requests) = mpsc::unbounded_channel();
-        let (merges, merge_requests) = mpsc::unbounded_channel();
         Self(Arc::new(Shared {
             store,
+            standings: Mutex::new(Standing::of_each(&sessions)),
+            #[cfg(test)]
+            held_save: Mutex::default(),
             state: Mutex::new(State {
                 sessions,
                 ..State::default()
@@ -549,8 +568,6 @@ impl PullRequests {
             poke: Notify::new(),
             wakes,
             wake_requests: Mutex::new(Some(wake_requests)),
-            merges,
-            merge_requests: Mutex::new(Some(merge_requests)),
         }))
     }
 
@@ -605,19 +622,28 @@ impl PullRequests {
             .take()
     }
 
-    /// Each session a tick found the last unmerged linked pull request of
-    /// merged, watched or not, once, as that tick ends. A merge that leaves
-    /// another of the session's linked pull requests unmerged is not told,
-    /// nor a pull request first read after it merged, but for one of the
-    /// branch of the session's own worktree that opened after the worktree
-    /// was added (see `poller::link_branch_pull_requests`). `Some` only the
-    /// first time.
-    pub(crate) fn take_all_merged(&self) -> Option<mpsc::UnboundedReceiver<AllMerged>> {
-        self.0
-            .merge_requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+    /// How session `session`'s linked pull requests stand.
+    pub(crate) fn standing(&self, session: &SessionId) -> Standing {
+        let standings = self.standings();
+        standings.get(session).copied().unwrap_or_default()
+    }
+
+    /// [`Self::standing`] of each session with a linked pull request, as of
+    /// now. Never waits for a disk.
+    pub(crate) fn standings(&self) -> Arc<HashMap<SessionId, Standing>> {
+        Arc::clone(&self.0.standings())
+    }
+
+    /// Has the next save wait, once it told of itself, until the sender is
+    /// dropped.
+    #[cfg(test)]
+    pub(crate) fn hold_next_save(
+        &self,
+    ) -> (mpsc::UnboundedReceiver<()>, std::sync::mpsc::Sender<()>) {
+        let (begun, begins) = mpsc::unbounded_channel();
+        let (release, held) = std::sync::mpsc::channel();
+        *self.0.held_save.lock().unwrap() = Some((begun, held));
+        (begins, release)
     }
 
     /// Asks the daemon's waker to wake `session`, on the channel
@@ -685,9 +711,7 @@ impl PullRequests {
     /// session's linked PRs' summaries and its branch's lookup are read at
     /// that cadence. A new lease wakes the poller.
     pub(crate) fn list(&self, session: &SessionId, look: impl Into<Looked>, now: u64) {
-        let lease = self
-            .0
-            .update(|state| state.interest.list(session, look, now));
+        let lease = self.0.look(|interest| interest.list(session, look, now));
         self.0.leased(lease);
     }
 
@@ -821,14 +845,15 @@ impl PullRequests {
     /// `session` was deleted: drops its record, from memory and disk, and
     /// what clients looked at of it.
     pub(crate) fn forget(&self, session: &SessionId) {
-        let mut state = self.0.state();
-        state.sessions.remove(session);
-        state.interest.forget(session);
-        if let Ok(store) = &self.0.store {
-            if let Err(error) = store.forget(session) {
-                tracing::warn!(%session, %error, "could not delete the session's pull request record");
+        self.0.update(|state| {
+            state.sessions.remove(session);
+            state.interest.forget(session);
+            if let Ok(store) = &self.0.store {
+                if let Err(error) = store.forget(session) {
+                    tracing::warn!(%session, %error, "could not delete the session's pull request record");
+                }
             }
-        }
+        });
     }
 }
 

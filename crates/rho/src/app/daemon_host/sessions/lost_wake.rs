@@ -12,9 +12,12 @@
 //! somebody did.
 //!
 //! A session the person is through with is not woken, only told with its next
-//! turn: one whose last turn was cancelled, or that is marked done with
-//! nothing since. A turn the daemon's end cut off is no cancelled one: it is
-//! recorded as interrupted (see `turn`).
+//! turn: one whose last turn was cancelled, or that is done with nothing
+//! since, as they marked it or it reported. One done only because its pull
+//! requests merged is woken, and so is one that answered a turn since its
+//! report and told nothing: the task may have been the work left. A turn the
+//! daemon's end cut off is no cancelled one: it is recorded as interrupted
+//! (see `turn`).
 //!
 //! Without a clean handoff the work waits for the session's next turn, as
 //! does what a turn ended without taking.
@@ -31,7 +34,7 @@ use crate::{
         daemon_host::jobs::{JobState, TurnEnd},
         triggers::START_GAP,
     },
-    session::Session as StoredSession,
+    session::{Session as StoredSession, SessionMark},
 };
 
 impl Sessions {
@@ -137,7 +140,8 @@ impl Sessions {
     }
 
     /// Whether the person is through with session `id` for now: they
-    /// cancelled its last turn, or it is marked done with nothing since.
+    /// cancelled its last turn, or it is done with nothing since, as they
+    /// marked it or it reported.
     async fn is_through_with(&self, id: &SessionId) -> bool {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
             return false;
@@ -145,9 +149,18 @@ impl Sessions {
         if job.state == JobState::Ended(TurnEnd::Cancelled) {
             return true;
         }
+        let links = self.pull_requests.service().standing(id);
+        let [listing] = &self.jobs.listing_of([id.as_str()])[..] else {
+            return false;
+        };
+        let reported = listing.work.reported_done_at(links);
         let (rho_home, session) = (self.rho_home.clone(), id.clone());
         let read = store_blocking("read the session's mark", move || {
-            StoredSession::is_done(&rho_home, session.as_str(), job.updated_at)
+            let shown = StoredSession::shown_mark(&rho_home, session.as_str(), reported)?;
+            Ok(match reported {
+                Some(_) => matches!(shown, Some(SessionMark::Done { .. })),
+                None => StoredSession::is_done(&rho_home, session.as_str(), job.updated_at)?,
+            })
         });
         read.await.unwrap_or_else(|error| {
             tracing::warn!(session = %id, %error, "could not read a session's mark; waking it for its lost task");

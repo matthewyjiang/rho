@@ -34,7 +34,6 @@ use crate::{
     app::{
         bot::{Asker, BotSession},
         prompt_content::Prompt,
-        pull_requests::unix_ms,
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
@@ -141,9 +140,9 @@ pub(super) struct TurnTask {
     /// Cancelled once the daemon stops: a turn cancelled then was
     /// interrupted, not cancelled by a client.
     pub(super) stopping: CancellationToken,
-    /// The daemon's pull request service, which the turn's end reads the
-    /// session's links from (see [`marks::turn_ended`]), whether or not its
-    /// tools hold an inbox.
+    /// The daemon's pull request service, through which the session's own
+    /// branches are looked up after the turn (see [`marks::OwnBranches`]),
+    /// whether or not its tools hold an inbox.
     pub(super) pull_requests: AtTurnEnd,
 }
 
@@ -190,13 +189,12 @@ impl TurnTask {
             stopping,
             pull_requests,
         } = self;
-        let prompted_at = unix_ms();
         let suggests = PersonTurn::started(&session, &id, &input);
         let mut runtime = match runtime_unless_cancelled(runtime, &cancel, &stopping).await {
             Ok(runtime) => runtime,
             Err(place) => {
                 let view = DaemonView::new(session, id, start, message, stopping.clone());
-                return end_waiting(place, view, input, &pull_requests, &stopping).await;
+                return end_waiting(place, view, input);
             }
         };
         // After the lock, so a panic too records the end before its release.
@@ -204,24 +202,6 @@ impl TurnTask {
         if let TurnInput::Prompt { message, .. } = &input {
             view.runs(Arc::clone(message));
         }
-        // What started the turn, which its end marks the session by (see
-        // `marks::turn_ended`); none for one the stop ends before it runs.
-        // Read before the prompt saves anything, which moves the session's
-        // `updated_at`.
-        let origin = runtime
-            .as_ref()
-            .filter(|_| !stopping.is_cancelled())
-            .map(|engine| {
-                let marked = marks::Marked::of(engine);
-                match &input {
-                    TurnInput::Prompt { message, .. } => {
-                        marks::TurnOrigin::prompt(&session, marked, message.sender(), prompted_at)
-                    }
-                    TurnInput::Daemon(_) => {
-                        marks::TurnOrigin::daemon(&session, marked, prompted_at)
-                    }
-                }
-            });
         // With the limit when it cancelled the turn (see `within_limit`).
         let (ended, timed_out) = match &mut *runtime {
             // The daemon began stopping while the turn waited: it ends
@@ -437,31 +417,25 @@ impl TurnTask {
                 (Some(outcome), end)
             }
         };
-        // After the turn's last save, so the mark is not before it, and
-        // before its end is told.
-        let settle = match (origin, &*runtime) {
-            (Some(origin), Some(engine)) => {
-                let close = marks::TurnClose {
-                    end: &end,
-                    outcome: outcome.as_ref(),
-                    began: view.began_by(&end),
-                };
-                marks::turn_ended(&session, marks::Marked::of(engine), origin, &close)
-            }
-            _ => None,
-        };
-        // Before the end is told: from then on a prompt may start a turn.
-        let settling = settle.map(|settle| settle.begin(&session));
+        let left = runtime.as_ref().and_then(|engine| {
+            let close = marks::TurnClose {
+                end: &end,
+                outcome: outcome.as_ref(),
+                began: view.began_by(&end),
+            };
+            marks::turn_ended(&session, engine, &close)
+        });
         let suggestion = suggests.and_then(|turn| turn.ended(outcome.as_ref(), runtime.as_ref()));
         view.end(outcome, end.clone());
         if let Some(suggestion) = suggestion {
             suggestion.begin(&session);
         }
-        // Its forge lookup may wait for minutes, so it delays neither the
-        // news of the end nor whoever waits for the runtime.
         drop(runtime);
-        if let Some(settling) = settling {
-            settling.run(&session, &pull_requests, &stopping).await;
+        if let Some(ended) = left {
+            // In a task of its own: it asks until the forge answers, and
+            // someone may wait for this turn.
+            let branches = marks::OwnBranches::of(&session, pull_requests);
+            tokio::spawn(branches.read(ended, stopping));
         }
         end
     }

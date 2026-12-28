@@ -70,7 +70,7 @@ impl JobRegistry {
         &self,
         hooks_setting: Option<bool>,
     ) -> HashSet<SessionId> {
-        let last: Vec<(SessionId, JobRecord)> = latest_session_jobs(&self.lock())
+        let last: Vec<(SessionId, JobRecord)> = latest_session_jobs(self.lock().values())
             .into_iter()
             .filter(|(_, record)| SavedOpening::of_job(record, OpenedFor::DaemonTurn).is_ok())
             .map(|(session, record)| (session.clone(), record.clone()))

@@ -367,6 +367,7 @@ impl JobRegistry {
         }
         if record.waiting.wire() != before.wire() {
             self.changed.notify_waiters();
+            self.work_moved(id);
         }
         Some(changed)
     }

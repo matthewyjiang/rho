@@ -32,6 +32,7 @@ use super::{
     ended_early,
     engine::Engine,
     grant,
+    marks::Sender,
     prompt_keys::{row_key, KeyDigest, PromptMessage, SentBefore},
     queue::{busy, Brought, Message, Owner},
     reopen::parse_session,
@@ -528,6 +529,7 @@ impl Sessions {
                 && client_takes_turns
                 && limit.is_none(),
             prompted_by,
+            written: message.is_some_and(|message| message.sender() == Sender::Person),
             ..match message {
                 Some(message) => TurnRecord {
                     waited_as: session.queue.names_of(&message.turn),
@@ -606,7 +608,6 @@ impl Sessions {
                 .replace(grant::carrying(&grant, &with.environment));
         }
         turn.active = Some(id.clone());
-        turn.end_settling();
         turn.cancel = CancellationToken::new();
         turn.stopped = false;
         turn.kind = TurnKind::Prompt;

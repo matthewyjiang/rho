@@ -113,9 +113,10 @@ impl Sessions {
         let Some(session) = record.subject.session().cloned() else {
             return false;
         };
-        let rho_home = self.rho_home.clone();
+        let (rho_home, finished_at) = (self.rho_home.clone(), self.finished_at(&session));
         let read = store_blocking("read the session's mark", move || {
-            StoredSession::is_put_away(&rho_home, session.as_str(), record.updated_at)
+            let moved_at = record.updated_at;
+            StoredSession::is_put_away(&rho_home, session.as_str(), moved_at, finished_at)
         });
         read.await.unwrap_or_else(|error| {
             tracing::warn!(%job, %error, "could not read a session's mark; pushing what waits in it");

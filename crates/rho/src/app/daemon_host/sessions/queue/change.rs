@@ -22,6 +22,7 @@ impl LoadedSession {
             (changed, self.queue.listed())
         });
         self.queue.moved.notify_waiters();
+        self.jobs.work_moved(&self.job);
         self.report_activity();
         // Results that wait were left for the turn of a message that no
         // more starts one.

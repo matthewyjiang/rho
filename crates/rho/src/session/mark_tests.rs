@@ -202,7 +202,7 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
         mark(&root, cwd, asked);
         assert_eq!(
             (
-                Session::is_put_away(home.path(), ID, moved_at).unwrap(),
+                Session::is_put_away(home.path(), ID, moved_at, None).unwrap(),
                 Session::is_done(home.path(), ID, moved_at).unwrap(),
             ),
             (put_away, done),
@@ -211,8 +211,8 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
     }
 }
 
-// Covers: every turn reads its session's mark and `updated_at` as it starts and
-// ends. A save that waits for a slow disk holds the index's write connection,
+// Covers: a session's mark and `updated_at` are read each time its work may be
+// over. A save that waits for a slow disk holds the index's write connection,
 // and must not hold that read up; the read still sees the mark saved last.
 // Owner: session marks.
 #[test]
@@ -233,4 +233,34 @@ fn a_mark_is_read_while_a_save_is_under_way() {
     drop(saving);
 
     assert_eq!(answer.ok(), Some(Some((made, SAVED_AT))));
+}
+
+// Covers: a session whose work is over shows as done, as of its last
+// activity at the earliest, also one a person marked or put back before, or
+// snoozed until before then; not one they pinned, put back since, or snoozed
+// past then, which comes back as its snooze ends. Until then their mark shows
+// as it is.
+// Owner: session store
+#[test]
+fn a_finished_session_shows_as_done_unless_the_person_set_it_apart() {
+    use SessionMark::{Done, Kept, Pinned, Snoozed};
+    const ACTIVE_AT: u64 = 1_030;
+    let finished = Some(1_000_500);
+    let done = Some(Done { at: ACTIVE_AT });
+    let cases = [
+        (None, done),
+        (Some(Done { at: 900 }), done),
+        (Some(Kept { at: 999 }), done),
+        (Some(Kept { at: 1_000 }), Some(Kept { at: 1_000 })),
+        (Some(Snoozed { until: 999 }), done),
+        (
+            Some(Snoozed { until: 1_001 }),
+            Some(Snoozed { until: 1_001 }),
+        ),
+        (Some(Pinned { at: 900 }), Some(Pinned { at: 900 })),
+    ];
+    for (saved, expected) in cases {
+        assert_eq!(SessionMark::shown(saved, finished, ACTIVE_AT), expected);
+        assert_eq!(SessionMark::shown(saved, None, ACTIVE_AT), saved);
+    }
 }

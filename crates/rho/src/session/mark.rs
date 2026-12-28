@@ -45,6 +45,30 @@ impl SessionMark {
         serde_json::from_str(&column?).ok()
     }
 
+    /// The mark a session last active at `active_at` shows, given the
+    /// one a person `saved` and when its work was over, in unix
+    /// milliseconds, if it is: done, unless the person set it apart. A pinned
+    /// session stays pinned, one put back since its work was over stays on the
+    /// active list, and so does one whose snooze ended since, or snoozed then.
+    pub(crate) fn shown(
+        saved: Option<Self>,
+        finished_at: Option<u64>,
+        active_at: u64,
+    ) -> Option<Self> {
+        let finished_at = finished_at.map(|at| at / 1000);
+        match (saved, finished_at) {
+            (Some(Self::Pinned { .. }), _) | (_, None) => saved,
+            (Some(Self::Snoozed { until: at } | Self::Kept { at }), Some(finished_at))
+                if at >= finished_at =>
+            {
+                saved
+            }
+            (_, Some(finished_at)) => Some(Self::Done {
+                at: finished_at.max(active_at),
+            }),
+        }
+    }
+
     /// Whether it keeps a session last active at `active_at` out of the
     /// person's way at `now`: snoozed until later, or done with nothing
     /// since.
@@ -86,52 +110,50 @@ pub(crate) struct MarkChange {
 }
 
 impl Session {
-    /// Replaces this session's mark with what `change` makes of the one it
-    /// has and of the time now, on the clock that stamps its saves. The
-    /// session's `updated_at` stays as it was.
-    pub(crate) fn change_mark(
-        &self,
-        change: impl FnOnce(Option<SessionMark>, u64) -> Option<SessionMark>,
-    ) -> anyhow::Result<MarkChange> {
-        change_mark(&self.session_root, &self.workspace_key, &self.id, change)
-    }
-
-    /// The session's `updated_at` as its index row lists it, which clients
-    /// compare a done mark with; `None` while it is not indexed yet.
-    pub(crate) fn listed_updated_at(&self) -> anyhow::Result<Option<u64>> {
-        let row = listed(&self.session_root, &self.workspace_key, &self.id)?;
-        Ok(row.map(|(_, updated_at)| updated_at))
-    }
-
-    /// The session's mark as its index row lists it; `None` for none, or
-    /// while it is not indexed yet.
-    pub(crate) fn listed_mark(&self) -> anyhow::Result<Option<SessionMark>> {
-        let row = listed(&self.session_root, &self.workspace_key, &self.id)?;
-        Ok(row.and_then(|(mark, _)| mark))
-    }
-
-    /// Whether the person put the session `rho_home` keeps under exactly
-    /// `id`, whose last turn moved at `moved_at`, away
-    /// ([`SessionMark::puts_away`]). `false` when nothing is saved under it.
-    pub(crate) fn is_put_away(rho_home: &Path, id: &str, moved_at: u64) -> anyhow::Result<bool> {
-        Ok(saved_mark(rho_home, id)?.is_some_and(|(mark, updated_at)| {
-            mark.puts_away(updated_at.max(moved_at), unix_timestamp_secs())
+    /// Whether the session `rho_home` keeps under exactly `id`, whose last
+    /// turn moved at `moved_at` and whose work was over at `finished_at` if
+    /// it is, is out of the person's way ([`SessionMark::puts_away`]).
+    /// `false` when nothing is saved under it.
+    pub(crate) fn is_put_away(
+        rho_home: &Path,
+        id: &str,
+        moved_at: u64,
+        finished_at: Option<u64>,
+    ) -> anyhow::Result<bool> {
+        let now = unix_timestamp_secs();
+        Ok(saved(rho_home, id)?.is_some_and(|(mark, updated_at)| {
+            let active_at = updated_at.max(moved_at);
+            SessionMark::shown(mark, finished_at, active_at)
+                .is_some_and(|mark| mark.puts_away(active_at, now))
         }))
     }
 
-    /// Whether the session `rho_home` keeps under exactly `id`, whose last
-    /// turn moved at `moved_at`, is marked done with nothing since. `false`
+    /// The mark the session `rho_home` keeps under exactly `id` shows
+    /// ([`SessionMark::shown`]); `None` too when nothing is saved under it.
+    pub(crate) fn shown_mark(
+        rho_home: &Path,
+        id: &str,
+        finished_at: Option<u64>,
+    ) -> anyhow::Result<Option<SessionMark>> {
+        Ok(saved(rho_home, id)?
+            .and_then(|(mark, updated_at)| SessionMark::shown(mark, finished_at, updated_at)))
+    }
+
+    /// Whether a person marked the session `rho_home` keeps under exactly
+    /// `id`, whose last turn moved at `moved_at`, done with nothing since. `false`
     /// when nothing is saved under it.
     pub(crate) fn is_done(rho_home: &Path, id: &str, moved_at: u64) -> anyhow::Result<bool> {
-        let saved = saved_mark(rho_home, id)?;
+        let saved = saved(rho_home, id)?;
         Ok(saved.is_some_and(|(mark, updated_at)| {
-            matches!(mark, SessionMark::Done { at } if updated_at.max(moved_at) <= at)
+            matches!(mark, Some(SessionMark::Done { at }) if updated_at.max(moved_at) <= at)
         }))
     }
 
-    /// [`Self::change_mark`] of the session saved under exactly `id`, in
-    /// whichever workspace, among the sessions `rho_home` keeps, open or
-    /// not: `None` when nothing is saved under it.
+    /// Replaces the mark of the session saved under exactly `id`, in
+    /// whichever workspace, among the sessions `rho_home` keeps, open or not,
+    /// with what `change` makes of the one it has and of the time now, on the
+    /// clock that stamps its saves. The session's `updated_at` stays as it
+    /// was. `None` when nothing is saved under it.
     pub(crate) fn change_mark_of(
         rho_home: &Path,
         id: &str,
@@ -151,19 +173,18 @@ impl Session {
 }
 
 /// The mark and `updated_at` of the session `rho_home` keeps under exactly
-/// `id`; `None` for one without a mark or with nothing saved under it.
-fn saved_mark(rho_home: &Path, id: &str) -> anyhow::Result<Option<(SessionMark, u64)>> {
+/// `id`; `None` with nothing saved under it.
+fn saved(rho_home: &Path, id: &str) -> anyhow::Result<Option<(Option<SessionMark>, u64)>> {
     let root = session_root_in(rho_home);
     let Some(cwd) = SessionStore::workspace_of(&root, id)? else {
         return Ok(None);
     };
-    let row = listed(&root, &workspace_key(&cwd), id)?;
-    Ok(row.and_then(|(mark, updated_at)| Some((mark?, updated_at))))
+    listed(&root, &workspace_key(&cwd), id)
 }
 
 /// The mark and `updated_at` of the row `workspace_key` and `id` name;
-/// `None` while the session is not indexed. Never waits for a save, as each
-/// turn asks this at its start and its end.
+/// `None` while the session is not indexed. Never waits for a save, as this
+/// is asked each time a session's work may be over.
 fn listed(
     session_root: &Path,
     workspace_key: &str,

@@ -76,6 +76,7 @@ impl Queues {
             if let Err(error) = mark_told(&file) {
                 tracing::warn!(path = %file.display(), %error, "could not note that a session told of its unreadable queue");
             }
+            session.jobs.work_moved(&session.job);
         }
     }
 }

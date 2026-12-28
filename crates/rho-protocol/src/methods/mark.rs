@@ -27,13 +27,11 @@ pub const SESSION_MARK: &str = "rho/session/mark";
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SessionMark {
-    /// The person is finished with the session, as of `at`. The daemon
-    /// marks a session done itself when the last of the pull requests
-    /// linked to it merges: as it reads the merge, and, when the agent
-    /// watched that pull request, again at or after the last save of the
-    /// turn that told it. A turn a prompt sent through session control
-    /// started marks a finished session done again as it ends, while its
-    /// linked pull requests are all still merged.
+    /// The person is finished with the session, as of `at`. The daemon saves
+    /// none itself, but shows a session whose work is over as done: all of
+    /// the pull requests linked to it merged with nothing it started still
+    /// running, or it reported so to its starter. One in which something
+    /// waits, as a question for the person, is not.
     Done { at: u64 },
     /// Hide the session until `until`, which the client chose.
     Snoozed { until: u64 },
