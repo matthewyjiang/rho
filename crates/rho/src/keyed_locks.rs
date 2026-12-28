@@ -12,7 +12,7 @@ type Locks<K> = HashMap<K, Arc<tokio::sync::Mutex<()>>>;
 
 /// One lock per key. A key's lock is removed once nothing holds or waits on
 /// it.
-pub(super) struct KeyedLocks<K: Clone + Eq + Hash>(Mutex<Locks<K>>);
+pub(crate) struct KeyedLocks<K: Clone + Eq + Hash>(Mutex<Locks<K>>);
 
 impl<K: Clone + Eq + Hash> Default for KeyedLocks<K> {
     fn default() -> Self {
@@ -22,7 +22,7 @@ impl<K: Clone + Eq + Hash> Default for KeyedLocks<K> {
 
 impl<K: Clone + Eq + Hash> KeyedLocks<K> {
     /// Waits for `key`'s lock, held until the guard drops.
-    pub(super) async fn lock(&self, key: &K) -> KeyGuard<'_, K> {
+    pub(crate) async fn lock(&self, key: &K) -> KeyGuard<'_, K> {
         let lock = Arc::clone(self.map().entry(key.clone()).or_default());
         KeyGuard {
             locks: self,
@@ -32,7 +32,7 @@ impl<K: Clone + Eq + Hash> KeyedLocks<K> {
     }
 
     /// A download may abandon its request, so it never registers a waiter.
-    pub(super) fn try_lock(&self, key: &K) -> Option<KeyGuard<'_, K>> {
+    pub(crate) fn try_lock(&self, key: &K) -> Option<KeyGuard<'_, K>> {
         let mut map = self.map();
         let held = Arc::clone(map.entry(key.clone()).or_default())
             .try_lock_owned()
@@ -51,7 +51,7 @@ impl<K: Clone + Eq + Hash> KeyedLocks<K> {
 
     /// Whether something waits for `key`'s lock, which the caller holds.
     #[cfg(test)]
-    pub(super) fn is_waited_for(&self, key: &K) -> bool {
+    pub(crate) fn is_waited_for(&self, key: &K) -> bool {
         // The map's clone and the holder's guard are the others.
         self.map()
             .get(key)
@@ -65,7 +65,7 @@ impl<K: Clone + Eq + Hash> KeyedLocks<K> {
 }
 
 /// A held [`KeyedLocks`] lock.
-pub(super) struct KeyGuard<'a, K: Clone + Eq + Hash> {
+pub(crate) struct KeyGuard<'a, K: Clone + Eq + Hash> {
     locks: &'a KeyedLocks<K>,
     key: K,
     held: OwnedMutexGuard<()>,
@@ -73,7 +73,7 @@ pub(super) struct KeyGuard<'a, K: Clone + Eq + Hash> {
 
 impl<K: Clone + Eq + Hash> KeyGuard<'_, K> {
     /// What this holds the lock of.
-    pub(super) fn id(&self) -> &K {
+    pub(crate) fn id(&self) -> &K {
         &self.key
     }
 }
