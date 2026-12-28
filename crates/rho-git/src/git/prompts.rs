@@ -14,15 +14,15 @@ const PROMPT_ENV: [&str; 4] = ["GIT_ASKPASS", "SSH_ASKPASS", "DISPLAY", "WAYLAND
 /// The arguments that make git print the ssh command its configuration
 /// sets (`core.sshCommand`); [`SshCommand::from_config_exit`] reads how it
 /// exited.
-pub(crate) const SSH_COMMAND_CONFIG: [&str; 3] = ["config", "--get", "core.sshCommand"];
+pub const SSH_COMMAND_CONFIG: [&str; 3] = ["config", "--get", "core.sshCommand"];
 
 /// Variables that set the ssh command git runs: when one is set, the user
 /// chose it ([`SshCommand::UserConfigured`]).
-pub(crate) const SSH_COMMAND_ENV: [&str; 2] = ["GIT_SSH", "GIT_SSH_COMMAND"];
+pub const SSH_COMMAND_ENV: [&str; 2] = ["GIT_SSH", "GIT_SSH_COMMAND"];
 
 /// Whose ssh command git runs for an ssh remote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SshCommand {
+pub enum SshCommand {
     /// git's default `ssh`, which [`forbid_prompts`] runs in batch mode.
     Default,
     /// One the user set with `GIT_SSH_COMMAND`, `core.sshCommand`, or
@@ -37,7 +37,7 @@ impl SshCommand {
     /// from how git exited on [`SSH_COMMAND_CONFIG`]: 0 the user's, 1 (the
     /// key is unset) git's default. `None` for any other exit, or none: git
     /// failed to say, and each caller decides what that means.
-    pub(crate) fn from_config_exit(code: Option<i32>) -> Option<Self> {
+    pub fn from_config_exit(code: Option<i32>) -> Option<Self> {
         match code {
             Some(0) => Some(Self::UserConfigured),
             Some(1) => Some(Self::Default),
@@ -54,7 +54,7 @@ impl SshCommand {
 /// Credential Manager window, and ssh in batch mode unless the user chose
 /// the ssh command. Credential helpers still answer from what they stored.
 /// A tokio command passes its `as_std_mut()`.
-pub(crate) fn forbid_prompts(command: &mut Command, ssh: SshCommand) {
+pub fn forbid_prompts(command: &mut Command, ssh: SshCommand) {
     for name in PROMPT_ENV {
         command.env_remove(name);
     }

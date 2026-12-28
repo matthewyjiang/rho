@@ -352,7 +352,7 @@ mod programs {
              echo started > '{pipe}'\nhead -c 4000000 /dev/zero\necho ended > '{pipe}'\n",
             pipe = pipe.display()
         );
-        crate::executable::write_program(&home.path().join("git"), &script);
+        rho_tui_pty::write_program(&home.path().join("git"), &script);
         let path = format!(
             "{}:{}",
             home.path().display(),

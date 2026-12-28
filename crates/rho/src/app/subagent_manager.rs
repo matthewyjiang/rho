@@ -412,7 +412,7 @@ impl SubagentManager {
         let executor = self.executor.clone();
         let root = self.worktree_root.clone();
         let mode = executor.launch_permission_mode();
-        let allowed = crate::worktree::Allowed::to_session(trust, Some(mode));
+        let allowed = crate::permission::worktree_programs(trust, Some(mode));
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,

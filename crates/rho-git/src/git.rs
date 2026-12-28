@@ -11,27 +11,24 @@ use rho_protocol::ClientEnvironment;
 mod pointers;
 mod process;
 mod prompts;
-pub(crate) mod published;
+pub mod published;
 mod reading;
-pub(crate) mod remote;
-#[cfg(test)]
-pub(crate) mod test_git;
+pub mod remote;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_git;
 
-pub(crate) use pointers::{
+pub use pointers::{
     git_dir_at, git_may_find_repository, is_missing, may_be_in_repository, may_have, open_regular,
     read_small, same_device,
 };
-pub(crate) use process::{
-    did_not_start, git_failure, long_output_within, output_within, NoOutput, Running,
-    UNTRACKED_FILES,
-};
-pub(crate) use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
-pub(crate) use reading::{entries, named, os_string, Contents, Reader, Whose};
+pub use process::{did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES};
+pub use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
+pub use reading::{entries, named, os_string, Contents, Reader, Whose};
 
 /// Inherited variables that would point `git` at another repository than
 /// the one a command names, as when rho runs inside a git hook. Commands
 /// rho runs on a repository of its choosing remove them.
-pub(crate) const LOCATION_ENV: &[&str] = &[
+pub const LOCATION_ENV: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -56,7 +53,7 @@ pub(crate) const LOCATION_ENV: &[&str] = &[
 // 100,000 files on 2026-12-09, warm, and `for-each-ref --contains` over
 // rho's 682 remote branches (2,071 commits) 20 to 40 ms. A tripwire for a
 // hung filesystem; each caller says what it does past it.
-pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
+pub const GIT_DEADLINE: Duration = Duration::from_secs(5);
 
 /// `git`, to run in `dir` as a host call runs it, for a command that changes
 /// something; one that reads goes through [`Reader`]: with only the client's
@@ -66,7 +63,7 @@ pub(crate) const GIT_DEADLINE: Duration = Duration::from_secs(5);
 /// git is found on the client's `PATH` here, so the daemon starts it with
 /// `posix_spawn` rather than forking itself
 /// ([`rho_tools::process_session::program_on_path`]).
-pub(crate) fn host_command(dir: &Path, environment: &ClientEnvironment) -> tokio::process::Command {
+pub fn host_command(dir: &Path, environment: &ClientEnvironment) -> tokio::process::Command {
     let mut command = on_client_path("git", dir, environment);
     command.env_clear().envs(environment.iter());
     // After `env_clear`, which forgets the removals made before it.
@@ -90,7 +87,11 @@ fn on_client_path(
 ) -> tokio::process::Command {
     #[cfg(unix)]
     {
-        let path = crate::client_variables::find(environment.iter(), "PATH");
+        let path = environment
+            .iter()
+            .filter(|(name, _)| *name == "PATH")
+            .last()
+            .map(|(_, value)| value);
         let found = rho_tools::process_session::program_on_path(
             program.as_ref(),
             path.map(std::ffi::OsStr::new),
