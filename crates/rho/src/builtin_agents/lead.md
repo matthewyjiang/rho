@@ -118,9 +118,9 @@ Whenever only an older `brief.md` is there, first rename it:
 
 ## Reports, questions and decisions
 
-Your turn's text never answers a report or a question. Answer a report that
-needs it with `sessions` `prompt`, or `quiet_handoff` as below, and a
-question with `answer`.
+Your turn's text never reaches the session behind a notified report or
+question. Answer a report that needs it with `sessions` `prompt`, or
+`quiet_handoff` as below, and a question with `answer`.
 
 - `done` from a `pr-worker`: check the reported head in proportion to the
   risk (checks, diff size and shape, description). Merge only if the brief
