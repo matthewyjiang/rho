@@ -121,7 +121,7 @@ impl Sessions {
 
     /// Tells a loaded session's clients as its work is over, or no longer
     /// is, until the daemon starts stopping, and those who follow the jobs as
-    /// that of one not loaded may be. Only the session of a job that moved is
+    /// that of one not loaded changes. Only the session of a job that moved is
     /// looked at.
     pub(super) async fn tell_finished(&self) {
         let Some(mut moves) = self.jobs.take_work_moves() else {
@@ -140,38 +140,37 @@ impl Sessions {
             // all jobs gone over, which turns that start or save wait for.
             let standings = self.pull_requests.service().standings();
             let (mut open, mut may_be_over) = (Vec::new(), Vec::new());
-            let mut unloaded = false;
             for job in &moved {
-                let may = self.jobs.may_be_over(job, &standings);
-                match self.loaded_session_of(job) {
-                    Some(id) if may => may_be_over.push(id),
-                    Some(id) => open.push((id, Listing::default())),
-                    None => unloaded |= may,
+                let session = self.jobs.may_be_over(job, &standings);
+                // Not an earlier job of a session that is loaded.
+                let current = |id: &SessionId| {
+                    let loaded = self.loaded();
+                    loaded.get(id).is_none_or(|session| session.job == *job)
+                };
+                match session.filter(|(id, _)| current(id)) {
+                    Some((id, true)) => may_be_over.push(id),
+                    Some((id, false)) => open.push((id, Listing::default())),
+                    None => {}
                 }
             }
-            if unloaded {
-                self.tell_lists_changed();
-            }
+            let mut unloaded = false;
             let listings = self.listing_of(may_be_over.iter().map(SessionId::as_str));
             for (id, listing) in std::iter::zip(may_be_over, listings).chain(open) {
                 // A turn's saves outdate the `done` told before it.
                 let ended = listing.job.seen.turn_ended_at_ms;
                 let done = (listing.finished_at, listing.finished_at.and(ended));
-                if told.insert(id.clone(), done).unwrap_or_default() != done {
+                let before = told.insert(id.clone(), done);
+                if !self.loaded().contains_key(&id) {
+                    // Untold, a list may show it as it was before this daemon.
+                    unloaded |= before != Some(done);
+                } else if before.unwrap_or_default() != done {
                     self.tell_shown(&id, listing.finished_at).await;
                 }
             }
-            let loaded = self.loaded();
-            told.retain(|id, _| loaded.contains_key(id));
+            if unloaded {
+                self.tell_lists_changed();
+            }
         }
-    }
-
-    /// The session job `job` runs the turns of, if it is loaded.
-    fn loaded_session_of(&self, job: &JobId) -> Option<SessionId> {
-        let loaded = self.loaded();
-        let mut sessions = loaded.values();
-        let session = sessions.find(|session| session.job == *job)?;
-        Some(session.id.clone())
     }
 
     /// Tells the clients of session `id`, finished at `finished_at` if it is,

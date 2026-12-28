@@ -19,11 +19,16 @@ fn the_work_is_over_as_the_kept_facts_say() {
     const AT: u64 = 1_000;
     let merged = Standing {
         all_merged_at: Some(AT),
+        last_forge_merged_at: Some(AT - 5),
         unmerged: false,
     };
+    let no_forge_time = Standing {
+        last_forge_merged_at: None,
+        ..merged
+    };
     let open = Standing {
-        all_merged_at: None,
         unmerged: true,
+        ..Standing::default()
     };
     let none = Standing::default();
     let work = |facts| Work {
@@ -67,12 +72,34 @@ fn the_work_is_over_as_the_kept_facts_say() {
         started_runs: true,
         ..work(facts)
     };
+    let cut_off = |facts, at| Work {
+        cut_off_at: Some(at),
+        ..work(facts)
+    };
     let cases = [
         ("nothing linked", work(nothing), none, None),
         ("one unmerged", work(nothing), open, None),
         ("all merged", work(nothing), merged, Some(AT)),
         ("a turn runs", busy, merged, None),
         ("started work runs", started(nothing), merged, None),
+        (
+            "started work was cut off before the merge",
+            cut_off(nothing, AT - 6),
+            merged,
+            Some(AT),
+        ),
+        (
+            "started work was cut off since, before the merge was found",
+            cut_off(nothing, AT - 5),
+            merged,
+            None,
+        ),
+        (
+            "started work was cut off, and when it merged is not known",
+            cut_off(nothing, AT - 6),
+            no_forge_time,
+            None,
+        ),
         (
             "a person wrote before",
             work(person(AT - 1)),
@@ -127,7 +154,7 @@ fn the_work_is_over_as_the_kept_facts_say() {
 fn a_sessions_own_job_tells_whether_it_may_be_over() {
     let merged = Standing {
         all_merged_at: Some(1),
-        unmerged: false,
+        ..Standing::default()
     };
     let home = TempDir::new().unwrap();
     let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
@@ -142,8 +169,8 @@ fn a_sessions_own_job_tells_whether_it_may_be_over() {
         let listed = jobs.listing_of([session.as_str()]);
         let over = listed[0].work.finished_at(merged).is_some();
         let merged = HashMap::from([(session.clone(), merged)]);
-        let alone = jobs.may_be_over(&id, &HashMap::new());
-        (alone, jobs.may_be_over(&id, &merged), over)
+        let may = |standings| jobs.may_be_over(&id, standings).unwrap().1;
+        (may(&HashMap::new()), may(&merged), over)
     };
     let turn = TurnRecord::starting(/*key_digest*/ None);
     jobs.start_turn(&id, turn, CallerContext::ROOT).unwrap();
@@ -160,6 +187,46 @@ fn a_sessions_own_job_tells_whether_it_may_be_over() {
     );
     jobs.register(run).unwrap();
     assert_eq!(looks(), (false, true, false), "what it started runs");
+}
+
+// Covers: a worker a restart cut off no longer keeps the session that started
+// it active once it is deleted, though its worktree stays, and the daemon looks
+// at that session again. It would stay active for good, as nothing else ends
+// the wait, or show so to a client that has it open.
+// Owner: job registry (finished work)
+#[test]
+fn a_deleted_worker_that_was_cut_off_holds_nothing_open() {
+    let (home, worktree) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let [session, worker] = [(); 2].map(|()| rho_sdk::SessionId::new());
+    let mut job = JobRecord::new_session(JobId::generate(), "/work".into(), session.clone());
+    job.seen.turn_ended_at_ms = Some(1);
+    let id = job.id.clone();
+    jobs.register(job).unwrap();
+    let mut job = JobRecord::new_session(JobId::generate(), "/work".into(), worker.clone());
+    job.parent = Some(id.clone());
+    job.state = JobState::Ended(TurnEnd::Interrupted);
+    job.worktree = Some(rho_protocol::SessionWorktree {
+        path: worktree.path().to_owned(),
+        branch: "rho/worker".into(),
+        origin: "/work".into(),
+    });
+    jobs.register(job).unwrap();
+    let mut moves = jobs.take_work_moves().unwrap();
+    while moves.try_recv().is_ok() {}
+    let merged = Standing {
+        all_merged_at: Some(2),
+        ..Standing::default()
+    };
+    let done = || {
+        let listed = jobs.listing_of([session.as_str()]);
+        listed[0].work.finished_at(merged).is_some()
+    };
+
+    let cut_off = done();
+    jobs.forget_session(&worker).unwrap();
+    assert_eq!((cut_off, done()), (false, true));
+    assert_eq!(moves.try_recv(), Ok(id));
 }
 
 // Covers: work that a restart, or a crash, cut off keeps the session that
@@ -255,7 +322,7 @@ fn a_failure_stands_until_a_turn_completes() {
     let failed = || TurnEnd::Failed("boom".into());
     let merged = Standing {
         all_merged_at: Some(1),
-        unmerged: false,
+        ..Standing::default()
     };
     let (began, not_begun) = (true, false);
     let cases = [

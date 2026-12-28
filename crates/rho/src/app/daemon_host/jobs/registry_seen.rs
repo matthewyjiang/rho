@@ -124,16 +124,21 @@ impl JobRegistry {
         let asked: HashSet<&str> = ids.iter().copied().collect();
         let is_asked = |session: &&rho_sdk::SessionId| asked.contains(session.as_str());
         let jobs = self.lock();
-        // Those of them that started a job still in progress, or cut off by a
-        // daemon's end since their last turn.
-        let mut waited_on = HashSet::new();
+        // Those of them that started a job still in progress, and when a
+        // daemon's end last cut one off since their last turn.
+        let (mut waited_on, mut cut_off) = (HashSet::new(), HashMap::new());
         let each = jobs.values().inspect(|record| {
             let runs = record.state.in_progress();
             if runs || record.state == JobState::Ended(TurnEnd::Interrupted) {
                 let parent = record.parent.as_ref().and_then(|id| jobs.get(id));
-                let parent = parent.filter(|parent| runs || parent.has_yet_to_hear_of(record));
                 let session = parent.and_then(|parent| parent.subject.session());
-                waited_on.extend(session.filter(is_asked));
+                if let Some((parent, session)) = parent.zip(session.filter(is_asked)) {
+                    if runs {
+                        waited_on.insert(session);
+                    }
+                    let last = cut_off.entry(session).or_default();
+                    *last = parent.yet_to_hear_of(record).max(*last);
+                }
             }
         });
         let each = each.filter(|record| turns_of(record).is_some_and(|id| is_asked(&id)));
@@ -152,7 +157,11 @@ impl JobRegistry {
                             .clone()
                             .and_then(Addressed::into_remote),
                         started_by_machine: record.started_by_machine.clone(),
-                        work: Work::of(record, waited_on.contains(id)),
+                        work: Work::of(
+                            record,
+                            waited_on.contains(id),
+                            cut_off.get(id).copied().flatten(),
+                        ),
                     })
                     .unwrap_or_default()
             })

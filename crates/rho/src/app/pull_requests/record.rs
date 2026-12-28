@@ -66,6 +66,10 @@ pub(crate) struct Link {
     /// read as merged, as one linked for reference: no merge found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) merged_at: Option<u64>,
+    /// When it merged as the forge says, in unix milliseconds: before
+    /// `merged_at`, by as long as no read found it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) forge_merged_at: Option<u64>,
 }
 
 /// How a linked pull request stood at a read.
@@ -142,21 +146,29 @@ impl SessionRecord {
             told_seen: None,
             stood: None,
             merged_at: None,
+            forge_merged_at: None,
         });
         true
     }
 
     /// Links `pr` as the pull request of the session's own branch that a
-    /// lookup first found already merged: the session's own work, which
-    /// merged, at `at` (unix milliseconds), before any read found it open.
-    /// Whether it was new.
-    pub(crate) fn link_merged_branch(&mut self, pr: PrId, url: String, at: u64, now: u64) -> bool {
-        if !self.link(pr.clone(), url, LinkOrigin::Branch, now) {
+    /// lookup at `now` first found already merged: the session's own work,
+    /// which merged, at `at` if the forge says, before any read found it open.
+    /// Both in unix milliseconds. Whether it was new.
+    pub(crate) fn link_merged_branch(
+        &mut self,
+        pr: PrId,
+        url: String,
+        at: Option<u64>,
+        now: u64,
+    ) -> bool {
+        if !self.link(pr.clone(), url, LinkOrigin::Branch, now / 1000) {
             return false;
         }
         if let Some(link) = self.link_mut(&pr) {
             link.stood = Some(Stood::Merged);
-            link.merged_at = Some(at);
+            link.merged_at = at.or(Some(now));
+            link.forge_merged_at = at;
         }
         true
     }
@@ -210,20 +222,20 @@ impl SessionRecord {
     }
 
     /// Keeps how each linked pull request stands, as `last_read` says the
-    /// newest read of it found it, with when that read was, in unix
-    /// milliseconds. A link it has no read of keeps what it had, and so
-    /// does one linked after the second of that read: sessions share
-    /// reads, and a read older than the link may show as open a pull
-    /// request that had merged by the time it was linked. A read in the
-    /// second of the link counts, as the one a new link to a session a
-    /// client looks at wakes the poller for. Whether any changed.
+    /// newest read of it found it, with when that read was and when the forge
+    /// says it merged, in unix milliseconds. A link it has no read of keeps
+    /// what it had, and so does one linked after the second of that read:
+    /// sessions share reads, and a read older than the link may show as open a
+    /// pull request that had merged by the time it was linked. A read in the
+    /// second of the link counts, as the one a new link to a session a client
+    /// looks at wakes the poller for. Whether any changed.
     pub(crate) fn keep_standing(
         &mut self,
-        last_read: impl Fn(&PrId) -> Option<(Stood, u64)>,
+        last_read: impl Fn(&PrId) -> Option<(Stood, u64, Option<u64>)>,
     ) -> bool {
         let mut changed = false;
         for link in &mut self.links {
-            let Some((read, at)) = last_read(&link.pr) else {
+            let Some((read, at, forge_merged_at)) = last_read(&link.pr) else {
                 continue;
             };
             if at / 1000 < link.linked_at || link.stood == Some(read) {
@@ -231,6 +243,7 @@ impl SessionRecord {
             }
             changed = true;
             link.merged_at = (read == Stood::Merged && link.stood.is_some()).then_some(at);
+            link.forge_merged_at = forge_merged_at.filter(|_| link.merged_at.is_some());
             link.stood = Some(read);
         }
         changed
@@ -261,6 +274,12 @@ impl SessionRecord {
     pub(crate) fn all_merged_at(&self) -> Option<u64> {
         let last = self.held().filter_map(|link| link.merged_at).max();
         last.filter(|_| self.none_unmerged())
+    }
+
+    /// When the last of those that [`Self::all_merged_at`] counts merged, as
+    /// far as the forge says when.
+    pub(crate) fn last_forge_merged_at(&self) -> Option<u64> {
+        self.held().filter_map(|link| link.forge_merged_at).max()
     }
 
     /// Whether no linked pull request the session's work waits on is left

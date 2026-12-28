@@ -351,6 +351,7 @@ fn links_are_idempotent_and_unlinking_ends_the_watch() {
         told_seen: None,
         stood: None,
         merged_at: None,
+        forge_merged_at: None,
     };
     let watched = Link {
         pr: pr(9),
@@ -362,6 +363,7 @@ fn links_are_idempotent_and_unlinking_ends_the_watch() {
         told_seen: None,
         stood: None,
         merged_at: None,
+        forge_merged_at: None,
     };
     assert_eq!(linked, [true, false, true]);
     assert_eq!(record.links(), [unwatched.clone(), watched.clone()]);
