@@ -97,10 +97,12 @@ impl BoundaryResults<'_> {
                     }
                 }
                 Reserved::Workflows(_, notifications) => {
-                    let (input, display) =
-                        crate::tools::workflow_tracker::notification_prompts(notifications);
-                    model.push(input);
-                    rows.push(DisplayRow::Notice(display));
+                    model.push(crate::tools::workflow_tracker::notification_prompt(
+                        notifications,
+                    ));
+                    rows.extend(notifications.iter().map(|notification| {
+                        DisplayRow::Notification(Box::new(notification.row()))
+                    }));
                 }
                 Reserved::Processes(_, notifications) => {
                     model.push(crate::tools::process::notification_prompt(notifications));
@@ -155,12 +157,11 @@ impl BoundaryResults<'_> {
                 }
                 Reserved::Answers(_, answers) => {
                     model.push(answers.prompt());
-                    rows.extend(answers.answers().map(|answer| {
-                        DisplayRow::Notice(format!(
-                            "answer to \"{}\"\n{}",
-                            answer.title, answer.content
-                        ))
-                    }));
+                    rows.extend(
+                        answers
+                            .answers()
+                            .map(|answer| DisplayRow::Notification(Box::new(answer.row()))),
+                    );
                 }
             }
         }

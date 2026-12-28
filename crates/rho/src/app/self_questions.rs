@@ -21,10 +21,15 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use rho_protocol::display::{
+    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+    NotificationSubject, NotificationTone, NotificationVisibility,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, Notify};
 
 use super::peer_sessions::Receipt;
+use crate::display_transcript::NotificationRow;
 
 /// Names one question a session asked of itself, across daemons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -146,6 +151,32 @@ pub(crate) struct Answer {
     pub(crate) title: String,
     /// The answer, as the `questionnaire` tool reads one back.
     pub(crate) content: String,
+}
+
+impl Answer {
+    /// The answer as a card, which its question titles. It is finished work, as
+    /// a subagent's is, where an answer on a surface is routine.
+    pub(crate) fn row(&self) -> NotificationRow {
+        let card = NotificationCard {
+            title: self.title.clone(),
+            sender: "answer".into(),
+            recipient: "session".into(),
+            delivery: NotificationDelivery::Received,
+            tone: NotificationTone::Neutral,
+            preview: NotificationPreview::Truncated,
+            visibility: NotificationVisibility::Conversation,
+            reference: None,
+            subtitle: None,
+            body: self.content.clone(),
+            output: None,
+            details: Vec::new(),
+        };
+        NotificationRow::single(
+            card,
+            NotificationSubject::Answer,
+            NotificationOutcome::Completed,
+        )
+    }
 }
 
 impl AnswerInbox {

@@ -137,7 +137,7 @@ fn rail_runtime_events_preserve_lifecycle_and_terminal_snapshot() {
         "run",
         WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("cancellation".into()),
+            outcome: Some(WorkflowOutcome::Cancellation),
             nodes: Vec::new(),
             error: None,
             outputs: Vec::new(),
@@ -222,7 +222,7 @@ fn take_notifications_drains_finished_runs_once() {
         "run-a",
         WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("success".into()),
+            outcome: Some(WorkflowOutcome::Success),
             nodes: vec![WorkflowNodeLine {
                 node_id: "inspect".into(),
                 state: "success".into(),
@@ -241,7 +241,7 @@ fn take_notifications_drains_finished_runs_once() {
         "run-b",
         WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("failure".into()),
+            outcome: Some(WorkflowOutcome::Failure),
             nodes: Vec::new(),
             error: None,
             outputs: Vec::new(),
@@ -262,7 +262,7 @@ fn observe_suppresses_automatic_delivery() {
         "run-a",
         WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("success".into()),
+            outcome: Some(WorkflowOutcome::Success),
             nodes: Vec::new(),
             error: None,
             outputs: Vec::new(),
@@ -281,7 +281,7 @@ fn restored_notifications_can_drain_again() {
         "run-a",
         WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("success".into()),
+            outcome: Some(WorkflowOutcome::Success),
             nodes: Vec::new(),
             error: None,
             outputs: Vec::new(),
@@ -299,20 +299,20 @@ fn restored_notifications_can_drain_again() {
 }
 
 #[test]
-fn start_and_notification_prompts_include_run_identity() {
+fn start_and_notification_prompt_include_run_identity() {
     let (start_model, start_display) =
         start_context_prompts("abc-123", "thermo", "sha256:deadbeef");
     assert!(start_model.contains("run_id: abc-123"));
     assert!(start_model.contains("workflow: thermo"));
     assert!(start_display.contains("abc-123"));
 
-    let (model, display) = notification_prompts(&[WorkflowNotification {
+    let model = notification_prompt(&[WorkflowNotification {
         run_id: "abc-123".into(),
         workflow_name: "thermo".into(),
         program_digest: "sha256:deadbeef".into(),
         finished: WorkflowFinishedSnapshot {
             lifecycle: "completed".into(),
-            outcome: Some("success".into()),
+            outcome: Some(WorkflowOutcome::Success),
             nodes: vec![WorkflowNodeLine {
                 node_id: "collect".into(),
                 state: "success".into(),
@@ -324,5 +324,4 @@ fn start_and_notification_prompts_include_run_identity() {
     assert!(model.contains("abc-123"));
     assert!(model.contains("collect"));
     assert!(model.contains(r#"{"ok":true}"#));
-    assert!(display.contains("abc-123"));
 }
