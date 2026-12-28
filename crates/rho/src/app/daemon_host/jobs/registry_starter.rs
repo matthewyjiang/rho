@@ -238,9 +238,17 @@ impl JobRegistry {
     ) {
         let mut jobs = self.lock();
         if let Some(record) = jobs.get_mut(id) {
+            let reports = record.reports_to.is_some();
             let current = record.turn.as_mut();
             if let Some(turn) = current.filter(|current| current.id == *turn) {
-                if turn.prompter.take().is_some() {
+                let prompter = turn.prompter.take();
+                // The prompt's sender too, unless its session reports to it.
+                // A turn that continues an interrupted one is recorded begun
+                // from the start: its starter sent no prompt that was answered.
+                let sender = (!reports && !turn.began)
+                    .then(|| turn.starter.take())
+                    .flatten();
+                if prompter.or(sender).is_some() {
                     persist(&self.store, record);
                 }
             }
