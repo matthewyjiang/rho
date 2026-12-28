@@ -29,6 +29,7 @@ use tokio::{
 use crate::{
     app::{
         policy::AppPolicy,
+        pull_requests::{PullRequests, ScriptedForge},
         runtime_builder::{build_runtime_with_max_steps, RuntimeBuildOptions},
         session_runtime::{
             test_support::unattended_runtime_on, QuestionSupport, SessionEvent, SessionRuntime,
@@ -323,11 +324,12 @@ async fn run_prompt(runtime: &mut SessionRuntime, config: &Config, text: &str) {
     assert!(matches!(ended, TurnOutcome::Completed(_)), "{ended:?}");
 }
 
-// Covers: a trigger's run staying in the triggers' file though the session was
-// saved with it, so that a Rho killed later in the turn tells it again
+// Covers: a trigger's run or news of a pull request staying in its file though
+// the session was saved with it, so that a Rho killed later in the turn tells
+// it again
 // Owner: session runtime turn (saves that settle what the turn read)
 #[tokio::test]
-async fn a_step_saved_with_a_triggers_run_takes_it_from_the_triggers_file() {
+async fn a_saved_step_takes_what_the_turn_read_from_its_files() {
     let provider: Arc<dyn ModelProvider> = Arc::new(ScriptedProvider::new(
         ModelIdentity::new("test", "test", "triggers"),
         [ScriptedTurn::completed(ModelResponse::Assistant(vec![
@@ -358,13 +360,27 @@ async fn a_step_saved_with_a_triggers_run_takes_it_from_the_triggers_file() {
     let trigger = Trigger::new("ci", "Look at the build.", target);
     triggers.save(trigger, By::Person).await.unwrap();
     triggers.run("ci", /*text*/ None).await.unwrap();
-    let waits = |session: &SessionId| triggers_in(root.path()).inbox(session.clone()).has_runs();
-    assert!(waits(&session));
+    let forge = ScriptedForge::new();
+    let pull_requests = PullRequests::open(root.path(), forge.clone());
+    let inbox = pull_requests.inbox(runtime.session_id(), root.path());
+    forge.set_open("acme/widgets#12", &["ci"], &[]);
+    inbox.watch("acme/widgets#12", /*now*/ 1).await.unwrap();
+    forge.set_open("acme/widgets#12", &[], &["ci"]);
+    pull_requests.tick(/*now*/ 60_001).await;
+    runtime.built.tools.set_awaited_for_tests(inbox);
+    let id = runtime.session_id().clone();
+    let wait = || {
+        pull_requests.all_saved();
+        let runs = triggers_in(root.path()).inbox(session.clone()).has_runs();
+        let restarted = PullRequests::open(root.path(), ScriptedForge::new());
+        (runs, restarted.has_news(&id))
+    };
+    assert_eq!(wait(), (true, true));
 
     // Its host, which tells the triggers as a turn ends, is not here.
     run_prompt(&mut runtime, &config, "hello").await;
 
-    assert!(!waits(&session));
+    assert_eq!(wait(), (false, false));
     runtime.shutdown().await;
 }
 

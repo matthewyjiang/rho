@@ -16,7 +16,7 @@ use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
 use crate::{
-    blocking::in_place, caller_context::ModeCap, permission::PermissionMode,
+    app::reading::Reading, blocking::in_place, caller_context::ModeCap, permission::PermissionMode,
     subagent::unix_now_secs,
 };
 
@@ -24,7 +24,6 @@ use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
-    reading::Reading,
     record::{By, Check, HeldTrigger, Refused, Saved},
     rights::{Act, Rights},
     run::{Opened, Opening, Run, RunTurn},
@@ -108,7 +107,7 @@ struct Shared {
     /// The book as the state file has it. Held only to read or replace it.
     saved: Mutex<Book>,
     /// The runs turns read that are to leave the book.
-    reading: Reading,
+    reading: Reading<SessionId, Run>,
     /// Why the state file could not be read, which then takes no change.
     store: Result<Store, String>,
     host: Arc<dyn TriggerHost>,

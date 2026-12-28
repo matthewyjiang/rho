@@ -12,6 +12,7 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         background_delivery::BackgroundSources,
+        boundary_sources::BoundarySource,
         mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
@@ -803,9 +804,9 @@ async fn accepted_boundary_is_reaped_when_event_pump_returns() {
 }
 
 // Covers: pull request news a boundary offered stays queued, on disk too,
-// until the SDK applied that boundary: a rejected one puts it back for the
-// next, and an applied one removes it for good, so a crash never loses news
-// and a delivered one is never told again.
+// until the SDK applied that boundary and the session was saved with it, so a
+// crash never loses news: a rejected one puts it back for the next, and an
+// applied one is not told again.
 // Owner: shared CLI/daemon delivery receipts.
 #[tokio::test]
 async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
@@ -851,17 +852,30 @@ async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
         }
     })
     .await;
+    let applied_only = (inbox.has_news(), saved());
+    inbox.conversation_saved();
     let acknowledged = (inbox.has_news(), saved());
+    // That save has nothing of what a later boundary brings.
+    pull_requests
+        .forge
+        .set_open(PULL_REQUEST, &[], &["ci", "lint"]);
+    pull_requests.service.tick(WATCHED_AT + 120_000).await;
+    let mut later = BoundarySource::PullRequests(inbox.clone()).reserve();
+    later.offered();
+    later.commit();
+    let later = (later.is_empty(), saved());
     fixture.run.cancel();
     while fixture.run.next_event().await.is_some() {}
     let _ = fixture.run.outcome().await;
 
     assert_eq!(
-        (rejected, applied, acknowledged),
+        (rejected, applied, applied_only, acknowledged, later),
         (
             (true, true),
             UserInput::text(news.prompt(inbox)),
-            (false, false)
+            (false, true),
+            (false, false),
+            (true, true)
         )
     );
 }

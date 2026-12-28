@@ -32,6 +32,8 @@ use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_sdk::SessionId;
 use tokio::sync::{mpsc, Notify};
 
+use crate::app::reading::Reading;
+
 use super::{
     checkout::{Checkout, Looked},
     due::{self, ShowOf},
@@ -60,6 +62,8 @@ pub(super) struct Shared {
     store: Result<PullRequestStore, String>,
     /// Never held for the disk.
     state: Mutex<State>,
+    /// The seqs of news turns read that are to leave the records.
+    pub(super) reading: Reading<SessionId, u64>,
     /// How the pull requests of each session with any stand, as the last
     /// [`Self::update`] left them, so no list of sessions waits for a poll.
     standings: Mutex<Arc<HashMap<SessionId, Standing>>>,
@@ -563,6 +567,7 @@ impl PullRequests {
                 sessions,
                 ..State::default()
             }),
+            reading: Reading::default(),
             forges,
             lines: Lines::default(),
             budgets: Arc::new(Budgets::default()),
@@ -882,6 +887,7 @@ impl PullRequests {
     /// `session` was deleted: drops its record, from memory and disk, and
     /// what clients looked at of it.
     pub(crate) fn forget(&self, session: &SessionId) {
+        self.0.reading.ended(session);
         self.0.update(|state| {
             state.sessions.remove(session);
             state.interest.forget(session);

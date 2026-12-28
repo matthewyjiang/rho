@@ -150,27 +150,26 @@ impl Reserved {
     /// as soon as it accepts them, before its host learns so and commits
     /// them ([`Self::commit`]). A started session's notice counts from now
     /// as heard by the turn (see [`PeerInbox::offered`]), and triggers' runs
-    /// are in what is saved of the session from now; every other result waits
-    /// for the commit.
+    /// and pull request news are in what is saved of the session from now;
+    /// every other result waits for the commit.
     pub(crate) fn offered(&self) {
         match self {
             Self::Peers(inbox, notices) => inbox.offered(notices),
             Self::Triggers(inbox, runs) => inbox.offered(runs),
+            Self::PullRequests(inbox, news) => inbox.offered(news),
             Self::Subagents(..)
             | Self::Workflows(..)
             | Self::Processes(..)
             | Self::LostWork(..)
             | Self::Surfaces(..)
-            | Self::PullRequests(..)
             | Self::Answers(..) => {}
         }
     }
 
     /// The run applied the input that offered the results: they are
-    /// delivered. Pull request news is also removed from disk now, and only
-    /// now, so a crash before this delivers it again rather than never;
-    /// triggers' runs, subagents' results and processes' ends once the
-    /// conversation is saved with them (see `app::lost_work`).
+    /// delivered. Pull request news, triggers' runs, subagents' results and
+    /// processes' ends leave the disk once the conversation is saved with them
+    /// (see `app::lost_work`).
     pub(crate) fn commit(&mut self) {
         match self {
             Self::Subagents(manager, results) => {
@@ -185,7 +184,7 @@ impl Reserved {
             Self::LostWork(inbox, lost) => inbox.commit(lost),
             Self::Surfaces(_, actions) => actions.clear(),
             Self::PullRequests(inbox, news) => {
-                inbox.acknowledge(news);
+                inbox.news_read(news);
                 *news = NewsBatch::default();
             }
             Self::Triggers(inbox, runs) => inbox.commit(runs),

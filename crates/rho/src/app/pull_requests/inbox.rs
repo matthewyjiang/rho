@@ -291,20 +291,43 @@ impl PullRequestInbox {
         notify.notify_waiters();
     }
 
-    /// Removes delivered news for good, once the turn that carried it was
-    /// applied. It waits for no save: after a crash the news is told once
-    /// more, which at-least-once delivery allows.
+    /// A turn is about to be offered `batch`, which it may read, and its
+    /// session be saved with, before [`Self::news_read`].
+    pub(crate) fn offered(&self, batch: &NewsBatch) {
+        if !batch.is_empty() {
+            self.shared.reading.offered(&self.session);
+        }
+    }
+
+    /// A turn read `batch`.
+    pub(crate) fn news_read(&self, batch: &NewsBatch) {
+        if !batch.is_empty() {
+            self.remove(&self.shared.reading.read(&self.session, batch.seqs()));
+        }
+    }
+
+    /// The session was saved with all its turn read so far.
+    pub(crate) fn conversation_saved(&self) {
+        self.remove(&self.shared.reading.saved(&self.session));
+    }
+
+    /// Removes delivered news for good, once what it was delivered to is saved
+    /// with it. It waits for no save: after a crash the news is told once more,
+    /// which at-least-once delivery allows.
     pub(crate) fn acknowledge(&self, batch: &NewsBatch) {
-        if batch.is_empty() {
+        self.remove(&batch.seqs());
+    }
+
+    fn remove(&self, seqs: &[u64]) {
+        if seqs.is_empty() {
             return;
         }
         let mut state = self.shared.state();
         let Some(entry) = state.sessions.get_mut(&self.session) else {
             return;
         };
-        let seqs = batch.seqs();
-        entry.release(&seqs);
-        entry.record.acknowledge(&seqs);
+        entry.release(seqs);
+        entry.record.acknowledge(seqs);
         self.shared.save(&self.session, &entry.record);
     }
 

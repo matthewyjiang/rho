@@ -54,6 +54,7 @@ impl<'a> BackgroundSources<'a> {
             subagents: self.subagents.cloned(),
             lost: self.lost_work.cloned(),
             triggers: self.triggers.cloned(),
+            pull_requests: self.pull_requests.cloned(),
         }
     }
 
@@ -306,10 +307,13 @@ impl BackgroundDelivery {
     }
 
     /// The agent keeps the conversation itself, and has the triggers' runs
-    /// delivered so far.
-    pub(crate) fn agent_has_runs(&self) {
+    /// and the pull request news delivered so far.
+    pub(crate) fn agent_has_read(&self) {
         if let Some(triggers) = &self.read_ends.triggers {
             triggers.conversation_saved();
+        }
+        if let Some(pull_requests) = &self.read_ends.pull_requests {
+            pull_requests.conversation_saved();
         }
     }
 

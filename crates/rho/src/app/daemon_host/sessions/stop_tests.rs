@@ -133,6 +133,7 @@ async fn a_stop_out_of_time_hands_over_the_background_work() {
             subagents: None,
             lost: Some(inbox),
             triggers: None,
+            pull_requests: None,
         }
         .conversation_saved();
         let later = BackgroundHistory::open(home.path());

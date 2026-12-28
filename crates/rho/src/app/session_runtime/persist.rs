@@ -289,6 +289,7 @@ impl SessionRuntime {
                 subagents: self.built.tools.subagents().cloned(),
                 lost: self.lost_work().cloned(),
                 triggers: self.built.tools.triggers().cloned(),
+                pull_requests: self.built.tools.pull_requests().cloned(),
             },
             display: Mutex::new(display),
         }));

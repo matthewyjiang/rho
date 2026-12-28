@@ -74,6 +74,7 @@ pub(crate) mod question_choices;
 #[cfg(debug_assertions)]
 pub(crate) mod quiet_notice_signal;
 mod read_only_session;
+mod reading;
 mod retry_wait;
 mod runtime_builder;
 mod secret_input;
