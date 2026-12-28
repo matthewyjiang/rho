@@ -384,7 +384,8 @@ impl Shared {
             let standing = entry.record.keep_standing(|pr| {
                 let snapshot = snapshots.get(pr)?;
                 let summary = snapshot.summary.as_ref()?;
-                Some((Stood::from(summary.state), snapshot.read_at?))
+                let merged_at = summary.merged_at_ms();
+                Some((Stood::from(summary.state), snapshot.read_at?, merged_at))
             });
             let named = entry.record.keep_urls(|pr| {
                 let summary = snapshots.get(pr)?.summary.as_ref()?;
@@ -482,7 +483,7 @@ fn link_branch_pull_requests(state: &mut State, reads: &Reads, now: u64) -> Hash
             let Ok(Found::Pr(summary)) = reads.branches.get(branch)? else {
                 return None;
             };
-            let found = own_branch_pr(state, branch, summary, *added_at, now)?;
+            let found = own_branch_pr(state, branch, summary, *added_at)?;
             Some((session.clone(), found))
         })
         .collect();
@@ -496,14 +497,13 @@ fn link_branch_pull_requests(state: &mut State, reads: &Reads, now: u64) -> Hash
 }
 
 /// The pull request of the branch of a session's own worktree, added at
-/// `added_at` (unix seconds), as the lookup of `branch` at `now` found
-/// `summary`; `None` when it is not the session's own.
+/// `added_at` (unix seconds), as the lookup of `branch` found `summary`;
+/// `None` when it is not the session's own.
 fn own_branch_pr(
     state: &State,
     branch: &BranchId,
     summary: &PrSummary,
     added_at: u64,
-    now: u64,
 ) -> Option<BranchPr> {
     if state.is_default(branch) {
         return None;
@@ -515,9 +515,8 @@ fn own_branch_pr(
             if summary.opened_at.is_none_or(|opened| opened < added_at) {
                 return None;
             }
-            let at = summary.merged_at.and_then(|at| u64::try_from(at).ok());
             BranchStood::Merged {
-                at: at.map_or(now, |at| at.saturating_mul(1000)),
+                at: summary.merged_at_ms(),
             }
         }
         Stood::Closed => return None,
@@ -540,9 +539,9 @@ struct BranchPr {
 /// How a [`BranchPr`] stood.
 enum BranchStood {
     Open,
-    /// Merged at `at`, in unix milliseconds.
+    /// Merged, at `at` if the forge says, in unix milliseconds.
     Merged {
-        at: u64,
+        at: Option<u64>,
     },
 }
 
@@ -557,7 +556,7 @@ impl BranchPr {
                 record.link(pr, url, LinkOrigin::Branch, now / 1000);
                 false
             }
-            BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now / 1000),
+            BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now),
         }
     }
 }
@@ -587,14 +586,14 @@ impl Shared {
         };
         let now = looked.at;
         self.update(|state| {
-            let Some(found) = own_branch_pr(state, branch, found, added_at, now) else {
+            let Some(found) = own_branch_pr(state, branch, found, added_at) else {
                 return;
             };
             let BranchPr { pr, url, stood } = found;
             let record = &mut state.entry(session).record;
             let linked = match stood {
                 BranchStood::Open => record.link_open_branch(pr, url, now / 1000),
-                BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now / 1000),
+                BranchStood::Merged { at } => record.link_merged_branch(pr, url, at, now),
             };
             if linked {
                 // A failed save is logged; the link stays in memory.

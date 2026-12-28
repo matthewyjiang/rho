@@ -134,9 +134,11 @@ impl Work {
     /// since, a turn that failed or was cut short since with none completed
     /// after, or one that asked for something makes it active again.
     pub(in crate::app::daemon_host) fn finished_at(&self, links: Standing) -> Option<u64> {
+        // By the forge's time: one that merged before may be found after.
+        let since_cut_off = links.last_forge_merged_at > self.cut_off_at;
         let merged = links
             .all_merged_at
-            .filter(|merged| !self.started_runs && self.cut_off_at < Some(*merged));
+            .filter(|_| !self.started_runs && (self.cut_off_at.is_none() || since_cut_off));
         let begun = self.started_runs || self.cut_off_at.is_some();
         let begun_since = begun && self.facts.silent_at.is_some();
         let reported = self.facts.reported_at;

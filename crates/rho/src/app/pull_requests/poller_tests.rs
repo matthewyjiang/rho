@@ -23,7 +23,7 @@ use crate::app::pull_requests::{
         Rollup,
     },
     record::LinkOrigin,
-    service::{Detailed, PullRequests, ShowRead, ShowTarget},
+    service::{Detailed, PullRequests, ShowRead, ShowTarget, Standing},
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News},
     test_forge::{ScriptedForge, DEFAULT_BRANCH},
 };
@@ -858,7 +858,8 @@ async fn a_read_as_a_pull_request_is_linked_counts_as_read_unmerged() {
 }
 
 // Covers: how a linked pull request stood is saved, so a merge that came
-// while the daemon was down is found by the one started after.
+// while the daemon was down is found by the one started after, which also keeps
+// when it merged. Work cut off in between would otherwise count as done.
 // Owner: PR service
 #[tokio::test]
 async fn a_merge_while_the_daemon_was_down_is_found_after_it_restarts() {
@@ -873,14 +874,20 @@ async fn a_merge_while_the_daemon_was_down_is_found_after_it_restarts() {
     fixture.service.tick(TICK).await;
 
     let forge = ScriptedForge::new();
-    forge.set(merged(open(12, CheckStatus::Passed)));
+    let mut landed = merged(open(12, CheckStatus::Passed));
+    landed.summary.merged_at = Some(i64::try_from(TICK / 1000 + 1).unwrap());
+    forge.set(landed);
     let restarted = PullRequests::open(fixture.dir.path(), forge);
     restarted.tick(TICK + MINUTE).await;
 
-    assert_eq!(
-        restarted.standing(&session).all_merged_at,
-        Some(TICK + MINUTE)
-    );
+    let found = Standing {
+        all_merged_at: Some(TICK + MINUTE),
+        last_forge_merged_at: Some(TICK + 1000),
+        unmerged: false,
+    };
+    assert_eq!(restarted.standing(&session), found);
+    let restarted = fixture.reopen();
+    assert_eq!(restarted.standing(&session), found);
 }
 
 // Covers: watching a watched PR again reports it and keeps its watch, so

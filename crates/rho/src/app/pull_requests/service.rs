@@ -87,6 +87,8 @@ pub(super) struct Shared {
 pub(crate) struct Standing {
     /// See [`SessionRecord::all_merged_at`].
     pub(crate) all_merged_at: Option<u64>,
+    /// See [`SessionRecord::last_forge_merged_at`].
+    pub(crate) last_forge_merged_at: Option<u64>,
     /// Whether one is left unmerged.
     pub(crate) unmerged: bool,
 }
@@ -99,6 +101,7 @@ impl Standing {
         let each = linked.map(|(session, Entry { record, .. })| {
             let standing = Self {
                 all_merged_at: record.all_merged_at(),
+                last_forge_merged_at: record.last_forge_merged_at(),
                 unmerged: !record.none_unmerged(),
             };
             (session.clone(), standing)

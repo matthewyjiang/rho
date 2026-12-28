@@ -19,11 +19,16 @@ fn the_work_is_over_as_the_kept_facts_say() {
     const AT: u64 = 1_000;
     let merged = Standing {
         all_merged_at: Some(AT),
+        last_forge_merged_at: Some(AT - 5),
         unmerged: false,
     };
+    let no_forge_time = Standing {
+        last_forge_merged_at: None,
+        ..merged
+    };
     let open = Standing {
-        all_merged_at: None,
         unmerged: true,
+        ..Standing::default()
     };
     let none = Standing::default();
     let work = |facts| Work {
@@ -78,15 +83,21 @@ fn the_work_is_over_as_the_kept_facts_say() {
         ("a turn runs", busy, merged, None),
         ("started work runs", started(nothing), merged, None),
         (
-            "started work was cut off before",
-            cut_off(nothing, AT - 1),
+            "started work was cut off before the merge",
+            cut_off(nothing, AT - 6),
             merged,
             Some(AT),
         ),
         (
-            "started work was cut off since",
-            cut_off(nothing, AT),
+            "started work was cut off since, before the merge was found",
+            cut_off(nothing, AT - 5),
             merged,
+            None,
+        ),
+        (
+            "started work was cut off, and when it merged is not known",
+            cut_off(nothing, AT - 6),
+            no_forge_time,
             None,
         ),
         (
@@ -143,7 +154,7 @@ fn the_work_is_over_as_the_kept_facts_say() {
 fn a_sessions_own_job_tells_whether_it_may_be_over() {
     let merged = Standing {
         all_merged_at: Some(1),
-        unmerged: false,
+        ..Standing::default()
     };
     let home = TempDir::new().unwrap();
     let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
@@ -205,7 +216,7 @@ fn a_deleted_worker_that_was_cut_off_holds_nothing_open() {
     while moves.try_recv().is_ok() {}
     let merged = Standing {
         all_merged_at: Some(2),
-        unmerged: false,
+        ..Standing::default()
     };
     let done = || {
         let listed = jobs.listing_of([session.as_str()]);
@@ -311,7 +322,7 @@ fn a_failure_stands_until_a_turn_completes() {
     let failed = || TurnEnd::Failed("boom".into());
     let merged = Standing {
         all_merged_at: Some(1),
-        unmerged: false,
+        ..Standing::default()
     };
     let (began, not_begun) = (true, false);
     let cases = [

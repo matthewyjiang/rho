@@ -121,7 +121,7 @@ impl Sessions {
 
     /// Tells a loaded session's clients as its work is over, or no longer
     /// is, until the daemon starts stopping, and those who follow the jobs as
-    /// that of one not loaded may be. Only the session of a job that moved is
+    /// that of one not loaded changes. Only the session of a job that moved is
     /// looked at.
     pub(super) async fn tell_finished(&self) {
         let Some(mut moves) = self.jobs.take_work_moves() else {
@@ -159,20 +159,17 @@ impl Sessions {
                 // A turn's saves outdate the `done` told before it.
                 let ended = listing.job.seen.turn_ended_at_ms;
                 let done = (listing.finished_at, listing.finished_at.and(ended));
-                if told.insert(id.clone(), done).unwrap_or_default() == done {
-                    continue;
-                }
-                if self.loaded().contains_key(&id) {
+                let before = told.insert(id.clone(), done);
+                if !self.loaded().contains_key(&id) {
+                    // Untold, a list may show it as it was before this daemon.
+                    unloaded |= before != Some(done);
+                } else if before.unwrap_or_default() != done {
                     self.tell_shown(&id, listing.finished_at).await;
-                } else {
-                    unloaded |= listing.finished_at.is_some();
                 }
             }
             if unloaded {
                 self.tell_lists_changed();
             }
-            let loaded = self.loaded();
-            told.retain(|id, done| done.0.is_some() || loaded.contains_key(id));
         }
     }
 

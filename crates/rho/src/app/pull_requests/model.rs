@@ -330,6 +330,12 @@ impl PrSummary {
     pub(crate) fn merge_undetermined(&self) -> bool {
         self.state.is_open() && self.mergeable == Some(Mergeable::Unknown)
     }
+
+    /// [`Self::merged_at`] in unix milliseconds.
+    pub(crate) fn merged_at_ms(&self) -> Option<u64> {
+        let at = u64::try_from(self.merged_at?).ok()?;
+        Some(at.saturating_mul(1000))
+    }
 }
 
 /// Whether a PR's reviews let it merge.
