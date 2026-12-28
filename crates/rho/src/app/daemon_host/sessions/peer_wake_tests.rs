@@ -452,6 +452,29 @@ async fn a_turn_tells_only_the_caller_whose_prompt_started_it() {
     );
 }
 
+// Covers: a prompt whose turn ended before it began was answered with that end,
+// so its sender is told nothing more as it loads. A miss tells it again after
+// each such prompt, in a turn of its own.
+// Owner: daemon wake for started sessions.
+#[tokio::test]
+async fn a_sender_whose_prompt_was_refused_hears_no_notice_of_it() {
+    let fixture = Fixture::unwatched().await;
+    let child = fixture.session().await;
+    let held = child.engine.try_lock().unwrap();
+    let mut refused = Box::pin(prompt_from(&fixture.sessions, fixture.inbox(), &child));
+    assert!(futures_util::poll!(refused.as_mut()).is_pending());
+    child.cancel_turn();
+    drop(held);
+    let refused = refused.await;
+
+    fixture.sessions.tell_untold_ends(&fixture.starter);
+
+    assert_eq!(
+        (refused, fixture.inbox().take().notices),
+        (Err(Some(ErrorCode::TurnEnded)), Vec::new())
+    );
+}
+
 // Covers: a started turn tells its starter of each question once, as it
 // opens, naming the request and what it asks, though it closes before a
 // boundary takes the notice, and its close tells nothing; an approval, a
