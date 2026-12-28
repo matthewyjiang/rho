@@ -34,7 +34,7 @@ use std::{
 
 use rho_protocol::SessionWorktree;
 
-use crate::{config::Config, process_tree::supervised_output};
+use crate::process_tree::supervised_output;
 
 mod adding;
 mod aside;
@@ -102,9 +102,9 @@ pub(crate) enum Start {
 }
 
 impl Start {
-    /// The start `config` asks for.
-    pub(crate) fn of(config: &Config) -> Self {
-        match config.worktree_from_remote {
+    /// The start the `git.worktree_from_remote` setting asks for.
+    pub(crate) fn of(worktree_from_remote: bool) -> Self {
+        match worktree_from_remote {
             true => Self::Remote,
             false => Self::Head,
         }

@@ -509,11 +509,11 @@ impl Sessions {
                             .map(|(owner, choice)| (&owner.id, choice.permission_mode)),
                     )?;
                 }
-                let start = crate::worktree::Start::of(&global);
+                let start = crate::worktree::Start::of(global.worktree_from_remote);
                 let allowed = match persons_own {
                     true => Allowed::All,
                     false => {
-                        let trust = ProjectTrust::of_hooks_setting(&global);
+                        let trust = ProjectTrust::of_hooks_setting(global.trust_project_hooks);
                         let mode = match &opener {
                             // The one the yes was for, whatever the chat
                             // it was said in runs in by now.

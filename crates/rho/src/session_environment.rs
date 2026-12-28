@@ -380,7 +380,10 @@ impl SessionEnvironment {
             McpAuthorizationMode::NonInteractive => Presence::NobodyThere,
         };
         Self::default()
-            .with_hooks(said, ProjectTrust::of_hooks_setting(config))
+            .with_hooks(
+                said,
+                ProjectTrust::of_hooks_setting(config.trust_project_hooks),
+            )
             .watched(Watch::new(presence))
     }
 

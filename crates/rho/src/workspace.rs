@@ -30,10 +30,10 @@ pub enum ProjectTrust {
 }
 
 impl ProjectTrust {
-    /// The word of `config`'s setting on projects' hooks, for a session whose
+    /// The word of the setting on projects' hooks, for a session whose
     /// client says nothing of them ([`HooksSaid`]).
-    pub(crate) fn of_hooks_setting(config: &crate::config::Config) -> Self {
-        match config.trust_project_hooks {
+    pub(crate) fn of_hooks_setting(trust_project_hooks: Option<bool>) -> Self {
+        match trust_project_hooks {
             Some(true) => Self::Trusted,
             Some(false) | None => Self::Untrusted,
         }

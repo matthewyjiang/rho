@@ -153,7 +153,9 @@ impl Sessions {
             // Its job may outlive it, and a worktree is added back for a
             // session that is there only.
             saved_workspace(id).await?;
-            let trust = with.hooks.decide(ProjectTrust::of_hooks_setting(&global));
+            let trust = with
+                .hooks
+                .decide(ProjectTrust::of_hooks_setting(global.trust_project_hooks));
             // Turns never get a checkout for reading.
             let _: Restored = self.restore_worktree(record, Restore::Turns, trust).await?;
         }

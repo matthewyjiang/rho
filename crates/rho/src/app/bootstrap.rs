@@ -461,7 +461,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
             Some(_) | None => config_repository,
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
-        let start = crate::worktree::Start::of(&config);
+        let start = crate::worktree::Start::of(config.worktree_from_remote);
         let added = {
             // The person asks for it themselves.
             let allowed = crate::worktree::Allowed::All;

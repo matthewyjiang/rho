@@ -309,7 +309,12 @@ impl AgentExecutor {
     /// Where a worktree added for a run starts its branch, as the current
     /// config says.
     pub(crate) fn worktree_start(&self) -> crate::worktree::Start {
-        crate::worktree::Start::of(&self.config.read().expect("delegated config lock"))
+        crate::worktree::Start::of(
+            self.config
+                .read()
+                .expect("delegated config lock")
+                .worktree_from_remote,
+        )
     }
 
     /// An executor whose runs take capacity from `concurrency`: a pool of

@@ -56,7 +56,7 @@ impl Sessions {
         let restored = match &mut last {
             Some(record) => {
                 let settings = config_for_saved(&self.settings).await?;
-                let trust = ProjectTrust::of_hooks_setting(&settings);
+                let trust = ProjectTrust::of_hooks_setting(settings.trust_project_hooks);
                 self.restore_worktree(record, Restore::Reading, trust)
                     .await?
             }
