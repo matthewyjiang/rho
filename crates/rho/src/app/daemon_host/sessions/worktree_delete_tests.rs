@@ -149,7 +149,7 @@ fn lines(text: &str) -> BTreeSet<String> {
 
 async fn listed(sessions: &Sessions, name: &str) -> WorktreeFolder {
     let folders = sessions
-        .list_worktree_folders(/*measure*/ false)
+        .list_worktree_folders(/*measure*/ false, /*names*/ None)
         .await
         .unwrap();
     folders
@@ -429,7 +429,9 @@ async fn a_delete_does_not_wait_for_sizes() {
         .forget_permits(folders.checks.available_permits() - 1);
     let sizes = folders.sizes.available_permits() as u32;
     let stuck = folders.sizes.acquire_many(sizes).await.unwrap();
-    let mut listing = std::pin::pin!(fixture.sessions.list_worktree_folders(/*measure*/ true));
+    let mut listing = std::pin::pin!(fixture
+        .sessions
+        .list_worktree_folders(/*measure*/ true, /*names*/ None));
 
     let outcome = tokio::time::timeout(TEST_BUDGET, async {
         tokio::select! {
@@ -466,7 +468,9 @@ async fn a_stop_ends_a_worktree_list_or_prune_under_way() {
     let (listed, pruned, ()) = tokio::time::timeout(TEST_BUDGET, async {
         tokio::join!(
             // First, so they wait for their checks as the stop begins.
-            fixture.sessions.list_worktree_folders(/*measure*/ true),
+            fixture
+                .sessions
+                .list_worktree_folders(/*measure*/ true, /*names*/ None),
             fixture.sessions.prune_worktrees(pass),
             async { fixture.sessions.begin_stop(DetachReason::Restarting) },
         )
@@ -523,7 +527,7 @@ async fn a_worktree_in_use_or_holding_a_repository_stays_as_it_was() {
         &leftover,
     ];
     let folders = sessions
-        .list_worktree_folders(/*measure*/ false)
+        .list_worktree_folders(/*measure*/ false, /*names*/ None)
         .await
         .unwrap();
     let seen = all.map(|path| {
@@ -584,7 +588,7 @@ async fn a_worktree_in_use_or_holding_a_repository_stays_as_it_was() {
     cases.push(("leftover", leftover, holds("inner")));
 
     let folders = sessions
-        .list_worktree_folders(/*measure*/ false)
+        .list_worktree_folders(/*measure*/ false, /*names*/ None)
         .await
         .unwrap();
     for ((case, path, why), seen) in cases.into_iter().zip(seen) {

@@ -395,7 +395,9 @@ async fn a_folder_made_for_a_session_is_removed_deleted_and_brought_back() {
     let mut ends = Vec::new();
     for deletes in [false, true] {
         if deletes {
-            let listed = sessions.list_worktree_folders(/*measure*/ false).await;
+            let listed = sessions
+                .list_worktree_folders(/*measure*/ false, /*names*/ None)
+                .await;
             let deletion = listed.unwrap().remove(0).deletion;
             let WorktreeDeletion::Allowed { seen, .. } = deletion else {
                 panic!("{deletion:?}");

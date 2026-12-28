@@ -211,7 +211,9 @@ fn commit(worktree: &Path, name: &str) -> String {
 }
 
 async fn listed(sessions: &Sessions) -> WorktreeFolder {
-    let folders = sessions.list_worktree_folders(/*measure*/ false).await;
+    let folders = sessions
+        .list_worktree_folders(/*measure*/ false, /*names*/ None)
+        .await;
     let mut folders = folders.unwrap();
     assert_eq!(folders.len(), 1, "{folders:?}");
     folders.remove(0)
