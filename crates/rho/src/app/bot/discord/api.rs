@@ -59,6 +59,8 @@ pub(crate) enum ApiError {
     /// Discord says so for what isn't there and for what the bot can't see.
     #[error("Discord doesn't show that to the bot")]
     NotShown,
+    #[error("Discord shows the bot no member {0} on that server")]
+    NoMember(AccountId),
     #[error("Discord asks to wait {} seconds before the next request", .0.as_secs())]
     TooSoon(Duration),
     /// To write there. Discord says nothing so clear of what it can't read.
@@ -79,7 +81,15 @@ pub(in crate::app::bot) struct Audience {
     pub(in crate::app::bot) username: String,
     pub(in crate::app::bot) server: String,
     pub(in crate::app::bot) channel: String,
-    pub(in crate::app::bot) members: Vec<(AccountId, String)>,
+    pub(in crate::app::bot) members: Vec<Member>,
+}
+
+/// A person or a bot on the server.
+#[derive(PartialEq, Eq)]
+pub(in crate::app::bot) struct Member {
+    pub(in crate::app::bot) id: AccountId,
+    pub(in crate::app::bot) name: String,
+    pub(in crate::app::bot) bot: bool,
 }
 
 /// The API as the bot of one token.
@@ -258,7 +268,7 @@ impl Api {
         current: Current<'_>,
     ) -> Result<Audience, ApiError> {
         #[derive(Deserialize)]
-        struct Member {
+        struct Found {
             user: User,
         }
         let policy = Policy::Once(current);
@@ -276,15 +286,21 @@ impl Api {
         {
             return Err(changed());
         }
-        let mut names = Vec::new();
-        for id in members {
-            let member: Member = self
-                .once(&format!("/guilds/{server}/members/{id}"), policy)
-                .await?;
-            if member.user.id != *id || member.user.bot || member.user.username.trim().is_empty() {
-                return Err(changed());
+        let mut verified = Vec::new();
+        for &id in members {
+            let path = format!("/guilds/{server}/members/{id}");
+            let Found { user } = match self.once(&path, policy).await {
+                Err(ApiError::NotShown) => return Err(ApiError::NoMember(id)),
+                found => found?,
+            };
+            if user.id != id || user.username.trim().is_empty() {
+                return Err(ApiError::NoMember(id));
             }
-            names.push((*id, member.user.username));
+            verified.push(Member {
+                id,
+                name: user.username,
+                bot: user.bot,
+            });
         }
         Ok(Audience {
             application: app.id,
@@ -293,7 +309,7 @@ impl Api {
             username: bot.username,
             server: guild.name.ok_or_else(changed)?,
             channel: room.name.ok_or_else(changed)?,
-            members: names,
+            members: verified,
         })
     }
 

@@ -267,7 +267,7 @@ impl Tool for MessageChat {
                     "mentions": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Member IDs to notify, only with destination"
+                        "description": "IDs of the server members to notify, people or other bots, only with destination"
                     }
                 },
                 "required": ["text"],
