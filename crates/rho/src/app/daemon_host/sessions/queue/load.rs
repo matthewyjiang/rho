@@ -49,6 +49,7 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         messages,
         starting: None,
         joins: HashMap::new(),
+        taken_early: Vec::new(),
         problem: None,
         cut_off,
         settings_left: saved.settings.len(),

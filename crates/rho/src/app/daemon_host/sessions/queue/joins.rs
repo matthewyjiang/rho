@@ -126,17 +126,26 @@ impl LoadedSession {
     }
 
     /// The turn under way took message `turn` as `steer`, unless it ended
-    /// meanwhile.
+    /// meanwhile. Tells clients that the model took it, if it did before
+    /// this could name it.
     pub(in crate::app::daemon_host::sessions) fn queue_staged(
         &self,
         turn: &TurnId,
         steer: &SteerId,
     ) {
-        self.queue.edit(|state| {
-            if let Some(joining @ Joining::Offered) = state.joins.get_mut(turn) {
-                *joining = Joining::Staged(steer.clone());
-            }
+        let taken = self.queue.edit(|state| {
+            let Some(joining @ Joining::Offered) = state.joins.get_mut(turn) else {
+                return false;
+            };
+            *joining = Joining::Staged(steer.clone());
+            // They are offered one at a time.
+            std::mem::take(&mut state.taken_early).contains(steer)
         });
+        if taken {
+            let id = SteerId::new(turn.as_str());
+            self.feed
+                .publish(vec![SessionEvent::SteeringDelivered { id }]);
+        }
     }
 
     /// Takes `message` back from the turn under way, if that has not read it.
@@ -188,10 +197,20 @@ impl LoadedSession {
                 _ => continue,
             };
             // Held as an agent's turn is offered one, so it is staged by now.
+            // Rho's own loop says that the model took one as soon as it did,
+            // and shows it only once it is staged.
             let slot = self.turn();
-            let staged = self.queue.lock().staged();
+            let read = self.queue.edit(|state| {
+                let staged = state.staged();
+                let read = staged.into_iter().find(|(_, staged)| staged == steer);
+                let offers = state.joins.values().any(|it| *it == Joining::Offered);
+                if read.is_none() && id.is_none() && offers {
+                    state.taken_early.push(steer.clone());
+                }
+                read
+            });
             drop(slot);
-            let Some((read, _)) = staged.into_iter().find(|(_, staged)| staged == steer) else {
+            let Some((read, _)) = read else {
                 continue;
             };
             *steer = SteerId::new(read.as_str());
@@ -263,7 +282,11 @@ impl LoadedSession {
     /// did not read waits again. Call under the turn lock, or while the turn
     /// is sure to go on.
     pub(in crate::app::daemon_host::sessions) fn turn_reads_no_more(&self, up_to: ReadUpTo) {
-        if self.queue.lock().joins.is_empty() {
+        let none_joined = self.queue.edit(|state| {
+            state.taken_early.clear();
+            state.joins.is_empty()
+        });
+        if none_joined {
             return;
         }
         self.change_queue(|queue| {

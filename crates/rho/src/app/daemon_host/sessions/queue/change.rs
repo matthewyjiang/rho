@@ -1,6 +1,7 @@
 //! Every change to a loaded session's queue, which tells its clients in the
-//! order things happened: a message leaves the list before its turn shows
-//! it, and comes back before that turn's end.
+//! order things happened: a message leaves the list before a turn of its own
+//! shows it, or right after the turn under way does, and comes back before
+//! that turn's end.
 
 use std::{io, sync::Arc};
 

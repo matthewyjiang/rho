@@ -311,7 +311,7 @@ impl LoadedSession {
         let id = receipt
             .await
             .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
-        // First, so the message leaves the list as the turn shows it.
+        // First, so the turn can name the message as it shows it.
         self.queue_staged(&message.turn, &steer_to_wire(&id));
         self.handle.kept_accepted(&key, id.clone());
         self.live().kept_steered(id, &input, key);

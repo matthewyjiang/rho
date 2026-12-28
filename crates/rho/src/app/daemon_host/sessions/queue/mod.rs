@@ -23,7 +23,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{ErrorCode, QueueRemoval, RpcError, SessionChange, SessionQueue, TurnId};
+use rho_protocol::{
+    ErrorCode, QueueRemoval, RpcError, SessionChange, SessionQueue, SteerId, TurnId,
+};
 use rho_sdk::SessionId;
 use tokio::sync::Notify;
 
@@ -220,6 +222,9 @@ struct State {
     starting: Option<TurnId>,
     /// Those the turn under way took, by their turn.
     joins: HashMap<TurnId, Joining>,
+    /// The steers the model took while one of those was
+    /// [`Joining::Offered`]: that one may be among them.
+    taken_early: Vec<SteerId>,
     /// Whether they wait for a person's next message.
     held: bool,
     /// Why the first could not run.
@@ -612,6 +617,7 @@ impl State {
         if self.messages.is_empty() {
             self.starting = None;
             self.joins.clear();
+            self.taken_early.clear();
             self.release();
             self.cut_off = None;
         }
