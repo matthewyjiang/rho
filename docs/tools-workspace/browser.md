@@ -289,6 +289,9 @@ next input or that of a person who takes over from you. rho cancels a drag and
 drop, and releases the button outside the page, so that it clicks nothing. A page
 that handles drags itself, such as a map or a slider, sees your drag end there.
 
+What you drag out of a frame that runs in a process of its own, as each frame from
+another site does, or into one, isn't dropped.
+
 When the page you drive crashed, its last picture stays, and a click, a key or
 text is refused with "This page crashed. Reload to bring it back." The client's
 Reload does; the F5 key does not reload a page here, crashed or not.

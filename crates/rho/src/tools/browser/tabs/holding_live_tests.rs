@@ -39,7 +39,7 @@ fn space() -> BrowserInput {
 /// `/holds`, once its frame hears of the pointer.
 async fn holds(frame: FrameOf) -> Fixture {
     let fixture = Fixture::with(frame, "/holds").await;
-    fixture.hears("/holding", 170.0, 150.0).await;
+    fixture.hears(170.0, 150.0).await;
     fixture
 }
 
@@ -94,25 +94,9 @@ async fn told(fixture: &Fixture) -> String {
     frame
 }
 
-/// The title of the frame at `path`, or an empty one while there is none.
-async fn told_at(fixture: &Fixture, path: &str) -> String {
-    let mut held = fixture.tabs.hold_now().await.unwrap();
-    let tab = held.tabs.get(None).unwrap().tab();
-    let frames = tab.frames(CALL_LIMIT).await.unwrap().frames;
-    let Some(frame) = frames.iter().find(|frame| frame.url.ends_with(path)) else {
-        return String::new();
-    };
-    let title = frame.evaluate("document.title").await.unwrap();
-    title.as_str().unwrap().to_owned()
-}
-
-/// A person at `path`'s page, driving.
-async fn person(path: &str) -> (Fixture, Arc<dyn PersonTabs>) {
-    let fixture = Fixture::new(path).await;
-    fixture.hears("/holding", 170.0, 150.0).await;
-    if path == "/pair" {
-        fixture.hears("/taking", 170.0, 350.0).await;
-    }
+/// `/holds` with a frame of another site, and a person driving.
+async fn person() -> (Fixture, Arc<dyn PersonTabs>) {
+    let fixture = holds(FrameOf::AnotherSite).await;
     let person: Arc<dyn PersonTabs> = fixture.tabs.clone();
     fixture.tabs.browser().drive_with(Arc::downgrade(&person));
     take_over(&fixture, 1).await;
@@ -323,7 +307,7 @@ async fn a_drag_and_drop_that_a_turn_ends_leaves_no_document_deaf() {
         ((150.0, 210.0), (500.0, 400.0)),
         ((40.0, 20.0), (150.0, 235.0)),
     ] {
-        let (fixture, _person) = person("/holds").await;
+        let (fixture, _person) = person().await;
         drags(&fixture, from, to).await;
         fixture.tabs.browser().hand_back();
         agent_moves(&fixture, 600.0, 500.0).await;
@@ -356,7 +340,7 @@ async fn a_drag_and_drop_that_a_turn_ends_leaves_no_document_deaf() {
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn nothing_is_dropped_on_another_origin() {
     use BrowserMouseAction::{Moved, Released};
-    let (fixture, _person) = person("/holds").await;
+    let (fixture, _person) = person().await;
     let target = (150.0, 235.0);
     drags(&fixture, (40.0, 20.0), target).await;
     does(&fixture, [mouse(Released, target.0, target.1)]).await;
@@ -372,35 +356,6 @@ async fn nothing_is_dropped_on_another_origin() {
     fixture.browsers.close().await;
 }
 
-// Covers: what a person drags from one frame to another of the same origin,
-// each apart from the page, is dropped there, and the frame it began in hears
-// of the mouse again. Otherwise a page made of such frames cannot be used by
-// drag and drop, or goes deaf from it.
-// Owner: person driving the session's tabs
-#[tokio::test]
-#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
-async fn a_drop_on_a_frame_of_the_same_origin_leaves_both_hearing() {
-    use BrowserMouseAction::{Moved, Released};
-    let (fixture, _person) = person("/pair").await;
-    let target = (150.0, 435.0);
-    drags(&fixture, (150.0, 210.0), target).await;
-    does(&fixture, [mouse(Released, target.0, target.1)]).await;
-    let before = told_at(&fixture, "/holding").await;
-    does(&fixture, [mouse(Moved, 160.0, 150.0)]).await;
-    let after = told_at(&fixture, "/holding").await;
-    let taken = told_at(&fixture, "/taking").await;
-    assert_eq!(
-        (
-            taken.matches("dropped").count(),
-            before.contains("ended"),
-            &after[before.len()..]
-        ),
-        (1, true, "pointer 120,100;"),
-        "{before}, then {after}, {taken}"
-    );
-    fixture.browsers.close().await;
-}
-
 // Covers: what a person drags in a frame that shows another document by the time
 // they let go is not dropped on that one. Otherwise a frame that leaves for
 // another origin in mid-drag hands it what was dragged.
@@ -408,7 +363,7 @@ async fn a_drop_on_a_frame_of_the_same_origin_leaves_both_hearing() {
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
 async fn nothing_is_dropped_on_a_document_that_came_in_mid_drag() {
-    let (fixture, _person) = person("/holds").await;
+    let (fixture, _person) = person().await;
     let target = (150.0, 235.0);
     drags(&fixture, (150.0, 210.0), target).await;
     let mut held = fixture.tabs.hold_now().await.unwrap();

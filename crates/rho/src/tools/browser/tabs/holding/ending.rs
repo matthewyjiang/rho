@@ -1,13 +1,12 @@
 //! How a person's drag ends as a button goes up.
 //!
 //! The browser lets a page drop only on documents of the origin the drag began
-//! in, so that no site reads what a person moves about in another.
-//! It checks that among the frames of one process, and leaves those of others
-//! to the window it has on a desktop, which input over CDP does not go through.
-//! So [`Press::drops`] decides about those by origin, as the browser does, and
-//! refuses the drop unless both origins are known to be the same. Such a drag
-//! also ends only in the process it is dropped in: the document it began in
-//! would ignore the mouse and the keyboard from then on, so it is told.
+//! in, so that no site reads what a person moves about in another. It checks
+//! that among the frames of one process, and leaves those of others to the
+//! window it has on a desktop, which input over CDP does not go through. So
+//! rho refuses every drop on another process's frame. The browser tells only the
+//! document under the pointer that such a drag is over, and the one it began in
+//! would ignore the mouse and the keyboard from then on, so rho tells it.
 
 use super::{is_same_session, Began, Drag, Place, Press, CALL_LIMIT, DRAGS, OUTSIDE, PLACE_LIMIT};
 use rho_browser::cdp::input::{
@@ -30,11 +29,7 @@ pub(super) enum Ending {
         unsure: bool,
     },
     /// With a drop, or where nothing takes one, as the browser decides.
-    Drop {
-        /// Whether in another process's frame than it began in, or another
-        /// frame of that process that is drawn on its own.
-        apart: bool,
-    },
+    Drop,
     /// Without a drop, as if released where nothing takes it.
     Refuse,
 }
@@ -54,43 +49,27 @@ impl Press {
         let path = match &self.began {
             _ if !self.moved => return Ending::Release,
             Began::InPagesProcess if !self.met_isolated => return Ending::Release,
-            Began::InPagesProcess => None,
-            Began::In(path) => Some(path),
-            Began::Unknown => return UNSURE,
+            Began::InPagesProcess | Began::Unknown => return UNSURE,
+            Began::In(path) => path,
         };
         let ending = async {
-            if let Some(path) = path {
-                let is_native = match (place, self.drag) {
-                    // It just said that it dragged nothing.
-                    (Some(Place::In(_)), _) => return Ending::Undragged { unsure: false },
-                    (_, Drag::Native) => true,
-                    (_, Drag::Near | Drag::InFrame { .. }) => {
-                        match path.frame().evaluate(DRAGS).await {
-                            Ok(drags) => drags == Value::Bool(true),
-                            Err(_) => return UNSURE,
-                        }
+            let is_native = match (place, self.drag) {
+                // It just said that it dragged nothing.
+                (Some(Place::In(_)), _) => false,
+                (_, Drag::Native) => true,
+                (_, Drag::Near | Drag::InFrame { .. }) => {
+                    match path.frame().evaluate(DRAGS).await {
+                        Ok(drags) => drags == Value::Bool(true),
+                        Err(_) => return UNSURE,
                     }
-                };
-                if is_native {
-                    let drops = self.drops(path.frame(), tab, release).await;
-                    return drops.map_or(Ending::Refuse, |apart| Ending::Drop { apart });
                 }
-            }
-            // The browser decides about a drop where the drag began.
-            let source = path.map_or(tab.page(), |path| path.frame().session());
-            let at = (release.x, release.y);
-            let stays = async {
-                if path.is_none() {
-                    self.moves_to(tab, release, at).await.ok()?;
-                }
-                let over = tab.frame_at(at.0, at.1).await.ok()?;
-                is_same_session(over.frame().session(), source).then_some(())
             };
-            match stays.await {
-                Some(()) => Ending::Release,
-                None => Ending::Undragged {
-                    unsure: path.is_none(),
-                },
+            if !is_native {
+                return Ending::Undragged { unsure: false };
+            }
+            match self.may_drop(path.frame(), tab, release).await {
+                true => Ending::Drop,
+                false => Ending::Refuse,
             }
         };
         match (tokio::time::timeout(CALL_LIMIT, ending).await, self.drag) {
@@ -100,28 +79,20 @@ impl Press {
         }
     }
 
-    /// Whether what is dragged from the frame `from` may drop where `release`
-    /// is in `tab`'s viewport, and then whether that is [apart](Ending::Drop).
-    /// `None` for another origin, and whenever that cannot be told. Both frames
-    /// can still change until the browser has the release, so they are looked
-    /// at last: the browser would let the document that took the source's place
-    /// have the drop, of whatever origin.
-    async fn drops(&self, from: &Frame, tab: &Tab, release: &DispatchMouseEvent) -> Option<bool> {
+    /// Whether what is dragged from the frame `from` may drop where `release` is
+    /// in `tab`'s viewport: on a frame of the same process, where the browser
+    /// checks the origin. Both frames can change until the browser has the
+    /// release, so they are looked at last: it would let the document that took
+    /// the source's place have the drop, of whatever origin.
+    async fn may_drop(&self, from: &Frame, tab: &Tab, release: &DispatchMouseEvent) -> bool {
         let at = (release.x, release.y);
-        let to = tab.frame_at(at.0, at.1).await.ok()?;
-        let to = to.frame();
-        let apart = !is_same_session(from.session(), to.session());
-        if apart {
-            let (one, other) = tokio::try_join!(from.origin(), to.origin()).ok()?;
-            if !one.is_same(&other) {
-                return None;
-            }
+        if self.moves_to(tab, release, at).await.is_err() {
+            return false;
         }
-        self.moves_to(tab, release, at).await.ok()?;
-        let (now, still) = tokio::join!(tab.frame_at(at.0, at.1), from.evaluate(DRAGS));
-        // It answers only while it shows the document the drag began in.
-        still.ok()?;
-        (now.ok()?.frame().document == to.document).then_some(apart)
+        // The source answers only while it shows the document the drag began in.
+        let (over, source) = tokio::join!(tab.frame_at(at.0, at.1), from.evaluate(DRAGS));
+        source.is_ok()
+            && over.is_ok_and(|over| is_same_session(over.frame().session(), from.session()))
     }
 
     /// Tells the document it was in that its drag and drop is over. The browser

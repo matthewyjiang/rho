@@ -427,12 +427,9 @@ impl OpenTab {
                     .await
                     .unwrap_or(Ok(()))
             }
-            Ending::Drop { apart } => {
+            Ending::Drop => {
                 // The page's session has it, whoever has the other events.
                 let sent = self.call(&event).await.map(drop);
-                if apart {
-                    dragged.tell_ended(&tab).await;
-                }
                 self.drag_is_over(&dragged).await;
                 sent
             }
