@@ -5,13 +5,14 @@
 use rho_protocol::MessageOrigin;
 use rho_sdk::{
     model::{Message, MessageTime},
-    SessionSnapshot, UserInput,
+    UserInput,
 };
 
 use super::{origin_stamp::stamp_origin, InsertedMessage, SessionRuntime};
 use crate::session::{
     settled_turn::UserRow,
     tree::{DisplayMarks, DisplayRowOrigin, MessageKey},
+    SnapshotReplay,
 };
 
 impl SessionRuntime {
@@ -108,7 +109,8 @@ impl SessionRuntime {
         self.built.session.advance_revision()?;
         let mut snapshot = self.durable_snapshot();
         if let Some(model) = coming {
-            snapshot = followed_by(&snapshot, model);
+            let history = snapshot.history().iter().cloned().chain([model]).collect();
+            snapshot = SnapshotReplay::new(&snapshot, history).into_snapshot();
             // The live history lacks it still, which a save must not make of
             // the revision that has it.
             self.built.session.advance_revision()?;
@@ -130,24 +132,4 @@ impl SessionRuntime {
         let user = user_key.map_or_else(|| saved_as(0), InsertedMessage::Keyed);
         Ok((user, std::array::from_fn(|index| saved_as(index + 1))))
     }
-}
-
-/// `snapshot` with `message` at the end of its history.
-fn followed_by(snapshot: &SessionSnapshot, message: Message) -> SessionSnapshot {
-    let history = snapshot.history().iter().cloned().chain([message]);
-    let followed = SessionSnapshot::new(
-        snapshot.session_id().clone(),
-        snapshot.revision(),
-        history.collect(),
-        snapshot.provider().clone(),
-        snapshot.compaction().clone(),
-    );
-    let followed = match snapshot.prompt_cache_key() {
-        Some(key) => followed.with_prompt_cache_key(key),
-        None => followed,
-    };
-    let metadata = snapshot.metadata().iter();
-    metadata.fold(followed, |followed, (key, value)| {
-        followed.with_metadata(key, value)
-    })
 }

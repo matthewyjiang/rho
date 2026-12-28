@@ -307,10 +307,12 @@ impl SessionRuntime {
     ) -> anyhow::Result<InsertedMessage> {
         let (model, user, origin) = {
             let display = checkpoint.0.lock_display();
-            let Some(user) = display.unsaved_user.clone() else {
+            let (Some(user), Anchor::Input { message, .. }) =
+                (display.unsaved_user.clone(), &display.anchor)
+            else {
                 return Ok(InsertedMessage::Unreplayed);
             };
-            (display.last.clone(), user, display.user_origin.clone())
+            (Some(message.clone()), user, display.user_origin.clone())
         };
         let key = prompt.take_user_key();
         let (inserted, []) = self.save_user_rows(UserRow::Prompt, model, user, origin, key, [])?;
