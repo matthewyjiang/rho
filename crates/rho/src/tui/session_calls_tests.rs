@@ -15,6 +15,23 @@ fn calling(session: &str, call: Call) -> Calling {
         name: session.to_owned(),
         counted: true,
         call,
+        newest_at_ms: None,
+    }
+}
+
+/// `session` with something on its surfaces that waits since `newest_at_ms`.
+fn board(session: &str, newest_at_ms: u64) -> Calling {
+    Calling {
+        newest_at_ms: Some(newest_at_ms),
+        ..asks(session, &[])
+    }
+}
+
+/// [`board`], while the session calls as `calling` says.
+fn beside(newest_at_ms: u64, calling: Calling) -> Calling {
+    Calling {
+        newest_at_ms: Some(newest_at_ms),
+        ..calling
     }
 }
 
@@ -123,7 +140,7 @@ fn tells_each_new_call_once_while_it_stands() {
         Duration,
         Vec<Calling>,
     );
-    let cases: [Case; 14] = [
+    let cases: [Case; 23] = [
         (
             "stood before",
             vec![vec![asks("a", &[1])]],
@@ -229,6 +246,81 @@ fn tells_each_new_call_once_while_it_stands() {
             false,
             late,
             vec![failed("a")],
+        ),
+        (
+            "something waits on its surfaces",
+            vec![vec![], vec![board("a", 1)]],
+            false,
+            late,
+            vec![board("a", 1)],
+        ),
+        (
+            "another began to wait",
+            vec![vec![board("a", 1)], vec![board("a", 2)]],
+            false,
+            late,
+            vec![board("a", 2)],
+        ),
+        (
+            "acted on, and waits again after the turn",
+            vec![vec![board("a", 1)], vec![], vec![board("a", 1)]],
+            false,
+            late,
+            vec![],
+        ),
+        (
+            "the open session's turn left it and ended",
+            vec![vec![], vec![board("open", 1), done("open", 1)]],
+            false,
+            GRACE,
+            vec![board("open", 1), done("open", 1)],
+        ),
+        (
+            "the open session's next turn ended beside it",
+            vec![
+                vec![board("open", 1)],
+                vec![board("open", 1), done("open", 1)],
+            ],
+            false,
+            GRACE,
+            vec![done("open", 1)],
+        ),
+        (
+            "another session's turn ended beside it",
+            vec![vec![board("a", 1)], vec![board("a", 1), done("a", 1)]],
+            false,
+            late,
+            vec![],
+        ),
+        (
+            "the same in a focused terminal",
+            vec![vec![board("a", 1)], vec![board("a", 1), done("a", 1)]],
+            true,
+            Duration::ZERO,
+            vec![done("a", 1)],
+        ),
+        (
+            "an ask beside it was answered before it was told",
+            vec![
+                vec![board("a", 1)],
+                vec![beside(1, asks("a", &[1]))],
+                vec![board("a", 1)],
+            ],
+            false,
+            late,
+            vec![],
+        ),
+        (
+            "its turn failed and the next began before either was told",
+            vec![
+                vec![],
+                vec![board("a", 1)],
+                vec![beside(1, failed("a"))],
+                vec![board("a", 1)],
+            ],
+            false,
+            late,
+            vec![board("a", 1)],
         ),
     ];
     for (case, said, focused, after, expected) in cases {

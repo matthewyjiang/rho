@@ -34,6 +34,9 @@ use std::time::Duration;
 /// browser's time a second.
 const TITLES_EVERY: Duration = Duration::from_millis(250);
 
+/// Why a person's input to a page whose process died is refused.
+const PAGE_CRASHED: &str = "This page crashed. Reload to bring it back.";
+
 impl PersonTabs for SessionTabs {
     fn input(
         &self,
@@ -69,7 +72,13 @@ impl PersonTabs for SessionTabs {
                 Command::Key(event) => open.person_key(event, takeover).await,
                 Command::Text(event) => open.call(&event).await.map(drop),
             };
-            sent.map_err(|error| Refused::Browser(error.message().to_owned()))?;
+            sent.map_err(|error| {
+                let why = match open.tab().page().crash() {
+                    Some(_) => PAGE_CRASHED,
+                    None => error.message(),
+                };
+                Refused::Browser(why.to_owned())
+            })?;
             let Some((x, y)) = at else {
                 return Ok(None);
             };

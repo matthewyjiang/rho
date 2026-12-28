@@ -27,6 +27,7 @@ use crate::{
     server_linked::LinkedService,
     server_mcp_status::McpStatusService,
     server_mesh::MeshService,
+    server_queue::QueueService,
     server_triggers::TriggerService,
     server_worktrees::WorktreeService,
     ConnectionId, DaemonIdentity, ErrorCode, RpcError,
@@ -534,6 +535,12 @@ pub trait HostService: Send + Sync {
         &NoHost
     }
 
+    /// What answers `rho/session/queue/*`: see [`crate::QueueService`]. A
+    /// host that keeps this answers each with [`ErrorCode::MethodNotFound`].
+    fn queue(&self) -> &impl QueueService {
+        &NoHost
+    }
+
     /// What answers `rho/bot/*`: see [`crate::BotService`]. A host that
     /// keeps this answers each with [`ErrorCode::MethodNotFound`].
     fn bot(&self) -> &impl BotService {
@@ -570,6 +577,8 @@ impl McpStatusService for NoHost {}
 impl WorktreeService for NoHost {}
 
 impl TriggerService for NoHost {}
+
+impl QueueService for NoHost {}
 
 impl BotService for NoHost {}
 

@@ -101,8 +101,8 @@ pub(crate) enum Workspaces {
 
 impl Workspaces {
     /// Whether `workspace`, a canonical path, is one the grant reaches,
-    /// however each canonicalize wrote it: on Windows a root and a
-    /// workspace may differ by the verbatim prefix alone.
+    /// however each is written: a Windows root and workspace, here or on a
+    /// linked machine, may differ by the verbatim prefix or by separators.
     pub(crate) fn allows(&self, workspace: &std::path::Path) -> bool {
         match self {
             Self::Any => true,
@@ -178,6 +178,9 @@ pub(crate) struct Scope {
 pub(crate) struct ModeCap(pub(crate) PermissionMode);
 
 impl ModeCap {
+    /// What stands in for a mode nobody knows.
+    pub(crate) const STRICTEST: Self = Self(PermissionMode::Plan);
+
     /// Whether a session in `mode` runs within the cap.
     pub(crate) fn allows(self, mode: PermissionMode) -> bool {
         mode.restrictiveness_rank() <= self.0.restrictiveness_rank()
@@ -186,7 +189,7 @@ impl ModeCap {
     /// The cap a wire grant names, `mode`: one this rho does not know is
     /// read as the most restrictive, never as no cap.
     pub(crate) fn from_wire(mode: rho_protocol::PermissionMode) -> Self {
-        Self(PermissionMode::try_from(mode).unwrap_or(PermissionMode::Plan))
+        PermissionMode::try_from(mode).map_or(Self::STRICTEST, Self)
     }
 
     /// The more restrictive of two caps.

@@ -1,7 +1,8 @@
 //! The bot as clients see it.
 
 use rho_protocol::{
-    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState, SessionId,
+    Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
+    BotWorkApproval, SessionId,
 };
 
 use super::{
@@ -58,7 +59,7 @@ pub(super) fn shown_account(id: AccountId, account: &Account) -> BotAccount {
 
 impl Bots {
     /// The bot as it stands.
-    pub(super) fn shown(&self) -> BotState {
+    pub(crate) fn shown(&self) -> BotState {
         let state = self.state();
         let State { record, live } = &*state;
         let on_discord = |discord| self.shown_discord(discord, live);
@@ -94,6 +95,14 @@ impl Bots {
                 let server = BotServer::new(channel.server.id.to_string(), &channel.server.name);
                 let mut shown =
                     BotChannel::new(id.to_string(), &channel.name, server, self.folder(*id));
+                let approval = |of: &record::Approval| {
+                    Some(BotWorkApproval::new(of.required, of.revision.clone()))
+                };
+                shown.work_approval = approval(&channel.work_approval);
+                shown.post_approval = approval(&channel.post_approval);
+                shown.default_mode = Some(channel.default_mode.get().into());
+                shown.shell_access = Some(channel.shell_access);
+                shown.web_access = Some(channel.web_access);
                 shown.accounts = discord.accounts(channel);
                 shown.can_read = channel
                     .can_read

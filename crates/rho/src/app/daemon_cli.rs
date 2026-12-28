@@ -13,9 +13,10 @@ use crate::cli::{Cli, Command, DaemonCommand};
 use {
     super::{
         config_repository::ConfigRepository,
-        daemon_host::{DaemonHost, JobRecords, Startup, UNLOAD_IDLE_AFTER},
+        daemon_host::{DaemonHost, JobRecords, UNLOAD_IDLE_AFTER},
         daemon_http,
-        daemon_listen::Network,
+        daemon_listen::Follower,
+        daemon_spawner::CheckedSpawner,
         daemon_start_report::StartReport,
     },
     crate::credential_store::under_way,
@@ -48,7 +49,16 @@ pub(super) async fn run(command: Option<DaemonCommand>, cli: &Cli) -> anyhow::Re
         }
         DaemonCommand::Start { json } => start(json).await,
         DaemonCommand::Status { json } => status(&paths, json).await,
-        DaemonCommand::Stop => daemon::stop(&paths, AfterStop::Nothing).await,
+        DaemonCommand::Stop => {
+            daemon::stop(&paths, AfterStop::Nothing).await?;
+            if let Some(unit) = daemon_http::setup::kept_running_by() {
+                eprintln!(
+                    "{unit} starts it again within a minute; `rho daemon service off` ends that"
+                );
+            }
+            Ok(())
+        }
+        DaemonCommand::Service { command } => daemon_http::setup::service(command).await,
         DaemonCommand::Restart => restart(&paths).await,
         DaemonCommand::Serve(args) => daemon_http::cli::serve(&args, cli).await,
         DaemonCommand::Token { command } => daemon_http::cli::token(&command, cli),
@@ -285,31 +295,6 @@ pub(super) async fn connect_restarted(
     }
 }
 
-/// Starts the daemon once this process's own credential store choice is one
-/// rho knows. The daemon does not inherit `RHO_CREDENTIAL_STORE` (#1779),
-/// but it refuses every session and sign-in of a client whose environment
-/// names an unknown store, so a daemon is not started for one: the mistake
-/// is reported here, at once. A client of a running daemon hears it from
-/// that daemon at its first such request.
-struct CheckedSpawner(daemon::ProcessSpawner);
-
-impl daemon::DaemonSpawner for CheckedSpawner {
-    fn check<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        if let Err(error) = crate::credential_store::environment_backend() {
-            let error = std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("RHO_CREDENTIAL_STORE in this environment: {error}"),
-            );
-            return Box::pin(std::future::ready(Err(error)));
-        }
-        self.0.check(paths)
-    }
-
-    fn spawn<'a>(&'a self, paths: &'a DaemonPaths) -> daemon::SpawnFuture<'a> {
-        self.0.spawn(paths)
-    }
-}
-
 /// Whether this invocation runs the daemon, which installs its own always-on
 /// subscriber instead of the `RHO_LOG`-gated terminal one.
 pub(super) fn runs_daemon(command: Option<&Command>) -> bool {
@@ -393,20 +378,14 @@ async fn run_foreground(
         default_hook(info);
     }));
 
-    let (handed, startup) = match handoff {
-        None => (
-            Handed {
-                lock: daemon::acquire_lock(paths)?,
-                socket: None,
-                network: Vec::new(),
-            },
-            Startup::Fresh,
-        ),
-        Some(handoff) => (
-            daemon::take_handoff(paths, handoff)
-                .context("could not take over the restarted daemon's lock and socket")?,
-            Startup::RestartedInPlace,
-        ),
+    let handed = match handoff {
+        None => Handed {
+            lock: daemon::acquire_lock(paths)?,
+            socket: None,
+            network: Vec::new(),
+        },
+        Some(handoff) => daemon::take_handoff(paths, handoff)
+            .context("could not take over the restarted daemon's lock and socket")?,
     };
     let Handed {
         lock,
@@ -418,7 +397,7 @@ async fn run_foreground(
     let mut stops = StopRequests::listen(paths)?;
     // Everything the host cannot do without is open before the socket is
     // published, so a client never reaches a daemon that cannot serve it.
-    let jobs = JobRecords::open(&lock, &paths.state_dir, startup).with_context(|| {
+    let jobs = JobRecords::open(&lock, &paths.state_dir).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
             paths.state_dir.display()
@@ -446,7 +425,7 @@ async fn run_foreground(
     }
 
     let shutdown = Shutdown::default();
-    let network = Network::read(&paths.state_dir, handed_network);
+    let network = Follower::read(&paths.state_dir);
     let host = Arc::new(
         DaemonHost::new(
             jobs,
@@ -457,7 +436,7 @@ async fn run_foreground(
             store_environment,
             crate::app::mesh::identity::ThisMachine::new(paths.state_dir.clone(), identity),
         )
-        .with_network(network.as_ref().map(Network::state)),
+        .with_network(network.state()),
     );
     // Connections made meanwhile wait: serving starts after.
     host.recover_worktree_deletes().await;
@@ -468,6 +447,8 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         async move { host.load_push().await }
     });
+    // For what a killed process or a lost write left out of the session index.
+    crate::session::catalog::reconcile_behind();
     let unloads = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.unload_idle_sessions(unload_idle_after).await })
@@ -491,6 +472,11 @@ async fn run_foreground(
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.run_triggers(unload_idle_after).await })
     };
+    // Ends by itself, at the latest as the daemon stops.
+    tokio::spawn({
+        let host = Arc::clone(&host);
+        async move { host.run_saved_queues(unload_idle_after).await }
+    });
     let lost_tasks = {
         let host = Arc::clone(&host);
         tokio::spawn(async move { host.wake_for_lost_tasks(unload_idle_after).await })
@@ -536,10 +522,16 @@ async fn run_foreground(
         move || host.begin_stop()
     });
     let (pipes, pipe_listener) = daemon::pipes();
-    let listening = network.and_then(|network| {
-        let own_store = || crate::credential_store::current_selection(store_environment).backend;
-        network.listen(paths, pipes, own_store, &shutdown)
-    });
+    let own_store = move || crate::credential_store::current_selection(store_environment).backend;
+    let listening = network.listen(
+        handed_network,
+        paths.clone(),
+        pipes,
+        own_store,
+        shutdown.clone(),
+    );
+    // Beside serving, as it reads the config and the watches on disk.
+    let listening = tokio::spawn(listening);
     // `stop_requested` is when the stop was asked for, whether by `rho
     // daemon stop` or a signal: the turns' drain budget runs from then, and
     // only a restart's from when the requests in flight finished.
@@ -558,7 +550,7 @@ async fn run_foreground(
                     reverse,
                     // While the connections a link runs on are still open,
                     // so linked machines show this one stopped once they
-                    // end. A restart is back within seconds, and dials
+                    // end. A restart is soon back, and dials
                     // them again; a replaced daemon's successor is a
                     // client's to start, so it may be a while.
                     |ending| async move {
@@ -587,9 +579,13 @@ async fn run_foreground(
     // stop` keeps waiting, until the turns are saved and recorded.
     // Also waits for a session the idle unload is tearing down.
     let (drained, network) = tokio::join!(host.stop_sessions(stop_requested), async {
-        let sockets = match listening {
-            Some(listening) => listening.close().await,
-            None => Vec::new(),
+        let sockets = match listening.await {
+            Ok(Some(listening)) => listening.close().await,
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                tracing::error!(%error, "listening for other machines broke off");
+                Vec::new()
+            }
         };
         // Asked only with something to hand on, as it runs the binary.
         match &executable {
@@ -610,6 +606,16 @@ async fn run_foreground(
     if let Some(upgrades) = upgrades {
         upgrades.abort();
     }
+    // Keep the lock until the rotated sign-in is saved: the next daemon, also
+    // the one a restart re-executes as, would else read the spent one.
+    #[cfg(not(windows))]
+    if crate::credential_store::renewals::finish().await.is_err() {
+        tracing::warn!(limit = ?rho_providers::auth::RENEWAL_TIMEOUT, "sign-in renewal did not finish before exit; you may need to sign in again");
+    }
+    // An abort doesn't interrupt a save already under way. Wait for it while
+    // the lock is held, or it could overwrite what the next daemon saves, and
+    // while a second signal can still force the exit.
+    let _ = triggers.await;
     signal_task.abort();
     // A cancelled task resolves only once its future is dropped, and with
     // it what the daemon listens for stops on. A successor that started
@@ -628,6 +634,8 @@ async fn run_foreground(
         (served, ..) => served.release().map_err(Into::into),
     };
     exit_past_unfinished_work(paths, i32::from(ended.is_err()));
+    #[cfg(windows)]
+    crate::credential_store::renewals::finish_under_watchdog().await;
     ended
 }
 
@@ -637,7 +645,7 @@ async fn run_foreground(
 // Tripwire: ending the runtime drops every task at once and then waits for
 // its blocking threads, which finish in milliseconds unless one hangs, as on
 // a slow disk or a keychain that asks the user.
-const UNFINISHED_WORK_GRACE: Duration = Duration::from_secs(2);
+const UNFINISHED_WORK_GRACE: Duration = crate::credential_store::renewals::EXIT_GRACE;
 
 /// Exits with `code` [`UNFINISHED_WORK_GRACE`] from now, unless the process
 /// ended by then, and says in the log what it gave up. Whoever watches this
@@ -658,6 +666,11 @@ fn exit_past_unfinished_work(paths: &DaemonPaths, code: i32) {
         // starts one within milliseconds, but a person signs in through it
         // only seconds later.
         std::thread::sleep(UNFINISHED_WORK_GRACE);
+        #[cfg(windows)]
+        if crate::credential_store::renewals::pending() {
+            tracing::warn!(limit = ?UNFINISHED_WORK_GRACE, "sign-in renewal did not finish before exit; you may need to sign in again");
+            std::process::exit(code);
+        }
         match (under_way::reads(), under_way::writing()) {
             (0, true) => {}
             (0, false) => tracing::warn!(
@@ -835,7 +848,8 @@ fn status_text(answer: &DaemonStatusAnswer, worktree_jobs: &[JobSummary]) -> Str
 /// directory, or a rebuilt `rho` sits at another path. So is a daemon
 /// outside the user's GUI login, as one started from an ssh login on macOS,
 /// when one started now would run in it: a restart in place keeps the
-/// daemon's login session.
+/// daemon's login session. One that exits instead of coming back, as when its
+/// sessions don't close in time, is followed by a new one.
 async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
     let daemon::Connection {
         client,
@@ -874,44 +888,64 @@ async fn restart(paths: &DaemonPaths) -> anyhow::Result<()> {
         daemon::connect_restarting(paths, ConnectAs::Command.hello()).await
     })
     .await;
-    match restarted {
-        Ok(Ok(restarted)) => {
-            let daemon::Connection { hello, .. } = restarted;
-            let daemon = hello.daemon;
-            let still = if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version)
-            {
-                Some(daemon.version.clone())
-            } else {
-                hello.skew.map(|_| format!("another build ({})", daemon.build))
-            };
-            if let Some(still) = still {
-                let started = replace(paths).await?;
-                println!(
-                    "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
-                    started.hello.daemon.pid, started.hello.daemon.version,
-                );
-                return Ok(());
-            }
-            // A daemon from before it recorded its login session records it
-            // only now.
-            if moves_into_gui(paths, daemon.pid) {
-                return move_into_gui(paths).await;
-            }
-            println!(
-                "rho daemon restarted (pid {}, version {})",
-                daemon.pid, daemon.version
-            );
-            Ok(())
+    let (daemon::Connection { hello, .. }, came_back) = match restarted {
+        Ok(Ok(restarted)) => (restarted, true),
+        Ok(Err(error)) if error.daemon_exited() => (connect_after_exit(paths, pid).await?, false),
+        // On Windows a daemon that exits looks like one that is not back yet.
+        Err(_) if daemon::lock_holder(paths) == daemon::LockHolder::Nobody => {
+            (connect_after_exit(paths, pid).await?, false)
         }
-        Ok(Err(error)) => Err(anyhow::Error::new(error).context(format!(
-            "rho daemon (pid {pid}) did not come back after restarting; see {}",
-            paths.log_file.display()
-        ))),
+        Ok(Err(error)) => {
+            return Err(anyhow::Error::new(error).context(format!(
+                "rho daemon (pid {pid}) did not come back after restarting; see {}",
+                paths.log_file.display()
+            )))
+        }
         Err(_) => anyhow::bail!(
             "rho daemon (pid {pid}) did not answer within DAEMON_RESTART_TIMEOUT ({DAEMON_RESTART_TIMEOUT:?}) of restarting; see {}",
             paths.log_file.display()
         ),
+    };
+    let daemon = hello.daemon;
+    let still = if crate::update::version_is_newer(env!("CARGO_PKG_VERSION"), &daemon.version) {
+        Some(daemon.version.clone())
+    } else {
+        hello
+            .skew
+            .map(|_| format!("another build ({})", daemon.build))
+    };
+    if let Some(still) = still {
+        let started = replace(paths).await?;
+        println!(
+            "rho daemon restarted as this rho (pid {}, version {}); it was still {still}",
+            started.hello.daemon.pid, started.hello.daemon.version,
+        );
+        return Ok(());
     }
+    // A daemon from before it recorded its login session records it
+    // only now.
+    if moves_into_gui(paths, daemon.pid) {
+        return move_into_gui(paths).await;
+    }
+    let (new, version) = (daemon.pid, daemon.version);
+    if came_back || new == pid {
+        println!("rho daemon restarted (pid {new}, version {version})");
+    } else {
+        println!("the old rho daemon (pid {pid}) exited instead of coming back, as it does when sessions don't close in time (see {}); a new one is running (pid {new}, version {version})", paths.log_file.display());
+    }
+    Ok(())
+}
+
+/// Connects to the daemon that follows the one that ran as `pid` and exited
+/// instead of coming back: this rho's, unless another client, such as an open
+/// TUI, started one first.
+async fn connect_after_exit(paths: &DaemonPaths, pid: u32) -> anyhow::Result<daemon::Connection> {
+    connect().await.with_context(|| {
+        format!(
+            "rho daemon (pid {pid}) exited instead of coming back, and no new one answered; see {}",
+            paths.log_file.display()
+        )
+    })
 }
 
 /// Whether the daemon running as `pid` is outside the user's GUI login

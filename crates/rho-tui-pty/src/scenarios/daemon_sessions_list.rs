@@ -66,7 +66,9 @@ const ACTIONS_STEPS: &[Step] = &[
         text: "Prompt  >",
         timeout: SETTLE,
     },
-    Step::TypeText("fixture gated reply"),
+    // Not the next turn's prompt: its reply stays on screen, and the release
+    // must wait for the next turn's own.
+    Step::TypeText("fixture delay"),
     Step::Key(Key::Enter),
     Step::WaitText {
         text: "→ working",

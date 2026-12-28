@@ -129,6 +129,42 @@ fn plan(root: &Path, file: &str) -> Output {
         .unwrap()
 }
 
+// Covers: the planner worker starts no thread per core. Each one's memory
+// arena counts against the worker's address-space limit, so with 64 cores or
+// more every plan failed with "memory allocation of N bytes failed".
+// The runtime starts its threads before the worker reads its request, so
+// counting them then fails without the fix on a machine of any size.
+// Owner: workflow planning (the worker process).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_planner_worker_runs_on_one_thread() {
+    use std::io::Write as _;
+
+    // More than a pipe holds, so writing it ends only once the worker reads.
+    const SENT: usize = 1024 * 1024;
+
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_rho"))
+        .arg("__workflow_planner_worker")
+        .env_clear()
+        .env("RHO_WORKFLOW_PLANNER_WORKER", "a".repeat(64))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut request = worker.stdin.take().unwrap();
+    // A request of twice that size, so the worker waits for the rest.
+    let sent = request
+        .write_all(&(2 * SENT as u64).to_be_bytes())
+        .and_then(|()| request.write_all(&vec![b' '; SENT]));
+    let tasks = format!("/proc/{}/task", worker.id());
+    let threads = std::fs::read_dir(tasks).map(Iterator::count);
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+
+    sent.unwrap();
+    assert_eq!(threads.unwrap(), 1);
+}
+
 // Covers: a workflow whose agent runs on Claude Code plans with rho's own
 // copy of the adapter when none is on the PATH, as a session finds it, and
 // is refused without either.

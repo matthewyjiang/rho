@@ -11,17 +11,16 @@ use crate::long_command::{
 };
 use crate::long_text::{most_start, LongText};
 use crate::process_env::apply_process_environment;
-use crate::process_stream::{capture_failure_notice, StreamKind, StreamTail};
+use crate::process_stream::{read_pipe, StreamKind, StreamTail, FINAL_OUTPUT_GRACE};
 use crate::tool::{ToolError, ToolSpec};
 use rho_sdk::{
     tool::ProcessResult, ExecutableSelection, ProcessEnvironment, ProcessExecution,
-    ProcessInvocation,
+    ProcessInvocation, ProcessOutputLimits,
 };
 use serde::Deserialize;
 use std::{ffi::OsString, process::Stdio, time::Duration, time::Instant};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::process::Command;
 
-const FINAL_OUTPUT_GRACE: Duration = Duration::from_millis(250);
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Child environment variable carrying the parent process `PATH` into login shells.
@@ -227,7 +226,19 @@ pub(crate) async fn run<S: ProcessSupervisor>(
     on_update: &mut (dyn FnMut(Vec<String>) + Send),
     hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
-    let mut command = build_command(&execution, tool_name)?;
+    let command = build_command(&execution, tool_name)?;
+    let limits = execution.output_limits();
+    run_command::<S>(command, &limits, cancellation, on_update, hand_over).await
+}
+
+/// [`run`] for a command that is ready to start, with its streams piped.
+pub(crate) async fn run_command<S: ProcessSupervisor>(
+    mut command: Command,
+    limits: &ProcessOutputLimits,
+    cancellation: RunCancellation,
+    on_update: &mut (dyn FnMut(Vec<String>) + Send),
+    hand_over: Option<HandOver>,
+) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
     S::prepare(&mut command);
     let mut child = command.spawn()?;
     let mut supervisor = match S::attach(&child) {
@@ -241,8 +252,8 @@ pub(crate) async fn run<S: ProcessSupervisor>(
     };
 
     let start = Instant::now();
-    let max_output_bytes = execution.output_limits().max_output_bytes();
-    let timeout = execution.output_limits().timeout();
+    let max_output_bytes = limits.max_output_bytes();
+    let timeout = limits.timeout();
     // A timeout that comes no later than the hand-over ends the command first.
     let mut hand_over =
         hand_over.filter(|to| timeout.is_none_or(|timeout| timeout > to.rule.after));
@@ -417,7 +428,7 @@ fn joined(head: &[u8], tail: &StreamTail) -> String {
 /// A command for `executable` as the child will find it: on the `PATH` its
 /// environment gives it, found here so std can start it with `posix_spawn`
 /// rather than fork ([`crate::process_session::program_on_path`]).
-fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
+pub fn program_command(executable: &std::path::Path, execution: &ProcessExecution) -> Command {
     #[cfg(unix)]
     {
         let path = crate::process_env::process_variable(execution.environment(), "PATH");
@@ -485,11 +496,14 @@ const CHUNK_CHANNEL_CAPACITY: usize = 32;
 /// ([`most_start`]). Readers keep draining
 /// the pipes after that budget is full so a noisy command cannot exhaust memory
 /// before timeout or completion. `finish` is the only graceful shutdown path;
+/// it returns with everything the command wrote.
 /// Drop aborts any still-running readers so cancel/error returns cannot leak
 /// tasks behind a live pipe writer.
 struct StreamSession {
     chunk_rx: tokio::sync::mpsc::Receiver<(StreamKind, Vec<u8>)>,
     readers: Vec<tokio::task::JoinHandle<()>>,
+    /// Has the readers take what their pipes hold, then end.
+    last_read: RunCancellation,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     /// Last bytes past the retained budget.
@@ -516,24 +530,28 @@ struct CollectedOutput {
 impl StreamSession {
     fn attach(child: &mut tokio::process::Child, max_output_bytes: usize) -> Self {
         let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(CHUNK_CHANNEL_CAPACITY);
+        let last_read = RunCancellation::new();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            readers.push(tokio::spawn(read_stream(
+            readers.push(tokio::spawn(read_pipe(
                 StreamKind::Stdout,
                 stdout,
                 chunk_tx.clone(),
+                last_read.clone(),
             )));
         }
         if let Some(stderr) = child.stderr.take() {
-            readers.push(tokio::spawn(read_stream(
+            readers.push(tokio::spawn(read_pipe(
                 StreamKind::Stderr,
                 stderr,
                 chunk_tx,
+                last_read.clone(),
             )));
         }
         Self {
             chunk_rx,
             readers,
+            last_read,
             stdout: Vec::new(),
             stderr: Vec::new(),
             stdout_tail: stream_tail(max_output_bytes),
@@ -583,7 +601,10 @@ impl StreamSession {
             }
         };
         let _ = tokio::time::timeout(FINAL_OUTPUT_GRACE, drain).await;
-        while let Ok(chunk) = self.chunk_rx.try_recv() {
+        // Something still holds a pipe open, or the readers got no turn yet.
+        // No deadline here: each reader ends by itself now, once it runs.
+        self.last_read.cancel();
+        while let Some(chunk) = self.chunk_rx.recv().await {
             self.apply_chunk(Some(chunk));
         }
         self.collected()
@@ -620,39 +641,6 @@ impl StreamSession {
 impl Drop for StreamSession {
     fn drop(&mut self) {
         self.abort_readers();
-    }
-}
-
-async fn read_stream<R>(
-    kind: StreamKind,
-    mut reader: R,
-    chunk_tx: tokio::sync::mpsc::Sender<(StreamKind, Vec<u8>)>,
-) where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    let mut buffer = [0; 8192];
-    loop {
-        match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Err(error) => {
-                // Report the truncation instead of returning a silently short
-                // capture that reads like complete command output.
-                let _ = chunk_tx
-                    .send((
-                        StreamKind::Stderr,
-                        capture_failure_notice(kind, &error).into_bytes(),
-                    ))
-                    .await;
-                break;
-            }
-            Ok(n) => {
-                // Stop once the consumer is gone so escaped writers cannot keep
-                // these tasks allocating and discarding output forever.
-                if chunk_tx.send((kind, buffer[..n].to_vec())).await.is_err() {
-                    break;
-                }
-            }
-        }
     }
 }
 

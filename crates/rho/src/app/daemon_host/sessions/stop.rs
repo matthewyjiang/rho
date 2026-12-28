@@ -66,7 +66,9 @@ impl Sessions {
     /// included, until [`DRAIN_TIMEOUT`] after `stop_requested`, or for a
     /// restart until [`RESTART_DRAIN_TIMEOUT`] from now, and records every
     /// job still under way as interrupted. The sessions that saved nothing are
-    /// forgotten, and the empty folders the daemon made for them go too.
+    /// forgotten, and the empty folders the daemon made for them go too. A
+    /// restart or a replacement hands the background work it took to the next
+    /// daemon, drained or not.
     /// Returns whether every turn saved and every runtime was torn down in
     /// time. Call once the daemon stopped serving.
     pub(in crate::app::daemon_host) async fn stop(
@@ -119,18 +121,35 @@ impl Sessions {
             }
             (true, None)
         });
+        let mut tearing_down = Box::pin(futures_util::future::join_all(teardowns));
         let (teardowns, unloads, pending) = tokio::join!(
-            tokio::time::timeout_at(deadline, futures_util::future::join_all(teardowns)),
+            tokio::time::timeout_at(deadline, &mut tearing_down),
             tokio::time::timeout_at(deadline, self.unloading.write()),
             tokio::time::timeout_at(deadline, self.finish_discards()),
         );
         let drained = teardowns.is_ok() && unloads.is_ok();
+        match ending {
+            // After the turns, whose ends decide which queues are held.
+            Ending::Restart | Ending::Replace => self.queues.leave_running(),
+            Ending::Stop => {}
+        }
         if !drained {
             tracing::warn!(
                 ?timeout,
                 "sessions did not save and close within {limit}; exiting anyway"
             );
+            // A session cut off by the deadline may not have recorded its
+            // latest work.
+            for session in &sessions {
+                session.background.record();
+            }
         }
+        // On disk before the sessions cut off drop, which can take longer
+        // than whoever waits for this process gives it.
+        if matches!(ending, Ending::Restart | Ending::Replace) {
+            self.background_history.hand_off();
+        }
+        drop(tearing_down);
         let (retired, dropped): (Vec<_>, Vec<_>) =
             teardowns.unwrap_or_default().into_iter().unzip();
         if !matches!(pending, Ok(true)) || retired.contains(&false) {

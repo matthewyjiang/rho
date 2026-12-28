@@ -82,7 +82,6 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
         cwd,
         no_system_prompt: false,
         no_tools: false,
-        no_subagents: true,
         questionnaire_enabled: false,
         surfaces: None,
         pull_requests: None,

@@ -328,4 +328,60 @@ mod programs {
             assert_eq!(output.status.success(), shown, "{attributes}: {output:?}");
         }
     }
+
+    // Covers: git lists a large index to its end while the runtime is busy
+    // with other work, so the read isn't given up on as too slow.
+    // Owner: git reads.
+    #[tokio::test]
+    async fn git_lists_the_index_while_the_runtime_is_busy() {
+        use std::io::{BufRead as _, BufReader};
+
+        /// Bounds each wait on an explicit signal; never the way a test syncs.
+        const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(30);
+
+        let home = tempfile::tempdir().unwrap();
+        let pipe = home.path().join("said");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        // Open to write too, so opening it waits for no writer.
+        let mut both = std::fs::OpenOptions::new();
+        let said = both.read(true).write(true).open(&pipe).unwrap();
+        // A git with no settings to tell of, and an index past any pipe.
+        let script = format!(
+            "#!/bin/sh\ncase \"$*\" in *ls-files*) ;; *) exit 1 ;; esac\n\
+             echo started > '{pipe}'\nhead -c 4000000 /dev/zero\necho ended > '{pipe}'\n",
+            pipe = pipe.display()
+        );
+        crate::executable::write_program(&home.path().join("git"), &script);
+        let path = format!(
+            "{}:{}",
+            home.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let environment: ClientEnvironment = ClientEnvironment::of_this_process()
+            .into_iter()
+            .chain([("PATH".to_owned(), path)])
+            .collect();
+
+        let (started, starts) = tokio::sync::oneshot::channel();
+        let (ended, ends) = std::sync::mpsc::channel();
+        // A thread of its own, which a failed test doesn't wait for.
+        std::thread::spawn(move || {
+            let mut lines = BufReader::new(said).lines().map(Result::unwrap);
+            started.send(lines.next().unwrap()).unwrap();
+            ended.send(lines.next().unwrap()).unwrap();
+        });
+        let busy = async {
+            tokio::time::timeout(TRIPWIRE, starts)
+                .await
+                .unwrap()
+                .unwrap();
+            // Holds up the only thread the test's runtime has.
+            ends.recv_timeout(TRIPWIRE)
+                .expect("git waits for the runtime to read what it prints")
+        };
+        let reader = Reader::of_client(home.path(), &environment);
+        let (contents, _) = tokio::join!(reader.contents(), busy);
+        assert_eq!(contents, super::contents(&[], true));
+    }
 }

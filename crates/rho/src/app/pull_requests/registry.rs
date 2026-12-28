@@ -12,6 +12,7 @@ use rho_protocol::methods::ForgeSource;
 
 use super::{
     adapter::ExternalForge,
+    cli_forge::{CliForge, Site},
     forge::Forge,
     gh::{GhCli, ReadError},
     gitlab::{GitLabForge, GITLAB},
@@ -75,13 +76,16 @@ impl ForgeRegistry {
     }
 
     fn new(gh: Arc<dyn Forge>, login: Arc<UserLogin>) -> Self {
-        let builtins = BTreeMap::from([
+        let mut builtins = BTreeMap::from([
             (GITHUB, Arc::clone(&gh)),
             (
                 GITLAB,
                 Arc::new(GitLabForge(Arc::clone(&login))) as Arc<dyn Forge>,
             ),
         ]);
+        for site in [Site::GitCafe, Site::Gitea, Site::Codeberg] {
+            builtins.insert(site.host(), Arc::new(CliForge(site, Arc::clone(&login))));
+        }
         Self {
             gh,
             builtins,

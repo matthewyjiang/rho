@@ -1,5 +1,32 @@
 # Changelog
 
+## [6.13.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.12.0...rho-sdk-v6.13.0) (2026-12-27)
+
+
+### Features
+
+* **sdk:** add `HostInputRefusal::Unattended`, for a question nobody is there to answer ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+
+
+### Bug Fixes
+
+* **bot:** finish channel work in Auto when nobody is there ([#3175](https://github.com/matthewyjiang/rho/issues/3175)) ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+* **sdk:** keep serving a run after `BoundaryInputRequest::respond` returns false, which can now mean the run left the checkpoint for a steer ([ce1d917](https://github.com/matthewyjiang/rho/commit/ce1d91749e527358ce444d8ed29020a280dc1cdf))
+* **sdk:** let a steer end a turn's wait for background work ([#3152](https://github.com/matthewyjiang/rho/issues/3152)) ([ce1d917](https://github.com/matthewyjiang/rho/commit/ce1d91749e527358ce444d8ed29020a280dc1cdf))
+
+## [6.12.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.11.0...rho-sdk-v6.12.0) (2026-12-26)
+
+
+### Features
+
+* **tools:** let a long command go on in the background instead of blocking the agent ([#3054](https://github.com/matthewyjiang/rho/issues/3054)) ([49f6c9a](https://github.com/matthewyjiang/rho/commit/49f6c9ab882755833a1b26df870a907a3f12bffb))
+* **triggers:** choose an agent and permission mode for new sessions ([#3112](https://github.com/matthewyjiang/rho/issues/3112)) ([f052808](https://github.com/matthewyjiang/rho/commit/f0528084218287c92dd515a69d5880656c67935e))
+
+
+### Bug Fixes
+
+* **triggers:** identify session approvals without skipping existing hooks ([#3131](https://github.com/matthewyjiang/rho/issues/3131)) ([90e29a5](https://github.com/matthewyjiang/rho/commit/90e29a53e0f1b2ad311260280cf60a33e328207c))
+
 ## [6.11.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.10.1...rho-sdk-v6.11.0) (2026-12-25)
 
 

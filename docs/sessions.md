@@ -47,7 +47,7 @@ Rho still opens legacy flat transcripts directly:
 
 For those legacy files, web-access blobs use a sibling companion directory named `<created-at>_<session-id>.web/` when needed. Session discovery accepts either the folder transcript path or the legacy `.jsonl` file path.
 
-`~/.rho/sessions/index.sqlite3` is the session catalog behind listing, resume-by-id, and titles. It is an owner-only SQLite cache in WAL mode, so `index.sqlite3-wal` and `index.sqlite3-shm` appear beside it while Rho runs. Listing reconciles catalog rows against transcript size and modification time, so rows that lose their latest writes (for example, after a power loss) repair themselves. Session titles live only in the catalog and are written durably, and so do the [marks](/protocol#session-marks) daemon clients such as Rho UI set on sessions (done, snoozed, pinned). To rebuild the catalog, stop every Rho process, then delete `index.sqlite3`, `index.sqlite3-wal`, and `index.sqlite3-shm` together; this drops titles and marks. Copy or move the three files together too, never `index.sqlite3` alone. If `index.sqlite3` is a symlink, SQLite keeps the `-wal` and `-shm` files beside its target instead. Like Rho's other SQLite stores, WAL requires `~/.rho` on a local filesystem, not a network home directory shared by several machines.
+`~/.rho/sessions/index.sqlite3` is the session catalog behind listing, resume-by-id, and titles. It is an owner-only SQLite cache in WAL mode, so `index.sqlite3-wal` and `index.sqlite3-shm` appear beside it while Rho runs. Rho compares the catalog rows with the size and modification time of each transcript, so rows that lose their latest writes (for example, after a power loss) repair themselves. `rho sessions list`, `rho --resume`, `rho -c`, searches and deletes do this first. The daemon's lists do not wait for it: Rho UI's, and those `/resume`, `/sessions` and `Ctrl+T` open. The daemon compares them when it starts and then behind its lists, at most once a minute, and less often on a slow disk, where it can take over an hour. Until then such a list can miss a session, or show an older state of it. Session titles live only in the catalog and are written durably, and so do the [marks](/protocol#session-marks) daemon clients such as Rho UI set on sessions (done, snoozed, pinned). To rebuild the catalog, stop every Rho process, then delete `index.sqlite3`, `index.sqlite3-wal`, and `index.sqlite3-shm` together; this drops titles and marks. Copy or move the three files together too, never `index.sqlite3` alone. If `index.sqlite3` is a symlink, SQLite keeps the `-wal` and `-shm` files beside its target instead. Like Rho's other SQLite stores, WAL requires `~/.rho` on a local filesystem, not a network home directory shared by several machines.
 
 ## Creating a session
 
@@ -322,7 +322,7 @@ into the current turn, use [subagents](/subagents) instead.
 | Action | What it does |
 | --- | --- |
 | `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
-| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` ([below](#starting-a-lead)). Returns the session id right away. |
+| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` and takes `projects` ([below](#starting-a-lead)). Returns the session id right away. |
 | `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one: `turn` in the result says `started` or `joined`. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
@@ -391,7 +391,7 @@ one:
   `plan` mode refuses them. `list`, `read`, and `wait` ask for read access to
   session storage. The approval of `new` names what the call sets: a new
   worktree and the repositories it lists for one, the agent, the runtime, its
-  options, and the model. "Allow for session" covers only the same start again.
+  options, the model, and a lead's projects. "Allow for session" covers only the same start again.
 - A new session runs in its workspace's permission mode, which can be looser
   than the agent's, unless a person chose the permission mode and model of the
   sessions this agent's session starts. A Rho frontend sets that choice with
@@ -467,7 +467,7 @@ A `lead` keeps its brief in `BRIEF.md` in its workspace, so each lead needs a fo
 
 - `<name>` comes from the prompt, here `fix-the-flaky-tests-in-home-me-src-app`, with `-2`, `-3` and so on after it when that is taken. The result's `workspace` names the folder.
 - The approval shows the folder. Rho makes it only once the start is approved, and removes it again if the session doesn't open.
-- Name the repositories the lead may work in in the prompt, by absolute path. It gets no other access to them, and asks before it works in any other.
+- To attach projects, add `"projects":["/home/me/src/app","/home/me/src/api"]`. Use absolute paths to existing directories the caller may reach on this machine. The approval lists them. The lead sees them as added directories from its first turn and keeps them when reopened. Naming paths in the prompt alone doesn't attach them.
 - A lead the daemon runs can't start another in its own folder, where both would keep their goal in one `BRIEF.md`. With `worktree: true` it can, since the new lead gets a checkout of its own. Any other folder you name is used as it is.
 - Rho makes the folder on this machine only: with `machine`, or with `worktree`, name a `workspace`. So must a session that runs outside the daemon, such as a foreground `rho run`. Rho doesn't check that folder, so a lead there must name one other than its own.
 - An agent limited to some folders gets a lead's folder only if it may reach `~/.rho/leads`.
@@ -540,7 +540,7 @@ The list and `-c` skip sessions with no messages, such as one whose process was 
 
 Inside the TUI, `/resume` opens the same list, and `/resume <id>` opens a session at once. `/sessions` lists every folder's. Opening a session of another folder moves the TUI to that folder. In the list, press `Del` (`Fn+Delete` on a Mac laptop), then `Enter`, to delete the selected session. The session open in the TUI can't be deleted there.
 
-The list leaves out sessions whose folder no longer exists; delete those with `rho sessions cleanup`. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
+The list leaves out sessions whose folder no longer exists, unless the folder was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, including ones you could still open that way. Sessions whose folder is on a disk that doesn't answer stay in the list. To delete all of a folder's sessions, run `rho sessions list` there and pass the ids to `rho sessions rm`.
 
 ### Leave a session
 
@@ -548,9 +548,9 @@ You can open another session at any time, with `Ctrl+T`, `/new`, `/resume`, `/se
 
 Unsent text stays with its session: the text, the cursor, and the attachments come back when you return, also after you quit or Rho crashes. A new session has no file yet, so its unsent text belongs to the folder: the next new session you open there shows it. A message you typed in the [list of sessions](/interactive-tui#all-sessions) that was not sent, or that the daemon refused after you closed the list, joins the unsent text of its session. Deleting a session deletes its unsent text, except for text on screen when another client deletes the session. Password and key fields are never saved.
 
-What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
+[Queued messages](/interactive-tui#queue-messages) run while you are away. A message you sent into the running turn that the model hasn't read yet becomes unsent text when you leave or quit, and Rho says how many: `1 unsent message kept as draft`. It comes back above what you were typing, for you to send. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
 
-Messages still waiting to be sent become unsent text when you leave or quit, and Rho says how many: `1 queued message kept as draft`. That includes a message you sent into the running turn that the model hasn't read yet. They come back above what you were typing, for you to send. Nothing is sent in a session you left. A first message that still waits for MCP servers goes to the folder's unsent text, so the next new session there shows it.
+What you entered on a [surface](/tools-workspace#surfaces-in-the-terminal-ui) and haven't sent stays with its session in the same way, except in a `--no-save` session. It is dropped once you send it, once the agent sets that value or makes the surface again, or once the surface no longer shows it.
 
 Rho refuses to leave while that would lose something, and says why:
 
@@ -626,7 +626,7 @@ Review a transcript before sharing. Tool arguments, files and output can contain
 
 Deleting a session also deletes the sessions it owns, such as its subagents' sessions, and their children, in any workspace. Sessions it started with the `sessions` tool are kept. Each child goes through the same checks listed below. If Rho refuses one, the error names it, and the parent stays. Delete the parent again once you fix that. Deleting a child keeps its parent. Deleting the session that started a workflow keeps the workflow's node sessions.
 
-The daemon forgets a deleted session: its place in lists, its pull requests and its triggers. `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
+The daemon forgets a deleted session: its place in lists, its pull requests, its triggers and its [queued messages](/daemon#queued-messages). `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
 
 The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
 

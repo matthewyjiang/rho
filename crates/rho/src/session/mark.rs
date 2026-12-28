@@ -18,7 +18,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    index::{open_index, sync_committed_writes},
+    index::{open_index, open_index_to_read, sync_committed_writes},
     persistence::{session_root_in, unix_timestamp_secs, workspace_key, SessionStore},
     NoSessionFound, Session,
 };
@@ -162,13 +162,14 @@ fn saved_mark(rho_home: &Path, id: &str) -> anyhow::Result<Option<(SessionMark, 
 }
 
 /// The mark and `updated_at` of the row `workspace_key` and `id` name;
-/// `None` while the session is not indexed.
+/// `None` while the session is not indexed. Never waits for a save, as each
+/// turn asks this at its start and its end.
 fn listed(
     session_root: &Path,
     workspace_key: &str,
     id: &str,
 ) -> anyhow::Result<Option<(Option<SessionMark>, u64)>> {
-    let connection = open_index(session_root)?;
+    let connection = open_index_to_read(session_root)?;
     let connection = connection
         .lock()
         .expect("session index connection poisoned");

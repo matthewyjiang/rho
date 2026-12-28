@@ -817,8 +817,11 @@ async fn terminal_poll_observes_and_suppresses_notification() {
     );
     let told = || manager.kept_summaries()[0].told;
     let answered = told();
+    // A cut-off turn may be saved without the answer.
+    manager.notices_saved();
+    let cut_off = told();
     manager.conversation_saved();
-    assert_eq!((answered, told()), (false, true));
+    assert_eq!((answered, cut_off, told()), (false, false, true));
 }
 
 // Covers: a process someone asked to stop is told from one its session's

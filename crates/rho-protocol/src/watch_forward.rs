@@ -12,28 +12,32 @@
 //! each state it sees with the last one it sent and sends what differs, so
 //! coalescing two quick writes never loses a change, and there is no
 //! backlog to size: whatever changed since the last notification is in the
-//! next one.
+//! next one. A client that counts the time of running turns itself hears of
+//! a job not at all while only that time passes (`job_forward.rs`).
 //!
 //! Ordering follows the session forwarders' rule (see the parent module): a
 //! forwarder queues a notification only while it is its state's current
 //! one, so the response to a repeated read follows every notification of
 //! the forwarder it replaced.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
-};
+#[path = "job_forward.rs"]
+mod jobs;
+
+pub use jobs::{BuiltJobs, JobWatch};
+
+use std::{collections::BTreeMap, sync::Arc};
 
 use tokio::{sync::watch, task::AbortHandle};
 
+use self::jobs::{job_changes, Published, TurnClocks};
 use super::{notification, Forwarders};
 use crate::{
     jsonrpc,
     methods::{
         BotChangedNotification, BotState, ConfigChangedNotification, ConfigChangedParams,
-        ConfigGetResponse, ConfigNamespace, FinishedJobs, JobChangedNotification, JobChangedParams,
-        JobListResponse, ModelChangedNotification, ModelList, SharedChangedNotification,
-        SharedChangedParams, TriggerList, TriggersChangedNotification,
+        ConfigGetResponse, ConfigNamespace, JobChangedNotification, JobChangedParams, JobListQuery,
+        JobListResponse, JobSummary, ModelChangedNotification, ModelList,
+        SharedChangedNotification, SharedChangedParams, TriggerList, TriggersChangedNotification,
     },
     server_bot::BotWatch,
     server_outbox::{Outbox, Outgoing},
@@ -64,18 +68,6 @@ impl ModelWatch {
     }
 }
 
-/// Every job the daemon keeps, published whole each time one changes.
-/// [`crate::Service::watch_jobs`] returns one; the connection answers with
-/// the jobs the query lists, then sends what changed of them as a
-/// `rho/job/changed` notification.
-pub struct JobWatch(watch::Receiver<Arc<JobListResponse>>);
-
-impl JobWatch {
-    pub fn new(receiver: watch::Receiver<Arc<JobListResponse>>) -> Self {
-        Self(receiver)
-    }
-}
-
 /// A state a connection watches; reading it again replaces its forwarder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Watched {
@@ -83,6 +75,7 @@ pub(super) enum Watched {
     Models,
     Shared,
     Jobs,
+    RemoteSessions,
     Triggers,
     Bot,
 }
@@ -113,6 +106,7 @@ impl Forwarders {
             Watched::Shared,
             receiver,
             outbox,
+            |&()| (),
             |_| answer(),
             |_, _| {
                 Some(
@@ -208,34 +202,91 @@ impl Forwarders {
         });
     }
 
-    /// Answers a followed `rho/job/list` with `watch`'s current jobs
-    /// through `answer`, then forwards what changed of the jobs `finished`
-    /// lists, replacing the connection's earlier job forwarder. Once the
-    /// connection has ended, it only answers.
+    /// Answers a `rho/job/list` that follows, `query`, with `watch`'s
+    /// current jobs through `answer`, then forwards what changed of the
+    /// jobs it lists, replacing the connection's earlier job forwarder.
+    /// Once the connection has ended, it only answers.
     ///
     /// # Panics
     ///
     /// Outside a Tokio runtime.
     pub(crate) fn watch_jobs(
         self: &Arc<Self>,
-        JobWatch(receiver): JobWatch,
-        finished: FinishedJobs,
+        JobWatch(published, remote): JobWatch,
+        query: JobListQuery,
         outbox: Outbox,
+        visible: Option<impl Fn(&JobSummary) -> bool + Send + 'static>,
         answer: impl FnOnce(&JobListResponse),
     ) {
-        self.watch(
-            Watched::Jobs,
-            receiver,
-            outbox,
-            answer,
-            move |sent, next| {
-                let changed = job_changes(finished, sent, next);
-                (!changed.is_empty()).then(|| {
-                    notification::<JobChangedNotification>(&changed)
-                        .expect("job notifications hold only JSON data")
-                })
-            },
-        );
+        let local = visible.is_none();
+        // Project before diffing. Even if visibility changes, the previous
+        // list must be exactly the one this connection was allowed to see.
+        let project = move |list: &JobListResponse| {
+            visible.as_ref().map(|shows| JobListResponse {
+                jobs: list.jobs.iter().filter(|job| shows(job)).cloned().collect(),
+            })
+        };
+        let finished = query.finished_jobs();
+        let notice = |changed: JobChangedParams| {
+            (!changed.is_empty()).then(|| {
+                notification::<JobChangedNotification>(&changed)
+                    .expect("job notifications hold only JSON data")
+            })
+        };
+        if let (true, Some(receiver)) = (local, remote) {
+            self.install_watch(
+                Watched::RemoteSessions,
+                receiver,
+                outbox.clone(),
+                |&()| (),
+                |_| (),
+                |_, _| {
+                    Some(
+                        notification::<crate::methods::RemoteSessionsChangedNotification>(
+                            &crate::RemoteSessionsChangedParams::default(),
+                        )
+                        .expect("remote change notifications are empty"),
+                    )
+                },
+            );
+        }
+        match published {
+            Published::Undated(receiver) => {
+                self.install_watch(
+                    Watched::Jobs,
+                    receiver,
+                    outbox,
+                    move |list| project(list).map_or_else(|| Arc::clone(list), Arc::new),
+                    |list| answer(list),
+                    move |sent, next| notice(job_changes(finished, sent, next, PartialEq::eq)),
+                );
+            }
+            Published::Built(receiver) => {
+                // Of the first list `changes` compares with, the answer's.
+                let mut clocks = None;
+                self.install_watch(
+                    Watched::Jobs,
+                    receiver,
+                    outbox,
+                    move |built| {
+                        project(&built.list).map_or_else(
+                            || Arc::clone(built),
+                            |list| Arc::new(BuiltJobs::new(list, built.at)),
+                        )
+                    },
+                    |built| answer(&built.list),
+                    move |sent, next| {
+                        notice(if query.counts_turn_time {
+                            clocks
+                                .get_or_insert_with(|| TurnClocks::of(sent))
+                                .changes(finished, sent, next)
+                        } else {
+                            job_changes(finished, &sent.list, &next.list, PartialEq::eq)
+                        })
+                    },
+                );
+            }
+        }
     }
 
     /// Answers with `receiver`'s current state, then forwards what
@@ -247,17 +298,14 @@ impl Forwarders {
         receiver: watch::Receiver<Arc<T>>,
         outbox: Outbox,
         answer: impl FnOnce(&T),
-        changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
+        mut changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
         self.install_watch(
             watched,
             receiver,
             outbox,
-            |receiver| {
-                let sent = Arc::clone(&receiver.borrow_and_update());
-                answer(&sent);
-                sent
-            },
+            Arc::clone,
+            |sent| answer(sent),
             move |sent, next| changes(sent, next),
         );
     }
@@ -265,13 +313,16 @@ impl Forwarders {
     fn install_watch<T: Clone + Send + Sync + 'static>(
         self: &Arc<Self>,
         watched: Watched,
-        mut receiver: watch::Receiver<T>,
+        receiver: watch::Receiver<T>,
         outbox: Outbox,
-        answer: impl FnOnce(&mut watch::Receiver<T>) -> T,
-        changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
+        project: impl Fn(&T) -> T + Send + 'static,
+        answer: impl FnOnce(&T),
+        changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification> + Send + 'static,
     ) {
         let mut table = self.lock();
-        let sent = answer(&mut receiver);
+        let initial = receiver.borrow().clone();
+        let sent = project(&initial);
+        answer(&sent);
         if !table.open {
             return;
         }
@@ -288,8 +339,8 @@ impl Forwarders {
             slot,
             receiver,
             sent,
+            project,
             changes,
-            self.ending.subscribe(),
         ));
         if let Some(replaced) = table.watched.insert(watched, WatchCurrent { id, task }) {
             replaced.task.abort();
@@ -338,9 +389,10 @@ async fn forward_watched<T: Clone>(
     slot: Slot,
     mut receiver: watch::Receiver<T>,
     mut sent: T,
-    changes: impl Fn(&T, &T) -> Option<jsonrpc::Notification>,
-    mut ending: watch::Receiver<bool>,
+    project: impl Fn(&T) -> T,
+    mut changes: impl FnMut(&T, &T) -> Option<jsonrpc::Notification>,
 ) {
+    let mut ending = forwarders.ending.subscribe();
     loop {
         tokio::select! {
             changed = receiver.changed() => {
@@ -351,7 +403,8 @@ async fn forward_watched<T: Clone>(
             // Never fails: the sender lives as long as `forwarders`.
             _ = ending.wait_for(|ending| *ending) => break,
         }
-        let next = receiver.borrow_and_update().clone();
+        let published = receiver.borrow_and_update().clone();
+        let next = project(&published);
         if let Some(message) = changes(&sent, &next) {
             if !forwarders.send_watched(&slot, message, &outbox).await {
                 return;
@@ -392,36 +445,3 @@ fn config_changes(
             .expect("config notifications hold only JSON data"),
     )
 }
-
-/// What changed from `sent` to `next` of the jobs `finished` lists: each
-/// job that is new or differs and is listed in either, so a listed job
-/// that finishes is sent once more, and each job listed in `sent` that
-/// `next` no longer has.
-fn job_changes(
-    finished: FinishedJobs,
-    sent: &JobListResponse,
-    next: &JobListResponse,
-) -> JobChangedParams {
-    let before: HashMap<_, _> = sent.jobs.iter().map(|job| (&job.id, job)).collect();
-    let jobs = next
-        .jobs
-        .iter()
-        .filter(|job| {
-            let was = before.get(&job.id).copied();
-            was != Some(*job) && (finished.lists(job) || was.is_some_and(|was| finished.lists(was)))
-        })
-        .cloned()
-        .collect();
-    let kept: HashSet<_> = next.jobs.iter().map(|job| &job.id).collect();
-    let removed = sent
-        .jobs
-        .iter()
-        .filter(|job| finished.lists(job) && !kept.contains(&job.id))
-        .map(|job| job.id.clone())
-        .collect();
-    JobChangedParams::new(jobs, removed)
-}
-
-#[cfg(test)]
-#[path = "watch_forward_tests.rs"]
-mod tests;

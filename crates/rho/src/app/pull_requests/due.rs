@@ -22,7 +22,7 @@ use std::{
 
 use super::{
     interest::{Cadence, Shown, SHOWN_POLL},
-    model::{BranchId, FetchPlan, Found, PrId, PrSummary, Rollup},
+    model::{BranchId, FetchPlan, Found, PrId, PrState, PrSummary, Rollup},
     poller::WATCH_POLL,
     service::{ShowRead, Snapshot, State},
     state::Baseline,
@@ -42,6 +42,10 @@ use super::{
 /// on it: past this, its lookup runs and observes the default again, at
 /// most one branch in a query 6 times an hour.
 pub(crate) const QUIET_REREAD: Duration = Duration::from_secs(10 * 60);
+
+/// How long a listed PR whose last read found it merged is left alone: it
+/// can't open again, but its title may still be edited.
+const MERGED_REREAD: Duration = Duration::from_secs(60 * 60);
 
 /// What one tick asks one host.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -176,8 +180,12 @@ pub(super) fn due(state: &State, now: u64) -> BTreeMap<String, Due> {
         let snapshot = state.snapshots.get(pr);
         let unsettled = cadence == Cadence::Listed && merge_undetermined(snapshot);
         let period = if unsettled { Cadence::Watched } else { cadence };
-        let is_due =
-            want.unasked || period.due(snapshot.and_then(|snapshot| snapshot.asked_at), now);
+        let asked_at = snapshot.and_then(|snapshot| snapshot.asked_at);
+        let rests = cadence == Cadence::Listed
+            && read_merged(snapshot)
+            && asked_at
+                .is_some_and(|at| Duration::from_millis(now.saturating_sub(at)) < MERGED_REREAD);
+        let is_due = want.unasked || (!rests && period.due(asked_at, now));
         let host = pr.repo.host.as_str();
         match cadence {
             Cadence::Linked => {
@@ -240,6 +248,14 @@ fn merge_undetermined(snapshot: Option<&Snapshot>) -> bool {
     snapshot
         .and_then(|snapshot| snapshot.summary.as_ref())
         .is_some_and(PrSummary::merge_undetermined)
+}
+
+/// Whether the last read of a PR succeeded and found it merged.
+fn read_merged(snapshot: Option<&Snapshot>) -> bool {
+    snapshot
+        .filter(|snapshot| snapshot.trouble.is_none())
+        .and_then(|snapshot| snapshot.summary.as_ref())
+        .is_some_and(|summary| summary.state == PrState::Merged)
 }
 
 /// How long the poll loop sleeps between ticks at `now`: [`SHOWN_POLL`]

@@ -103,9 +103,8 @@ impl Setup {
 /// `requested` as the bot's private chat takes it, whatever client opens it.
 pub(super) fn for_chat(requested: SessionSetup) -> SessionSetup {
     SessionSetup {
-        // A client shows of the chat what `message_channel` sent, so a `ui`
-        // call would wait unseen.
-        surfaces: Surfaces::Unsupported,
+        // Whoever opens it: the daemon does so itself, also with no client.
+        surfaces: Surfaces::Drawn,
         child_threads: ChildThreads::Daemon,
         idle_wake: IdleWake::Turn,
         ..requested

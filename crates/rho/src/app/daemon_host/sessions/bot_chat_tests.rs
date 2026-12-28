@@ -2,26 +2,31 @@ use pretty_assertions::assert_eq;
 use rho_sdk::UserInput;
 use tempfile::TempDir;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use super::*;
 use crate::app::{
-    bot::{test_support::Fake, Asker},
+    bot::{test_support::Fake, Asker, Part},
     daemon_host::{
         jobs::{JobRegistry, JobStore},
         sessions::{
-            marks,
+            prompt_keys::KeyDigest,
+            queue::{Message, Owner},
+            reopen::parse_session,
             start::{Entered, StartedTurn},
             suggestion::PersonTurn,
-            test_sessions::{insert, opened_waking},
+            test_sessions::{insert, isolated_delete_home, opened_waking},
             turn::TurnInput,
             LoadedSession, OpenWith,
         },
     },
     prompt_content::Prompt,
-    pull_requests::ScriptedForge,
+    pull_requests::{unix_ms, ScriptedForge},
 };
-use crate::caller_context::CallerContext;
+use crate::{
+    caller_context::CallerContext,
+    session::{session_root_in, Session as StoredSession},
+};
 
 // Covers: a request paid for a next message suggested in the bot's chat,
 // which shows none
@@ -56,14 +61,100 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 person: UserInput::text("hi"),
                 context: Default::default(),
             },
-            author: wire::PromptAuthor::Person,
-            sender: marks::Sender::Person,
+            message: Arc::new(Message {
+                turn: id.clone(),
+                earlier: Vec::new(),
+                key: KeyDigest::random(),
+                content: vec![wire::ContentBlock::Text { text: "hi".into() }],
+                author: wire::PromptAuthor::Person,
+                owner: Owner::Person,
+                shell_of: None,
+                triggered: false,
+                written_by: None,
+                grant: CallerContext::ROOT,
+                timeout_ms: None,
+                answers: true,
+                unattended: false,
+                kept: false,
+                owed: false,
+                sent_ms: unix_ms(),
+                brought: None,
+                claim: None,
+            }),
             admitted: rho_sdk::provider::PersistentReasoningTurn::start(),
-            written_by: None,
             user_key: None,
             asker: Asker::Owner,
         };
         suggested.push(PersonTurn::started(&session, &id, &input).is_some());
     }
     assert_eq!(suggested, [true, false]);
+}
+
+// Covers: a chat nobody has written in looked for in every saved session at
+// each opening, replaced once it was unloaded, listed or found though it is
+// empty, left with an old name, or kept when its bot is removed
+// Owner: daemon bot chat
+#[tokio::test]
+async fn an_unwritten_chat_is_saved_but_not_listed() {
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    let config = r#"
+        [model]
+        provider = "fake"
+        model = "m"
+        auth = "none"
+        [providers.custom.fake]
+        base_url = "http://127.0.0.1:9/v1"
+    "#;
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    let fake = Fake::start_in(home.clone()).await;
+    let bots = fake.in_channel().await;
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::with_bot(jobs, &home, ScriptedForge::new(), bots.clone());
+    // A session only a look through all of them adds to the index.
+    let (root, other) = (session_root_in(&home), home.join("other"));
+    std::fs::create_dir_all(&other).unwrap();
+    let saved = StoredSession::create_in_root_with_agent(&other, &other, "a", "a").unwrap();
+    let unknown = saved.id().to_owned();
+    let folder = saved.path().ancestors().nth(2).unwrap().to_path_buf();
+    // Windows moves no folder with an open file in it.
+    drop(saved);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::rename(&folder, root.join(folder.file_name().unwrap())).unwrap();
+    let looked_through_all = || -> bool {
+        let index = rusqlite::Connection::open(root.join("index.sqlite3")).unwrap();
+        let known = "select exists (select 1 from sessions where id = ?1)";
+        index
+            .query_row(known, [&unknown], |row| row.get(0))
+            .unwrap()
+    };
+    let open = async || {
+        let id = parse_session(&sessions.open_bot_chat(&bots).await.unwrap()).unwrap();
+        sessions.loaded().get(&id).cloned().unwrap()
+    };
+
+    let made = Box::pin(sessions.bot_session(&bots, BotPlace::Chat, Presence::NobodyThere));
+    let chat = made.await.unwrap();
+    let saved_title = || StoredSession::title(&chat.workspace, chat.id.as_str()).unwrap();
+    assert_eq!(saved_title(), bots.title_in(BotPlace::Chat).ok());
+    assert!(Arc::ptr_eq(&chat, &open().await));
+    for _ in 0..2 {
+        sessions.sweep(Duration::ZERO).await;
+    }
+    assert!(!sessions.loaded().contains_key(&chat.id));
+    assert_eq!(open().await.id, chat.id);
+    bots.set(Some("Pop"), None).unwrap();
+    sessions.name_bot_chat(&bots).await;
+    assert_eq!(saved_title().as_deref(), Some("Pop"));
+    assert!(!looked_through_all());
+
+    let listed = sessions.list(Default::default()).await.unwrap();
+    assert_eq!(listed.sessions, []);
+    assert!(looked_through_all());
+    let query = wire::SessionSearchParams::new("Pop", None, None, None);
+    assert_eq!(sessions.search(query).await.unwrap().total, 0);
+    sessions.remove_of_bot(&bots, Part::Whole).await.unwrap();
+    let saved = StoredSession::ids_on_disk(&home).unwrap();
+    assert!(!saved.contains(chat.id.as_str()));
 }

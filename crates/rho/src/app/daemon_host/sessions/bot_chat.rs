@@ -6,26 +6,25 @@
 use rho_protocol::{self as wire, RpcError};
 
 use super::{super::wire::session_to_wire, Sessions};
-use crate::{hooks::Presence, paths::BotPlace};
+use crate::{app::bot::Bots, hooks::Presence, paths::BotPlace};
 
 impl Sessions {
     /// The session of the bot's private chat, loaded: the one it has, or a
     /// new one, if there is none yet or it was deleted.
     pub(in crate::app::daemon_host) async fn open_bot_chat(
         &self,
+        bot: &Bots,
     ) -> Result<wire::SessionId, RpcError> {
-        let bot = &self.bot;
         let session = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
         self.reload_chat_hooks(&session).await;
-        self.name_bot_chat().await;
+        self.name_bot_chat(bot).await;
         Ok(session_to_wire(session.id.clone()))
     }
 
     /// Names the bot's chat, if there is one, as the bot is called.
-    pub(in crate::app::daemon_host) async fn name_bot_chat(&self) {
-        let bot = &self.bot;
+    pub(in crate::app::daemon_host) async fn name_bot_chat(&self, bot: &Bots) {
         if let Ok(Some(chat)) = bot.chat() {
             self.name_bot_session(bot, BotPlace::Chat, wire::SessionId::new(chat))
                 .await;

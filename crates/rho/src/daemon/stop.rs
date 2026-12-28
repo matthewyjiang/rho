@@ -18,7 +18,13 @@ use super::{
 // `DRAIN_TIMEOUT` (4 s, in `daemon_host::sessions`) for them to save, which
 // this covers: that wait runs from the stop request. An upgrade waits for
 // its turns to finish before it asks to restart, so it needs no budget.
-const DAEMON_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+// Unix holds the lock through a pending renewal. Windows drains only after
+// releasing it, inside the existing exit watchdog.
+pub(super) const DAEMON_STOP_TIMEOUT: Duration = if cfg!(windows) {
+    Duration::from_secs(5)
+} else {
+    Duration::from_secs(5).saturating_add(rho_providers::auth::RENEWAL_TIMEOUT)
+};
 
 /// What follows a command's stop of the daemon, which the daemon tells its
 /// clients (`rho/daemon/stopping`).

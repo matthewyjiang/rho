@@ -4,6 +4,27 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+// Covers: adding the global instruction directory repeats its read error.
+// Owner: external agent prompt
+#[test]
+fn an_added_global_directory_reports_one_unread_file() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let added = home.path().join(".rho");
+    std::fs::create_dir(&added).unwrap();
+    std::fs::write(added.join("AGENTS.md"), [0xff]).unwrap();
+    let (_, unread) = agent_session_instructions(
+        "",
+        cwd.path(),
+        &[added],
+        Some(home.path()),
+        ProjectInstructionFiles::ReadByAgent,
+        /*served*/ None,
+        SkillFiles::LooseReadByAgent,
+    );
+    assert_eq!(unread.len(), 1);
+}
+
 fn skill(name: &str, source: SkillSource, disable_model_invocation: bool) -> Skill {
     Skill {
         name: name.to_owned(),
@@ -91,7 +112,7 @@ fn an_agent_in_a_folder_of_worktrees_is_given_the_original_folders_files() {
     };
 
     let given = |cwd: &Path| {
-        let text = agent_session_instructions(
+        let (text, _unread) = agent_session_instructions(
             "",
             cwd,
             &[],

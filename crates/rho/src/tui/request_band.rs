@@ -17,7 +17,7 @@ use super::{
     divider::{labeled_divider_line, DividerCaption},
     frame_context::FrameContext,
     palette::PaletteFrame,
-    questionnaire::PlanScroll,
+    questionnaire::QuestionScroll,
     request_focus::RequestKeys,
     screen_layout::{visible_composer_start, ScreenLayout},
     view_composer::ComposerFrame,
@@ -91,9 +91,8 @@ impl App {
             .saturating_sub(self.workflow_panel.desired_height())
     }
 
-    /// The wheel over an open plan approval scrolls its plan. Returns false
-    /// when the pointer is elsewhere, or no plan is open that scrolls.
-    pub(super) fn scroll_request_plan(
+    /// Scroll a long prompt or plan only when the pointer is over the request.
+    pub(super) fn scroll_request_preview(
         &mut self,
         kind: MouseEventKind,
         ctx: &FrameContext,
@@ -114,7 +113,7 @@ impl App {
             return false;
         }
         match self.input_ui.request_or_composer_mut() {
-            ComposerMode::Questionnaire(form) => form.scroll_plan(PlanScroll::Rows(rows)),
+            ComposerMode::Questionnaire(form) => form.scroll_preview(QuestionScroll::Rows(rows)),
             _ => false,
         }
     }

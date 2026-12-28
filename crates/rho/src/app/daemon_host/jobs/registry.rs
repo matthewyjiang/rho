@@ -326,6 +326,16 @@ impl JobRegistry {
         jobs
     }
 
+    /// Jobs working in `path` or a subdirectory, in no particular order.
+    /// Prune checks each folder afresh without copying and sorting unrelated jobs.
+    pub(in crate::app::daemon_host) fn list_in(&self, path: &Path) -> Vec<JobRecord> {
+        self.lock()
+            .values()
+            .filter(|job| job.workspace.starts_with(path))
+            .cloned()
+            .collect()
+    }
+
     /// What the registry knows of `session`: the job writing it, if one is
     /// under way, else the latest job of its turns.
     pub(in crate::app::daemon_host) fn session_job(
@@ -738,15 +748,17 @@ impl JobRegistry {
     /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
     /// jobs are not, since the turn that started them, or the workflow's
     /// own recovery, decides what becomes of them. A stop asked for after a
-    /// restart marks no more; the marks a restart already made are cleared
-    /// by the next start, which is not a restart's.
+    /// restart marks no more, and clears the marks the restart already made.
     pub(in crate::app::daemon_host) fn stopping_for(&self, ending: Ending) {
-        let _jobs = self.lock();
+        let mut jobs = self.lock();
         let restarting = match ending {
             Ending::Stop | Ending::Replace => false,
             Ending::Restart => true,
         };
         self.restarting.store(restarting, Ordering::Relaxed);
+        if !restarting {
+            self.take_marks(&mut jobs);
+        }
     }
 
     /// The sessions whose turn the last daemon's restart in place
@@ -755,7 +767,10 @@ impl JobRegistry {
     /// continuing them never continues them again. Call once, as the daemon
     /// starts: every start clears the marks, a restart's or not.
     pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> Vec<rho_sdk::SessionId> {
-        let mut jobs = self.lock();
+        self.take_marks(&mut self.lock())
+    }
+
+    fn take_marks(&self, jobs: &mut BTreeMap<JobId, JobRecord>) -> Vec<rho_sdk::SessionId> {
         let mut sessions = Vec::new();
         for record in jobs.values_mut() {
             if !record.resume_after_restart {

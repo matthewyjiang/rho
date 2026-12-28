@@ -1,9 +1,10 @@
 //! The work a person approved for whoever asked the bot (see
 //! `crate::app::bot`): an ordinary session of the person's, in a new worktree,
 //! started by the private chat and in the mode the question named. The
-//! channel's session can't reach it. The one thing that comes back is its
-//! last answer, once the session is settled (see `settle`): what is over for
-//! its clients is over for the channel.
+//! channel's session can see how it goes and have it stopped, but neither read
+//! it nor prompt it. What comes back is its last answer, or of what kind its
+//! end was without one, once the session is settled (see `settle`): what is
+//! over for its clients is over for the channel.
 //!
 //! The record has each until its asker heard of the end, so a restart loses
 //! none: a turn it interrupted goes on here, with no client needed.
@@ -11,53 +12,46 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, MutexGuard, PoisonError},
+    sync::{Arc, PoisonError},
     time::Duration,
 };
 
 use rho_protocol::{
     self as wire, AnswerStop, ErrorCode, IdempotencyKey, IdleWake, RpcError, SessionNewParams,
-    SessionNewQuery, SessionSetup, TurnId, TurnOutcome,
+    SessionNewQuery, SessionSetup, TurnErrorKind, TurnId, TurnOutcome,
 };
 use rho_sdk::SessionId;
 use tokio::task::JoinSet;
 
 use super::{
     bot_hooks::wrong_hook,
+    bot_work_there::at_most,
     new::Opener,
     open::config_for_new,
     reopen::{parse_session, saved_file},
+    runtime_modes::opens_in_auto,
     triggers::untrusting,
-    unattended::cannot_open,
+    unattended::{cannot_open, OpenedFor},
     worktree_repos::{needs_programs, NotOpened as NoSession, ReadOn},
     LoadedSession, Sessions,
 };
 use crate::{
     app::{
-        bot::{Asker, Bots, Had, Modes, Refused, Told, Work},
-        daemon_host::{jobs::SessionJob, wire::session_to_wire},
+        bot::{Asker, BotRegistry, Bots, Had, Modes, Refused, Told, Work, WorkStop},
+        daemon_host::{
+            jobs::{JobState, SessionJob, TurnEnd},
+            wire::session_to_wire,
+        },
         daemon_http::device_pair::machine_name,
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
+    permission::Away,
     workspace::{ProjectTrust, ProjectTrusts},
 };
 
 /// The wait before a session that is busy elsewhere is tried again.
 const PAUSE: Duration = Duration::from_secs(30);
-
-/// What a turn that ended with `outcome` answered. One that was stopped, by a
-/// limit or a refusal too, has no answer, whatever it wrote before.
-pub(super) fn answered(outcome: TurnOutcome) -> Option<String> {
-    let TurnOutcome::Answered {
-        text,
-        stop: AnswerStop::EndTurn,
-    } = outcome
-    else {
-        return None;
-    };
-    Some(text).filter(|text| !text.trim().is_empty())
-}
 
 /// What may cost work in `folder`, whose own hooks have `trust`, a blocking
 /// hook, for which it doesn't start with nobody there.
@@ -81,18 +75,46 @@ pub(super) enum NotOpened {
 }
 
 /// How work ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkEnd {
+    Unknown,
     Answered(String),
-    /// It failed or was stopped, and its session shows why.
-    Stopped,
+    /// It failed or was stopped, and its session shows more of why.
+    Stopped(WorkStop),
     /// It never began, for this reason, which is for its person alone.
     NotStarted(String),
 }
 
-impl From<Option<String>> for WorkEnd {
-    fn from(answer: Option<String>) -> Self {
-        answer.map_or(Self::Stopped, Self::Answered)
+impl From<TurnOutcome> for WorkEnd {
+    /// How work ended whose last turn ended with `outcome`. One that was
+    /// stopped, by a limit or a refusal too, has no answer, whatever it wrote
+    /// before: that wasn't meant for the channel. Nor is an error's message.
+    fn from(outcome: TurnOutcome) -> Self {
+        Self::Stopped(match outcome {
+            TurnOutcome::Answered { text, stop } => match stop {
+                AnswerStop::EndTurn if text.trim().is_empty() => WorkStop::NoAnswer,
+                AnswerStop::EndTurn => return Self::Answered(text),
+                AnswerStop::MaxTokens => WorkStop::OutputLimit,
+                AnswerStop::Refusal => WorkStop::Refused,
+                // As a wake that found nothing left to tell.
+                AnswerStop::Command => WorkStop::NoAnswer,
+                AnswerStop::Unknown | _ => WorkStop::Unknown,
+            },
+            TurnOutcome::MaxSteps { .. } => WorkStop::StepLimit,
+            TurnOutcome::Cancelled => WorkStop::Cancelled,
+            TurnOutcome::TimedOut { .. } => WorkStop::TimedOut,
+            TurnOutcome::Failed { error } => match error.kind {
+                TurnErrorKind::Authentication => WorkStop::SignIn,
+                TurnErrorKind::Provider => WorkStop::Provider,
+                TurnErrorKind::Configuration => WorkStop::Configuration,
+                TurnErrorKind::ToolHost
+                | TurnErrorKind::ConversationNotRestored
+                | TurnErrorKind::Other
+                | TurnErrorKind::Unknown
+                | _ => WorkStop::Failed,
+            },
+            TurnOutcome::Unknown | _ => WorkStop::Unknown,
+        })
     }
 }
 
@@ -122,10 +144,17 @@ impl Sessions {
         let chat = self
             .bot_session(bot, BotPlace::Chat, Presence::PersonThere)
             .await?;
-        let chat = session_to_wire(chat.id.clone());
+        let (chosen, runtime) = self
+            .chosen_for_children(&session_to_wire(chat.id.clone()))
+            .await?;
+        let config = config_for_new(&self.settings).await?;
+        // No other runtime asks Rho's classifier before each tool.
+        let runs_auto = matches!(runtime, None | Some(wire::AgentRuntime::Rho))
+            && opens_in_auto(&config, &self.login.environment().await).await?;
         Ok(Modes {
-            chosen: self.linked_child_mode(&chat).await?,
-            otherwise: config_for_new(&self.settings).await?.permission_mode,
+            chosen,
+            otherwise: config.permission_mode,
+            runs_auto,
         })
     }
 
@@ -135,6 +164,11 @@ impl Sessions {
         chat: &LoadedSession,
         work: &Work,
     ) -> Result<wire::SessionId, NotOpened> {
+        if !work.may_run() {
+            return Err(NotOpened::failed(
+                "Work doesn't start in this mode any more. Ask again.",
+            ));
+        }
         if let Some(there) = &work.there {
             return self.open_work_there(chat, work, there).await;
         }
@@ -157,7 +191,9 @@ impl Sessions {
                 ..SessionSetup::default()
             },
             parent: Some(session_to_wire(chat.id.clone())),
-            grant: None,
+            // Nobody approves what its mode lets it do, so it starts, prompts and
+            // steers no session in a looser mode, as one on a linked machine.
+            grant: Some(at_most(work.mode).into()),
             worktree: true,
         });
         // As the question said, whatever is set by now.
@@ -165,7 +201,16 @@ impl Sessions {
         // Boxed, as `open_new` is: opening keeps much on the stack.
         let opened = Box::pin(self.try_open_new(query, Opener::ApprovedWork)).await;
         match opened {
-            Ok(opened) => Ok(opened.session),
+            Ok(opened) if opened.options.permission_mode.current == work.mode.into() => {
+                Ok(opened.session)
+            }
+            Ok(opened) => {
+                self.discard_work(work, &opened.session).await;
+                Err(NotOpened::failed(format!(
+                    "The session for this work did not open in {}.",
+                    work.mode.label()
+                )))
+            }
             Err(NoSession::NeedsPrograms(needs)) => {
                 tracing::warn!(error = %needs, "could not open a session for the bot's work");
                 let why = needs_programs(&needs, &ReadOn::Here);
@@ -252,14 +297,28 @@ impl Sessions {
                     || cannot_open(&error) =>
             {
                 tracing::warn!(session, %error, "could not open the bot's work");
-                WorkEnd::Stopped
+                if bot.work_ends(session) {
+                    let id = parse_session(&wire::SessionId::new(session))?;
+                    self.end_wakes(&id);
+                    self.hold_queue_of(&id, /*problem*/ None);
+                    match self.has_begun(&id) {
+                        true => WorkEnd::Stopped(WorkStop::Cancelled),
+                        // Stopped as it was about to begin.
+                        false => WorkEnd::no_longer(&Refused::HadStopped),
+                    }
+                } else {
+                    WorkEnd::Stopped(WorkStop::Unknown)
+                }
             }
             end => end?,
         };
         // The next daemon goes on with one that this one's stop ended.
-        if !self.stopping.is_cancelled() {
-            self.end_work(bot, session, end).await?;
+        if self.stopping.is_cancelled() {
+            bot.work_goes_on(session);
+            return Ok(());
         }
+        let recorded = self.end_work(bot, session, end).await;
+        recorded.inspect_err(|_| bot.work_goes_on(session))?;
         Ok(())
     }
 
@@ -271,21 +330,22 @@ impl Sessions {
         session: &str,
         end: WorkEnd,
     ) -> Result<(), Refused> {
-        let (had, why) = match end {
-            WorkEnd::Answered(answer) => return bot.work_is_over(session, Some(answer)),
-            WorkEnd::Stopped => (Had::Begun, None),
-            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why)),
+        let (had, why, stop) = match end {
+            WorkEnd::Unknown => return bot.delivery_unknown(session),
+            WorkEnd::Answered(answer) => return bot.work_is_over(session, Ok(answer)),
+            WorkEnd::Stopped(stop) => (Had::Begun, None, stop),
+            WorkEnd::NotStarted(why) => (Had::NotBegun, Some(why), WorkStop::NotStarted),
         };
         // Read before it is over.
         let stopped = bot.stopped_work(session, had, &machine_name());
-        bot.work_is_over(session, /*answer*/ None)?;
+        bot.work_is_over(session, Err(stop))?;
         let Some((line, work)) = stopped else {
             return Ok(());
         };
         let chat = self.bot_session(bot, BotPlace::Chat, Presence::PersonThere);
         match chat.await {
             Ok(chat) => chat.leave_line_over(line, why, Some(work)),
-            Err(error) => tracing::warn!(%error, "could not open the private chat"),
+            Err(error) => tracing::warn!(%error, "could not open the Rho chat"),
         }
         Ok(())
     }
@@ -327,17 +387,17 @@ impl Sessions {
         if !is_here || self.loaded().contains_key(&id) || self.is_saved(&id).await? {
             return Ok(());
         }
-        if bot.work_of(session)?.told != Told::Not {
+        match bot.work_of(session)?.told {
+            Told::Not => self.open_work_again(bot, session).await,
             // It may have run there, and been deleted since.
-            return Ok(self.end_work(bot, session, WorkEnd::Stopped).await?);
+            Told::Sent => Ok(bot.delivery_unknown(session)?),
         }
-        self.open_work_again(bot, session).await
     }
 
     /// Another session does the work of `session`, which was told nothing.
     pub(super) async fn open_work_again(&self, bot: &Bots, session: &str) -> Result<(), RpcError> {
         let work = bot.work_of(session)?.work;
-        if let Err(why) = bot.may_still_start(session).await {
+        if let Err(why) = bot.may_open_again(session).await {
             let end = WorkEnd::no_longer(&why);
             return Ok(self.end_work(bot, session, end).await?);
         }
@@ -361,7 +421,10 @@ impl Sessions {
                 return Ok(self.end_work(bot, session, end).await?);
             }
         };
-        if let Err(error) = bot.work_moved(session, another.as_str()) {
+        let moved = self.bots.start_work(another.as_str(), || {
+            bot.work_moved(session, another.as_str())
+        });
+        if let Err(error) = moved {
             self.discard_work(&work, &another).await;
             return Err(error.into());
         }
@@ -379,42 +442,73 @@ impl Sessions {
         let id = parse_session(&wire::SessionId::new(session))?;
         let has_begun = self.has_begun(&id);
         if !has_begun {
-            if let Err(why) = bot.may_still_start(session).await {
-                return Ok(WorkEnd::no_longer(&why));
+            let on = bot.work_of(session)?;
+            if on.told == Told::Sent {
+                return Ok(WorkEnd::Unknown);
+            }
+            if on.stop {
+                return Ok(WorkEnd::no_longer(&Refused::HadStopped));
             }
         }
-        let loaded = self.session_unattended(&id).await?;
-        if bot.work_of(session)?.told != Told::Yes {
-            *loaded.works_for() = Some(bot.clone());
-        }
+        let loaded = self.session_unattended(&id, OpenedFor::DaemonTurn).await?;
         self.go_on_interrupted(&loaded);
         if !has_begun {
             // Once, also if this Rho ends before it hears that it began.
             let key = Some(IdempotencyKey::new(session));
             self.start_bot_turn(&loaded, Asker::Other, key, || {
-                bot.still_allowed(session)?;
+                if self.loaded_mode(&loaded.id) != Some(bot.work_of(session)?.work.mode) {
+                    return Err(Refused::MayNotStart.into());
+                }
                 let first = bot.first_message(session)?;
                 bot.telling_work(session)?;
                 Ok(Some(first.into()))
             })?;
         }
-        let settled = loaded.feed.until_settled().await;
+        let settled = tokio::select! {
+            biased;
+            settled = loaded.feed.until_settled() => settled,
+            () = bot.stop_wanted(session) => {
+                // Neither what it waits on nor a message that waits may start
+                // another turn.
+                loaded.stop_and_hold_wake();
+                loaded.feed.until_settled().await
+            }
+        };
         // A client can have it settle though something of it still runs.
         let is_left = || {
             let work = loaded.background.awaited();
             work.is_some_and(|work| work.outstanding())
         };
-        // Taken away while its first turn waited to begin.
-        if bot.work_of(session).is_ok_and(|on| on.told != Told::Yes) {
-            if let Err(why) = bot.still_allowed(session) {
-                return Ok(WorkEnd::no_longer(&why));
-            }
+        let stopped = bot.work_ends(session);
+        if stopped && !self.has_begun(&id) {
+            return Ok(WorkEnd::no_longer(&Refused::HadStopped));
         }
-        let answer = match settled && !is_left() {
-            true => self.answer_of_work(&id, earlier),
-            false => None,
+        let end = match self.end_of_work(&id, earlier) {
+            // More of it was still to come.
+            WorkEnd::Answered(_) | WorkEnd::Stopped(WorkStop::NoAnswer)
+                if !settled || is_left() =>
+            {
+                WorkEnd::Stopped(WorkStop::Unknown)
+            }
+            end => end,
         };
-        Ok(answer.into())
+        if !stopped {
+            return Ok(end);
+        }
+        self.end_wakes(&id);
+        loaded.background.end_children().await;
+        Ok(match end {
+            // Also if a restart, or an error of its own, came first.
+            WorkEnd::Stopped(_) => WorkEnd::Stopped(WorkStop::Cancelled),
+            end => end,
+        })
+    }
+
+    /// Ends what the stopped work of session `id` had set to wake it later,
+    /// when nobody follows it: its own triggers and its pull request watches.
+    fn end_wakes(&self, id: &SessionId) {
+        self.triggers.end_added_by(&session_to_wire(id.clone()));
+        self.pull_requests.service().end_watches(id);
     }
 
     /// Whether session `id` had a turn. By its turns, as one on another
@@ -427,16 +521,18 @@ impl Sessions {
         }
     }
 
-    /// What the last turn of `session` answered. The `earlier` daemon's last
-    /// doesn't count: more of the work may have run as that ended.
-    fn answer_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> Option<String> {
+    /// How the last turn of session `id` ended. The `earlier` daemon's last
+    /// doesn't count: more of the work may have run as that daemon ended.
+    fn end_of_work(&self, id: &SessionId, earlier: Option<&TurnId>) -> WorkEnd {
         let SessionJob::Last(job) = self.jobs.session_job(id) else {
-            return None;
+            return WorkEnd::Stopped(WorkStop::Unknown);
         };
-        if job.turn.as_ref().map(|turn| &turn.id) == earlier {
-            return None;
+        let is_earlier = job.turn.as_ref().map(|turn| &turn.id) == earlier;
+        if is_earlier || job.state == JobState::Ended(TurnEnd::Interrupted) {
+            return WorkEnd::Stopped(WorkStop::Interrupted);
         }
-        answered(job.outcome?)
+        job.outcome
+            .map_or(WorkEnd::Stopped(WorkStop::Unknown), WorkEnd::from)
     }
 
     fn last_turn(&self, session: &str) -> Option<TurnId> {
@@ -447,32 +543,50 @@ impl Sessions {
         }
     }
 
+    /// Whether `session` has work of the bot whose turn is yet to begin, as
+    /// while it waits for a slot. Until then only the bot's record holds the
+    /// work, so no message is kept that would run in its place after a
+    /// restart, or that would end the record.
+    pub(super) fn work_waits_to_begin(&self, session: &LoadedSession) -> bool {
+        let has_work = self
+            .bots
+            .all()
+            .iter()
+            .any(|bot| bot.has_work_of(session.id.as_str()));
+        let turn = || self.jobs.get(&session.job)?.turn;
+        has_work && !turn().is_some_and(|turn| turn.began)
+    }
+
     /// A person wrote in `session`: how it ends is theirs to tell, if it is
     /// work of the bot.
     pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
-        *session.works_for() = None;
-        self.bot.person_wrote_in(session.id.as_str());
+        for bot in self.bots.all() {
+            if bot.has_work_of(session.id.as_str()) {
+                bot.person_wrote_in(session.id.as_str());
+            }
+        }
     }
 }
 
-impl LoadedSession {
-    fn works_for(&self) -> MutexGuard<'_, Option<Bots>> {
-        self.works_for
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
+/// The person of session `id` is away while it does the bot's work, until
+/// [`Sessions::person_wrote_in`] or its channel heard how it ended.
+pub(super) fn away_from_work(bots: &BotRegistry, id: &SessionId) -> Away {
+    let (bots, id) = (bots.clone(), id.clone());
+    Away::when(move || bots.all().iter().any(|bot| bot.has_work_of(id.as_str())))
+}
 
-    /// Whether a turn may begin, as far as approved work goes: its first may
-    /// have waited for long. Later ones aren't asked about.
-    pub(super) fn may_begin_work(&self) -> bool {
-        let mut works_for = self.works_for();
-        let may_begin = works_for
-            .as_ref()
-            .is_none_or(|bot| bot.may_begin(self.id.as_str()));
-        if may_begin {
-            *works_for = None;
-        }
-        may_begin
+impl LoadedSession {
+    /// Declines what the session asks while its person is
+    /// [away](away_from_work). Only in Auto: in another mode the work waits
+    /// for them.
+    pub(super) fn decline_questions_while_away(self: &Arc<Self>, bots: &BotRegistry) {
+        let (away, asking) = (away_from_work(bots, &self.id), Arc::downgrade(self));
+        let in_auto = move || {
+            let mode = |session: Arc<Self>| session.feed.options().permission_mode.current;
+            asking.upgrade().map(mode) == Some(wire::PermissionMode::Auto)
+        };
+        let mut inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        inputs.away = Away::when(move || away.is_now() && in_auto());
     }
 }
 

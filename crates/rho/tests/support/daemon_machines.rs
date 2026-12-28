@@ -49,15 +49,22 @@ struct Listed {
 /// its arguments to `calls.log` beside it.
 const STAND_INS: [(&str, &str); 6] = [
     // Starts the unit `rho/mesh/listen` installed as systemd would, by
-    // running its `ExecStart`, and stops nothing else.
+    // running its `ExecStart`, and stops that.
     (
         "systemctl",
         r#"case "$*" in
   "--user enable --now rho-daemon-http.service")
     exec_start=$(sed -n 's/^ExecStart=//p' "$HOME/.config/systemd/user/rho-daemon-http.service")
+    case "$exec_start" in *'"start"'* | *' start') [ ! -f "$here/refuse" ] || exit 1 ;; esac
     eval "set -- $exec_start"
     "$@" >"$here/bridge.log" 2>&1 </dev/null &
     echo $! >"$here/bridge.pid"
+    wants="$HOME/.config/systemd/user/default.target.wants"
+    mkdir -p "$wants" && ln -sf ../rho-daemon-http.service "$wants/"
+    ;;
+  "--user disable --now rho-daemon-http.service")
+    rm -f "$HOME/.config/systemd/user/default.target.wants/rho-daemon-http.service"
+    kill "$(cat "$here/bridge.pid")" && tail --pid="$(cat "$here/bridge.pid")" -f /dev/null
     ;;
 esac"#,
     ),
@@ -680,9 +687,23 @@ mod listening {
     use std::path::Path;
 
     use pretty_assertions::assert_eq;
-    use rho_protocol::{methods::MeshListen, ListenRefusal, MeshListenParams, MeshListenResponse};
+    use rho_protocol::{
+        methods::{MeshListen, StatusAnswered},
+        ListenRefusal, MeshListenParams, MeshListenResponse, ServiceState, StatusParams,
+    };
 
-    use super::{super::auth::rpc_error, Machine};
+    use serde_json::json;
+    use tokio::net::TcpStream;
+
+    use super::{
+        super::{
+            auth::rpc_error,
+            devices::install_bridge_record,
+            network::{hello, listening, request, token, Raw},
+            serve_http::{status_of, HeldAddress},
+        },
+        Machine,
+    };
 
     /// The address the stand-in NetBird gives a machine: loopback, which Linux
     /// answers on all of `127/8`, away from any bridge a developer runs.
@@ -800,7 +821,7 @@ mod listening {
             })),
             true,
             Ok(MeshListenResponse::started(&url).with_notes(vec![
-                "turned on systemd linger for this user, so the bridge starts at boot and keeps running after logout".to_owned(),
+                "turned on systemd linger for this user, so Rho starts at boot and keeps running after logout".to_owned(),
             ])),
             Ok(MeshListenResponse::already(&url)),
             vec![
@@ -812,5 +833,190 @@ mod listening {
             calls_once_started.clone(),
         )
     );
+    }
+
+    // Covers: with the service off, `rho/mesh/listen` right after the daemon
+    // started, before it listens on its recorded address, waits for that
+    // instead of starting a service that is not there, and leaves linger, which
+    // only the service needs, as it is.
+    // Owner: daemon mesh listen, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn listening_waits_for_the_daemons_own_bridge_while_the_service_is_off() {
+        let mut lab = Machine::start("lab", &[]).await;
+        let address = HeldAddress::claim();
+        lab.stop_daemon().await;
+        // Has the daemon's first try to listen fail, so it listens only at its
+        // next, a second later.
+        let taken = std::net::TcpListener::bind(&*address).unwrap();
+        std::fs::write(
+            lab.sandbox.isolated.rho_home().join("daemon/network.json"),
+            json!({"version": 1, "addresses": [{"address": &*address, "serves": "bridge"}]})
+                .to_string(),
+        )
+        .unwrap();
+        lab.start_daemon().await;
+        drop(taken);
+
+        let listened = lab
+            .client
+            .request::<MeshListen>(&MeshListenParams::default())
+            .await
+            .map_err(rpc_error);
+
+        assert_eq!(
+            listened,
+            Ok(MeshListenResponse::already(format!("ws://{address}/ws")))
+        );
+        let asked = |call: &String| call.contains("enable");
+        assert!(!lab.calls().iter().any(asked), "{:?}", lab.calls());
+    }
+
+    // Covers: turning the service on moves the bridge an earlier rho runs as a
+    // service of its own to the daemon, on the same address, where a device
+    // paired before signs in as it did, and the service keeps the daemon
+    // running from then on. A setup that fails, on a port another program has
+    // or as systemd refuses the new service, leaves the earlier bridge
+    // serving. Remove closes the address and deletes the service. The
+    // daemon's status names the service's state at each step.
+    // Owner: bridge setup, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_service_moves_an_earlier_bridge_and_keeps_its_devices() {
+        let lab = Machine::start("lab", &[]).await;
+        let _bridge = StartedBridge(&lab.bin);
+        let (address, taken) = (HeldAddress::claim(), HeldAddress::claim());
+        let _taken = std::net::TcpListener::bind(&*taken).unwrap();
+        install_bridge_record(&lab.sandbox, &format!("ws://{address}/ws"), &address);
+        let unit = lab
+            .sandbox
+            .isolated
+            .home
+            .join(".config/systemd/user/rho-daemon-http.service");
+        let earlier = format!(
+            "{}[Service]\nExecStart=\"{}\" \"daemon\" \"serve\" \"--http\" \"{address}\"\n",
+            std::fs::read_to_string(&unit).unwrap(),
+            env!("CARGO_BIN_EXE_rho"),
+        );
+        std::fs::write(&unit, &earlier).unwrap();
+        let started = tokio::process::Command::new(lab.bin.join("systemctl"))
+            .args(["--user", "enable", "--now", "rho-daemon-http.service"])
+            .env_clear()
+            .envs(lab.sandbox.isolated.command_env())
+            .status()
+            .await
+            .unwrap();
+        assert!(started.success());
+        let phone = token(&lab.sandbox, "phone").await;
+        let serves = async || {
+            lab.sandbox
+                .poll_until("the bridge to serve", async || {
+                    TcpStream::connect(&*address).await.ok()
+                })
+                .await;
+            let mut device = Raw::open(&address, &phone).await;
+            let hello = request("rho/hello", hello(&json!({})));
+            device.ask(hello).await.get("result").is_some()
+        };
+        let bridge = async |args: &[&str]| {
+            let args = [&["daemon", "bridge"], args].concat();
+            let ran = lab.sandbox_command(&args).output().await.unwrap();
+            ran.status.success()
+        };
+        let state = async || {
+            let client = lab.sandbox.connect().await;
+            let status = client.request::<StatusAnswered>(&StatusParams {}).await;
+            status.unwrap().service
+        };
+        assert!(serves().await);
+        let before = state().await;
+
+        let refuse = lab.bin.join("refuse");
+        let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
+        let mut kept = Vec::new();
+        for at in [&taken, &address] {
+            let failed = !bridge(&["setup", "--http", at]).await;
+            let text = std::fs::read_to_string(&unit).unwrap();
+            kept.push((failed, text == earlier, record.exists(), serves().await));
+            std::fs::write(&refuse, "").unwrap();
+        }
+        std::fs::remove_file(refuse).unwrap();
+        let moving = lab.sandbox_command(&["daemon", "service", "on"]).output();
+        let moving = moving.await.unwrap();
+        assert!(moving.status.success(), "{moving:?}");
+        let by_daemon = listening(&lab.sandbox, 0).await == *address;
+        let after = (
+            std::fs::read_to_string(&unit).unwrap().contains("serve"),
+            serves().await,
+        );
+        let on = state().await;
+        let removed = bridge(&["remove"]).await;
+        lab.sandbox
+            .poll_until("the address to close", async || {
+                TcpStream::connect(&*address).await.is_err().then_some(())
+            })
+            .await;
+
+        assert_eq!(
+            (kept, by_daemon, after, removed, unit.exists()),
+            (
+                vec![(true, true, false, true); 2],
+                true,
+                (false, true),
+                true,
+                false
+            )
+        );
+        assert_eq!(
+            [before, on, state().await],
+            [
+                Some(ServiceState::EarlierBridge),
+                Some(ServiceState::On),
+                Some(ServiceState::Off)
+            ]
+        );
+    }
+
+    // Covers: `rho mcp setup` on an address the MCP service a person wrote
+    // still holds changes nothing, leaves that service alone and says how to
+    // remove it. Once the address is free, the daemon serves MCP there and the
+    // service keeps it running, until `rho mcp remove` closes the address.
+    // Owner: rho mcp setup, against a stand-in systemd.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mcp_setup_leaves_a_service_a_person_wrote_alone() {
+        let lab = Machine::start("lab", &[]).await;
+        let _bridge = StartedBridge(&lab.bin);
+        let address = HeldAddress::claim();
+        let old_server = std::net::TcpListener::bind(&*address).unwrap();
+        let units = lab.sandbox.isolated.home.join(".config/systemd/user");
+        let (by_hand, ours) = (
+            units.join("rho-mcp.service"),
+            units.join("rho-daemon-http.service"),
+        );
+        std::fs::create_dir_all(&units).unwrap();
+        std::fs::write(&by_hand, "[Service]\nExecStart=rho mcp serve\n").unwrap();
+        let record = lab.sandbox.isolated.rho_home().join("daemon/network.json");
+        let mcp = async |args: &[&str]| {
+            let args = [&["mcp"], args].concat();
+            let ran = lab.sandbox_command(&args).output().await.unwrap();
+            let said = String::from_utf8(ran.stderr).unwrap();
+            let says_how = said.contains("systemctl --user disable --now rho-mcp.service");
+            (ran.status.success(), says_how)
+        };
+        let setup = ["setup", "--http", &*address, "--name", "hub"];
+
+        assert_eq!(mcp(&setup).await, (false, true));
+        assert_eq!((record.exists(), ours.exists()), (false, false));
+
+        drop(old_server);
+        assert_eq!(mcp(&setup).await, (true, true));
+        assert_eq!(status_of(&format!("http://{address}/mcp")).await, 401);
+        assert_eq!((by_hand.exists(), ours.exists()), (true, true));
+
+        assert_eq!(mcp(&["remove"]).await, (true, false));
+        lab.sandbox
+            .poll_until("the address to close", async || {
+                TcpStream::connect(&*address).await.is_err().then_some(())
+            })
+            .await;
+        assert!(!record.exists());
     }
 }

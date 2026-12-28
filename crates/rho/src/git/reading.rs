@@ -21,7 +21,7 @@ use futures_util::FutureExt as _;
 use rho_protocol::ClientEnvironment;
 use tokio::process::Command;
 
-use super::{did_not_start, git_failure, host_command, output_within, LOCATION_ENV};
+use super::{did_not_start, git_failure, host_command, long_output_within, LOCATION_ENV};
 
 /// The settings [`Contents`] looks up: content filters, text converters,
 /// what Git LFS runs beside its own filter, and hooks set up by name.
@@ -111,7 +111,8 @@ impl<'a> Reader<'a> {
     /// each git it takes within [`super::GIT_DEADLINE`]; why not, for people.
     pub(crate) async fn contents(&self) -> Result<Contents, String> {
         self.look_up(|mut command, folder| async move {
-            output_within(&mut command, &folder)
+            // The index of a large repository is megabytes.
+            long_output_within(&mut command, &folder)
                 .await
                 .map_err(|missing| missing.message(&folder))
         })

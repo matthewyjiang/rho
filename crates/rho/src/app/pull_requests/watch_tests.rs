@@ -141,6 +141,7 @@ fn post(id: &str, author: &str, at: i64) -> Post {
         body: format!("about {id}"),
         verdict: None,
         url: format!("https://github.com/acme/widgets/pull/12#{id}"),
+        restricted: false,
     }
 }
 
@@ -154,6 +155,7 @@ fn remark(id: &str, author: &str, at: i64) -> Remark {
         verdict: None,
         url: format!("https://github.com/acme/widgets/pull/12#{id}"),
         at,
+        restricted: false,
     }
 }
 

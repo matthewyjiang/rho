@@ -92,7 +92,7 @@ cycle_permission_mode = "alt+m"
 
 `/config` and `--save` rewrite only what you changed and keep your comments and formatting. A save that would leave the file invalid writes nothing.
 
-If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux, macOS and Windows can swap the two files in one step; on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
+If someone else changes `config.toml` while Rho saves it, both changes stay. If both changed the same setting, or one removed a table the other changed, theirs stays: Rho saves nothing and names that setting or table. An editor that writes into the open file, rather than replacing it, can still lose what it writes at the very moment Rho saves. Linux and macOS can swap the two files in one step. On Windows, and on a file system that cannot, such as some network disks, an edit saved in that moment can be lost too.
 
 If `config.toml` is a link, as in a dotfiles folder, Rho changes the file it points to and keeps the link. Rho has to be able to write in that file's folder: in a read-only one, such as the Nix store, a save fails with an error that names the file.
 
@@ -162,7 +162,7 @@ When a change applies:
 
 `show_header_hints` controls the keyboard hint block under the session header. It defaults to on. Turning it off hides the shortcut list; a signed-out session still shows its `/login` hints.
 
-`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval or a question, and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it. A turn you stop sends none, and queued follow-ups notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. A `--no-save` terminal notifies of its own session only, and looking at it does not quiet the others about theirs. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
+`notifications` defaults to on. While the terminal is unfocused, Rho notifies when a session needs you, for an approval, a question or something new that waits on its [surfaces](/tools-workspace#surfaces), and when its turn finishes or fails, naming the session by its title, or by its folder until it has one. That is the open session and [every other one](/interactive-tui/activity#other-sessions) the daemon runs; for another session, a finished turn notifies only if you prompted it and nothing on its surfaces waits for you. A turn you stop sends none, and queued messages notify once, when Rho waits for you again. With several Rho terminals open, one notifies, the one that shows the session if there is one, and none does while you look at any of them. A `--no-save` terminal notifies of its own session only, and looking at it does not quiet the others about theirs. iTerm2, WezTerm, Ghostty, and kitty get an OSC 9 desktop notification. Other terminals, and anything inside tmux or screen, get a terminal bell. Rho only knows the terminal is unfocused if it reports focus changes; in tmux, set `focus-events on`. Under [Herdr](/integrations/herdr) Rho sends none, because Herdr shows pane state itself.
 
 `window_title` defaults to on. Rho names the terminal window after the session, with the number of sessions that need you in front, as `(2) Fix login`. On exit the window gets its own title back, in terminals that keep it. The Linux console gets none.
 
@@ -176,7 +176,7 @@ Separately from `notifications`, Rho reports its state to terminals that support
 | `error` | A turn failed and was not retried |
 | `idle` | Rho started, or you interrupted or cancelled the turn |
 
-Like notifications, `done` and `error` are reported once Rho waits for you, so queued follow-ups do not report between turns. Rho clears its status on exit. Messages are the wait reason, the sign-in hint, or the first line of an error; prompts and assistant replies are never sent. Rho reports only after the terminal answers the protocol's support query at startup, and tmux and screen do not forward it. Set `RHO_PROGRAM_STATUS=1` to report without asking, for example when SSH latency delays the reply, or `RHO_PROGRAM_STATUS=0` to turn reports off.
+Like notifications, `done` and `error` are reported once Rho waits for you, so queued messages do not report between turns. Rho clears its status on exit. Messages are the wait reason, the sign-in hint, or the first line of an error; prompts and assistant replies are never sent. Rho reports only after the terminal answers the protocol's support query at startup, and tmux and screen do not forward it. Set `RHO_PROGRAM_STATUS=1` to report without asking, for example when SSH latency delays the reply, or `RHO_PROGRAM_STATUS=0` to turn reports off.
 
 `/login`, `/logout`, `/refresh-models`, and `/model` handle credentials, model lists, and the conversation model. Use `/agents` to inspect reserved internal agents and set their model overrides.
 
@@ -195,10 +195,12 @@ Run `/init` in the [interactive TUI](/interactive-tui#commands) to survey the re
 
 Instructions are cached for the current session and re-read from disk whenever you start or switch to a different session: `/new` (or `/clear`), `/resume` of another session, or cross-session tree selection. After `/init` or a manual instruction edit, start or switch sessions to load the updated global and project files, or restart Rho. Model switches and same-session tree navigation do not reload `AGENTS.md`. [Added workspace directories](/tools-workspace#additional-workspace-directories) load their own `AGENTS.md` files too. `--no-system-prompt` omits instruction files entirely.
 
+If an `AGENTS.md` file exists but Rho cannot read it, for example because of its permissions or because it is not UTF-8 text, the session runs without it and shows a notice with the path and the reason. A missing file is normal and shows nothing. A session on another runtime, such as Claude Code, repeats the notice each turn that runs without the file; Rho does not check the files that runtime reads itself.
+
 Use `/remember <text>` in the [interactive TUI](/interactive-tui#commands) to append one bullet to the Git-root `AGENTS.md` (or the current directory's file outside a repository). Use `/remember global <text>` for an instruction that applies across projects:
 
 ```text
-/remember use max jobs 8
+/remember run the tests before committing
 /remember global keep explanations concise
 ```
 
@@ -475,6 +477,20 @@ Toggle it in `/config` → **Git**. The change applies to the next worktree.
 
 The [daemon](/daemon#pull-requests) uses `gh` on github.com and `glab` on gitlab.com without a `[forges]` entry. Install the CLI on the daemon machine and sign in there.
 
+For GitCafe, Gitea and Forgejo on Codeberg, install the CLI on the daemon machine and sign in once as the user running rho. No `[forges]` entry or token export is needed. Explicit entries take precedence.
+
+| Host | CLI | Sign in |
+| --- | --- | --- |
+| git.cafe | `cafe` | `cafe auth login` |
+| gitea.com | `tea` with `tea api` | `tea login add` and select `https://gitea.com` |
+| codeberg.org | `tea` with `tea api` | `tea login add` and select `https://codeberg.org` |
+
+On Windows, rho looks for `cafe.exe` on the daemon’s `PATH`. Check that `cafe --version` prints a version. The standalone Windows 0.14.1 executable returned no output in testing, so GitCafe support on Windows is unverified.
+
+Rho uses the saved `tea` login whose URL matches the host, not the default login. Use `tea login list` to check that there is one matching login. Other Gitea and Forgejo servers still use [forge adapters](/integrations/forge-adapters).
+
+These three providers read PR state, description, branches and change counts. They don't fetch checks, comments or diffs, or make changes. For a fork, link the pull request by URL (`/pull/42` on GitCafe and `/pulls/42` on Gitea and Codeberg). Branch discovery on Gitea and Codeberg checks up to 100 open and then 100 closed PRs. If the search is incomplete, link the PR by URL.
+
 For GitLab.com, run `glab auth login --hostname gitlab.com`. Link a merge request by URL, or use `!42` or `group/subgroup/project!42` in a GitLab checkout. Rho shows jobs from the current head pipeline, comments, review threads and the diff. It can post comments and mark a merge request as draft or ready. To prevent GitLab quick actions, quote lines starting with `/` in comments.
 
 Rho offers a plain merge commit only when it can confirm that the project and merge request allow it without squashing, auto-merge or source branch deletion. It checks the settings again before merging and sends GitLab the reviewed head SHA. Use GitLab directly for other merge methods. An explicit gitlab.com entry overrides the built-in integration. For self-managed GitLab, use an adapter.
@@ -513,7 +529,7 @@ env_from_env = { GITEA_TOKEN = "GITEA_TOKEN" }
 - `command` is the program and its arguments. The program is a name on your login `PATH`, an absolute path, or one from your home. rho runs it without a shell, from your home folder. github.com takes no `command`.
 - `env_from_env` is optional. It names the variables the adapter gets from your login environment, as for an [MCP server](/integrations/mcp#stdio-servers): each key is the name the adapter sees, and its value the name in your environment. The adapter gets no other variables but the base ones, such as `PATH` and `HOME`. Put a token in your environment, never in `command`.
 
-A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on github.com, gitlab.com and hosts with an entry.
+A host without an entry works in part while `gh` holds a sign-in for it: clients can act on its pull requests, and a session can link one from a workspace whose `origin` is there. A token in `GH_ENTERPRISE_TOKEN` names no host, so it does not count as a sign-in: add an entry for the host you use it with. The daemon looks up the pull request of a session's branch only on built-in hosts and hosts with an entry.
 
 Write the host in lowercase, with no scheme, port or path. A change applies without a restart. Only your own `~/.rho/config.toml` can hold these entries, never a repository's files, since each names a program the daemon runs. A rho older than this section refuses a config that has it, and one older than `command` refuses an entry with that, so remove them before going back to one.
 
@@ -529,7 +545,7 @@ mode = "on" # or "only"
 - `on` (default): native sibling tools such as `read_file`, `write`, and `bash` stay declared next to `codemode`; the model may use either.
 - `only`: only `codemode` and `tool_search` are declared. Native siblings remain executable through script `call_tool`.
 
-`/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools, OpenAPI tools and rarely used built-ins (`workflow`, `rho`, the browser) are script-only in both modes. Top-level `tool_search` returns its matches' full argument schemas for the model to call through `codemode`; it never changes the declared tools. See [Codemode](/tools-workspace/codemode).
+`/codemode on|only` changes the next model request without rebuilding the runtime and saves the preference. Neither mode is a permission level: nested calls inherit `permission_mode`. MCP tools, OpenAPI tools and [rarely used built-ins](/tools-workspace/codemode#modes) are script-only in both modes. Top-level `tool_search` returns its matches' full argument schemas for the model to call through `codemode`; it never changes the declared tools. See [Codemode](/tools-workspace/codemode).
 
 Scripts call one tool with `call_tool(name, args)` or run independent calls concurrently with `call_tools([(name, args), ...])`, which returns results in order. Pass argument dictionaries and the tool names `list_tools()` returns, even if a proxy declares a tool to the model under a longer name. Results are native Starlark dictionaries with `"is_error"`, `"content"`, and `"data"` keys; use bracket indexing, not dot access. A batch runs up to 4 calls at once, the same width as a model-issued parallel tool batch, and the whole batch counts toward the 64-call limit per script before any call starts. Script `list_tools()` and `search_tools(query)` return `{name, description}` rows; `describe_tool(name)` adds the parameter and `data` schemas. A script that fails keeps its printed output and call log. See [Codemode](/tools-workspace/codemode) for the full guide.
 
@@ -579,7 +595,7 @@ The error names the cause rho found and how to fix it:
 
 ## Tool output limit
 
-`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`. A longer command output keeps its start, more of its end, and its exit code, with a line where the middle was that says how many bytes are left out. A limit of only a few hundred bytes can cut these too.
+`output.max_output_bytes` is how much output Rho keeps from [tool](/tools-workspace) calls such as command output, file reads, and loaded skills. It defaults to `64000` and must be at least `1`. A longer command output keeps its start, more of its end, and its exit code, with a line where the middle was that says how many bytes are left out. A limit of only a few hundred bytes can cut these too. What a [`codemode`](/tools-workspace/codemode) script returns to the model stays within 64,000 bytes, even with a higher limit, and says when it was cut. The model calls `get_search_content` from scripts, so to read more of a stored page than that, its script returns a later slice of the text, such as `content[60000:]`.
 
 `max_tool_output_lines` in `~/.rho/clients/tui.toml` is how many wrapped screen rows of a tool card show inline before the TUI collapses the rest. A shell card keeps the start and more of the end of its output, where errors are; other cards keep the start. It defaults to `10` and must be at least `1`. Delegated agent prompts use the same limit: they stream from the beginning, then keep a stable collapsed preview. Click the card or press `Ctrl+O` to expand the full prompt while it streams or after launch. Once the agent starts or finishes, run receipts and results appear before the prompt so they remain visible when collapsed.
 

@@ -3,6 +3,7 @@ use rho_sdk::{SessionId, SessionSnapshot};
 
 use super::append_cursor::AppendCursor;
 use super::display_rows::StoredDisplayRow;
+use super::lease::Saving;
 use super::loaded_history::insert_interrupted_tool_placeholders;
 use super::persistence::{timestamp, PersistedSessionState, SessionEntry};
 use super::settled_turn::{TurnMark, TurnSave, UserRow};
@@ -23,9 +24,27 @@ pub(super) mod tests;
 thread_local! {
     static FAIL_NEXT_LEAF_COMMIT: std::cell::RefCell<Option<std::path::PathBuf>> =
         const { std::cell::RefCell::new(None) };
+    static INTERRUPT_NEXT_APPEND: std::cell::RefCell<Option<(std::path::PathBuf, Interrupted)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// How a save ends whose record is already in the file.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Interrupted {
+    /// As when neither the sync nor the rollback after it works.
+    Fails,
+    Panics,
 }
 
 impl Session {
+    #[cfg(test)]
+    pub(super) fn interrupt_next_append_for_tests(&self, how: Interrupted) {
+        INTERRUPT_NEXT_APPEND.with(|interrupt| {
+            *interrupt.borrow_mut() = Some((self.path.clone(), how));
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_next_leaf_commit_for_tests(&self) {
         FAIL_NEXT_LEAF_COMMIT.with(|path| *path.borrow_mut() = Some(self.path.clone()));
@@ -193,6 +212,7 @@ impl Session {
                     },
                 )
         };
+        let saving = self.lease.saving();
         // Before the node's rows are encoded in the header's format.
         self.prepare_header_for(compaction_facts.as_ref(), &mut cursor, &mut tree)?;
         let node_timestamp = timestamp();
@@ -220,24 +240,31 @@ impl Session {
         };
 
         self.commit_tree_entry(&mut cursor, &mut tree, SessionEntry::Node { node })?;
-        let record = self.record_mirrored_index(&tree);
+        let record = self.record_mirrored_index(&tree, saving);
         store_cached_tree(&mut cursor, &self.path, tree);
         Ok((id, record))
     }
 
-    fn record_mirrored_index(&self, tree: &SessionTree) -> Option<super::SessionIndexRecord> {
-        match tree.summary_record(&self.path, &self.cwd) {
-            Ok(record) => {
-                let _ = index::record_snapshot_record(self, &record);
-                Some(record)
-            }
-            Err(err) => {
+    fn record_mirrored_index(
+        &self,
+        tree: &SessionTree,
+        saving: Saving<'_>,
+    ) -> Option<super::SessionIndexRecord> {
+        let record = tree
+            .summary_record(&self.path, &self.cwd)
+            .inspect_err(|err| {
                 tracing::warn!(
                     "failed to generate session index summary from in-memory tree: {err:#}"
                 );
-                None
-            }
+            })
+            .ok();
+        let written = record
+            .as_ref()
+            .is_some_and(|record| index::record_snapshot_record(self, record).is_ok());
+        if written {
+            saving.wrote_row();
         }
+        record
     }
 
     #[cfg(test)]
@@ -382,6 +409,7 @@ impl Session {
             return Ok(None);
         }
         let ts = timestamp();
+        let saving = self.lease.saving();
         self.commit_tree_entry(
             &mut cursor,
             &mut tree,
@@ -390,7 +418,7 @@ impl Session {
                 target_id: target_id.clone(),
             },
         )?;
-        let record = self.record_mirrored_index(&tree);
+        let record = self.record_mirrored_index(&tree, saving);
         store_cached_tree(&mut cursor, &self.path, tree);
         Ok(record)
     }
@@ -408,6 +436,7 @@ impl Session {
 
     /// Updates the node read by [`Self::session_metadata`] without selecting
     /// it or recording activity. Returns false only before the first snapshot.
+    /// Writes no index row, so `entries` must hold nothing a list shows.
     pub(crate) fn replace_session_metadata(
         &self,
         entries: &[(&str, &str)],
@@ -544,7 +573,20 @@ impl Session {
             cursor.invalidate_tree();
             anyhow::bail!("injected durable leaf commit failure");
         }
-        match self.append_tree_entry(cursor, tree, entry) {
+        let appended = self.append_tree_entry(cursor, tree, entry);
+        #[cfg(test)]
+        let appended = appended.and_then(|()| {
+            match INTERRUPT_NEXT_APPEND.with(|interrupt| {
+                interrupt
+                    .borrow_mut()
+                    .take_if(|(path, _)| *path == self.path)
+            }) {
+                Some((_, Interrupted::Fails)) => anyhow::bail!("injected failure after the append"),
+                Some((_, Interrupted::Panics)) => panic!("injected panic after the append"),
+                None => Ok(()),
+            }
+        });
+        match appended {
             Ok(()) => Ok(()),
             Err(error) => {
                 cursor.invalidate_tree();

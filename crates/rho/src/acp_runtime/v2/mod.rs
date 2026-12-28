@@ -205,6 +205,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                         _ = cancellation.cancelled() => return Ok(Driven::Ran(DriverOutcome::stopped(renderer, None))),
                         setup = bounded("session/new", updates.ask(cx.build_session_from(request).start_session())) => setup?,
                     };
+                    updates.answered_commands(session.session_id(), response.available_commands);
                     let offered = updates
                         .latest_options(&session.session_id().to_string())
                         .unwrap_or(response.config_options);
@@ -231,6 +232,7 @@ pub(super) async fn run<P: AcpAgentPolicy>(
                             Err(refused) => return Err(connection::reopen_refused(&policy, sink, "session/resume", refused)),
                         },
                     };
+                    updates.answered_commands(session.session_id(), response.available_commands);
                     let offered = updates
                         .latest_options(&session.session_id().to_string())
                         .unwrap_or(response.config_options);

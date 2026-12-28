@@ -7,7 +7,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{WorktreeHead, WorktreeLoss};
+use rho_protocol::{DetachReason, WorktreeHead, WorktreeLoss};
 use tempfile::TempDir;
 
 use super::*;
@@ -445,6 +445,33 @@ async fn a_delete_does_not_wait_for_sizes() {
 
     assert_eq!(outcome, WorktreeDeleteOutcome::Deleted);
     assert_eq!(listing.await.unwrap().len(), 1);
+}
+
+// Covers: a list of worktrees whose checks still wait when the daemon stops
+// is refused at once, so it doesn't hold up the stop until each was checked.
+// Owner: daemon worktree list (what it waits for).
+#[tokio::test]
+async fn a_stop_ends_a_worktree_list_under_way() {
+    let fixture = Fixture::new();
+    fixture.leftover("left").await;
+    let checks = &fixture.sessions.worktrees.checks;
+    let permits = checks.available_permits() as u32;
+    let _stuck = checks.acquire_many(permits).await.unwrap();
+
+    let (listed, ()) = tokio::time::timeout(TEST_BUDGET, async {
+        tokio::join!(
+            // First, so it waits for its check as the stop begins.
+            fixture.sessions.list_worktree_folders(/*measure*/ true),
+            async { fixture.sessions.begin_stop(DetachReason::Restarting) },
+        )
+    })
+    .await
+    .expect("the list waits for its checks");
+
+    assert_eq!(
+        listed.unwrap_err().error_code(),
+        Some(ErrorCode::DaemonStopping)
+    );
 }
 
 // Covers: a worktree a session is loaded, running or opening in, one git

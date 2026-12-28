@@ -1,10 +1,9 @@
 //! Which credential store the bridge reads its tokens from, as the bridge
 //! records it for the daemon (`rho/device/*`).
 //!
-//! The bridge picks its store as every rho process does, from its own
-//! `RHO_CREDENTIAL_STORE` and `--config`, which `rho daemon bridge setup`
-//! writes into its service. The daemon does not inherit either (#1779), so
-//! its own store may be another one. Pairing, listing and revoking a device
+//! A bridge of its own picks its store as every rho process does, from its
+//! `RHO_CREDENTIAL_STORE` and `--config`, and one the daemon serves may have
+//! one in `network.json`. So the daemon's own store may be another one. Pairing, listing and revoking a device
 //! act on the bridge's tokens, so the daemon must act on the bridge's
 //! store: a revoke in another store would answer `revoked` while the bridge
 //! still accepted the token.
@@ -166,7 +165,7 @@ pub(crate) fn record(
     let _lock = lock(state_dir)?;
     let ours = |pid| pid == bridge.pid || Some(pid) == bridge.predecessor;
     let others = |pid| !ours(pid) && process_runs(pid);
-    let (earlier, mut listeners) = match recorded(state_dir)? {
+    let (earlier, mut listeners) = match read(state_dir)? {
         Some(recorded) => {
             if let Some(pid) = recorded.pids().find(|pid| others(*pid)) {
                 if recorded.backend != backend {
@@ -200,7 +199,7 @@ pub(crate) fn record(
 /// reads it once no bridge runs.
 pub(crate) fn withdraw(state_dir: &Path, pid: u32) -> anyhow::Result<()> {
     let _lock = lock(state_dir)?;
-    let Some(recorded) = recorded(state_dir)? else {
+    let Some(recorded) = read(state_dir)? else {
         return Ok(());
     };
     if recorded.pids().all(|recorded| recorded != pid) {
@@ -221,10 +220,14 @@ pub(crate) fn withdraw(state_dir: &Path, pid: u32) -> anyhow::Result<()> {
     )
 }
 
+fn lock_path(state_dir: &Path) -> PathBuf {
+    path(state_dir).with_extension("lock")
+}
+
 /// The lock a change of the record holds for its read and its write,
 /// released when the file drops, also if this process dies.
 fn lock(state_dir: &Path) -> anyhow::Result<std::fs::File> {
-    let lock = path(state_dir).with_extension("lock");
+    let lock = lock_path(state_dir);
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -266,6 +269,22 @@ fn write(
 /// What the bridge recorded, whether or not it still runs; `None` when no
 /// bridge has started on this rho home with a rho that records it.
 pub(crate) fn recorded(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
+    // While Windows replaces a file, whoever opens it can be refused or find
+    // none there, so a read waits for a change under way. No lock file means
+    // no change yet.
+    let _lock = match std::fs::File::open(lock_path(state_dir)) {
+        Ok(lock) => {
+            fs2::FileExt::lock_shared(&lock).context("could not lock the bridge's record")?;
+            Some(lock)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).context("could not open the lock of the bridge's record"),
+    };
+    read(state_dir)
+}
+
+/// [`recorded`], for a caller that holds the [`lock`].
+fn read(state_dir: &Path) -> anyhow::Result<Option<Recorded>> {
     let path = path(state_dir);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -363,6 +382,13 @@ impl OpenedOnUse {
 }
 
 impl CredentialStore for OpenedOnUse {
+    fn renewal_gate(
+        &self,
+        account: &str,
+    ) -> CredentialResult<crate::credential_store::RenewalGate> {
+        self.store()?.renewal_gate(account)
+    }
+
     fn environment_variable(&self, name: &str) -> Option<String> {
         self.store().ok()?.environment_variable(name)
     }

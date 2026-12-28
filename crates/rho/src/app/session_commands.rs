@@ -202,11 +202,7 @@ pub(crate) async fn resolve(
         let (model_override, task) = agent_task(task)?;
         return run_as_agent(input, &agent_id, model_override, task, scope, commands);
     }
-    let parsed = match crate::commands::parse_command(text) {
-        Ok(None) => first_line_command(text, commands),
-        parsed => parsed,
-    };
-    match parsed {
+    match leading_command(text, commands) {
         Ok(None) => Ok(turn(input, &[], scope)),
         Ok(Some(invocation)) => built_in(input, invocation, scope, commands),
         Err(CommandParseError::Unknown(name)) => dynamic(input, &name, scope, commands).await,
@@ -225,10 +221,42 @@ pub(crate) fn may_be_command(text: &str) -> bool {
     }
 }
 
-/// The command on a multiline prompt's first line, for the commands whose
-/// arguments a pasted body can span: the built-ins `commands` runs and
-/// `/$skill`. The shared parser declines multiline text, and any other
-/// command there stays prose.
+/// Whether a model reads `input` in this session, though it may start with a
+/// command, as a prompt template does. `/compact`, `/handoff`, a workflow's
+/// start and a command `commands` refuses only ask the host for something.
+/// `/agent:<name>` needs a fresh session, which a saved message ends.
+pub(crate) fn is_message(input: &UserInput, commands: CommandSet) -> bool {
+    let Some(text) = leading_text(input) else {
+        return true;
+    };
+    if text.starts_with("/agent:") {
+        return false;
+    }
+    match leading_command(text, commands) {
+        Ok(None) => true,
+        Ok(Some(invocation)) => match commands.built_in(invocation.id) {
+            Some(BuiltInCommand::Init | BuiltInCommand::CreateAgent) => true,
+            Some(BuiltInCommand::Compact | BuiltInCommand::Handoff) | None => false,
+        },
+        Err(CommandParseError::Unknown(name)) => !workflows::is_launch(&name),
+    }
+}
+
+/// The command `text` starts with, if any.
+fn leading_command(
+    text: &str,
+    commands: CommandSet,
+) -> Result<Option<CommandInvocation>, CommandParseError> {
+    match crate::commands::parse_command(text) {
+        Ok(None) => first_line_command(text, commands),
+        parsed => parsed,
+    }
+}
+
+/// The command on a multiline prompt's first line, whose arguments a pasted
+/// body can span. The shared parser declines multiline text. A built-in
+/// `commands` does not run stays prose there, as does a name [`dynamic`]
+/// does not know.
 fn first_line_command(
     text: &str,
     commands: CommandSet,
@@ -238,10 +266,8 @@ fn first_line_command(
     };
     match crate::commands::parse_command(first_line) {
         Ok(Some(invocation)) if commands.built_in(invocation.id).is_some() => Ok(Some(invocation)),
-        Err(CommandParseError::Unknown(name)) if name.starts_with('$') => {
-            Err(CommandParseError::Unknown(name))
-        }
-        Ok(_) | Err(_) => Ok(None),
+        Err(unknown) => Err(unknown),
+        Ok(_) => Ok(None),
     }
 }
 

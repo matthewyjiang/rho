@@ -814,7 +814,15 @@ pub(super) async fn handle<C: DaemonConnector, T: TokenLoader>(
         match upgrade.await {
             Ok(upgraded) => {
                 tracing::debug!(%opener, "accepted daemon WebSocket client");
-                let cut_off = until_cut_off(log, &state.shared.tokens, &presented, &opener);
+                let shared = &state.shared;
+                let cut_off = async {
+                    tokio::select! {
+                        close = until_cut_off(log, &shared.tokens, &presented, &opener) => close,
+                        () = shared.drain.over.cancelled() => {
+                            close_frame(CloseCode::Away, "server going away".to_owned())
+                        }
+                    }
+                };
                 let relayed = Relayed {
                     log,
                     host_env: &state.host_env,

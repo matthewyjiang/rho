@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    agent::{AgentOrigin, PromptPolicy, ToolCapability, BUILTIN_TOOL_CAPABILITIES},
+    agent::{AgentOrigin, PromptPolicy, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
     config::{provider_auths_with_credentials, AuthOrigin},
     sdk_config,
@@ -469,20 +469,6 @@ fn frozen_capabilities(capabilities: &crate::agent::AgentCapabilities) -> BTreeS
     BUILTIN_TOOL_CAPABILITIES
         .iter()
         .filter(|capability| capabilities.contains(capability))
-        .filter(|capability| {
-            !matches!(
-                capability,
-                ToolCapability::Advisor
-                    | ToolCapability::Agent
-                    | ToolCapability::Agents
-                    | ToolCapability::Browser
-                    | ToolCapability::PullRequests
-                    | ToolCapability::Questionnaire
-                    | ToolCapability::Rho
-                    | ToolCapability::Triggers
-                    | ToolCapability::Workflow
-            )
-        })
         .map(|capability| capability.as_str().to_owned())
         .collect()
 }

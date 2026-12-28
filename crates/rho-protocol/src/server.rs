@@ -130,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -413,7 +413,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
     fn answer_session_mcp(
         &self,
         params: SessionMcpParams,
@@ -471,7 +471,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
     fn answer_session_mcp_reload(
         &self,
         params: SessionMcpReloadParams,

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{
-    super::acp_background, antigravity_reach, claude_reach, listed, served_capabilities,
-    served_within, McpClient, Reach, SurfaceSupport, CLAUDE_MCP_DESCRIPTION_LIMIT,
+    super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
+    served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
 use crate::{
     agent::{AgentCapabilities, AntigravityTool, ToolCapability},
@@ -20,14 +20,14 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     tools::{
         sdk_registry::{AppToolSet, DelegationConfig, IdleDelivery, ToolCaller, ToolSetOptions},
-        ui::{express_prompt, notation_part, SurfaceHost},
+        ui::{notation, notation_part, SurfaceHost},
         workflow_tracker::WorkflowRunTracker,
     },
 };
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {
-    AgentCapabilities::new(served_within(&Reach::ALL).collect())
+    AgentCapabilities::new(served_within(&[Reach::Commands, Reach::WebReads]).collect())
 }
 
 /// The reach of a Claude definition with `tools`.
@@ -42,8 +42,7 @@ fn claude(tools: &[&str]) -> Vec<Reach> {
 // one that reads stored web content, and both together the web fetch that
 // also reads GitHub signed in; a scoped `Bash(git *)`, or agy's file tools
 // alone, bring none of them; clients that show no questions get no
-// questionnaire, and clients that draw no surfaces no `ui`; the rest are
-// served either way.
+// questionnaire; the rest are served either way.
 // Owner: daemon sessions on an external runtime (served tools' grant).
 #[test]
 fn a_definitions_tools_bound_what_its_agent_is_served() {
@@ -53,8 +52,8 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
     let available = every_served();
     let always = [Questionnaire, Ui, Rho, Skill, PullRequests, Triggers];
     let commands = [Process, Agent, Agents, Sessions, Workflow, Browser];
-    let shown = (QuestionSupport::Available, SurfaceSupport::Available);
-    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 11] = [
+    let shown = QuestionSupport::Available;
+    let cases: [(&str, Vec<Reach>, _, Vec<ToolCapability>); 10] = [
         (
             "Bash WebFetch",
             claude(&["Bash", "WebFetch"]),
@@ -83,14 +82,8 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
         (
             "Read, no questions",
             claude(&["Read"]),
-            (QuestionSupport::Unavailable, SurfaceSupport::Available),
+            QuestionSupport::Unavailable,
             vec![Ui, Rho, Skill, PullRequests, Triggers],
-        ),
-        (
-            "Read, no surfaces",
-            claude(&["Read"]),
-            (QuestionSupport::Available, SurfaceSupport::Unavailable),
-            vec![Questionnaire, Rho, Skill, PullRequests, Triggers],
         ),
         (
             "agy run_command search_web",
@@ -117,9 +110,9 @@ fn a_definitions_tools_bound_what_its_agent_is_served() {
             always.to_vec(),
         ),
     ];
-    for (case, reach, (questions, surfaces), expected) in cases {
+    for (case, reach, questions, expected) in cases {
         assert_eq!(
-            served_capabilities(&available, questions, surfaces, &reach),
+            served_capabilities(&available, questions, &reach),
             AgentCapabilities::new(expected.into_iter().collect()),
             "{case}"
         );
@@ -135,15 +128,15 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
     let capabilities = served_capabilities(
         &every_served(),
         QuestionSupport::Available,
-        SurfaceSupport::Available,
         &[Reach::Commands, Reach::WebReads],
     );
     let pull_requests = PullRequests::open(root, Arc::new(ScriptedForge::default()));
+    let inbox = pull_requests.inbox(&session, root);
     let tracker = WorkflowRunTracker::new();
     let options = ToolSetOptions::new(capabilities)
         .caller(ToolCaller::ExternalAgent(idle))
         .surfaces(Some(SurfaceHost::default()))
-        .pull_requests(Some(pull_requests.inbox(&session, root)))
+        .pull_requests(Some(inbox_for(idle, inbox)))
         // A daemon's browser, which starts nothing until a tool runs.
         .browser(Browsers::session(
             Browsers::for_daemon(root, Box::new(|| Box::pin(async { Default::default() })))
@@ -227,10 +220,11 @@ fn the_ui_notation_fits_the_results_each_runtime_keeps() {
         (McpClient::Kiro, 1),
     ] {
         let limit = client.result_limit();
+        let text = notation(Default::default());
         let parts: Vec<String> = (1..)
-            .map_while(|part| notation_part(Some(limit), part).ok())
+            .map_while(|part| notation_part(&text, Some(limit), part).ok())
             .collect();
-        let mut rest = express_prompt();
+        let mut rest = text.as_str();
         for (index, part) in parts.iter().enumerate() {
             let text = match index + 1 == parts.len() {
                 true => part.as_str(),
@@ -251,9 +245,9 @@ fn the_ui_notation_fits_the_results_each_runtime_keeps() {
     }
 }
 
-// Covers: `watch_pull_request` (and its `unwatch_pull_request`) is served
-// only to an agent whose session the daemon wakes, whose news a turn the
-// daemon starts delivers; the pull request links are served either way.
+// Covers: `watch_pull_request` is served only to an agent whose session the
+// daemon wakes, whose news a turn the daemon starts delivers; the pull
+// request links, and the end of an earlier watch, are served either way.
 // Kills: the watch served where nothing would deliver its news (the agent
 // waits on news that never comes while idle), or withheld where a wake
 // would deliver it.
@@ -264,8 +258,8 @@ fn watch_pull_request_is_served_only_where_the_daemon_wakes_the_session() {
         "link_pull_request",
         "list_session_pull_requests",
         "unlink_pull_request",
+        "unwatch_pull_request",
     ];
-    let watches = ["unwatch_pull_request", "watch_pull_request"];
     let mut seen = Vec::new();
     for idle in [IdleDelivery::WakeTurn, IdleDelivery::NextPrompt] {
         let root = tempfile::tempdir().unwrap();
@@ -290,7 +284,7 @@ fn watch_pull_request_is_served_only_where_the_daemon_wakes_the_session() {
         vec![
             (
                 IdleDelivery::WakeTurn,
-                names(&[&links[..], &watches].concat())
+                names(&[&links[..], &["watch_pull_request"]].concat())
             ),
             (IdleDelivery::NextPrompt, names(&links)),
         ]

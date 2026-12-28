@@ -18,7 +18,8 @@
 //! runs on or left a notice it has not taken (see `peer_wake`), or, as one
 //! that reports to its starter, it owes its starter word of its work, all of
 //! which an unload would lose. Nor is one that is to be compacted before its
-//! provider's cache runs out (see `cache_warm/quiet.rs`).
+//! provider's cache runs out (see `cache_warm/quiet.rs`), or whose queue has a
+//! message that runs by itself (see `queue`).
 //!
 //! A sweep every grace marks each idle session idle from then, and unloads
 //! or discards one a sweep already marked a grace ago, so a session leaves
@@ -29,7 +30,11 @@
 //! and looks it up again: that reopens an unloaded session, and finds
 //! nothing saved for a discarded one.
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{Arc, TryLockError},
+    time::Duration,
+};
 
 use rho_sdk::SessionId;
 use tokio::time::Instant;
@@ -144,6 +149,7 @@ impl Sessions {
             if let Some(guest) = turn.guest.take() {
                 guest.cancel();
             }
+            turn.end_settling();
             turn.residency = Residency::Unloaded;
         }
         true
@@ -168,7 +174,10 @@ impl Sessions {
         let (idle_since, runtime) = loop {
             {
                 let mut turn = session.turn();
-                let kept_by = session.kept_by(&turn);
+                let mut kept_by = session.kept_by(&turn);
+                if self.queue_due(session) {
+                    kept_by.push(KeptBy::Queue);
+                }
                 let busy = !kept_by.is_empty();
                 let now = Instant::now();
                 // One gone since the sweep listed it says nothing more.
@@ -224,6 +233,9 @@ impl Sessions {
                 Ok(false) => (),
                 Err(_) => tracing::warn!("could not retire discarded session uploads"),
             }
+        }
+        if saved {
+            session.background.keep_untold();
         }
         if let Some(runtime) = runtime {
             runtime.shutdown().await;
@@ -283,7 +295,9 @@ impl Sessions {
             .iter()
             .filter(|(id, session)| {
                 !matches!(self.jobs.session_job(id), SessionJob::Busy(_))
-                    && (session.keeps_upgrade_waiting() || self.has_active_upload(session))
+                    && (session.keeps_upgrade_waiting()
+                        || self.queue_due(session)
+                        || self.has_active_upload(session))
             })
             .count()
     }
@@ -291,11 +305,20 @@ impl Sessions {
 
 impl LoadedSession {
     /// Whether restarting the daemon would cut short work of the session's
-    /// own; see [`Sessions::upgrade_blockers`].
+    /// own; see [`Sessions::upgrade_blockers`]. Waits for no lock: a client
+    /// of another build gets its hello answered only after this count, and a
+    /// turn's end holds the turn lock while it saves the session's mark.
     fn keeps_upgrade_waiting(&self) -> bool {
-        if self.turn().hold.is_some() {
+        let turn = match self.turn.try_lock() {
+            Ok(turn) => turn,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // Whoever holds it starts, ends or changes something there.
+            Err(TryLockError::WouldBlock) => return true,
+        };
+        if turn.hold.is_some() || turn.is_settling() {
             return true;
         }
+        drop(turn);
         match self.engine.try_lock() {
             Ok(runtime) => runtime.as_ref().is_some_and(|runtime| {
                 self.background_keeps(runtime) || (!runtime.is_saved() && self.feed.followed())
@@ -322,13 +345,14 @@ impl LoadedSession {
         ])
     }
 
-    /// Everything that keeps the session from being idle. `turn` is its
-    /// turn lock, held.
+    /// Everything that keeps the session from being idle, but for its queue,
+    /// which [`Sessions::queue_due`] tells. `turn` is its turn lock, held.
     fn kept_by(&self, turn: &TurnSlot) -> Vec<KeptBy> {
         self.taken_by(turn)
             .chain(self.runtime_keeps())
             .chain(self.word_keeps())
             .chain(holding([
+                (KeptBy::Settling, turn.is_settling()),
                 (KeptBy::Client, self.feed.followed()),
                 (KeptBy::QuietCompaction, self.quiet_compaction_due()),
             ]))

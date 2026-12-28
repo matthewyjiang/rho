@@ -24,11 +24,11 @@ pub(crate) use report::{
     DoctorCheck, DoctorCheckId, DoctorReport, DoctorSection, DoctorStatus, DoctorSummary,
 };
 
-use rho_protocol::SessionMcpInventory;
+use rho_protocol::SessionMcpInventoryAnswer;
 
 use crate::{
     clipboard::ClipboardDoctorReport,
-    config::InternalAgentModelConfig,
+    config::{InternalAgentModelConfig, RhoInternalAgentModel},
     plugins::PluginLoadReport,
     prompt::model_prompts::{ModelPromptCatalog, NamedModel},
     tools::mcp::McpSessionSummary,
@@ -49,7 +49,7 @@ pub(crate) enum DoctorMcp {
 
 impl DoctorMcp {
     /// The answer to a read of a daemon session's inventory.
-    pub(crate) fn of_inventory(inventory: Result<&SessionMcpInventory, &str>) -> Self {
+    pub(crate) fn of_inventory(inventory: Result<&SessionMcpInventoryAnswer, &str>) -> Self {
         match inventory {
             Ok(inventory) => McpSessionSummary::of_inventory(inventory).map_or_else(
                 || {
@@ -79,6 +79,8 @@ pub(crate) struct DoctorInputs<'a> {
     pub(crate) clipboard: &'a ClipboardDoctorReport,
     pub(crate) mcp: DoctorMcp,
     pub(crate) plugins_report: &'a PluginLoadReport,
+    /// The model Auto's classifier runs on, when one is chosen.
+    pub(crate) permission_classifier: Option<&'a RhoInternalAgentModel>,
     /// The permission screen's configured model, when it is not the classifier's.
     pub(crate) permission_screen: Option<&'a InternalAgentModelConfig>,
     /// `[behavior].rtk`. When off, the rtk row says so instead of probing.
@@ -108,6 +110,9 @@ pub(crate) fn build_report(inputs: DoctorInputs<'_>) -> DoctorReport {
         inputs.auth,
         inputs.available_auths,
     ));
+    rows.extend(inputs.permission_classifier.map(|model| {
+        checks::permission_classifier_check(model, &providers, inputs.credential_store)
+    }));
     rows.extend(
         inputs
             .permission_screen

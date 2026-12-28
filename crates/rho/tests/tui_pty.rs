@@ -488,15 +488,20 @@ fn mcp_reload_restarts_a_failed_server() {
 
 // Covers: a prompt template written while rho runs is offered and runs
 // without a restart: a submit of a name the session's list lacks waits for
-// the daemon to read the files again, refused while none holds it, and
-// mid-turn the palette lists the new template and Enter queues it as a
-// follow-up.
+// the daemon to read the files again, and is refused while none holds it.
 // Owner: interactive TUI as a daemon client (#2470)
 #[test]
 fn prompt_templates_reload_while_rho_runs() {
-    for scenario in ["prompt_template_hot_reload", "prompt_template_during_turn"] {
-        assert_pass(scenario);
-    }
+    assert_pass("prompt_template_hot_reload");
+}
+
+// Covers: a command sent during a turn stays in the message box, neither
+// steered nor queued, and runs once the person sends it afterwards; one that
+// only opens something here opens with either key.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn commands_sent_during_a_turn_stay_in_the_message_box() {
+    assert_pass("command_during_turn");
 }
 
 // Covers: a resource picked from `@` reaches the model as an attachment,
@@ -507,6 +512,16 @@ fn prompt_templates_reload_while_rho_runs() {
 #[test]
 fn mcp_resources_and_prompt_arguments_reach_the_composer() {
     assert_pass("mcp_composer");
+}
+
+// Covers: `/mcp` marks the tools a person chooses as only reading, and takes
+// a mark back, in the daemon's config: nothing is marked by opening the page
+// or by the server's own hints, and it all works during a turn.
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn mcp_marks_only_the_tools_a_person_chooses() {
+    assert_pass("daemon_mcp_marks");
 }
 
 // Covers: a daemon session whose only tool sources are OpenAPI sources
@@ -565,6 +580,15 @@ fn cancel_keeps_delivered_steer() {
     assert_pass("cancel_keeps_delivered_steer");
 }
 
+// Covers: a TUI stopped past what the daemon buffers sent a steer the turn had
+// read again, as a new message
+// Owner: interactive TUI as a daemon client
+#[cfg(unix)]
+#[test]
+fn steer_read_while_the_tui_was_stopped_is_not_sent_again() {
+    assert_pass("steer_after_reset");
+}
+
 // Covers: Alt+Enter and Ctrl+Enter must queue follow-ups during a turn, not steers
 // Owner: interactive TUI
 #[test]
@@ -579,7 +603,7 @@ fn type_during_compact() {
     assert_pass("type_during_compact");
 }
 
-// Covers: Enter during /compact queues a follow-up that starts after a failed compact.
+// Covers: Enter during /compact queues a message that starts once the compaction ended.
 // Owner: interactive TUI
 #[test]
 fn submit_during_compact() {
@@ -1384,6 +1408,14 @@ fn surface_board_keeps_the_users_place_when_an_item_goes() {
     assert_pass("surface_board");
 }
 
+// Covers: Alt+U must reach a waiting part even when its parent is closed, and
+// a waiting part must not cut off a later surface that waits for nothing.
+// Owner: interactive TUI
+#[test]
+fn surface_reveals_the_next_waiting_part() {
+    assert_pass("surface_next_waiting");
+}
+
 // Covers: what the user entered on a surface and has not sent is there again
 // after another session, a daemon restart and a quit; a password never
 // reaches the disk, and what was sent does not come back.
@@ -1409,6 +1441,13 @@ fn surface_choice_is_locked_from_send_until_the_turn_ends() {
 #[test]
 fn surface_search_finds_an_item_and_answers_it() {
     assert_pass("surface_search");
+}
+
+// Covers: a small terminal can review both ends of a long prompt before answering.
+// Owner: interactive TUI
+#[test]
+fn questionnaire_prompt_scroll() {
+    assert_pass("questionnaire_prompt_scroll");
 }
 
 // Covers: the questionnaire shows the agent's reason; hover lifts and drops
@@ -2210,8 +2249,25 @@ fn daemon_tui_switches_the_session_it_follows() {
     assert_pass("daemon_switch");
 }
 
-// Covers: a session is left while its turn runs, and its queued messages and
-// unsent text come back on return, after a kill and after a quit.
+// Covers: messages queued during a turn are listed in every terminal, held on
+// Stop, and run in order once the first is taken back and sent.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_lists_queued_messages_and_takes_the_first_back() {
+    assert_pass("daemon_queue");
+}
+
+// Covers: Stop puts the first queued message in the message box of the one
+// terminal that stopped the turn, and a daemon or a TUI killed on the way
+// neither loses it nor runs it twice.
+// Owner: interactive TUI as a daemon client
+#[test]
+fn daemon_tui_takes_the_first_queued_message_back_on_stop() {
+    assert_pass("daemon_queue_stop");
+}
+
+// Covers: a session is left while its turn runs; its queued messages run, and
+// its unsent text comes back on return, after a kill and after a quit.
 // Owner: interactive TUI as a daemon client
 #[test]
 fn daemon_tui_leaves_a_running_session_and_keeps_unsent_text() {

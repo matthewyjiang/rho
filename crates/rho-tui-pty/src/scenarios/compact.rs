@@ -52,6 +52,7 @@ pub(super) const TYPE_DURING_COMPACT_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("compact"),
+    TURN_IDLE,
     Step::SubmitText("/compact"),
     Step::WaitText {
         text: "compacting context",
@@ -89,6 +90,7 @@ pub(super) const SUBMIT_DURING_COMPACT_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("compact"),
+    TURN_IDLE,
     Step::SubmitText("/compact"),
     Step::WaitText {
         text: "compacting context",
@@ -97,7 +99,7 @@ pub(super) const SUBMIT_DURING_COMPACT_STEPS: &[Step] = &[
     Step::Phase("submit_follow_up"),
     Step::SubmitText("after compact please"),
     Step::WaitText {
-        text: "1 follow-up",
+        text: "1  after compact please",
         timeout: WaitTimeout::secs(10, "queued follow-up during compact"),
     },
     Step::Phase("release_compact"),
@@ -131,6 +133,7 @@ const COMPACT_COMPLETES_STEPS: &[Step] = &[
         timeout: STREAM,
     },
     Step::Phase("compact"),
+    TURN_IDLE,
     Step::SubmitText("/compact"),
     Step::WaitText {
         text: "context compacted",
@@ -197,7 +200,7 @@ fn define_default_agent(home: &Path, text: &str) -> Result<()> {
 fn compact_updates_instructions(harness: &mut PtyHarness) -> Result<()> {
     const LINE: &str = "Instructions updated";
     harness.submit_text("one")?;
-    harness.wait_for_text("fixture response: one", STREAM)?;
+    harness.wait_for_turn_end("fixture response: one", STREAM)?;
     let workspace = harness
         .working_directory()
         .context("the harness has no working directory")?;
@@ -206,7 +209,7 @@ fn compact_updates_instructions(harness: &mut PtyHarness) -> Result<()> {
     harness.submit_text("/compact")?;
     harness.wait_for_text(LINE, STREAM)?;
     harness.submit_text("two")?;
-    harness.wait_for_text("fixture response: two", STREAM)?;
+    harness.wait_for_turn_end("fixture response: two", STREAM)?;
     harness.submit_text("/compact")?;
     // Waits in the queue until the compaction ended, if it did not yet.
     harness.submit_text("three")?;

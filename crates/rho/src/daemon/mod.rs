@@ -87,14 +87,12 @@ pub(crate) use platform::{
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};
 pub(crate) use server::{bind, rebind, take_handoff, Handed, Served};
-#[cfg(any(target_os = "macos", test))]
-pub(crate) use service::xml_unescape;
-pub(crate) use service::{find_services, xml_escape, ServiceFiles, ServiceManager, TASK_FOLDER};
-#[cfg(test)]
 pub(crate) use service::{
-    DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, DAEMON_HTTP_TASK, LAUNCHD_LABEL,
-    SYSTEMD_UNIT,
+    find_services, xml_escape, xml_unescape, ServiceFiles, ServiceManager, TASK_FOLDER,
 };
+#[cfg(test)]
+pub(crate) use service::{DAEMON_HTTP_LAUNCHD_LABEL, DAEMON_HTTP_SYSTEMD_UNIT, DAEMON_HTTP_TASK};
+pub(crate) use service::{LAUNCHD_LABEL, SYSTEMD_UNIT};
 pub(crate) use shutdown::{Ending, Shutdown};
 pub(crate) use spawn::{
     connect_or_spawn, DaemonSpawner, ProcessSpawner, RunFrom, SpawnError, SpawnFuture,

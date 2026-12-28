@@ -91,11 +91,18 @@ impl Sessions {
             (None, Some(children)) => children.listed(cwd.as_deref()),
             _ => (Vec::new(), Vec::new()),
         };
+        let jobs = self.jobs.clone();
         let page = store_blocking("list the sessions", move || {
-            Ok(catalog::list(cwd.as_deref(), cursor.as_deref(), limit))
+            Ok(catalog::list(
+                cwd.as_deref(),
+                cursor.as_deref(),
+                limit,
+                &jobs.pruned_worktrees(),
+            ))
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
+        catalog::reconcile_behind();
         let seen = self
             .jobs
             .listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
@@ -208,6 +215,7 @@ impl Sessions {
                 if let SessionJob::Last(job) = self.jobs.session_job(&id) {
                     self.jobs.set_title(&job.id, &title);
                 }
+                super::marks::lists_changed();
             }
         }
         Ok(SessionRenameResponse {})
@@ -381,7 +389,9 @@ impl Sessions {
         gone.dedup();
         for gone in &gone {
             self.forget_session(gone);
-            self.bot.forget_session(gone);
+            for bot in self.bots.all() {
+                bot.forget_session(gone);
+            }
         }
         self.to_clear.notify_one();
         tracing::info!(session = %id, child_sessions = child_sessions.len(), "deleted session");
@@ -780,6 +790,7 @@ impl LoadedSession {
         self.jobs.set_title(&self.job, &title);
         self.feed
             .publish([wire::SessionEvent::TitleChanged { title }]);
+        super::marks::lists_changed();
     }
 
     /// Has the session's job show as `prompt`'s placeholder

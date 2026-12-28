@@ -72,11 +72,10 @@ fn credentials(available: &[&str]) -> MemoryCredentialStore {
     store
 }
 
-// Covers: delegated children keep questionnaire (all tools or an explicit
-// allowlist) only when the host offers it, listing it without a bridge or
-// listing a browser the host lacks is not fatal, recursive tools (including workflow, whose nodes are agents) are
-// dropped rather than fatal, and workflow agents
-// lose orchestration and questionnaire.
+// Covers: an agent that lists tools its session can't have still opens, with
+// the rest; delegated children keep questionnaire only when the host offers it
+// and never get recursive tools (including workflow, whose nodes are agents);
+// and workflow agents lose orchestration and what needs a person or a later turn.
 // Owner: delegated and workflow agent binding.
 #[test]
 fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
@@ -111,11 +110,18 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
             &["read_file"][..],
         ),
         (
-            "delegated allowlist omits an unoffered browser",
-            AgentRole::Delegated,
-            allow(&["read_file", "browser"]),
+            "an agent that lists `agent` opens without subagents",
+            AgentRole::DaemonRoot,
+            allow(&["read_file", "agent", "browser"]),
             capability_set(&["read_file", "write"]),
             &["read_file"][..],
+        ),
+        (
+            "an agent with a list opens without tools",
+            AgentRole::AutomationRoot,
+            allow(&["read_file", "shell"]),
+            AgentCapabilities::default(),
+            &[][..],
         ),
         (
             "delegated allowlist omits recursive tools",
@@ -125,7 +131,7 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
             &["read_file"][..],
         ),
         (
-            "workflow drops orchestration and questionnaire",
+            "workflow drops orchestration and what needs a person",
             AgentRole::Workflow,
             ToolPolicy::All,
             capability_set(&[
@@ -136,9 +142,11 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
                 "questionnaire",
                 "todo",
                 "rho",
+                "ui",
+                "browser",
                 "workflow",
             ]),
-            &["read_file", "write", "todo"][..],
+            &["read_file", "write", "todo", "rho"][..],
         ),
     ];
     for (label, role, tools, available_tools, expected) in cases {
@@ -385,25 +393,6 @@ fn bind_keeps_web_search_ceiling_when_search_is_currently_off() {
         .rho_capabilities()
         .unwrap()
         .contains(&ToolCapability::WebSearch));
-}
-
-#[test]
-fn unavailable_explicit_tool_fails_before_execution() {
-    let error = AgentBinder::bind(
-        definition(ToolPolicy::Allow(
-            ["write".to_string()]
-                .into_iter()
-                .map(crate::agent::ToolCapability::parse)
-                .collect(),
-        )),
-        AgentInvocation {
-            role: AgentRole::AutomationRoot,
-            available_tools: capability_set(&["read_file"]),
-        },
-        &Config::with_test_model(),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("write"));
 }
 
 #[test]

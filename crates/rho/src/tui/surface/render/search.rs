@@ -329,10 +329,9 @@ impl Rows<'_> {
                 break;
             }
             block.append(self.between(&sequence, end));
-            block.append(row.closed.clone());
-            if let Some(content) = content {
-                block.append(content.clone());
-            }
+            let node = &self.list.rows[matches[end]].node;
+            let (closed, content) = (row.closed.clone(), content.cloned());
+            block.append(self.painter.with_content(node, closed, content));
             end += 1;
         }
         pad(&mut block, height);

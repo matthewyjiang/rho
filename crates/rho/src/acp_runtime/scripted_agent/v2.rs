@@ -43,6 +43,10 @@ pub(crate) struct V2Script {
     /// own mode.
     #[serde(default)]
     pub(crate) mode_after_set: Option<String>,
+    /// The slash commands `session/new` answers with, as claude-agent-acp
+    /// 0.114.0 does.
+    #[serde(default)]
+    pub(crate) commands: Vec<v2::AvailableCommand>,
     /// Advertise `session.mcp.acp`.
     #[serde(default)]
     pub(crate) mcp_over_acp: bool,
@@ -169,6 +173,7 @@ pub(super) async fn run(
         wants_sign_in,
     );
     let cancelled = RunCancellation::new();
+    let commands = script.commands;
     let sticky = script.sticky_config;
     let pages = script.config_pages;
     let mode_after_set = script.mode_after_set;
@@ -230,7 +235,11 @@ pub(super) async fn run(
                 // Before its answer, as an agent that reports the options it
                 // starts with does.
                 cx.send_notification(options_changed(&options))?;
-                responder.respond(v2::NewSessionResponse::new(SESSION).config_options(options))
+                responder.respond(
+                    v2::NewSessionResponse::new(SESSION)
+                        .config_options(options)
+                        .available_commands(commands.clone()),
+                )
             },
             agent_client_protocol::on_receive_request!(),
         )

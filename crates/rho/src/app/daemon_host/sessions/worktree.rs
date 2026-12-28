@@ -264,8 +264,6 @@ impl Sessions {
                 ),
             )
         };
-        // A checkout a daemon added back and died before it recorded so, or
-        // before a read removed it again. Removed first, unless something may lose by it.
         let resolved = crate::worktree::for_restore(&worktree, removed.git_dir.as_deref())
             .await
             .map_err(failed)?;
@@ -276,8 +274,12 @@ impl Sessions {
                 failed(WorktreeError::Io { path, error })
             })
         };
-        // What a read cut short left.
-        Self::end_directory_read(&record.workspace, &worktree.path);
+        // Also handles an empty directory left by an interrupted read.
+        let half = self.take_half_added(worktree, commit, removed.git_dir.as_deref(), allowed);
+        // To read, what is there will do.
+        if let (Err(error), Restore::Turns) = (half.await, purpose) {
+            return Err(failed(error));
+        }
         crate::worktree::forget_unstarted(worktree)
             .await
             .map_err(failed)?;
@@ -346,7 +348,7 @@ impl Sessions {
         }
     }
 
-    /// The workspaces `records`, every job, use now (see [`InUse`]).
+    /// The workspaces the jobs in `records` use now (see [`InUse`]).
     pub(in crate::app::daemon_host) fn worktrees_in_use(&self, records: &[JobRecord]) -> InUse {
         let loaded = self.loaded();
         InUse(
@@ -538,7 +540,7 @@ impl Sessions {
         if matches!(present, Ok(false)) {
             return None;
         }
-        let in_use = self.worktrees_in_use(&self.jobs.list());
+        let in_use = self.worktrees_in_use(&self.jobs.list_in(&worktree.path));
         let verdict = match present {
             Err(error) => failed(error),
             Ok(_) if in_use.holds(&worktree.path) => WorktreeVerdict::InUse,
@@ -736,7 +738,7 @@ impl Sessions {
             (None, Folder::Worktree(..) | Folder::Worktrees(_)) => {}
             (Some(_), _) | (None, Folder::Leftover) => return None,
         }
-        let records = self.jobs.list();
+        let records = self.jobs.list_in(path);
         if self.worktrees_in_use(&records).holds(path) {
             return Some(WorktreeVerdict::InUse);
         }

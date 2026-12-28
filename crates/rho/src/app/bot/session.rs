@@ -21,15 +21,17 @@ use super::{
     memory,
     post::{Place, Post, LONGEST},
     prompts,
-    record::{Ask, Level},
+    record::{Ask, Channel, Level},
     reminder::Reminder,
-    service::Bots,
+    service::{Bots, Refused},
     shown::cleaned,
     work::LONGEST_TASK,
 };
 use crate::{
+    app::pull_requests::PrId,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
+    worktree::is_whole_project,
 };
 
 /// The most messages of one turn.
@@ -60,6 +62,8 @@ struct Inner {
 pub(crate) enum Asker {
     /// Whoever wrote the @ it answers.
     At(Ask),
+    /// Whoever had a pull request watched, of whose news it tells them.
+    Watcher(Ask),
     /// The owner, who typed in Rho.
     Owner,
     /// Rho itself, or anyone else: it may read but not post.
@@ -70,10 +74,16 @@ pub(crate) enum Asker {
 impl Asker {
     fn ask(&self) -> Option<&Ask> {
         match self {
-            Self::At(ask) => Some(ask),
+            Self::At(ask) | Self::Watcher(ask) => Some(ask),
             Self::Owner | Self::Other => None,
         }
     }
+}
+
+/// A channel can name a project, but never a session.
+pub(crate) enum WorkTarget {
+    Project(String),
+    Lead,
 }
 
 /// The turn under way, or the last one.
@@ -126,21 +136,25 @@ impl Bots {
         }))
     }
 
+    /// The folders added for `channel`, whatever became of them.
+    fn shared_with(&self, channel: ChannelId) -> BTreeSet<PathBuf> {
+        let state = self.state();
+        let discord = state.record.discord().ok();
+        discord
+            .and_then(|discord| Some(discord.channels.get(&channel)?.can_read.clone()))
+            .unwrap_or_default()
+    }
+
     /// The folders `channel` may read now, its own first.
     fn folders(&self, channel: ChannelId) -> Vec<PathBuf> {
         let own = self.folder(channel);
         let own_is_real = crate::paths::canonicalize(&own).is_ok_and(|real| real == own);
-        let can_read = {
-            let state = self.state();
-            let discord = state.record.discord().ok();
-            discord.and_then(|discord| Some(discord.channels.get(&channel)?.can_read.clone()))
-        };
         // One that is gone, or leads elsewhere by now, is not what a person
         // allowed.
         let still = |folder: &PathBuf| {
             folders::readable(folder, &self.0.rho_home).is_ok_and(|real| real == *folder)
         };
-        let can_read = can_read.into_iter().flatten().filter(still);
+        let can_read = self.shared_with(channel).into_iter().filter(still);
         own_is_real
             .then_some(own)
             .into_iter()
@@ -243,6 +257,51 @@ impl ChannelSession {
         }))
     }
 
+    /// Whether what waits in its channel came before a message sent at
+    /// `sent_ms`, whose turn then waits for that.
+    pub(crate) fn goes_before(&self, sent_ms: u64) -> bool {
+        let since = self.0.bots.waits_since(self.0.channel);
+        since.is_some_and(|since| since <= sent_ms) && self.is_current()
+    }
+
+    /// The folders its channel may read that are a Git project each, whose
+    /// pull requests it may read too. A part of a project isn't one: its pull
+    /// requests tell of the rest.
+    pub(crate) async fn projects(&self) -> Vec<PathBuf> {
+        if !self.is_current() {
+            return Vec::new();
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        let (bots, channel) = (bots.clone(), *channel);
+        // One on a dead share holds this up.
+        let folders = tokio::task::spawn_blocking(move || bots.folders(channel)).await;
+        let mut projects = Vec::new();
+        for folder in folders.unwrap_or_default() {
+            if is_whole_project(&folder).await {
+                projects.push(folder);
+            }
+        }
+        projects
+    }
+
+    /// Whose turn it is, to be told of a pull request it watches from now on.
+    pub(crate) fn watcher(&self) -> Result<Ask, String> {
+        let asker = self.turn().asker.clone();
+        let ask = asker.ask().cloned();
+        ask.ok_or("Only someone who @s you in the channel can have you watch one.".to_owned())
+    }
+
+    /// News of `pr` is told to `watcher` from now on.
+    pub(crate) fn watch(&self, watcher: &Ask, pr: PrId) -> Result<(), String> {
+        let watched = self.0.bots.watch(self.0.channel, watcher, pr);
+        watched.map_err(why_not)
+    }
+
+    /// News of `pr` is told to nobody here any more.
+    pub(crate) fn unwatch(&self, pr: &PrId) {
+        self.0.bots.unwatch(self.0.channel, pr);
+    }
+
     /// Whether it is the one that answers in its channel, which another may
     /// be by now.
     pub(crate) fn is_current(&self) -> bool {
@@ -251,6 +310,12 @@ impl ChannelSession {
         discord
             .and_then(|discord| discord.channels.get(&self.0.channel)?.talk.as_ref())
             .is_some_and(|talk| talk.session == self.0.session.as_str())
+    }
+
+    /// Its bot's Rho chat, as it is now, which it may look up while it is the
+    /// one that answers in its channel.
+    pub(crate) fn rho_chat(&self) -> Option<String> {
+        self.is_current().then(|| self.0.bots.chat().ok())??
     }
 
     /// A turn that `asker` asked for begins.
@@ -280,6 +345,12 @@ impl ChannelSession {
         due.then(|| {
             "[Rho] The person who @ed you has no answer yet, and nobody in the channel sees what you write here. Answer with message_channel, or react if no words are needed.".to_owned()
         })
+    }
+
+    /// The model was given the [`Self::reminder`].
+    pub(super) fn reminded(&self) {
+        let tally = &self.0.bots.0.reminded.channels;
+        self.turn().reminder.given(tally, "channel");
     }
 
     /// Whether the turn sent something, or has its owner asked for work.
@@ -351,9 +422,10 @@ impl ChannelSession {
         let ask = asker.ask();
         let api = bots.api().await.map_err(not_sent)?;
         let place = ask.and_then(|ask| ask.thread).unwrap_or(*channel);
+        let mut addressed = text.to_owned();
         let called = match mention {
             [] => BTreeMap::new(),
-            mention => self.named(&api, place, mention).await?,
+            mention => self.named(&api, place, mention, &mut addressed).await?,
         };
         let bots_called: Vec<_> = called
             .iter()
@@ -372,11 +444,12 @@ impl ChannelSession {
             turn.called.extend(&bots_called);
             turn.posts == 1
         };
-        let post = Post::new(
-            text,
+        let mut post = Post::new(
+            &addressed,
             called.into_keys().collect(),
             format!("{:024x}", rand::random::<u128>() >> 32),
         );
+        post.whole = post.whole.map(|_| text.to_owned());
         let place = Place {
             channel: place,
             reply_to: ask.filter(|_| first).map(|ask| ask.message),
@@ -402,9 +475,12 @@ impl ChannelSession {
         Ok(format!("Posted{whole}. This turn can post {left} more."))
     }
 
-    /// Asks for `task` to be done in `folder`, for the account that @ed the
-    /// bot. Says what came of it, for the model.
-    pub(crate) async fn start_work(&self, folder: &str, task: &str) -> Result<String, String> {
+    /// Proposes exactly one task to the owner for the current @.
+    pub(crate) async fn start_work(
+        &self,
+        target: WorkTarget,
+        task: &str,
+    ) -> Result<String, String> {
         let task = task.trim();
         match task.chars().count() {
             0 => return Err("The task is empty.".to_owned()),
@@ -419,11 +495,48 @@ impl ChannelSession {
         self.may_post(&asker)?;
         let Inner { bots, channel, .. } = &*self.0;
         let ask = asker.ask().ok_or("Nobody asked for work in this turn.")?;
-        bots.want_work(*channel, ask, folder.trim(), task)
+        let folder = match target {
+            WorkTarget::Lead => {
+                let required = bots
+                    .propose(*channel, ask, /*project*/ None, task)
+                    .map_err(not_asked_for)?;
+                self.turn().wants_work = true;
+                if !required {
+                    return Ok("Message requested. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
+                }
+                return Ok("Your owner will be asked in your Rho chat when this turn ends. Say only that approval is pending. Rho posts whether it was delivered, and you are told if the lead replies.".to_owned());
+            }
+            WorkTarget::Project(folder) => folder,
+        };
+        let required = bots
+            .want_work(*channel, ask, folder.trim(), task)
             .await
-            .map_err(|why| format!("Not asked for: {why}."))?;
+            .map_err(not_asked_for)?;
         self.turn().wants_work = true;
+        if !required {
+            return Ok("Requested work. Tell the channel it is pending.".to_owned());
+        }
         Ok("Your owner is asked once this turn ends. Say here that you're asking them; Rho posts their answer.".to_owned())
+    }
+
+    /// The work it had started whose end it wasn't told yet, for the model.
+    pub(crate) fn open_work(&self) -> Result<String, String> {
+        if !self.is_current() {
+            return Err("This session no longer answers in the channel.".to_owned());
+        }
+        let Inner { bots, channel, .. } = &*self.0;
+        bots.open_work(*channel).map_err(why_not)
+    }
+
+    /// Has the work of `session` stopped, for the @ it answers.
+    pub(crate) fn stop_work(&self, session: &str) -> Result<String, String> {
+        let asker = self.turn().asker.clone();
+        self.may_post(&asker)?;
+        let ask = asker.ask().ok_or("Nobody asked for this in this turn.")?;
+        let Inner { bots, channel, .. } = &*self.0;
+        let stopped = bots.stop_work(*channel, ask, session.trim());
+        stopped.map_err(|why| format!("Not stopped: {}.", why_not(why)))?;
+        Ok("It is being stopped, and you are told once it has. If it had started workflows or other sessions, those go on: say so, and don't say that everything stopped.".to_owned())
     }
 
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
@@ -471,6 +584,42 @@ impl ChannelSession {
         sent.map_err(not_sent)
     }
 
+    /// Whether the turn under way may use the web: only here is that decided,
+    /// for what its model is offered and for each call.
+    pub(crate) fn may_browse(&self) -> bool {
+        self.may(|channel| channel.web_access)
+    }
+
+    /// Whether the turn under way may run commands.
+    pub(crate) fn may_run_commands(&self) -> bool {
+        self.may(|channel| channel.shell_access)
+    }
+
+    /// Whether the channel's settings allow the turn under way what `allowed`
+    /// reads of them, and who it answers may still ask.
+    fn may(&self, allowed: impl FnOnce(&Channel) -> bool) -> bool {
+        let asker = self.turn().asker.clone();
+        let is_allowed = {
+            let state = self.0.bots.state();
+            let discord = state.record.discord().ok();
+            discord
+                .and_then(|discord| discord.channels.get(&self.0.channel))
+                .is_some_and(allowed)
+        };
+        is_allowed && self.may_post(&asker).is_ok()
+    }
+
+    /// The folders added for the channel whose projects a command gets now. It
+    /// looks them up on the disk.
+    pub(crate) fn command_folders(&self) -> Vec<PathBuf> {
+        let Inner { bots, channel, .. } = &*self.0;
+        let mut folders = bots.folders(*channel);
+        // The disk can take a while, and one may be taken back meanwhile.
+        let shared = bots.shared_with(*channel);
+        folders.retain(|folder| shared.contains(folder));
+        folders
+    }
+
     fn may_post(&self, asker: &Asker) -> Result<(), String> {
         if !self.is_current() {
             return Err("This session no longer answers in the channel.".to_owned());
@@ -479,7 +628,7 @@ impl ChannelSession {
             Asker::At(ask) if !self.0.bots.may_still_ask(self.0.channel, ask) => {
                 Err("The account that asked may not ask any more.".to_owned())
             }
-            Asker::At(_) | Asker::Owner => Ok(()),
+            Asker::At(_) | Asker::Watcher(_) | Asker::Owner => Ok(()),
             Asker::Other => Err("Nobody asked for this in the channel.".to_owned()),
         }
     }
@@ -491,6 +640,7 @@ impl ChannelSession {
         api: &Api,
         place: ChannelId,
         mention: &[String],
+        text: &mut String,
     ) -> Result<BTreeMap<AccountId, Someone>, String> {
         let writers = api.messages(place, /*before*/ None).await;
         let writers = writers.map_err(not_sent)?;
@@ -521,6 +671,7 @@ impl ChannelSession {
                 .collect()
         };
         let mut named = BTreeSet::new();
+        let mut placements = Vec::new();
         for asked in mention {
             let name = asked
                 .trim()
@@ -543,6 +694,7 @@ impl ChannelSession {
                     ));
                 }
             };
+            placements.push((name, id));
             named.insert(id);
         }
         // They would leave little of a long text.
@@ -554,6 +706,7 @@ impl ChannelSession {
         {
             return Err("Those are too many accounts for one message.".to_owned());
         }
+        *text = super::post::place_names(text, placements);
         Ok(known
             .into_iter()
             .filter(|(id, _)| named.contains(id))
@@ -566,6 +719,74 @@ fn not_sent(error: impl std::fmt::Display) -> String {
     format!("Not sent: {error}.")
 }
 
+/// Why nothing was asked for, for the channel's model, which may post it: only
+/// what is worded for a channel. The log has the rest, which can name a path
+/// of this machine.
+fn not_asked_for(why: Refused) -> String {
+    format!("Not asked for: {}.", why_not(why))
+}
+
+/// Why nothing came of what a channel's turn wants of work, for its model.
+fn why_not(why: Refused) -> String {
+    match why {
+        Refused::MayNotStart
+        | Refused::NoLead
+        | Refused::NotDirect
+        | Refused::NoOpenWork
+        | Refused::OnLinkedMachine
+        | Refused::AlreadyRequested
+        | Refused::TooManyOpen
+        | Refused::NotAdded
+        | Refused::Folder(_) => why.to_string(),
+        Refused::ApprovalChanged => {
+            "the owner's approval setting for work here changed meanwhile; it takes a new message"
+                .to_owned()
+        }
+        Refused::NoBot
+        | Refused::ChooseBot
+        | Refused::Creating
+        | Refused::UnknownBot
+        | Refused::ApplicationInUse
+        | Refused::NoName
+        | Refused::LongName(_)
+        | Refused::UnknownFace
+        | Refused::NotOnDiscord
+        | Refused::NotAToken
+        | Refused::BadToken
+        | Refused::Team
+        | Refused::AnotherBot(_)
+        | Refused::NotConnected
+        | Refused::Id(_)
+        | Refused::NotAChannel
+        | Refused::NoHistory
+        | Refused::Owner
+        | Refused::NoAccount
+        | Refused::NotADefaultMode
+        | Refused::LevelChanged
+        | Refused::OtherWork
+        | Refused::HadStopped
+        | Refused::NotAsked
+        | Refused::Deciding
+        | Refused::NotReadable
+        | Refused::UnknownLevel
+        | Refused::UnknownPart
+        | Refused::Removing(_)
+        | Refused::NotRemoved(_)
+        | Refused::FolderAway(_)
+        | Refused::Discord(_)
+        | Refused::TokenNotRead(_)
+        | Refused::NotSaved(_)
+        | Refused::Unreadable(_) => {
+            tracing::warn!(%why, "could not do what a channel wants of work");
+            "Rho could not do that now, and its log says why".to_owned()
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "session_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "projects_tests.rs"]
+mod projects_tests;

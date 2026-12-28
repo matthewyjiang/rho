@@ -1,9 +1,7 @@
-//! The service files `docs/daemon.md` has a user save for
-//! `rho mcp serve --http` and `rho daemon serve --http`, the processes that
-//! need a service: the daemon itself has no unit of its own, and no install
-//! method writes one. `rho doctor` reports them and `rho uninstall` removes
-//! them (#1666). On Windows the file is the task definition
-//! `rho daemon bridge setup` registers the bridge's scheduled task from.
+//! The files of the services that run rho: the one that keeps the daemon
+//! running, which rho writes, and those people saved for `rho mcp serve
+//! --http` and `rho daemon serve --http`, as the docs once had them do.
+//! `rho doctor` reports them and `rho uninstall` removes them (#1666).
 //!
 //! Finding them reads files only, so it also answers where no user service
 //! manager can be asked, as in an SSH login without a session bus. Each is
@@ -16,17 +14,17 @@ use std::{
 
 use super::platform;
 
-/// The systemd user unit `docs/daemon.md` has you save for `rho mcp serve --http`.
+/// The systemd user unit people save for `rho mcp serve --http`.
 pub(crate) const SYSTEMD_UNIT: &str = "rho-mcp.service";
-/// The systemd user unit `docs/daemon.md` has you save for `rho daemon serve --http`.
+/// The systemd user unit that keeps rho running, or runs the bridge alone.
 pub(crate) const DAEMON_HTTP_SYSTEMD_UNIT: &str = "rho-daemon-http.service";
 /// The launchd label of `rho mcp serve --http` on macOS.
 pub(crate) const LAUNCHD_LABEL: &str = "dev.rho.mcp";
-/// The launchd label of `rho daemon serve --http` on macOS.
+/// The same service's launchd label on macOS.
 pub(crate) const DAEMON_HTTP_LAUNCHD_LABEL: &str = "dev.rho.daemon-http";
 /// The Task Scheduler folder of rho's scheduled tasks on Windows.
 pub(crate) const TASK_FOLDER: &str = "\\rho\\";
-/// The name of the scheduled task of `rho daemon serve --http` on Windows,
+/// The same service's scheduled task on Windows,
 /// in [`TASK_FOLDER`].
 pub(crate) const DAEMON_HTTP_TASK: &str = "rho-daemon-http";
 
@@ -60,15 +58,19 @@ pub(crate) fn xml_escape(value: &str) -> String {
     escaped
 }
 
-/// Undoes [`xml_escape`], `&amp;` last so it makes no new escapes.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn xml_unescape(value: &str) -> String {
-    value
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+/// What [`xml_escape`] made `escaped` of.
+pub(crate) fn xml_unescape(escaped: &str) -> String {
+    [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&apos;", "'"),
+    ]
+    .iter()
+    .fold(escaped.to_owned(), |text, (from, to)| {
+        text.replace(from, to)
+    })
+    .replace("&amp;", "&")
 }
 
 /// What runs a saved service.
@@ -176,8 +178,7 @@ impl ServiceFiles {
         }
     }
 
-    /// The service of `rho daemon serve --http` under `manager`, saved or
-    /// not, as `rho daemon bridge setup` installs it.
+    /// The service that keeps rho running under `manager`, saved or not.
     pub(crate) fn daemon_http(
         manager: ServiceManager,
         home: &Path,

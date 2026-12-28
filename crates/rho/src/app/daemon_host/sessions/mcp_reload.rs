@@ -5,7 +5,7 @@
 
 use rho_protocol::{
     RpcError, SessionCapability, SessionMcpReloadAnswer, SessionMcpReloadOutcome,
-    SessionMcpReloadParams, SessionMcpStatus,
+    SessionMcpReloadParams,
 };
 
 use super::{inspect::not_loaded, Sessions};
@@ -46,11 +46,12 @@ impl Sessions {
         // Clients see where the servers ended up, the tools they brought
         // included, even when the runtime kept its old list.
         session.tool_sources_attached(runtime).await;
+        let config = self.mcp_config().await;
         let inventory = session
             .mcp
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .snapshot();
+            .snapshot(&config);
         Ok(SessionMcpReloadAnswer::new(outcome, inventory))
     }
 
@@ -69,13 +70,7 @@ impl Sessions {
                     .mcp
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .snapshot()
-                    .servers
-                    .iter()
-                    .any(|server| {
-                        server.server.identity == identity
-                            && server.server.status == SessionMcpStatus::NeedsLogin
-                    })
+                    .needs_login(identity)
             })
             .map(|session| session.id.clone())
             .collect();

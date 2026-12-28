@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{JobState, SessionId};
+use super::{JobState, PermissionMode, SessionId};
 
 /// List every trigger, and follow them: from then on the connection hears
 /// [`TRIGGERS_CHANGED`].
@@ -54,11 +54,23 @@ pub struct Trigger {
     /// not name [`super::DaemonFeature::TriggerDailyLimit`] ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_limit: Option<u32>,
+    /// The agent its new sessions run as; absent for the default one. Like
+    /// [`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a
+    /// save with either and another target is refused. A daemon that does not
+    /// name [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The mode its new sessions open in; absent for the one any new session
+    /// there gets. A save that names a [`TriggersSaveParams::session`] and a
+    /// mode more permissive than that session's is refused. A saved one that
+    /// the daemon does not know counts as the strictest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
 }
 
 impl Trigger {
-    /// A trigger that runs only by hand, with no check and the normal limit,
-    /// until those are set.
+    /// A trigger that runs only by hand, with no check, the normal limit, and
+    /// the default agent and mode, until those are set.
     pub fn new(name: impl Into<String>, prompt: impl Into<String>, target: TriggerTarget) -> Self {
         Self {
             name: name.into(),
@@ -68,6 +80,8 @@ impl Trigger {
             target,
             paused: false,
             daily_limit: None,
+            agent: None,
+            permission_mode: None,
         }
     }
 }
@@ -81,6 +95,17 @@ pub enum TriggerTime {
     Every { seconds: u64 },
     /// Once a day at this time of the machine's, as `09:00`.
     Daily { at: String },
+    /// One delivery at a given time or on the first nonempty successful check.
+    /// Requires [`super::DaemonFeature::TriggerOnce`].
+    Once {
+        /// Unix seconds. Without an interval this is the delivery time;
+        /// with one it is the first check. Omit to check at setup.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+        /// Required with a check, absent otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        every_seconds: Option<u64>,
+    },
     /// A kind a newer daemon sends.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
@@ -201,16 +226,28 @@ pub struct TriggerRun {
     /// How that session's last turn stands now:
     /// [`JobState::WaitingForInput`] while it waits for a person.
     pub state: JobState,
+    /// The permission mode its trigger's limit put that session in, while the
+    /// session waits there for a person to approve something: it is no more
+    /// permissive than the session whose agent added the trigger was. Absent
+    /// otherwise, as when the session waits for the answer to a question or a
+    /// person raised its mode, and from a daemon before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_limit: Option<PermissionMode>,
 }
 
 impl TriggerRun {
-    /// Builds it from each of its fields.
+    /// Builds it from each of its other fields, with no `mode_limit`.
+    ///
+    /// # Next major
+    ///
+    /// NEXT_MAJOR(rho-protocol): take `mode_limit` in TriggerRun::new.
     pub fn new(at: u64, due: Option<u64>, session: SessionId, state: JobState) -> Self {
         Self {
             at,
             due,
             session,
             state,
+            mode_limit: None,
         }
     }
 }

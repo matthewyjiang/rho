@@ -4,13 +4,15 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionNewQueried, SessionPromptQueried},
-    BotAsker, BotChannelName, BotWorkFor, Client, ContentBlock, DiscordMessage, ErrorCode,
-    MachineStarter, MessageOrigin, PromptAuthor, SessionAddress, SessionId, SessionNewParams,
-    SessionNewQuery, SessionPromptParams, SessionPromptQuery, SessionSetup,
+    methods::{BotLinkedFolderAsked, SessionNewQueried, SessionPromptQueried},
+    BotAsker, BotChannelName, BotLinkedFolderParams, BotLinkedFolderResponse, BotLinkedWork,
+    BotWorkFor, Client, ContentBlock, DiscordMessage, ErrorCode, MachineStarter, MessageOrigin,
+    PermissionMode, PromptAuthor, SessionAddress, SessionId, SessionNewParams, SessionNewQuery,
+    SessionPromptParams, SessionPromptQuery, SessionSetup,
 };
 
 use super::{
+    git_repo::init_repo,
     message_origins::replayed_user_messages,
     sessions::{settled_job, Sandbox},
     steer_retries::as_linked,
@@ -116,4 +118,55 @@ async fn only_the_link_that_started_a_session_marks_its_work_approved() {
         "daemon log:\n{}",
         there.isolated.daemon_log()
     );
+}
+
+// Covers: a question for work on a linked machine that names a mode the work
+// can't open in there, as Auto with no classifier or above what sessions open
+// in; or Supervised though Auto can run
+// Owner: a linked machine's calls (`mesh/linked_bot.rs`, `sessions/limit.rs`)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_linked_machine_says_the_mode_its_work_opens_in() {
+    let there = Sandbox::new();
+    let folder = there.workspace.canonicalize().unwrap();
+    init_repo(&folder);
+    let person = there.start_daemon("fixed").await;
+    let here = Sandbox::new();
+    let here_client = here.start_daemon("fixed").await;
+    let (_bridge, linked) = as_linked(&there, &person, &here, &here_client).await;
+    let here_id = here_client.daemon_identity().unwrap().id.clone();
+    let classifier = r#"[internal_agents.permission-classifier]
+provider = "xai"
+model = "grok-fixture"
+auth = "xai-oauth"
+"#;
+    for (opens_in, tables, runs_in) in [
+        ("bypass", classifier, PermissionMode::Auto),
+        ("bypass", "", PermissionMode::Supervised),
+        ("auto", "", PermissionMode::Supervised),
+        ("allow_edits", classifier, PermissionMode::Supervised),
+    ] {
+        there.set_config(opens_in, tables);
+        let asked = BotLinkedFolderParams::new(&folder);
+        let asked = linked.request::<BotLinkedFolderAsked>(&asked).await;
+        let BotLinkedFolderResponse::Allowed(allowed) = asked.unwrap() else {
+            panic!("the folder is refused");
+        };
+        assert_eq!(allowed.work, BotLinkedWork::Possible { mode: runs_in });
+        let mut new = SessionNewQuery::new(
+            SessionNewParams {
+                cwd: folder.clone(),
+                environment: Default::default(),
+                agent: None,
+                setup: SessionSetup::default(),
+                parent: None,
+                grant: None,
+                worktree: true,
+            },
+            /*runtime*/ None,
+        )
+        .started_by_machine(MachineStarter::new(here_id.clone(), /*via*/ None));
+        new.permission_mode = Some(runs_in);
+        let opened = linked.request::<SessionNewQueried>(&new).await.unwrap();
+        assert_eq!(opened.options.permission_mode.current, runs_in);
+    }
 }

@@ -1,9 +1,7 @@
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use pretty_assertions::assert_eq;
 
-use super::{LostBatch, LostEnd, LostInbox, LostKind, LostProcess};
+use super::{prompt_in, LostEnd, LostKind, LostProcess};
 use crate::tools::notification_format::MODEL_NOTIFICATION_BYTES;
 
 fn lost(id: &str, command: &str, end: LostEnd) -> LostProcess {
@@ -26,13 +24,13 @@ fn the_notice_tells_ended_processes_from_those_that_may_still_run() {
     let by_daemon = |second: u64| LostEnd::ByDaemon {
         at: Some(1_766_594_640 + second),
     };
-    let batch = LostBatch(vec![
+    let lost = [
         lost("p1", "build", by_daemon(0)),
         lost("p2", "watch", LostEnd::OutOfSight),
         lost("p3", "serve", by_daemon(1)),
         lost("p4", "check", LostEnd::Exited(Some(3))),
-    ]);
-    let prompt = batch.prompt_in(&Utc);
+    ];
+    let prompt = prompt_in(&lost.iter().collect::<Vec<_>>(), &Utc);
     // Each entry is a paragraph of labelled lines; the words between are not.
     let mut groups: Vec<Vec<&str>> = vec![vec![]];
     for paragraph in prompt.split("\n\n") {
@@ -76,9 +74,9 @@ fn a_long_notice_stays_in_its_budget_and_says_what_it_left_out() {
         let command = "x".repeat(bytes);
         let by_daemon = (0..ended).map(|_| LostEnd::ByDaemon { at: None });
         let ends = by_daemon.chain((0..out_of_sight).map(|_| LostEnd::OutOfSight));
-        let batch = LostBatch(ends.map(|end| lost("p", &command, end)).collect());
+        let lost: Vec<_> = ends.map(|end| lost("p", &command, end)).collect();
 
-        let prompt = batch.prompt_in(&Utc);
+        let prompt = prompt_in(&lost.iter().collect::<Vec<_>>(), &Utc);
 
         let named = prompt.matches("process_id: ").count();
         let left_out: usize = prompt
@@ -106,62 +104,5 @@ fn a_long_notice_stays_in_its_budget_and_says_what_it_left_out() {
             ),
             "{ended} ended, {out_of_sight} out of sight, {bytes} bytes each"
         );
-    }
-}
-
-// Covers: a lost task wakes only a session that may be woken; a lost
-// service, and a task whose results a client held for the next turn, wake
-// none; what a turn took and never read waits again, and what it read is
-// told once the conversation is saved with it, and once.
-// Owner: lost process inbox.
-#[test]
-fn a_lost_task_wakes_once_and_waits_until_a_turn_read_it() {
-    let task = || lost("p1", "build", LostEnd::OutOfSight);
-    let service = LostProcess {
-        kind: LostKind::Service,
-        ..task()
-    };
-    let held = LostProcess {
-        held: true,
-        ..task()
-    };
-    for (name, process, wakes) in [
-        ("task", task(), true),
-        ("service", service, false),
-        ("held task", held, false),
-    ] {
-        let told = Arc::new(Mutex::new(Vec::new()));
-        let inbox = LostInbox::new(vec![process.clone()], {
-            let told = Arc::clone(&told);
-            move |processes| told.lock().unwrap().extend_from_slice(processes)
-        });
-        let look = || {
-            let told = told.lock().unwrap().len();
-            (inbox.wakes(), inbox.has_any(), told)
-        };
-
-        let asleep = look();
-        inbox.set_may_wake(true);
-        let waiting = look();
-        let mut unread = inbox.take();
-        inbox.restore(&mut unread);
-        let restored = look();
-        inbox.commit(&mut inbox.take());
-        let read = look();
-        inbox.conversation_saved();
-        inbox.conversation_saved();
-
-        assert_eq!(
-            [asleep, waiting, restored, read, look()],
-            [
-                (false, true, 0),
-                (wakes, true, 0),
-                (wakes, true, 0),
-                (false, false, 0),
-                (false, false, 1)
-            ],
-            "{name}"
-        );
-        assert_eq!(*told.lock().unwrap(), [process], "{name}");
     }
 }

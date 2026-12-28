@@ -5,14 +5,11 @@ use reqwest::{RequestBuilder, Url};
 use crate::{
     auth::{
         credential_command::{credential_command, CommandAuth, IssuedCredential},
-        kimi_oauth::{refresh_kimi_tokens, KimiOAuthError},
         kimi_token::token_is_expiring,
         meta_token::{ensure_fresh, env_api_key},
         ollama_device::OllamaDeviceKey,
     },
-    credentials::{
-        load_kimi_tokens, load_meta_tokens, save_kimi_tokens, CredentialStore, KimiTokens,
-    },
+    credentials::{load_kimi_tokens, load_meta_tokens, CredentialStore, KimiTokens},
     model::ModelError,
     provider::{self, ProviderAuthKind},
 };
@@ -67,14 +64,7 @@ pub(super) async fn load(
                 _ => load_kimi_tokens(store)?.ok_or_else(missing)?,
             };
             if token_is_expiring(&tokens) {
-                let refresh_token = tokens.refresh_token.as_deref().ok_or_else(missing)?;
-                tokens = refresh_kimi_tokens(client, refresh_token)
-                    .await
-                    .map_err(|error| match error {
-                        KimiOAuthError::Unauthorized(_) => missing(),
-                        error => ModelError::InvalidResponse(error.to_string()),
-                    })?;
-                save_kimi_tokens(store, &tokens)?;
+                crate::auth::kimi_token::refresh_locked(client, store, &mut tokens).await?;
             }
             Ok(ModelRequestAuth::Bearer(tokens.access_token))
         }

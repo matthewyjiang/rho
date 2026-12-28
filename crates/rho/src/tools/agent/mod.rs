@@ -50,7 +50,7 @@ pub(crate) fn starts_subagent(name: &str) -> bool {
 
 pub use crate::app::subagent_manager::{SubagentManager, SubagentNotification, SubagentSnapshot};
 
-pub(crate) use super::agent_output::notification_prompt;
+pub(crate) use super::agent_output::{lost_results_prompt, notification_prompt};
 
 pub struct AgentTool {
     manager: SubagentManager,

@@ -76,7 +76,7 @@ impl Tool for WebSearch {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "web_search".into(),
-            description: "Search the web through the backend selected in user configuration. Returns a concise summary, stores snippets by default under a responseId, and stores full source pages only when includeContent succeeds. Use get_search_content with that responseId when you need stored snippets or source pages.".into(),
+            description: "Search the web through the backend selected in user configuration. Returns a concise summary, stores snippets by default under a responseId, and stores full source pages only when includeContent succeeds. Use get_search_content with that responseId, through codemode where it is not declared, when you need stored snippets or source pages.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -158,7 +158,7 @@ impl WebSearch {
             .await;
             match result {
                 Ok(search_items) if !search_items.is_empty() => {
-                    for (index, item) in search_items.into_iter().enumerate() {
+                    for item in search_items {
                         results.push(SearchResultView {
                             query: query.clone(),
                             title: item.title.clone(),
@@ -173,7 +173,7 @@ impl WebSearch {
                             search::item_content(&item, include_content).await;
                         summaries.push(format!(
                             "{}. [{}] {}{}",
-                            index + 1,
+                            items.len(),
                             item.title.as_deref().unwrap_or("result"),
                             item.url.as_deref().unwrap_or("no url"),
                             item.snippet

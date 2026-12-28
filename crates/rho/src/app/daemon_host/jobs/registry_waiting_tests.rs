@@ -294,6 +294,49 @@ fn a_client_that_sees_the_last_turn_end_during_the_next_is_no_one_back() {
     );
 }
 
+// Covers: a person's message that waits in the queue lets one more push go
+// as they send it, not again as its turn starts, when they may be long gone
+// Owner: job registry
+#[test]
+fn a_queued_message_counts_as_its_person_coming_back_once() {
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    let job = JobId::generate();
+    let session = rho_sdk::SessionId::new();
+    registry
+        .register(JobRecord::new_session(
+            job.clone(),
+            home.path().to_owned(),
+            session,
+        ))
+        .unwrap();
+    let show_and_push = |name| {
+        let grace = registry.set_waiting(&job, &named([name]), Found::New, Pushes::On);
+        registry.end_grace(&job, /*send*/ true);
+        let _ = registry.push_ended(&job, Reach::Device);
+        grace
+    };
+
+    let first = show_and_push("a");
+    registry.person_queued(&job);
+    let sent = show_and_push("b");
+    let starting = TurnRecord::starting(/*key*/ None);
+    let turn = TurnRecord {
+        prompted_by: Some(PromptedBy::Person),
+        waited_as: vec![starting.id.clone()],
+        ..starting
+    };
+    registry
+        .start_turn(&job, turn, CallerContext::ROOT)
+        .unwrap();
+    let started = show_and_push("c");
+
+    assert_eq!(
+        [first, sent, started],
+        [Grace::Began, Grace::Began, Grace::No]
+    );
+}
+
 // Covers: the job must not grow with every id an agent makes up, nor take
 // for new what waits now, and more items at once than it remembers must
 // settle rather than count as new in every turn

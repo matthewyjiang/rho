@@ -178,8 +178,9 @@ async fn no_conversation_undoes_the_note_of_another() {
     let put = |text: &str| json!({ "path": own, "content": text });
     let add = |after: &str, line: &str| json!({ "path": own, "old_string": after, "new_string": format!("{after}\n{line}") });
     std::fs::write(&own, "- one\n- two\n").unwrap();
-    let (one_host, one_seen) = tools_of(&one, &bots.folder(CHANNEL));
-    let (other_host, other_seen) = tools_of(&other, &bots.folder(OTHER));
+    let (one_host, one_seen) = tools_of(&one, /*pull_requests*/ None, &bots.folder(CHANNEL));
+    let (other_host, other_seen) =
+        tools_of(&other, /*pull_requests*/ None, &bots.folder(OTHER));
     one.host_prompt(&one_seen);
     other.host_prompt(&other_seen);
 

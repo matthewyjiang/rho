@@ -35,6 +35,7 @@
 
 mod activity;
 mod catalog;
+mod check;
 mod command;
 mod config;
 mod configured;
@@ -43,6 +44,7 @@ mod dispatch;
 mod entries;
 mod matcher;
 mod protocol;
+mod trigger_held;
 mod watch;
 
 use std::sync::Arc;
@@ -52,10 +54,9 @@ use crate::{
     workspace::{known_project_root, ProjectTrust, ProjectTrusts},
 };
 
-pub(crate) use catalog::{
-    check_project_hooks, check_user_hooks, project_hooks_path, user_hooks_path,
-};
+pub(crate) use catalog::{project_hooks_path, user_hooks_path};
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
+pub(crate) use check::HooksSave;
 pub use config::HookConfigError;
 pub(crate) use diagnostics::{
     HookActivityView, HookContractView, HookListedStatus, InvalidHooksFileView, MissingHookView,
@@ -63,7 +64,8 @@ pub(crate) use diagnostics::{
 pub use diagnostics::{HookInspector, HookReport, HookSnapshot};
 pub use dispatch::HookEngine;
 pub(crate) use dispatch::WorkflowNodeFinished;
-pub(crate) use entries::{apply_hook_changes, hook_entries, HookEditError};
+pub(crate) use entries::{apply_hook_changes, hook_entries, EditedHooks, HookEditError};
+pub(crate) use trigger_held::run_for_held_trigger;
 pub(crate) use watch::{Presence, Watch};
 
 /// Marker that tells a nested Rho it is running inside a hook program.
@@ -262,7 +264,7 @@ impl HookPorts {
     pub(crate) fn missing(self, catalog: &HookCatalog) -> Option<HookKind> {
         if catalog.has_blocking_hooks() && !self.blocking {
             Some(HookKind::Blocking)
-        } else if catalog.has_observational_hooks() && !self.observing {
+        } else if catalog.has_session_observers() && !self.observing {
             Some(HookKind::Observing)
         } else {
             None

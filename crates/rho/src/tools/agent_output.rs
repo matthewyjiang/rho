@@ -17,6 +17,8 @@ const SUMMARY_DETAIL_BYTES: usize = 256;
 const NOTIFICATION_HEADER: &str = "[agent notification]\n\nRun status:\n";
 const NOTIFICATION_FOOTER: &str = "\n\nAny omitted or truncated result details remain available through `agents list` or `agents status`.\n\nThis is an automated notification, not a user message. Fold the results into your ongoing work; use the agents tool for details.";
 
+const LOST_RESULTS_FOOTER: &str = "\n\nThese runs ended earlier, and Rho could not tell you until now. `agents` no longer knows them. The whole session of a run that names one is there: `sessions read` shows it, and `sessions prompt` follows it up. A result file holds the whole result of its run.\n\nThis is an automated notification, not a user message. Fold the results into your ongoing work.";
+
 #[derive(Clone, Copy)]
 pub(super) enum SnapshotFormat {
     Completion,
@@ -206,6 +208,40 @@ pub(super) fn format_snapshot(snapshot: &SubagentSnapshot, format: SnapshotForma
 /// Formats one bounded model notification. Run summaries take priority over
 /// result excerpts so a large result cannot hide the state of later runs.
 pub(super) fn format_notification(snapshots: &[&SubagentSnapshot]) -> String {
+    notification(
+        snapshots,
+        snapshots
+            .iter()
+            .map(|snapshot| completion_summary(snapshot).join("\n")),
+        |remaining| format!("... {remaining} run status section(s) omitted; use `agents status`"),
+        NOTIFICATION_FOOTER,
+    )
+}
+
+/// The results of runs whose manager is gone, as after a daemon's end or an
+/// idle unload, each with the line that says where all of it is.
+pub(crate) fn lost_results_prompt(results: &[(SubagentNotification, String)]) -> String {
+    let snapshots: Vec<_> = results.iter().map(|(result, _)| &result.snapshot).collect();
+    notification(
+        &snapshots,
+        results.iter().map(|(result, kept_in)| {
+            let mut lines = completion_summary(&result.snapshot);
+            lines.push(kept_in.clone());
+            lines.join("\n")
+        }),
+        |remaining| format!("... {remaining} run status section(s) omitted"),
+        LOST_RESULTS_FOOTER,
+    )
+}
+
+/// One bounded notification of `snapshots`: `summaries`, a line `omit` makes
+/// of how many there was no room for, their results, and `footer`.
+fn notification(
+    snapshots: &[&SubagentSnapshot],
+    summaries: impl IntoIterator<Item = String>,
+    omit: impl Fn(usize) -> String,
+    footer: &str,
+) -> String {
     let excerpts = snapshots
         .iter()
         .filter_map(|snapshot| {
@@ -219,11 +255,9 @@ pub(super) fn format_notification(snapshots: &[&SubagentSnapshot]) -> String {
         .collect();
     bounded_notification(
         NOTIFICATION_HEADER,
-        NOTIFICATION_FOOTER,
-        snapshots
-            .iter()
-            .map(|snapshot| completion_summary(snapshot).join("\n")),
-        |remaining| format!("... {remaining} run status section(s) omitted; use `agents status`"),
+        footer,
+        summaries,
+        omit,
         "\n\nResult excerpts:",
         excerpts,
     )

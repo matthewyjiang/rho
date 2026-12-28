@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.6.0...rho-browser-v0.7.0) (2026-12-26)
+
+
+### Features
+
+* **browser:** return from a tab that keeps moving, and note little text less often ([#3051](https://github.com/matthewyjiang/rho/issues/3051)) ([99ed237](https://github.com/matthewyjiang/rho/commit/99ed237851c4ad09ffae3ea0d7ca4c761f3e5982))
+
 ## [0.6.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.5.0...rho-browser-v0.6.0) (2026-12-25)
 
 

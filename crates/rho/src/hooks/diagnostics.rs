@@ -202,12 +202,12 @@ impl HookSnapshot {
     /// runtime.
     ///
     /// A hook the files define is active when the session runs it exactly
-    /// so; otherwise it is pending when a reload would load it, and needs a
-    /// reopen when the files define a kind of hook the session started
-    /// without (see [`HookPorts`]), which refuses the whole reload. One the
-    /// session runs that the files no longer define is stale, which is how
-    /// a hook its file has since turned off reads, beside the file's `off`
-    /// hook, until a reload. Files that may miss a blocking hook, which a
+    /// so, or when the daemon runs it rather than a session. Otherwise it is
+    /// pending when a reload would load it, and needs a reopen when the files
+    /// define a kind of hook the session started without (see [`HookPorts`]),
+    /// which refuses the whole reload. One the session runs that the files no
+    /// longer define is stale, which is how a hook its file has since turned
+    /// off reads, beside the file's `off` hook, until a reload. Files that may miss a blocking hook, which a
     /// reload refuses, are reported as `invalid` with the hooks the session
     /// runs. `missing` is what the session runs without. A session that runs
     /// the blocking hooks alone is not told of the others.
@@ -247,7 +247,7 @@ impl HookSnapshot {
         let would_run = that_run(&defined);
         let stale: Vec<ListedHook> = runs
             .iter()
-            .filter(|contract| !would_run.contains(contract))
+            .filter(|contract| contract.event.runs_in_a_session() && !would_run.contains(contract))
             .map(|contract| ListedHook {
                 contract: contract.clone(),
                 status: HookListedStatus::Stale,
@@ -259,6 +259,9 @@ impl HookSnapshot {
                 let status = match state {
                     HookState::Untrusted => HookListedStatus::Untrusted,
                     HookState::Off => HookListedStatus::Off,
+                    HookState::Runs if !contract.event.runs_in_a_session() => {
+                        HookListedStatus::Active
+                    }
                     HookState::Runs if runs.contains(&contract) => HookListedStatus::Active,
                     HookState::Runs if reloadable => HookListedStatus::Pending,
                     HookState::Runs => HookListedStatus::NeedsReopen,
@@ -516,6 +519,7 @@ fn wire_event(event: ConfiguredHookEvent) -> rho_protocol::HookEvent {
             WorkflowHookEventKind::Failed => Wire::WorkflowFailed,
             WorkflowHookEventKind::Cancelled => Wire::WorkflowCancelled,
         },
+        ConfiguredHookEvent::TriggerHeld => Wire::TriggerHeld,
     }
 }
 

@@ -1,6 +1,7 @@
 //! A talk with the machine's bot, in its private chat or as it goes on in a
-//! channel. The person sees what they and the others wrote, and what the bot
-//! sent with `message_channel`; its work shows only with the details.
+//! channel. The person sees what they and the others wrote, what the bot
+//! sent with `message_channel`, and its surfaces; its work shows only with the
+//! details.
 
 use std::{collections::HashMap, path::Path};
 
@@ -10,7 +11,7 @@ use rho_protocol::{
         NotificationTone, NotificationVisibility,
     },
     AnswerStop, MessageId, MessageOrigin, PastEnd, SessionEvent, SessionId, ToolCallId,
-    ToolCallUpdate, ToolStatus, TurnOutcome,
+    ToolCallUpdate, ToolContent, ToolStatus, TurnOutcome,
 };
 use serde_json::Value;
 
@@ -20,7 +21,7 @@ use super::{
 use crate::{
     app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
-    tools::message_channel::{REACT, TOOL_NAME},
+    tools::message_channel::{inline_parts, REACT, TOOL_NAME},
 };
 
 /// Something said in a talk by another than the person here.
@@ -35,7 +36,7 @@ pub(super) struct Said {
 pub(super) enum Speaker {
     /// The bot sent it, in Markdown.
     Bot,
-    /// The model wrote it in a turn that sent nothing.
+    /// The model wrote it in a turn that gave no answer.
     Unsent,
     /// The bot put this emoji on the message above it.
     Reaction,
@@ -84,13 +85,22 @@ impl SavedTalk {
     }
 }
 
+struct Pending {
+    said: Said,
+    linked: bool,
+}
+
 /// Reads a talk's events for what its person sees of them.
 pub(super) struct BotTalk {
     shown: SavedTalk,
     /// The `message_channel` and `react` calls under way, with what each says.
-    calls: HashMap<ToolCallId, Said>,
-    /// Whether the turn under way sent a message or a reaction.
+    calls: HashMap<ToolCallId, Pending>,
+    /// Whether the turn under way sent a message or a reaction here, or showed
+    /// a surface.
     sent: bool,
+    /// Whether it posted from the private chat in a channel, which is no
+    /// answer.
+    posted: bool,
     /// The last message the model wrote in the turn under way.
     wrote: Option<(MessageId, String)>,
 }
@@ -106,6 +116,7 @@ impl BotTalk {
             shown,
             calls: HashMap::new(),
             sent: false,
+            posted: false,
             wrote: None,
         }
     }
@@ -122,6 +133,11 @@ impl BotTalk {
     /// What `update` shows, if it is of a call that sends a message or a
     /// reaction: nothing until it is sent. One that failed is a call like any other.
     pub(super) fn call(&mut self, update: &ToolCallUpdate) -> Option<Vec<DaemonView>> {
+        // One that is deleted shows nothing.
+        self.sent |= update.content.iter().flatten().any(|item| {
+            matches!(item, ToolContent::Surface { messages, .. }
+                if messages.last().is_none_or(|last| last.get("deleteSurface").is_none()))
+        });
         let by = match update.title.as_deref() {
             Some(TOOL_NAME) => Some(Speaker::Bot),
             Some(REACT) => Some(Speaker::Reaction),
@@ -129,21 +145,41 @@ impl BotTalk {
         };
         if let Some(by) = by {
             let said = self.said(String::new(), by);
-            self.calls.entry(update.id.clone()).or_insert(said);
+            self.calls.entry(update.id.clone()).or_insert(Pending {
+                said,
+                linked: false,
+            });
         }
-        let said = self.calls.get_mut(&update.id)?;
+        let pending = self.calls.get_mut(&update.id)?;
         let input = |field| update.raw_input.as_ref()?.get(field);
+        pending.linked |= input("destination").is_some();
         let text = input("text").or_else(|| input("emoji"));
         if let Some(text) = text.and_then(Value::as_str) {
             let mention = input("mention").and_then(Value::as_array);
             let names = mention.into_iter().flatten().filter_map(Value::as_str);
-            let names = names.map(|name| format!("@{} ", name.trim_start_matches('@')));
-            said.text = names.chain([text.to_owned()]).collect();
+            let names = names.map(|name| name.trim().trim_start_matches('@'));
+            let listed = names.clone().map(|name| (name, name)).collect();
+            let mut inline = Vec::new();
+            inline_parts(text, listed, |_, name| inline.extend(name));
+            let names =
+                names.filter(|name| !inline.iter().any(|seen| seen.eq_ignore_ascii_case(name)));
+            let names = names.map(|name| format!("@{name} "));
+            pending.said.text = names.chain([text.to_owned()]).collect();
         }
         match update.status {
             Some(ToolStatus::Completed) => {
-                let said = self.calls.remove(&update.id)?;
-                self.sent = true;
+                let Pending { mut said, linked } = self.calls.remove(&update.id)?;
+                if linked {
+                    // Both live events and saved calls carry the receipt in
+                    // the result. Never manufacture a link from the proposal.
+                    let to = match update.content.as_deref() {
+                        Some([ToolContent::Text { text }]) => format!(": {text}"),
+                        _ => String::new(),
+                    };
+                    said.text = format!("Posted to Discord{to}\n{}", said.text);
+                }
+                self.posted |= linked;
+                self.sent |= !linked;
                 Some(vec![DaemonView::Said(said)])
             }
             Some(ToolStatus::Failed | ToolStatus::Cancelled) => {
@@ -154,9 +190,9 @@ impl BotTalk {
         }
     }
 
-    /// What says so if `event` ends a turn that answered and sent nothing: in
-    /// the chat with the model's last text, which in a channel only the
-    /// details show.
+    /// What says so if `event` ends a turn that answered and sent nothing here:
+    /// in the chat with the model's last text, which in a channel only the
+    /// details show. A post in a channel says enough of a turn without text.
     pub(super) fn unsent(&mut self, event: &SessionEvent) -> Option<DaemonView> {
         let mut whole = None;
         let answered = match event {
@@ -187,7 +223,8 @@ impl BotTalk {
         let wrote = whole.or(turn.wrote.map(|(_, text)| text));
         let wrote = wrote.filter(|_| turn.shown.channel.is_none());
         let wrote = wrote.unwrap_or_default();
-        (answered && !turn.sent).then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
+        let silent = answered && !turn.sent && !(turn.posted && wrote.is_empty());
+        silent.then(|| DaemonView::Said(self.said(wrote, Speaker::Unsent)))
     }
 
     fn said(&self, text: String, by: Speaker) -> Said {

@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-use super::auth::{refresh_codex_token_at, Auth};
+use super::auth::{renew_codex, Auth};
 use super::codex_request::codex_routing_hint;
 
 pub(crate) const DEFAULT_CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
@@ -145,13 +145,13 @@ async fn post_codex(
         move || {
             let auth = auth;
             async move {
-                let refreshed = refresh_codex_token_at(
-                    &client,
-                    refresh_store.as_ref(),
-                    &refresh_token,
+                let refreshed = renew_codex(
+                    client,
+                    refresh_store,
+                    refresh_token,
                     source,
-                    &previous,
-                    &refresh_url,
+                    previous,
+                    refresh_url,
                 )
                 .await?;
                 auth.remember_refreshed_codex_tokens(refreshed.clone());

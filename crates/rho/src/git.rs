@@ -22,7 +22,8 @@ pub(crate) use pointers::{
     read_small, same_device,
 };
 pub(crate) use process::{
-    did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES,
+    did_not_start, git_failure, long_output_within, output_within, NoOutput, Running,
+    UNTRACKED_FILES,
 };
 pub(crate) use prompts::{forbid_prompts, SshCommand, SSH_COMMAND_CONFIG, SSH_COMMAND_ENV};
 pub(crate) use reading::{entries, named, os_string, Contents, Reader, Whose};

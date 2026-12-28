@@ -25,13 +25,13 @@ use super::{
 use crate::{
     agent::{BOT_AGENT_ID, LEAD_AGENT_ID},
     app::{
-        bot::{Asker, BotSession, Bots, ChannelSession, Refused},
+        bot::{Asker, BotRegistry, BotSession, Bots, ChannelSession, Refused},
         session_runtime::SessionRuntime,
     },
     caller_context::CallerContext,
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
-    paths::{bot_place, BotPlace},
+    paths::{bot_address, bot_place, BotPlace, BotRoot},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
     workspace::{HooksSaid, ProjectTrust},
@@ -79,6 +79,17 @@ pub(super) fn quiet_lifetime(engine: &Engine) -> Option<Duration> {
 }
 
 impl LoadedSession {
+    /// Refuses every turn of a session of the bot whose place another took.
+    pub(super) fn check_bot_place(&self) -> Result<(), RpcError> {
+        match &self.bot {
+            Some(bot) if !bot.is_current() => Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "This session is no longer the bot's. It can only be read.",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// The session, if it answers in a channel of the bot, which limits it.
     pub(super) fn channel(&self) -> Option<&ChannelSession> {
         self.bot.as_ref()?.channel()
@@ -106,13 +117,16 @@ impl Opening {
     /// Where the session this opens talks, if it is the bot's. A subagent of
     /// the private chat works in the chat's folder and is none; whatever is
     /// in a channel's is held to what the channel may.
-    pub(super) fn bot_place(&self, rho_home: &Path) -> anyhow::Result<Option<BotPlace>> {
-        let place = bot_place(self.cwd(), rho_home);
+    pub(super) fn bot_address(
+        &self,
+        rho_home: &Path,
+    ) -> anyhow::Result<Option<(BotRoot, BotPlace)>> {
+        let place = bot_address(self.cwd(), rho_home);
         let is_subagent = match self {
             Self::Saved(stored) => stored.origin()? == Some(SessionOrigin::Subagent),
             Self::New { .. } | Self::Fork(_) => false,
         };
-        Ok(place.filter(|place| *place != BotPlace::Chat || !is_subagent))
+        Ok(place.filter(|(_, place)| *place != BotPlace::Chat || !is_subagent))
     }
 }
 
@@ -127,8 +141,8 @@ impl Sessions {
         Self::with_bot(jobs, rho_home, forges, bot)
     }
 
-    pub(in crate::app::daemon_host) fn bot(&self) -> &Bots {
-        &self.bot
+    pub(in crate::app::daemon_host) fn bots(&self) -> &BotRegistry {
+        &self.bots
     }
 
     /// Whether `folder` is the private chat's.
@@ -187,9 +201,17 @@ impl Sessions {
             };
             let session = wire::SessionId::new(session);
             match self.session(&session, &with, FirstTurn::Daemon).await {
-                // It was deleted, or had saved nothing as Rho stopped.
+                // It was deleted, or an earlier Rho never saved it.
                 Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {}
-                opened => return opened,
+                Ok(opened)
+                    if opened.bot.as_ref().is_some_and(|owner| {
+                        owner.owner().root() == bot.root() && owner.is_current()
+                    }) =>
+                {
+                    return Ok(opened)
+                }
+                Ok(_) => return Err(Refused::OtherWork.into()),
+                Err(error) => return Err(error),
             }
         }
         let folder = bot.folder_in(place);
@@ -207,16 +229,20 @@ impl Sessions {
         query.permission_mode = mode;
         query.unattended = presence == Presence::NobodyThere;
         // Boxed, as `open_new` is: opening keeps much on the stack.
-        let opened = Box::pin(self.open_new_for(query, Opener::Bot(place))).await?;
+        let opened = Box::pin(self.open_new_for(query, Opener::Bot(bot.root(), place))).await?;
         let id = parse_session(&opened.session)?;
         let session = self.loaded().get(&id).cloned().ok_or_else(stopping)?;
-        session.retitle(bot.title_in(place)?);
+        // The bot's record names it from now on, so it has to be found, also
+        // before anyone writes there.
+        let saved = session.choice.ensure_file();
+        saved.map_err(|error| Refused::NotSaved(format!("{error:#}")))?;
         bot.set_talks_in(place, &id)?;
+        self.name_bot_session(bot, place, opened.session).await;
         Ok(session)
     }
 
     /// Saves the title of `session`, the one in `place`, as that is called
-    /// now.
+    /// now, unless it has that title.
     pub(super) async fn name_bot_session(
         &self,
         bot: &Bots,
@@ -226,9 +252,12 @@ impl Sessions {
         let Ok(title) = bot.title_in(place) else {
             return;
         };
+        let loaded = parse_session(&session).ok();
+        let loaded = loaded.and_then(|id| self.loaded().get(&id).cloned());
+        if loaded.is_some_and(|loaded| loaded.feed.title().as_ref() == Some(&title)) {
+            return;
+        }
         if let Err(error) = self.rename(SessionRenameParams { session, title }).await {
-            // As of one that has saved nothing yet, whose next turn or
-            // opening names it.
             tracing::debug!(?place, %error, "could not name a session of the bot");
         }
     }
@@ -246,7 +275,43 @@ impl Sessions {
     /// Keeps the bot connected, its channels answered and what it asks
     /// open, and deletes what was removed of it, until the daemon starts stopping.
     pub(in crate::app::daemon_host) async fn run_bot(self: &Arc<Self>) {
-        let bot = &self.bot;
+        let mut changes = self.bots.subscribe();
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut running = std::collections::HashMap::new();
+        while !self.stopping.is_cancelled() {
+            let bots: std::collections::HashMap<_, _> = self
+                .bots
+                .all()
+                .into_iter()
+                .map(|bot| (bot.root(), bot))
+                .collect();
+            running.retain(|root, task: &mut tokio::task::AbortHandle| {
+                let present = bots.contains_key(root);
+                if !present {
+                    task.abort();
+                }
+                present && !task.is_finished()
+            });
+            for (root, bot) in bots {
+                running.entry(root).or_insert_with(|| {
+                    let sessions = Arc::clone(self);
+                    tasks.spawn(async move { sessions.serve_bot(&bot).await })
+                });
+            }
+            tokio::select! {
+                () = self.stopping.cancelled() => break,
+                _ = changes.changed() => {},
+                Some(result) = tasks.join_next() => {
+                    if let Some(error) = result.err().filter(|error| !error.is_cancelled()) {
+                        tracing::error!(%error, "bot services stopped");
+                    }
+                }
+            }
+        }
+        while tasks.join_next().await.is_some() {}
+    }
+
+    async fn serve_bot(self: &Arc<Self>, bot: &Bots) {
         tokio::join!(
             bot.run(self.stopping.cancelled()),
             self.answer_channels(bot),

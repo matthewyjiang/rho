@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use rho_protocol::{
-    methods::{ForgePullRequestAction, ForgeSource, ListedForge, PullRequestId},
+    methods::{
+        ForgePullRequestAction, ForgeSource, ListedForge, PullRequestArtifact, PullRequestId,
+    },
     ClientEnvironment, RpcError,
 };
 use tokio::time::Instant;
@@ -36,6 +38,10 @@ pub(crate) trait Forge: MachineForge + Send + Sync {
     fn adapter(self: Arc<Self>) -> Option<Arc<ExternalForge>> {
         None
     }
+
+    /// `plan` as the reads to make of it, each within what this provider can
+    /// answer in one. Nothing is dropped.
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan>;
 
     /// Asks `host`, such as `github.com`, what `plan` asks.
     fn read<'a>(
@@ -81,6 +87,15 @@ pub(crate) trait MachineForge {
         pr: &'a PullRequestId,
         limit: u64,
     ) -> BoxFuture<'a, Result<Option<Changes>, RpcError>>;
+
+    /// The artifacts of `pr`: none, for a provider without them.
+    fn artifacts<'a>(
+        &'a self,
+        _login: &'a ForgeLogin,
+        _pr: &'a PullRequestId,
+    ) -> BoxFuture<'a, Result<Vec<PullRequestArtifact>, RpcError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     fn list<'a>(
         &'a self,

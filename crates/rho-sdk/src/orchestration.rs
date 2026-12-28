@@ -55,7 +55,7 @@ use provider_cancellation::{
 use provider_request::{request_valid_response, ProviderRequestScope, RequestFailure};
 use run_hooks::RunHooks;
 pub(in crate::orchestration) use steering_control::{
-    accept_command as accept_non_tool_command, accepting_commands,
+    accept_command as accept_non_tool_command, accept_until_staged, accepting_commands,
     apply_staged as apply_staged_steering, apply_taken as apply_taken_steering, drain_commands,
     handle_outcome as handle_steering_outcome,
 };
@@ -578,32 +578,21 @@ async fn execute_turn_loop(
         }
 
         // Leave notices with the host if there is no provider step to consume them.
-        // The host may hold this checkpoint open while background work the turn
-        // waits for still runs, so steering is accepted meanwhile, and a steer it
-        // accepted takes one more step rather than being dropped.
         if step < runtime.max_steps.get() {
             let input_start = history.len();
-            let checkpoint = boundary_input::collect(
+            let collected = boundary_input::collect_before_completion(
                 &runtime,
                 &core,
                 &run_id,
-                crate::InputBoundary::BeforeCompletion,
                 &mut history,
-                &cancellation,
-                &events,
+                &mut control,
             );
-            match accepting_commands(control.commands, control.steering, checkpoint).await {
+            match collected.await {
                 Ok(Collected::Applied) => {
                     preserve_from = Some(input_start);
                     continue;
                 }
-                Ok(Collected::Empty | Collected::FinishAfterTool(_) | Collected::MayEnd) => {
-                    // A steer that arrived with the reply applies too.
-                    drain_commands(control.commands, control.steering);
-                    if control.steering.has_staged() {
-                        continue;
-                    }
-                }
+                Ok(Collected::Empty | Collected::FinishAfterTool(_) | Collected::MayEnd) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
                 }

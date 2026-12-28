@@ -3,7 +3,8 @@
 //!
 //! Each call goes to the session's [`PullRequestInbox`]; the daemon's PR
 //! service reads the pull requests and wakes the session. Only a daemon
-//! session gets an inbox, so only it gets these tools.
+//! session gets an inbox, so only it gets these tools, and it can start a
+//! watch only where the daemon wakes it ([`PullRequestInbox::may_watch`]).
 
 use std::{sync::Arc, time::Duration};
 
@@ -16,10 +17,13 @@ use rho_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::sdk_registry::{IdleDelivery, StaticToolBundle, ToolCaller};
-use crate::app::pull_requests::{
-    CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
-    PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
+use super::sdk_registry::{StaticToolBundle, ToolCaller};
+use crate::app::{
+    bot::ChannelSession,
+    pull_requests::{
+        CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
+        PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
+    },
 };
 
 /// The tool whose presence adds the pull request block to the system prompt.
@@ -69,7 +73,7 @@ impl Action {
                 "Link a pull request to this session without watching it, so clients show its \
                  state beside the session. rho marks the session done once every pull request \
                  linked to it has merged, so link only this session's own work. To be woken on \
-                 changes, call `watch_pull_request` instead."
+                 changes, call `watch_pull_request` instead, if you have it."
             }
             Self::Unlink => {
                 "Remove a pull request's link from this session, and its watch if it has one. \
@@ -129,20 +133,28 @@ impl Tool for PullRequestTool {
             let now = crate::app::pull_requests::unix_ms();
             let arguments = invocation.arguments();
             let text = match self.action {
-                Action::Watch => watched_text(
-                    &self
-                        .inbox
-                        .watch(target(arguments)?, now)
-                        .await
-                        .map_err(refused)?,
-                ),
-                Action::Unwatch => unwatched_text(
-                    &self
-                        .inbox
-                        .unwatch(target(arguments)?)
-                        .await
-                        .map_err(refused)?,
-                ),
+                Action::Watch => {
+                    let failed = |why| ToolError::new(ToolErrorKind::Execution, why);
+                    let channel = self.inbox.channel();
+                    let watcher = channel.map(ChannelSession::watcher).transpose();
+                    let watcher = watcher.map_err(failed)?;
+                    let watched = self.inbox.watch(target(arguments)?, now).await;
+                    let watched = watched.map_err(refused)?;
+                    if let (Some(channel), Some(watcher)) = (channel, watcher) {
+                        channel
+                            .watch(&watcher, watched.pr.clone())
+                            .map_err(failed)?;
+                    }
+                    watched_text(&watched)
+                }
+                Action::Unwatch => {
+                    let unwatched = self.inbox.unwatch(target(arguments)?).await;
+                    let unwatched = unwatched.map_err(refused)?;
+                    if let Some(channel) = self.inbox.channel() {
+                        channel.unwatch(&unwatched.pr);
+                    }
+                    unwatched_text(&unwatched)
+                }
                 Action::Link => linked_text(
                     &self
                         .inbox
@@ -168,21 +180,33 @@ impl Tool for PullRequestTool {
 pub(super) fn bundles(
     inbox: &PullRequestInbox,
     caller: ToolCaller,
+    max_output_bytes: usize,
 ) -> impl Iterator<Item = StaticToolBundle> {
-    // A watch's news needs a turn the daemon starts to deliver it.
-    let watch = match caller {
-        ToolCaller::RhoLoop | ToolCaller::ExternalAgent(IdleDelivery::WakeTurn) => {
-            Some(watch_bundle(inbox))
-        }
-        ToolCaller::ExternalAgent(IdleDelivery::NextPrompt) => None,
+    // A watch's news needs a turn the daemon starts to deliver it; without
+    // one, a session can still end a watch from when the daemon woke it.
+    let watch = if inbox.may_watch() {
+        watch_bundle(inbox)
+    } else {
+        StaticToolBundle::script_only(
+            tools(inbox, &[Action::Unwatch]),
+            "`unwatch_pull_request`: end an earlier watch of a pull request, which stays linked",
+        )
     };
-    watch.into_iter().chain([link_bundle(inbox)])
+    // External agents have no `codemode` to keep it out of their context.
+    let read = match caller {
+        ToolCaller::RhoLoop => Some(super::read_pull_request::bundle(
+            inbox.clone(),
+            max_output_bytes,
+        )),
+        ToolCaller::ExternalAgent(_) => None,
+    };
+    [watch, link_bundle(inbox)].into_iter().chain(read)
 }
 
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
 /// inbox, declared directly: an agent needs them as soon as it opens or
 /// pushes to a pull request.
-fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
+pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
     StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
 }
 
@@ -209,7 +233,7 @@ fn tools(inbox: &PullRequestInbox, actions: &[Action]) -> Vec<Arc<dyn Tool>> {
 }
 
 /// The `pull_request` argument, trimmed.
-fn target(arguments: &Value) -> Result<&str, ToolError> {
+pub(super) fn target(arguments: &Value) -> Result<&str, ToolError> {
     arguments
         .get("pull_request")
         .and_then(Value::as_str)
@@ -225,7 +249,7 @@ fn target(arguments: &Value) -> Result<&str, ToolError> {
 
 /// The tool error for a call the inbox refused. Its text names the cause,
 /// and a limit's text names the limit and the asked value.
-fn refused(error: PullRequestError) -> ToolError {
+pub(super) fn refused(error: PullRequestError) -> ToolError {
     let kind = match &error {
         PullRequestError::InvalidTarget(_) => ToolErrorKind::InvalidArguments,
         PullRequestError::AlreadyEnded { .. }
@@ -236,7 +260,8 @@ fn refused(error: PullRequestError) -> ToolError {
         | PullRequestError::TooManyWatches { .. }
         | PullRequestError::NotFound(_)
         | PullRequestError::Read(_)
-        | PullRequestError::Store(_) => ToolErrorKind::Execution,
+        | PullRequestError::Store(_)
+        | PullRequestError::NotShared(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, error.to_string())
 }

@@ -461,6 +461,8 @@ pub enum HostInputRefusal {
     Declined,
     /// The user dismissed the request without choosing.
     Dismissed,
+    /// No user was there to answer.
+    Unattended,
 }
 
 /// Structured host answers keyed by question ID, with their origin.

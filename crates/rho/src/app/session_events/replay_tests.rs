@@ -747,6 +747,35 @@ fn replay_closes_incomplete_calls_and_opens_orphan_results() {
     }
 }
 
+// Covers: a saved post is private unless its saved result confirms delivery.
+// Owner: session event replay
+#[test]
+fn only_delivered_posts_replay_their_text() {
+    let input = json!({"text": "private draft"});
+    for (result, delivered) in [
+        (ToolResult::interrupted("a"), false),
+        (ToolResult::failed("a", "denied"), false),
+        (ToolResult::succeeded("a", "done"), true),
+    ] {
+        let call = model::ToolCall::new("a".into(), "message_channel".into(), input.clone());
+        let events = replay_messages(&[
+            Message::Assistant(vec![model::ContentBlock::ToolCall(call)].into()),
+            Message::ToolResult(result.into()),
+        ]);
+        let mut shown = Vec::new();
+        for event in &events {
+            if let WireEvent::ToolCall(update) = event {
+                assert!(update.display.is_none());
+                if let Some(input) = &update.raw_input {
+                    shown.push((update.status, input));
+                }
+            }
+        }
+        let expected = delivered.then_some((Some(ToolStatus::Completed), &input));
+        assert_eq!(shown, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
 // Covers: a saved result shows how its call ended live: one a cancelled
 // turn interrupted `cancelled`, as live closed it; an interruption in a turn
 // that failed, or one a load or an earlier rho saved, and a real failure in

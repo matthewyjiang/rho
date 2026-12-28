@@ -212,6 +212,10 @@ impl TurnProvider {
         if !supports_persistent_reasoning(&built.provider.identity()) {
             return None;
         }
+        Some(Self::install(built))
+    }
+
+    fn install(built: &super::BuiltSession) -> Arc<Self> {
         let provider = Arc::new(Self {
             inner: built.provider.clone(),
             active: Mutex::default(),
@@ -220,7 +224,7 @@ impl TurnProvider {
             .session
             .replace_provider(provider.clone())
             .expect("a provider is bound only on an idle session");
-        Some(provider)
+        provider
     }
 }
 

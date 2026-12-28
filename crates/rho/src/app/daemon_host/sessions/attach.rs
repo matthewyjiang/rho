@@ -8,12 +8,13 @@ use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscripti
 
 use super::{
     attach_response,
+    feed::Attached,
     grant::{self, OpenWith},
     host_prompt,
     reopen::FirstTurn,
     restart_resume, setup,
     turn::TurnTask,
-    ResumeFrom, Sessions,
+    LoadedSession, ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -75,18 +76,21 @@ impl Sessions {
                             .surfaces()
                             .map(|surfaces| surfaces.viewer()),
                     };
-                    Ok((
-                        resumed,
-                        session.feed.attach_viewer(
-                            ResumeFrom {
-                                after: params.after.as_ref(),
-                                entry: after_entry.as_ref(),
-                                window,
-                                deferral: defer_tool_output,
-                            },
-                            viewer,
-                        ),
-                    ))
+                    let attached = session.feed.attach_viewer(
+                        ResumeFrom {
+                            after: params.after.as_ref(),
+                            entry: after_entry.as_ref(),
+                            window,
+                            deferral: defer_tool_output,
+                        },
+                        viewer,
+                    );
+                    // No client follows it once the daemon stops: the next
+                    // one tells.
+                    if !unattended && session.feed.followed() {
+                        self.queues.tell_set_aside(session);
+                    }
+                    Ok((resumed, attached))
                 },
             )
             .await?;
@@ -102,9 +106,22 @@ impl Sessions {
                 pull_requests: self.pull_requests.at_turn_end(),
             }
             .spawn_daemon(restart_resume::resume_turn());
+        } else {
+            // It waited while that turn might continue.
+            session.look_at_queue();
         }
-        let (answer, subscription) = attach_response(&session.workspace, attached);
-        let missing = session.environment.watch().reported();
-        Ok((answer.with_missing(missing), subscription))
+        Ok(session.attach_response(attached))
+    }
+}
+
+impl LoadedSession {
+    /// The answer to a client that follows the session from `attached`, by
+    /// an attach or an observe.
+    pub(super) fn attach_response(
+        &self,
+        attached: Attached,
+    ) -> (SessionAttachAnswer, Subscription) {
+        let missing = self.environment.watch().reported();
+        attach_response(&self.workspace, attached, missing)
     }
 }

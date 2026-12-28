@@ -106,25 +106,6 @@ fn is_a_message(event: &SessionEvent) -> bool {
     !matches!(&content[..], [ContentBlock::Text { text }] if text == IMPLEMENT_PLAN)
 }
 
-/// Whether `event` shows that a turn of the session began. The message a turn
-/// begins with may be gone from the replay of a very long one, which then holds
-/// others of these.
-fn is_of_a_turn(event: &SessionEvent) -> bool {
-    matches!(
-        event,
-        SessionEvent::UserMessage { .. }
-            | SessionEvent::AgentMessageChunk { .. }
-            | SessionEvent::ThoughtChunk { .. }
-            | SessionEvent::ToolCall(_)
-            | SessionEvent::Plan { .. }
-            | SessionEvent::ProviderRequest
-            | SessionEvent::Compaction { .. }
-            | SessionEvent::TurnEnded { .. }
-            | SessionEvent::PastTurnEnd { .. }
-            | SessionEvent::Unknown
-    )
-}
-
 /// An observation of one session, on its own connection.
 struct Attached {
     observer: Observer,
@@ -133,8 +114,6 @@ struct Attached {
     /// Whether an event read so far is a message its person wrote; only a
     /// linked machine's events tell.
     person_wrote: bool,
-    /// Whether an event read so far shows that a turn began.
-    has_begun: bool,
 }
 
 impl Attached {
@@ -178,7 +157,6 @@ impl Attached {
             session: session.clone(),
             response,
             person_wrote: false,
-            has_begun: false,
         })
     }
 
@@ -200,13 +178,11 @@ impl Attached {
                     ..
                 })) if params.session == self.session => {
                     self.person_wrote |= origin.is_none() && is_a_message(&params.event);
-                    self.has_begun |= is_of_a_turn(&params.event);
                     return Notice::Event(params.seq, params.event);
                 }
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
-                    self.has_begun |= is_of_a_turn(&params.event);
                     return Notice::Event(params.seq, params.event);
                 }
                 Some(DaemonNotification::SessionDetached(params))
@@ -236,9 +212,9 @@ impl Attached {
     }
 }
 
-/// The session's transcript as text: its saved turns, then the turn in
+/// The session's transcript: its saved turns, then the turn in
 /// progress.
-pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, ControlError> {
+pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<Transcript, ControlError> {
     let linked = matches!(via, Via::Link { .. });
     let reading = async {
         let mut attached = Attached::open(via, session, None).await?;
@@ -251,7 +227,7 @@ pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, 
             }
         }
         attached.detach().await;
-        Ok(transcript.text())
+        Ok(transcript)
     };
     if linked {
         unless_ending(reading).await
@@ -326,9 +302,6 @@ pub(crate) struct Look {
     pub(crate) at: WaitResult,
     /// Whether its person wrote in it past the cursor this look went on from.
     pub(crate) person_wrote: bool,
-    /// Whether it shows that a turn began past that cursor. A `queued` turn can
-    /// have begun: it waits for a slot again.
-    pub(crate) has_begun: bool,
     /// Another one than at an earlier look if that machine restarted since, or
     /// unloaded the session.
     pub(crate) stream: StreamId,
@@ -350,7 +323,6 @@ pub(crate) async fn look(
     let look = Look {
         at: follow.now(),
         person_wrote: follow.attached.person_wrote,
-        has_begun: follow.attached.has_begun,
         stream: follow.attached.response.stream.clone(),
     };
     follow.detach().await;

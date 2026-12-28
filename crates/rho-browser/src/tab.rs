@@ -32,7 +32,7 @@ mod early;
 mod journey;
 mod still_loading;
 
-use journey::{Ended, First, Goal, Journey, Stage};
+use journey::{Ended, First, Goal, Journey, Stage, MOST_PAGES};
 use still_loading::Noted;
 pub use still_loading::{StillLoading, Unfinished};
 
@@ -237,7 +237,8 @@ impl Tab {
     /// As [`Tab::load`], but if a page that is ready sends the tab on to
     /// another, the wait is for that one, within the same `limit`. If that is
     /// still loading by then, it is stopped, so that the page before can be
-    /// read; a refresh that is only due goes ahead.
+    /// read; a refresh that is only due goes ahead. A tab that
+    /// [keeps moving](Unfinished::KeepsMoving) is stopped before the limit.
     pub async fn load_and_follow(&self, url: &str, limit: Duration) -> Result<(), LoadError> {
         self.load_for(Goal::Last, url, limit).await
     }
@@ -361,6 +362,13 @@ impl Tab {
                 None => {}
                 Some(Ended::Arrived) => return Ok(Effect::Navigated),
                 Some(Ended::Stopped) => return Ok(Effect::Stopped),
+                Some(Ended::KeepsMoving) => {
+                    // As for any page on its way to another, but with more to say.
+                    noted.start(&journey.stage());
+                    noted.leave(Some(Unfinished::KeepsMoving { pages: MOST_PAGES }));
+                    let held = tokio::time::timeout(HOLD_LIMIT, self.hold(&mut events)).await;
+                    return held.unwrap_or(Ok(())).map(|()| Effect::Navigated);
+                }
                 Some(Ended::NextFailed { from, to, loader }) => {
                     noted.fail(LoadError::NextFailed {
                         from: from.clone(),
@@ -374,6 +382,40 @@ impl Tab {
                     return Err(LoadError::NextFailed { from, to, reason });
                 }
             }
+        }
+    }
+
+    /// Stops the tab, again each time it moves on within [`STILL`]: a page that
+    /// begins just as the stop comes is not stopped by it. Gives up after
+    /// [`MOST_STOPS`].
+    async fn hold(&self, events: &mut EventStream) -> Result<(), LoadError> {
+        for _ in 0..MOST_STOPS {
+            // A new navigation can queue after Chrome replies but before we resume.
+            while let Ok(Some(_)) = events.queued() {}
+            stop_loading(&self.page).await;
+            let moves = async {
+                loop {
+                    match events.recv().await {
+                        Ok(event) if self.is_moved_by(&event) => return Ok(()),
+                        Ok(_) => {}
+                        Err(end) => return Err(end),
+                    }
+                }
+            };
+            match tokio::time::timeout(STILL, moves).await {
+                Ok(Ok(())) => {}
+                Ok(Err(StreamEnd::Closed)) => return Err(LoadError::Closed),
+                Ok(Err(StreamEnd::Lagged)) | Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `event` says that the tab goes to another page.
+    fn is_moved_by(&self, event: &crate::Event) -> bool {
+        match event.parse::<FrameStartedNavigating>() {
+            Some(Ok(started)) => started.frame_id == self.frame && !started.is_within_document(),
+            _ => false,
         }
     }
 
@@ -540,15 +582,26 @@ impl Tab {
         std::mem::take(&mut *self.dialogs.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The tab's current title and URL.
+    /// The tab's current title and URL. The URL is empty for a tab that has
+    /// shown no page yet, such as one opened for a page that never answers.
     pub async fn info(&self) -> Result<TargetInfo, CdpError> {
-        Ok(self
+        let mut info = self
             .connection
             .call(&GetTargetInfo {
                 target_id: self.page.target_id().clone(),
             })
             .await?
-            .target_info)
+            .target_info;
+        // For some milliseconds after a new page is there, Chrome gives no URL
+        // for the tab, but its frame has one.
+        if info.url.is_empty() {
+            let tree = self.page.call(&GetFrameTree {});
+            if let Ok(Ok(mut tree)) = tokio::time::timeout(URL_LIMIT, tree).await {
+                let frame = tree.frame_tree.0.swap_remove(0);
+                info.url = frame.unreachable_url.unwrap_or(frame.url);
+            }
+        }
+        Ok(info)
     }
 
     /// Closes the tab.
@@ -652,10 +705,22 @@ impl Watch {
 /// whose scripts keep it busy for longer would not answer a read either.
 const ANSWER_LIMIT: Duration = Duration::from_secs(1);
 
+/// How long the page has to give the URL that Chrome does not give for the tab.
+/// Chrome gave it itself within 12 ms. Short, as a tab list asks tab after tab,
+/// and one that never showed a page may share a process that is busy for good.
+const URL_LIMIT: Duration = Duration::from_millis(100);
+
 /// How long stopping a load may take. `Page.stopLoading` answered within
 /// 2 ms while a navigation waited on a silent server; a page too busy to
 /// answer in 500 times that is left as it is.
 const STOP_LIMIT: Duration = Duration::from_secs(1);
+
+/// How often a tab that keeps moving is stopped, how long it must be still after
+/// a stop, and how long that may take in all. Of 60 such tabs, one stop left 56
+/// with a page that could be read; up to three, all 60, within 320 ms.
+const MOST_STOPS: usize = 5;
+const STILL: Duration = Duration::from_millis(100);
+const HOLD_LIMIT: Duration = Duration::from_secs(1);
 
 async fn stop_loading(page: &PageSession) {
     let _ = tokio::time::timeout(STOP_LIMIT, page.call(&StopLoading {})).await;
@@ -712,3 +777,7 @@ fn answer_dialogs(page: PageSession, dialogs: Arc<Mutex<Dialogs>>) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;

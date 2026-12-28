@@ -36,66 +36,82 @@ pub(in crate::tui) fn questionnaire_frame(
     keys: RequestKeys,
 ) -> QuestionnaireFrame {
     let width = width.max(1);
-    let form = form_frame(questionnaire, width, keys);
-    let Some(plan) = &questionnaire.plan else {
-        return form;
-    };
-    // The choices keep their rows, and the plan has the rest.
+    let mut lines = Vec::new();
+    let mut hits = Vec::new();
+    let packed = questionnaire.plan.is_some();
+    if !packed {
+        push_header_lines(&mut lines, questionnaire, width, keys);
+    }
+    if questionnaire.fields.len() > 1 {
+        push_tab_lines(&mut lines, &mut hits, questionnaire, width);
+        if !packed {
+            lines.push(Line::raw(""));
+        }
+    }
+    let field = questionnaire.active_field();
+    let question = questionnaire.active_question();
+    let number = question_number(questionnaire.active_index, questionnaire.fields.len());
+    push_hanging_text(
+        &mut lines,
+        "▸ ",
+        &format!("{number}{}", question.prompt()),
+        width,
+        Theme::input_prompt(),
+    );
+    let form = answer_frame(questionnaire, width, keys);
     let height = viewport_height.saturating_sub(REQUEST_FRAME_ROWS + form.lines.len());
-    let mut lines = plan.frame(width, height, keys);
+    if let Some(plan) = &questionnaire.plan {
+        let mut plan_lines = plan.frame(width, height.saturating_sub(lines.len()), keys);
+        for hit in &mut hits {
+            hit.lines = hit.lines.start + plan_lines.len()..hit.lines.end + plan_lines.len();
+        }
+        plan_lines.extend(lines);
+        lines = plan_lines;
+    } else if lines.len() > height {
+        let page = height.saturating_sub(1).max(1);
+        let start = field.prompt.start(lines.len(), page);
+        hits.retain_mut(|hit| {
+            if !(start..start + page).contains(&hit.lines.start) {
+                return false;
+            }
+            hit.lines = hit.lines.start - start..hit.lines.end - start;
+            true
+        });
+        lines = field.prompt.frame(&lines, page, width, keys);
+    } else {
+        field.prompt.clear();
+    }
     let rows = lines.len();
     lines.extend(form.lines);
+    hits.extend(form.hits.into_iter().map(|hit| ComposerHit {
+        lines: hit.lines.start + rows..hit.lines.end + rows,
+        ..hit
+    }));
     QuestionnaireFrame {
         lines,
         cursor: Position {
             y: form.cursor.y.saturating_add(rows as u16),
             ..form.cursor
         },
-        hits: form
-            .hits
-            .into_iter()
-            .map(|hit| ComposerHit {
-                lines: hit.lines.start + rows..hit.lines.end + rows,
-                ..hit
-            })
-            .collect(),
+        hits,
     }
 }
 
-/// The form's own rows, packed when a plan needs the room.
-fn form_frame(
+fn answer_frame(
     questionnaire: &QuestionnaireComposer,
     width: usize,
     keys: RequestKeys,
 ) -> QuestionnaireFrame {
     let packed = questionnaire.plan.is_some();
-    let questions = questionnaire.request.questions();
     let mut lines = Vec::new();
     let mut hits = Vec::new();
-
-    if !packed {
-        push_header_lines(&mut lines, questionnaire, width, keys);
-    }
-    if questions.len() > 1 {
-        push_tab_lines(&mut lines, &mut hits, questionnaire, width);
-        if !packed {
-            lines.push(Line::raw(""));
-        }
-    }
-
-    let active = questionnaire.active_index;
-    let cursor = push_active_question(
+    let cursor = push_choices(
         &mut lines,
         &mut hits,
-        ActiveQuestion {
-            question: &questions[active],
-            field: &questionnaire.fields[active],
-            index: active,
-            total: questions.len(),
-        },
+        questionnaire.active_question(),
+        questionnaire.active_field(),
         width,
     );
-
     if !packed {
         lines.push(Line::raw(""));
     }
@@ -242,34 +258,13 @@ fn tab_window(chip_widths: &[usize], active: usize, width: usize) -> (usize, usi
     (active, active + 1)
 }
 
-/// The question being answered.
-struct ActiveQuestion<'a> {
-    question: &'a HostQuestion,
-    field: &'a QuestionnaireFieldState,
-    index: usize,
-    total: usize,
-}
-
-fn push_active_question(
+fn push_choices(
     lines: &mut Vec<Line<'static>>,
     hits: &mut Vec<ComposerHit<QuestionnaireTarget>>,
-    active: ActiveQuestion<'_>,
+    question: &HostQuestion,
+    field: &QuestionnaireFieldState,
     width: usize,
 ) -> Position {
-    let ActiveQuestion {
-        question,
-        field,
-        index,
-        total,
-    } = active;
-    push_hanging_text(
-        lines,
-        "▸ ",
-        &format!("{}{}", question_number(index, total), question.prompt()),
-        width,
-        Theme::input_prompt(),
-    );
-
     let mut meta = Vec::new();
     if !question.is_required() {
         meta.push("optional".to_string());

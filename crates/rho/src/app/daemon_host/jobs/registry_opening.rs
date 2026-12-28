@@ -10,7 +10,7 @@ use super::{persist, prompted, starter::latest_session_jobs, JobRegistry, WorkLe
 use crate::{
     app::daemon_host::{
         jobs::{JobEvent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
-        sessions::SavedOpening,
+        sessions::{OpenedFor, SavedOpening},
     },
     permission::PermissionMode,
 };
@@ -26,6 +26,25 @@ impl JobRegistry {
         if record.opening.as_ref() != Some(&opening) {
             record.opening = Some(opening);
             persist(&self.store, record);
+        }
+    }
+
+    /// Records that job `id`'s session is that of a subagent of
+    /// `subagent_of`, if of any, where its record doesn't say so yet. Not a
+    /// transition.
+    pub(in crate::app::daemon_host) fn set_subagent_of(
+        &self,
+        id: &JobId,
+        subagent_of: Option<SessionId>,
+    ) {
+        let mut jobs = self.lock();
+        let Some(record) = jobs.get_mut(id) else {
+            return;
+        };
+        if record.subagent_of.is_none() && subagent_of.is_some() {
+            record.subagent_of = subagent_of;
+            persist(&self.store, record);
+            self.changed.notify_waiters();
         }
     }
 
@@ -53,12 +72,14 @@ impl JobRegistry {
     ) -> HashSet<SessionId> {
         let last: Vec<(SessionId, JobRecord)> = latest_session_jobs(&self.lock())
             .into_iter()
-            .filter(|(_, record)| SavedOpening::of_job(record).is_ok())
+            .filter(|(_, record)| SavedOpening::of_job(record, OpenedFor::DaemonTurn).is_ok())
             .map(|(session, record)| (session.clone(), record.clone()))
             .collect();
         // Off the lock: it may read each project's hooks file.
         last.into_iter()
-            .filter(|(_, record)| SavedOpening::of_job_under(record, hooks_setting).is_ok())
+            .filter(|(_, record)| {
+                SavedOpening::of_job_under(record, OpenedFor::DaemonTurn, hooks_setting).is_ok()
+            })
             .map(|(session, _)| session)
             .collect()
     }

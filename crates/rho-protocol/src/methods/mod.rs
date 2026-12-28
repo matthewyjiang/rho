@@ -51,7 +51,9 @@
 //! | [`SESSION_FORK`] | [`SessionForkParams`] | [`SessionForkResponse`] |
 //! | [`SESSION_PROMPT`] | [`SessionPromptQuery`]: [`SessionPromptParams`], with its sender beside it | [`SessionPromptResponse`] |
 //! | [`SESSION_PROMPT_SENT`] | [`SessionPromptSentParams`] | [`SessionPromptSentResponse`] |
-//! | [`SESSION_CANCEL`] | [`SessionCancelParams`] | [`SessionCancelResponse`] |
+//! | [`SESSION_QUEUE_READ`] | [`SessionQueueMessageParams`] | [`SessionQueueReadResponse`] |
+//! | [`SESSION_QUEUE_REMOVE`] | [`SessionQueueMessageParams`] | [`SessionQueueRemoveResponse`] |
+//! | [`SESSION_CANCEL`] | [`SessionCancelQuery`]: [`SessionCancelParams`], with the turn it is for beside it | [`SessionCancelResponse`] |
 //! | [`SESSION_STEER`] | [`SessionSteerQuery`]: [`SessionSteerParams`], with attachments and its sender beside it | [`SessionSteerResponse`] |
 //! | [`SESSION_UNSTEER`] | [`SessionUnsteerParams`] | [`SessionUnsteerResponse`] |
 //! | [`SESSION_ANSWER`] | [`SessionAnswerQuery`]: [`SessionAnswerParams`], with a push's fingerprint beside it | [`SessionAnswerResponse`] |
@@ -121,7 +123,13 @@
 //! | [`BOT_CHANNEL_OPEN`] | [`BotChannelParams`] | [`BotChannelOpenResponse`] |
 //! | [`BOT_CHANNEL_REMOVE`] | [`BotChannelParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_WRITERS`] | [`BotChannelParams`] | [`BotChannelWritersResponse`] |
+//! | [`BOT_CHANNEL_LEAD`] | [`BotChannelLeadParams`] | [`BotChannelLeadResponse`] |
 //! | [`BOT_CHANNEL_LEVEL`] | [`BotChannelLevelParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_WORK_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_POST_APPROVAL`] | [`BotChannelWorkApprovalParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_DEFAULT_MODE`] | [`BotChannelDefaultModeParams`] | [`BotChangeResponse`] |
+//! | [`BOT_CHANNEL_SHELL_ACCESS`] | [`BotChannelShellAccessParams`] | [`BotChannelShellAccessResponse`] |
+//! | [`BOT_CHANNEL_WEB_ACCESS`] | [`BotChannelWebAccessParams`] | [`BotChangeResponse`] |
 //! | [`BOT_CHANNEL_CAN_READ`] | [`BotChannelCanReadParams`] | [`BotChangeResponse`] |
 //! | [`BOT_LINKED_FOLDER`] | [`BotLinkedFolderParams`] | [`BotLinkedFolderResponse`] |
 //! | [`BOT_LINKED_READ`] | [`BotLinkedReadParams`] | [`BotLinkedReadResponse`] |
@@ -232,6 +240,7 @@
 //! | [`SHARED_CHANGED`] | [`SharedChangedParams`] |
 //! | [`MODEL_CHANGED`] | [`ModelList`] |
 //! | [`JOB_CHANGED`] | [`JobChangedParams`] |
+//! | [`REMOTE_SESSIONS_CHANGED`] | [`RemoteSessionsChangedParams`] |
 //! | [`TRIGGERS_CHANGED`] | [`TriggerList`] |
 //! | [`BOT_CHANGED`] | [`BotState`] |
 //! | [`DAEMON_STOPPING`] | [`DaemonStoppingParams`] |
@@ -253,6 +262,7 @@ mod auth;
 mod background;
 pub(crate) mod bot;
 pub(crate) mod bot_approval;
+pub(crate) mod bot_channel;
 pub(crate) mod bot_linked;
 mod browser;
 mod catalog;
@@ -261,6 +271,7 @@ mod compression;
 mod config;
 mod config_table;
 mod daemon;
+mod daemon_feature;
 mod daemon_stopping;
 mod daemon_update;
 mod device;
@@ -296,6 +307,7 @@ mod mcp_login;
 mod mcp_probe;
 mod mcp_secret;
 mod mcp_status;
+mod mcp_tool;
 mod mesh;
 mod mesh_grant_update;
 mod mesh_join;
@@ -315,11 +327,13 @@ mod providers;
 mod pull_request;
 mod pull_request_custom;
 mod pull_request_detail;
+mod queue;
 mod runtime;
 mod runtime_login;
 mod seen;
 mod session;
 mod session_address;
+mod session_cancel;
 mod session_commands;
 mod session_control;
 mod session_evidence;
@@ -348,6 +362,7 @@ pub use auth::*;
 pub use background::*;
 pub use bot::*;
 pub use bot_approval::*;
+pub use bot_channel::*;
 pub use bot_linked::*;
 pub use browser::*;
 pub use catalog::*;
@@ -356,6 +371,7 @@ pub use compression::*;
 pub use config::*;
 pub use config_table::*;
 pub use daemon::*;
+pub use daemon_feature::*;
 pub use daemon_stopping::*;
 pub use daemon_update::*;
 pub use device::*;
@@ -391,6 +407,7 @@ pub use mcp_login::*;
 pub use mcp_probe::*;
 pub use mcp_secret::*;
 pub use mcp_status::*;
+pub use mcp_tool::*;
 pub use mesh::*;
 pub use mesh_grant_update::*;
 pub use mesh_join::*;
@@ -410,11 +427,13 @@ pub use providers::*;
 pub use pull_request::*;
 pub use pull_request_custom::*;
 pub use pull_request_detail::*;
+pub use queue::*;
 pub use runtime::*;
 pub use runtime_login::*;
 pub use seen::*;
 pub use session::*;
 pub use session_address::*;
+pub use session_cancel::*;
 pub use session_commands::*;
 pub use session_control::*;
 pub use session_evidence::*;
@@ -448,6 +467,12 @@ pub trait Method {
     const NAME: &'static str;
     type Params: Serialize + DeserializeOwned + JsonSchema;
     type Result: Serialize + DeserializeOwned + JsonSchema;
+
+    /// A capability the sending connection must advertise before these params
+    /// are safe to send. Older daemons can silently ignore unknown fields.
+    fn required_feature(_params: &Self::Params) -> Option<DaemonFeature> {
+        None
+    }
 }
 
 /// A notification the daemon sends, typed like [`Method`].
@@ -485,7 +510,7 @@ macro_rules! protocol {
     (@wire $params:ty, $wire:ty) => { $wire };
     (
         methods {
-            $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)?,)+
+            $($method:ident = $method_name:ident: $params:ty $(as $params_wire:ty)? => $result:ty $(as $result_wire:ty)? $([$feature:ident if $p:ident => $condition:expr])?,)+
         }
         notifications {
             $($notification:ident = $notification_name:ident: $notification_params:ty $(as $notification_wire:ty)?,)+
@@ -499,6 +524,9 @@ macro_rules! protocol {
                 const NAME: &'static str = $method_name;
                 type Params = $params;
                 type Result = $result;
+                $(fn required_feature($p: &Self::Params) -> Option<DaemonFeature> {
+                    ($condition).then_some(DaemonFeature::$feature)
+                })?
             }
         )+
         $(
@@ -528,7 +556,7 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): add features, compression, host_info and a required identity to HelloResponse and remove HelloAnswer, HelloAnswered, Client::daemon_features, Client::host_info and Client::daemon_identity.
         // NEXT_MAJOR(rho-protocol): add compression, host_info, hooks_setting, bridge_device and bridge_peer to HelloParams and remove HelloQuery and HelloQueried.
         Hello = HELLO: HelloParams as HelloQuery => HelloResponse as HelloAnswer,
-        // NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+        // NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
         Status = DAEMON_STATUS: StatusParams => DaemonStatus as DaemonStatusAnswer,
         Stop = DAEMON_STOP: StopParams => StopResponse,
         Restart = DAEMON_RESTART: RestartParams => RestartResponse,
@@ -576,7 +604,10 @@ protocol! {
         // NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
         SessionPrompt = SESSION_PROMPT: SessionPromptParams as SessionPromptQuery => SessionPromptResponse as SessionPromptAnswer,
         SessionPromptSent = SESSION_PROMPT_SENT: SessionPromptSentParams => SessionPromptSentResponse,
-        SessionCancel = SESSION_CANCEL: SessionCancelParams => SessionCancelResponse,
+        SessionQueueRead = SESSION_QUEUE_READ: SessionQueueMessageParams => SessionQueueReadResponse,
+        SessionQueueRemove = SESSION_QUEUE_REMOVE: SessionQueueMessageParams => SessionQueueRemoveResponse,
+        // NEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.
+        SessionCancel = SESSION_CANCEL: SessionCancelParams as SessionCancelQuery => SessionCancelResponse,
         // NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
         SessionSteer = SESSION_STEER: SessionSteerParams as SessionSteerQuery => SessionSteerResponse,
         SessionUnsteer = SESSION_UNSTEER: SessionUnsteerParams => SessionUnsteerResponse,
@@ -599,7 +630,7 @@ protocol! {
         SessionDetach = SESSION_DETACH: SessionDetachParams => SessionDetachResponse,
         SessionConfigure = SESSION_CONFIGURE: SessionConfigureParams => SessionConfigureResponse,
         SessionStartedInherit = SESSION_STARTED_INHERIT: SessionStartedInheritParams => SessionStartedInheritResponse,
-        // NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+        // NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
         SessionMcp = SESSION_MCP: SessionMcpParams => SessionMcpInventory as SessionMcpInventoryAnswer,
         SessionMcpCatalogRead = SESSION_MCP_CATALOG: SessionMcpCatalogParams => SessionMcpCatalog,
         SessionMcpResourceRead = SESSION_MCP_RESOURCE: SessionMcpResourceParams => SessionMcpResourceResponse,
@@ -631,7 +662,7 @@ protocol! {
         SessionMarkMethod = SESSION_MARK: SessionMarkParams => SessionMarkResponse,
         SessionSeenMethod = SESSION_SEEN: SessionSeenParams => SessionSeenResponse,
         SessionDelete = SESSION_DELETE: SessionDeleteParams => SessionDeleteResponse,
-        // NEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.
+        // NEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.
         JobList = JOB_LIST: JobListParams as JobListQuery => JobListResponse,
         WorktreePrune = WORKTREE_PRUNE: WorktreePruneParams => WorktreePruneResponse,
         WorktreeList = WORKTREE_LIST: WorktreeListParams => WorktreeListResponse,
@@ -642,20 +673,46 @@ protocol! {
         TriggersPause = TRIGGERS_PAUSE: TriggersPauseParams => TriggersPauseResponse,
         TriggersRun = TRIGGERS_RUN: TriggersRunParams => TriggerRunAnswer,
         BotGet = BOT_GET: BotGetParams => BotState,
-        BotAdd = BOT_ADD: BotAddParams => BotState,
-        BotSet = BOT_SET: BotSetParams => BotSetResponse,
-        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse,
-        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState,
-        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval,
-        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse,
-        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse,
-        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse,
-        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse,
-        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse,
-        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse,
-        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse,
-        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse,
-        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse,
+        BotAdd = BOT_ADD: BotAddParams => BotState
+            [MultipleBots if p => p.additional],
+        BotSet = BOT_SET: BotSetParams => BotSetResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotOpen = BOT_OPEN: BotOpenParams => BotOpenResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotDiscordAdd = BOT_DISCORD_ADD: BotDiscordAddParams => BotState
+            [MultipleBots if p => p.bot_id.is_some() || p.create_only],
+        BotRemovalRead = BOT_REMOVAL: BotRemovalParams => BotRemoval
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotDiscordRemove = BOT_DISCORD_REMOVE: BotDiscordRemoveParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotRemove = BOT_REMOVE: BotRemoveParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannels = BOT_CHANNELS: BotChannelsParams => BotChannelsResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelAdd = BOT_CHANNEL_ADD: BotChannelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelOpen = BOT_CHANNEL_OPEN: BotChannelParams => BotChannelOpenResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelRemove = BOT_CHANNEL_REMOVE: BotChannelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelWriters = BOT_CHANNEL_WRITERS: BotChannelParams => BotChannelWritersResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelLead = BOT_CHANNEL_LEAD: BotChannelLeadParams => BotChannelLeadResponse
+            [MultipleBots if _params => true],
+        BotChannelSetWorkApproval = BOT_CHANNEL_WORK_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetPostApproval = BOT_CHANNEL_POST_APPROVAL: BotChannelWorkApprovalParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetDefaultMode = BOT_CHANNEL_DEFAULT_MODE: BotChannelDefaultModeParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetShellAccess = BOT_CHANNEL_SHELL_ACCESS: BotChannelShellAccessParams => BotChannelShellAccessResponse
+            [MultipleBots if _params => true],
+        BotChannelSetWebAccess = BOT_CHANNEL_WEB_ACCESS: BotChannelWebAccessParams => BotChangeResponse
+            [MultipleBots if _params => true],
+        BotChannelSetLevel = BOT_CHANNEL_LEVEL: BotChannelLevelParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
+        BotChannelCanRead = BOT_CHANNEL_CAN_READ: BotChannelCanReadParams => BotChangeResponse
+            [MultipleBots if p => p.bot_id.is_some()],
         BotLinkedFolderAsked = BOT_LINKED_FOLDER: BotLinkedFolderParams => BotLinkedFolderResponse,
         BotLinkedRead = BOT_LINKED_READ: BotLinkedReadParams => BotLinkedReadResponse,
         RuntimeList = RUNTIME_LIST: RuntimeListParams => RuntimeListResponse,
@@ -770,6 +827,8 @@ protocol! {
         ForgeList = FORGE_LIST: ForgeListParams => ForgeListResponse,
         ForgeAct = FORGE_ACT: ForgeActParams => ForgeActResponse,
         ForgeDiffMethod = FORGE_DIFF: ForgeDiffParams => ForgeDiff,
+        ForgeArtifacts = FORGE_ARTIFACTS: ForgeArtifactsParams => ForgeArtifactsResponse,
+        ForgeShow = FORGE_SHOW: ForgeShowParams => PullRequestDetail,
         ForgeStatus = FORGE_STATUS: ForgeStatusParams => GhStatus,
         ForgePullRequestAct = FORGE_PULL_REQUEST_ACT: ForgePullRequestActParams => ForgePullRequestActResponse,
         ForgeFetch = FORGE_FETCH: ForgeFetchParams => ForgeFetchResponse,
@@ -788,6 +847,7 @@ protocol! {
         SharedChangedNotification = SHARED_CHANGED: SharedChangedParams,
         ModelChangedNotification = MODEL_CHANGED: ModelList,
         JobChangedNotification = JOB_CHANGED: JobChangedParams,
+        RemoteSessionsChangedNotification = REMOTE_SESSIONS_CHANGED: RemoteSessionsChangedParams,
         TriggersChangedNotification = TRIGGERS_CHANGED: TriggerList,
         BotChangedNotification = BOT_CHANGED: BotState,
         DaemonStoppingNotification = DAEMON_STOPPING: DaemonStoppingParams,

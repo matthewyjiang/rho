@@ -25,7 +25,7 @@ use crate::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,
     clipboard::ClipboardDoctorReport,
-    config::{InternalAgentModelConfig, ModelKind},
+    config::{InternalAgentModelConfig, ModelKind, ProviderConfigs, RhoInternalAgentModel},
     devin_runtime::auth::{DevinProbeError, DevinStatus},
     herdr::HerdrReporter,
     kiro_runtime::auth::{KiroStatus, SignIn},
@@ -338,6 +338,41 @@ pub(crate) fn model_not_set_up_check() -> DoctorCheck {
         "not set up",
     )
     .with_hint("run `rho` and choose one, or set `[model] provider` and `model` in config.toml")
+}
+
+/// Warns when Auto's classifier has no credentials for the auth it runs on,
+/// which denies every request it reviews. Rho cannot tell whether a host
+/// needs a key, so a keyless run is only noted.
+pub(super) fn permission_classifier_check(
+    selection: &RhoInternalAgentModel,
+    providers: &ProviderConfigs,
+    store: &dyn CredentialStore,
+) -> DoctorCheck {
+    let _scope = providers.thread_scope();
+    let auth = selection.auth_for(providers, store);
+    let host = &selection.provider;
+    let reference = provider::model_reference(host, &selection.model);
+    let row = |status, summary| {
+        DoctorCheck::new(
+            DoctorCheckId::PermissionClassifier,
+            "Permission classifier",
+            status,
+            summary,
+        )
+    };
+    if auth == provider::KEYLESS_AUTH {
+        return row(DoctorStatus::Info, format!("{reference}, no key sent"))
+            .with_hint(format!("run /login {host} if it needs one"));
+    }
+    let label = provider::resolve_auth_mode(&auth).map_or(&*auth, |(_, mode)| mode.login_label);
+    match ProviderAuthentication::has_credentials(store, &auth) {
+        Ok(true) if !providers.awaits_config_login(&auth) => {
+            row(DoctorStatus::Ok, format!("{reference} using {label}"))
+        }
+        Ok(_) => row(DoctorStatus::Warn, format!("{reference}, {label} missing"))
+            .with_hint(format!("Auto denies what it reviews; run /login {host}")),
+        Err(_) => row(DoctorStatus::Fail, "store unreadable".into()),
+    }
 }
 
 /// Warns when the permission screen's entry asks a model as the wrong kind,

@@ -163,6 +163,9 @@ impl App {
             &ctx.live_history,
         );
         self.draw_panels(frame, surface);
+        if let Some((rect, hint)) = self.surface_hint(&ctx) {
+            frame.render_widget(Paragraph::new(hint), rect);
+        }
         if let Some(request) = ctx.request {
             self.draw_request_band(frame, surface.layout, &ctx.palette, request);
         }
@@ -483,21 +486,7 @@ impl App {
         if let Some(notice) = &self.history.copy_notice() {
             render_copy_notice(frame, area, notice, now);
         }
-        if let Some(overlay) = self.status_overlay.as_ref() {
-            let copy_offset = self
-                .history
-                .copy_notice()
-                .filter(|notice| notice.is_visible(now))
-                .map(|_| area.height.min(3))
-                .unwrap_or(0);
-            super::status_overlay::render_status_overlay(
-                frame,
-                area,
-                overlay,
-                now,
-                /*top_offset*/ copy_offset,
-            );
-        }
+        self.render_status_overlay(frame, area, now);
     }
 
     fn draw_cursor(&mut self, frame: &mut Frame<'_>, surface: DrawSurface<'_>) {

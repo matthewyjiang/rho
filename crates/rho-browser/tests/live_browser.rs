@@ -942,8 +942,10 @@ async fn the_proxy_does_the_only_lookup() {
 // Covers: a page that sends the tab on by script or refresh holding a wait to
 // its limit, or the page before the last being returned as the last; a next
 // page that is refused, or never answers, passing for one that loaded; any
-// address on the way escaping the browser's check; and a wait that ends by
-// stopping a page that is ready, so that its refresh never comes.
+// address on the way escaping the browser's check; a wait that ends by stopping
+// a page that is ready, so that its refresh never comes; a tab that never stops
+// moving held to the limit, or left with nothing to read; and a finished form
+// taken for a page with more to come, or one that shows progress for done.
 // Owner: tab, end to end
 #[tokio::test]
 #[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
@@ -985,6 +987,7 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
             ),
             "/callback" => "<script>onload = () => location.href = '/there'</script>".to_owned(),
             "/refresh" => "<meta http-equiv=refresh content='1;url=/there'>".to_owned(),
+            "/endless" => "Moment<script>location.reload()</script>".to_owned(),
             "/soon" => "<meta http-equiv=refresh content='5;url=/there'>".to_owned(),
             "/status" => "<meta http-equiv=refresh content='1;url=?again'>All well".to_owned(),
             "/to-metadata" => format!("<script>location.href = '{METADATA}'</script>"),
@@ -992,6 +995,19 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
                 format!("Here<script>onload = () => location.href = '{HANG}'</script>")
             }
             "/waits" => format!("Moment<script>fetch('{HANG}')</script>"),
+            // With its places for dialogs and messages, still empty.
+            "/form" => format!(
+                "<input><button>Log in</button><div></div><div role=status></div>\
+                 <script>fetch('{HANG}')</script>"
+            ),
+            "/progress" => format!(
+                "<button>Cancel</button><div role=progressbar>0 %</div>\
+                 <script>fetch('{HANG}')</script>"
+            ),
+            "/spinner" => format!(
+                "<style>@keyframes turn {{ to {{ rotate: 1turn }} }}</style><button>Cancel</button>\
+                 <p style='animation: turn 1s infinite'>o</p><script>fetch('{HANG}')</script>"
+            ),
             _ => "<p>text</p>".to_owned(),
         };
         format!(
@@ -1018,6 +1034,21 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
         ("/status", LIMIT, Ok(()), None, vec![]),
         (
             "/waits",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data.clone())),
+            vec![],
+        ),
+        ("/form", LIMIT, Ok(()), None, vec![]),
+        (
+            "/progress",
+            LIMIT,
+            Ok(()),
+            Some(Unfinished::LittleText(data.clone())),
+            vec![],
+        ),
+        (
+            "/spinner",
             LIMIT,
             Ok(()),
             Some(Unfinished::LittleText(data)),
@@ -1062,6 +1093,13 @@ async fn a_wait_goes_along_when_a_page_sends_the_tab_on() {
             .unwrap(),
         "Here"
     );
+    // Given up on, and still enough to be read.
+    let endless = tab.load_and_follow(&at("/endless"), LIMIT).await;
+    let moving = Unfinished::KeepsMoving { pages: 20 };
+    assert_eq!((endless, tab.take_unfinished()), (Ok(()), Some(moving)));
+    let page = within(tab.page_frame()).await.unwrap();
+    let text = within(page.evaluate("document.body.innerText.trim()")).await;
+    assert_eq!(text.unwrap(), "Moment");
     // Not followed, and not stopped at the limit either.
     let soon = Unfinished::GoesOn { to: at("/there") };
     let limit = Duration::from_secs(2);

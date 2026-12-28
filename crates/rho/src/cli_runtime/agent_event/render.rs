@@ -3,10 +3,12 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, Cost, Plan, PlanEntryStatus, SessionUpdate, StopReason, ToolCall, ToolCallId,
-    ToolCallStatus, ToolCallUpdate, UsageUpdate,
+    AvailableCommand, AvailableCommandInput, ContentBlock, Cost, Plan, PlanEntryStatus,
+    SessionUpdate, StopReason, ToolCall, ToolCallId, ToolCallStatus, ToolCallUpdate, UsageUpdate,
 };
-use rho_protocol::{display::ToolCardStatus, PlanEntry, PlanStatus};
+use rho_protocol::{
+    display::ToolCardStatus, CommandAudience, CommandKind, PlanEntry, PlanStatus, SessionCommand,
+};
 use rho_sdk::model::ContextUsage;
 
 use crate::{
@@ -339,9 +341,15 @@ impl EventRenderer {
                 ..StatusPatch::default()
             })],
             SessionUpdate::UsageUpdate(usage) => self.render_usage(usage),
-            SessionUpdate::AvailableCommandsUpdate(_)
-            | SessionUpdate::ConfigOptionUpdate(_)
-            | SessionUpdate::SessionInfoUpdate(_) => Vec::new(),
+            SessionUpdate::AvailableCommandsUpdate(update) => {
+                let commands = update.available_commands.into_iter();
+                vec![StreamEffect::Commands(
+                    commands.map(session_command).collect(),
+                )]
+            }
+            SessionUpdate::ConfigOptionUpdate(_) | SessionUpdate::SessionInfoUpdate(_) => {
+                Vec::new()
+            }
             _ => notice("acp: unhandled session update".into()),
         }
     }
@@ -556,6 +564,20 @@ fn ends(update: &ToolCallUpdate) -> bool {
         Some(ToolCallStatus::Pending | ToolCallStatus::InProgress) | None => false,
         // A status a newer protocol adds.
         Some(_) => false,
+    }
+}
+
+/// The agent's slash command as a session lists it.
+fn session_command(command: AvailableCommand) -> SessionCommand {
+    SessionCommand {
+        name: command.name,
+        kind: CommandKind::Slash,
+        description: command.description,
+        input_hint: match command.input {
+            Some(AvailableCommandInput::Unstructured(input)) => Some(input.hint),
+            _ => None,
+        },
+        audience: CommandAudience::Everyone,
     }
 }
 

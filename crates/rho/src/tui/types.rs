@@ -222,6 +222,10 @@ pub(super) enum StatusSource {
     #[default]
     Other,
     ToolSourcesLoading,
+    /// The session follows its restarted daemon again.
+    Reconnected,
+    /// It answers the key just pressed, and goes with the next one.
+    UntilNextKey,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -389,6 +393,17 @@ pub(super) struct CommandChoice {
     pub(in crate::tui) usage: String,
     pub(in crate::tui) description: String,
     pub(in crate::tui) kind: CommandChoiceKind,
+}
+
+impl CommandChoice {
+    /// The cells the usage needs to show its name whole, the part that tells
+    /// one row from another, with ` …` for an argument hint that is cut.
+    pub(super) fn name_width(&self) -> usize {
+        let name = self.name.trim_end();
+        let end = self.usage.find(name).map_or(0, |start| start + name.len());
+        let (name, hint) = self.usage.split_at(end);
+        super::display_width(name) + super::display_width(hint).min(2)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

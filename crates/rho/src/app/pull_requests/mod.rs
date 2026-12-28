@@ -17,9 +17,11 @@
 //! - [`interest`]: the leases clients take on what they list and show.
 //! - [`due`]: what a poll pass reads, from the state and the leases.
 //! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
+//! - [`line`]: who waits for a host, and the task that reads it in batches.
 //! - [`reader`]: the one door to the forges, a host at a time.
 //! - [`reads`]: what reads of the forge learned, and how it is kept.
 //! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
+//! - [`shared_read`]: a pull request as text for a model.
 //! - [`wire`]: a session's pull requests as `rho-protocol` sends them.
 //!
 //! Branch lookups and the parts of [`model::PrDetail`] no watch reads serve
@@ -28,6 +30,7 @@
 // The daemon resolves each session's checkout as a client asks.
 pub(crate) mod adapter;
 pub(crate) mod checkout;
+mod cli_forge;
 mod due;
 mod forge;
 mod gh;
@@ -35,6 +38,7 @@ mod gh_query;
 mod gitlab;
 mod inbox;
 mod interest;
+mod line;
 mod model;
 mod news;
 mod patch;
@@ -44,6 +48,7 @@ mod reads;
 mod record;
 mod registry;
 mod service;
+mod shared_read;
 mod state;
 mod store;
 mod target;
@@ -65,12 +70,13 @@ pub(crate) use self::{
     },
     interest::LISTED_LEASE,
     model::{Mergeable, PrId, PrState, Rollup, GITHUB},
+    news::updates as news_updates,
     patch::{quoted, Changes, Cut, Cutter},
     poller::WATCH_POLL,
     record::LinkOrigin,
     registry::{no_forge, ForgeRegistry, ReadForges, Served},
     service::{unix_ms, AllMerged, PullRequests, ShowRead, ShowTarget},
-    state::Gate,
+    state::{Gate, News},
     target::adapter_url as url_on_adapter,
 };
 #[cfg(test)]

@@ -16,6 +16,7 @@ fn asks(session: &str, requests: &[u64]) -> Calling {
             requests: requests.to_vec(),
             wait: UserWait::Approval,
         },
+        newest_at_ms: None,
     }
 }
 
@@ -29,7 +30,8 @@ fn failed(session: &str, ended_at_ms: u64) -> Calling {
 // Covers: of the TUIs that see one call, the first alone claims it; another
 // request of its session is another, though older; and a session that stopped
 // calling is forgotten, so the file stays small and request ids may start
-// over.
+// over. What waits on its surfaces is told once for each time one began to,
+// though the session did not call meanwhile, and its turn's end not besides.
 // Owner: the claims TUIs share
 #[test]
 fn one_tui_claims_a_call() {
@@ -39,9 +41,15 @@ fn one_tui_claims_a_call() {
     let both = [a.clone(), b.clone()];
     let returned = asks("a", &[3]);
     let (newer, ended, newest) = (asks("a", &[4, 5]), failed("a", 9), asks("a", &[6]));
+    let board = |newest_at_ms| Calling {
+        newest_at_ms: Some(newest_at_ms),
+        ..asks("b", &[])
+    };
+    let (waits, another) = (board(1), board(2));
+    let (also_ended, last_ended) = (failed("b", 8), failed("b", 9));
     // What is due, all that call, and what this claims.
     type Case<'a> = (&'a str, &'a [&'a Calling], &'a [Calling], &'a [&'a Calling]);
-    let claims: [Case; 8] = [
+    let claims: [Case; 12] = [
         ("first", &[&a], &both, &[&a]),
         ("another TUI, with one more", &[&a, &b], &both, &[&b]),
         ("a newer request", &[&newer], &both, &[&newer]),
@@ -50,6 +58,20 @@ fn one_tui_claims_a_call() {
         ("its turn's end", &[&ended], &both, &[&ended]),
         ("once b was seen", &[&newest], &both[..1], &[&newest]),
         ("b again", &[&b], &both, &[&b]),
+        (
+            "something waits on b, whose turn ended",
+            &[&waits, &also_ended],
+            &both,
+            &[&waits],
+        ),
+        ("once b was acted on", &[&newer], &both[..1], &[&newer]),
+        (
+            "it waits again after the turn",
+            &[&waits, &last_ended],
+            &both,
+            &[&last_ended],
+        ),
+        ("another waits on b", &[&another], &both, &[&another]),
     ];
     for (case, due, calling, claimed) in claims {
         let due: Vec<_> = due.iter().copied().cloned().collect();

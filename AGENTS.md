@@ -72,12 +72,6 @@ or review. That skill is the source of truth for:
 - where to put markers (API rustdoc / private comments / host docs)
 - inventory (`rg 'NEXT_MAJOR\('`) and major cutover
 
-Short defaults:
-
-- Code marker is required; a tracking issue alone is not enough.
-- Prefer construct/match helpers that cover every arm until major.
-- Do not mark cleanups that can land in a minor.
-
 ## Architecture and module boundaries
 
 - Separate generic infrastructure from feature policy. Rendering, transport, storage, parsing, and orchestration should consume explicit generic data rather than know individual commands, menus, providers, or features.
@@ -87,6 +81,7 @@ Short defaults:
 - If a file is subject to a custom legacy line budget, refactor cohesive behavior into appropriate modules to reduce the legacy file size. Do not satisfy the budget with formatting tricks, shortened names, compressed code, or other line-count workarounds.
 - Design reusable components around stable concepts rather than current UI text or provider names, so new features provide data instead of adding component conditionals.
 - A new daemon method, notification or session event needs a line in `scripts/protocol_in_terminal.txt` saying what the terminal does with it; CI checks. Change the line when the terminal changes.
+- Every session that runs Rho's own loop gets every tool that can work there. Don't leave out one that is rarely needed: hide it behind `tool_search` and `codemode` (`ContextExposure::Hidden`), where it costs almost no context. Leave a tool out only where it can't work, where the user chose the agent's tools, or where other people do the asking, as in a bot's channel.
 - Avoid broad abstractions before boundaries are clear. Once a pattern repeats, extract shared mechanics and leave differing policy at call sites.
 
 ## Rust tests
@@ -99,15 +94,7 @@ Use the `rho-test-selection` skill when adding, expanding, reviewing, or deletin
 - table-driven style and assertion rules
 - PTY as the interactive TUI product gate
 
-Short defaults:
-
-- Prefer behavior or integration tests for user-visible logic and unit tests for focused pure logic.
-- Put new test modules in sibling `*_tests.rs` files with explicit `#[path = "..."] mod tests;`.
-- Prefer `pretty_assertions::assert_eq` and whole-object comparisons when available.
-- Do not test static constants or removed behavior; do not lock copy behind string-contains tests.
-- Avoid mutating process environment; inject environment-derived values instead.
-- Interactive TUI defaults to PTY (`rho-tui-pty-testing`).
-- When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
+When a test flakes in CI or locally, fix the race or the product so the run is deterministic. Do not rerun the failed job, empty-commit, or otherwise retry as the resolution.
 
 ## SQLite queries
 

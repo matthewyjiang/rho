@@ -131,7 +131,10 @@ pub(super) fn migrate_index_with_hook(
             on sessions(workspace_key, id);
          create index if not exists sessions_parent_idx
             on sessions(parent_workspace_key, parent_id);
-         create index if not exists sessions_id_idx on sessions(id);",
+         create index if not exists sessions_id_idx on sessions(id);
+         create index if not exists sessions_newest_idx
+            on sessions(updated_at desc, id, cwd);
+         create table if not exists filled (root text primary key);",
     )?;
     transaction.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
     before_commit(&transaction)?;

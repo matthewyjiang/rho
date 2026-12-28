@@ -1,9 +1,10 @@
 //! A person's frontend using the source control forges of the daemon's
 //! machine: which there are and whether each works ([`FORGE_LIST`]), acting
-//! on a pull request through its host's forge ([`FORGE_ACT`]), reading what
-//! one changes ([`FORGE_DIFF`]), and fetching a forge's pictures
-//! ([`FORGE_FETCH`]). A daemon that serves the first two names
-//! [`super::DaemonFeature::Forges`], and one that serves the third
+//! on a pull request through its host's forge ([`FORGE_ACT`]), reading one
+//! ([`FORGE_SHOW`]), what it changes ([`FORGE_DIFF`]) and its artifacts ([`FORGE_ARTIFACTS`]), and
+//! fetching a forge's pictures ([`FORGE_FETCH`]). A daemon that serves the first two names
+//! [`super::DaemonFeature::Forges`], one that serves the third
+//! [`super::DaemonFeature::ForgeShow`], and one that serves the fourth
 //! [`super::DaemonFeature::ForgeDiff`].
 //!
 //! [`FORGE_STATUS`] and [`FORGE_PULL_REQUEST_ACT`] are the earlier calls,
@@ -13,7 +14,8 @@
 //!
 //! They are host calls ([`super::host`]): each needs
 //! [`super::ClientCapability::Answer`] and runs the forge's program with
-//! the login environment of [`super::HOST_INFO`], never prompting. A call
+//! the login environment of [`super::HOST_INFO`], never prompting, but for
+//! [`FORGE_SHOW`], which reads as the daemon's own reads do. A call
 //! that takes a `gh` runs that program, which a client takes from
 //! [`FORGE_LIST`] or [`FORGE_STATUS`]. Each call has
 //! [`FORGE_DEADLINE_SECS`] in all. The daemon logs each with the pull
@@ -36,6 +38,17 @@ pub const FORGE_LIST: &str = "rho/forge/list";
 pub const FORGE_ACT: &str = "rho/forge/act";
 /// Read what a pull request changes, through the forge that serves its host.
 pub const FORGE_DIFF: &str = "rho/forge/diff";
+/// List a pull request's artifacts: the reports people and tools attach to
+/// it, as in GitHub's Artifacts tab. An earlier daemon answers
+/// [`crate::ErrorCode::MethodNotFound`]: a client shows none, as when the
+/// forge fails.
+pub const FORGE_ARTIFACTS: &str = "rho/forge/artifacts";
+/// Read a pull request in full now, linked to a session or not, through the
+/// forge that serves its host. It links and watches nothing. When it can't be
+/// read, or no forge serves its host, the call gets
+/// [`crate::ErrorCode::HostCallFailed`] saying why, for people. One too long
+/// for a message gets [`crate::ErrorCode::InternalError`].
+pub const FORGE_SHOW: &str = "rho/forge/show";
 /// Find `gh`, and say whether it runs and which accounts it is signed in to.
 ///
 /// # Next major
@@ -398,6 +411,93 @@ pub enum LeftOutWhy {
     Unknown,
 }
 
+/// Params of [`FORGE_ARTIFACTS`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeArtifactsParams {
+    /// The pull request, whose host says which forge reads it.
+    pub pull_request: PullRequestId,
+}
+
+impl ForgeArtifactsParams {
+    pub fn new(pull_request: PullRequestId) -> Self {
+        Self { pull_request }
+    }
+}
+
+/// Result of [`FORGE_ARTIFACTS`]. When the forge fails, or none serves the
+/// pull request's host, the call gets [`crate::ErrorCode::HostCallFailed`]
+/// saying why, for people. Artifacts too long for one message get
+/// [`crate::ErrorCode::InternalError`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeArtifactsResponse {
+    /// In the forge's order, those of earlier commits among them: at most the
+    /// first 100. Empty for a forge that has no artifacts.
+    pub artifacts: Vec<PullRequestArtifact>,
+}
+
+impl ForgeArtifactsResponse {
+    pub fn new(artifacts: Vec<PullRequestArtifact>) -> Self {
+        Self { artifacts }
+    }
+}
+
+/// The newest version of one artifact of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct PullRequestArtifact {
+    /// Two people's artifacts may have the same one.
+    pub name: String,
+    /// Its page on the forge, which no other artifact has.
+    pub url: String,
+    /// The commit it was made for. Absent when it names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_oid: Option<String>,
+    /// Its Markdown. Absent for one of another kind, such as an HTML
+    /// document, which only its page shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+impl PullRequestArtifact {
+    /// One that names no commit and has no Markdown.
+    pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: url.into(),
+            commit_oid: None,
+            body: None,
+        }
+    }
+
+    /// The same artifact, made for `commit_oid` if it names one.
+    #[must_use]
+    pub fn with_commit_oid(self, commit_oid: Option<String>) -> Self {
+        Self { commit_oid, ..self }
+    }
+
+    /// The same artifact, with its Markdown if it has any.
+    #[must_use]
+    pub fn with_body(self, body: Option<String>) -> Self {
+        Self { body, ..self }
+    }
+}
+
+/// Params of [`FORGE_SHOW`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct ForgeShowParams {
+    /// The pull request, whose host says which forge reads it.
+    pub pull_request: PullRequestId,
+}
+
+impl ForgeShowParams {
+    pub fn new(pull_request: PullRequestId) -> Self {
+        Self { pull_request }
+    }
+}
+
 /// Params of [`FORGE_STATUS`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -651,7 +751,9 @@ pub struct ForgeFetchParams {
     /// GitHub keeps attachments; anything else is refused.
     pub url: String,
     /// The forge the picture is for, such as `github.com`: which hosts may
-    /// be fetched from, and the one `gh`'s token goes to.
+    /// be fetched from, and the one `gh`'s token goes to. For Discord
+    /// pictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,
+    /// without credentials or redirects. Older daemons refuse that pairing.
     pub host: String,
     /// The `gh` signed in to `host`, as [`FORGE_LIST`]
     /// ([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose

@@ -2184,6 +2184,9 @@ async fn an_acp_session_forwards_and_replays_image_prompts() {
     }
 }
 
+#[path = "daemon_acp_commands.rs"]
+mod commands;
+
 #[path = "daemon_acp_instructions.rs"]
 mod instructions;
 

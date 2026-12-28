@@ -100,7 +100,7 @@ pub(super) fn decode_content_line(bytes: &[u8]) -> Result<&str, ()> {
 
 /// Streaming content-line visit matching [`super::iter_content_lines`].
 ///
-/// Returns `None` when `max_bytes` is exceeded, a NUL appears in the first
+/// Returns an error when `max_bytes` is exceeded, a NUL appears in the first
 /// `sniff_bytes`, or a visited line is not UTF-8 text. `visit` may stop the
 /// scan early with [`ControlFlow::Break`].
 pub(crate) fn read_searchable_lines(
@@ -108,13 +108,13 @@ pub(crate) fn read_searchable_lines(
     max_bytes: u64,
     sniff_bytes: usize,
     mut visit: impl FnMut(usize, &str) -> ControlFlow<()>,
-) -> Option<()> {
+) -> std::io::Result<()> {
     let mut split = LineSplit::new();
     let mut buf = [0_u8; 64 * 1024];
     let mut sniff_remaining = sniff_bytes;
     let mut visiting = true;
     loop {
-        let n = reader.read(&mut buf).ok()?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
@@ -122,12 +122,15 @@ pub(crate) fn read_searchable_lines(
         if sniff_remaining > 0 {
             let sniff = &chunk[..sniff_remaining.min(chunk.len())];
             if sniff.contains(&0) {
-                return None;
+                return Err(std::io::Error::other("binary data"));
             }
             sniff_remaining = sniff_remaining.saturating_sub(sniff.len());
         }
-        if split.bytes.saturating_add(n) as u64 > max_bytes {
-            return None;
+        let bytes = split.bytes.saturating_add(n) as u64;
+        if bytes > max_bytes {
+            return Err(std::io::Error::other(format!(
+                "read {bytes} bytes, over the {max_bytes}-byte limit"
+            )));
         }
         split
             .push(chunk, |line_number, line| {
@@ -139,9 +142,9 @@ pub(crate) fn read_searchable_lines(
                 }
                 Ok::<(), ()>(())
             })
-            .ok()?;
+            .map_err(|()| std::io::Error::other("invalid UTF-8"))?;
         if !visiting {
-            return Some(());
+            return Ok(());
         }
     }
     split
@@ -154,6 +157,6 @@ pub(crate) fn read_searchable_lines(
             }
             Ok::<(), ()>(())
         })
-        .ok()?;
-    Some(())
+        .map_err(|()| std::io::Error::other("invalid UTF-8"))?;
+    Ok(())
 }

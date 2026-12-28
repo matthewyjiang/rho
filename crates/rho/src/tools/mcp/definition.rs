@@ -23,6 +23,8 @@ pub(super) struct McpToolDefinition {
     pub(super) spec: ToolSpec,
     pub(super) expectation: ResultExpectation,
     pub(super) presentation: McpToolPresentation,
+    /// Whether the server says the tool only reads, when it says.
+    pub(super) read_only_hint: Option<bool>,
 }
 
 /// Card-facing facts a server's annotations imply.
@@ -81,6 +83,7 @@ impl McpToolDefinition {
                     .map(|hint| format!("Server hint: {hint}"))
                     .collect(),
             },
+            read_only_hint: annotations.and_then(|annotations| annotations.read_only_hint),
         })
     }
 }

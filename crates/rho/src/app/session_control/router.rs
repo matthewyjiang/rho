@@ -22,11 +22,12 @@
 //! token reaches only the machines it names, in the folders it names on
 //! each, and learns no other machine's name.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, path::Path, time::Duration};
 
 use rho_protocol::{
-    methods::Method, ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError,
-    JobState, SessionAddress, SessionId,
+    methods::{JobListQueried, Method},
+    ClientEnvironment, ClientError, DaemonId, DaemonIdentity, FrameError, JobListQuery, JobState,
+    JobSummary, SessionAddress, SessionId,
 };
 
 use super::{
@@ -176,6 +177,25 @@ impl Reached<'_> {
             Self::Local(_) => self.request::<M>(params).await,
             Self::Peer { .. } => unless_ending(self.request::<M>(params)).await,
         }
+    }
+
+    /// The jobs that write one of `sessions`. An older daemon answers with
+    /// others too.
+    pub(super) async fn jobs_of(
+        &self,
+        sessions: impl Into<Vec<SessionId>>,
+    ) -> Result<Vec<JobSummary>, ControlError> {
+        let sessions = sessions.into();
+        if sessions.is_empty() {
+            // Refused once the daemon ends, as its list would be.
+            return tokio::select! {
+                biased;
+                () = crate::daemon::ending_here() => Err(ControlError::Stopping),
+                () = std::future::ready(()) => Ok(Vec::new()),
+            };
+        }
+        let query = JobListQuery::of_sessions(sessions);
+        Ok(self.read::<JobListQueried>(&query).await?.jobs)
     }
 
     /// Sends `M`, waiting on a linked machine for as long as its link
@@ -563,6 +583,18 @@ pub(super) fn permit_peer(
     }
     caller.grant.folders_on(&peer)?;
     Ok(Target::Peer(peer))
+}
+
+/// `path`, a workspace on another machine, which resolves it and says
+/// whether it is one: refused here only when no system would take it.
+pub(super) fn elsewhere(path: &Path) -> Result<&Path, ControlError> {
+    if !crate::paths::may_be_plain_absolute(path) {
+        return Err(ControlError::Invalid(format!(
+            "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
+            path.display()
+        )));
+    }
+    Ok(path)
 }
 
 /// What this machine calls the machine `id`: its link's name, or the id.

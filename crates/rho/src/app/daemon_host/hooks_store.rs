@@ -5,10 +5,11 @@
 //! [`HooksStore::snapshot`] and [`HooksStore::edit`], so they agree on a
 //! file's revision and on what may be written.
 //!
-//! A file's revision is the SHA-256 of its bytes. A write lands only text a
-//! session would load, so a copied file never leaves the daemon running no
-//! hooks at all. Sessions read the file as they open and on
-//! `rho/session/hooks/reload`, so a write changes no loaded session.
+//! A file's revision is the SHA-256 of its bytes. A write lands only when
+//! it adds no wrong entry ([`HooksSave`]): one that was wrong before may stay
+//! as it was, so a file with several is fixed one at a time. Sessions read
+//! the file as they open and on `rho/session/hooks/reload`, so a write
+//! changes no loaded session.
 //!
 //! An edit holds the file's edit lock from the read its revision is checked
 //! against through its write, as a `config.toml` edit does, so no other rho
@@ -25,7 +26,7 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 use super::text_file;
 use crate::{
     config_writer::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess},
-    hooks::HookConfigError,
+    hooks::{EditedHooks, HookConfigError, HooksSave},
 };
 
 /// The hooks files the daemon writes: the user's, and any project's a
@@ -49,8 +50,8 @@ pub(super) enum HooksTarget {
 
 /// What an edit leaves at its file.
 pub(super) enum Replacement {
-    /// The file's new text, which must load.
-    Text(String),
+    /// The file's new text, which may add no wrong entry.
+    Edited(EditedHooks),
     /// No file.
     Delete,
 }
@@ -118,8 +119,8 @@ impl HooksStore {
     /// While the file `target` names is still at revision `expected`,
     /// replaces it with what `edit` makes of it, and returns its new
     /// revision. A stale `expected` is a conflict before `edit` runs. New
-    /// text is written atomically, creating its directory, once it loads as
-    /// a session loads `target`; [`Replacement::Delete`] removes the file.
+    /// text is written atomically, creating its directory, unless it adds a
+    /// wrong entry to `target`; [`Replacement::Delete`] removes the file.
     pub(super) async fn edit(
         &self,
         target: &HooksTarget,
@@ -136,10 +137,14 @@ impl HooksStore {
         }
         let replacement = edit(&current)?;
         let written = match &replacement {
-            Replacement::Text(text) => {
+            Replacement::Edited(edited) => {
                 target.refuse_project_link()?;
+                let save = HooksSave {
+                    before: current.text().ok().flatten(),
+                    edited,
+                };
                 target
-                    .check(text)
+                    .check(&save)
                     .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?;
                 let replace = match target {
                     HooksTarget::User(_) => replace_if_unchanged,
@@ -148,7 +153,7 @@ impl HooksStore {
                 let replaced = replace(
                     path,
                     current.bytes.as_deref(),
-                    text.as_bytes(),
+                    edited.text.as_bytes(),
                     ReplacedAccess::KeptOrPrivate,
                 );
                 text_file::saved(path, replaced)
@@ -165,7 +170,7 @@ impl HooksStore {
         };
         written?;
         Ok(text_file::revision(match &replacement {
-            Replacement::Text(text) => Some(text.as_bytes()),
+            Replacement::Edited(edited) => Some(edited.text.as_bytes()),
             Replacement::Delete => None,
         }))
     }
@@ -191,12 +196,12 @@ impl HooksTarget {
         }
     }
 
-    /// Checks `text` as a session loads this file: a project's under the
+    /// Checks `save` as a session loads this file: a project's under the
     /// project rules, such as naming each program by path.
-    fn check(&self, text: &str) -> Result<(), HookConfigError> {
+    fn check(&self, save: &HooksSave<'_>) -> Result<(), HookConfigError> {
         match self {
-            Self::User(path) => crate::hooks::check_user_hooks(path, text),
-            Self::Project { root, .. } => crate::hooks::check_project_hooks(root, text),
+            Self::User(path) => save.check_user(path),
+            Self::Project { root, .. } => save.check_project(root),
         }
     }
 }

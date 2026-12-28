@@ -17,13 +17,18 @@
 //! - [`shown`]: the bot as clients see it.
 //! - [`owed`]: what turns leave in the record, and their limits.
 //! - [`answering`]: the record and Discord as the daemon's turns use them.
-//! - [`backlog`]: what a turn reads.
+//! - [`backlog`]: what a turn reads, and [`files`]: the images with it.
 //! - [`session`]: what a channel's session may do.
 //! - [`chat`]: the private chat's session.
 //! - [`memory`]: its `MEMORY.md`.
+//! - [`news`]: what each conversation is told of the bot's others.
 //! - [`removal`]: deleting it, or a part of it, with all Rho holds of it.
 //! - [`approvals`]: work that waits for the person's yes.
-//! - [`work`]: the work that was approved.
+//! - [`work`]: the work that was approved, and [`work_stop`]: why it ended
+//!   without an answer.
+//! - [`modes`]: what mode work runs in.
+//! - [`watching`]: the pull requests watched for people there.
+//! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
 //! - [`post`]: a message to post.
 //!
@@ -41,15 +46,22 @@ mod backlog;
 mod chat;
 mod connection;
 mod discord;
+mod files;
 mod folders;
+mod handoff;
 mod history;
 mod ids;
 mod lent;
 mod memory;
+mod modes;
+mod news;
+mod open_work;
+mod outbound;
 mod owed;
 mod post;
 mod prompts;
 mod record;
+mod registry;
 mod reminder;
 mod removal;
 mod service;
@@ -59,21 +71,27 @@ mod shown;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod there;
+mod watching;
 mod work;
+mod work_stop;
 
-pub(crate) use answering::AskedTurn;
+pub(crate) use answering::{AskedTurn, NextTurn};
 pub(crate) use approvals::{
-    approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, There, Work, WorkSession,
+    approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, Target, There, Work,
+    WorkSession,
 };
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
+pub(crate) use modes::Modes;
 pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
-pub(crate) use record::Ask;
+pub(crate) use record::{canonical_id, Ask};
+pub(crate) use registry::BotRegistry;
 pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
-pub(crate) use session::{Asker, ChannelSession, POSTS};
+pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
-pub(crate) use work::{FirstMessage, Modes, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work::{FirstMessage, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
+pub(crate) use work_stop::WorkStop;

@@ -11,7 +11,8 @@ under a `responseId`, and `get_search_content` pulls them back by exact
 selectors from the prior tool result.
 
 Do not open web-access cache directories with `read_file`. Use
-`get_search_content` with the returned `responseId`.
+`get_search_content` with the returned `responseId`. Rho's own loop calls it
+through [`codemode`](/tools-workspace/codemode).
 
 ```mermaid
 flowchart TD
@@ -47,7 +48,9 @@ flowchart TD
 - Stores full source pages only when `includeContent` succeeds and the provider
   returned fetchable URLs.
 - The summary stays inline as numbered `title` / url / snippet lines under a
-  `responseId` header. Call `get_search_content` for stored snippets or pages.
+  `responseId` header. Pass a hit’s number as `urlIndex` to `get_search_content`.
+  Numbers start at zero and continue across queries. A query with no hits
+  still occupies one index for its stored message.
 
 ### `fetch_content`
 

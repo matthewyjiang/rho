@@ -1,6 +1,6 @@
 //! Which saved sessions a person picks from, as every list of them shows.
 
-use std::{cell::OnceCell, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 use super::{SessionMark, SessionOrigin, SessionSummary};
 
@@ -16,20 +16,24 @@ use super::{SessionMark, SessionOrigin, SessionSummary};
 pub(super) fn keep(session_root: &Path, sessions: &mut Vec<SessionSummary>) {
     let rho_home = session_root.parent().unwrap_or(session_root);
     // Read after the list, so a session that just began is in it.
-    let of_bot = OnceCell::new();
+    let mut bots = BTreeMap::new();
     sessions.retain_mut(|session| {
         if !session.origin.is_none_or(SessionOrigin::is_person_facing) {
             return false;
         }
         let is_pinned = matches!(session.mark, Some(SessionMark::Pinned { .. }));
-        let is_bots = || crate::paths::bot_place(&session.cwd, rho_home).is_some();
-        if is_pinned || !is_bots() {
+        if is_pinned {
             return true;
         }
+        let Some((root, _)) = crate::paths::bot_address(&session.cwd, rho_home) else {
+            return true;
+        };
         session.mark = Some(SessionMark::Done {
             at: session.updated_at,
         });
-        let of_bot = of_bot.get_or_init(|| crate::app::bot::bot_sessions(rho_home));
-        !of_bot.contains(&session.id)
+        !bots
+            .entry(root)
+            .or_insert_with(|| crate::app::bot::bot_sessions(rho_home, root))
+            .contains(&session.id)
     });
 }

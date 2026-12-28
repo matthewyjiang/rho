@@ -9,7 +9,7 @@
 //! session the daemon ended for good, as one deleted, says that and is not
 //! attached again.
 
-use rho_protocol::{DetachReason, SessionAttachAnswer};
+use rho_protocol::{DetachReason, Replay, SessionQueue};
 use rho_sdk::CancellationToken;
 
 use super::{
@@ -212,13 +212,14 @@ impl DaemonSession {
 
     fn take_back(&mut self, reattached: Reattached) -> Back {
         let Reattached { answer, relinked } = reattached;
-        let SessionAttachAnswer {
-            response, missing, ..
-        } = answer;
         let mut views = Vec::new();
         let mut came_back = CameBack::AsItWas;
         let mut not_kept = None;
         let mut skew = None;
+        // A restart detaches only once every event is out; a lag does not.
+        if relinked.is_none() && answer.response.replay == Replay::Reset {
+            views.push(DaemonView::EventsSkipped);
+        }
         let Following::Attached(attachment) = &mut self.following else {
             unreachable!("only an opened session reattaches");
         };
@@ -237,7 +238,7 @@ impl DaemonSession {
             self.settings_changes = settings_changes;
             views.push(settings_loaded(settings));
             let status = format!("reconnected to rho daemon {}", link.daemon().version);
-            views.push(DaemonView::Status(if session == attachment.id {
+            views.push(DaemonView::Reconnected(if session == attachment.id {
                 status
             } else {
                 // It had saved nothing the restarted daemon could reopen.
@@ -268,14 +269,14 @@ impl DaemonSession {
             skew = link.skew();
             self.target.send_replace(Target::Attached { link, session });
         }
-        attachment.position.reattached(&response);
+        let response = &answer.response;
+        attachment.position.reattached(response);
         attachment.options = Some(response.options.clone());
         attachment.saved |= response.title.is_some();
         attachment.workspace = response.workspace.clone();
         views.extend(begin_replay(
             &mut attachment.events,
-            &response,
-            missing,
+            &answer,
             /*launch*/ None,
         ));
         // After the replay, which clears the transcript.
@@ -320,7 +321,11 @@ impl DaemonSession {
             views.push(DaemonView::ToolSourcesLoaded);
         }
         let (follow, row) = match link {
-            EndedLink::Over(why) => (Follow::Ended(why), Some(DaemonView::Error(why.into()))),
+            EndedLink::Over(why) => {
+                // What a deleted session had waiting went with it.
+                views.push(DaemonView::Queue(SessionQueue::default()));
+                (Follow::Ended(why), Some(DaemonView::Error(why.into())))
+            }
             EndedLink::Away {
                 why, row, until, ..
             } => {

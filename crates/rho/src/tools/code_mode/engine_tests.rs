@@ -28,7 +28,24 @@ async fn evaluate(source: String, cancellation: rho_sdk::CancellationToken) -> E
     .unwrap()
 }
 
-// Covers: prints and pretty-printed return values share one hard byte cap,
+// Covers: JSON indentation must not crowd a complete result out of the byte budget.
+// Owner: codemode model-facing output formatting.
+#[test]
+fn compact_result_fits_after_verbatim_prints() {
+    let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
+    let suffix = "  before  \n\n{\"rows\":[[\"é  x\\n\",true,null,3]]}";
+    let padding = "x".repeat(limit - suffix.len());
+    let output = EngineOutput {
+        return_value: json!({"rows": [["é  x\n", true, null, 3]]}),
+        prints: vec![format!("{padding}  before  ")],
+        calls: 0,
+        error: None,
+    };
+    let text = format_engine_output(&output, &Unsaid::default(), limit);
+    assert_eq!(text.strip_prefix(&padding), Some(suffix));
+}
+
+// Covers: prints and return values share one hard byte cap,
 // including UTF-8 boundaries, the notice, and the truncation marker. Failures
 // keep their complete diagnostic even when prints consume the entire budget.
 // Owner: codemode model-facing output formatting.

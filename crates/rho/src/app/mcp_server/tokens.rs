@@ -101,11 +101,11 @@ impl std::str::FromStr for MachineArgument {
         let folder = folder
             .map(|folder| {
                 let path = PathBuf::from(folder);
-                if crate::paths::is_plain_absolute(&path) {
+                if crate::paths::may_be_plain_absolute(&path) {
                     Ok(path)
                 } else {
                     Err(format!(
-                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `..`, as this machine writes paths, or give the machine alone to reach every folder there"
+                        "folder {folder:?} on {machine} is not a plain absolute path: name it from the root, with no `..`, as that machine writes paths, or give the machine alone to reach every folder there"
                     ))
                 }
             })

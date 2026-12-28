@@ -355,6 +355,33 @@ fn a_wait_ends_on_the_second_round_or_for_a_person_at_the_first_page() {
     }
 }
 
+// Covers: a tab that never stops moving held to the limit, a long sign-in cut
+// short, or a person's tab stopped.
+// Owner: page readiness
+#[test]
+fn a_tab_that_keeps_moving_is_given_up_on_after_many_pages() {
+    let cases = [
+        ("last", Goal::Last, false, Some(MOST_PAGES)),
+        ("last, each ready", Goal::Last, true, Some(MOST_PAGES)),
+        ("for a person", Goal::FirstReady, false, None),
+    ];
+    for (name, goal, is_ready, expected) in cases {
+        let mut journey = Journey::new(FrameId::from(MAIN), First::NextDocument, goal);
+        let ended = (1..=2 * MOST_PAGES).find_map(|page| {
+            let [here, next] = [page, page + 1].map(|page| format!("https://a.test/{page}"));
+            let mut events = shows(&here, &here).to_vec();
+            if is_ready {
+                events.push(load(&here));
+            }
+            events.push(going(&next, &next, "differentDocument"));
+            let ended = events.iter().find_map(|event| journey.take(event))?;
+            Some((page, ended))
+        });
+        let expected = expected.map(|page| (page, Ended::KeepsMoving));
+        assert_eq!(ended, expected, "{name}");
+    }
+}
+
 // Covers: an error page in place of the next one passing for a page the tab
 // arrived at, or the error of the page asked for named as a later one's.
 // Owner: page readiness

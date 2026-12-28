@@ -417,18 +417,17 @@ impl App {
                 );
                 self.input_ui.set_palette_window_start(start);
 
-                let usage_width = matches
+                let widest = width
+                    .saturating_sub(MIN_COMMAND_DESCRIPTION_WIDTH + 3)
+                    .max(1);
+                let column = matches
                     .iter()
                     .skip(start)
                     .take(MAX_COMMAND_SUGGESTIONS)
                     .map(|command| display_width(&command.usage))
                     .max()
                     .unwrap_or(1)
-                    .min(
-                        width
-                            .saturating_sub(MIN_COMMAND_DESCRIPTION_WIDTH + 3)
-                            .max(1),
-                    );
+                    .min(usage_column_limit(width));
 
                 for (index, command) in matches
                     .into_iter()
@@ -438,6 +437,8 @@ impl App {
                 {
                     let selected = index == selected_index;
                     let marker = if selected { ">" } else { " " };
+                    // A long name takes the room from its own row alone.
+                    let usage_width = column.max(command.name_width()).min(widest);
                     let description_width = width.saturating_sub(usage_width + 3).max(1);
                     let usage = truncate_one_line(&command.usage, usage_width);
                     let description = truncate_one_line(&command.description, description_width);
@@ -504,6 +505,13 @@ impl App {
         }
         frame
     }
+}
+
+/// The most the palette's first column takes of `width`, so that one command's
+/// long argument hint leaves every description room. At 80 columns it holds
+/// each of rho's own commands whole but `/permissions`.
+fn usage_column_limit(width: usize) -> usize {
+    (width * 2 / 5).max(1)
 }
 
 /// Palette row ink: the highlighted row stands out and the rest recede.

@@ -108,13 +108,43 @@ fn user_messages_show_who_wrote_them() {
     let place = BotChannelName::new("7", "agents");
     let asker = BotAsker::new("3", "john", place);
     let task = DiscordMessage::new("matt-rho", "Fix the reconnect.", /*bot*/ true);
+    let to_lead = MessageOrigin::discord(
+        "3",
+        "john",
+        "agents",
+        vec![task.clone()],
+        /*older_left_out*/ false,
+    );
     let work = MessageOrigin::approved_work(asker, task);
     let of_work = Shown::Card {
         title: "john in #agents · Fix the reconnect.".to_owned(),
         subtitle: Some("asked for by john on Discord (3), approved by you".to_owned()),
         body: "matt-rho (bot): Fix the reconnect.".to_owned(),
     };
-    let discord = [(Some(discord), from_discord), (Some(work), of_work)];
+    let of_lead = Shown::Card {
+        title: "john in #agents · Fix the reconnect.".to_owned(),
+        subtitle: Some("asked for by john on Discord".to_owned()),
+        body: "matt-rho (bot): Fix the reconnect.".to_owned(),
+    };
+    let asked = DiscordMessage::new("robot", "@matt-rho is CI green?", /*bot*/ true);
+    let by_bot = MessageOrigin::discord(
+        "8",
+        "robot",
+        "agents",
+        vec![asked],
+        /*older_left_out*/ false,
+    );
+    let from_bot = Shown::Card {
+        title: "robot in #agents · @matt-rho is CI green?".to_owned(),
+        subtitle: Some("from robot on Discord (8)".to_owned()),
+        body: "robot (bot): @matt-rho is CI green?".to_owned(),
+    };
+    let discord = [
+        (Some(discord), from_discord),
+        (Some(by_bot), from_bot),
+        (Some(work), of_work),
+        (Some(to_lead), of_lead),
+    ];
     let cases = cases.into_iter().chain(discord);
     for (origin, expected) in cases {
         assert_eq!(

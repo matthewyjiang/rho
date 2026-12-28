@@ -1,31 +1,33 @@
-//! Bounded wire envelopes for app-owned workflow lifecycle hooks.
+//! Bounded wire envelopes for the hook events the app owns: those of a
+//! workflow, and a trigger that something keeps from running.
 
 use std::{
     collections::BTreeSet,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rho_protocol::{TriggerHold, TriggerTarget};
 use rho_sdk::{
     floor_char_boundary,
     hooks::{HookPayloadBounds, HOOK_SCHEMA_VERSION},
 };
 use serde::Serialize;
 
-use crate::hooks::config::WorkflowHookEventKind;
+use crate::hooks::config::{ConfiguredHookEvent, WorkflowHookEventKind};
 
 #[derive(Serialize)]
 pub(super) struct AppHookEnvelope {
     #[serde(skip)]
-    kind: WorkflowHookEventKind,
+    kind: ConfiguredHookEvent,
     schema_version: u32,
     event: &'static str,
     event_id: rho_sdk::HookEventId,
     timestamp_unix_ms: u64,
-    identity: EmptyHookIdentity,
-    workspace: EmptyHookWorkspace,
+    identity: AppHookIdentity,
+    workspace: AppHookWorkspace,
     #[serde(rename = "bounds")]
     truncation: AppHookTruncation,
-    payload: BoundedWorkflowPayload,
+    payload: AppHookPayload,
 }
 
 impl AppHookEnvelope {
@@ -36,38 +38,102 @@ impl AppHookEnvelope {
     ) -> Result<Self, String> {
         let mut truncation = AppHookTruncation::default();
         let payload = BoundedWorkflowPayload::new(payload, bounds, &mut truncation);
+        Self::fitted(
+            ConfiguredHookEvent::Workflow(event),
+            AppHookIdentity::default(),
+            AppHookWorkspace::default(),
+            AppHookPayload::Workflow(payload),
+            truncation,
+            bounds,
+        )
+    }
+
+    /// `held` keeps the trigger named `trigger`, which sends to `target`,
+    /// from running.
+    pub(super) fn trigger_held(
+        trigger: &str,
+        target: &TriggerTarget,
+        held: &TriggerHold,
+        bounds: HookPayloadBounds,
+    ) -> Result<Self, String> {
+        let mut truncation = AppHookTruncation::default();
+        let mut bounded =
+            |value: &str, field| bounded_app_string(value, field, bounds, &mut truncation);
+        let mut identity = AppHookIdentity::default();
+        let mut workspace = AppHookWorkspace::default();
+        match target {
+            TriggerTarget::Session { session } => {
+                identity.session_id = Some(bounded(session.as_str(), "identity.session_id"));
+            }
+            TriggerTarget::Workspace { path } => {
+                workspace.root = Some(bounded(&path.to_string_lossy(), "workspace.root"));
+            }
+            _ => {}
+        }
+        let mut shortened = |message: &str| bounded(message, "payload.held.message");
+        let held = match held {
+            TriggerHold::CheckFailed { message } => TriggerHold::CheckFailed {
+                message: shortened(message),
+            },
+            TriggerHold::NotOpened { message } => TriggerHold::NotOpened {
+                message: shortened(message),
+            },
+            held => held.clone(),
+        };
+        let payload = AppHookPayload::TriggerHeld {
+            trigger: bounded(trigger, "payload.trigger"),
+            held,
+        };
+        Self::fitted(
+            ConfiguredHookEvent::TriggerHeld,
+            identity,
+            workspace,
+            payload,
+            truncation,
+            bounds,
+        )
+    }
+
+    /// The envelope of `kind`, made to fit `bounds`.
+    fn fitted(
+        kind: ConfiguredHookEvent,
+        identity: AppHookIdentity,
+        workspace: AppHookWorkspace,
+        payload: AppHookPayload,
+        truncation: AppHookTruncation,
+        bounds: HookPayloadBounds,
+    ) -> Result<Self, String> {
         let mut envelope = Self {
-            kind: event,
+            kind,
             schema_version: HOOK_SCHEMA_VERSION,
-            event: event.wire_name(),
+            event: kind.wire_name(),
             event_id: rho_sdk::HookEventId::new(),
             timestamp_unix_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
                 .unwrap_or_default(),
-            identity: EmptyHookIdentity::default(),
-            workspace: EmptyHookWorkspace::default(),
+            identity,
+            workspace,
             truncation,
             payload,
         };
 
         while encoded_len(&envelope)? > bounds.max_envelope_bytes()
-            && !envelope.payload.artifact_references.is_empty()
+            && envelope.payload.drop_artifact()
         {
-            envelope.payload.artifact_references.pop();
             envelope.truncation.record("payload.artifact_references");
         }
         let size = encoded_len(&envelope)?;
         if size > bounds.max_envelope_bytes() {
             return Err(format!(
-                "workflow hook event was not delivered: {size} bytes exceeds the {} byte limit",
+                "{kind} hook event was not delivered: {size} bytes exceeds the {} byte limit",
                 bounds.max_envelope_bytes()
             ));
         }
         Ok(envelope)
     }
 
-    pub(super) fn event(&self) -> WorkflowHookEventKind {
+    pub(super) fn event(&self) -> ConfiguredHookEvent {
         self.kind
     }
 
@@ -83,15 +149,32 @@ fn encoded_len(value: &impl Serialize) -> Result<usize, String> {
 }
 
 #[derive(Default, Serialize)]
-struct EmptyHookIdentity {
+struct AppHookIdentity {
     session_id: Option<String>,
     parent_session_id: Option<String>,
     run_id: Option<String>,
 }
 
 #[derive(Default, Serialize)]
-struct EmptyHookWorkspace {
+struct AppHookWorkspace {
     root: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AppHookPayload {
+    Workflow(BoundedWorkflowPayload),
+    TriggerHeld { trigger: String, held: TriggerHold },
+}
+
+impl AppHookPayload {
+    /// Drops the last artifact reference, if there is one.
+    fn drop_artifact(&mut self) -> bool {
+        match self {
+            Self::Workflow(payload) => payload.artifact_references.pop().is_some(),
+            Self::TriggerHeld { .. } => false,
+        }
+    }
 }
 
 #[derive(Default, Serialize)]

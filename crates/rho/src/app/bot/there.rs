@@ -113,13 +113,14 @@ pub(crate) fn link_to(machine: &DaemonId) -> Result<PeerLink, NoAnswer> {
     Ok(link)
 }
 
-/// The live link to `machine` for work in `folder` there, which that machine
-/// resolved. That machine says now whether it still can start: a path here
-/// can't tell, and one that fell asleep without a word looks connected for a
-/// minute or more.
+/// The live link to `machine` for work approved to run in `mode` in `folder`
+/// there, which that machine resolved. That machine says now whether it still
+/// can start: a path here can't tell, and one that fell asleep without a word
+/// looks connected for a minute or more.
 pub(crate) async fn link_for_work(
     There { machine, shown }: &There,
     folder: &Path,
+    mode: PermissionMode,
 ) -> Result<PeerLink, NoStart> {
     // As it was approved, not as that machine words it by now.
     let shown = approvals::shown(shown);
@@ -139,9 +140,24 @@ pub(crate) async fn link_for_work(
         }
     };
     match there.work {
+        BotLinkedWork::Possible { mode: now } if !still_runs(mode, now) => {
+            let why = format!(
+                "{} can't run this in {} any more",
+                machine.name,
+                mode.label()
+            );
+            Err(NoStart::NotThere(why))
+        }
         BotLinkedWork::Possible { .. } => link_to(&machine.id).map_err(NoStart::NoAnswer),
         work => Err(NoStart::NotThere(no_work(&work, &machine.name, &shown))),
     }
+}
+
+/// Whether work approved in `mode` may start on a machine that says `now` of
+/// it. Only one that said Auto got work looser than Supervised, and its
+/// sessions could open so even where it would say Supervised now.
+fn still_runs(mode: PermissionMode, now: rho_protocol::PermissionMode) -> bool {
+    mode == PermissionMode::Supervised || now == PermissionMode::Auto.into()
 }
 
 /// Why no work can start in `folder` on `machine`, which says `work` of it.
@@ -332,7 +348,8 @@ impl Bots {
             return self.change(|record, _| {
                 let discord = record.discord_mut()?;
                 let channel = discord.channels.get_mut(&channel);
-                let can_read = &mut channel.ok_or(Refused::NotAdded)?.can_read_there;
+                let added = channel.ok_or(Refused::NotAdded)?;
+                let can_read = &mut added.can_read_there;
                 let before = can_read.len();
                 can_read.retain(|folder| {
                     let is_named = [&folder.path, &folder.shown].map(Path::new).contains(&path);
@@ -340,7 +357,10 @@ impl Bots {
                 });
                 match can_read.len() == before {
                     true => Err(Refused::NotReadable),
-                    false => Ok(()),
+                    false => {
+                        added.invalidate_projects();
+                        Ok(())
+                    }
                 }
             });
         }

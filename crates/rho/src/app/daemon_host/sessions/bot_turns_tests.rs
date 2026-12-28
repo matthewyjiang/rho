@@ -4,16 +4,25 @@ use rho_protocol::{SessionNewParams, SessionNewQuery};
 use rho_sdk::{
     model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ModelProvider, ScriptedProvider, ScriptedTurn},
-    ProviderError, ProviderErrorKind, Retryability,
+    ProviderError, ProviderErrorKind, Retryability, UserInput,
 };
 use tempfile::TempDir;
 
-use super::{super::reopen::FirstTurn, *};
+use super::{
+    super::{engine::Engine, queue::tests::message, reopen::FirstTurn},
+    *,
+};
 use crate::app::{
-    bot::test_support::{Fake, CHANNEL, JOHN},
+    bot::{
+        test_support::{Fake, CHANNEL, JOHN, OWNER},
+        WorkStop,
+    },
     daemon_host::{
         jobs::{JobRegistry, JobState, JobStore},
-        sessions::test_sessions::{isolated_delete_home, load_on, until, Load, TEST_BUDGET},
+        sessions::test_sessions::{
+            insert, isolated_delete_home, load_on, opened, prompts_shown, shown, until, Load,
+            TEST_BUDGET,
+        },
     },
     pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
@@ -33,14 +42,18 @@ struct Answers {
 
 impl Answers {
     async fn on(provider: Arc<dyn ModelProvider>) -> Self {
+        Self::reading(provider, ScriptedForge::new()).await
+    }
+
+    /// With pull requests read from `forge`.
+    async fn reading(provider: Arc<dyn ModelProvider>, forge: Arc<ScriptedForge>) -> Self {
         let root = TempDir::new().unwrap();
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
         let home = fake.home();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
-        let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
-        let session = load_on(&sessions, &root, Load::Waking, provider).await;
-        bots.set_session(CHANNEL, session.id.as_str()).unwrap();
+        let sessions = Sessions::with_bot(jobs, home, forge, bots.clone());
+        let session = open_bot(&sessions, &root, &bots, CHANNEL.place(), provider).await;
         Self {
             sessions,
             session,
@@ -48,6 +61,22 @@ impl Answers {
             fake,
             _folder: root,
         }
+    }
+
+    /// With the session knowing that it is the channel's, as one that was
+    /// opened there does.
+    async fn in_its_channel(self) -> Self {
+        let id = self.session.id.clone();
+        self.sessions.loaded().remove(&id);
+        let session = Arc::into_inner(self.session).unwrap();
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
+            runtime.leave_prompt_out_for_tests();
+        }
+        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let session = insert(&self.sessions, LoadedSession { bot, ..session });
+        Self { session, ..self }
     }
 
     /// Runs the daemon's loop until `done`.
@@ -86,6 +115,141 @@ fn text(said: &str) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(vec![said]))
 }
 
+async fn open_bot(
+    sessions: &Arc<Sessions>,
+    root: &TempDir,
+    bots: &Bots,
+    place: BotPlace,
+    provider: Arc<dyn ModelProvider>,
+) -> Arc<LoadedSession> {
+    let mut loaded = opened(sessions, root, Load::Waking, provider, /*parent*/ None).await;
+    bots.set_talks_in(place, &loaded.id).unwrap();
+    loaded
+        .engine
+        .lock()
+        .await
+        .as_mut()
+        .unwrap()
+        .as_rho_mut()
+        .unwrap()
+        .enable_host_prompt_for_tests(root.path());
+    loaded.bot = Some(bots.session_in(place, &loaded.id));
+    insert(sessions, loaded)
+}
+
+// Covers: a queued chat turn taking the news meant for the owner's next direct
+// prompt, news lost from the history or shown to people, or a channel hearing
+// of the Rho chat on anyone else's @, or twice.
+// Owner: daemon bot turn
+#[tokio::test]
+async fn news_of_other_conversations_comes_once_with_the_owners_message() {
+    use super::super::held_context::UnsentContext;
+    use crate::app::prompt_content::PromptContext;
+
+    let provider = scripted([text("ok"), text("ok"), text("ok")]);
+    let root = TempDir::new().unwrap();
+    let fake = Fake::start().await;
+    let bots = fake.in_channel().await;
+    let home = fake.home();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
+    let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
+    let session = open_bot(&sessions, &root, &bots, BotPlace::Chat, provider.clone()).await;
+    let channel = scripted(std::iter::repeat_with(|| text("draft")).take(5));
+    open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
+    for (said, who) in [JOHN, OWNER].into_iter().enumerate() {
+        fake.asks_by(&bots, who, 201 + 2 * said as u64);
+        let answered = until(|| fake.said().len() > said, "no fallback");
+        answering(&sessions, &bots, answered).await;
+    }
+    let mut queued = message("queued", Owner::Person);
+    let live = Arc::get_mut(&mut queued).unwrap();
+    let with = OpenWith::of_open(&session, CallerContext::ROOT);
+    live.answers = true;
+    live.brought = Some(super::super::queue::Brought {
+        environment: with.environment,
+        hooks: with.hooks,
+    });
+    assert!(!live.has_nobody_there());
+    let direct = live.asker(&session, /*limit*/ None);
+    assert!(matches!(direct, Asker::Owner));
+    let bytes = serde_json::to_vec(live).unwrap();
+    let recovered: super::super::queue::Message = serde_json::from_slice(&bytes).unwrap();
+    assert!(matches!(
+        recovered.asker(&session, /*limit*/ None),
+        Asker::Other
+    ));
+    session.queue_message(&queued).unwrap();
+    session.run_what_waits();
+    until(
+        || !session.queue.holds_any() && session.turn().active.is_none(),
+        "the queued chat turn did not finish",
+    )
+    .await;
+    for (asker, question) in [
+        (direct, "what about the second one?"),
+        (Asker::Owner, "private-sentinel"),
+    ] {
+        // A queued follow-up was cancelled before its model request.
+        drop(UnsentContext::take(
+            &session,
+            PromptContext::of("queued-only"),
+        ));
+        let with = OpenWith::of_open(&session, CallerContext::ROOT);
+        let by = Some(PromptedBy::Person);
+        let message = message(question, Owner::Person);
+        let Ok(Entered::Started(turn)) = sessions.start_turn(
+            &session,
+            &mut session.turn(),
+            &with,
+            Some(&message),
+            /*limit*/ None,
+            by,
+        ) else {
+            panic!("expected idle chat")
+        };
+        let task = TurnTask {
+            session: session.clone(),
+            turn,
+            stopping: sessions.stopping.clone(),
+            pull_requests: sessions.pull_requests.at_turn_end(),
+        };
+        let input = Prompt {
+            person: UserInput::text(question),
+            context: Default::default(),
+        };
+        let end = task.spawn(input, message, asker).await.unwrap();
+        assert_eq!(end, TurnEnd::Completed);
+    }
+    let requests = provider.recorded_requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests[1..] {
+        assert!(!serde_json::to_string(&request.messages)
+            .unwrap()
+            .contains("queued-only"));
+    }
+    let count = |provider: &ScriptedProvider, line: &str| -> Vec<usize> {
+        let sent = provider.recorded_requests().into_iter();
+        let sent = sent.map(|request| serde_json::to_string(&request.messages).unwrap());
+        sent.map(|sent| sent.matches(line).count()).collect()
+    };
+    // Its own posts, `No answer.` twice, are not among them. The line stays.
+    assert_eq!(count(&provider, "[Rho] 2 new messages in"), [0, 1, 1]);
+    // The person sees what they wrote alone.
+    assert!(!shown(&session).concat().contains("[Rho]"));
+
+    for (offset, who) in [JOHN, OWNER, OWNER].into_iter().enumerate() {
+        fake.asks_by(&bots, who, 210 + 10 * offset as u64);
+        answering(
+            &sessions,
+            &bots,
+            until(|| fake.said().len() == offset + 3, "missing fallback"),
+        )
+        .await;
+    }
+    assert_eq!(count(&channel, "new in your Rho chat"), [0, 0, 0, 1, 1]);
+    assert_eq!(count(&channel, "private-sentinel"), [0; 5]);
+}
+
 // Covers: an asker who hears nothing when the model posts nothing or fails,
 // what it wrote or why it failed told to the channel, and an @ that came
 // during a turn lost
@@ -105,6 +269,181 @@ async fn whoever_asks_hears_back_whatever_the_model_does() {
     assert_eq!(answers.fake.said(), ["No answer.", "Couldn't answer."]);
 }
 
+// Covers: a channel's session that can't tell why work it asked for stopped, or
+// that reads what the work's session or its provider said of that; an answer
+// lost; or any of it told to another bot in the same channel
+// Owner: daemon bot loop
+#[tokio::test]
+async fn a_channel_hears_how_its_work_ended_and_no_more() {
+    const PRIVATE: &str = "sentinel-key in /home/matt";
+    // The end is shown in the private chat too, which opens for that.
+    let Some(home) = isolated_delete_home() else {
+        return;
+    };
+    std::fs::create_dir_all(home.join("sessions")).unwrap();
+    let failed = |kind| {
+        let error = ProviderError::new(kind, PRIVATE, Retryability::Permanent);
+        scripted([ScriptedTurn::failed(error)]) as Arc<dyn ModelProvider>
+    };
+    for (worker, end) in [
+        (
+            scripted([text("All green.")]) as Arc<dyn ModelProvider>,
+            Ok("All green."),
+        ),
+        (
+            failed(ProviderErrorKind::Authentication),
+            Err(WorkStop::SignIn),
+        ),
+        (
+            failed(ProviderErrorKind::RateLimit),
+            Err(WorkStop::Provider),
+        ),
+        (Arc::new(HangUntilCancel), Err(WorkStop::Cancelled)),
+    ] {
+        let channel = scripted([text("noted")]);
+        let answers = Answers::on(channel.clone()).await;
+        let (sessions, bots) = (&answers.sessions, &answers.bots);
+        let other = sessions
+            .bots()
+            .create("Robin", wire::BotFace::default(), /*additional*/ true)
+            .unwrap();
+        answers.fake.another_in_channel(&other).await;
+        let root = TempDir::new().unwrap();
+        let worker = load_on(sessions, &root, Load::Saved, worker).await;
+        let supervised = wire::SessionConfigureParams {
+            session: session_to_wire(worker.id.clone()),
+            change: wire::SessionChange::PermissionMode {
+                mode: wire::PermissionMode::Supervised,
+            },
+        };
+        sessions.configure(supervised).await.unwrap();
+        let code = TempDir::new().unwrap();
+        let shop = crate::paths::canonicalize(code.path()).unwrap();
+        crate::git::test_git::git(&shop, &["init", "--quiet"]);
+        bots.set_can_read(CHANNEL, &shop, /*allowed*/ true).unwrap();
+        bots.set_level(CHANNEL, JOHN, BotLevel::Work).await.unwrap();
+        answers.fake.asks_for_work_in(bots, &shop, "Fix the door");
+        let (question, _) = bots.open_approvals().remove(0);
+        let deciding = bots.decide(&question).unwrap();
+        assert!(deciding.started(worker.id.as_str()).unwrap());
+
+        let told = async {
+            if end == Err(WorkStop::Cancelled) {
+                until(|| prompts_shown(&worker) == 1, "the work never began").await;
+                worker.cancel_turn();
+            }
+            until(
+                || !channel.recorded_requests().is_empty(),
+                "the channel's session heard nothing",
+            )
+            .await;
+        };
+        tokio::select! {
+            () = sessions.follow_works(bots) => panic!("it stopped following"),
+            () = answers.until(told) => {}
+        }
+
+        let read = serde_json::to_string(&channel.recorded_requests()[0].messages).unwrap();
+        let expected = match end {
+            Ok(answer) => answer,
+            Err(stop) => stop.reason(),
+        };
+        assert!(read.contains(expected), "{end:?}: {read}");
+        for private in ["sentinel-key", "/home/matt"] {
+            assert!(!read.contains(private), "{end:?}: {read}");
+        }
+        assert!(!other.has_work_of(worker.id.as_str()));
+        assert_eq!(other.channels_to_answer(), []);
+    }
+}
+
+// Covers: news of a watched pull request that never gets from the poller to a
+// turn in the channel, one that must post, or one that fails and says nothing
+// Owner: daemon bot loop
+#[tokio::test]
+async fn news_of_a_pull_request_has_a_turn_that_may_post_nothing() {
+    let failed = ScriptedTurn::failed(ProviderError::new(
+        ProviderErrorKind::Authentication,
+        "no key",
+        Retryability::Permanent,
+    ));
+    let provider = scripted([text("not what they asked for"), failed]);
+    let forge = ScriptedForge::new();
+    let answers = Answers::reading(provider.clone(), Arc::clone(&forge)).await;
+    let Answers { sessions, bots, .. } = &answers;
+    let id = &answers.session.id;
+    let folder = TempDir::new().unwrap();
+    let project = crate::paths::canonicalize(folder.path()).unwrap();
+    let origin = "https://github.com/acme/shop";
+    for args in [
+        &["init", "--quiet"][..],
+        &["remote", "add", "origin", origin],
+    ] {
+        crate::git::test_git::git(&project, args);
+    }
+    bots.set_can_read(CHANNEL, &project, /*allowed*/ true)
+        .unwrap();
+    answers.fake.asks(bots, 201);
+    let ask = bots.next_ask(CHANNEL).unwrap().unwrap();
+    assert!(bots.take_ask(CHANNEL, &ask, id.as_str()).unwrap());
+    let channel = answers.session.channel().unwrap().clone();
+    forge.set_open("acme/shop#12", &["lint"], &[]);
+    let now = unix_ms();
+    let inbox = sessions.pull_requests.inbox(id, &project);
+    let inbox = inbox.in_channel(channel.clone());
+    let watched = inbox.watch("#12", now).await.unwrap();
+    channel.watch(&ask, watched.pr).unwrap();
+    channel.turn_began(Asker::At(ask));
+    channel.post("I will.", &[]).await.unwrap();
+    bots.turn_was(CHANNEL, TurnWas::Finished);
+
+    let service = sessions.pull_requests.service();
+    let heard = async {
+        forge.set_open("acme/shop#12", &[], &["lint"]);
+        service.tick(now + 120_000).await;
+        until(
+            || provider.recorded_requests().len() == 1,
+            "it heard nothing",
+        )
+        .await;
+        forge.set_merged("acme/shop#12");
+        service.tick(now + 240_000).await;
+        until(|| answers.fake.said().len() > 1, "nothing was said").await;
+    };
+    tokio::select! {
+        () = sessions.poll_pull_requests(Duration::ZERO) => panic!("it stopped polling"),
+        () = answers.until(heard) => {}
+    }
+    let request = serde_json::to_string(&provider.recorded_requests()[0].messages).unwrap();
+    assert!(
+        request.contains("acme/shop#12") && request.contains("lint"),
+        "{request}"
+    );
+    assert_eq!(answers.fake.said(), ["I will.", "Couldn't answer."]);
+}
+
+// Covers: an image that is read from Discord but never gets to the model
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_image_with_an_ask_reaches_the_model() {
+    let provider = scripted([text("ok")]);
+    let answers = Answers::on(provider.clone()).await;
+    answers.fake.asks_with_picture(&answers.bots, 201);
+    answers.until_said(1).await;
+    let requests = provider.recorded_requests();
+    let Some(Message::User(blocks)) = requests[0]
+        .messages
+        .iter()
+        .rfind(|message| matches!(message, Message::User(_)))
+    else {
+        panic!("no prompt")
+    };
+    assert!(matches!(
+        blocks[..],
+        [ContentBlock::Text(_), ContentBlock::Image(_)]
+    ));
+}
+
 // Covers: a turn that goes on for an account that may not ask any more
 // Owner: daemon bot loop
 #[tokio::test]
@@ -122,6 +461,38 @@ async fn a_level_taken_stops_the_turn_and_says_nothing() {
     answers.until(taken).await;
     assert_eq!(answers.bots.channels_to_answer(), []);
     assert_eq!(answers.fake.said(), [""; 0]);
+}
+
+// Covers: an @ and what its owner sent to the channel's session, both
+// waiting, answered in the order they came, and at once
+// Owner: daemon bot loop
+#[tokio::test]
+async fn an_ask_and_its_owners_message_are_answered_in_the_order_they_came() {
+    const LONG_AGO: u64 = 201;
+    const IN_2084: u64 = 1 << 63;
+    // An @ written anew counts from then on.
+    for (asks, owner_first) in [
+        (&[LONG_AGO][..], false),
+        (&[IN_2084][..], true),
+        (&[LONG_AGO, IN_2084][..], true),
+    ] {
+        // One more for the reminder that the asker has no answer.
+        let said = ["One.", "Two.", "Three."].map(text);
+        let answers = Answers::on(scripted(said)).await;
+        let answers = answers.in_its_channel().await;
+        let session = &answers.session;
+        let owners = message("owner's", Owner::Person);
+        session.queue_message(&owners).unwrap();
+        for ask in asks {
+            answers.fake.asks(&answers.bots, *ask);
+        }
+
+        let both = || shown(session).len() == 2;
+        answers.until(until(both, "one was not answered")).await;
+
+        let first = shown(session).remove(0);
+        assert_eq!(first == "owner's", owner_first, "{first}");
+    }
 }
 
 /// A session of the agent `bot`, saved in `home` with a prompt, that works in
@@ -237,17 +608,27 @@ async fn a_channels_session_never_has_an_mcp_tool() {
     let ordinary = sessions.loaded().get(&ordinary).cloned().unwrap();
     assert!(tools(&ordinary).await.contains(&"mcp_reload".to_owned()));
 
-    let own = [
+    // The shell and those of the web are offered only where the owner allows them.
+    let mut own = [
+        crate::tools::channel_shell::TOOL_NAME,
+        "codemode",
+        "fetch_content",
+        "get_search_content",
         "glob",
         "grep",
         "message_channel",
         "react",
         "read_file",
+        "read_pull_request",
         "sessions",
         "start_work",
         "str_replace",
+        "tool_search",
+        "unwatch_pull_request",
+        "watch_pull_request",
         "write",
     ];
+    own.sort_unstable();
     for opened in ["new", "reopened"] {
         if opened == "reopened" {
             let saved = saved_in(&home, &bots.folder(CHANNEL));
@@ -255,7 +636,11 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         }
         let named = bots.session_of(CHANNEL).unwrap();
         let session = sessions
-            .bot_session(sessions.bot(), CHANNEL.place(), Presence::NobodyThere)
+            .bot_session(
+                sessions.bots().legacy(),
+                CHANNEL.place(),
+                Presence::NobodyThere,
+            )
             .await
             .unwrap();
         assert!(named.is_none_or(|named| named == session.id.as_str()));
@@ -313,7 +698,10 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
                 answering(&sessions, &bots, told).await;
                 assert_eq!(fake.said()[said..], ["Couldn't answer."], "{opens}");
                 assert!(sessions.loaded().is_empty(), "{opens}");
-                let owner = sessions.open_bot_channel(CHANNEL).await.unwrap_err();
+                let owner = sessions
+                    .open_bot_channel(sessions.bots().legacy(), CHANNEL)
+                    .await
+                    .unwrap_err();
                 assert!(owner.message.contains("hook 'guard'"), "{owner}");
             }
             // As when the owner attaches to it or prompts it: the next @ would
@@ -325,12 +713,18 @@ fn a_channel_is_not_told_what_is_wrong_with_a_hook() {
             let opened = sessions.session(&saved, &person, FirstTurn::Daemon).await;
             assert!(opened.err().unwrap().message.contains("hook 'guard'"));
             // His own chat opens, and shows him the warning.
-            let chat = sessions.open_bot_chat().await.unwrap();
+            let chat = sessions
+                .open_bot_chat(sessions.bots().legacy())
+                .await
+                .unwrap();
             let chat = parse_session(&chat).unwrap();
             let chat = sessions.loaded().get(&chat).cloned().unwrap();
             assert_eq!(chat.environment.watch().missing().len(), 1);
             std::fs::remove_file(&hooks).unwrap();
-            sessions.open_bot_channel(CHANNEL).await.unwrap();
+            sessions
+                .open_bot_channel(sessions.bots().legacy(), CHANNEL)
+                .await
+                .unwrap();
         })
     });
     let why = |line: &&str| line.contains("a channel's session") && line.contains("hook 'guard'");
@@ -349,9 +743,38 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
         let checked = answers.sessions.check_bot_folder(folder, &opener);
         checked.is_ok()
     };
-    assert!(may(&folder, Opener::Bot(CHANNEL.place())) && may(other.path(), Opener::Client));
-    assert!(may(&chat, Opener::Bot(BotPlace::Chat)) && !may(&chat, Opener::Client));
-    assert!(!may(&folder, Opener::Client) && !may(other.path(), Opener::Bot(CHANNEL.place())));
+    assert!(
+        may(
+            &folder,
+            Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+        ) && may(other.path(), Opener::Client)
+    );
+    assert!(
+        may(
+            &chat,
+            Opener::Bot(crate::paths::BotRoot::Legacy, BotPlace::Chat)
+        ) && !may(&chat, Opener::Client)
+    );
+    assert!(
+        !may(&folder, Opener::Client)
+            && !may(
+                other.path(),
+                Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+            )
+    );
+    let second = answers
+        .sessions
+        .bots()
+        .create("Robin", wire::BotFace::default(), /*additional*/ true)
+        .unwrap();
+    let named = Opener::Bot(second.root(), CHANNEL.place());
+    assert!(!may(&folder, named));
+    assert!(!may(
+        &second.folder(CHANNEL),
+        Opener::Bot(answers.bots.root(), CHANNEL.place())
+    ));
+    assert!(!may(&second.chat_folder(), Opener::Client));
+    assert!(!may(&second.chat_folder().join("0100"), Opener::Client));
     // One in it goes with the bot, and its session would stay.
     let home = crate::paths::canonicalize(answers.fake.home()).unwrap();
     assert!(!may(

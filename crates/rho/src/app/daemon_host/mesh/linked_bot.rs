@@ -8,7 +8,7 @@ use rho_protocol::{
     BotLinkedReadResponse, BotLinkedWork, DaemonIdentity, RpcError,
 };
 
-use super::{linked::Driving, Mesh};
+use super::{linked::Allowed, Mesh};
 use crate::{
     app::{
         bot::{Lent, NotLent},
@@ -24,11 +24,11 @@ impl Mesh {
         peer: &DaemonIdentity,
         BotLinkedFolderParams { folder, .. }: BotLinkedFolderParams,
     ) -> Result<BotLinkedFolderResponse, RpcError> {
-        let driving = self.may_drive(peer, BOT_LINKED_FOLDER).await?;
-        let Driving::Within(sessions, limit) = driving else {
+        let (sessions, allowed) = self.may_drive(peer, BOT_LINKED_FOLDER).await?;
+        let Allowed::Within(limit) = allowed else {
             return Ok(BotLinkedFolderResponse::SessionsOff);
         };
-        let bots = sessions.bot().clone();
+        let bots = sessions.bots().legacy().clone();
         let workspaces = limit.workspaces.clone();
         let lent = off_workers(move || bots.lend(&folder, &workspaces));
         let Lent { path, shown, lead } = match lent.await? {
@@ -41,7 +41,7 @@ impl Mesh {
         } else if !is_whole_project(&path).await {
             BotLinkedWork::NoRepository
         } else {
-            let mode = sessions.opens_in(&limit).await?.into();
+            let mode = sessions.mode_of_linked_work(&limit).await?.into();
             BotLinkedWork::Possible { mode }
         };
         let folder = BotLinkedFolder::new(path, shown, lead, work);
@@ -53,11 +53,11 @@ impl Mesh {
         peer: &DaemonIdentity,
         params: BotLinkedReadParams,
     ) -> Result<BotLinkedReadResponse, RpcError> {
-        let driving = self.may_drive(peer, BOT_LINKED_READ).await?;
-        let Driving::Within(sessions, limit) = driving else {
+        let (sessions, allowed) = self.may_drive(peer, BOT_LINKED_READ).await?;
+        let Allowed::Within(limit) = allowed else {
             return Ok(BotLinkedReadResponse::NotAllowed);
         };
-        let bots = sessions.bot();
+        let bots = sessions.bots().legacy();
         let max_bytes = sessions.max_output_bytes();
         Ok(bots.read_lent(params, limit.workspaces, max_bytes).await)
     }

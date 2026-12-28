@@ -13,7 +13,15 @@ use super::{
     search_dates::Period,
     workspace_scope::Workspace,
 };
-use crate::paths::{bot_place, BotPlace};
+use crate::paths::{bot_address, BotPlace, BotRoot};
+
+/// The `files.bot` value shared by one bot's channels. Preserve legacy rows.
+pub(super) fn channel_key(root: BotRoot) -> String {
+    match root {
+        BotRoot::Legacy => "channel".to_owned(),
+        BotRoot::Named(id) => format!("channel:{id}"),
+    }
+}
 
 /// Which transcripts a search or read may see. Every scope except `Current`
 /// excludes the current session, whose recent turns are usually still in context.
@@ -24,7 +32,8 @@ pub(crate) enum Scope {
     Repo,
     Worktree,
     All,
-    /// Only the current session, e.g. to recover turns compaction summarized away.
+    /// Only the current session, e.g. to recover turns compaction summarized
+    /// away, and for one in a bot's channel also that bot's Rho chat.
     Current,
 }
 
@@ -42,33 +51,39 @@ pub(crate) struct Caller<'a> {
     pub cwd: &'a Path,
     /// Its additional workspace directories.
     pub added_dirs: &'a [PathBuf],
+    /// The Rho chat of the bot it answers for in a channel, which counts as
+    /// its own conversation (`Current`).
+    pub bot_chat: Option<&'a str>,
 }
 
 /// Whose search or read it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reader {
     Session,
-    /// The private chat of the machine's bot, which reads its channels too.
-    BotChat,
+    /// A private chat, which reads its own channels too.
+    BotChat(BotRoot),
     /// A session of a linked machine.
     Linked,
 }
 
 impl Reader {
     pub fn of(root: &Path, cwd: &Path) -> Self {
-        let place = root.parent().and_then(|home| bot_place(cwd, home));
-        match place {
-            Some(BotPlace::Chat) => Self::BotChat,
-            Some(BotPlace::Channel(_)) | None => Self::Session,
+        match root.parent().and_then(|home| bot_address(cwd, home)) {
+            Some((bot, BotPlace::Chat)) => Self::BotChat(bot),
+            Some((_, BotPlace::Channel(_))) | None => Self::Session,
         }
     }
 
     /// SQL predicate over `files f`: the sessions of a person's that it may
     /// find besides its own.
-    pub fn finds(self) -> &'static str {
+    pub fn finds(self) -> String {
         match self {
-            Self::Session | Self::Linked => "f.person_facing and f.bot is null",
-            Self::BotChat => "f.person_facing and f.bot is not 'chat'",
+            Self::Session | Self::Linked => "f.person_facing and f.bot is null".to_owned(),
+            Self::BotChat(bot) => {
+                // Only a typed UUID or the fixed legacy key, never a caller's text.
+                let key = channel_key(bot);
+                format!("f.person_facing and (f.bot is null or f.bot='{key}')")
+            }
         }
     }
 
@@ -76,7 +91,7 @@ impl Reader {
     /// repository, so it looks in all where another session keeps to its own.
     pub fn scope(self, scope: Scope) -> Scope {
         match (self, scope) {
-            (Self::BotChat, Scope::Repo | Scope::Worktree) => Scope::All,
+            (Self::BotChat(_), Scope::Repo | Scope::Worktree) => Scope::All,
             _ => scope,
         }
     }
@@ -98,7 +113,7 @@ impl Machines {
     pub fn by_default(root: &Path, cwd: &Path) -> Self {
         match Reader::of(root, cwd) {
             Reader::Session | Reader::Linked => Self::Here,
-            Reader::BotChat => Self::Every,
+            Reader::BotChat(_) => Self::Every,
         }
     }
 }
@@ -108,6 +123,8 @@ pub(super) struct Places {
     /// The session root they are looked up in.
     pub root: PathBuf,
     pub reader: Reader,
+    /// See [`Caller::bot_chat`].
+    pub bot_chat: Option<String>,
     /// The caller's own folder, which `Worktree` means.
     pub own: Workspace,
     /// What `Repo` means, one for each [`Workspace::repo`]: the caller's own,
@@ -179,6 +196,7 @@ impl Places {
         Ok(Self {
             root: root.to_path_buf(),
             reader,
+            bot_chat: caller.bot_chat.map(str::to_owned),
             own,
             repos,
             added,
@@ -195,6 +213,7 @@ impl Places {
         Self {
             root: root.to_path_buf(),
             reader: Reader::Linked,
+            bot_chat: None,
             own: nowhere,
             repos: Vec::new(),
             added: Added::Own,

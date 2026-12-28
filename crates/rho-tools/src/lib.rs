@@ -36,13 +36,17 @@ pub use process_stream::StreamKind;
 #[cfg(windows)]
 #[doc(hidden)]
 pub mod process_supervision;
+#[cfg(unix)]
+#[doc(hidden)]
+pub mod process_tree;
 mod search;
 mod search_summary;
 pub use search_summary::{parse_search_summary, SearchSummary};
 mod seen_files;
 mod shell_process;
 pub use shell_process::{
-    login_shell_script, parent_path_for, parse_shell_content, ShellContent, PARENT_PATH_VAR,
+    login_shell_script, parent_path_for, parse_shell_content, program_command, ShellContent,
+    PARENT_PATH_VAR,
 };
 mod file_mutation;
 #[doc(hidden)]
@@ -66,6 +70,12 @@ pub mod read_file;
 pub use file_limit::FileLimit;
 mod rendered;
 mod rtk;
+/// Commands that can read only what they are given, offline.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    path = "sandbox_missing.rs"
+)]
+pub mod sandbox;
 pub use rendered::{json_len, output_schema, Rendered};
 pub mod sdk_adapter;
 mod sdk_search;

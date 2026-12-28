@@ -22,10 +22,13 @@
 //! once it is the oldest: one queued behind another waits, its timeout
 //! [`wire::InputTimeout::queued`], until the requests before it close, and
 //! then gets its whole timeout ([`Inputs::start_front_clock`]).
+//!
+//! In Auto, the bot's work has nobody there until its person takes it over:
+//! a question of its that would wait for them is declined and never opens.
 
 use std::{
     collections::{btree_map::Entry, BTreeMap},
-    sync::{Arc, PoisonError},
+    sync::{Arc, PoisonError, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -43,7 +46,7 @@ use crate::{
         self_questions::QuestionId,
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::{PermissionMode, DENIED_BY_USER},
+    permission::{Away, PermissionMode, DENIED_BY_USER},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretTarget},
@@ -66,6 +69,9 @@ pub(super) struct Inputs {
     /// answers it with them: the session's `[questionnaire]
     /// timeout_seconds`, unless the user turned it off.
     question_timeout: Option<Duration>,
+    /// Whether nobody is there to answer: a question that would wait for them
+    /// is declined instead.
+    pub(super) away: Away,
     /// The id of the session's next request. Ids are never reused within
     /// the session: each load starts where the last left off, as its job
     /// saved it ([`LoadedSession::change_inputs`]).
@@ -171,6 +177,7 @@ impl Inputs {
     pub(super) fn new(question_timeout: Option<Duration>, next: InputRequestId) -> Self {
         Self {
             question_timeout,
+            away: Away::default(),
             next,
             open: BTreeMap::new(),
             bot_approvals: BTreeMap::new(),
@@ -196,6 +203,18 @@ impl Inputs {
     /// Whether the turn waits on a person.
     pub(super) fn waiting(&self) -> bool {
         self.open.values().any(|open| open.asker == Asker::Turn)
+    }
+
+    /// Whether the turn waits on a person to approve something, as what a
+    /// call does or a plan, which its mode decides.
+    fn waiting_for_approval(&self) -> bool {
+        self.open.values().any(|open| {
+            open.asker == Asker::Turn
+                && match open.waiting {
+                    Waiting::Approval(_) | Waiting::Plan { .. } => true,
+                    Waiting::Question { .. } | Waiting::Secret(_) => false,
+                }
+        })
     }
 
     /// What attached clients learn of the changes since the last call.
@@ -383,6 +402,16 @@ impl Inputs {
             | (Waiting::Approval(_) | Waiting::Plan { .. } | Waiting::Secret(_), _) => None,
         }
         .unzip();
+        if let (Waiting::Question { id: asked, .. }, None) = (&waiting, &timeout) {
+            if self.away.is_now() {
+                let answer = TurnControl::AnswerQuestion {
+                    id: asked.clone(),
+                    answer: Err(HostInputRefusal::Unattended),
+                };
+                self.answers.push((control.clone(), answer));
+                return id;
+            }
+        }
         let (wire_asker, subagent) = match &asker {
             Asker::Turn => (wire::InputAsker::Turn, None),
             Asker::Subagent(subagent) => (wire::InputAsker::Subagent, Some(subagent.clone())),
@@ -678,6 +707,12 @@ impl Inputs {
 }
 
 impl LoadedSession {
+    /// Whether the session's turn waits on a person's approval.
+    pub(super) fn waits_for_approval(&self) -> bool {
+        let inputs = self.inputs.lock().unwrap_or_else(PoisonError::into_inner);
+        inputs.waiting_for_approval()
+    }
+
     /// Changes the session's open input requests with `change`, tells
     /// attached clients what it opened and resolved, moves the job between
     /// running and waiting for input to match, and only then hands the
@@ -742,7 +777,7 @@ impl LoadedSession {
         drop(owed);
         inputs.send_answers();
         for (id, after) in inputs.take_timeouts() {
-            tokio::spawn(super::time_out(Arc::downgrade(self), id, after));
+            tokio::spawn(time_out(Arc::downgrade(self), id, after));
         }
         result
     }
@@ -912,6 +947,15 @@ fn answered(
         .validate(&response)
         .map_err(|error| invalid(format!("the answers do not fit the questions: {error}")))?;
     Ok(response)
+}
+
+/// Times out input request `id` of `session` after `after`, unless the
+/// request closed or was held by then, or the daemon dropped the session.
+async fn time_out(session: Weak<LoadedSession>, id: InputRequestId, after: Duration) {
+    tokio::time::sleep(after).await;
+    if let Some(session) = session.upgrade() {
+        session.change_inputs(|inputs| inputs.time_out(id));
+    }
 }
 
 #[cfg(test)]

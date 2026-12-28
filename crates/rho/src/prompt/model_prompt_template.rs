@@ -7,7 +7,7 @@ use crate::model_identity::PromptModel;
 use super::{
     host_prompt::HostPrompt,
     model_prompts::{self, ModelPrompt, ModelPromptMode, SelectedModelPrompt},
-    project_instructions::ProjectInstructions,
+    project_instructions::{ProjectInstructions, UnreadInstructions},
     PromptSource, PromptSourceKind, SystemPrompt, BASE_SYSTEM_PROMPT,
 };
 
@@ -116,6 +116,19 @@ impl ModelPromptTemplate {
                 instructions.set_added_dirs(added_dirs.as_slice(), home.as_deref())
             })
             .collect()
+    }
+
+    /// The AGENTS.md files the prompt lacks because they could not be read.
+    pub(crate) fn unread_instructions(&self) -> impl Iterator<Item = &UnreadInstructions> {
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                PromptPart::ProjectInstructions(instructions) => Some(instructions.unread()),
+                PromptPart::Guidance { .. }
+                | PromptPart::Retained { .. }
+                | PromptPart::Agent(_) => None,
+            })
+            .flatten()
     }
 
     pub(super) fn append_section(&mut self, text: String, sources: Vec<PromptSource>) {

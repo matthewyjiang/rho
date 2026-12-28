@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    sync::{mpsc, Arc},
+    thread,
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{DetachReason, Trigger, TriggerTarget};
@@ -14,11 +17,12 @@ use crate::{
             sessions::{
                 grant::OpenWith,
                 reopen::FirstTurn,
-                test_sessions::{load, Load},
+                test_sessions::{load, Load, TEST_BUDGET},
                 LoadedSession, Sessions,
             },
             wire::session_to_wire,
         },
+        mesh::addressed::Addressed,
         pull_requests::{PullRequestInbox, ScriptedForge},
         triggers::By,
     },
@@ -275,5 +279,45 @@ async fn one_batch_of_news_reopens_an_unloaded_session_once() {
             observed(true, true),
             observed(false, false),
         ]
+    );
+}
+
+// Covers: asking under the job lock which sessions news reopens while the
+// kept openings are held by someone who waits for the job lock, as the
+// trigger loop does through a listing of the triggers. An answer that takes
+// the kept openings then never comes, and the whole daemon hangs.
+// Owner: daemon pull request wake of unloaded sessions.
+#[tokio::test]
+async fn which_sessions_news_reopens_is_answered_under_the_job_lock() {
+    let watching = Watching::new().await;
+    watching.unload();
+    let (jobs_held, on_jobs_held) = mpsc::channel();
+    let (openings_held, on_openings_held) = mpsc::channel();
+    let (answered, on_answer) = mpsc::channel();
+
+    // Threads of their own and never joined: they hang if this fails.
+    let sessions = Arc::clone(&watching.sessions);
+    thread::spawn(move || {
+        let reopens = sessions.news_reopens();
+        let starter = Addressed::Here(SessionId::new());
+        sessions.jobs.stop_words(&starter, |session| {
+            jobs_held.send(()).unwrap();
+            on_openings_held.recv().unwrap();
+            let reopened = reopens(session);
+            answered.send((session.clone(), reopened)).unwrap();
+            reopened
+        });
+    });
+    let sessions = Arc::clone(&watching.sessions);
+    thread::spawn(move || {
+        on_jobs_held.recv().unwrap();
+        let _kept = sessions.pull_requests.kept();
+        openings_held.send(()).unwrap();
+        sessions.jobs.list();
+    });
+
+    assert_eq!(
+        on_answer.recv_timeout(TEST_BUDGET),
+        Ok((watching.id().clone(), true))
     );
 }

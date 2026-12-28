@@ -14,6 +14,7 @@ use super::{
     store::SurfaceStore,
     tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target, MAX_NODES},
     unsent::TooLarge,
+    waiting::Destination,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::drafts::DraftOwner;
@@ -37,12 +38,14 @@ impl App {
             return;
         }
         self.surfaces.session = self.info.session.daemon.id().map(str::to_owned);
+        let live = self.is_live_call(&call);
+        self.surfaces.update_destinations(&surface, live);
         let entry = SurfaceEntry {
             call,
             surface,
             view: None,
         };
-        if self.is_live_call(&entry.call) {
+        if live {
             // A call that shows its surface while still open waits for the
             // user to act on it, so the keyboard goes there unless the user
             // is busy in the composer. A replay shows every call open
@@ -73,6 +76,7 @@ impl App {
         for entry in settled {
             self.insert_entry(&Entry::Surface(entry));
         }
+        self.surfaces.retain_live_calls();
     }
 
     /// Start the processor over, keeping expansion choices only within
@@ -84,6 +88,8 @@ impl App {
         {
             self.surfaces.store.begin_replay();
             self.surfaces.live.clear();
+            self.surfaces.destinations.clear();
+            self.surfaces.latest = None;
             self.surfaces.focus = SurfaceFocus::Idle;
         } else {
             let session = self.info.session.daemon.id().map(str::to_owned);
@@ -151,7 +157,7 @@ impl App {
     /// Takes a new snapshot of each surface for the entry that draws it,
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
-    fn sync_surfaces(&mut self) {
+    pub(super) fn sync_surfaces(&mut self) {
         self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;
@@ -223,6 +229,7 @@ impl App {
             .latest_first()
             .find(|surface| tree_of(surface).is_some_and(|tree| !tree.focusables.is_empty()))
             .map(str::to_owned);
+        self.surfaces.latest = reachable.clone().map(Destination::first_control);
         let picker = self.image_picker.as_ref();
         if picker.is_some() {
             let cwd = &self.info.runtime.cwd;
@@ -355,11 +362,14 @@ impl App {
         changed
     }
 
-    /// Moves the keyboard from the composer to the latest surface that
-    /// has a control, if `key` is the chord for it.
+    /// Go to the next stop while something waits, or the latest interactive
+    /// surface.
     pub(in crate::tui) fn handle_surface_focus_chord(&mut self, key: KeyEvent) -> bool {
         if !is_focus_chord(key) {
             return false;
+        }
+        if self.focus_next_waiting() {
+            return true;
         }
         let store = &self.surfaces.store;
         let surface = store
@@ -554,7 +564,14 @@ impl App {
     /// such as undo or paste image, cannot reach it by being left off.
     fn passes_surface(&self, key: KeyEvent) -> bool {
         let bindings = &self.info.runtime.keybindings;
-        (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
+        // A key the user gave to an action on the draft stays off it here.
+        let edits_draft = bindings.queue_prompt_matches(key)
+            || bindings.paste_image.matches(key)
+            || bindings.insert_newline.matches(key)
+            || bindings.search_prompt_history.matches(key)
+            || bindings.reset_conversation_matches(key);
+        (is_focus_chord(key) && !edits_draft)
+            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
             || bindings.search_transcript.matches(key)
             || bindings.jump_to_bottom.matches(key)
             || bindings.toggle_tool_output.matches(key)

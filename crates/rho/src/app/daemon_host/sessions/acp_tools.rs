@@ -79,9 +79,10 @@ use crate::{
     app::{
         agent_binding::{BoundRuntime, ExternalAgent},
         background_delivery::HeldNotices,
-        lost_processes::LostInbox,
+        lost_work::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
+        pull_requests::PullRequestInbox,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -90,10 +91,11 @@ use crate::{
         subagent_pool::SubagentPool,
         workflow_cli::workflow_tool_service,
     },
+    cli_runtime::PromptKind,
     config::Config,
     diagnostics::RuntimeDiagnostics,
     hooks::{BlockingHookMissing, HookPipeline},
-    permission::PermissionMode,
+    permission::{Away, PermissionMode},
     prompt::agent_session::{QuestionWait, ServedToolGuide},
     run_artifacts::AttachmentEvent,
     sdk_config::WorkspaceOptions,
@@ -114,21 +116,12 @@ pub(super) use calls::{ServedApproval, ServedAsk, ServedQuestion};
 use calls::{ToolsByName, TurnCalls, TurnHost};
 use cards::CardScope;
 
-/// Whether a session's clients draw A2UI surfaces, which `ui` shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SurfaceSupport {
-    Available,
-    Unavailable,
-}
-
 /// What the agent of a definition that grants `reach` is served of
 /// `available`, the host tools the session's config leaves it, on clients
-/// that show `questions` and draw `surfaces` or not: no wider grant than
-/// its definition's.
+/// that show `questions` or not: no wider grant than its definition's.
 fn served_capabilities(
     available: &AgentCapabilities,
     questions: QuestionSupport,
-    surfaces: SurfaceSupport,
     reach: &[Reach],
 ) -> AgentCapabilities {
     AgentCapabilities::new(
@@ -139,12 +132,6 @@ fn served_capabilities(
                 // A client that shows no questions gets no tool that asks
                 // them.
                 QuestionSupport::Unavailable => *capability != ToolCapability::Questionnaire,
-            })
-            .filter(|capability| match surfaces {
-                SurfaceSupport::Available => true,
-                // Clients that draw no surfaces get no `ui`, as in a Rho
-                // session.
-                SurfaceSupport::Unavailable => *capability != ToolCapability::Ui,
             })
             .collect(),
     )
@@ -227,12 +214,16 @@ impl ToolsSetup<'_> {
             model_slot,
         } = self;
         let cwd = file.cwd().to_path_buf();
-        let surface_support = match surfaces {
-            Some(_) => SurfaceSupport::Available,
-            None => SurfaceSupport::Unavailable,
-        };
         let available = rho_tools.of(available);
-        let capabilities = served_capabilities(&available, questions, surface_support, &reach);
+        let capabilities = served_capabilities(&available, questions, &reach);
+        let left_out = rho_tools.left_out(&capabilities);
+        if !left_out.is_empty() {
+            tracing::info!(
+                agent = %agent.agent().id(),
+                tools = left_out.join(", "),
+                "left out tools the agent lists but this session can't have"
+            );
+        }
         // What the `rho` tool reports the session running on.
         let diagnostics = RuntimeDiagnostics::new(&config);
         diagnostics.update_identity(
@@ -247,12 +238,13 @@ impl ToolsSetup<'_> {
             diagnostics.attach_hooks(hooks);
         }
         let tracker = WorkflowRunTracker::new();
+        let inbox = services.pull_requests.inbox(id, &cwd);
         let options = ToolSetOptions::new(capabilities)
             .caller(ToolCaller::ExternalAgent(idle))
             .environment(environment.clone())
             .surfaces(surfaces)
             .result_limit(client.result_limit())
-            .pull_requests(Some(services.pull_requests.inbox(id, &cwd)))
+            .pull_requests(Some(inbox_for(idle, inbox)))
             .triggers(match idle {
                 IdleDelivery::WakeTurn => Some(services.trigger_inbox(id)),
                 // Nothing would start a turn for a trigger's run.
@@ -354,10 +346,11 @@ impl ToolsSetup<'_> {
             child_questions,
             idle,
             peers,
-            lost_processes: services.lost_inbox(id),
+            lost_work: services.lost_inbox(id),
             report,
             client,
             claude_names: rho_tools.claude_names(),
+            left_out,
         }))
     }
 }
@@ -497,8 +490,8 @@ pub(super) struct ServedTools {
     /// Notices of the turns the session's `sessions` calls start in other
     /// sessions, where the daemon wakes it for them.
     peers: Option<PeerInbox>,
-    /// The processes an earlier daemon's end took from the session.
-    lost_processes: LostInbox,
+    /// The work an earlier daemon's end took from the session.
+    lost_work: LostInbox,
     /// Where the session reports and asks its own questions, when it
     /// reports to the session that started it.
     report: Option<StarterReport>,
@@ -506,6 +499,8 @@ pub(super) struct ServedTools {
     client: McpClient,
     /// Claude's tools for those of rho's its instructions name.
     claude_names: Option<ClaudeNames>,
+    /// The tools the agent lists that the session can't have.
+    left_out: Vec<String>,
 }
 
 /// The served tools' wiring for one mode.
@@ -517,6 +512,14 @@ struct Wired {
     session: Option<ApprovalSession>,
     /// The approvals a person answers, in a mode that asks them.
     receiver: Option<ApprovalRequestReceiver>,
+}
+
+/// `inbox` as the tools of a session woken as `idle` says hold it.
+fn inbox_for(idle: IdleDelivery, inbox: PullRequestInbox) -> PullRequestInbox {
+    match idle {
+        IdleDelivery::WakeTurn => inbox,
+        IdleDelivery::NextPrompt => inbox.without_wakes(),
+    }
 }
 
 impl ServedTools {
@@ -538,6 +541,7 @@ impl ServedTools {
             idle: self.idle,
             naming: self.client.naming(),
             claude_names: self.claude_names.clone(),
+            left_out: self.left_out.clone(),
         }
     }
 
@@ -617,14 +621,15 @@ impl ServedTools {
         let Some(moved) = moved else {
             return Ok(());
         };
-        let SessionApproval { session, receiver } = ApprovalPolicy::Host.wire(ApprovalInputs {
-            config: moved.config.clone(),
-            workspace_root: self.cwd.clone(),
-            usage_recording: crate::usage::default_recording().await,
-            session_writes: moved.writes.clone(),
-            credentials,
-            secrets: self.environment.secrets_view(),
-        });
+        let SessionApproval { session, receiver } =
+            ApprovalPolicy::Host(Away::default()).wire(ApprovalInputs {
+                config: moved.config.clone(),
+                workspace_root: self.cwd.clone(),
+                usage_recording: crate::usage::default_recording().await,
+                session_writes: moved.writes.clone(),
+                credentials,
+                secrets: self.environment.secrets_view(),
+            });
         // Children the session starts from here on run in its mode, as a
         // Rho session's do.
         if let Some(manager) = self.set.subagents() {
@@ -710,9 +715,9 @@ impl ServedTools {
         self.idle
     }
 
-    /// The processes an earlier daemon's end took from the session.
-    pub(super) fn lost_processes(&self) -> &LostInbox {
-        &self.lost_processes
+    /// The work an earlier daemon's end took from the session.
+    pub(super) fn lost_work(&self) -> &LostInbox {
+        &self.lost_work
     }
 
     /// Where the session hears of the turns its `sessions` calls start in
@@ -753,12 +758,13 @@ impl ServedTools {
     /// Starts delivering the tools' background results into a turn,
     /// resuming the children's notices the last turn kept; give what the
     /// turn's run left back with [`Self::keep_notices`], or the whole of it
-    /// with [`Self::put_back`] when the turn never ran.
-    pub(super) fn deliver_into_turn(&mut self) -> TurnBackground {
+    /// with [`Self::put_back`] when the turn never ran. A turn whose prompt is
+    /// a command (`prompt`) carries none of what waits.
+    pub(super) fn deliver_into_turn(&mut self, prompt: PromptKind) -> TurnBackground {
         let held = self.held.take();
         let delivery = acp_background::bind(self.session.to_string(), self, held);
         let activity = self.model_slot.activity().clone();
-        TurnDelivery::start(delivery, activity, self.report.clone())
+        TurnDelivery::start(delivery, activity, self.report.clone(), prompt)
     }
 
     /// Keeps the children's notice binding a turn left, for the next.

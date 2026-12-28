@@ -1472,6 +1472,39 @@
     "BotAction": {
       "anyOf": [
         {
+          "description": "Send this task to an existing lead. Both message texts are quoted\nwith non-ASCII and control characters escaped for display.",
+          "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
+            "kind": {
+              "const": "handoff",
+              "type": "string"
+            },
+            "lead": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "message": {
+              "type": "string"
+            },
+            "request": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "bot_id",
+            "lead",
+            "message",
+            "request",
+            "task"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/BotWork",
           "description": "Start work in a project.",
           "properties": {
@@ -1504,6 +1537,10 @@
     "BotAddParams": {
       "description": "Params of [`BOT_ADD`].",
       "properties": {
+        "additional": {
+          "description": "Permit creation even when the machine already has a bot.",
+          "type": "boolean"
+        },
         "face": {
           "$ref": "#/$defs/BotFace"
         },
@@ -1563,7 +1600,7 @@
       "type": "object"
     },
     "BotChangeResponse": {
-      "description": "Result of [`BOT_REMOVE`], [`BOT_DISCORD_REMOVE`] and of each `rho/bot/channel/*` that changes\nsomething.",
+      "description": "Empty result of bot removals, channel additions and access changes.",
       "type": "object"
     },
     "BotChannel": {
@@ -1582,6 +1619,17 @@
             "$ref": "#/$defs/BotFolder"
           },
           "type": "array"
+        },
+        "default_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode that new work asked for here by the bot's owner runs in.\nAnyone else's runs in it or in `auto`, whichever is stricter. Absent\non older daemons: it is `auto` and cannot be changed."
         },
         "folder": {
           "description": "The channel's own folder on the daemon's machine.",
@@ -1604,6 +1652,17 @@
         "name": {
           "type": "string"
         },
+        "post_approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the owner confirms what the private chat posts here. Absent on\nolder daemons: confirmation is required and cannot be changed."
+        },
         "server": {
           "$ref": "#/$defs/BotServer"
         },
@@ -1617,6 +1676,31 @@
             }
           ],
           "description": "The session that answers here now; absent until someone first @s the\nbot or it is opened."
+        },
+        "shell_access": {
+          "description": "Whether the bot may run commands here, in a sandbox. Absent on older\ndaemons: it may not, and that cannot be changed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "web_access": {
+          "description": "Whether the bot may use the web here. Absent on older daemons: it may\nnot, and that cannot be changed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "work_approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotWorkApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent on older daemons: approval is required and cannot be changed."
         }
       },
       "required": [
@@ -1635,6 +1719,17 @@
         "allowed": {
           "description": "Whether the bot may read it from now on.",
           "type": "boolean"
+        },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -1663,12 +1758,129 @@
       ],
       "type": "object"
     },
+    "BotChannelDefaultModeParams": {
+      "description": "Params of [`BOT_CHANNEL_DEFAULT_MODE`].",
+      "properties": {
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/PermissionMode",
+          "description": "The new [`BotChannel::default_mode`]. `plan`, in which no work starts,\nis refused."
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "BotChannelLeadParams": {
+      "description": "Params of [`BOT_CHANNEL_LEAD`]. Only the owner may see the destination.",
+      "oneOf": [
+        {
+          "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "bot_id",
+            "channel"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "set",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/$defs/SessionId"
+            }
+          },
+          "required": [
+            "kind",
+            "bot_id",
+            "channel",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bot_id": {
+              "$ref": "#/$defs/BotId"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "bot_id",
+            "channel"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BotChannelLeadResponse": {
+      "description": "The designated lead after [`BOT_CHANNEL_LEAD`], if any.",
+      "properties": {
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "BotChannelLevelParams": {
       "description": "Params of [`BOT_CHANNEL_LEVEL`].",
       "properties": {
         "account": {
           "description": "The account's id.",
           "type": "string"
+        },
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
         },
         "channel": {
           "description": "The channel's id.",
@@ -1717,6 +1929,17 @@
     "BotChannelParams": {
       "description": "Params of [`BOT_CHANNEL_ADD`], [`BOT_CHANNEL_OPEN`],\n[`BOT_CHANNEL_REMOVE`] and [`BOT_CHANNEL_WRITERS`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "channel": {
           "description": "The channel's id.",
           "type": "string"
@@ -1724,6 +1947,90 @@
       },
       "required": [
         "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelShellAccessParams": {
+      "description": "Params of [`BOT_CHANNEL_SHELL_ACCESS`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may run commands there from now on; absent to change\nnothing. Allowing it is refused where the sandbox can't run.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "BotChannelShellAccessResponse": {
+      "description": "Result of [`BOT_CHANNEL_SHELL_ACCESS`].",
+      "properties": {
+        "unavailable": {
+          "description": "Why this machine can't run commands in a sandbox, for a person; absent\nif it can. While it can't, the bot has no shell, whatever is allowed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "BotChannelWebAccessParams": {
+      "description": "Params of [`BOT_CHANNEL_WEB_ACCESS`].",
+      "properties": {
+        "allowed": {
+          "description": "Whether the bot may use the web there from now on.",
+          "type": "boolean"
+        },
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "description": "The channel's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "allowed"
+      ],
+      "type": "object"
+    },
+    "BotChannelWorkApprovalParams": {
+      "description": "Params of [`BOT_CHANNEL_WORK_APPROVAL`] and [`BOT_CHANNEL_POST_APPROVAL`].",
+      "properties": {
+        "bot_id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "The current revision from [`BotChannel::work_approval`] or\n[`BotChannel::post_approval`], whichever this changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bot_id",
+        "channel",
+        "revision",
+        "required"
       ],
       "type": "object"
     },
@@ -1745,6 +2052,19 @@
     },
     "BotChannelsParams": {
       "description": "Params of [`BOT_CHANNELS`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotChannelsResponse": {
@@ -1885,6 +2205,21 @@
     "BotDiscordAddParams": {
       "description": "Params of [`BOT_DISCORD_ADD`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
+        "create_only": {
+          "description": "Create only on an empty machine. Mutually exclusive with `bot_id`.",
+          "type": "boolean"
+        },
         "token": {
           "$ref": "#/$defs/SecretValue",
           "description": "The bot's token, which the daemon keeps in its credential store and\nnever returns."
@@ -1897,6 +2232,47 @@
     },
     "BotDiscordRemoveParams": {
       "description": "Params of [`BOT_DISCORD_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
+      "type": "object"
+    },
+    "BotEntry": {
+      "description": "A bot or the unfinished deletion of one.",
+      "properties": {
+        "bot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/BotId"
+        },
+        "removal_waits": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
       "type": "object"
     },
     "BotFace": {
@@ -1954,6 +2330,10 @@
     "BotGetParams": {
       "description": "Params of [`BOT_GET`].",
       "type": "object"
+    },
+    "BotId": {
+      "description": "Stable opaque identity on one machine, independent of the bot's name and Discord app.",
+      "type": "string"
     },
     "BotLevel": {
       "anyOf": [
@@ -2277,6 +2657,19 @@
     },
     "BotOpenParams": {
       "description": "Params of [`BOT_OPEN`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotOpenResponse": {
@@ -2409,6 +2802,17 @@
     "BotRemovalParams": {
       "description": "Params of [`BOT_REMOVAL`].",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "part": {
           "$ref": "#/$defs/BotPart"
         }
@@ -2420,6 +2824,19 @@
     },
     "BotRemoveParams": {
       "description": "Params of [`BOT_REMOVE`].",
+      "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        }
+      },
       "type": "object"
     },
     "BotServer": {
@@ -2441,6 +2858,17 @@
     "BotSetParams": {
       "description": "Params of [`BOT_SET`]: what is absent stays as it is.",
       "properties": {
+        "bot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Requires [`super::DaemonFeature::MultipleBots`]. Omit only for legacy requests."
+        },
         "face": {
           "anyOf": [
             {
@@ -2474,7 +2902,7 @@
       "type": "object"
     },
     "BotState": {
-      "description": "The machine's bot, if it has one: the result of [`BOT_GET`], [`BOT_ADD`]\nand [`BOT_DISCORD_ADD`], and the params of [`BOT_CHANGED`].",
+      "description": "With [`super::DaemonFeature::MultipleBots`], use `bots`, including when empty.\nOtherwise use the legacy `bot` and `removal_waits` fields.\n\nNEXT_MAJOR(rho-protocol): remove the singleton projection and require selectors.",
       "properties": {
         "bot": {
           "anyOf": [
@@ -2486,8 +2914,14 @@
             }
           ]
         },
+        "bots": {
+          "description": "The full roster for [`BOT_GET`] and [`BOT_CHANGED`]. Exactly the affected\nentry for [`BOT_ADD`] and [`BOT_DISCORD_ADD`].",
+          "items": {
+            "$ref": "#/$defs/BotEntry"
+          },
+          "type": "array"
+        },
         "removal_waits": {
-          "description": "Why Rho couldn't delete all of the bot, or of a part of it, yet, for\nthe person. While it is there, no bot, Discord or channel can be added.",
           "type": [
             "string",
             "null"
@@ -2538,6 +2972,13 @@
           "$ref": "#/$defs/PermissionMode",
           "description": "What the session may do without asking."
         },
+        "request": {
+          "description": "The original human message, quoted for display on newer daemons.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "task": {
           "description": "All of it, word for word, with its line breaks.",
           "type": "string"
@@ -2547,6 +2988,23 @@
         "folder",
         "task",
         "mode"
+      ],
+      "type": "object"
+    },
+    "BotWorkApproval": {
+      "description": "Whether each new work request, or each post of the private chat to the\nchannel, needs its own private owner decision.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): rename BotWorkApproval to BotApprovalSetting and BotChannelWorkApprovalParams to BotChannelApprovalParams, now posts use them too.",
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Opaque, valid only for this setting, bot, channel link and preference.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "required",
+        "revision"
       ],
       "type": "object"
     },
@@ -3691,7 +4149,7 @@
       "description": "What a job is to the job that started it, as [`JobSummary::child`]\nsays: one description for every child, whatever its [`JobKind`], with\nwhat a row for it shows without opening it.",
       "properties": {
         "agent": {
-          "description": "The agent the child runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: a subagent's as its run\nstarted, a started session's as it last opened or an `/agent:`\nrebind moved it. Absent when the daemon does not know it, as for a\njob an earlier daemon recorded.",
+          "description": "The agent the child runs as, by id, as\n[`super::SessionNewParams::agent`] takes it: a subagent's as its run\nstarted, a started session's as it last opened or an `/agent:`\nrebind moved it, as is that of a subagent's session a client\nprompted. Absent when the daemon does not know it, as for a\njob an earlier daemon recorded.",
           "type": [
             "string",
             "null"
@@ -3712,7 +4170,7 @@
           "$ref": "#/$defs/ChildRole"
         },
         "title": {
-          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first line of its task that has text, as plain text, which\nstays if the run is never titled. A started session's is its title,\nas it was last titled or renamed through the daemon; from its first\nprompt until then, the first line of that prompt the same way,\nwhich stays if it is never titled. Plain text means Markdown left\nout (heading markers, emphasis, code backticks, link syntax), on\none line, cut at a word to 80 characters with an ellipsis. Kept\nonce the child ends, unloads or the daemon restarts, unlike\n[`JobLive::title`]. Absent until a started session's first prompt,\nand for a child whose task or prompt has no text. A child an\nearlier daemon recorded has none: a started session's until it\nreopens or the daemon renames it, a subagent's for good.",
+          "description": "What the child shows as. A subagent's or workflow node's is its\ntask, as its run is titled; from the moment it queues until then,\nthe first line of its task that has text, as plain text, which\nstays if the run is never titled. A started session's is its title,\nas it was last titled or renamed through the daemon; from its first\nprompt until then, the first line of that prompt the same way,\nwhich stays if it is never titled. Plain text means Markdown left\nout (heading markers, emphasis, code backticks, link syntax), on\none line, cut at a word to 80 characters with an ellipsis. Kept\nonce the child ends, unloads or the daemon restarts, unlike\n[`JobLive::title`]. The job of a subagent's session a client\nprompted has its session's title, as a started session's does.\nAbsent until a started session's first prompt,\nand for a child whose task or prompt has no text. A child an\nearlier daemon recorded has none: a started session's until it\nreopens or the daemon renames it, a subagent's for good.",
           "type": [
             "string",
             "null"
@@ -3728,7 +4186,7 @@
       "anyOf": [
         {
           "const": "delegated",
-          "description": "A subagent the `agent` tool of its parent, a session or another\nsubagent, started: its result returns into the turn that started it,\nnobody attends it, and its session is owned, deleted with the\nparent's ([`super::SESSION_OWNED`] lists it).",
+          "description": "A subagent the `agent` tool of its parent, a session or another\nsubagent, started: its result returns into the turn that started it,\nnobody attends it, and its session is owned, deleted with the\nparent's ([`super::SESSION_OWNED`] lists it). Also the\n[`JobKind::Session`] job of that session once a client prompted it:\nits turns answer whoever prompts them, and its parent is told\nnothing of them. The run keeps its own job.",
           "type": "string"
         },
         {
@@ -5860,12 +6318,17 @@
         },
         {
           "const": "stopping_notice",
-          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It sends [`super::DAEMON_STOPPING`] on every connection whose hello it\naccepted before it closes them for a stop, a restart, or an upgrade,\nso a connection it closes while its client still sends and reads,\nwithout one, ended some other way, as by a crash. It also serves\n[`super::DAEMON_REPLACE`]. An earlier daemon closes connections without\nsaying why, and answers [`super::DAEMON_REPLACE`] with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
           "const": "job_changes",
-          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores both fields and answers every job\nonce, so a client polls it instead.",
+          "description": "It reads [`super::JobListQuery`] for [`super::JOB_LIST`]: it follows\nthe list with [`super::JOB_CHANGED`] and leaves finished jobs out as\nasked. An earlier daemon ignores every field and answers every job\nonce, so a client polls it instead.",
+          "type": "string"
+        },
+        {
+          "const": "linked_job_changes",
+          "description": "A linked machine may follow the jobs of sessions it started. Local\njob followers hear [`super::REMOTE_SESSIONS_CHANGED`].",
           "type": "string"
         },
         {
@@ -5880,7 +6343,7 @@
         },
         {
           "const": "host",
-          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
+          "description": "It serves [`super::HOST_INFO`] and the streams host calls open\n([`super::HOST_STREAM_READ`], [`super::HOST_STREAM_CLOSE`]) to a connection\nthat declared [`super::ClientCapability::Answer`]. A daemon that does not\nname it answers [`super::HOST_INFO`] with\n[`crate::ErrorCode::MethodNotFound`] and opens no stream.",
           "type": "string"
         },
         {
@@ -5920,7 +6383,7 @@
         },
         {
           "const": "daemon_update",
-          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves [`super::DAEMON_UPDATE`] and\n[`super::DAEMON_UPDATE_RESULT`] to a connection that declared\n[`super::ClientCapability::Answer`], also one whose hello it refused for its\nversion ([`crate::RefusedConnection`]). A daemon that does not name\nit answers them with [`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -5940,7 +6403,7 @@
         },
         {
           "const": "daemon_update_check",
-          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
+          "description": "It serves [`super::DAEMON_UPDATE_CHECK`] to a connection that\ndeclared [`super::ClientCapability::Answer`], also one whose hello it\nrefused for its version, where [`crate::RefusedConnection`] says so.\nA daemon that does not name it answers it with\n[`crate::ErrorCode::MethodNotFound`], or, on a refused connection,\n[`crate::ErrorCode::HandshakeRequired`].",
           "type": "string"
         },
         {
@@ -5970,7 +6433,7 @@
         },
         {
           "const": "devices",
-          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
+          "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`super::ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
         },
         {
@@ -6095,7 +6558,7 @@
         },
         {
           "const": "worktree_delete",
-          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "description": "It serves [`super::WORKTREE_LIST`] and [`super::WORKTREE_DELETE`] to\na connection that declared [`super::ClientCapability::Answer`]. An earlier\ndaemon answers them with [`crate::ErrorCode::MethodNotFound`], so a\nclient offers to delete a worktree only once the daemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the WorktreeDelete feature gate; every daemon lists and deletes worktrees.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
@@ -6105,7 +6568,7 @@
         },
         {
           "const": "shared_setup",
-          "description": "A frontend with [`ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
+          "description": "A frontend with [`super::ClientCapability::Answer`] can manage shared\nsettings with `rho/shared/*`. This feature also gates\n[`super::MESH_SHARED_EXCHANGE`] between linked machines.\nIt does not mean sharing is on.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SharedSetup gate once every daemon serves rho/shared/* and rho/mesh/shared/exchange.",
           "type": "string"
         },
         {
@@ -6119,13 +6582,28 @@
           "type": "string"
         },
         {
+          "const": "forge_show",
+          "description": "It serves [`super::FORGE_SHOW`], which reads a pull request that no\nsession has linked. A client opens such a one itself only once the\ndaemon names this, and else in a browser.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the ForgeShow feature gate; every daemon serves rho/forge/show.\n\nA daemon of an earlier minor does not serve the method, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "triggers",
           "description": "It keeps triggers and serves `rho/triggers/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Triggers feature gate; every daemon keeps triggers.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
           "type": "string"
         },
         {
+          "const": "prompt_queue",
+          "description": "It keeps a session's queue: it takes [`super::SessionPromptQuery::queue`],\nserves `rho/session/queue/*` and reports the queue\n([`super::SessionEvent::Queue`]). An earlier daemon answers a prompt\nsent during a turn with [`crate::ErrorCode::SessionBusy`], whatever\nit carries.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptQueue feature gate; every daemon keeps sessions' queues.\n\nA daemon of an earlier minor keeps no queue, so a client tells one\nthat does by this name until then.",
+          "type": "string"
+        },
+        {
           "const": "bot",
           "description": "It keeps the machine's bot and serves `rho/bot/*`.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the Bot feature gate; every daemon keeps a bot.\n\nA daemon of an earlier minor does not serve the methods, so a client\ntells one that does by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "multiple_bots",
+          "description": "Bot snapshots carry stable machine-local IDs. Send those IDs on\nmanagement requests; older daemons would ignore them.\n\nNEXT_MAJOR(rho-protocol): require bot IDs without a capability check.",
           "type": "string"
         },
         {
@@ -6149,8 +6627,18 @@
           "type": "string"
         },
         {
+          "const": "trigger_once",
+          "description": "It accepts [`super::TriggerTime::Once`]. Earlier daemons do not.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerOnce gate when all daemons accept one-time schedules.",
+          "type": "string"
+        },
+        {
           "const": "steer_mode_caps",
           "description": "It holds a steer to [`super::SessionSteerQuery::max_permission_mode`].\nAn earlier daemon ignores the field and takes the steer whatever the\nsession's mode, so a client that must hold a steer to a mode sends it\nonly to a daemon that names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the SteerModeCaps feature gate; every daemon holds a steer to its mode cap.\n\nA daemon of an earlier minor takes the steer unchecked, so a client\ntells one that checks it by this name until then.",
+          "type": "string"
+        },
+        {
+          "const": "trigger_agent_and_mode",
+          "description": "It takes the agent and the permission mode of a trigger's new sessions\n([`super::Trigger::agent`], [`super::Trigger::permission_mode`]). An\nearlier daemon ignores both, so a client sends either only once the\ndaemon names this.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the TriggerAgentAndMode feature gate; every daemon takes a trigger's agent and permission mode.\n\nA daemon of an earlier minor ignores the fields, so a client tells one\nthat takes them by this name until then.",
           "type": "string"
         },
         {
@@ -6159,7 +6647,7 @@
           "x-rho-other": true
         }
       ],
-      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`HelloAnswer::features`]. Later releases may add features."
+      "description": "Something a daemon does that one of an earlier release may not, which it\nnames in [`super::HelloAnswer::features`]. Later releases may add features."
     },
     "DaemonId": {
       "description": "A daemon's stable id: a UUID the daemon makes once for its rho home and\nkeeps, in the lowercase hyphenated form. It names the daemon for as long\nas that home lasts, across restarts, upgrades and renames.\n\nIt is parsed, not trusted: [`DaemonId::new`] and decoding accept any\nUUID in its hyphenated form, either case, and keep it lowercase, so two\nids of one daemon compare equal.",
@@ -6207,7 +6695,7 @@
       "type": "object"
     },
     "DaemonStatusAnswer": {
-      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
+      "description": "What a [`DAEMON_STATUS`] answer carries: [`DaemonStatus`], flat, and\nwhat that struct cannot take in a protocol minor. A client that reads\nonly [`DaemonStatus`] ignores the rest; one that reads this type asks\nwith [`super::StatusAnswered`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n`DaemonStatus` has only public fields and is not `#[non_exhaustive]`, so\na field is a major change. Until then the schema publishes\n[`DAEMON_STATUS`]'s result as this type.",
       "properties": {
         "clients": {
           "description": "How many other connections the daemon accepted a hello from and\nthat have not left, the asking one not counted: the clients a stop\nor restart would disconnect, as [`crate::RestartCost::clients`] counts\nthem. Absent from a daemon that predates it.",
@@ -6231,7 +6719,7 @@
               "type": "null"
             }
           ],
-          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
+          "description": "Which daemon answered, as [`HelloAnswer::identity`] says. Absent from\na daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so the identity\ntravels here, optional, until then. [`crate::serve_connection`]\nfills it from [`crate::Service::identity`] when\n[`crate::Service::answer_status`] left it empty."
         },
         "in_progress": {
           "description": "How many things stopping or restarting the daemon would interrupt:\nthe jobs counted in `jobs`, logins, runtime installs\n([`super::RUNTIME_INSTALL`]) and guest pack installs\n([`super::GUEST_INSTALL`]) under way, sessions being opened, and\nsessions with work of their own, such as a background process. Zero\nis what the daemon waits for before it upgrades in place.",
@@ -6254,7 +6742,7 @@
               "type": "null"
             }
           ],
-          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
+          "description": "Where the daemon itself listens for other machines. Absent from a\ndaemon that was not set to, whose bridge and MCP server, if any, are\nprocesses of their own, and from one that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "pid": {
           "format": "uint32",
@@ -6263,6 +6751,17 @@
         },
         "protocol": {
           "$ref": "#/$defs/ProtocolVersion"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether a service starts the daemon again after a reboot or a stop.\nAbsent where the daemon can't tell, as for a service a person wrote or\none that keeps another rho home's daemon running, and from a daemon\nthat predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.\n\n[`DaemonStatus`] cannot take a field in a minor, so this travels here\nuntil then."
         },
         "socket": {
           "description": "The socket the daemon listens on.",
@@ -7163,13 +7662,31 @@
     "DiscordMessage": {
       "description": "A message someone wrote on Discord, as people see it there: it @s\naccounts by name.",
       "properties": {
+        "avatar_url": {
+          "description": "The writer's global Discord CDN picture, also a fallback if the server picture fails.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "bot": {
           "description": "Whether a bot wrote it, or a webhook, which takes any name.",
           "type": "boolean"
         },
+        "member_avatar_url": {
+          "description": "The writer's picture for this server. Validate both URLs before fetching.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "description": "The name of whoever wrote it, as it was then.",
           "type": "string"
+        },
+        "owner": {
+          "description": "Whether the bot's owner wrote it, by account, as names can be shared.\nFor display alone: it grants nothing.",
+          "type": "boolean"
         },
         "text": {
           "type": "string"
@@ -7367,6 +7884,35 @@
       "description": "Result of [`FORGE_ACT`]: the forge did it. When it fails, or no forge\nserves the pull request's host, the call gets\n[`crate::ErrorCode::HostCallFailed`] saying why, for people.",
       "type": "object"
     },
+    "ForgeArtifactsParams": {
+      "description": "Params of [`FORGE_ARTIFACTS`].",
+      "properties": {
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it."
+        }
+      },
+      "required": [
+        "pull_request"
+      ],
+      "type": "object"
+    },
+    "ForgeArtifactsResponse": {
+      "description": "Result of [`FORGE_ARTIFACTS`]. When the forge fails, or none serves the\npull request's host, the call gets [`crate::ErrorCode::HostCallFailed`]\nsaying why, for people. Artifacts too long for one message get\n[`crate::ErrorCode::InternalError`].",
+      "properties": {
+        "artifacts": {
+          "description": "In the forge's order, those of earlier commits among them: at most the\nfirst 100. Empty for a forge that has no artifacts.",
+          "items": {
+            "$ref": "#/$defs/PullRequestArtifact"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "artifacts"
+      ],
+      "type": "object"
+    },
     "ForgeDiff": {
       "anyOf": [
         {
@@ -7471,7 +8017,7 @@
           "description": "The `gh` signed in to `host`, as [`FORGE_LIST`]\n([`ForgeKind::Gh::program`]) or [`FORGE_STATUS`] found it, whose\ntoken signs a fetch from `host` exactly, its case aside, and from no\nother host, a subdomain of it included: a picture's URL comes from\ntext anyone may write. Absent, or when `gh` gives no token within\n10 seconds: fetch unsigned."
         },
         "host": {
-          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to.",
+          "description": "The forge the picture is for, such as `github.com`: which hosts may\nbe fetched from, and the one `gh`'s token goes to. For Discord\npictures use `discord-avatar`: only `cdn.discordapp.com` is allowed,\nwithout credentials or redirects. Older daemons refuse that pairing.",
           "type": "string"
         },
         "max_bytes": {
@@ -7726,6 +8272,19 @@
         }
       ],
       "description": "What to do to a pull request. Protocol minors may add actions, each with\nits [`PullRequestActionKind`]."
+    },
+    "ForgeShowParams": {
+      "description": "Params of [`FORGE_SHOW`].",
+      "properties": {
+        "pull_request": {
+          "$ref": "#/$defs/PullRequestId",
+          "description": "The pull request, whose host says which forge reads it."
+        }
+      },
+      "required": [
+        "pull_request"
+      ],
+      "type": "object"
     },
     "ForgeSource": {
       "anyOf": [
@@ -9589,6 +10148,17 @@
           "description": "Whose call started it: the name of the MCP server token its outside\nagent called with.",
           "type": "string"
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -9810,6 +10380,11 @@
         {
           "const": "input_requested",
           "description": "A run waits for a person: an approval, a plan approval, or a\nquestion.",
+          "type": "string"
+        },
+        {
+          "const": "trigger_held",
+          "description": "Something keeps a trigger from running, and a person should look.",
           "type": "string"
         },
         {
@@ -10119,7 +10694,7 @@
       ]
     },
     "HooksConfigSetParams": {
-      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does: the\nwhole file must still load as a session would load it, and a change the\ndaemon refuses leaves the file as it was.",
+      "description": "Params of [`HOOKS_CONFIG_SET`]. Every change lands, or none does, and a\nrefused one leaves the file as it was. Each hook a change puts must load\nas a session would load it, and no other may stop loading. One that did not\nload before may stay as it is, so a file with several wrong hooks can be\nfixed one at a time; [`super::HOOKS_LIST`] names those left, or only the\nfirst for a project's file the client does not trust. A daemon before rho\n3.36 refuses the changes while any hook does not load.",
       "properties": {
         "changes": {
           "description": "Applied in order.",
@@ -10259,7 +10834,7 @@
           "description": "The revision the text replaces. A stale one is refused with\n[`crate::ErrorCode::ConfigConflict`]."
         },
         "text": {
-          "description": "The file's new text, written atomically once it loads as a session\nwould load it, which includes finding each hook's program when it is\nnamed by an absolute path. Text that does not load is refused with\n[`crate::ErrorCode::InvalidParams`] naming the problem. Absent or\n`null` deletes the file.",
+          "description": "The file's new text, written atomically when each hook of it loads as\na session would load it, which includes finding a program named by an\nabsolute path. A hook that did not load before may stay as it is, and\n[`super::HOOKS_LIST`] names it; a daemon before rho 3.36 refuses that\ntoo. Any other that does not load, or text that is no hooks file, is\nrefused with [`crate::ErrorCode::InvalidParams`] naming the problem.\nAbsent or `null` deletes the file.",
           "type": [
             "string",
             "null"
@@ -11369,7 +11944,7 @@
       "description": "Params of [`JOB_CHANGED`]: what changed in the jobs the connection's\nfollowing [`JOB_LIST`] lists since its answer or the last notification.\nThe daemon sends one when a job is added, moves or is forgotten, about\nevery half second while a job's `live` state changes, and none when\nnothing changed.",
       "properties": {
         "jobs": {
-          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does.",
+          "description": "Each job that is new or changed, whole. A job that is still under\nway changes as its [`JobLive::turn_elapsed_ms`] does, unless the\nclient counts that time itself ([`JobListQuery::counts_turn_time`]).",
           "items": {
             "$ref": "#/$defs/JobSummary"
           },
@@ -11415,8 +11990,12 @@
       "description": "What a job runs. Protocol minors may add kinds.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): remove JobKind::Subagent and JobSummary::run; every child is a Session job that JobSummary::child describes.\n\nA subagent run became a session of its own in 3.10, but clients key off\n[`JobKind::Subagent`], so a minor keeps it. Read what a job is to its\nparent from [`JobSummary::child`]."
     },
     "JobListQuery": {
-      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores both fields and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow and finished to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
+      "description": "Params of [`JOB_LIST`] as the daemon reads them: [`JobListParams`] and\nwhether to follow the list. Send it with\n[`crate::methods::JobListQueried`]. A daemon without\n[`super::DaemonFeature::JobChanges`] ignores every field and answers\nevery job once.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add follow, finished, counts_turn_time and sessions to JobListParams and remove JobListQuery and JobListQueried.\n\n[`JobListParams`] is a public struct with no private field, so a minor\ncannot add fields to it; until the major, send this through\n[`crate::methods::JobListQueried`].",
       "properties": {
+        "counts_turn_time": {
+          "description": "Whether the client counts the time of running turns itself, from\neach [`JobLive::turn_elapsed_ms`] it receives. A job whose\n`turn_elapsed_ms` only grew with the time that passed is then no\nchange, and goes out in no [`JOB_CHANGED`] until something else of\nit changes. A turn that starts, ends or starts over still is one,\nand so is a running turn after the daemon's machine slept. The\nclient's clock may stop while its machine sleeps, so a client that\nslept follows the list again. Read only with `follow`. Absent means\nfalse: a running turn's job is sent about every half second.",
+          "type": "boolean"
+        },
         "finished": {
           "anyOf": [
             {
@@ -11431,6 +12010,13 @@
         "follow": {
           "description": "Subscribe this connection to [`JOB_CHANGED`] for the jobs the\nanswer lists, replacing an earlier follow, until the connection\nends.",
           "type": "boolean"
+        },
+        "sessions": {
+          "description": "List only the jobs that write one of these sessions; empty for every\njob. Not read with `follow`. An older daemon lists every job, so look\nfor the session's own in the answer.",
+          "items": {
+            "$ref": "#/$defs/SessionId"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -11454,6 +12040,17 @@
     "JobLive": {
       "description": "What the daemon follows of a job whose session's events it streams: the\nlast its stream said of each. A client lists jobs to show these without\nattaching to every session.",
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionActivity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the session is settled, as its last\n[`super::SessionEvent::Activity`] said. A job whose turn ended while\nthis is active has more to come: background work it waits on, or a\nmessage about to run. Absent for a subagent\nrun, and from a daemon that does not send it."
+        },
         "inputs": {
           "description": "The input requests open on the session, oldest first, each answered\nwith [`super::SESSION_ANSWER`]: the turn's own, which put the job in\n[`JobState::WaitingForInput`], and its subagents' questions, which\ndo not.",
           "items": {
@@ -11572,7 +12169,7 @@
               "type": "null"
             }
           ],
-          "description": "What the job is to the job that started it ([`Self::parent`]):\nabsent for a job a client started, and for a workflow run's drive."
+          "description": "What the job is to the job that started it ([`Self::parent`]):\nabsent for a job with no parent, and for a workflow run's drive."
         },
         "created_at": {
           "description": "Unix time, in seconds, when the job was created.",
@@ -11646,7 +12243,7 @@
               "type": "null"
             }
           ],
-          "description": "The job that started this one; `None` for a job a client started."
+          "description": "The job that started this one; `None` for a job a client started. On\nthe [`JobKind::Session`] job of a finished subagent's session that a\nclient prompted, the job that started the subagent."
         },
         "parent_address": {
           "anyOf": [
@@ -13614,6 +14211,16 @@
       "properties": {
         "outcome": {
           "$ref": "#/$defs/McpProbeOutcome"
+        },
+        "tools": {
+          "description": "The tools [`McpProbeOutcome::Connected`] names, in the same order, each\nwith the mark the started server's `tools` table gives it. Absent for\nany other outcome, and from a daemon that predates it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): make McpProbeOutcome::Connected's tools a Vec<McpToolInfo> and remove McpProbeResponse::tools.\n\nA variant's field cannot change its type or gain a sibling in a minor.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -14398,6 +15005,33 @@
         }
       ],
       "description": "Where a server's configuration comes from."
+    },
+    "McpToolInfo": {
+      "description": "A tool a server lists and its `tools` filter keeps.",
+      "properties": {
+        "name": {
+          "description": "The name its server gives it.",
+          "type": "string"
+        },
+        "read_only": {
+          "description": "Whether the user says it only reads: `read_only` in the server's\n`tools` table of `config.toml` names it, or holds `*`, which says it of\nthe whole server. Absent when the user can't say so, as for a server\nfrom a plugin or a client. A client changes it with a\n[`super::MCP_CONFIG_SET`] put of the server. A tool a server names `*`\ncan't be marked alone: that name marks the whole server.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "read_only_hint": {
+          "description": "What the server says of itself with `readOnlyHint`; absent when it\nsays nothing. It decides nothing: a client may only suggest it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "McpTransport": {
       "anyOf": [
@@ -19103,6 +19737,38 @@
       ],
       "description": "An action a forge can do to a pull request: the `kind` of a\n[`super::ForgePullRequestAction`]. Protocol minors may add values."
     },
+    "PullRequestArtifact": {
+      "description": "The newest version of one artifact of a pull request.",
+      "properties": {
+        "body": {
+          "description": "Its Markdown. Absent for one of another kind, such as an HTML\ndocument, which only its page shows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit_oid": {
+          "description": "The commit it was made for. Absent when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Two people's artifacts may have the same one.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Its page on the forge, which no other artifact has.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
     "PullRequestCheck": {
       "description": "One check run on a pull request's head.",
       "properties": {
@@ -20247,6 +20913,66 @@
       ],
       "type": "object"
     },
+    "QueueRemoval": {
+      "anyOf": [
+        {
+          "const": "removed",
+          "description": "It left the queue and never runs.",
+          "type": "string"
+        },
+        {
+          "const": "started",
+          "description": "Its turn started before the removal.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The queue holds no such message, as after an earlier removal.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What became of a message [`SESSION_QUEUE_REMOVE`] names. Protocol minors\nmay add values."
+    },
+    "QueuedMessage": {
+      "description": "A message that waits in a session's queue, as a list shows it.",
+      "properties": {
+        "attachments": {
+          "description": "How many blocks it carries besides text, such as images.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who sent it, when the person did not."
+        },
+        "text": {
+          "description": "The start of its text, on one line. [`SESSION_QUEUE_READ`] answers\nwith all of it.",
+          "type": "string"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The turn it starts, which names it: the one its\n[`super::SESSION_PROMPT`] answered with, unless the daemon ended\nbetween the turn's start and its beginning; the message then waits\nunder a new one."
+        }
+      },
+      "required": [
+        "turn",
+        "text"
+      ],
+      "type": "object"
+    },
     "Range_of_uint32": {
       "properties": {
         "end": {
@@ -20346,6 +21072,17 @@
             "null"
           ]
         },
+        "job": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The child's job on its machine, as last heard on a live link."
+        },
         "machine": {
           "description": "What this machine calls that machine, as when it last heard of the\nsession.",
           "type": "string"
@@ -20386,6 +21123,10 @@
         "cwd",
         "updated_at"
       ],
+      "type": "object"
+    },
+    "RemoteSessionsChangedParams": {
+      "description": "Reread [`SESSION_LIST_DETAILED`]: the first page has the latest `remote`\nand `remote_by_holder` rows, and any page may have changed.",
       "type": "object"
     },
     "ReplaceParams": {
@@ -21784,6 +22525,36 @@
       "minimum": 0,
       "type": "integer"
     },
+    "ServiceState": {
+      "anyOf": [
+        {
+          "const": "on",
+          "description": "It starts the daemon at login or boot, and again within a minute of a\nstop.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "There is none, or it is disabled: the daemon runs until it stops, and\nstarts once a client on its machine needs it.",
+          "type": "string"
+        },
+        {
+          "const": "program_gone",
+          "description": "It starts a rho that is gone, as after an update that installed rho\nat another path.",
+          "type": "string"
+        },
+        {
+          "const": "earlier_bridge",
+          "description": "An earlier rho's, which runs that rho's bridge and not the daemon.",
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "The service `rho daemon service on` installs, which keeps the daemon\nrunning. That command puts every state but [`Self::On`] right."
+    },
     "SessionActivity": {
       "anyOf": [
         {
@@ -21940,7 +22711,7 @@
           "type": "array"
         },
         "missing": {
-          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, and for a\nsession the client only observes.",
+          "description": "What the session runs without because a hooks file is wrong, as its\nhooks report lists it ([`super::SessionHooksReport::missing`]), which\na daemon refuses during a turn. A client that shows it tells the\nperson at once. Empty from a daemon of an earlier minor, on an\nobserve of a session that is neither loaded nor written by a run\nunder way of a subagent or a workflow's agent, and for a run on an\nexternal agent runtime, which runs none of Rho's hooks.",
           "items": {
             "$ref": "#/$defs/MissingHook"
           },
@@ -21949,6 +22720,17 @@
         "options": {
           "$ref": "#/$defs/SessionOptions",
           "description": "The session's options when the attachment began; a later\n[`super::SessionEvent::OptionsChanged`] replaces them."
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionQueue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session's queue; absent when nothing waits, as from a daemon\nthat does not name [`super::DaemonFeature::PromptQueue`].\n\nNEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse."
         },
         "replay": {
           "$ref": "#/$defs/Replay"
@@ -22238,11 +23020,22 @@
       ],
       "description": "What a `sessions` call did to the session it names, as\n[`SessionRef::call`] says. Protocol minors may add kinds."
     },
-    "SessionCancelParams": {
-      "description": "Params of [`SESSION_CANCEL`].",
+    "SessionCancelQuery": {
+      "description": "What [`SESSION_CANCEL`]'s params carry: [`SessionCancelParams`], flat,\nand what that struct cannot take in a protocol minor.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add turn to SessionCancelParams and remove SessionCancelQuery, SessionCancelQueried and QueueService::stop_turn.\n\n`SessionCancelParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_CANCEL`]'s params as this type.",
       "properties": {
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stop only this turn. When it ended before the cancel came, nothing\nis stopped or held, so a stop never reaches the turn of the message\nthat waited behind it. Absent, whichever turn is under way.\n\nA daemon without [`super::DaemonFeature::PromptQueue`] ignores it."
         }
       },
       "required": [
@@ -22251,7 +23044,7 @@
       "type": "object"
     },
     "SessionCancelResponse": {
-      "description": "Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been\nasked to stop. The turn saves what it did and ends\n[`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when\nthe daemon is stopping; one already past its\n[`SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].\nA cancel that arrives before a prompted turn begins still cancels it,\nand that prompt answers [`crate::ErrorCode::TurnEnded`].",
+      "description": "Result of [`SESSION_CANCEL`]: the turn in progress, if any, has been\nasked to stop. The turn saves what it did and ends\n[`crate::JobState::Cancelled`], or [`crate::JobState::Interrupted`] when\nthe daemon is stopping; one already past its\n[`super::SessionPromptParams::timeout_ms`] ends [`crate::JobState::TimedOut`].\nA cancel that arrives before a prompted turn begins still cancels it,\nand that prompt answers [`crate::ErrorCode::TurnEnded`].",
       "type": "object"
     },
     "SessionCapability": {
@@ -23898,6 +24691,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/SessionQueue",
+          "description": "The session's queue changed: all of it, replacing the last one this\nstream or the attach answer ([`super::SessionAttachAnswer::queue`])\ngave.",
+          "properties": {
+            "type": {
+              "const": "queue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/TokenUsage",
           "description": "The tokens the session has used so far, over the same requests as\n[`Self::Usage`]'s cost: every purpose (turns, compaction, titles,\nprompt suggestions, keep-warm pings, advisor, permission classifier)\nand the sessions it started directly, such as subagents, turns before\na daemon restart included. Sent after each [`Self::Usage`], live and\nin a replay, once a request reported tokens. Daemons before 3.35\nnever send it.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionEvent::TokenUsage into a tokens field of SessionEvent::Usage and JobUsage.\n\nNeither is `#[non_exhaustive]`, so a field is a major change; until\nthen read both events.",
           "properties": {
@@ -24727,7 +25534,7 @@
       "type": "object"
     },
     "SessionMcpInventoryAnswer": {
-      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpInventory`] as [`super::SESSION_MCP`] answers it, each server with\nthe stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "config_path": {
           "description": "The configuration file the session was opened with, not the client's.",
@@ -24856,7 +25663,7 @@
       "type": "object"
     },
     "SessionMcpReloadAnswer": {
-      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "[`SessionMcpReloadResponse`] as [`super::SESSION_MCP_RELOAD`] answers it, its\ninventory a [`SessionMcpInventoryAnswer`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "inventory": {
           "$ref": "#/$defs/SessionMcpInventoryAnswer",
@@ -25119,7 +25926,7 @@
       "type": "object"
     },
     "SessionMcpServerAnswer": {
-      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, and the stored secrets it waits for.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
+      "description": "One server of a [`SessionMcpInventoryAnswer`]: [`SessionMcpServer`],\nflat, the stored secrets it waits for, and its tools.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.",
       "properties": {
         "detail": {
           "description": "Human-readable transport, errors, exported tools, live changes, prompts\nand resources. Presentation only: clients must not parse this text.",
@@ -25156,6 +25963,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "tools": {
+          "description": "The tools a connected server exports to this session, in the order it\nlisted them. A mark set since the session opened shows here at once.\nAbsent for a server that is not connected, and from a daemon that\npredates it.",
+          "items": {
+            "$ref": "#/$defs/McpToolInfo"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -25667,6 +26484,10 @@
           ],
           "description": "The user message the prompt inserted, which its turn's\n[`SessionEvent::UserMessage`] carries and a replay of the saved\nmessage repeats; for a prompt sent again, the one the first prompt\ninserted. Absent when the daemon does not know it: the turn queued\nfor capacity before it inserted one, a client's workflow start\ninserts none, or the daemon predates the field."
         },
+        "queued": {
+          "description": "Whether the prompt waits in the session's queue\n([`super::SessionPromptQuery::queue`]), so its turn has not started.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptAnswer::queued into SessionPromptResponse.",
+          "type": "boolean"
+        },
         "sent_again": {
           "description": "Whether the prompt's key is one an earlier prompt on the session\nnamed, so the prompt started nothing: `turn` and `message` are the\nearlier prompt's.",
           "type": "boolean"
@@ -25753,6 +26574,10 @@
             }
           ],
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
+        },
+        "queue": {
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
+          "type": "boolean"
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -26048,6 +26873,85 @@
       },
       "required": [
         "linked"
+      ],
+      "type": "object"
+    },
+    "SessionQueue": {
+      "description": "A session's whole queue, in the order it runs:\n[`super::SessionEvent::Queue`] and\n[`super::SessionAttachAnswer::queue`] carry it, each replacing the last.",
+      "properties": {
+        "held": {
+          "description": "Whether the messages wait for a person's next message rather than\nfor the turn under way.",
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/QueuedMessage"
+          },
+          "type": "array"
+        },
+        "problem": {
+          "description": "Why the daemon could not run the first, as when the session does not\nopen, on one line.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SessionQueueMessageParams": {
+      "description": "Params of [`SESSION_QUEUE_READ`] and [`SESSION_QUEUE_REMOVE`]: one\nmessage of `session`'s queue.",
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The session that asks, which reaches only the messages it sent, as\n[`super::SessionPromptQuery::from`] names a sender. Absent, a\nperson's client reaches every message, and an agent's none. A linked\nmachine reaches those its own sessions sent, whatever this says."
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "The message, by [`QueuedMessage::turn`]."
+        }
+      },
+      "required": [
+        "session",
+        "turn"
+      ],
+      "type": "object"
+    },
+    "SessionQueueReadResponse": {
+      "description": "Result of [`SESSION_QUEUE_READ`].",
+      "properties": {
+        "content": {
+          "description": "The message, as its prompt carried it\n([`super::SessionPromptParams::content`]).",
+          "items": {
+            "$ref": "#/$defs/ContentBlock"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "SessionQueueRemoveResponse": {
+      "description": "Result of [`SESSION_QUEUE_REMOVE`].",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/QueueRemoval"
+        }
+      },
+      "required": [
+        "outcome"
       ],
       "type": "object"
     },
@@ -30674,6 +31578,13 @@
     "Trigger": {
       "description": "A trigger, as a person or an agent set it.",
       "properties": {
+        "agent": {
+          "description": "The agent its new sessions run as; absent for the default one. Like\n[`Self::permission_mode`], only for a [`TriggerTarget::Workspace`]: a\nsave with either and another target is refused. A daemon that does not\nname [`super::DaemonFeature::TriggerAgentAndMode`] ignores both.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "check": {
           "description": "A shell command run first. The lines it did not print before go with\nthe prompt; with none, nothing is sent.",
           "type": [
@@ -30696,6 +31607,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode its new sessions open in; absent for the one any new session\nthere gets. A save that names a [`TriggersSaveParams::session`] and a\nmode more permissive than that session's is refused. A saved one that\nthe daemon does not know counts as the strictest."
         },
         "prompt": {
           "type": "string"
@@ -30858,6 +31780,17 @@
             "integer",
             "null"
           ]
+        },
+        "mode_limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode its trigger's limit put that session in, while the\nsession waits there for a person to approve something: it is no more\npermissive than the session whose agent added the trigger was. Absent\notherwise, as when the session waits for the answer to a question or a\nperson raised its mode, and from a daemon before this field."
         },
         "session": {
           "$ref": "#/$defs/SessionId"
@@ -31032,6 +31965,37 @@
           "required": [
             "kind",
             "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One delivery at a given time or on the first nonempty successful check.\nRequires [`super::DaemonFeature::TriggerOnce`].",
+          "properties": {
+            "at": {
+              "description": "Unix seconds. Without an interval this is the delivery time;\nwith one it is the first check. Omit to check at setup.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "every_seconds": {
+              "description": "Required with a check, absent otherwise.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "once",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
           ],
           "type": "object"
         },
@@ -33976,6 +34940,22 @@
         "$ref": "#/$defs/BotChangeResponse"
       }
     },
+    "rho/bot/channel/default_mode": {
+      "params": {
+        "$ref": "#/$defs/BotChannelDefaultModeParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/lead": {
+      "params": {
+        "$ref": "#/$defs/BotChannelLeadParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelLeadResponse"
+      }
+    },
     "rho/bot/channel/level": {
       "params": {
         "$ref": "#/$defs/BotChannelLevelParams"
@@ -33992,9 +34972,41 @@
         "$ref": "#/$defs/BotChannelOpenResponse"
       }
     },
+    "rho/bot/channel/post_approval": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWorkApprovalParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
     "rho/bot/channel/remove": {
       "params": {
         "$ref": "#/$defs/BotChannelParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/shell_access": {
+      "params": {
+        "$ref": "#/$defs/BotChannelShellAccessParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChannelShellAccessResponse"
+      }
+    },
+    "rho/bot/channel/web_access": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWebAccessParams"
+      },
+      "result": {
+        "$ref": "#/$defs/BotChangeResponse"
+      }
+    },
+    "rho/bot/channel/work_approval": {
+      "params": {
+        "$ref": "#/$defs/BotChannelWorkApprovalParams"
       },
       "result": {
         "$ref": "#/$defs/BotChangeResponse"
@@ -34352,6 +35364,14 @@
         "$ref": "#/$defs/ForgeActResponse"
       }
     },
+    "rho/forge/artifacts": {
+      "params": {
+        "$ref": "#/$defs/ForgeArtifactsParams"
+      },
+      "result": {
+        "$ref": "#/$defs/ForgeArtifactsResponse"
+      }
+    },
     "rho/forge/diff": {
       "params": {
         "$ref": "#/$defs/ForgeDiffParams"
@@ -34382,6 +35402,14 @@
       },
       "result": {
         "$ref": "#/$defs/ForgePullRequestActResponse"
+      }
+    },
+    "rho/forge/show": {
+      "params": {
+        "$ref": "#/$defs/ForgeShowParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PullRequestDetail"
       }
     },
     "rho/forge/status": {
@@ -35178,7 +36206,7 @@
     },
     "rho/session/cancel": {
       "params": {
-        "$ref": "#/$defs/SessionCancelParams"
+        "$ref": "#/$defs/SessionCancelQuery"
       },
       "result": {
         "$ref": "#/$defs/SessionCancelResponse"
@@ -35430,6 +36458,22 @@
       },
       "result": {
         "$ref": "#/$defs/SessionPullRequestUnlinkResponse"
+      }
+    },
+    "rho/session/queue/read": {
+      "params": {
+        "$ref": "#/$defs/SessionQueueMessageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionQueueReadResponse"
+      }
+    },
+    "rho/session/queue/remove": {
+      "params": {
+        "$ref": "#/$defs/SessionQueueMessageParams"
+      },
+      "result": {
+        "$ref": "#/$defs/SessionQueueRemoveResponse"
       }
     },
     "rho/session/rename": {
@@ -35799,6 +36843,11 @@
     "rho/session/event": {
       "params": {
         "$ref": "#/$defs/SessionEventEnvelope"
+      }
+    },
+    "rho/session/remote_changed": {
+      "params": {
+        "$ref": "#/$defs/RemoteSessionsChangedParams"
       }
     },
     "rho/shared/changed": {

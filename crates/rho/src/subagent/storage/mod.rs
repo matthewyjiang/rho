@@ -341,10 +341,10 @@ fn release_run_directory_in_root(
 
 pub(crate) fn resolve_run_directory(id: &str) -> anyhow::Result<PathBuf> {
     let rho_root = crate::paths::rho_dir()?;
-    resolve_run_directory_in_root(&rho_root, id)
+    resolve_run_directory_in(&rho_root, id)
 }
 
-fn resolve_run_directory_in_root(rho_root: &Path, id: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn resolve_run_directory_in(rho_root: &Path, id: &str) -> anyhow::Result<PathBuf> {
     let id = normalize_id(id)?;
     let global_root = rho_root.join("subagents");
     let index_path = global_root.join(INDEX_FILE_NAME);

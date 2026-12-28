@@ -9,6 +9,10 @@
 [env]
 RUST_MIN_STACK = "16777216"
 
+# Keeps the part of mxc-sdk that reports to Microsoft out of release builds for
+# Windows. Rho's sandbox runs nothing in a build without this.
+MXC_TELEMETRY_COMPONENT_PATH = { value = "", force = true }
+
 # Tests and `cargo run` keep their data root in this checkout, not the
 # developer's ~/.rho: unit tests write it, and a newer build migrates its
 # session index past what the installed rho reads. rho and rho-providers

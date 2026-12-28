@@ -49,9 +49,7 @@ impl ProcessTree for SupervisedTree {
         let Some(pid) = self.pid.take().and_then(|pid| i32::try_from(pid).ok()) else {
             return;
         };
-        // A negative PID targets the group created by `start_new_session`, so
-        // descendants die with the child rather than surviving it.
-        let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+        rho_tools::process_tree::kill(pid);
     }
 }
 

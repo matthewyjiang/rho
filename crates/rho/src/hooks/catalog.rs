@@ -130,6 +130,13 @@ impl HookCatalog {
         self.hooks.iter().any(|hook| !hook.event().is_blocking())
     }
 
+    /// Whether any observational hook is configured that a session runs.
+    pub(super) fn has_session_observers(&self) -> bool {
+        self.hooks
+            .iter()
+            .any(|hook| !hook.event().is_blocking() && hook.event().runs_in_a_session())
+    }
+
     #[cfg(test)]
     pub fn hooks(&self) -> &[HookDefinition] {
         &self.hooks
@@ -305,32 +312,6 @@ pub(crate) fn project_hooks_path(root: &Path) -> PathBuf {
     root.join(".rho").join("hooks.toml")
 }
 
-/// Checks `text` as a session would load it from the user's hooks file at
-/// `path`, before `rho/hooks/file/set` or `rho/hooks/config/set` writes it
-/// there.
-pub(crate) fn check_user_hooks(path: &Path, text: &str) -> Result<(), HookConfigError> {
-    parse_hooks_file(path, text, HookSource::User, None, canonical_tool_names()).and_then(all_right)
-}
-
-/// Checks `text` as a session that trusts the project at `root` would load
-/// it from the project's hooks file, before `rho/hooks/config/set` writes it
-/// there: each program must be named by path, and one named so must exist.
-pub(crate) fn check_project_hooks(root: &Path, text: &str) -> Result<(), HookConfigError> {
-    parse_hooks_file(
-        &project_hooks_path(root),
-        text,
-        HookSource::Project,
-        Some(root),
-        canonical_tool_names(),
-    )
-    .and_then(all_right)
-}
-
-/// Refuses a file with a wrong entry: Rho writes none.
-fn all_right(parsed: ParsedHooks) -> Result<(), HookConfigError> {
-    parsed.wrong.into_iter().next().map_or(Ok(()), Err)
-}
-
 fn read_definitions(
     path: &Path,
     source: HookSource,
@@ -364,10 +345,10 @@ pub(super) fn spawn_contract(hook: &HookDefinition) -> HookSpawnContract {
         command: hook.command().to_vec(),
         working_directory: hook.working_directory().to_path_buf(),
         timeout: hook.timeout(),
-        // The names `build_command` gives the child: the base set, Rho's own
-        // marker, and the hook's allowlist.
+        // The names `build_command` gives the child: the base set, where the
+        // daemon listens, Rho's own marker, and the hook's allowlist.
         environment: crate::child_env::base_names()
-            .chain([super::IN_HOOK_ENV])
+            .chain([crate::daemon::DaemonPaths::RUNTIME_ENV, super::IN_HOOK_ENV])
             .map(str::to_owned)
             .chain(hook.env().iter().cloned())
             .collect(),

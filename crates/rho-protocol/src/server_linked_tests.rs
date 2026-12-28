@@ -51,6 +51,22 @@ impl LinkedService for Named {
         named(SESSION_CANCEL)
     }
 
+    fn read_queued(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueReadResponse, RpcError>> + Send {
+        named(SESSION_QUEUE_READ)
+    }
+
+    fn remove_queued(
+        &self,
+        _: &DaemonIdentity,
+        _: SessionQueueMessageParams,
+    ) -> impl Future<Output = Result<SessionQueueRemoveResponse, RpcError>> + Send {
+        named(SESSION_QUEUE_REMOVE)
+    }
+
     fn answer_question(
         &self,
         _: &DaemonIdentity,
@@ -116,7 +132,7 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
         "mac",
     );
     let answer = json!({"kind": "answers", "answers": {"q": ["yes"]}});
-    let calls: [(&str, Value, Went); 14] = [
+    let calls: [(&str, Value, Went); 22] = [
         (
             SESSION_NEW,
             json!({"cwd": "/", "environment": {}}),
@@ -136,6 +152,16 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             SESSION_CANCEL,
             json!({"session": "s"}),
             Went::Linked(SESSION_CANCEL.to_owned()),
+        ),
+        (
+            SESSION_QUEUE_READ,
+            json!({"session": "s", "turn": "t"}),
+            Went::Linked(SESSION_QUEUE_READ.to_owned()),
+        ),
+        (
+            SESSION_QUEUE_REMOVE,
+            json!({"session": "s", "turn": "t"}),
+            Went::Linked(SESSION_QUEUE_REMOVE.to_owned()),
         ),
         (
             SESSION_ANSWER_QUESTION,
@@ -161,6 +187,36 @@ async fn a_linked_machines_session_calls_reach_the_linked_service_alone() {
             BOT_LINKED_READ,
             json!({"folder": "/shop", "tool": "glob", "max_bytes": 1}),
             Went::Linked(BOT_LINKED_READ.to_owned()),
+        ),
+        (
+            BOT_CHANNEL_LEAD,
+            json!({"kind": "status", "bot_id": "local", "channel": "1"}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_WORK_APPROVAL,
+            json!({"bot_id":"bot", "channel":"1", "revision":"rev", "required":false}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_POST_APPROVAL,
+            json!({"bot_id":"bot", "channel":"1", "revision":"rev", "required":false}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_DEFAULT_MODE,
+            json!({"bot_id":"bot", "channel":"1", "mode":"bypass"}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_SHELL_ACCESS,
+            json!({"bot_id":"bot", "channel":"1", "allowed":true}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
+        ),
+        (
+            BOT_CHANNEL_WEB_ACCESS,
+            json!({"bot_id":"bot", "channel":"1", "allowed":true}),
+            Went::Refused(Some(ErrorCode::NotForLinkedMachines)),
         ),
         (
             BOT_CHANNEL_CAN_READ,

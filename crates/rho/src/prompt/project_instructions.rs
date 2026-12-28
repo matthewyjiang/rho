@@ -1,11 +1,11 @@
 //! Cached AGENTS.md context, refreshed when entering a different session.
 
-use std::path::{Path, PathBuf};
-
-use super::{
-    agent_instruction_files, agent_instruction_paths, push_context_file, read_existing_files,
-    PromptSource, PromptSourceKind,
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
 };
+
+use super::{push_context_file, PromptSource, PromptSourceKind};
 
 /// Heads one chain of AGENTS.md files in a prompt.
 const AGENTS_MD_HEADER: &str = "\nAdditional instructions from AGENTS.md files follow. More specific files appear later and take precedence:\n";
@@ -34,12 +34,92 @@ pub(super) fn push_added_dirs(text: &mut String, added_dirs: &[PathBuf]) {
     }
 }
 
+/// Candidate AGENTS.md paths, existing or not, in load order: global,
+/// project, then added directories. Each added directory contributes its own
+/// git-root-to-directory chain; a file already listed (a shared monorepo root,
+/// for example) loads once. Precedence holds only within a chain, so the
+/// prompt states it by directory depth.
+pub(super) fn agent_instruction_paths(
+    cwd: &Path,
+    added_dirs: &[PathBuf],
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(home) = home {
+        paths.push(crate::paths::user_agents_md(home));
+    }
+    for dir in std::iter::once(cwd).chain(added_dirs.iter().map(PathBuf::as_path)) {
+        for path in crate::workspace::project_ancestor_dirs(dir)
+            .into_iter()
+            .map(|path| path.join("AGENTS.md"))
+        {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+/// An AGENTS.md file that is there but could not be read, for the person and
+/// never for the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnreadInstructions {
+    path: PathBuf,
+    reason: String,
+}
+
+impl fmt::Display for UnreadInstructions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "could not read {}, so its instructions are left out: {}",
+            crate::paths::display(&self.path),
+            self.reason
+        )
+    }
+}
+
+/// What a session read of its AGENTS.md files.
+#[derive(Clone, Default)]
+pub(super) struct InstructionFiles {
+    pub(super) read: Vec<(PathBuf, String)>,
+    pub(super) unread: Vec<UnreadInstructions>,
+}
+
+impl InstructionFiles {
+    pub(super) fn load(paths: Vec<PathBuf>) -> Self {
+        let mut files = Self::default();
+        for path in paths {
+            files.add(path);
+        }
+        files
+    }
+
+    /// Reads the file at `path`, if there is one.
+    fn add(&mut self, path: PathBuf) {
+        let contents = match std::fs::metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => return,
+            Ok(_) => std::fs::read_to_string(&path),
+            Err(error) => Err(error),
+        };
+        match contents {
+            Ok(contents) => self.read.push((path, contents)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.unread.push(UnreadInstructions {
+                path,
+                reason: error.to_string(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct ProjectInstructions {
     cwd: PathBuf,
     /// Added workspace directories whose AGENTS.md chains also load.
     added_dirs: Vec<PathBuf>,
-    files: Vec<(PathBuf, String)>,
+    files: InstructionFiles,
 }
 
 impl ProjectInstructions {
@@ -47,7 +127,7 @@ impl ProjectInstructions {
         Self {
             cwd: cwd.to_path_buf(),
             added_dirs: Vec::new(),
-            files: agent_instruction_files(cwd, &[], home),
+            files: InstructionFiles::load(agent_instruction_paths(cwd, &[], home)),
         }
     }
 
@@ -66,16 +146,21 @@ impl ProjectInstructions {
         let previous = std::mem::take(&mut self.files);
         let mut loaded = Vec::new();
         for path in agent_instruction_paths(&self.cwd, &self.added_dirs, home) {
-            match previous.iter().find(|(cached, _)| *cached == path) {
-                Some(file) => self.files.push(file.clone()),
+            match previous.read.iter().find(|(cached, _)| *cached == path) {
+                Some(file) => self.files.read.push(file.clone()),
                 None => {
-                    let read = read_existing_files(vec![path]);
-                    loaded.extend(read.iter().cloned());
-                    self.files.extend(read);
+                    let before = self.files.read.len();
+                    self.files.add(path);
+                    loaded.extend_from_slice(&self.files.read[before..]);
                 }
             }
         }
         loaded
+    }
+
+    /// The files the prompt lacks because they could not be read.
+    pub(super) fn unread(&self) -> &[UnreadInstructions] {
+        &self.files.unread
     }
 
     pub(super) fn append_to(&self, text: &mut String, sources: &mut Vec<PromptSource>) {
@@ -84,13 +169,13 @@ impl ProjectInstructions {
             push_added_dirs(text, &self.added_dirs);
             sources[0].bytes += text.len() - start;
         }
-        if self.files.is_empty() {
+        if self.files.read.is_empty() {
             return;
         }
         let start = text.len();
         text.push_str(agents_md_header(&self.added_dirs));
         sources[0].bytes += text.len() - start;
-        for (path, contents) in &self.files {
+        for (path, contents) in &self.files.read {
             let start = text.len();
             push_context_file(text, "agents_instructions", path, contents);
             sources.push(PromptSource {

@@ -64,6 +64,9 @@ struct Note {
     body: String,
     created_at: String,
     system: bool,
+    /// Whether only the project's members see it.
+    #[serde(default)]
+    internal: bool,
     position: Option<Position>,
     resolved: Option<bool>,
 }
@@ -88,6 +91,7 @@ impl Note {
             body: self.body,
             verdict: None,
             url: format!("{url}#note_{}", self.id),
+            restricted: self.internal,
         }
     }
 }

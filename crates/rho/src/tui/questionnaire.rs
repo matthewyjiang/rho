@@ -7,8 +7,8 @@ mod plan;
 mod render;
 mod timeout;
 
-pub(in crate::tui) use plan::PlanScroll;
 use plan::PlanView;
+pub(in crate::tui) use plan::QuestionScroll;
 pub(in crate::tui) use render::questionnaire_frame;
 
 use super::paste_burst::{next_word_boundary, previous_word_boundary};
@@ -121,6 +121,7 @@ struct QuestionnaireFieldState {
     choice_cursor: usize,
     other_value: String,
     other_cursor: usize,
+    prompt: plan::Preview,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,10 +179,12 @@ impl QuestionnaireComposer {
         }
     }
 
-    /// Scrolls the plan; false when the form approves none, or shows all of
-    /// it.
-    pub(super) fn scroll_plan(&mut self, scroll: PlanScroll) -> bool {
-        self.plan.as_mut().is_some_and(|plan| plan.scroll(scroll))
+    /// Leave scrolling to the transcript when the preview fits.
+    pub(super) fn scroll_preview(&mut self, scroll: QuestionScroll) -> bool {
+        match &mut self.plan {
+            Some(plan) => plan.scroll(scroll),
+            None => self.fields[self.active_index].prompt.scroll(scroll),
+        }
     }
 
     /// The questionnaire, asking for `attention`.
@@ -504,6 +507,7 @@ impl QuestionnaireFieldState {
             choice_cursor: 0,
             other_value: String::new(),
             other_cursor: 0,
+            prompt: plan::Preview::default(),
         }
     }
 
@@ -519,6 +523,7 @@ impl QuestionnaireFieldState {
             choice_cursor,
             other_value,
             other_cursor,
+            prompt: plan::Preview::default(),
         }
     }
 

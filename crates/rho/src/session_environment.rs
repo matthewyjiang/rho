@@ -588,6 +588,19 @@ impl SessionEnvironment {
             .clone()
     }
 
+    /// The environment a hook started now sees: [`Self::current`], and where
+    /// the daemon that runs it listens, so that its `rho` finds that daemon.
+    pub(crate) fn for_hook(&self) -> Ambient {
+        let current = self.current();
+        let runtime_dir = self.dirs.get().and_then(|dirs| dirs.runtime_dir.clone());
+        match runtime_dir {
+            Some(dir) => {
+                current.edited(|variables| variables.insert(DaemonPaths::RUNTIME_ENV.into(), dir))
+            }
+            None => current,
+        }
+    }
+
     /// The handle the session's process tools take their environment from.
     pub(crate) fn process(&self) -> rho_tools::SharedProcessEnvironment {
         self.process.clone()

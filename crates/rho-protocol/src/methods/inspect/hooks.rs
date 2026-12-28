@@ -201,6 +201,8 @@ pub enum HookEvent {
     WorkflowCompleted,
     WorkflowFailed,
     WorkflowCancelled,
+    /// Something keeps a trigger from running, and a person should look.
+    TriggerHeld,
     /// An event this crate does not know, including one the daemon's own
     /// rho does not name.
     #[serde(other)]

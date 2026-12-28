@@ -10,8 +10,8 @@ use super::{
 };
 use crate::{
     app::{
-        bot::Bots,
-        lost_processes::LostInbox,
+        bot::BotRegistry,
+        lost_work::LostInbox,
         triggers::{TriggerInbox, Triggers},
     },
     browser::Browsers,
@@ -22,15 +22,14 @@ pub(super) struct RunServices<'a> {
     pub(super) rho_home: &'a Path,
     pub(super) pull_requests: &'a PullRequestWake,
     pub(super) triggers: &'a Triggers,
-    /// The machine's bot; gives a channel's session its tools.
-    pub(super) bot: &'a Bots,
+    pub(super) bots: &'a BotRegistry,
     pub(super) background_history: &'a BackgroundHistory,
     /// `None` in a build without the browser.
     pub(super) browsers: Option<&'a Arc<Browsers>>,
 }
 
 impl RunServices<'_> {
-    /// The processes an earlier daemon's end took from the session `id`.
+    /// The ended work the agent of session `id` has yet to be told of.
     pub(super) fn lost_inbox(&self, id: &SessionId) -> LostInbox {
         self.background_history.lost(id)
     }
@@ -48,7 +47,7 @@ impl Sessions {
             rho_home: &self.rho_home,
             pull_requests: &self.pull_requests,
             triggers: &self.triggers,
-            bot: &self.bot,
+            bots: &self.bots,
             background_history: &self.background_history,
             browsers: self.browsers.as_ref(),
         }

@@ -54,6 +54,25 @@ impl<T: Send + 'static> Queued<T> {
             Self::Waiting(waiting) => waiting.await,
         }
     }
+
+    /// As [`Self::acquire`], unless `given_up` resolves first: then this
+    /// place comes back, still kept, so nobody behind it gets the mutex
+    /// before it is dropped.
+    pub(super) async fn acquire_unless(
+        mut self,
+        given_up: impl Future<Output = ()>,
+    ) -> Result<OwnedMutexGuard<T>, Self> {
+        let waiting = match &mut self {
+            Self::Held(_) => return Ok(self.acquire().await),
+            Self::Waiting(waiting) => waiting,
+        };
+        let held = tokio::select! {
+            biased;
+            held = waiting => Some(held),
+            () = given_up => None,
+        };
+        held.ok_or(self)
+    }
 }
 
 #[cfg(test)]

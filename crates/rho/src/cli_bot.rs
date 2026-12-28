@@ -6,6 +6,8 @@ use clap::{Subcommand, ValueEnum};
 
 #[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum BotCommand {
+    /// List bots and their IDs.
+    List,
     /// Add a bot, which you talk to with `rho bot chat`.
     ///
     /// With `discord`, sign in as the bot there, then choose a channel and who
@@ -18,7 +20,7 @@ pub enum BotCommand {
         #[command(flatten)]
         looks: BotLooks,
     },
-    /// Open your private chat with the bot.
+    /// Open your Rho chat with the bot.
     Chat,
     /// Change the bot's name or face.
     Set {
@@ -27,9 +29,9 @@ pub enum BotCommand {
     },
     /// Delete the bot and everything Rho holds of it.
     ///
-    /// That is its private chat, its memory, its folder, its token and its
+    /// That is its Rho chat, its memory, its folder, its token and its
     /// channels with their conversations. With `discord`, only take it off
-    /// Discord: its private chat and memory stay. Asks first.
+    /// Discord: its Rho chat and memory stay. Asks first.
     Rm {
         #[arg(value_enum)]
         service: Option<BotServiceName>,
@@ -55,6 +57,78 @@ pub enum BotCommand {
         #[arg(value_enum)]
         level: Option<BotLevelName>,
     },
+    /// Show or change which existing local lead can receive approved requests.
+    Lead {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// The lead's session id. This grants no folder access.
+        session: Option<String>,
+        /// Remove the designation without deleting the lead.
+        #[arg(long, conflicts_with = "session")]
+        rm: bool,
+    },
+    /// Show or change what needs your approval in a channel.
+    ///
+    /// With `posts off`, the bot posts there without showing you the message
+    /// first when you ask it to in your Rho chat. It reads what others
+    /// write, so it could post something wrong or private.
+    Approval {
+        /// An added channel: its name or its id.
+        channel: String,
+        #[arg(value_enum, requires = "required")]
+        what: Option<BotApprovalName>,
+        /// Whether it needs your approval.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        required: Option<bool>,
+    },
+    /// Show or change the mode that work started from a channel runs in.
+    ///
+    /// It holds for work you ask for. Anyone else's runs in it or in Auto,
+    /// whichever is stricter. In `bypass`, your work runs commands and changes
+    /// files with nothing checking a step.
+    Mode {
+        /// An added channel: its name or its id.
+        channel: String,
+        #[arg(value_enum)]
+        mode: Option<BotModeName>,
+    },
+    /// Show or change whether the bot may run commands in a channel.
+    ///
+    /// With `on`, whoever can ask there can have it run commands in a sandbox:
+    /// offline, on fresh checkouts of the Git projects you share, with nothing
+    /// kept. They can read all the history of those, also stashes and anything
+    /// ever staged.
+    Shell {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// Whether it may.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        allowed: Option<bool>,
+    },
+    /// Show or change whether the bot may use the web in a channel.
+    ///
+    /// With `on`, whoever can ask there can have it search the web and read
+    /// public pages, at your cost. A page can try to steer it, and what it
+    /// reads in your folders or remembers could go out in a search or URL.
+    Web {
+        /// An added channel: its name or its id.
+        channel: String,
+        /// Whether it may.
+        #[arg(
+            value_name = "on|off",
+            hide_possible_values = true,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        allowed: Option<bool>,
+    },
     /// Let the bot read a folder for a channel. A lead's is its folder in
     /// Rho's `leads`. One on a linked machine is `machine:folder`.
     CanRead {
@@ -79,6 +153,25 @@ pub enum BotChannelCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+/// What the owner approves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BotApprovalName {
+    /// Requests from people in the channel for work.
+    Work,
+    /// Posts there from your Rho chat.
+    Posts,
+}
+
+/// What work from a channel can run in, the strictest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum BotModeName {
+    Supervised,
+    AllowEdits,
+    Auto,
+    Bypass,
 }
 
 /// What the bot is called and how it is drawn.

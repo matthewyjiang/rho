@@ -52,6 +52,7 @@ Additional tools:
 | `watch_pull_request` / `unwatch_pull_request` | Watch a GitHub [pull request](#pull-requests) so the daemon wakes the session when it changes, or stop |
 | `link_pull_request` / `unlink_pull_request` | Link a [pull request](#pull-requests) to the session without watching it, or remove the link |
 | `list_session_pull_requests` | List the session's linked [pull requests](#pull-requests) with rho's last read of each |
+| `read_pull_request` | Read any [pull request](#pull-requests) your sign-in can, as it is now, without linking it |
 | `request_secret` | Ask the user for a [secret](#secrets), such as an API key, that the session's commands get as an environment variable the agent never sees |
 | `report_to_starter` | Report done, needs a decision, or blocked to the session that started this one, for a session started as an agent with `starter_hears: reports` ([details](/daemon#sessions-other-sessions-start)) |
 | `advisor` | Second-model review when [advisor mode](/configuration/advisor-mode) is on |
@@ -138,19 +139,21 @@ Details: [Browser](/tools-workspace/browser).
 
 ## Surfaces
 
+Don't use a form for passwords, tokens or keys. Rho refuses new `TextField` components with `variant="obscured"`, including in updates. Older forms still work, but the bullets only hide what you type on screen. See [Secrets](#secrets).
+
 The `ui` tool lets the model show the user a small interface in the transcript, such as a confirmation, a form, or a result card, and read what the user does on it. The model writes the surface in [A2UI](https://a2ui.org) Express, a compact notation for A2UI v1.0. The daemon compiles the block, checks it against the basic and Rho catalogs and the surfaces the session already has, and sends the resulting A2UI messages to the session's clients. A block that does not compile or check is the call's error, with its line and column, so the model corrects it in the same turn.
 
 | Argument | Meaning |
 | --- | --- |
 | `express` | The Express block, up to 64 KiB. A block that assigns `root` creates a surface; one that does not updates a surface that exists. |
 | `surface` | The block's default surface: the id to create or update. Without it, a new surface gets an id, which the result returns as `surfaceId`. |
-| `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session. |
+| `wait` | Return the user's next action on the surface instead of returning at once. Refused while no client that draws surfaces follows the session, and in the [bot's Rho chat](/bot#your-rho-chat). |
 
 One call shows or updates one surface, called directly or from a [`codemode`](/tools-workspace/codemode) script, which can show several. A component that an update leaves out of the tree under `root` is removed, and the result's `removed` names it, without the ones inside it, unless the call waits. What the user typed or opened elsewhere on the surface stays. To put it back, an update has to define it again with its parts; naming it alone is an error. A component the call itself defines but leaves out is the call's error. An action the user takes after the call returned reaches the model as a message at its turn's next boundary; an idle session starts a turn for it when its client asked for [`idle_wake: turn`](/protocol#a-session-s-setup), and otherwise gets it with the next prompt.
 
 The transcript says what you answered, on one line: `Which token store? File`, or `4 answers: File, UTC, Merge, Keep` for several, and for several actions that reach the model together. Open the row to read each question with its answer. The question is the title of the `Collapsible` around the control, or else the control's label. A control with no value is left out, and a value the agent filled in counts once you send it. A password field shows only that it was filled in; the model still gets its value when the button sends it. The row keeps these words when the agent changes or removes the item later. An action that a waiting call returns is that call's result and gets no row.
 
-The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
+The notation is long, so the tool's description leaves it out: the model reads it once from a `ui` call with `notation: true`, which shows nothing. An agent on [another runtime](/daemon#external-agent-sessions) that gets `ui` reads it the same way. The error of a block that does not compile says how to get it. Only a daemon session whose client asked for surfaces when it opened the session has the tool, and the bot's Rho chat. Rho's terminal UI draws them ([below](#surfaces-in-the-terminal-ui)). `rho run`, `rho attach`, the ACP server, sessions an agent starts, and subagents do not have the tool yet. Writing a client that draws them: [Protocol](/protocol#surfaces).
 
 `Collapsible` expands in place, so you can read an item's details without losing the list. Its title is text, not a button. Its actions work whether the item is open or closed. Use `Modal` for a separate step. Rho supplies the catalog IDs.
 
@@ -162,7 +165,7 @@ hold = Button(Text("Hold"), action=Event("hold"))
 
 `open=true` starts it expanded. After that the reader decides, even across updates, until the component is out of reach from `root` after a call. Template rows have no individual IDs, so changing their list resets their state. `waits=true` marks an item that needs an answer or action, not finished work. Both default to false.
 
-A question left on a surface after the turn ended is easy to miss, since the session then reads as done. The agent marks the part that asks, a `Collapsible`, with `waits`. The daemon counts the marked parts on the session's job, which every client can show ([Protocol](/protocol#what-waits-on-a-session-s-surfaces)), and sends a [push notification](/push#what-waits-on-a-surface) for new ones. The call's result says how many wait on its surface, as `waiting`, unless the call waits for the answer itself. A part keeps its identity through its component id, so an update that writes the same question again should keep that id.
+A question left on a surface after the turn ended would be easy to miss, so the agent marks the part that asks, a `Collapsible`, with `waits`. The daemon counts the marked parts on the session's job, which every client can show ([Protocol](/protocol#what-waits-on-a-session-s-surfaces)): Rho's terminal UI says that the session [needs you](/interactive-tui/activity#other-sessions). The daemon also sends a [push notification](/push#what-waits-on-a-surface) for new ones. The call's result says how many wait on its surface, as `waiting`, unless the call waits for the answer itself. A part keeps its identity through its component id, so an update that writes the same question again should keep that id.
 
 ### Surfaces in the terminal UI
 
@@ -170,11 +173,13 @@ The terminal UI centers a surface in the transcript under the card of the `ui` c
 
 The surface stays there and stays usable after the call returns. A later call that updates the surface moves it under that call's card, and a deleted surface leaves its card alone. Zen mode keeps surfaces, and they are never truncated; a [long list](#long-lists) shows part of its rows at a time.
 
-A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. Otherwise press `Alt+U` to move the keyboard to the latest surface. The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
+A call that waits for you gives its surface the keyboard, unless you are typing in the composer or a picker is open. When all the parts that need you are out of sight, `Needs you · Alt+U` points to the next one. Press `Alt+U` to reveal it, then press again to visit the others in conversation order. If nothing in the latest surface needs you, it comes after them. The next press wraps back to the first.
+
+The line under the surface names the keys that apply. The control that has the keyboard has its label underlined and `›` before it. A button there is filled instead, and the title of a `Collapsible` is bold and underlined.
 
 | Key | Action |
 | --- | --- |
-| `Alt+U` | From the composer, move the keyboard to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
+| `Alt+U` | Go to the next part that needs you, then the latest surface. If nothing waits, go straight to the latest surface. A key you bound to something else in `[keybindings]` keeps that binding |
 | `Tab` / `Down`, `Shift+Tab` / `Up` | Move to the next or previous control |
 | `Enter` / `Space` | Press a button, toggle a checkbox or a choice (again on the chosen one takes it back), open or close a modal or a `Collapsible`, or start editing a field |
 | `Left` / `Right` | Move a slider or switch tabs; on other controls, move to the previous or next one |
@@ -183,7 +188,7 @@ A call that waits for you gives its surface the keyboard, unless you are typing 
 
 Typing on a focused field starts editing it, and a paste goes into the field being edited. While a surface has the keyboard, keys it does not use never edit the composer's draft: only `Ctrl+C` and the chords that act on the app rather than the draft (search transcript, jump to bottom, toggle tool output, cycle streaming mode, cycle permission mode, open background work, cycle pinned model) go on to the rest of the TUI. Edits go to the surface's data model as you type, so its checks update at once and a button sends the values you entered. A check that fails shows its message under the control. For an empty required field, the message starts as a hint and becomes an error when you edit or leave the field. A button whose own check fails is disabled from the start. If it repeats the same required check and message, the message appears once, under the field. In a multiline field the newline key (`insert_newline`, `Ctrl+J` by default) adds a line.
 
-What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. Passwords are never kept. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
+What you entered and haven't sent is there again when you come back from another session, after a daemon restart, and after you quit. A value stops being kept when a button's event carried it and the session took the event, when the agent sets it or makes the surface again, or when nothing on the surface shows it any more. In a list whose rows come from data, any change the agent makes to that data drops what you entered in its rows. The terminal skips obscured fields when saving drafts. On a surface with more than 2,000 components nothing is kept, and Rho says so when you enter something there.
 
 Pressing a button whose action is an event sends it to the session and returns the keyboard to the composer. A waiting `ui` call returns the action; otherwise an idle session starts a turn to read it. A button that opens a link does not start a browser: the terminal UI prints the link as a notice.
 
@@ -229,9 +234,13 @@ A daemon session's agent can link pull requests to its session and have the daem
 
 `watch_pull_request` refuses, naming the cause, when the pull request already merged or closed, when `gh` is missing or not signed in to the host on the daemon's machine, when the account's GitHub API budget is at the daemon's floor, when the host's [forge adapter](/integrations/forge-adapters) can't read the pull request, and past 25 watched pull requests in one session.
 
-`watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the other three through [`codemode`](/tools-workspace/codemode); the system prompt names them. Only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have the tools, and not those a T3 Code thread opens. A [Claude Code session](/daemon#external-agent-sessions) has those three without either, and calls them directly. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
+`read_pull_request` reads any pull request your sign-in can, as it is now, and links nothing: draft or ready, checks, conflicts, reviews and comments. It leaves out resolved threads and what not everyone who can read the page sees, such as review comments you haven't sent yet. In a [channel of your bot](/bot#pull-requests) it reads only those of the projects shared there.
+
+In a session that can watch pull requests, `watch_pull_request` and `unwatch_pull_request` are in the model's context from the start. The model calls the others through [`codemode`](/tools-workspace/codemode); the system prompt names them. Every session the daemon runs has them, except those a T3 Code thread opens or whose agent leaves them out, and a [channel of your bot](/bot#pull-requests) can only watch and read; only sessions whose client takes daemon turns (`idle_wake: turn`), or that report to the session that started them, have `watch_pull_request`. The others call `unwatch_pull_request` through `codemode`, to end a watch from before. A [Claude Code session](/daemon#external-agent-sessions) calls its pull request tools directly and has no `read_pull_request`. Polling, budgets, and where the daemon keeps the links: [Daemon](/daemon#pull-requests).
 
 ## Secrets
+
+Never enter a secret on a [surface](#surfaces), even if the field shows bullets. Submitted values reach the model and are saved in the session file. Use the masked `request_secret` prompt instead. If your session doesn't offer it, set up the secret outside the conversation.
 
 When the agent needs a secret, such as an API key or a token, it calls `request_secret` with the environment variable to give it as and a short reason. Your client shows a masked prompt naming the variable, what gets it, and the reason; Enter gives what you typed, Esc declines. A secret has at least 8 characters, since every occurrence of a shorter one in tool output would be masked too. The agent learns only whether you gave it, and an answer that arrives after the turn that asked ended is refused.
 

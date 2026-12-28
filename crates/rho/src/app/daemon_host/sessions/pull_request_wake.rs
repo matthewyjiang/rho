@@ -43,8 +43,10 @@ use rho_protocol::{McpServer, RpcError};
 use rho_sdk::SessionId;
 
 use super::{
-    super::machine_git::FolderRepos, grant::OpenWith, unattended::NotUnattended, LoadedSession,
-    Sessions,
+    super::machine_git::FolderRepos,
+    grant::OpenWith,
+    unattended::{NotUnattended, OpenedFor},
+    LoadedSession, Sessions,
 };
 #[cfg(test)]
 use crate::app::pull_requests::ScriptedForge;
@@ -162,14 +164,6 @@ impl PullRequestWake {
         untried
     }
 
-    /// Whether the idle unload's opening of session `id` is kept, so pull
-    /// request news reopens it.
-    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
-        self.kept()
-            .get(id)
-            .is_some_and(|kept| kept.opening.is_some())
-    }
-
     fn kept(&self) -> MutexGuard<'_, HashMap<SessionId, Kept>> {
         // Each change is one insert, field write, removal or clear.
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
@@ -260,15 +254,23 @@ impl Sessions {
     }
 
     /// Tells which sessions the idle unload took pull request news reopens,
-    /// so they have not stopped for good. The answer takes no job lock, so
-    /// it may run under one.
-    pub(super) fn news_reopens(&self) -> impl Fn(&SessionId) -> bool + '_ {
-        let kept: Vec<SessionId> = self.pull_requests.kept().keys().cloned().collect();
-        let waiting: HashSet<SessionId> = kept
-            .into_iter()
-            .filter(|id| self.waits_for_hooks_setting(id))
+    /// so they have not stopped for good, as of this call. It takes the job
+    /// lock, so call it without one. The answer runs under that lock and must
+    /// take none: whoever holds the kept openings may wait for the triggers,
+    /// and whoever holds those for the jobs.
+    pub(super) fn news_reopens(&self) -> impl Fn(&SessionId) -> bool {
+        let kept: Vec<SessionId> = self
+            .pull_requests
+            .kept()
+            .iter()
+            .filter(|(_, kept)| kept.opening.is_some())
+            .map(|(id, _)| id.clone())
             .collect();
-        move |id| self.pull_requests.keeps_opening(id) && !waiting.contains(id)
+        let reopened: HashSet<SessionId> = kept
+            .into_iter()
+            .filter(|id| !self.waits_for_hooks_setting(id, OpenedFor::DaemonTurn))
+            .collect();
+        move |id| reopened.contains(id)
     }
 
     /// Keeps the opening of session `id`, which the idle unload just took
@@ -304,6 +306,25 @@ impl Sessions {
         }
     }
 
+    /// Hands the news of session `id` to the bot if it answers in a channel,
+    /// where a turn for whoever asked tells it. Returns whether it does.
+    fn tell_channel(&self, id: &SessionId) -> bool {
+        let bots = self.bots.all();
+        let Some(bot) = bots.iter().find(|bot| bot.has_session(id.as_str())) else {
+            return false;
+        };
+        let inbox = self.pull_requests.inbox(id, Path::new(""));
+        let news = inbox.take_news();
+        match bot.tell_news(id.as_str(), &news) {
+            Ok(()) => inbox.acknowledge(&news),
+            Err(error) => {
+                tracing::warn!(session = %id, %error, "could not save news of a pull request for a channel");
+                inbox.restore_news(&news);
+            }
+        }
+        true
+    }
+
     /// Wakes session `id`, which got pull request news: an unloaded one is
     /// opened with no client, once per batch of news. A loaded one's idle
     /// watcher hears the news itself. One whose client takes no daemon turns
@@ -311,18 +332,24 @@ impl Sessions {
     /// what the daemon holds to reopen one that waits for the hooks setting
     /// are kept for when it is set.
     async fn wake_for_pull_requests(&self, id: &SessionId) {
+        if self.tell_channel(id) {
+            return;
+        }
         if self.loaded().contains_key(id) {
             return;
         }
         self.drop_unneeded_openings();
-        if self.still_waits_for_hooks_setting(id).await {
+        if self
+            .still_waits_for_hooks_setting(id, OpenedFor::DaemonTurn)
+            .await
+        {
             tracing::info!(session = %id, "{}", NotUnattended::HooksUndecided);
             return;
         }
         if !self.pull_requests.try_news(id) || self.takes_no_daemon_turns(id) {
             return;
         }
-        match self.session_unattended(id).await {
+        match self.session_unattended(id, OpenedFor::DaemonTurn).await {
             Ok(_) => {
                 tracing::info!(session = %id, "opened an unloaded session for its pull request news");
             }
@@ -368,6 +395,14 @@ pub(super) async fn watch_for_tests(forge: &ScriptedForge, inbox: &PullRequestIn
 
 #[cfg(test)]
 impl PullRequestWake {
+    /// Whether the idle unload's opening of session `id` is kept, so pull
+    /// request news reopens it.
+    pub(super) fn keeps_opening(&self, id: &SessionId) -> bool {
+        self.kept()
+            .get(id)
+            .is_some_and(|kept| kept.opening.is_some())
+    }
+
     /// Checks `failed` of [`TEST_PULL_REQUEST`] on `forge` failed, the
     /// others run still, as the poll `minutes` after the watch reads them.
     pub(super) async fn fail_checks_for_tests(

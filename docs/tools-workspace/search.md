@@ -8,6 +8,7 @@ Parent: [Tools and workspace](/tools-workspace).
 
 - Patterns: `grep` takes a Rust/`regex` pattern. `glob` takes a path glob; a pattern with no `/` (for example `*.rs`) matches nested paths as `**/*.rs`.
 - Path: `grep` `path` may be a directory or a single file. A file path searches that file only, including when a directory walk would have skipped it as ignored or hidden.
+- If `grep` cannot scan a named file, it reports why instead of saying there were no matches. Directory searches silently skip unreadable files, files over 5 MiB, and files where the scan detects binary data or invalid UTF-8.
 - Defaults: directory walks honor `.gitignore`, skip hidden files, and never follow symlinks. Pass `include_hidden` when you need dotfiles.
 - Order: results come back in walk order, sorted by name within each directory, so repeat runs agree and a capped result is the first N paths shown rather than an arbitrary sample.
 - Caps: results are bounded (default 200). `grep` also caps matches per file and trims long lines. Every capped, timed-out, or cancelled search says so in its summary, including when it found nothing.

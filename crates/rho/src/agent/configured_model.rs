@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use rho_providers::CredentialStore;
 use thiserror::Error;
 
-use crate::config::{InternalAgentModelConfig, InternalAgentTarget};
+use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget};
 
 use super::{
     effective_internal_agent_reasoning, internal_agent_accepts_claude_runtime,
@@ -95,15 +95,16 @@ pub(crate) fn configured_model(
     }
 }
 
-/// [`configured_model`] for a run signed in with `store`: an auth the entry
+/// [`configured_model`] in `config`, for a run signed in with `store`: an auth the entry
 /// left out is settled here. Left to the binder, it would take the host's,
 /// which can belong to another provider of the same family and so to another
 /// account.
 pub(crate) fn configured_model_to_run(
     definition: &AgentDefinition,
-    entries: &BTreeMap<String, InternalAgentModelConfig>,
+    config: &Config,
     store: &dyn CredentialStore,
 ) -> Result<Option<ConfiguredModel>, ConfiguredModelError> {
+    let entries = &config.internal_agents;
     let mut configured = configured_model(definition, entries)?;
     let rho = entries
         .get(definition.id.as_str())
@@ -111,7 +112,7 @@ pub(crate) fn configured_model_to_run(
     if let (Some(ModelPolicy::Select(selection)), Some(rho)) =
         (configured.as_mut().map(|chosen| &mut chosen.model), rho)
     {
-        selection.auth = Some(rho.auth_for(store));
+        selection.auth = Some(rho.auth_for(&config.providers, store));
     }
     Ok(configured)
 }

@@ -27,9 +27,9 @@ impl Sessions {
     /// Removes `part` of the bot, and returns once all of it is deleted.
     pub(in crate::app::daemon_host) async fn remove_of_bot(
         &self,
+        bot: &Bots,
         part: Part,
     ) -> Result<(), RpcError> {
-        let bot = &self.bot;
         bot.begin_removal(part).await?;
         Ok(self.finish_removal(bot).await?)
     }
@@ -116,7 +116,8 @@ impl Sessions {
             Ok(_) => Ok(()),
             // Nothing of it is saved but what someone left unsent there.
             Err(error) if error.error_code() == Some(ErrorCode::SessionNotFound) => {
-                self.forget_session(&id);
+                self.try_forget_session(&id)
+                    .map_err(|error| format!("conversation {session}: {error}"))?;
                 self.on_store(move |root| clearing::clear_drafts(root, id.as_str()))
                     .await
                     .map_err(|error| format!("conversation {session}: {error:#}"))

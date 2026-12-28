@@ -21,7 +21,7 @@ use crate::{
         },
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::PermissionMode,
+    permission::{Away, PermissionMode},
     tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
 
@@ -643,6 +643,34 @@ fn only_a_question_with_fallback_answers_times_out() {
             expected,
             "{case}"
         );
+    }
+}
+
+// Covers: a question that waits for a person who is away, or one declined for
+// them though they are there or its fallback will answer it.
+// Owner: daemon input requests.
+#[test]
+fn a_question_that_would_wait_for_someone_away_is_declined() {
+    let cases = [
+        ("away", true, question("q"), true),
+        ("there", false, question("q"), false),
+        ("fallback", true, question_with_fallback("q", None), false),
+        ("approval", true, approval(0), false),
+    ];
+    for (case, away, event, declined) in cases {
+        let mut inputs = Inputs::new(Some(QUESTION_TIMEOUT), FIRST);
+        inputs.away = Away::when(move || away);
+        let (control, mut turn) = mpsc::unbounded_channel();
+        inputs.note(Asker::Turn, &control, &event, UNIX_EPOCH);
+        inputs.send_answers();
+
+        let answer = TurnControl::AnswerQuestion {
+            id: question_id("q"),
+            answer: Err(HostInputRefusal::Unattended),
+        };
+        assert_eq!(turn.try_recv().ok(), declined.then_some(answer), "{case}");
+        assert_eq!(inputs.take_events().is_empty(), declined, "{case}");
+        assert_eq!(inputs.waiting(), !declined, "{case}");
     }
 }
 

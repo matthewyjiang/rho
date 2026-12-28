@@ -15,6 +15,7 @@ use crate::providers::responses_http::{
 use rho_sdk::provider::ModelRequestOptions;
 
 use crate::{
+    auth::renewal,
     auth::xai_token::XaiAuthManager,
     model::{ModelError, ModelEvent, ModelIdentity, ModelRequest, ModelResponse},
 };
@@ -142,7 +143,7 @@ impl XaiProvider {
     ) -> ResponsesHttpResult {
         let material = match crate::provider_backend::cancel::cancel_aware(
             cancellation,
-            self.auth.auth_material(),
+            renewal::wait_for_turn(self.auth.auth_material()),
         )
         .await
         {
@@ -155,7 +156,7 @@ impl XaiProvider {
             .post_json_refreshing(
                 &request_auth,
                 || async {
-                    match self.auth.force_refresh(&access_token).await {
+                    match renewal::wait_for_turn(self.auth.force_refresh(&access_token)).await {
                         Ok(None) => Ok(None),
                         Ok(Some(refreshed)) => {
                             Ok(Some(Self::responses_http_auth(&refreshed.access_token)))

@@ -16,7 +16,7 @@ use super::{
     settings_screen::SettingsUpdate,
     tool_card_hover::ToolCardTarget,
     turn_end::TurnEnd,
-    App, CardFold, DefaultTerminal, Entry, HerdrState, StreamKind, ToolEntry,
+    App, CardFold, DefaultTerminal, Entry, HerdrState, StatusSource, StreamKind, ToolEntry,
 };
 use crate::presentation::{
     compaction::compaction_call_id,
@@ -209,6 +209,7 @@ impl App {
                     }
                 }
                 DaemonView::CompactTurnOver => self.daemon_compact_turn = None,
+                DaemonView::StoppedHere => self.take_back_after_stop().await,
                 DaemonView::LaunchSwitch(launch) => self.launch_switch = Some(launch),
                 DaemonView::CompactionEnded { outcome, replayed } => {
                     let status = outcome.status_label();
@@ -262,6 +263,14 @@ impl App {
                 DaemonView::Options(options) => self.show_daemon_options(*options),
                 DaemonView::ChildSessions(update) => self.show_child_sessions(update),
                 DaemonView::McpInventory(result) => self.show_daemon_mcp(result),
+                DaemonView::McpMarked {
+                    unsaved,
+                    refused,
+                    servers,
+                } => {
+                    drop(unsaved);
+                    self.show_daemon_mcp_marked(refused, servers);
+                }
                 DaemonView::McpReloaded(result) => self.show_daemon_mcp_reloaded(result),
                 DaemonView::ToolSourcesLoaded => self.show_daemon_tool_sources_loaded(),
                 DaemonView::Report { report, result } => self.show_daemon_report(report, result),
@@ -279,6 +288,7 @@ impl App {
                     let ids: Vec<_> = delivered.map(|steer| steer.id.clone()).collect();
                     self.take_accepted_steering(&ids);
                 }
+                DaemonView::EventsSkipped => self.pending.doubt_accepted_steering(),
                 DaemonView::Jobs(jobs) => {
                     self.show_sessions_view(&jobs);
                     self.show_pull_request_list(&jobs);
@@ -293,6 +303,7 @@ impl App {
                     self.show_daemon_processes(asked, result);
                 }
                 DaemonView::Background(update) => self.show_background_update(update, terminal),
+                DaemonView::Queue(queue) => self.show_queue(queue),
                 DaemonView::SettingsLoaded(Ok(settings)) => {
                     self.show_daemon_settings(SettingsUpdate::Loaded(settings));
                     if self.info.session.daemon.is_draft() {
@@ -369,6 +380,7 @@ impl App {
                 // No turn shows busy to say it retries.
                 DaemonView::Retrying(_) => {}
                 DaemonView::Status(text) => self.set_status(text),
+                DaemonView::Reconnected(text) => self.set_reconnected_status(text),
                 // Held until the message under way ends: a
                 // notice such as a new title does not break into a reply.
                 DaemonView::Notice(text) => self.insert_entry(&Entry::Notice(text)),
@@ -521,7 +533,13 @@ impl App {
         }
         // After the turn's user row, which the daemon sent first.
         self.turn.set_current_turn_start(Some(self.history.len()));
-        self.set_status("running");
+        // A daemon that restarted may start a turn at once. Any other toast goes,
+        // as the turn may end what it says, such as that a message is queued.
+        if self.status_source == StatusSource::Reconnected {
+            self.set_background_status("running");
+        } else {
+            self.set_status("running");
+        }
         self.begin_provider_turn_ui();
         self.turn.set_activity_phase(ActivityPhase::Starting);
         self.turn.start_loading();
@@ -533,11 +551,9 @@ impl App {
     /// turn the daemon never closed leaves them; a session already at rest
     /// only tidies those.
     ///
-    /// Pending work settles as an in-process turn's does: an interrupted
-    /// turn hands it back to the composer; any other keeps steers it never
-    /// applied as follow-ups, and a completed one, or a `/compact` whose
-    /// compaction failed, arms the next follow-up, which the app loop sends
-    /// once the composer is free.
+    /// Steers the turn never read are sent as messages once it completed, and
+    /// otherwise go back in the message box (`unread_steers`). The daemon says
+    /// what became of the messages that waited for the turn's end.
     async fn end_daemon_turn(&mut self, rest: Rest, end: Option<TurnEnd>) {
         // What the stream still holds of the reply shows before the turn's
         // closing rows, and nothing of it outlasts the turn.
@@ -568,8 +584,9 @@ impl App {
             // Held for tool sources nothing loads now. Released, they would
             // start the daemon the person stopped.
             if !self.held_turns.is_empty() {
-                self.stop_pending_prompts();
+                self.give_back_held_turns();
             }
+            self.pending.hold_queue();
         }
         if !self.turn.is_provider_turn() {
             return;
@@ -579,36 +596,30 @@ impl App {
         self.daemon_turn_rested_for_info();
         // Read before `stop_loading` clears the turn clock.
         let took = self.turn.elapsed_at(Instant::now());
-        if matches!(rest, Rest::Interrupted) {
-            self.restore_pending_work_to_input();
-        } else {
-            self.preserve_unapplied_steering_as_follow_ups();
+        match rest {
+            Rest::Ready => self.keep_unread_steers(),
+            Rest::Interrupted | Rest::Failed { .. } | Rest::Unfollowed => {
+                self.give_back_unread_steers();
+            }
         }
-        self.clear_accepted_steering();
         if let Some(end) = end.filter(|_| compact_turn.is_none()) {
             self.show_turn_end(end, took);
         }
         let (status, settled, notification) = match rest {
             Rest::Ready => {
                 self.end_provider_turn_ui();
-                let status = if self.pending.has_follow_ups() {
-                    self.start_follow_ups = true;
-                    format!(
-                        "running next queued message ({})",
-                        self.pending.follow_up_len()
-                    )
-                } else {
-                    "ready".to_owned()
-                };
+                // The next message's turn follows at once: only the last says
+                // it finished.
+                let finished = !self.pending.queue_runs_on();
                 (
-                    Some(status),
+                    Some("ready".to_owned()),
                     ProgramStatus::Done,
-                    Some(Notification::TurnFinished),
+                    finished.then_some(Notification::TurnFinished),
                 )
             }
             Rest::Interrupted => {
                 self.end_busy_ui();
-                // Said only here, after queued work is back in the composer:
+                // Said only here, after unread steers are back in the composer:
                 // a person told sooner could clear or type into it first
                 // (#2712).
                 (
@@ -619,11 +630,6 @@ impl App {
             }
             Rest::Failed { error } => {
                 self.end_busy_ui();
-                // A failed compaction still sends what waited for it, as a
-                // prompt "Compact, then send" parked.
-                if compact_turn.is_some() && self.pending.has_follow_ups() {
-                    self.start_follow_ups = true;
-                }
                 (
                     Some("error".to_owned()),
                     ProgramStatus::Error { message: error },
@@ -637,6 +643,7 @@ impl App {
             }
         };
         self.turn.stop_loading();
+        self.unsent_command = None;
         self.turn.set_current_turn_start(None);
         // A `/compact` turn rests as its compaction ended.
         let compaction_status = compact_turn

@@ -13,6 +13,7 @@ use crate::{
     server_host::HostCall,
     server_host_forge::ForgeCall,
     server_host_git::GitCall,
+    server_queue::QueueCall,
     server_settings::WatchRequest,
     server_streams::{AttachRequest, StreamRequest},
     server_triggers::TriggerCall,
@@ -115,6 +116,7 @@ impl ServiceCall {
             Self::Host(call) => call.answers(),
             Self::Triggers(call) => call.answers(),
             Self::Bot(call) => call.answers(),
+            Self::Queue(call) => call.answers(),
             // Opening a session that is not loaded can hold up the reads among
             // these, credential store included, and ends by itself; they count
             // as their answers are the largest.
@@ -171,6 +173,15 @@ impl ServiceCall {
     }
 }
 
+impl QueueCall {
+    fn answers(&self) -> Answers {
+        match self {
+            // The queue's own file and memory, whatever the session's turn does.
+            Self::Read(_) | Self::Remove(_) => Answers::Promptly,
+        }
+    }
+}
+
 impl TriggerCall {
     fn answers(&self) -> Answers {
         match self {
@@ -194,13 +205,21 @@ impl BotCall {
             | Self::ChannelAdd(_)
             | Self::ChannelWriters(_)
             | Self::ChannelLevel(_) => Answers::Eventually,
-            // They may start the session of the bot's chat or of a channel.
-            Self::Open(_) | Self::ChannelOpen(_) => Answers::Eventually,
+            // They can open a chat, a channel session or an existing lead.
+            Self::Open(_) | Self::ChannelOpen(_) | Self::ChannelLead(_) => Answers::Eventually,
+            // It tries the sandbox.
+            Self::ChannelShellAccess(_) => Answers::Eventually,
             // It ends the channel's turn and deletes its sessions.
             Self::ChannelRemove(_) => Answers::Eventually,
             // A linked machine asks them, as it does `SessionEvidence`.
             Self::LinkedFolder(_) | Self::LinkedRead(_) => Answers::Eventually,
-            Self::Add(_) | Self::Removal(_) | Self::ChannelCanRead(_) => Answers::Promptly,
+            Self::Add(_)
+            | Self::Removal(_)
+            | Self::ChannelCanRead(_)
+            | Self::ChannelWorkApproval(_)
+            | Self::ChannelPostApproval(_)
+            | Self::ChannelDefaultMode(_)
+            | Self::ChannelWebAccess(_) => Answers::Promptly,
         }
     }
 }
@@ -238,6 +257,8 @@ impl HostCall {
                 ForgeCall::List(_)
                 | ForgeCall::Status(_)
                 | ForgeCall::Diff(_)
+                | ForgeCall::Artifacts(_)
+                | ForgeCall::Show(_)
                 | ForgeCall::ActByHost(_)
                 | ForgeCall::Act(_)
                 | ForgeCall::Fetch(_) => Answers::Eventually,

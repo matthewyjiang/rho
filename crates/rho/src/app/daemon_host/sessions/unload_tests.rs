@@ -218,6 +218,35 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
     );
 }
 
+// Covers: a hello of another build is answered after the daemon counted what a
+// restart would cut short. A session whose turn lock is held, as while its
+// done mark waits for a slow save, must not hold that answer up, and counts
+// as at work for as long as it is held.
+// Owner: daemon upgrade hold.
+#[tokio::test]
+async fn a_session_that_saves_its_mark_holds_up_no_count_and_counts_as_at_work() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let saving = load(&sessions, &root, Load::Saved).await;
+    load(&sessions, &root, Load::Saved).await;
+    let count = || {
+        let (counted, count) = std::sync::mpsc::channel();
+        let sessions = Arc::clone(&sessions);
+        std::thread::spawn(move || counted.send(sessions.upgrade_blockers()));
+        // A failure bound: a count that waits for the lock never comes.
+        count.recv_timeout(Duration::from_secs(30)).ok()
+    };
+
+    let before = count();
+    let held = saving.turn();
+    let while_held = count();
+    drop(held);
+    let after = count();
+
+    assert_eq!((before, while_held, after), (Some(0), Some(1), Some(0)));
+}
+
 /// What drops an unsaved session.
 #[derive(Clone, Copy, Debug)]
 enum Drops {

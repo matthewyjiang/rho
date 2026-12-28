@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -15,9 +15,9 @@ use rho_sdk::{
 
 use super::{
     ClassificationInput, ClassifierApprovalHandler, ClassifyFn, CONSECUTIVE_DENY_ESCALATION,
-    TOTAL_DENY_ESCALATION,
+    NOBODY_THERE, TOTAL_DENY_ESCALATION,
 };
-use crate::permission_classifier::ClassifierVerdict;
+use crate::{permission::Away, permission_classifier::ClassifierVerdict};
 
 fn request() -> ApprovalRequest {
     ApprovalRequest::new(
@@ -386,6 +386,57 @@ async fn headless_escalation_cancels_context_run_token() {
     assert!(reason.contains("permission classifier denied"));
     assert!(cancellation.is_cancelled());
     assert_eq!(classifier.call_count(), 3);
+}
+
+// Covers: a human who is away being asked, a step allowed for them, one streak
+// of denials ending all other work, and work that is denied forever; or a human
+// who came back not being asked.
+// Owner: permission classifier approval handler.
+#[tokio::test]
+async fn a_human_who_is_away_is_not_asked_and_endless_denials_end_the_run() {
+    let deny = || ClassifierVerdict::Deny {
+        reason: "no".into(),
+    };
+    let streak = || (0..CONSECUTIVE_DENY_ESCALATION).map(|_| deny());
+    let classifier = ScriptedClassifier::new(
+        streak()
+            .chain([ClassifierVerdict::Allow])
+            .chain((0..TOTAL_DENY_ESCALATION).map(|_| deny())),
+    );
+    let human = Arc::new(ScriptedApprovals::new([ApprovalDecision::AllowOnce]));
+    let away = Arc::new(AtomicBool::new(true));
+    let is_away = Arc::clone(&away);
+    let handler = handler_with(&classifier, Some(human.clone()))
+        .unless_away(Away::when(move || is_away.load(Ordering::SeqCst)));
+    let run = CancellationToken::new();
+    let step = || request().with_context(context_with(Vec::new(), run.clone()));
+    let nobody_there = ApprovalDecision::Deny {
+        reason: NOBODY_THERE.into(),
+    };
+
+    for _ in 0..CONSECUTIVE_DENY_ESCALATION {
+        assert_ne!(handler.request(step()).await, nobody_there);
+    }
+    assert_eq!(handler.request(step()).await, nobody_there);
+    assert_eq!(handler.request(step()).await, ApprovalDecision::AllowOnce);
+
+    let mut denied = CONSECUTIVE_DENY_ESCALATION + 1;
+    while !run.is_cancelled() {
+        let decision = handler.request(step()).await;
+        assert!(matches!(decision, ApprovalDecision::Deny { .. }));
+        assert!(denied < TOTAL_DENY_ESCALATION || decision != nobody_there);
+        denied += 1;
+        assert!(denied <= TOTAL_DENY_ESCALATION + CONSECUTIVE_DENY_ESCALATION);
+    }
+    assert_eq!(denied, TOTAL_DENY_ESCALATION + CONSECUTIVE_DENY_ESCALATION);
+    assert_eq!(human.request_count(), 0);
+
+    away.store(false, Ordering::SeqCst);
+    assert_eq!(
+        handler.request(request()).await,
+        ApprovalDecision::AllowOnce
+    );
+    assert_eq!(human.request_count(), 1);
 }
 
 // Covers: Auto classifier must declare live-history reads so the SDK publishes

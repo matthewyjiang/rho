@@ -118,6 +118,16 @@ jobs:
         run: >-
           powershell.exe -NoProfile -NonInteractive -Command
           "Start-Sleep -Milliseconds 0; [Console]::Out.Write('warm')"
+      - name: Let the sandbox tests run
+        # They fail rather than skip in CI (rho-tools' sandbox_tests.rs). The
+        # runner has no bubblewrap, keeps users from making namespaces, and
+        # starts no systemd for the user its jobs run as.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends bubblewrap
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger "$USER"
       - name: Run workspace tests
         # Includes the native PTY suite (tui_pty_native): startup, multiline
         # Unicode paste, navigation and clean exit, through portable-pty's

@@ -12,9 +12,8 @@ mod sink;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-#[cfg(test)]
-pub(crate) use journal::AttachmentWriter;
 pub(crate) use journal::{
-    prompt_summary, read_prompt, AttachmentEvent, AttachmentReader, JournalStart, PromptRecord,
+    prompt_summary, read_prompt, AttachmentEvent, AttachmentReader, AttachmentWriter, JournalStart,
+    PromptRecord,
 };
 pub(crate) use sink::{LiveRunTitle, RunArtifactIdentity, RunArtifactSink};

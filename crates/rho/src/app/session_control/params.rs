@@ -234,6 +234,11 @@ pub(crate) struct ReadParams {
     /// `next_start` to page on.
     #[serde(default)]
     pub(crate) start: usize,
+    /// The message to start at, instead of `start`: its id, or a few
+    /// characters it ends in.
+    /// Page on with `next_start` alone.
+    #[serde(default)]
+    pub(crate) from: Option<String>,
     /// How many characters to return: 4096 when absent, at most 64000.
     #[serde(default)]
     pub(crate) chars: Option<NonZeroUsize>,
@@ -242,7 +247,7 @@ pub(crate) struct ReadParams {
 /// Which characters of a transcript `read` returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
-    start: usize,
+    pub(super) start: usize,
     chars: usize,
 }
 
@@ -253,6 +258,11 @@ impl ReadParams {
             return Err(ControlError::Invalid(format!(
                 "read window: limit {MAX_READ_CHARS} characters, asked {chars}"
             )));
+        }
+        if self.from.is_some() && self.start > 0 {
+            return Err(ControlError::Invalid(
+                "a read takes `start` or `from`, not both".to_owned(),
+            ));
         }
         Ok(Window {
             start: self.start,
@@ -308,9 +318,11 @@ pub(crate) struct NewParams {
     /// its own.
     #[serde(default)]
     pub(crate) workspace: Option<PathBuf>,
-    /// The first prompt, which starts the session's first turn; for the agent
-    /// `lead`, name in it the repositories the lead may work in, by absolute
-    /// path.
+    /// For `lead` on this machine: the projects it may work in, absolute
+    /// paths to existing directories.
+    #[serde(default)]
+    pub(crate) projects: Vec<PathBuf>,
+    /// The first prompt, which starts the session's first turn.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
     /// default agent when absent. Only an agent of rho's runtime, which
@@ -322,8 +334,8 @@ pub(crate) struct NewParams {
     /// own agent, with its own tools, model and conversation, when `agent`
     /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
     /// runs an `agent` that adds instructions to rho's, names no model of its
-    /// own, and lists only tools Claude Code or rho can give it there, such
-    /// as `lead`. `model` is then left out.
+    /// own, such as `lead`, without the tools it lists that it can't have
+    /// there. `model` is then left out.
     // A plain string in the schema, so that it holds nobody to the runtimes
     // this text names: text for models leaves Kiro out while it is a
     // preview, so no agent starts it unasked, and one told to use it still
@@ -381,6 +393,7 @@ impl NewParams {
         let Self {
             machine: _,
             workspace: _,
+            projects,
             prompt: _,
             agent,
             runtime,
@@ -408,6 +421,7 @@ impl NewParams {
             runtime.map(|runtime| format!("on runtime {runtime}")),
             model.as_ref().map(|model| format!("with model {model:?}")),
             (!options.is_empty()).then(|| format!("with options {options:?}")),
+            (!projects.is_empty()).then(|| format!("with projects {projects:?}")),
         ]
         .into_iter()
         .flatten()

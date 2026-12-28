@@ -82,15 +82,16 @@ pub(crate) struct HostCapabilities {
     /// every tool set the session builds.
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service, for a
-    /// daemon root session whose host starts its turns; `None` leaves the
-    /// session without the pull request tools.
+    /// daemon root session; `None` leaves the session without the pull
+    /// request tools. One whose idle turns the daemon doesn't start can't
+    /// watch.
     pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     /// The session's side of the daemon's triggers, for a session whose
     /// idle turns the daemon starts; `None` leaves the session without the
     /// `trigger` tool, and no trigger runs in it.
     pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
-    /// The processes an earlier daemon's end took from the session.
-    pub(crate) lost_processes: Option<crate::app::lost_processes::LostInbox>,
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) lost_work: Option<crate::app::lost_work::LostInbox>,
     /// The session's way to the daemon's browser, for a session the daemon
     /// runs; `None` leaves the session without the browser tools.
     pub(crate) browser: Option<crate::browser::SessionBrowser>,
@@ -167,7 +168,7 @@ impl HostCapabilities {
             surfaces: None,
             pull_requests: None,
             triggers: None,
-            lost_processes: None,
+            lost_work: None,
             browser: None,
             peer_sessions: None,
             starter_report: None,
@@ -446,7 +447,6 @@ pub(super) async fn build_session(
         cwd: workspace,
         no_system_prompt,
         no_tools: build.launch.left_out.tools,
-        no_subagents: build.launch.left_out.subagents,
         questionnaire_enabled: questions,
         surfaces: build.host.surfaces.clone(),
         pull_requests: build.host.pull_requests.clone(),
@@ -491,11 +491,15 @@ pub(super) async fn build_session(
         extend_tools: |mut tools: AppToolSet| {
             match &build.host.bot {
                 Some(BotSession::Channel(channel)) => {
-                    tools.add_channel_tools(channel, config.max_output_bytes);
+                    tools.add_channel_tools(channel, build.host.pull_requests.as_ref(), config);
                     return tools;
                 }
                 Some(BotSession::Chat(chat)) => {
                     tools.add_bundle(crate::tools::message_channel::chat_bundle(chat.clone()));
+                    if let Some(surfaces) = tools.surfaces() {
+                        let chat = chat.clone();
+                        surfaces.never_wait(move || chat.showed_surface());
+                    }
                 }
                 None => {}
             }

@@ -4,7 +4,8 @@
 //! session's checkout (`pull_requests::checkout`) run git this way.
 
 use std::{
-    io,
+    future::Future,
+    io::{self, Read as _},
     path::Path,
     process::{ExitStatus, Output, Stdio},
 };
@@ -52,7 +53,49 @@ pub(crate) async fn output_within(
     command: &mut Command,
     folder: &Path,
 ) -> Result<Output, NoOutput> {
-    match tokio::time::timeout(GIT_DEADLINE, command.output()).await {
+    let output = command.output();
+    by_deadline(output, command, folder).await
+}
+
+/// [`output_within`] for a git that may print megabytes: a thread reads
+/// them, as git waits at each full pipe for a busy runtime to come back to
+/// it. Only for a git that starts no program, which could outlive it and
+/// keep that thread.
+pub(crate) async fn long_output_within(
+    command: &mut Command,
+    folder: &Path,
+) -> Result<Output, NoOutput> {
+    let output = output_read_on_a_thread(command);
+    by_deadline(output, command, folder).await
+}
+
+/// Starts `command` and returns what waits for its output.
+fn output_read_on_a_thread(command: &mut Command) -> impl Future<Output = io::Result<Output>> {
+    let started = io::pipe().and_then(|(printed, stdout)| {
+        let child = command.stdout(stdout).stderr(Stdio::piped()).spawn();
+        // `command` would hold the pipe open, and the thread never see its end.
+        command.stdout(Stdio::null());
+        Ok((child?, printed))
+    });
+    async {
+        let (child, mut printed) = started?;
+        let read = tokio::task::spawn_blocking(move || {
+            let mut all = Vec::new();
+            printed.read_to_end(&mut all).map(|_| all)
+        });
+        let read = async { read.await.map_err(io::Error::other)? };
+        let (output, stdout) = tokio::try_join!(child.wait_with_output(), read)?;
+        Ok(Output { stdout, ..output })
+    }
+}
+
+/// `output`, of `command` run in `folder`, as [`output_within`] returns it.
+async fn by_deadline(
+    output: impl Future<Output = io::Result<Output>>,
+    command: &Command,
+    folder: &Path,
+) -> Result<Output, NoOutput> {
+    match tokio::time::timeout(GIT_DEADLINE, output).await {
         Ok(output) => output.map_err(NoOutput::DidNotStart),
         Err(_) => {
             tracing::warn!(

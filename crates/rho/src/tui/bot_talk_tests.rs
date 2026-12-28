@@ -60,11 +60,27 @@ fn a_message_shows_once_it_is_sent() {
     assert_eq!(calls("2", Some("no"), ToolStatus::Pending), Some(vec![]));
     assert_eq!(calls("2", None, ToolStatus::Failed), None);
     assert_eq!(calls("3", None, ToolStatus::Completed), None);
+
+    let mut replay = talk.again();
+    let mut opened = call("4", Some("done"), ToolStatus::Pending);
+    opened.raw_input = Some(json!({"destination":"100", "text":"done"}));
+    let mut completed = call("4", None, ToolStatus::Completed);
+    let link = "https://discord.com/channels/50/100/1";
+    completed.content = Some(vec![ToolContent::Text { text: link.into() }]);
+    assert_eq!(replay.call(&opened), Some(vec![]));
+    assert_eq!(
+        replay.call(&completed),
+        Some(vec![message(
+            &format!("Posted to Discord: {link}\ndone"),
+            Speaker::Bot
+        )])
+    );
 }
 
 // Covers: a turn that sent nothing and says nothing of it, or shows an earlier
-// step's or turn's text; a sent answer, a reaction, a command or a failed turn noted as silent; and
-// a channel's text shown as if someone there had read it
+// step's or turn's text; a sent answer, a reaction, a surface, a command or a
+// failed turn noted as silent; a post in a channel taken for an answer; and a
+// channel's text shown as if someone there had read it
 // Owner: tui bot talk
 #[test]
 fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
@@ -104,6 +120,28 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
     let shown = Some(vec![message("👍", Speaker::Reaction)]);
     assert_eq!(talk.call(&react), shown);
     assert_eq!(talk.unsent(&past(PastEnd::Answered)), None);
+    for (text, ends) in [
+        ("It's out.", Some(message("It's out.", Speaker::Unsent))),
+        ("", None),
+    ] {
+        let mut post = call("4", Some("hi"), ToolStatus::Completed);
+        post.raw_input = Some(json!({ "destination": "100", "text": "hi" }));
+        talk.call(&post);
+        talk.unsent(&wrote("e", text));
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{text}");
+    }
+    let silent = Some(message("", Speaker::Unsent));
+    for (does, ends) in [("createSurface", None), ("deleteSurface", silent)] {
+        let card = ToolCallUpdate {
+            content: Some(vec![ToolContent::Surface {
+                surface: "plan".into(),
+                messages: vec![json!({ does: { "surfaceId": "plan" } })],
+            }]),
+            ..call("3", None, ToolStatus::Completed)
+        };
+        assert_eq!(talk.call(&card), None);
+        assert_eq!(talk.unsent(&past(PastEnd::Answered)), ends, "{does}");
+    }
 
     let whole = SessionEvent::TurnEnded {
         turn: TurnId::new("t"),
