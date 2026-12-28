@@ -266,12 +266,13 @@ impl PeerNotice {
                 state: "held",
                 said: match problem {
                     Some(reason) => {
-                        format!(", your message is saved but still queued: {}", detail_line(reason))
+                        format!(
+                            ", your message is saved but still queued: {}",
+                            detail_line(reason)
+                        )
                     }
-                    None => {
-                        ", your message is saved but still queued and won't run until the queue is released"
-                            .into()
-                    }
+                    None => ", your message is saved; it waits until the person writes there again"
+                        .into(),
                 },
                 label: "Message held",
                 tone: Warning,

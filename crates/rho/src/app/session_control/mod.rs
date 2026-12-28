@@ -494,15 +494,16 @@ impl SessionControl {
     }
 
     /// Prompts the session `at` names on `reached`, as sent by the calling
-    /// session, and counts it toward the holder's session cap. Register a
-    /// local prompt before sending it so an immediate start can claim the
-    /// caller's inbox. A queued message can outlive the registration, so
-    /// acceptance alone promises no notice (see `app::peer_sessions`). A prompt of
+    /// session, and counts it toward the holder's session cap. A caller the
+    /// daemon tells of its turns registers a prompt of this machine's
+    /// session first, so the turn it starts, and only that turn, tells the
+    /// caller; the registration goes once the daemon answered, so a refused
+    /// prompt leaves nothing behind (see `app::peer_sessions`). A prompt of
     /// another machine's session is held to the calling session's
     /// peer-conversation budget here, where it is sent, and counted once
     /// that machine took it; a caller told of its turns expects the turn's
-    /// notice before it is sent, and withdraws it on refusal
-    /// (see `mesh::expected`), and this machine keeps that
+    /// notice before it is sent, and withdraws it should that machine not
+    /// start the turn (see `mesh::expected`), and this machine keeps that
     /// the calling session asked it, so that notice is taken when it comes
     /// (see `mesh::received`).
     async fn send_prompt(
@@ -512,7 +513,7 @@ impl SessionControl {
         reached: &Reached<'_>,
         content: Vec<ContentBlock>,
         mut admitted: driven::Admitted<'_>,
-        delivery: &prompt::Delivery,
+        queue: Option<&crate::app::daemon_client::Link>,
     ) -> Result<(), ControlError> {
         let addressed = at.addressed();
         // An id no session has, as an empty one, starts no turn that would
@@ -534,12 +535,7 @@ impl SessionControl {
                 ))
             })?;
         }
-        // Only a dedicated turn owes a notice. Several queued messages
-        // can join the same turn, which sends at most one.
-        let expecting = match delivery {
-            prompt::Delivery::Start => Expecting::new(caller, at, reached),
-            prompt::Delivery::QueueLocal(_) | prompt::Delivery::QueuePeer => None,
-        };
+        let expecting = Expecting::new(caller, at, reached);
         let environment = reached.environment_for(caller);
         let mut query = SessionPromptQuery::from(SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,
@@ -563,18 +559,17 @@ impl SessionControl {
         // Unbounded but by the link: a prompt may reopen its session first,
         // which may wait on its MCP servers, and a turn the far machine
         // starts after a timeout here would go uncounted.
-        if !matches!(delivery, prompt::Delivery::Start) {
-            query.queue = true;
-            query.steer = true;
-        }
-        match delivery {
-            prompt::Delivery::QueueLocal(link) => link
-                .request::<SessionPromptQueried>(&query)
-                .await
-                .map_err(ControlError::from),
-            prompt::Delivery::QueuePeer | prompt::Delivery::Start => {
+        match queue {
+            Some(link) => {
+                query.queue = true;
+                query.steer = true;
+                link.request::<SessionPromptQueried>(&query)
+                    .await
+                    .map_err(ControlError::from)
+            }
+            None => {
                 reached
-                    .request_unbounded::<SessionPromptQueried>(&query, "accepted the message")
+                    .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
                     .await
             }
         }

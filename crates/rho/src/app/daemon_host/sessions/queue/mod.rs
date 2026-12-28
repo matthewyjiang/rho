@@ -235,8 +235,6 @@ struct State {
     taken_early: Vec<SteerId>,
     /// Whether they wait for a person's next message.
     held: bool,
-    /// New prompts that run before the held messages without releasing them.
-    before_held: usize,
     /// Why the first could not run.
     problem: Option<String>,
     /// The key of the message whose turn the last daemon's end cut off
@@ -281,9 +279,6 @@ impl State {
         let position = self.position(turn);
         if let Some(position) = position {
             self.messages.remove(position);
-            if position < self.before_held {
-                self.before_held -= 1;
-            }
         }
         if self.starting.as_ref() == Some(turn) {
             self.starting = None;
@@ -295,7 +290,7 @@ impl State {
 
     /// The message whose turn is next, if one may start now.
     fn next(&self) -> Option<&Arc<Message>> {
-        match (self.held && self.before_held == 0) || self.starting.is_some() {
+        match self.held || self.starting.is_some() {
             true => None,
             false => self.messages.first(),
         }
@@ -304,8 +299,6 @@ impl State {
     /// Holds the messages, for `problem` if there is one: a reason they were
     /// held for before stays until they are released.
     fn hold(&mut self, problem: Option<String>) {
-        self.before_held = 0;
-        self.unread.clear();
         self.held = true;
         self.problem = problem.or(self.problem.take());
     }
@@ -319,7 +312,6 @@ impl State {
     }
 
     fn release(&mut self) {
-        self.before_held = 0;
         self.held = false;
         self.problem = None;
     }
@@ -406,16 +398,16 @@ impl Queue {
     }
 
     /// Adds `message`, saved before this returns, or not at all.
+    #[cfg(test)]
     fn add(&self, message: &Arc<Message>) -> io::Result<()> {
+        self.enqueue(message, /*pending*/ None)
+    }
+
+    fn enqueue(&self, message: &Arc<Message>, pending: Option<Expectation>) -> io::Result<()> {
         self.try_edit(|state| {
-            let at = if state.held {
-                let at = state.before_held;
-                if state.releases(&message.owner) {
-                    state.release();
-                } else {
-                    state.before_held += 1;
-                }
-                at
+            let at = if state.held && state.releases(&message.owner) {
+                state.release();
+                0
             } else {
                 let before = |other: &Arc<Message>| {
                     !message.steers || other.steers || state.starting.as_ref() == Some(&other.turn)
@@ -427,6 +419,9 @@ impl Queue {
                     .map_or(0, |at| at + 1)
             };
             state.messages.insert(at, Arc::clone(message));
+            if let Some(pending) = pending {
+                state.unread.insert(message.turn.clone(), Arc::new(pending));
+            }
         })
     }
 
@@ -548,10 +543,7 @@ impl Queue {
             }
             // One that joined is taken back from its turn first
             // ([`joins`]), or that turn has it.
-            let joined = matches!(
-                state.joins.get(&message.turn),
-                Some(Joining::Shown | Joining::Staged(..) | Joining::Offered(_))
-            );
+            let joined = state.joins.contains_key(&message.turn);
             if joined || state.starting.as_ref() == Some(&message.turn) {
                 return Some(QueueRemoval::Started);
             }
@@ -595,7 +587,7 @@ impl Queue {
         edit: impl FnOnce(&mut State) -> T,
         unsaved: impl FnOnce(io::Error) -> Result<(), E>,
     ) -> Result<T, E> {
-        let _saving = self.saving();
+        let saving = self.saving();
         let before = self.lock().clone();
         let mut next = before.clone();
         let edited = edit(&mut next);
@@ -603,7 +595,15 @@ impl Queue {
         if !next.same_saved(&before) {
             self.save(&next, /*run_on*/ false).or_else(unsaved)?;
         }
+        let held = (next.held && !next.unread.is_empty())
+            .then(|| (std::mem::take(&mut next.unread), next.problem.clone()));
         *self.lock() = next;
+        drop(saving);
+        if let Some((waiting, problem)) = held {
+            for sender in waiting.values() {
+                sender.tell_queue_held(problem.clone());
+            }
+        }
         Ok(edited)
     }
 

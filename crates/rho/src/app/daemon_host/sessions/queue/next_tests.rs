@@ -377,30 +377,35 @@ async fn a_prompt_does_not_wait_for_an_interrupted_turn() {
     }
 }
 
-// Covers: a follow-up runs despite a person's stopped message, without
-// releasing that message into the conversation.
-// Owner: session queue admission.
+// Covers: an agent cannot bypass a person's Stop, even over a planned restart.
+// Owner: daemon session queue.
 #[tokio::test]
-async fn a_follow_up_runs_past_a_persons_held_message() {
+async fn a_prompt_waits_with_a_persons_held_message_across_restart() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (sessions, target) = answered(&root, &home).await;
     let sender = load(&sessions, &root, Load::Waking).await;
+    let inbox = sender.peer_wake.inbox().unwrap();
     let held = message("later", Owner::Person);
     target.queue.add(&held).unwrap();
     stop(&sessions, &target).await;
-    let now = message("now", Owner::Session(sender.address()));
-    target.queue_message(&now).unwrap();
-    assert_eq!(
-        target.queue.next().map(|m| m.turn.clone()),
-        Some(now.turn.clone())
+    let mut sent = message("follow-up", Owner::Session(sender.address()));
+    Arc::get_mut(&mut sent).unwrap().owed = true;
+    target.queue_message(&sent).unwrap();
+    assert!(!inbox.expecting());
+    let notice = inbox.take();
+    assert_eq!(notice.notices.len(), 1);
+    assert!(notice
+        .prompt()
+        .contains("until the person writes there again"));
+    sessions.queues.leave_running();
+    let after = super::super::Queues::open(
+        &home.path().join("daemon"),
+        &sessions.jobs,
+        std::sync::Weak::new(),
     );
-    sessions.run_queue(&target).await;
-    until(|| prompts_shown(&target) == 1, "follow-up runs").await;
-    let queue = target.queue.listed();
-    assert_eq!(
-        (shown(&target), queue.held, queue.messages),
-        (vec!["now".to_owned()], true, vec![held.listed()])
-    );
+    let queue = after.of(&target.id, SessionPersistence::Saved);
+    assert!(queue.next().is_none());
+    assert_eq!(queue.listed().messages, vec![held.listed(), sent.listed()]);
 }
 
 // Covers: only a sender owed a result hears that its message waits, and
@@ -428,11 +433,12 @@ async fn a_sender_hears_why_its_message_is_held() {
     let batch = inbox.take();
     assert_eq!(batch.notices.len(), 1);
     assert_eq!(batch.notices[0].session, target.address());
-    assert!(batch.prompt().contains("still queued"));
+    assert!(batch
+        .prompt()
+        .contains("until the person writes there again"));
 
-    target.queue.hold(Some("could not open workspace".into()));
-    sessions.tell_held_messages(&target.id, &target.queue);
-    assert!(inbox.take().prompt().contains("could not open workspace"));
+    stop(&sessions, &target).await;
+    assert!(!inbox.has_notices(), "a second stop owes no second notice");
 }
 
 // Covers: a session whose call sent a message that was to run on after a

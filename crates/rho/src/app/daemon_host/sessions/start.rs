@@ -230,7 +230,8 @@ impl Sessions {
             Owner::Person => PromptedBy::Person,
             Owner::Session(_) | Owner::Machine(_) | Owner::Agent | Owner::Bot => PromptedBy::Agent,
         };
-        let save_first = steers && kept && !with.grant.is_root() && for_bot.is_none();
+        let save_first =
+            limit.is_none() && steers && kept && !with.grant.is_root() && for_bot.is_none();
         let steers = steers && kept && owner == Owner::Person && prompt.context.is_empty();
         self.check_channel_sender(&params.session, prompted_by)?;
         if prompted_by == PromptedBy::Agent {
@@ -279,9 +280,7 @@ impl Sessions {
         let agent = message.agent();
         message.triggered = agent.is_some_and(|agent| self.triggers.is_triggered(&agent));
         if save_first {
-            let answer = self
-                .save_prompt(&params.session, with, message, limit)
-                .await?;
+            let answer = self.save_prompt(&params.session, with, message).await?;
             super::line::took_place(&params.session);
             return Ok(answer);
         }
@@ -324,7 +323,7 @@ impl Sessions {
                         let by_owner =
                             limit.is_some() && message.prompter().is_none() && !is_for_bot;
                         if new && (by_owner || prompted_by == PromptedBy::Person) {
-                            self.person_wrote_in(&session.id);
+                            self.person_wrote_in(session);
                         }
                         Ok(entered)
                     },

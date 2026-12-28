@@ -1,7 +1,7 @@
-//! A capable daemon takes the message in one request. Only a synchronous
-//! refusal from an older daemon allows a second send, as a steer.
+//! Local prompts wait only for a saved receipt. Linked machines and older
+//! local daemons still start a turn or steer the one already running.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{
     methods::SessionSteerQueried, DaemonFeature, ErrorCode, IdempotencyKey, SessionSteerParams,
@@ -27,43 +27,33 @@ enum SteerRoute<'a> {
     Peer(Reached<'a>),
 }
 
-/// How to send a prompt. Keep the local link that advertised the feature:
-/// a reconnect could land on an older daemon.
-pub(super) enum Delivery {
-    Start,
-    QueueLocal(Arc<Link>),
-    QueuePeer,
-}
-
-impl Delivery {
-    async fn negotiated(reached: &Reached<'_>) -> Result<Self, ControlError> {
-        let feature = DaemonFeature::AgentPromptSteers;
-        Ok(match reached {
-            Reached::Local(daemon) => {
-                let link = daemon.link().await?;
-                if link.names(feature) && link.names(DaemonFeature::SteerModeCaps) {
-                    Self::QueueLocal(link)
-                } else {
-                    Self::Start
-                }
-            }
-            Reached::Peer { link, .. }
-                if link.client.daemon_features().contains(&feature)
-                    && link
-                        .client
-                        .daemon_features()
-                        .contains(&DaemonFeature::SteerModeCaps) =>
-            {
-                Self::QueuePeer
-            }
-            Reached::Peer { .. } => Self::Start,
-        })
-    }
-}
+/// How long a linked `prompt` waits before each further try while the session is busy
+/// and its turn takes no input: 30 s in all, `wait`'s default. A turn that
+/// starts or ends does so in milliseconds, one that reopens its session's MCP
+/// servers in seconds, and `/compact` takes up to a minute.
+const PAUSES: [Duration; 8] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(7),
+    Duration::from_secs(7),
+    Duration::from_secs(8),
+];
 
 impl SessionControl {
-    /// At the session cap a message may only join an existing turn. Never
-    /// queue a message to ourselves or steer a command as ordinary text.
+    /// Sends the session a message, which starts its next turn or joins the
+    /// running one, and says what the caller hears of that turn.
+    ///
+    /// The holder's session cap counts turns it starts, so at the cap the
+    /// message may still join one. It joins only where the daemon [holds it
+    /// to the caller's mode](Self::steer_route): one that answered busy
+    /// may not have checked that mode, and another turn may run by now.
+    ///
+    /// A session's own turn is the one it runs, so a prompt of itself is
+    /// refused as busy, not joined. A command, such as `/compact`, joins none
+    /// either: a turn under way reads any message as text.
     pub(super) async fn prompt(
         &self,
         caller: &Caller,
@@ -72,64 +62,79 @@ impl SessionControl {
     ) -> Result<(PromptedTurn, News), ControlError> {
         let content = prompt_content(&params.prompt)?;
         let own = at.address().is_none() && caller.session.as_ref() == Some(&at.session);
-        let refused = match self.admit(caller, &at.target, Some(at)).await {
-            Ok(admitted) => {
+        let joins = !may_be_command(&params.prompt);
+        let mut pauses = PAUSES.into_iter();
+        loop {
+            let started = async {
+                // Held for this try alone, never through the pauses.
+                let admitted = self.admit(caller, &at.target, Some(at)).await?;
                 let reached = self.reached(&at.target)?;
-                let delivery = if own {
-                    Delivery::Start
-                } else {
-                    Delivery::negotiated(&reached).await?
-                };
-                let sent = self
-                    .send_prompt(
-                        &caller.on(&at.target),
-                        at,
-                        &reached,
-                        content,
-                        admitted,
-                        &delivery,
-                    )
-                    .await;
-                if !matches!(delivery, Delivery::Start) {
-                    sent?;
-                    return Ok((PromptedTurn::Queued, News::None));
-                }
-                match sent {
-                    Ok(()) => return Ok((PromptedTurn::Started, News::started(caller))),
-                    Err(error) if !own && error_code(&error) == Some(ErrorCode::SessionBusy) => {
-                        error
+                let queue = match &reached {
+                    Reached::Local(daemon) if !own => {
+                        let link = daemon.link().await?;
+                        (link.names(DaemonFeature::AgentPromptSteers)
+                            && link.names(DaemonFeature::SteerModeCaps))
+                        .then_some(link)
                     }
+                    _ => None,
+                };
+                let caller = caller.on(&at.target);
+                self.send_prompt(
+                    &caller,
+                    at,
+                    &reached,
+                    content.clone(),
+                    admitted,
+                    queue.as_deref(),
+                )
+                .await?;
+                Ok(queue.is_some())
+            };
+            let refused = match started.await {
+                Ok(true) => return Ok((PromptedTurn::Queued, News::None)),
+                Ok(false) => return Ok((PromptedTurn::Started, News::started(caller))),
+                Err(error) if own => return Err(error),
+                Err(error) => error,
+            };
+            let capped = matches!(refused, ControlError::Refused(Refusal::Sessions { .. }));
+            if !capped && error_code(&refused) != Some(ErrorCode::SessionBusy) {
+                return Err(refused);
+            }
+            if joins {
+                match self.steer_route(caller, at).await {
+                    Ok(route) => match route.join(caller, at, &params.prompt).await {
+                        Ok(news) => return Ok((PromptedTurn::Joined, news)),
+                        Err(ControlError::NotSteerable(_)) => {}
+                        Err(error) => return Err(error),
+                    },
+                    // Refused for the cap below: the session may be idle,
+                    // with no turn to join, whatever its rho checks.
+                    Err(_) if capped => {}
                     Err(error) => return Err(error),
                 }
             }
-            Err(error @ ControlError::Refused(Refusal::Sessions { .. })) if !own => error,
-            Err(error) => return Err(error),
-        };
-        let capped = matches!(refused, ControlError::Refused(Refusal::Sessions { .. }));
-        if !may_be_command(&params.prompt) {
-            let route = match self.steer_route(caller, at).await {
-                Ok(route) => route,
-                Err(_) if capped => return Err(refused),
-                Err(error) => return Err(error),
-            };
-            match route.join(caller, at, &params.prompt).await {
-                Ok(news) => return Ok((PromptedTurn::Joined, news)),
-                Err(ControlError::NotSteerable(_)) => {}
-                Err(error) => return Err(error),
+            if capped || at.address().is_none() {
+                return Err(refused);
             }
+            let Some(pause) = pauses.next() else {
+                return Err(ControlError::NotTaken {
+                    session: at.shown(),
+                    why: match refused {
+                        ControlError::Daemon(super::DaemonError::Request(
+                            rho_protocol::ClientError::Rpc { error, .. },
+                        )) => error.message,
+                        other => other.to_string(),
+                    },
+                });
+            };
+            tracing::debug!(
+                session = %at.shown(),
+                error = %refused,
+                ?pause,
+                "a prompt found neither a free session nor a turn taking input; waiting to send its message again"
+            );
+            tokio::time::sleep(pause).await;
         }
-        if capped {
-            return Err(refused);
-        }
-        Err(ControlError::NotTaken {
-            session: at.shown(),
-            why: match refused {
-                ControlError::Daemon(super::DaemonError::Request(
-                    rho_protocol::ClientError::Rpc { error, .. },
-                )) => error.message,
-                other => other.to_string(),
-            },
-        })
     }
 
     /// Refuses a steer of the session `at` names by a caller held to a

@@ -32,7 +32,7 @@ impl Action {
             }
             Self::Prompt => {
                 "Send a rho session a message. `turn: queued` means accepted, not read. \
-                 Don't resend it. Older daemons return `started` or `joined`. At the session \
+                 Don't resend it. A linked prompt waits for a start or joins a running turn. Older daemons return `started` or `joined`. At the session \
                  limit a message can still join a running turn."
             }
             Self::Steer => {

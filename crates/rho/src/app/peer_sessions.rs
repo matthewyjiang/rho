@@ -605,19 +605,6 @@ impl PeerInbox {
         );
     }
 
-    /// Tells the sender its message waits, without settling the turn it is owed.
-    pub(crate) fn tell_queue_held(&self, session: Addressed, problem: Option<String>) {
-        self.queue(
-            PeerNotice {
-                session,
-                from: None,
-                name: None,
-                event: PeerEvent::QueueHeld { problem },
-            },
-            /*receipt*/ None,
-        );
-    }
-
     /// Whether a notice of session `session` waits that no turn took.
     pub(crate) fn holds_notice_of(&self, session: &Addressed) -> bool {
         self.state()
@@ -765,6 +752,19 @@ impl Drop for Registration {
 }
 
 impl Expectation {
+    /// Tells the sender its message waits, without settling the turn it is owed.
+    pub(crate) fn tell_queue_held(&self, problem: Option<String>) {
+        self.inbox.queue(
+            PeerNotice {
+                session: self.session.clone(),
+                from: None,
+                name: None,
+                event: PeerEvent::QueueHeld { problem },
+            },
+            /*receipt*/ None,
+        );
+    }
+
     /// Tells the starter that the turn waits for an answer to question
     /// `request`, which asks `ask`; the turn still owes the notice of its
     /// end.

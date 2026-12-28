@@ -249,7 +249,6 @@ impl Sessions {
         self.may_hold(id, || {
             self.change_queue_of(id, &queue, |queue| queue.hold(problem));
         });
-        self.tell_held_messages(id, &queue);
     }
 
     /// Runs `change`, which may hold what waits in session `id`: a session

@@ -17,30 +17,18 @@ use crate::app::{
     mesh::addressed::Addressed,
 };
 
-impl Queue {
-    /// A queued prompt returns before a turn owes its end to the sender.
-    /// Bridge that gap before returning, or a reporting sender can settle
-    /// and tell its starter it stopped. Call without the loaded map lock.
-    pub(super) fn await_read(&self, id: &SessionId, message: &Message) {
-        let Some(sender) = message.prompter().filter(|_| message.owed) else {
-            return;
-        };
-        let Some(loaded) = self.sessions.upgrade().and_then(|s| s.loaded_at(sender)) else {
-            return;
-        };
-        let Some(inbox) = loaded.peer_wake.inbox() else {
-            return;
-        };
-        self.edit(|state| {
-            // A stop or a removal may have won since the save.
-            let Some(at) = state.position(&message.turn) else {
-                return;
-            };
-            if !state.held || at < state.before_held {
-                let pending = inbox.expect(Addressed::Here(id.clone()));
-                state.unread.insert(message.turn.clone(), Arc::new(pending));
-            }
-        });
+impl super::Sessions {
+    /// Keep the sender waiting from admission until a turn takes over or
+    /// the queue is held. Acquire before locking the loaded map for a save.
+    pub(super) fn pending(&self, id: &SessionId, message: &Message) -> Option<super::Expectation> {
+        let sender = message.prompter().filter(|_| message.owed)?;
+        let loaded = self.loaded_at(sender)?;
+        Some(
+            loaded
+                .peer_wake
+                .inbox()?
+                .expect(Addressed::Here(id.clone())),
+        )
     }
 }
 
@@ -81,8 +69,12 @@ impl LoadedSession {
         message: &Arc<Message>,
     ) -> io::Result<()> {
         self.save_file()?;
-        self.change_queue(|queue| queue.add(message))?;
-        self.queue.await_read(&self.id, message);
+        let pending = self
+            .queue
+            .sessions
+            .upgrade()
+            .and_then(|s| s.pending(&self.id, message));
+        self.change_queue(|queue| queue.enqueue(message, pending))?;
         self.queued_by(&message.owner);
         Ok(())
     }
@@ -182,9 +174,6 @@ impl LoadedSession {
                     }
                     queue.put_back(turn)
                 });
-                if !goes_on || put_back.is_some() {
-                    self.tell_held_messages();
-                }
                 if let Some(key) = put_back {
                     slot.keys.forget(&key);
                 }
@@ -197,13 +186,6 @@ impl LoadedSession {
     pub(in crate::app::daemon_host::sessions) fn hold_queue(&self) {
         if !self.queue.is_empty() {
             self.change_queue(|queue| queue.hold(/*problem*/ None));
-            self.tell_held_messages();
-        }
-    }
-
-    fn tell_held_messages(&self) {
-        if let Some(sessions) = self.queue.sessions.upgrade() {
-            sessions.tell_held_messages(&self.id, &self.queue);
         }
     }
 

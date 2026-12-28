@@ -45,7 +45,6 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         })
         .collect();
     State {
-        before_held: 0,
         held: !saved.run_on && !messages.is_empty(),
         messages,
         starting: None,

@@ -15,16 +15,13 @@ use std::sync::Arc;
 
 use rho_protocol::{ErrorCode, MessageId, RpcError, SessionEvent, SteerId, TurnId, UnsteerOutcome};
 
-use super::{next::limit_of, Message, Queue, State};
+use super::{Message, Queue, State};
 use crate::{
     agent::AgentRuntime,
-    app::{
-        daemon_host::sessions::{
-            peer_hops::Tally,
-            prompt_keys::{row_key, KeyDigest, SentBefore},
-            LoadedSession,
-        },
-        mesh::addressed::Addressed,
+    app::daemon_host::sessions::{
+        peer_hops::Tally,
+        prompt_keys::{row_key, KeyDigest, SentBefore},
+        LoadedSession,
     },
     session::SessionPersistence,
 };
@@ -38,8 +35,6 @@ pub(super) enum Joining {
     Staged(SteerId, Arc<Tally>),
     /// The turn showed it, and has yet to save it.
     Shown,
-    /// Refused for this run. Later messages can still be offered.
-    Refused,
 }
 
 /// What of the turn under way ended.
@@ -52,10 +47,10 @@ pub(in crate::app::daemon_host::sessions) enum ReadUpTo {
 }
 
 impl State {
-    /// The first message to offer the turn under way.
-    fn next_to_join(&self) -> Option<&Arc<Message>> {
+    /// Messages to offer the turn under way.
+    fn offers(&self) -> impl Iterator<Item = &Arc<Message>> {
         self.waiting()
-            .find(|message| message.steers && !self.joins.contains_key(&message.turn))
+            .filter(|message| message.steers && !self.joins.contains_key(&message.turn))
             .filter(|_| !self.held)
     }
 
@@ -63,7 +58,7 @@ impl State {
     fn staged(&self) -> Vec<(TurnId, SteerId)> {
         let staged = |message: &Arc<Message>| match self.joins.get(&message.turn) {
             Some(Joining::Staged(steer, _)) => Some((message.turn.clone(), steer.clone())),
-            Some(Joining::Offered(_) | Joining::Shown | Joining::Refused) | None => None,
+            Some(Joining::Offered(_) | Joining::Shown) | None => None,
         };
         self.messages.iter().filter_map(staged).collect()
     }
@@ -98,7 +93,8 @@ impl LoadedSession {
         let due = {
             let state = self.queue.lock();
             // One offered as the run started may have come too early for it.
-            state.next_to_join().is_some()
+            let waiting = state.offers().next().is_some();
+            waiting
                 || state
                     .joins
                     .values()
@@ -115,24 +111,27 @@ impl LoadedSession {
         let Some(turn) = self.turn().active.clone() else {
             return;
         };
+        let mut skipped = 0;
         loop {
-            let Some(message) = self.queue.lock().next_to_join().cloned() else {
+            let Some(message) = self.queue.lock().offers().nth(skipped).cloned() else {
                 return;
             };
             if let Err(error) = self.offer(&message, &turn).await {
-                // It waits for the turn to take steers again, or to end.
                 tracing::debug!(session = %self.id, %error, "a queued message did not join the turn");
-                if error.error_code() == Some(ErrorCode::NotSteerable) {
-                    self.queue.joins(&message.turn, None);
-                    return;
+                self.queue.joins(&message.turn, None);
+                // Only skip refusals of this message. A full run or an
+                // adapter still starting takes no more until it is ready.
+                match error.error_code() {
+                    Some(ErrorCode::InvalidParams | ErrorCode::PeerConversationLimit) => {
+                        skipped += 1
+                    }
+                    _ => return,
                 }
-                self.queue.joins(&message.turn, Some(Joining::Refused));
             }
         }
     }
 
     async fn offer(self: &Arc<Self>, message: &Message, turn: &TurnId) -> Result<(), RpcError> {
-        let limit = limit_of(message).await?;
         let Some(sessions) = self.queue.sessions.upgrade() else {
             return Err(RpcError::new(ErrorCode::NotSteerable, "session closed"));
         };
@@ -142,7 +141,7 @@ impl LoadedSession {
         };
         self.queue
             .joins(&message.turn, Some(Joining::Offered(Arc::new(tally))));
-        self.stage_queued(message, turn, limit.as_ref()).await
+        self.stage_queued(message, turn).await
     }
 
     /// The turn under way took message `turn` as `steer`, unless it ended
@@ -268,7 +267,6 @@ impl LoadedSession {
             let message = state.messages[state.position(read)?].clone();
             match state.joins.get(read)? {
                 Joining::Shown => return Some(message),
-                Joining::Refused => return None,
                 Joining::Offered(tally) | Joining::Staged(_, tally) => (message, Arc::clone(tally)),
             }
         };
@@ -281,12 +279,8 @@ impl LoadedSession {
                 .filter(|_| slot.active.as_ref() == Some(by))
             {
                 self.peer_wake.heard_message_from(sender.clone());
-                match sender {
-                    Addressed::There(_) => sessions.asked_more(self, sender),
-                    Addressed::Here(_) if message.owed => {
-                        sessions.owe_for_joined(self, by, sender, /*key*/ None);
-                    }
-                    Addressed::Here(_) => {}
+                if message.owed {
+                    sessions.owe_for_joined(self, by, sender, /*key*/ None);
                 }
             }
         }

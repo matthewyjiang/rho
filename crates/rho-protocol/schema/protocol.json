@@ -6675,7 +6675,7 @@
         },
         {
           "const": "agent_prompt_steers",
-          "description": "Accepts a session's prompt with both [`super::SessionPromptQuery::queue`]\nand [`super::SessionPromptQuery::steer`], including from a linked machine.\nAn earlier daemon supports this combination only for a person's prompt.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.",
+          "description": "Accepts a session's prompt with both [`super::SessionPromptQuery::queue`]\nand [`super::SessionPromptQuery::steer`] on the local connection.\nAn earlier daemon supports this combination only for a person's prompt.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.",
           "type": "string"
         },
         {

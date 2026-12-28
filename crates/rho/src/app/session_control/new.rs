@@ -26,9 +26,7 @@ use rho_protocol::{
 use super::{
     lead_folder::NewWorkspace,
     params::{NewParams, NewResult, WorktreeAsk},
-    place_of,
-    prompt::Delivery,
-    prompt_content,
+    place_of, prompt_content,
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, DaemonError, SessionControl,
 };
@@ -228,8 +226,10 @@ impl SessionControl {
         // conversation hops count as one it started.
         self.record_child(&at, &workspace, started_by.as_ref())
             .await;
-        self.send_prompt(caller, &at, &reached, content, admitted, &Delivery::Start)
-            .await?;
+        self.send_prompt(
+            caller, &at, &reached, content, admitted, /*queue*/ None,
+        )
+        .await?;
         Ok(NewResult {
             session: at.shown(),
             workspace,

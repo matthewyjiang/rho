@@ -12,7 +12,7 @@ use crate::{
         daemon_host::sessions::{
             reopen::{parse_session, saved_workspace},
             start::queued,
-            Entered, FirstTurn, Hold, OpenWith, SessionLimit, Sessions, TurnKind,
+            Entered, FirstTurn, Hold, OpenWith, Sessions, TurnKind,
         },
         session_commands::may_be_command,
     },
@@ -25,7 +25,6 @@ impl Sessions {
         target: &rho_protocol::SessionId,
         with: OpenWith,
         mut message: Message,
-        limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
         let id = parse_session(target)?;
         let command = message.content.iter().any(|block| {
@@ -38,7 +37,7 @@ impl Sessions {
                 let Some(turn) = session.enter() else {
                     continue;
                 };
-                self.admits(&session, &turn, &message, limit)?;
+                self.admits(&session, &turn, &message, /*limit*/ None)?;
                 if let Some(known) = self.check_prompt(&session, &turn, &message)? {
                     let turn = match known {
                         Entered::SentAgain(sent) => sent.id,
@@ -70,9 +69,6 @@ impl Sessions {
                 let steers = message.steers;
                 let message = Arc::new(message);
                 session.queue_message(&message).map_err(save_error)?;
-                if limit.is_some() && message.prompter().is_none() {
-                    self.person_wrote_in(&id);
-                }
                 drop(turn);
                 if steers {
                     self.jobs.wait_saved(&session.job);
@@ -82,8 +78,9 @@ impl Sessions {
             }
             let workspace = saved_workspace(&id).await?;
             if let Some(cap) = with.grant.scope.max_mode {
-                self.refuse_closed_above(&id, cap, limit)?;
+                self.refuse_closed_above(&id, cap, /*limit*/ None)?;
             }
+            let pending = self.pending(&id, &message);
             let loaded = self.loaded();
             if loaded.contains_key(&id) {
                 continue;
@@ -107,13 +104,9 @@ impl Sessions {
             let open = !queue.runs_on() || self.restart_resumes.waits(&id);
             message.steers = !command && queue.can_join();
             let message = Arc::new(message);
-            queue.add(&message).map_err(save_error)?;
-            if limit.is_some() && message.prompter().is_none() {
-                self.person_wrote_in(&id);
-            }
+            queue.enqueue(&message, pending).map_err(save_error)?;
             drop(loaded);
-            queue.await_read(&id, &message);
-            if open {
+            if open && queue.runs_on() {
                 queue.open_for_prompt(id, with);
             }
             return Ok(answer);
@@ -126,7 +119,7 @@ impl Sessions {
             .iter()
             .filter(|(_, queue)| {
                 let state = queue.lock();
-                (!state.held || state.before_held != 0)
+                !state.held
                     && state
                         .waiting()
                         .any(|message| message.owner != Owner::Person)

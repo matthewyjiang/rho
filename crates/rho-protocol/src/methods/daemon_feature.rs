@@ -663,7 +663,7 @@ pub enum DaemonFeature {
     /// NEXT_MAJOR(rho-protocol): drop the PromptSteers feature gate; every daemon keeps a prompt the turn under way reads.
     PromptSteers,
     /// Accepts a session's prompt with both [`super::SessionPromptQuery::queue`]
-    /// and [`super::SessionPromptQuery::steer`], including from a linked machine.
+    /// and [`super::SessionPromptQuery::steer`] on the local connection.
     /// An earlier daemon supports this combination only for a person's prompt.
     ///
     /// # Next major

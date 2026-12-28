@@ -559,10 +559,10 @@ impl Sessions {
 
     /// A person wrote in `session`: how it ends is theirs to tell, if it is
     /// work of the bot.
-    pub(super) fn person_wrote_in(&self, session: &SessionId) {
+    pub(super) fn person_wrote_in(&self, session: &LoadedSession) {
         for bot in self.bots.all() {
-            if bot.has_work_of(session.as_str()) {
-                bot.person_wrote_in(session.as_str());
+            if bot.has_work_of(session.id.as_str()) {
+                bot.person_wrote_in(session.id.as_str());
             }
         }
     }

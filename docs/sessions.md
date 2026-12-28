@@ -355,7 +355,7 @@ in a turn of its own if it is idle (see [the daemon](/daemon#sessions-other-sess
 
 ### Prompting a busy session
 
-On this machine or a linked one, `turn: queued` means the daemon accepted the
+On this machine, `turn: queued` means the daemon accepted the
 message. Don't send it again. It doesn't mean a turn has started or read it.
 Rho tries to notify the sending session while it is loaded, but a notice isn't
 guaranteed. Use `read` or `wait` to check what happened.
@@ -369,12 +369,12 @@ guaranteed. Use `read` or `wait` to check what happened.
 
 If a turn finishes normally without reading the message, it stays queued for
 a later turn. After a failure, stop or crash, Rho holds saved, unread messages
-instead of running them automatically. A new agent prompt still runs. It releases
-held messages only when they all came from that same session. A person’s held
-messages wait for the person.
+instead of running them automatically. A new agent prompt releases
+held messages only when they all came from that same session. Otherwise the new
+message waits with them until the person writes there again.
 
-An older daemon returns `started` once a turn starts. If it's busy, Rho tries
-once to join the running turn instead (`joined`). At the running-session limit,
+A prompt to a linked machine still waits for the turn to start or joins its running turn.
+An older local daemon also returns `started` or `joined`. At the running-session limit,
 Rho can only try to join a turn if starting one would exceed the limit. A
 `joined` message isn't saved for another turn if the current one ends before
 reading it.

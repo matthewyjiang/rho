@@ -180,7 +180,7 @@ impl Sessions {
             self.triggers.spoke(by, &query.params.session);
         }
         if by_owner {
-            self.person_wrote_in(&session.id);
+            self.person_wrote_in(&session);
         }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());
@@ -272,23 +272,15 @@ impl LoadedSession {
         self: &Arc<Self>,
         message: &Message,
         turn: &TurnId,
-        limit: Option<&SessionLimit>,
     ) -> Result<(), RpcError> {
         self.require(SessionCapability::Steer)?;
         let input = Prompt::parse(&message.content)
             .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error.to_string()))?
             .person;
-        let cap = match limit {
-            Some(limit) => {
-                limit.admits(self)?;
-                message.grant.within(&limit.grant()).scope.max_mode
-            }
-            None => message.grant.scope.max_mode,
-        };
         let written_by = message.written_by.clone();
         let staging = Staging {
             expected: Some(turn),
-            cap,
+            cap: message.grant.scope.max_mode,
             by_person: message.prompted_by() == PromptedBy::Person,
         };
         match self.runtime {
