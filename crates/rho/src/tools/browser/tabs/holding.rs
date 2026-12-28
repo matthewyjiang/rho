@@ -20,6 +20,7 @@
 //! target but the document. The page still gets a `mouseup` there, and one that
 //! handles drags itself, or captures the pointer, does with it what it likes.
 
+use super::super::keys;
 use super::{answer, execution, OpenTab, Tabs};
 use crate::browser::SessionBrowser;
 use futures_util::future::join_all;
@@ -390,7 +391,7 @@ impl OpenTab {
     ) -> Result<(), ToolError> {
         self.holding.takeover = takeover;
         self.holding.key(&event);
-        self.call(&event).await.map(drop)
+        self.call(&keys::dispatch(event)).await.map(drop)
     }
 }
 

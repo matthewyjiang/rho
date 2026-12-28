@@ -332,8 +332,8 @@ const FIELDS: &str = r##"<title>start</title>
 <form action="/next"><input id="field" name="q"></form>"##;
 
 // Covers: typing enters text at the focus, a key or chord the model names
-// reaches the page as a keyboard would send it, so alt and meta chords
-// type nothing, ctrl+a selects and Backspace deletes, and Enter submits a form, returning
+// reaches the page as a keyboard would send it, so modified keys
+// type nothing, Select All selects and Backspace deletes, and Enter submits a form, returning
 // once the next page is ready.
 // Owner: browser page actions, end to end
 #[tokio::test]
@@ -360,7 +360,12 @@ async fn typed_text_and_keys_reach_the_focused_field() {
         .await
         .unwrap();
     seen.push(fixture.read(value).await);
-    for keys in ["alt+a", "meta+a", "ctrl+a", "x", "BackSpace"] {
+    let other = if cfg!(target_os = "macos") {
+        "ctrl+a"
+    } else {
+        "meta+a"
+    };
+    for keys in ["alt+a", other, keys::SELECT_ALL, "x", "BackSpace"] {
         let chords = keys::sequence(keys).unwrap();
         press_keys(&mut fixture.open, keys, &chords, 1, &asks)
             .await

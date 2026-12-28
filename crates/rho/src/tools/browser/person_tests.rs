@@ -46,7 +46,7 @@ fn sent(command: Command) -> (&'static str, Value) {
         ),
         Command::Key(event) => (
             rho_browser::cdp::input::DispatchKeyEvent::METHOD,
-            serde_json::to_value(event).unwrap(),
+            serde_json::to_value(super::keys::dispatch(event)).unwrap(),
         ),
         Command::Text(event) => (
             rho_browser::cdp::input::InsertText::METHOD,
@@ -143,6 +143,22 @@ fn a_persons_input_becomes_the_browsers_input_events() {
             (
                 key_event,
                 json!({"type": "rawKeyDown", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 2}),
+            ),
+        ),
+        #[cfg(target_os = "macos")]
+        (
+            "Command+A selects all even without a physical key code",
+            BrowserInput::Key {
+                action: BrowserKeyAction::Down,
+                key: "a".into(),
+                code: None,
+                text: None,
+                modifiers: BrowserModifiers::NONE.with_meta(),
+            },
+            None,
+            (
+                key_event,
+                json!({"type": "rawKeyDown", "key": "a", "windowsVirtualKeyCode": 65, "modifiers": 4, "commands": ["selectAll"]}),
             ),
         ),
         (
