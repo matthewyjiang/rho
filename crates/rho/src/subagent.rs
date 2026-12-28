@@ -2,9 +2,10 @@
 
 use std::{
     fs::{File, OpenOptions},
+    hash::{DefaultHasher, Hash, Hasher},
     io::ErrorKind,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -22,14 +23,18 @@ pub const RESULT_FILE_NAME: &str = "result.json";
 pub const LOG_FILE_NAME: &str = "log.txt";
 pub const ATTACHMENT_FILE_NAME: &str = "events.jsonl";
 
-/// Process-wide ownership for monotonic status read-check-replace.
+/// Ownership of the status file at `path` for a monotonic read-check-replace,
+/// so a stale Running writer can't race past a terminal Error write.
 ///
-/// Status I/O is already off hot async paths, so one lock is enough to keep a
-/// stale Running writer from racing past a terminal Error write. Callers must
-/// not re-enter status writers while holding this lock (hooks included).
-fn status_write_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+/// The locks are shared out by path: a write can wait for the disk, and other
+/// runs' writes must not wait with it. All writers of one run must name its
+/// file by the same path. Two files can share a lock, so callers must not
+/// re-enter status writers while holding one (hooks included).
+fn status_write_lock(path: &Path) -> &'static Mutex<()> {
+    static LOCKS: [Mutex<()>; 1024] = [const { Mutex::new(()) }; 1024];
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    &LOCKS[hasher.finish() as usize % LOCKS.len()]
 }
 
 /// State machine for a subagent run, persisted in the result file.
@@ -252,7 +257,7 @@ pub fn usd_to_micros(usd: f64) -> u64 {
 /// worker cannot overwrite `Error`/`Ok`/`Stopped` with a queued `Running`.
 ///
 /// The existing-status read, terminal check, and atomic replace are serialized
-/// under process-wide ownership so concurrent writers in the same process cannot
+/// under one lock per path so concurrent writers in the same process cannot
 /// interleave a stale nonterminal replace after a terminal write. This
 /// monotonicity is single-process only: concurrent `rho` processes can still
 /// demote a terminal status if they write the same path.
@@ -275,7 +280,7 @@ pub fn initialize_status(path: &Path, status: &RunStatus) -> std::io::Result<()>
 /// Stamp a generated title onto the current on-disk status without regressing
 /// other fields.
 pub fn apply_generated_title(path: &Path, title: &str) -> std::io::Result<()> {
-    let _guard = status_write_lock()
+    let _guard = status_write_lock(path)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(mut status) = read_status(path) else {
@@ -289,7 +294,7 @@ pub fn apply_generated_title(path: &Path, title: &str) -> std::io::Result<()> {
 }
 
 fn write_status_inner(path: &Path, status: &RunStatus, force: bool) -> std::io::Result<()> {
-    let _guard = status_write_lock()
+    let _guard = status_write_lock(path)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     write_status_locked(path, status, force)
