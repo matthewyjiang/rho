@@ -154,7 +154,8 @@ async fn press(open: &OpenTab, chord: &Chord) -> Result<(), ToolError> {
         modifiers = modifiers.with(*modifier);
         open.call(&key.down(modifiers)).await?;
     }
-    open.call(&chord.key.down(modifiers)).await?;
+    open.call(&keys::dispatch(chord.key.down(modifiers)))
+        .await?;
     open.call(&chord.key.up(modifiers)).await?;
     for (modifier, key) in held.iter().rev() {
         modifiers = modifiers.without(*modifier);

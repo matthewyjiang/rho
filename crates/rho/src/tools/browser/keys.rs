@@ -6,7 +6,48 @@
 //! (`Return`, `BackSpace`, `Page_Down`). Codes follow a US keyboard.
 
 use rho_browser::cdp::input::{DispatchKeyEvent, KeyEventKind, Modifiers};
+use rho_browser::cdp::Command;
 use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "meta+a"
+} else {
+    "ctrl+a"
+};
+
+// NEXT_MAJOR(rho-browser): move commands into DispatchKeyEvent and drop KeyPress.
+#[derive(serde::Serialize)]
+pub(super) struct KeyPress {
+    #[serde(flatten)]
+    event: DispatchKeyEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commands: Option<[&'static str; 1]>,
+}
+
+impl Command for KeyPress {
+    const METHOD: &'static str = DispatchKeyEvent::METHOD;
+    type Response = <DispatchKeyEvent as Command>::Response;
+}
+
+// CDP bypasses AppKit, which normally supplies the editing command on macOS.
+pub(super) fn dispatch(event: DispatchKeyEvent) -> KeyPress {
+    let commands = if cfg!(target_os = "macos")
+        && event.kind == KeyEventKind::RawKeyDown
+        && event.modifiers == Modifiers::META
+    {
+        match event.key.as_str() {
+            "a" | "A" => Some(["selectAll"]),
+            "c" | "C" => Some(["copy"]),
+            "x" | "X" => Some(["cut"]),
+            "v" | "V" => Some(["paste"]),
+            "z" | "Z" => Some(["undo"]),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    KeyPress { event, commands }
+}
 
 /// One key, pressed with `modifiers` held.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,7 +287,9 @@ pub(super) fn sequence(text: &str) -> Result<Vec<Chord>, String> {
         .map(chord)
         .collect::<Result<Vec<_>, _>>()?;
     if chords.is_empty() {
-        return Err("text names no key; write one such as \"Enter\" or \"ctrl+a\"".to_owned());
+        return Err(format!(
+            "text names no key; write one such as \"Enter\" or \"{SELECT_ALL}\""
+        ));
     }
     Ok(chords)
 }
