@@ -331,7 +331,7 @@ fn saving_a_trigger_again_keeps_what_is_untold_and_still_a_problem() {
                 assert_eq!(step, None);
             }
         }
-        assert!(ci.book.has_held(), "{at}");
+        assert!(!ci.book.clone().take_held().is_empty(), "{at}");
         edit(&mut trigger);
         ci.book
             .save(
