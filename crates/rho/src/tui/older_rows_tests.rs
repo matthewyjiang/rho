@@ -147,7 +147,7 @@ fn a_selected_card_stays_as_older_rows_come_in() {
     for index in 0..10 {
         app.insert_entry(&Entry::User(format!("later {index}")));
     }
-    draw(&mut app, &mut terminal);
+    older_rows_come_in(&mut app);
     press(&mut app, &mut terminal, KeyCode::PageUp, KeyModifiers::NONE);
     app.select_card(&mut terminal).unwrap();
     assert_eq!(app.selected_entry(), Some(3001));
