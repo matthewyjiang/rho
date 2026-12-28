@@ -5,6 +5,7 @@ use std::{
 
 use {
     crate::agent::{AgentCapabilities, AgentDefinition},
+    crate::claude_runtime::session::SessionPersistence as ClaudePersistence,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
@@ -714,7 +715,12 @@ impl AgentExecutor {
                         apply_frozen(overrides, frozen, search_path);
                     }
                     if let ExternalLaunch::ClaudeCli(session) = &mut launch {
-                        session.persistence = persistence;
+                        // The child of an unsaved run (`rho run --no-save`)
+                        // leaves no resumable Claude session either.
+                        session.persistence = match persistence {
+                            SessionPersistence::Saved => ClaudePersistence::Keep,
+                            SessionPersistence::Ephemeral => ClaudePersistence::Discard,
+                        };
                         // Only a definition that declares Claude's subagent
                         // tools has the subagents they start recorded, which
                         // turns them on, as the fence allows.

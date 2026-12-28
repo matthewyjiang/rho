@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::fence::ClaudeFence;
-use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape, SessionPersistence};
+use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape};
 use crate::acp_runtime::person::Attendance;
 
 /// Claude Code labels for the shared artifact sink. ACP session ids are
@@ -31,6 +31,16 @@ pub(crate) const CLAUDE_LABEL: RuntimeLabel = RuntimeLabel {
     session_label: "claude session",
     cost_label: "claude cost",
 };
+
+/// Whether a run leaves a resumable Claude session behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionPersistence {
+    /// Delegated runs publish the session id so the user can resume it.
+    Keep,
+    /// Rho's own one-shot calls would otherwise fill the user's session list,
+    /// and the child of an unsaved run leaves nothing to resume either.
+    Discard,
+}
 
 /// Inputs for one Claude subagent run, including bound runtime values.
 pub(crate) struct ClaudeSessionRequest {
@@ -58,9 +68,7 @@ pub(crate) struct ClaudeSessionRequest {
     /// the host cache.
     pub(crate) rate_limit_state_path: Option<PathBuf>,
     pub(crate) overrides: CliSessionOverrides,
-    /// Whether the run's parent saves its session. The child of an unsaved
-    /// one (`rho run --no-save`) leaves no resumable Claude session either.
-    pub(crate) persistence: crate::session::SessionPersistence,
+    pub(crate) persistence: SessionPersistence,
     /// The environment the agent runs in: its session's when the run
     /// launched (#1659).
     pub(crate) environment: crate::session_environment::Ambient,
@@ -109,10 +117,7 @@ pub(crate) async fn run_session(request: ClaudeSessionRequest) -> anyhow::Result
             reasoning: identity.reasoning,
             tools,
             max_turns,
-            persistence: match persistence {
-                crate::session::SessionPersistence::Saved => SessionPersistence::Keep,
-                crate::session::SessionPersistence::Ephemeral => SessionPersistence::Discard,
-            },
+            persistence,
         },
         permission_mode,
         inherit_claude_config,

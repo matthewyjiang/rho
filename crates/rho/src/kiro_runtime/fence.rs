@@ -36,7 +36,6 @@ use crate::{
         person::Attendance,
     },
     permission::PermissionMode,
-    prompt::agent_session::ProjectInstructionFiles,
 };
 
 use super::kiro_meta;
@@ -224,19 +223,6 @@ fn is_review_of_a_made_change(request: &RequestPermissionRequest) -> bool {
     request.tool_call.fields.title.as_deref() == Some(REVIEW_CHANGES)
         && options == ["accept", "reject"]
         && kiro_meta(request.meta.as_ref(), "consent").is_none()
-}
-
-/// Whether Kiro reads the project's `AGENTS.md` files itself in a run in
-/// `mode`: not in an untrusted workspace.
-pub(crate) fn project_instructions(mode: PermissionMode) -> ProjectInstructionFiles {
-    match mode {
-        PermissionMode::Bypass => ProjectInstructionFiles::ReadByAgent,
-        PermissionMode::Plan
-        | PermissionMode::Supervised
-        // Refused before a run ([`KiroFence::new`]).
-        | PermissionMode::Auto
-        | PermissionMode::AllowEdits => ProjectInstructionFiles::FromRho,
-    }
 }
 
 #[cfg(test)]

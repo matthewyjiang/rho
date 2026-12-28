@@ -16,7 +16,10 @@ use crate::{
     session_environment::Ambient,
 };
 
-use super::policy::{ClaudeAcpPolicy, ClaudeSessionShape, SessionPersistence};
+use super::{
+    policy::{ClaudeAcpPolicy, ClaudeSessionShape},
+    session::SessionPersistence,
+};
 
 /// A single Claude question with no tools and no follow-up turn.
 pub(crate) struct ClaudeOneShotRequest {
