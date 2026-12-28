@@ -1,6 +1,7 @@
 //! `/config` while this machine syncs: which machines a change applies to,
 //! how each setting stands, and the pages that settle an override or a
-//! conflict. While it doesn't, `/config` stays as `settings_screen` makes it.
+//! conflict. While it doesn't, `/config` stays as `settings_screen` makes it,
+//! but for the line that says why the settings file doesn't load.
 //!
 //! A group of settings that change together, such as the compaction threshold
 //! and target, is one setting of `app::machines_sync` and a row for each of

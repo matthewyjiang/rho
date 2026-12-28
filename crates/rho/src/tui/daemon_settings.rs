@@ -67,10 +67,14 @@ pub(crate) fn tui_client() -> ClientName {
 /// What is said of a settings file that doesn't load, without why.
 pub(super) const LAST_GOOD: &str = "could not use the edited settings, so the last good ones stay";
 
-/// [`LAST_GOOD`], and the `problems` that keep the file from loading.
+/// [`LAST_GOOD`], and the `problems` that keep the file from loading, each
+/// with the setting it is about, which its message leaves out.
 pub(super) fn unused_edits(problems: &[ConfigError]) -> String {
     let messages: Vec<_> = (problems.iter())
-        .map(|problem| problem.message.as_str())
+        .map(|problem| match &problem.key {
+            Some(key) => format!("`{key}`: {}", problem.message),
+            None => problem.message.clone(),
+        })
         .collect();
     format!("{LAST_GOOD}: {}", messages.join("; "))
 }

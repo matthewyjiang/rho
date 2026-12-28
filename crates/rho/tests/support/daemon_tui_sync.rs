@@ -752,12 +752,12 @@ async fn config_opened_after_a_hand_edit_shows_it() {
         terminal.clear_search();
         terminal.close("Config ·");
 
-        std::fs::write(config, format!("{own}\nnot = = toml\n")).unwrap();
+        std::fs::write(config, own.replace("= 300", "= \"never\"")).unwrap();
         terminal.command("/config", "Config ·");
         if syncs {
             terminal.sees("could not read what syncs");
         } else {
-            terminal.page_says("is not valid TOML");
+            terminal.page_says("`questionnaire.timeout_seconds`:");
             terminal.enter("Questionnaire timeout", "Permission mode");
             // The last that loaded, on the settings' own page.
             terminal.row_shows("Questionnaire timeout", "77s");
