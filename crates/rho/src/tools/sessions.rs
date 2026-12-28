@@ -564,7 +564,7 @@ fn own_spec(recall: Option<&RecallStore>) -> rho_sdk::model::ToolSpec {
     }
     rho_sdk::model::ToolSpec {
         name: crate::session::search::TOOL_NAME.into(),
-        description: format!("Read back this conversation, also what a summary replaced, and your Rho chat with your owner, with the tool calls and output there. `search` finds literal terms (all must match, stemmed, not regex) in both; a match with a `session` of its own is from the Rho chat. `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ} `list` says how the work you had started goes, until you are told how it ended; `cancel` stops one, only when the current human asks for that."),
+        description: format!("Read back this conversation, also what a summary replaced, and your Rho chat with your owner, with the tool calls and output there. `search` finds literal terms (all must match, stemmed, not regex) in both; a match with a `session` of its own is from the Rho chat. `read` expands a result's `anchor`, with its `session`; page with `next_start` or `next_anchor`.{RECALL}{HISTORY_READ} `list` says how the work you had started goes, until you are told how it ended; `cancel` stops one, only when whoever @ed you now asks for that."),
         input_schema: schema,
     }
 }

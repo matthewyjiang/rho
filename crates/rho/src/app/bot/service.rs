@@ -93,8 +93,8 @@ pub(crate) enum Refused {
     )]
     NoLead,
     #[error(
-        "it takes a new message in which someone who can start work @s the bot while it is \
-         connected, as plain text, with no reply or attachment"
+        "it takes a new message in the channel itself, not in a thread, in which an account that \
+         can start work @s the bot's own account, not its role, while it is connected"
     )]
     NotDirect,
     #[error("this message has its request already; another one needs a new message")]

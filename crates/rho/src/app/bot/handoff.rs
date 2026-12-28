@@ -1,10 +1,10 @@
-//! Only a live, directly addressed human message can authorize a proposal.
+//! Only a live message that @s the bot itself can authorize a proposal, from
+//! a person or a bot whose account may start work.
 //! What comes back of one is only what the lead sends as its reply to it.
 
 use super::{
-    addressed::by_person,
+    addressed::addresses,
     discord::wire::Message,
-    ids::AccountId,
     record::{Ask, Channel, Discord, Level},
     work::shortened,
     Bots, ChannelId, Refused,
@@ -57,16 +57,6 @@ pub(super) struct LiveRequest {
     pub(super) message: std::sync::Arc<Message>,
 }
 
-fn direct(message: &Message, me: AccountId) -> bool {
-    by_person(message)
-        && message.kind == 0
-        && message.author.id != me
-        && message.mentions.iter().any(|account| account.id == me)
-        && message.attachments.is_empty()
-        && message.referenced_message.is_none()
-        && super::addressed::addresses(message, me, /*role*/ None)
-}
-
 pub(super) fn quoted(text: &str) -> String {
     format!(
         "\"{}\"",
@@ -81,7 +71,7 @@ impl Discord {
         let channel = self.channels.get(&id)?;
         (message.id > channel.noticed
             && self.level(id, message.author.id) == Level::Work
-            && direct(message, self.account))
+            && addresses(message, self.account, /*role*/ None))
         .then(|| LiveRequest {
             revision: channel.work_approval.revision.clone(),
             message: std::sync::Arc::new(message.clone()),

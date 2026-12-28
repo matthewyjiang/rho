@@ -92,7 +92,7 @@ impl BotChannelName {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct BotWork {
-    /// The original human message, quoted for display on newer daemons.
+    /// The original message, quoted for display on newer daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
     /// The project, as a person reads it: from `~` under their home.
