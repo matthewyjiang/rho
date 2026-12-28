@@ -41,7 +41,7 @@
 
 use std::sync::Arc;
 
-use rmcp::transport::common::http_header::HEADER_SESSION_ID;
+use rmcp::transport::{async_rw::AsyncRwTransport, common::http_header::HEADER_SESSION_ID};
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -49,7 +49,7 @@ use rmcp::{
         PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
-    ErrorData, RoleServer, ServerHandler, ServiceExt,
+    ErrorData, RoleServer, ServerHandler,
 };
 
 use rho_protocol::ClientEnvironment;
@@ -64,6 +64,7 @@ pub(crate) mod remotes;
 mod settings;
 pub(super) mod shared_reads;
 mod status;
+mod stdio;
 pub(crate) mod token_store;
 pub(crate) mod tokens;
 mod tool;
@@ -382,10 +383,10 @@ fn server_id() -> String {
     format!("{}-{}", std::process::id(), &random[..8])
 }
 
-/// Serves the tools over stdio until the host closes stdin, for the
-/// process's caller with `access`, in `context` unless a call sends its
-/// own, the sessions they start running with `environment`, on `terms`,
-/// recorded for the daemon in
+/// Serves the tools over stdio until the host closes stdin and its calls
+/// have finished, for the process's caller with `access`, in `context`
+/// unless a call sends its own, the sessions they start running with
+/// `environment`, on `terms`, recorded for the daemon in
 /// `dir`, `<rho home>/mcp-serve`, while it runs.
 pub(super) async fn serve_stdio(
     control: DaemonControl,
@@ -407,7 +408,6 @@ pub(super) async fn serve_stdio(
         environment,
         limits: terms.limits,
     };
-    let running = tools.serve(rmcp::transport::stdio()).await?;
-    running.waiting().await?;
-    Ok(())
+    let (stdin, stdout) = rmcp::transport::stdio();
+    stdio::serve(tools, AsyncRwTransport::new_server(stdin, stdout)).await
 }
