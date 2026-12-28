@@ -259,6 +259,10 @@ async fn exercise(reversal: Reversal) -> anyhow::Result<()> {
     let drawn = String::from_utf8_lossy(tui.raw_output());
     assert!(!drawn.contains(KEY));
     assert!(!drawn.contains("DEBUG"), "a log line on the screen");
+    assert!(
+        drawn.contains("daemon.log"),
+        "nothing says where the log is"
+    );
     evidence.passed = true;
     Ok(())
 }

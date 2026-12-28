@@ -8,6 +8,8 @@
 
 use std::{fs::File, io::IsTerminal};
 
+use anyhow::Context as _;
+
 use crate::{cli::Cli, daemon::DaemonPaths};
 
 /// Where a subscriber writes.
@@ -34,8 +36,13 @@ pub(crate) fn install_from_env(cli: &Cli) {
     {
         let sink = if cli.opens_terminal() && std::io::stderr().is_terminal() {
             // A line on stderr would overwrite what the UI drew.
-            let file = DaemonPaths::of_this_process().and_then(|paths| Ok(paths.open_log_file()?));
-            match file {
+            let opened = DaemonPaths::of_this_process().and_then(|paths| {
+                let path = paths.log_file.display();
+                let file = paths.open_log_file().with_context(|| path.to_string())?;
+                eprintln!("RHO_LOG: logging to {path}");
+                Ok(file)
+            });
+            match opened {
                 Ok(file) => LogSink::File(file),
                 Err(error) => {
                     eprintln!("could not open the log for RHO_LOG: {error:#}");
