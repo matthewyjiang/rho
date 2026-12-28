@@ -824,6 +824,78 @@ async fn a_worktree_a_process_works_in_stays_until_it_ends() {
     }
 }
 
+/// Lists the folders `first` and `second`, checked in that order, with `act`
+/// run between the look at the processes for `first` and the one for `second`,
+/// and says what the list says of `second`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn second_listed(fixture: &Fixture, act: impl FnOnce() + Send + 'static) -> WorktreeDeletion {
+    let folders = &fixture.sessions.worktrees;
+    let permits = folders.checks.available_permits() as u32;
+    let _others = folders.checks.acquire_many(permits - 1).await.unwrap();
+    let (mut identified, mut act) = (0, Some(act));
+    let act = std::sync::Mutex::new(move || {
+        identified += 1;
+        if identified == 2 {
+            act.take().unwrap()();
+        }
+    });
+    *folders.at_delete_step.lock().unwrap() = Some(Box::new(move |step| {
+        if step == Step::Identified {
+            act.lock().unwrap()();
+        }
+    }));
+    listed(&fixture.sessions, "second").await.deletion
+}
+
+// Covers: a list looks at the processes once for all its folders, not once for
+// each: a process that starts between the checks of two isn't seen. The
+// delete looks again.
+// Owner: daemon worktree list (what its checks share).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_list_looks_at_the_processes_once() {
+    let fixture = Fixture::new();
+    fixture.leftover("first").await;
+    let second = fixture.leftover("second").await;
+    let (send, started) = std::sync::mpsc::channel();
+
+    let act = move || send.send(working_in(&second)).unwrap();
+    let WorktreeDeletion::Allowed { seen, .. } = second_listed(&fixture, act).await else {
+        panic!("the list looked at the processes for the second folder too");
+    };
+    let refused = fixture.delete("second", &seen).await;
+
+    let mut process = started.recv().unwrap();
+    drop(process.stdin.take());
+    process.wait().unwrap();
+    let why = WorktreeRefusal::Occupied;
+    assert_eq!(refused, WorktreeDeleteOutcome::Refused { why });
+}
+
+// Covers: a process that was in a folder at the look a list's checks share and
+// is gone by that folder's own check, as the git of that check is, keeps the
+// folder from no delete.
+// Owner: daemon worktree list (what its checks share).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_process_gone_since_the_shared_look_does_not_occupy_a_folder() {
+    let fixture = Fixture::new();
+    fixture.leftover("first").await;
+    let second = fixture.leftover("second").await;
+    let mut process = working_in(&second);
+
+    let deletion = second_listed(&fixture, move || {
+        drop(process.stdin.take());
+        process.wait().unwrap();
+    })
+    .await;
+
+    assert!(
+        matches!(deletion, WorktreeDeletion::Allowed { .. }),
+        "{deletion:?}"
+    );
+}
+
 // Covers: whatever step a delete dies at, the next daemon either has the
 // worktree back as it was, or has deleted all of it with its session's job
 // saying so, and the session then gets a worktree on its branch at its
