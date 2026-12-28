@@ -108,6 +108,16 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
+        if let BotSession::Chat(chat) = bot {
+            // The job knows of a prompt that waited too, which `asker` doesn't
+            // say. What they did on a surface as the last turn ended, or in
+            // one that failed, was that turn's to the job, and waits for this.
+            let prompted = self.jobs.prompted_by(&self.job) == Some(wire::PromptedBy::Person);
+            let surfaces = self.background.surfaces();
+            if prompted || surfaces.is_some_and(|surfaces| surfaces.has_action()) {
+                chat.owner_joined();
+            }
+        }
         let prompt = bot.host_prompt(runtime.seen_files());
         runtime.set_host_prompt(prompt)
     }

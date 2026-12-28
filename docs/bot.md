@@ -35,7 +35,7 @@ With one bot you can omit `--id`, as in the examples below. For scripts, use `rh
 
 ## Your Rho chat
 
-The chat is where you work with the bot without adding noise to a channel. It is one session that goes on. The bot has the tools, the model and the permission mode of any session of yours there, and can start sessions for you.
+The chat is where you work with the bot without adding noise to a channel. It is one session that goes on. The bot has the tools, the model and the permission mode of any session of yours there, and can start sessions for you. When something else wakes it, such as a finished session, it writes to you only if there is something worth telling, so such a turn may end without a message.
 
 **It knows when something new was said in its channels.** After you or others talked to it on Discord, your next message here comes to it with a line such as "3 new messages in #agents since you last talked here". It can then read exactly those, when they may matter to what you ask, such as “What about the second one?”. In a channel, your own @ tells it in the same way that something is new in this chat.
 

@@ -96,13 +96,13 @@ impl BotSession {
         }
     }
 
-    /// Whether the turn did something its people see, so that a model with no
-    /// more to say may just end it.
+    /// Whether the turn did something its people see, or owes its owner
+    /// nothing, so that a model with no more to say may just end it.
     pub(crate) fn may_end(&self) -> bool {
         match self {
             Self::Chat(chat) => {
                 let turn = chat.turn();
-                turn.answered || turn.posted
+                !turn.owed || turn.posted
             }
             Self::Channel(channel) => channel.may_end(),
         }
@@ -132,8 +132,9 @@ struct Inner {
 /// The turn under way, or the last one.
 #[derive(Default)]
 struct Turn {
-    /// Whether it sent its owner a message or showed a surface.
-    answered: bool,
+    /// Whether its owner wrote or acted in it, and it has since neither sent
+    /// them a message nor shown a surface.
+    owed: bool,
     /// Whether it posted in a channel, which is no answer to its owner.
     posted: bool,
     reminder: Reminder,
@@ -256,13 +257,13 @@ impl ChatSession {
         if text.trim().is_empty() {
             return Err("There is no text to send.".to_owned());
         }
-        self.turn().answered = true;
+        self.turn().owed = false;
         Ok(())
     }
 
     /// The `ui` tool showed a surface, which clients show as they do a message.
     pub(crate) fn showed_surface(&self) {
-        self.turn().answered = true;
+        self.turn().owed = false;
     }
 
     /// Only the daemon running a direct prompt holds the turn open. Neither
@@ -274,13 +275,21 @@ impl ChatSession {
         turn
     }
 
-    /// The owner acts on a surface, which may change what they asked for as a
-    /// steer does, and is owed an answer.
-    pub(crate) fn acted_on(&self) {
+    /// The owner has a part in the turn: they started it, wrote in it or acted
+    /// on a surface. They are owed an answer from here on, whatever they had
+    /// before.
+    pub(crate) fn owner_joined(&self) {
         let mut turn = self.turn();
-        turn.steered = true;
-        turn.answered = false;
+        turn.owed = true;
         turn.posted = false;
+        turn.reminder = Reminder::default();
+    }
+
+    /// The owner acts on a surface, which may change what they asked for as a
+    /// steer does.
+    pub(crate) fn acted_on(&self) {
+        self.steered();
+        self.owner_joined();
     }
 
     pub(crate) fn steered(&self) {
@@ -330,10 +339,10 @@ impl ChatSession {
 
     fn reminder(&self) -> Option<String> {
         let mut turn = self.turn();
-        let owed = !turn.answered;
-        let due = owed && turn.reminder.due(&self.0.bots.0.reminded.chat, "chat");
+        let due = turn.owed && turn.reminder.due(&self.0.bots.0.reminded.chat, "chat");
         due.then(|| {
-            "[Rho] Your owner has no answer yet, and doesn't see what you write here. Answer with message_channel.".to_owned()
+            "[Rho] You haven't answered your owner yet. Send your answer with message_channel."
+                .to_owned()
         })
     }
 
