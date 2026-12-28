@@ -7,10 +7,10 @@ use super::jobs::{JobRegistry, JobStore};
 use crate::daemon::DaemonLock;
 
 impl super::DaemonHost {
-    /// Waits until the disk has every job record. Call last, once nothing
-    /// changes a job any more: a restart in place drops nothing.
-    pub(in crate::app) fn save_job_records(&self) {
-        self.jobs.all_saved();
+    /// Waits until the disk has every job and pull request record. Call last,
+    /// once nothing changes one any more: a restart in place drops nothing.
+    pub(in crate::app) fn save_records(&self) {
+        self.sessions.save_records();
     }
 }
 

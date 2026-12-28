@@ -13,19 +13,15 @@
 use std::sync::Mutex;
 use std::{fs, io, path::Path, sync::Arc, time::Instant};
 
-use super::{
-    record_writer::{delete_staged, Disk, Queue, Writer},
-    JobId, JobRecord,
-};
-use crate::blocking::in_place;
+use super::{JobId, JobRecord};
+use crate::app::record_writer::RecordWriter;
 
-/// The job records on disk, and the thread that writes them: a change is
-/// queued, so no lock is held for the disk. Who promises that one is saved
-/// waits for it with [`Self::saved`].
+/// The job records on disk. A change is queued for the thread that writes them
+/// ([`RecordWriter`]); who promises that one is saved waits for it with
+/// [`Self::saved`].
 #[derive(Clone)]
 pub(in crate::app::daemon_host) struct JobStore {
-    disk: Arc<Disk>,
-    _writer: Arc<Writer>,
+    pub(super) writer: RecordWriter,
     /// Told of each wait for a job's file.
     #[cfg(test)]
     pub(super) waits: Arc<Mutex<Option<OnWait>>>,
@@ -36,7 +32,7 @@ pub(super) type OnWait = Box<dyn Fn(&JobId) + Send>;
 
 /// The suffix of a record file. The atomic writer's temp files end in
 /// `.tmp`, so a crash mid-write leaves nothing the loader reads.
-pub(super) const RECORD_SUFFIX: &str = ".json";
+const RECORD_SUFFIX: &str = ".json";
 
 impl JobStore {
     /// The store in the daemon's `state_dir`, its directory created private.
@@ -44,36 +40,22 @@ impl JobStore {
     /// because the store sits inside the state dir, which taking the daemon
     /// lock checked is private.
     pub(in crate::app::daemon_host) fn open(state_dir: &Path) -> io::Result<Self> {
-        let dir = state_dir.join("jobs");
-        crate::daemon::create_private_dir(&dir)?;
-        delete_staged(&dir);
-        let disk = Arc::new(Disk::at(dir));
-        let thread = std::thread::Builder::new()
-            .name("job-records".into())
-            .spawn({
-                let disk = Arc::clone(&disk);
-                move || while disk.write_waiting() {}
-            })?;
-        let writer = Writer {
-            disk: Arc::clone(&disk),
-            thread: Some(thread),
-        };
         Ok(Self {
-            disk,
-            _writer: Arc::new(writer),
+            writer: RecordWriter::open(state_dir.join("jobs"), "job-records")?,
             #[cfg(test)]
             waits: Arc::default(),
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn on_flush(&self, flushing: impl Fn() + Send + Sync + 'static) {
-        *self.disk.flushing.lock().unwrap() = Some(Arc::new(flushing));
-    }
-
     /// Has `record` written over its job's file.
     pub(in crate::app::daemon_host) fn change(&self, record: &JobRecord) {
-        self.queue(&record.id, Some(Box::new(record.clone())));
+        let (name, record) = (name_of(&record.id), record.clone());
+        let contents = move || {
+            let mut contents = serde_json::to_vec_pretty(&record)?;
+            contents.push(b'\n');
+            Ok(contents)
+        };
+        self.writer.queue(name, Some(Arc::new(contents)));
     }
 
     /// [`Self::change`], and waits until the disk has it.
@@ -85,14 +67,7 @@ impl JobStore {
     /// Has `id`'s file deleted, if it has one, so a later daemon does not
     /// list the job.
     pub(in crate::app::daemon_host) fn remove(&self, id: &JobId) {
-        self.queue(id, None);
-    }
-
-    fn queue(&self, id: &JobId, file: Option<Box<JobRecord>>) {
-        let mut queue = self.disk.queue();
-        queue.failed.remove(id);
-        queue.waiting.insert(id.clone(), file);
-        self.disk.moved.notify_all();
+        self.writer.queue(name_of(id), None);
     }
 
     /// Waits until the disk has the last change of job `id`. Call without a
@@ -106,42 +81,24 @@ impl JobStore {
         if let Some(waits) = &*self.waits.lock().unwrap() {
             waits(id);
         }
-        let queue = in_place(|| {
-            self.disk
-                .settled(|queue| queue.waiting.contains_key(id) || queue.writing.contains_key(id))
-        });
-        match queue.failed.get(id) {
-            Some(error) => Err(io::Error::new(error.kind(), error.to_string())),
-            None => Ok(()),
-        }
+        self.writer.saved(&name_of(id))
     }
 
-    /// Waits until the disk has every change made so far, or failed to take it.
+    /// See [`RecordWriter::all_saved`].
     pub(in crate::app::daemon_host) fn all_saved(&self) {
-        in_place(|| {
-            let busy = |queue: &Queue| !queue.waiting.is_empty() || !queue.writing.is_empty();
-            drop(self.disk.settled(busy));
-        });
+        self.writer.all_saved();
     }
 
-    /// From `until` on, no wait here waits for a flush: what is not on the disk
-    /// by then is put in place without one. The next daemon finds it there, and
-    /// only a machine that goes down right after loses it. A limit that already
-    /// ran out stays, so the rest of the stop doesn't wait for that disk again.
+    /// See [`RecordWriter::limit_waits`].
     pub(in crate::app::daemon_host) fn limit_waits(&self, until: Instant) {
-        let mut queue = self.disk.queue();
-        if queue.until.is_none_or(|was| was > Instant::now()) {
-            queue.until = Some(until);
-        }
-        drop(queue);
-        self.disk.moved.notify_all();
+        self.writer.limit_waits(until);
     }
 
     /// Every record in the store, in no particular order.
     pub(in crate::app::daemon_host) fn load(&self) -> io::Result<Vec<JobRecord>> {
         self.all_saved();
         let mut records = Vec::new();
-        for entry in fs::read_dir(&self.disk.dir)? {
+        for entry in fs::read_dir(self.writer.dir())? {
             let path = entry?.path();
             let Some(stem) = path
                 .file_name()
@@ -159,6 +116,10 @@ impl JobStore {
         }
         Ok(records)
     }
+}
+
+fn name_of(id: &JobId) -> String {
+    format!("{}{RECORD_SUFFIX}", id.as_str())
 }
 
 /// Why a record file was skipped.

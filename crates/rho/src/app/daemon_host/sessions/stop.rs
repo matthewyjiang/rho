@@ -68,6 +68,20 @@ impl Sessions {
         }
     }
 
+    /// From `until` on, no one waits here for a flush of a job's or a pull
+    /// request record.
+    pub(in crate::app::daemon_host) fn limit_waits(&self, until: Instant) {
+        self.jobs.limit_waits(until.into_std());
+        let pull_requests = self.pull_requests.service();
+        pull_requests.limit_waits(until.into_std());
+    }
+
+    /// Waits until the disk has every job and pull request record.
+    pub(in crate::app::daemon_host) fn save_records(&self) {
+        self.jobs.all_saved();
+        self.pull_requests.service().all_saved();
+    }
+
     /// Stops every session for the daemon's exit as `ending`, beginning the
     /// stop if [`Self::begin_stop`] has not. Stops each turn, waits for the
     /// turns to save and the runtimes to tear down, the idle unload's
@@ -76,7 +90,7 @@ impl Sessions {
     /// job still under way as interrupted. The sessions that saved nothing are
     /// forgotten, and the empty folders the daemon made for them go too. A
     /// restart or a replacement hands the background work it took to the next
-    /// daemon, drained or not. The job records wait for the disk until the same
+    /// daemon, drained or not. The records wait for the disk until the same
     /// deadline, and are put in place without a flush after it.
     /// Returns whether every turn saved and every runtime was torn down in
     /// time. Call once the daemon stopped serving.
@@ -91,7 +105,7 @@ impl Sessions {
             Ending::Restart => Instant::now(),
         };
         let deadline = from + timeout;
-        self.jobs.limit_waits(deadline.into_std());
+        self.limit_waits(deadline);
         self.begin_stop(DetachReason::DaemonStopping);
         self.guest_revoke(None).await;
         let sessions: Vec<_> = self.loaded().drain().map(|(_, session)| session).collect();

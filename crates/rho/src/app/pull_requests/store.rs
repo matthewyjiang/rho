@@ -1,13 +1,19 @@
 //! Durable PR records: one JSON file per session in
 //! `<daemon state dir>/pull-requests/<session id>.json`, the state dir being
-//! `<rho home>/daemon`, kept as [`SessionFiles`] keeps them.
+//! `<rho home>/daemon`, in the form [`SessionFiles`] gives
+//! them, written by a [`RecordWriter`]: no turn waits for another's save.
 
-use std::{io, path::Path};
+#[cfg(test)]
+use std::sync::Mutex;
+use std::{io, path::Path, sync::Arc};
 
 use rho_sdk::SessionId;
 
 use super::record::SessionRecord;
-use crate::{app::session_files::SessionFiles, config_writer::WriteDurability};
+use crate::app::{
+    record_writer::RecordWriter,
+    session_files::{name_of, SessionFiles},
+};
 
 /// The format of a record file. A change to [`SessionRecord`]'s shape that
 /// an older rho would misread bumps it; a file of another version is
@@ -15,18 +21,31 @@ use crate::{app::session_files::SessionFiles, config_writer::WriteDurability};
 const RECORD_VERSION: u32 = 1;
 
 /// The directory of PR records.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct PullRequestStore {
     files: SessionFiles,
+    pub(super) writer: RecordWriter,
+    /// Told of each wait for a session's file.
+    #[cfg(test)]
+    pub(super) waits: Arc<Mutex<Option<OnWait>>>,
 }
+
+#[cfg(test)]
+pub(super) type OnWait = Box<dyn Fn(&SessionId) + Send>;
 
 impl PullRequestStore {
     /// The store in the daemon's `state_dir`, its directory created private:
     /// records name the user's sessions and repositories.
     pub(crate) fn open(state_dir: &Path) -> io::Result<Self> {
         let dir = state_dir.join("pull-requests");
+        let writer = RecordWriter::open(dir.clone(), "pull-requests")?;
         let files = SessionFiles::open(dir, RECORD_VERSION, "pull request records")?;
-        Ok(Self { files })
+        Ok(Self {
+            files,
+            writer,
+            #[cfg(test)]
+            waits: Arc::default(),
+        })
     }
 
     /// Every session's record, in no particular order. An unreadable file
@@ -36,27 +55,43 @@ impl PullRequestStore {
         self.files.load_all()
     }
 
-    /// Replaces `session`'s file with `record`, or deletes it when the
-    /// record [is empty](SessionRecord::is_empty). The file is flushed
-    /// before the rename and the directory after it: queued news must
-    /// survive a crash to be delivered at least once.
+    /// Has `record` written over `session`'s file, or the file deleted when the
+    /// record [is empty](SessionRecord::is_empty). Returns at once: who promises
+    /// that it is kept waits with [`Self::saved`].
     ///
     /// # Errors
     ///
-    /// When writing fails, or `InvalidInput` when `session` cannot name a
-    /// file in the store.
-    pub(crate) fn save(&self, session: &SessionId, record: &SessionRecord) -> io::Result<()> {
+    /// `InvalidInput` when `session` cannot name a file in the store.
+    pub(crate) fn change(&self, session: &SessionId, record: &SessionRecord) -> io::Result<()> {
         if record.is_empty() {
             return self.forget(session);
         }
-        self.files.save(session, record, WriteDurability::Durable)
+        let name = name_of(session)?;
+        let (files, session, record) = (self.files.clone(), session.clone(), record.clone());
+        let contents = move || files.contents(&session, &record);
+        self.writer.queue(name, Some(Arc::new(contents)));
+        Ok(())
     }
 
-    /// Deletes `session`'s file, if it has one, and flushes the directory,
-    /// so a later daemon does not load it. Called when the session is
-    /// deleted.
+    /// Has `session`'s file deleted, if it has one, so a later daemon does not
+    /// load it, as [`Self::change`] has one written.
     pub(crate) fn forget(&self, session: &SessionId) -> io::Result<()> {
-        self.files.forget(session)
+        self.writer.queue(name_of(session)?, None);
+        Ok(())
+    }
+
+    /// Waits until the disk has the last change of `session`'s file. Call
+    /// without a lock that others need.
+    ///
+    /// # Errors
+    ///
+    /// When that write failed, or as [`Self::change`].
+    pub(crate) fn saved(&self, session: &SessionId) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(waits) = &*self.waits.lock().unwrap() {
+            waits(session);
+        }
+        self.writer.saved(&name_of(session)?)
     }
 }
 

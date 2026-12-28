@@ -794,40 +794,6 @@ async fn a_command_a_restart_took_keeps_the_session_active() {
     assert!(sessions.finished_at(&id).is_some());
 }
 
-// Covers: a list answers while the poll that found a merge writes it to a disk
-// that hangs, as things stood before, and shows the merge once that poll ends.
-// One that waits for the disk stands still, with every client's view.
-// Owner: daemon session marks.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_list_waits_for_no_record_being_written() {
-    const LINKED_AT: u64 = 1_700_000_000_000;
-    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let forge = ScriptedForge::new();
-    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
-    let sessions = Sessions::new(jobs, home.path(), forge.clone());
-    let session = load(&sessions, &root, Load::Saved).await;
-    forge.set_open(TEST_PULL_REQUEST, &[], &[]);
-    let inbox = sessions.pull_requests.inbox(&session.id, root.path());
-    let linked = inbox.link(TEST_PULL_REQUEST, LinkOrigin::Agent, LINKED_AT);
-    linked.await.unwrap();
-    let service = sessions.pull_requests.service().clone();
-    service.tick(LINKED_AT + 60_000).await;
-    forge.set_merged(TEST_PULL_REQUEST);
-
-    let (mut saves, disk) = service.hold_next_save();
-    let polled = tokio::spawn(async move { service.tick(unix_ms()).await });
-    timeout(TEST_BUDGET, saves.recv()).await.expect("it saves");
-    let listed = tokio::task::spawn_blocking({
-        let (sessions, session) = (Arc::clone(&sessions), session.id.clone());
-        move || sessions.finished_at(&session)
-    });
-    let listed = timeout(TEST_BUDGET, listed).await;
-    drop(disk);
-    polled.await.unwrap();
-    assert_eq!(listed.expect("it waits for the disk").unwrap(), None);
-    assert!(sessions.finished_at(&session.id).is_some());
-}
-
 // Covers: a job the session started, as a subagent run, holds a merge's
 // `done` back while it is in progress. Owner: daemon session marks.
 #[tokio::test]

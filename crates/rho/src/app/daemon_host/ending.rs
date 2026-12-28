@@ -38,7 +38,7 @@ impl DaemonHost {
             // First: the stop waits for the requests under way, and one of
             // them may wait for a disk that hangs.
             let (_, timeout) = drain_timeout(ending);
-            self.jobs.limit_waits((Instant::now() + timeout).into_std());
+            self.sessions.limit_waits(Instant::now() + timeout);
             // Before any turn stops, so the registry records each turn the
             // stop interrupts as this ending leaves it.
             self.jobs.stopping_for(ending);

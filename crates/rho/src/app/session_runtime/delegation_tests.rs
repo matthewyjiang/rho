@@ -813,7 +813,10 @@ async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
     let pull_requests = PullRequestFixture::watching(dir.path()).await;
     let inbox = &pull_requests.inbox;
     // What a daemon restarted now would find queued.
-    let saved = || PullRequests::open(dir.path(), ScriptedForge::new()).has_news(&session_id());
+    let saved = || {
+        pull_requests.service.all_saved();
+        PullRequests::open(dir.path(), ScriptedForge::new()).has_news(&session_id())
+    };
     let fixture = || {
         Fixture::build(
             Child::Absent,
