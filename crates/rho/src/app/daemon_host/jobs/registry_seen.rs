@@ -22,7 +22,7 @@ use rho_protocol::SessionSeen;
 
 use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry};
 use crate::app::{
-    daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobSubject},
+    daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobState, JobSubject, TurnEnd},
     mesh::addressed::Addressed,
 };
 
@@ -124,12 +124,14 @@ impl JobRegistry {
         let asked: HashSet<&str> = ids.iter().copied().collect();
         let is_asked = |session: &&rho_sdk::SessionId| asked.contains(session.as_str());
         let jobs = self.lock();
-        // Those of them that started a job still in progress.
+        // Those of them that started a job still in progress, or cut off by a
+        // daemon's end since their last turn.
         let mut waited_on = HashSet::new();
         let each = jobs.values().inspect(|record| {
-            let parent = record.parent.as_ref();
-            if let Some(parent) = parent.filter(|_| record.state.in_progress()) {
-                let parent = jobs.get(parent);
+            let runs = record.state.in_progress();
+            if runs || record.state == JobState::Ended(TurnEnd::Interrupted) {
+                let parent = record.parent.as_ref().and_then(|id| jobs.get(id));
+                let parent = parent.filter(|parent| runs || parent.has_yet_to_hear_of(record));
                 let session = parent.and_then(|parent| parent.subject.session());
                 waited_on.extend(session.filter(is_asked));
             }

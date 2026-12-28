@@ -2,14 +2,15 @@
 //! what its job and its pull request record keep each time it is asked, so
 //! no turn, load or daemon has to be there as it becomes so.
 
-use std::sync::PoisonError;
+use std::{collections::HashMap, sync::PoisonError};
 
+use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::JobRegistry;
 use crate::app::{
-    daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, TurnEnd},
+    daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, JobSubject, TurnEnd},
     pull_requests::Standing,
 };
 
@@ -64,7 +65,8 @@ pub(in crate::app::daemon_host) struct Work {
     /// Whether something of the session waits: a question, a surface or a
     /// message.
     pub(in crate::app::daemon_host) waits: bool,
-    /// Whether work it started is in progress.
+    /// Whether work it started is in progress, or was cut off by a daemon's end
+    /// with no turn of the session since, which would have dealt with it.
     pub(in crate::app::daemon_host) started_runs: bool,
 }
 
@@ -94,6 +96,15 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
                 record.work.failed_at = Some(now_ms);
             }
         }
+    }
+}
+
+impl JobRecord {
+    /// Whether job `started`, which this one started and a daemon's end cut
+    /// off, was cut off since this one's last turn ended.
+    pub(super) fn has_yet_to_hear_of(&self, started: &JobRecord) -> bool {
+        let ended = self.seen.turn_ended_at_ms;
+        ended.is_some_and(|ended| started.updated_at >= ended / 1000)
     }
 }
 
@@ -168,15 +179,23 @@ impl JobRegistry {
         work.unread_at
     }
 
-    /// Whether the work of job `id`'s session may be over, its linked pull
-    /// requests standing as `links`. Looks at that job alone: what the
-    /// session started could only keep its work open.
-    pub(in crate::app::daemon_host) fn may_be_over(&self, id: &JobId, links: Standing) -> bool {
+    /// Whether the work of the session job `id` runs the turns of may be over,
+    /// its linked pull requests standing as `standings` says. Looks at that
+    /// job alone: what the session started could only keep its work open.
+    pub(in crate::app::daemon_host) fn may_be_over(
+        &self,
+        id: &JobId,
+        standings: &HashMap<SessionId, Standing>,
+    ) -> bool {
         let jobs = self.lock();
-        let work = jobs
-            .get(id)
-            .map(|record| Work::of(record, /*started_runs*/ false));
-        work.is_some_and(|work| work.finished_at(links).is_some())
+        let Some((record, JobSubject::Session { session })) =
+            jobs.get(id).map(|record| (record, &record.subject))
+        else {
+            return false;
+        };
+        let links = standings.get(session).copied().unwrap_or_default();
+        let work = Work::of(record, /*started_runs*/ false);
+        work.finished_at(links).is_some()
     }
 
     /// Whether the forge has yet to answer for the branches of job `id`'s

@@ -13,7 +13,7 @@ use rho_protocol::{
 use rho_sdk::{
     model::{ContentBlock, ModelIdentity, ModelRequest, ModelResponse},
     provider::{ModelProvider, ProviderFuture, ScriptedProvider, ScriptedTurn},
-    ProviderError, ProviderErrorKind, Retryability,
+    ProviderError, ProviderErrorKind, Retryability, SessionId,
 };
 use tempfile::TempDir;
 use tokio::{sync::Notify, time::timeout};
@@ -21,6 +21,7 @@ use tokio::{sync::Notify, time::timeout};
 use super::{
     super::{
         background::SessionBackground,
+        background_history::tests::session_with_lost_task,
         pull_request_wake::{watch_for_tests, TEST_PULL_REQUEST},
         queue::{tests::message, Owner},
         test_sessions::{git, insert, load, opened, Load},
@@ -33,16 +34,18 @@ use crate::{
         bot::test_support::{Fake, CHANNEL},
         daemon_host::{
             jobs::{
-                JobEvent, JobRecord, JobRegistry, JobStore, Pushes, QuestionState, SavedQuestion,
-                TurnEnd,
+                JobEvent, JobId, JobRecord, JobRegistry, JobStore, Pushes, QuestionState,
+                SavedQuestion, TurnEnd, TurnRecord,
             },
             wire::session_to_wire,
         },
+        mesh::children::RemoteChildren,
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge, LINKED_POLL},
         self_questions::QuestionId,
         session_runtime::BackgroundWait,
         starter_report::ReportKind,
     },
+    caller_context::CallerContext,
     session::{Session as StoredSession, SessionMark, SessionSummary},
     tools::{
         process::{KeepWarm, ProcessRole},
@@ -704,6 +707,65 @@ async fn a_bots_sessions_last() {
     service.tick(unix_ms()).await;
     let done = [&chat, &channel, &other].map(|session| sessions.finished_at(&session.id).is_some());
     assert_eq!(done, [false, false, true]);
+}
+
+/// Has `jobs` end a turn of job `id` that left its session's work as `left`,
+/// its branches unread. Returns when it ended.
+fn end_a_turn(jobs: &JobRegistry, id: &JobId, left: Left) -> u64 {
+    let turn = TurnRecord::starting(/*key*/ None);
+    jobs.start_turn(id, turn, CallerContext::ROOT).unwrap();
+    let ended = jobs.work_left(id, left).unwrap();
+    jobs.record(id, JobEvent::TurnEnded(TurnEnd::Completed))
+        .unwrap();
+    ended
+}
+
+// Covers: a session that is not loaded and turns done, as once a lookup of its
+// branches succeeds, has those who follow the jobs list the sessions again.
+// Otherwise their lists show it active until something else makes them list.
+// Owner: daemon session marks.
+#[tokio::test]
+async fn a_session_not_loaded_that_turns_done_has_the_list_read_again() {
+    let home = TempDir::new().unwrap();
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let children = RemoteChildren::load(home.path());
+    sessions.list_remote_children(children.clone());
+    let told = children.changes();
+    let job = JobRecord::new_session(JobId::generate(), "/work".into(), SessionId::new());
+    let id = job.id.clone();
+    sessions.jobs.register(job).unwrap();
+    let ended = end_a_turn(&sessions.jobs, &id, Left::Done);
+
+    let telling = sessions.tell_finished();
+    tokio::pin!(telling);
+    assert!(futures_util::poll!(telling.as_mut()).is_pending());
+    assert!(!told.has_changed().unwrap(), "its branches are unread");
+    sessions.jobs.branches_read(&id, ended);
+    assert!(futures_util::poll!(telling.as_mut()).is_pending());
+    assert!(told.has_changed().unwrap());
+}
+
+// Covers: a background command a restart took keeps a session active that
+// reported done before the turn that started it, until a turn takes the news.
+// No job of the command's says so.
+// Owner: daemon session marks.
+#[tokio::test]
+async fn a_command_a_restart_took_keeps_the_session_active() {
+    let home = TempDir::new().unwrap();
+    let id = session_with_lost_task(home.path());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let job = JobRecord::new_session(JobId::generate(), "/work".into(), id.clone());
+    let job_id = job.id.clone();
+    sessions.jobs.register(job).unwrap();
+    for left in [Left::Done, Left::AsItWas] {
+        let ended = end_a_turn(&sessions.jobs, &job_id, left);
+        sessions.jobs.branches_read(&job_id, ended);
+    }
+    assert_eq!(sessions.finished_at(&id), None);
+    drop(sessions.background_history.lost(&id).take());
+    assert!(sessions.finished_at(&id).is_some());
 }
 
 // Covers: a list answers while the poll that found a merge writes it to a disk
