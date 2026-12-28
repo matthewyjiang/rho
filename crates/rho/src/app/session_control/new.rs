@@ -94,7 +94,7 @@ impl SessionControl {
                 "`worktree` names no repository: name some, or use true or false".to_owned(),
             ));
         }
-        let _admitted = self.admit(caller, None).await?;
+        let admitted = self.admit(caller, &target, None).await?;
         let reached = self.reached(&target)?;
         for (feature, opens) in needed(&params) {
             requires(&reached, feature, &opens).await?;
@@ -226,7 +226,8 @@ impl SessionControl {
         // conversation hops count as one it started.
         self.record_child(&at, &workspace, started_by.as_ref())
             .await;
-        self.start_turn(caller, &at, &reached, content).await?;
+        self.start_turn(caller, &at, &reached, content, admitted)
+            .await?;
         Ok(NewResult {
             session: at.shown(),
             workspace,
