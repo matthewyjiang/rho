@@ -6,7 +6,10 @@
 use super::super::CALL_LIMIT;
 use super::*;
 use crate::browser::drive::PersonTabs;
-use crate::tools::browser::recipient::live_tests::{Fixture, FrameOf};
+use crate::tools::browser::recipient::live_tests::{
+    click, type_text, Fixture, FrameOf, FRAME_HOST, PAGE_HOST,
+};
+use crate::tools::browser::schema::Action;
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::EventKind;
 use rho_protocol::{
@@ -506,4 +509,61 @@ async fn a_drag_that_began_in_another_frame_is_not_carried_on() {
         "{before}, then {after}"
     );
     fixture.browsers.close().await;
+}
+
+// Covers: select all in a field of another origin's frame selects its text, for a
+// person and for the agent, though the key goes to the page and the frame may run
+// in a process of its own. Otherwise what they type next is added to the old text.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn select_all_reaches_a_field_in_a_frame() {
+    use BrowserMouseAction::{Pressed, Released};
+    let chord = keys::sequence(keys::SELECT_ALL).unwrap().remove(0);
+    let modifiers = match chord.modifiers {
+        Modifiers::META => BrowserModifiers::NONE.with_meta(),
+        _ => BrowserModifiers::NONE.with_ctrl(),
+    };
+    let select_all = [BrowserKeyAction::Down, BrowserKeyAction::Up].map(|action| {
+        let (key, code) = (chord.key.key.clone(), chord.key.code.map(str::to_owned));
+        BrowserInput::Key {
+            action,
+            key,
+            code,
+            text: None,
+            modifiers,
+        }
+    });
+    let text = |text: &str| BrowserInput::Text { text: text.into() };
+    for (frame_of, is_apart) in [(FrameOf::PagesSite, false), (FrameOf::AnotherSite, true)] {
+        let fixture = Fixture::with(frame_of, "/").await;
+        fixture.hears(50.0, 120.0).await;
+        let tab = tab(&fixture).await;
+        let frame = tab.frame_at(50.0, 120.0).await.unwrap();
+        let apart = frame.frame().session().session_id() != tab.page().session_id();
+        let person: Arc<dyn PersonTabs> = fixture.tabs.clone();
+        fixture.tabs.browser().drive_with(Arc::downgrade(&person));
+        take_over(&fixture, 1).await;
+        does(
+            &fixture,
+            [Pressed, Released].map(|it| mouse(it, 50.0, 120.0)),
+        )
+        .await;
+        does(&fixture, [text("old")]).await;
+        does(&fixture, select_all.clone()).await;
+        does(&fixture, [text("person")]).await;
+        fixture.tabs.browser().hand_back();
+        let by_person = fixture.fields().await;
+        let key = (Action::Key, serde_json::json!({ "text": keys::SELECT_ALL }));
+        let calls = [click(50, 120), key, type_text("agent")];
+        let (failures, _) = fixture.call(&[PAGE_HOST, FRAME_HOST], &calls).await;
+        let by_agent = fixture.fields().await;
+        let holds = |text: &str| [String::new(), text.to_owned()];
+        assert_eq!(
+            (apart, by_person, failures, by_agent),
+            (is_apart, holds("person"), vec![None; 3], holds("agent")),
+            "{frame_of:?}"
+        );
+        fixture.browsers.close().await;
+    }
 }

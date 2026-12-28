@@ -393,6 +393,7 @@ impl Fixture {
         let actions = [
             Action::LeftClick,
             Action::Type,
+            Action::Key,
             Action::FormInput,
             Action::ScrollTo,
             Action::JavascriptExec,
