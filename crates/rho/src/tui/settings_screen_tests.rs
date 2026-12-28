@@ -702,6 +702,28 @@ fn enter_does_what_the_page_showed_or_nothing() {
     assert_eq!(found, expected);
 }
 
+// Covers: the daemon's answer to opening `/config` comes between the presses of
+// a double click and the row doesn't open, though nothing on the page changed.
+// Owner: interactive TUI settings screen (pure state).
+#[test]
+fn only_a_changed_page_forgets_the_first_press() {
+    let switched = Held {
+        switch: [false; 2],
+        ..SHARED
+    };
+    for (name, answer, pairs) in [("same", SHARED, true), ("changed", switched, false)] {
+        let mut app = open_config(&agent_page(), "Keep cache warm", SHARED);
+        let now = std::time::Instant::now();
+        let press = |app: &mut App| {
+            (app.input_ui)
+                .register_pointer_click(now, /*column*/ 3, /*row*/ 14, /*index*/ 0)
+        };
+        assert!(!press(&mut app), "{name}");
+        app.show_sync_update(read(answer));
+        assert_eq!(press(&mut app), pairs, "{name}");
+    }
+}
+
 // Covers: Enter on what a linked machine may do here, which keeps it, doesn't
 // give that back once it was lowered elsewhere.
 // Owner: interactive TUI settings screen (pure state).
