@@ -6,7 +6,10 @@ use rho_providers::model::{
 };
 use rho_sdk::model::SemanticMessage;
 
-use crate::history_message::HistoryMessage;
+use crate::{
+    config::{CompactionLevels, CompactionPercents, Config, DEFAULT_AUTO_COMPACT},
+    history_message::HistoryMessage,
+};
 use rho_tools::tool::ToolSpec;
 
 #[path = "compaction_elide.rs"]
@@ -35,85 +38,63 @@ pub struct CompactionConfig {
     pub summarizer: Option<crate::agent::ResolvedRhoModel>,
 }
 
-/// Single source of truth for compaction defaults; `Config::default()` derives
-/// its compaction fields from this.
+/// What the settings default to.
 impl Default for CompactionConfig {
     fn default() -> Self {
         Self {
-            auto_compact: true,
+            auto_compact: DEFAULT_AUTO_COMPACT,
             levels: CompactionLevels::Automatic,
             summarizer: None,
         }
     }
 }
 
-/// When automatic compaction starts, and what it compacts to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CompactionLevels {
-    /// Follows the size of the model's context window.
-    Automatic,
-    /// The same percents for every model.
-    Own(CompactionPercents),
-}
-
-/// Percents of the context window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompactionPercents {
-    pub threshold: u8,
-    pub target: u8,
-}
-
-impl CompactionLevels {
-    /// The levels of a config that sets both numbers, one or neither. An
-    /// unset one beside the other is 85 or 50, or halfway to its end of the
-    /// scale where that would not keep the target below the threshold, so
-    /// either can be cleared first.
-    pub(crate) fn from_settings(threshold: Option<u8>, target: Option<u8>) -> Self {
-        let (threshold, target) = match (threshold, target) {
-            (None, None) => return Self::Automatic,
-            (Some(threshold), Some(target)) => (threshold, target),
-            (Some(threshold), None) if threshold > 50 => (threshold, 50),
-            (Some(threshold), None) => (threshold, (threshold / 2).max(1)),
-            (None, Some(target)) if target < 85 => (85, target),
-            (None, Some(target)) => (target + (101 - target) / 2, target),
-        };
-        Self::Own(CompactionPercents { threshold, target })
-    }
-
-    /// The percents that hold for every model; `None` while automatic.
-    pub(crate) fn own(self) -> Option<CompactionPercents> {
-        match self {
-            Self::Automatic => None,
-            Self::Own(percents) => Some(percents),
+impl From<&Config> for CompactionConfig {
+    fn from(config: &Config) -> Self {
+        let summarizer = config
+            .internal_agent_model(crate::agent::COMPACTION_AGENT_ID)
+            .and_then(|selection| {
+                // The compaction agent cannot delegate, so config load keeps
+                // every selection on Rho's stack.
+                crate::agent::ResolvedRhoModel::for_agent(
+                    crate::agent::COMPACTION_AGENT_ID,
+                    &config.providers,
+                    selection,
+                )
+            });
+        Self {
+            auto_compact: config.auto_compact,
+            levels: config.compaction_levels(),
+            summarizer,
         }
     }
+}
 
+impl CompactionConfig {
     /// The percents that apply to a model with this context window. The help
     /// of the two settings in `config_registry.rs` names them too.
     ///
     /// Measured on 530 long sessions: one needs about 27k tokens right after
     /// a compaction, which is 6% of 450k, and below 100k, 60 and 15 leave less
     /// room until the next compaction than 85 and 50.
-    fn percents(self, context_window: u64) -> CompactionPercents {
-        let (threshold, target) = match (self, context_window) {
-            (Self::Own(percents), _) => return percents,
-            (Self::Automatic, 450_000..) => (40, 6),
-            (Self::Automatic, 100_000..) => (60, 15),
-            (Self::Automatic, _) => (85, 50),
+    fn percents(&self, context_window: u64) -> CompactionPercents {
+        let (threshold, target) = match (self.levels, context_window) {
+            (CompactionLevels::Own(percents), _) => return percents,
+            (CompactionLevels::Automatic, 450_000..) => (40, 6),
+            (CompactionLevels::Automatic, 100_000..) => (60, 15),
+            (CompactionLevels::Automatic, _) => (85, 50),
         };
         CompactionPercents { threshold, target }
     }
-}
 
-impl CompactionConfig {
     pub fn threshold_tokens(&self, context_window: u64) -> Option<u64> {
-        let CompactionPercents { threshold, .. } = self.levels.percents(context_window);
+        let CompactionPercents { threshold, .. } = self.percents(context_window);
         (self.auto_compact && context_window > 0)
             .then(|| percent_tokens(context_window, normalized_percent(threshold)))
     }
 
     pub fn target_tokens(&self, context_window: u64) -> u64 {
-        let CompactionPercents { threshold, target } = self.levels.percents(context_window);
+        let CompactionPercents { threshold, target } = self.percents(context_window);
         percent_tokens(context_window, normalized_target_percent(threshold, target))
     }
 
@@ -875,6 +856,10 @@ mod tests {
         assert!(partition_messages_for_compaction(&messages, &[], 10_000).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "compaction_tests.rs"]
+mod config_tests;
 
 #[cfg(test)]
 #[path = "compaction_levels_tests.rs"]

@@ -189,6 +189,13 @@
       "reason": "settings, credentials, the CLI and updating are what the application is built on; move what they need down to them, never reach up into app"
     },
     {
+      "roots": ["crates/rho/src/config*", "crates/rho/src/provider_config*"],
+      "sequences": [
+        ["compaction", "::"]
+      ],
+      "reason": "the engine and the TUI read the settings, never the reverse; move what the settings need down to them"
+    },
+    {
       "roots": ["crates/rho/src/app"],
       "sequences": [["tui", "::"], ["::", "tui"], ["tui", "as"]],
       "allow": [
