@@ -8,6 +8,9 @@
 //! and after a restart or an update; after any other end it is held until a
 //! person's next message, which runs first ([`Queue::releases`]).
 //!
+//! A message sent for the turn under way joins that turn while it waits, and
+//! leaves once the conversation it was read in is saved ([`joins`]).
+//!
 //! [`next`] starts the messages. [`change`] is every change to a loaded
 //! session's queue, which its clients follow.
 
@@ -33,6 +36,7 @@ use crate::{
 
 mod aside;
 mod change;
+mod joins;
 mod load;
 mod message;
 mod next;
@@ -41,6 +45,8 @@ mod restart;
 mod settings;
 mod store;
 
+use joins::Joining;
+pub(super) use joins::ReadUpTo;
 pub(in crate::app::daemon_host) use message::Asker;
 pub(super) use message::{Brought, Message, Owner};
 pub(super) use requests::busy;
@@ -77,6 +83,7 @@ impl Queues {
                     state: Mutex::new(load::loaded(saved, last.as_ref())),
                     saving: Mutex::default(),
                     moved: Notify::new(),
+                    joining: tokio::sync::Mutex::default(),
                 };
                 // Clears the mark to run on before anything runs.
                 if let Err(error) = queue.save(&queue.lock(), /*run_on*/ false) {
@@ -107,6 +114,7 @@ impl Queues {
                 state: Mutex::default(),
                 saving: Mutex::default(),
                 moved: Notify::new(),
+                joining: tokio::sync::Mutex::default(),
             })
         });
         Arc::clone(queue)
@@ -187,7 +195,8 @@ impl Queues {
     }
 }
 
-/// One session's queue. Its locks are leaves, `saving` before `state`.
+/// One session's queue. Its locks go in this order: `joining`, the session's
+/// turn, `saving`, `state`. The last two are leaves but for each other.
 pub(super) struct Queue {
     file: Option<QueueFile>,
     sessions: Weak<Sessions>,
@@ -197,6 +206,9 @@ pub(super) struct Queue {
     saving: Mutex<()>,
     /// Told as it changes, and whenever its next message may start.
     moved: Notify,
+    /// Held while messages join the turn under way, and while one is taken
+    /// back from it, across what the run answers.
+    joining: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone, Default)]
@@ -206,6 +218,8 @@ struct State {
     /// The one whose turn started and has yet to begin it: it waits in the
     /// file, but no more in the list.
     starting: Option<TurnId>,
+    /// Those the turn under way took, by their turn.
+    joins: HashMap<TurnId, Joining>,
     /// Whether they wait for a person's next message.
     held: bool,
     /// Why the first could not run.
@@ -231,6 +245,11 @@ pub(super) enum CutOff {
 impl State {
     /// The messages a list shows.
     fn waiting(&self) -> impl Iterator<Item = &Arc<Message>> {
+        self.not_starting()
+            .filter(|message| self.joins.get(&message.turn) != Some(&Joining::Shown))
+    }
+
+    fn not_starting(&self) -> impl Iterator<Item = &Arc<Message>> {
         self.messages
             .iter()
             .filter(|message| Some(&message.turn) != self.starting.as_ref())
@@ -251,6 +270,7 @@ impl State {
         if self.starting.as_ref() == Some(turn) {
             self.starting = None;
         }
+        self.joins.remove(turn);
         position.is_some()
     }
 
@@ -278,7 +298,8 @@ impl State {
 /// Where a message joins a queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
-    /// After the others.
+    /// After the others, but one for the turn under way before those that
+    /// wait for a turn of their own.
     Last,
     /// Before the others, which its sender's message sets going again.
     FirstReleasing,
@@ -293,6 +314,7 @@ impl Queue {
             state: Mutex::default(),
             saving: Mutex::default(),
             moved: Notify::new(),
+            joining: tokio::sync::Mutex::default(),
         })
     }
 
@@ -351,7 +373,7 @@ impl Queue {
     /// The turn of the message named by `key`, if it waits.
     pub(super) fn waits_with(&self, key: &KeyDigest) -> Option<TurnId> {
         self.lock()
-            .waiting()
+            .not_starting()
             .find(|message| message.key == *key)
             .map(|message| message.turn.clone())
     }
@@ -370,7 +392,14 @@ impl Queue {
     /// Adds `message`, saved before this returns, or not at all.
     fn add(&self, message: &Arc<Message>, place: Place) -> io::Result<()> {
         self.try_edit(|state| match place {
-            Place::Last => state.messages.push(Arc::clone(message)),
+            Place::Last => {
+                let before = |other: &Arc<Message>| {
+                    !message.steers || other.steers || state.starting.as_ref() == Some(&other.turn)
+                };
+                let at = state.messages.iter().rposition(before);
+                let at = at.map_or(0, |at| at + 1);
+                state.messages.insert(at, Arc::clone(message));
+            }
             Place::FirstReleasing => {
                 // Also before one whose turn a stop cancels before it began,
                 // which waits again once that turn ended.
@@ -487,7 +516,10 @@ impl Queue {
             if !asker.reaches(&message.owner) {
                 return None;
             }
-            if state.starting.as_ref() == Some(&message.turn) {
+            // One that joined is taken back from its turn first
+            // ([`joins`]), or that turn has it.
+            let joined = state.joins.contains_key(&message.turn);
+            if joined || state.starting.as_ref() == Some(&message.turn) {
                 return Some(QueueRemoval::Started);
             }
             state.take(&message.turn);
@@ -579,6 +611,7 @@ impl State {
     fn settle(&mut self) {
         if self.messages.is_empty() {
             self.starting = None;
+            self.joins.clear();
             self.release();
             self.cut_off = None;
         }

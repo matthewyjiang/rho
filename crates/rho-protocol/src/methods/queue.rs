@@ -73,6 +73,11 @@ pub struct QueuedMessage {
     /// Who sent it, when the person did not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<MessageOrigin>,
+    /// Whether it was sent for the turn under way to read
+    /// ([`super::SessionPromptQuery::steer`]), also once that turn ended
+    /// without.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steer: bool,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -80,7 +85,8 @@ fn is_zero(count: &u32) -> bool {
 }
 
 impl QueuedMessage {
-    /// Builds it from each of its fields.
+    /// Builds one sent for a turn of its own; [`Self::steering`] makes it one
+    /// for the turn under way.
     pub fn new(
         turn: TurnId,
         text: impl Into<String>,
@@ -92,6 +98,16 @@ impl QueuedMessage {
             text: text.into(),
             attachments,
             from,
+            steer: false,
+        }
+    }
+
+    /// The message, sent for the turn under way ([`Self::steer`]).
+    #[must_use]
+    pub fn steering(self) -> Self {
+        Self {
+            steer: true,
+            ..self
         }
     }
 }

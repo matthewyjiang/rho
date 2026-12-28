@@ -123,7 +123,7 @@ pub(crate) use left_out::LeftOut;
 pub(crate) use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub(crate) use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub(crate) use origin_stamp::stamp_origin;
-pub(crate) use persist::SessionStorage;
+pub(crate) use persist::{KeptSteer, SessionStorage};
 pub(crate) use prompt::{PromptScope, REASONING_DEADLINE_REACHED};
 pub(crate) use prompt_gate::CancelCause;
 pub(crate) use prompt_turn::{PlanReport, TurnView, IMPLEMENT_PLAN};

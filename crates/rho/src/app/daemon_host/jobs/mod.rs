@@ -471,6 +471,17 @@ pub(super) struct TurnRecord {
     /// answered (see `sessions/steer_keys.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) steer_keys: Vec<SentSteer>,
+    /// The keys of the messages in the session's queue that a turn under way
+    /// is to read (`Message::steers` in `sessions/queue/message.rs`), which
+    /// the session's next turn takes over. One missing here only waits for a
+    /// turn of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) queued_steers: Vec<KeyDigest>,
+    /// The keys of the messages of the queue the turn read, each written
+    /// before its message left the queue: one sent again answers with this
+    /// turn, also where no row of the session names it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) read_queued: Vec<KeyDigest>,
     /// Who is behind the turn, a person included, where `prompter` names the
     /// session that prompted it; see `registry_prompted.rs`. `None` in a
     /// record an earlier daemon wrote. Read leniently: a kind a later
@@ -516,6 +527,8 @@ impl TurnRecord {
             report: None,
             prompter: None,
             steer_keys: Vec::new(),
+            queued_steers: Vec::new(),
+            read_queued: Vec::new(),
             prompted_by: None,
             written: false,
         }

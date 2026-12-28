@@ -185,8 +185,9 @@ pub enum SessionEvent {
         /// Present when the message is a steer that just applied: it crossed
         /// into the conversation, for the turn's next model request or as
         /// [`Self::SteeringDelivered`] says, under the id
-        /// [`super::SESSION_STEER`] answered with. Replayed history carries
-        /// none.
+        /// [`super::SESSION_STEER`] answered with. For one the session's queue
+        /// kept ([`super::SessionPromptQuery::steer`]) that is the turn the
+        /// queue lists it by. Replayed history carries none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer: Option<SteerId>,
     },

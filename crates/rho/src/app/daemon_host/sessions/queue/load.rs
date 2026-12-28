@@ -6,9 +6,9 @@
 //! those of a command, which saves no message, and the session's own rows,
 //! read as it loads, tell the rest ([`super::Queue::forget_begun`]).
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use super::{new_turn, store::Saved, State};
+use super::{new_turn, store::Saved, Message, State};
 use crate::app::daemon_host::jobs::TurnRecord;
 
 /// `saved` as this daemon goes on with it, `last` being the session's last
@@ -19,7 +19,20 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         .messages
         .into_iter()
         .filter(|message| {
-            !last.is_some_and(|last| last.began && last.key_digest.as_ref() == Some(&message.key))
+            !last.is_some_and(|last| {
+                last.began && last.key_digest.as_ref() == Some(&message.key)
+                    || last.read_queued.contains(&message.key)
+            })
+        })
+        .map(|message| {
+            let steers = last.is_some_and(|last| last.queued_steers.contains(&message.key));
+            match steers {
+                true => Arc::new(Message {
+                    steers,
+                    ..(*message).clone()
+                }),
+                false => message,
+            }
         })
         .map(|message| match last {
             // Its turn started and ended with the daemon, which clients were
@@ -35,6 +48,7 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         held: !saved.run_on && !messages.is_empty(),
         messages,
         starting: None,
+        joins: HashMap::new(),
         problem: None,
         cut_off,
         settings_left: saved.settings.len(),

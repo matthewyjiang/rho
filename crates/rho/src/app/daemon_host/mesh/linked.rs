@@ -356,7 +356,9 @@ impl LinkedService for Mesh {
         let (sessions, limit) = self.driving(peer, SESSION_QUEUE_REMOVE).await?;
         sessions.reached_by(&params.session, &limit).await?;
         let asker = Asker::Machine(peer.id.clone());
-        sessions.remove_queued(&params.session, &params.turn, &asker)
+        sessions
+            .remove_queued(&params.session, &params.turn, &asker)
+            .await
     }
 
     async fn steer(

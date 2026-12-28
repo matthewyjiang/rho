@@ -92,6 +92,7 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 answers: true,
                 unattended: false,
                 kept: false,
+                steers: false,
                 owed: false,
                 sent_ms: unix_ms(),
                 brought: None,

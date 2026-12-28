@@ -29,6 +29,7 @@ pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -
         answers: false,
         unattended: false,
         kept: true,
+        steers: false,
         owed: false,
         sent_ms: unix_ms(),
         brought: None,

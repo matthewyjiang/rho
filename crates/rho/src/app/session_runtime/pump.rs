@@ -260,6 +260,9 @@ pub(super) async fn pump(sources: PumpSources<'_>, io: &mut TurnIo) -> anyhow::R
                     }
                 }
                 if let Some(recorder) = recorder.as_mut() {
+                    if let RunEvent::SteeringApplied { ids } = &event {
+                        recorder.checkpoint.steers_applied(ids);
+                    }
                     recorder.record_finished(&event);
                 }
                 diagnostics.observe_run_event(&event);

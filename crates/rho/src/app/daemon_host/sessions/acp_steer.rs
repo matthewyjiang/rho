@@ -33,9 +33,27 @@ use crate::{
 /// results, nor do results find it full of steers.
 pub(super) const STEER_SLOTS: usize = PARENT_MESSAGE_QUEUE_CAPACITY - 1;
 
-/// What a steer says if its turn ends before the agent took it.
-const UNDELIVERED: &str =
-    "a steer was not delivered: the turn ended before the agent took it; send it again";
+/// What becomes of a steer whose turn ends before the agent took it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Undelivered {
+    /// Nothing holds it.
+    SendAgain,
+    /// It is a message of the session's queue.
+    StaysQueued,
+}
+
+impl Undelivered {
+    fn notice(self) -> &'static str {
+        match self {
+            Self::SendAgain => {
+                "a steer was not delivered: the turn ended before the agent took it; send it again"
+            }
+            Self::StaysQueued => {
+                "a message was not delivered: the turn ended before the agent took it; it waits in the queue"
+            }
+        }
+    }
+}
 
 /// The session's steer port, open while one of its turns runs.
 #[derive(Default)]
@@ -78,6 +96,7 @@ impl AcpSteers {
         &self,
         content: CliPrompt,
         shown: Vec<wire::ContentBlock>,
+        undelivered: Undelivered,
     ) -> Result<SteerId, AcpSteerError> {
         let mut port = self.lock();
         let port = port.as_mut().ok_or(AcpSteerError::NoTurn)?;
@@ -95,8 +114,11 @@ impl AcpSteers {
             steer: id.clone(),
             content: shown,
         };
-        let (message, ticket) =
-            ParentMessage::steer(content.into_blocks(), vec![shown], UNDELIVERED.to_owned());
+        let (message, ticket) = ParentMessage::steer(
+            content.into_blocks(),
+            vec![shown],
+            undelivered.notice().to_owned(),
+        );
         port.messages
             .send_message(message)
             .map_err(|refused| match refused {

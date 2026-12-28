@@ -6669,6 +6669,11 @@
           "type": "string"
         },
         {
+          "const": "prompt_steers",
+          "description": "A prompt it keeps can be one for the turn under way to read\n([`super::SessionPromptQuery::steer`]). An earlier daemon runs such a\nprompt as a turn of its own, so a client that wants it read sooner\nsends [`super::SESSION_STEER`] there, which nothing keeps.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the PromptSteers feature gate; every daemon keeps a prompt the turn under way reads.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -21013,6 +21018,10 @@
           ],
           "description": "Who sent it, when the person did not."
         },
+        "steer": {
+          "description": "Whether it was sent for the turn under way to read\n([`super::SessionPromptQuery::steer`]), also once that turn ended\nwithout.",
+          "type": "boolean"
+        },
         "text": {
           "description": "The start of its text, on one line. [`SESSION_QUEUE_READ`] answers\nwith all of it.",
           "type": "string"
@@ -23998,7 +24007,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation, for the turn's next model request or as\n[`Self::SteeringDelivered`] says, under the id\n[`super::SESSION_STEER`] answered with. Replayed history carries\nnone."
+              "description": "Present when the message is a steer that just applied: it crossed\ninto the conversation, for the turn's next model request or as\n[`Self::SteeringDelivered`] says, under the id\n[`super::SESSION_STEER`] answered with. For one the session's queue\nkept ([`super::SessionPromptQuery::steer`]) that is the turn the\nqueue lists it by. Replayed history carries none."
             },
             "type": {
               "const": "user_message",
@@ -26642,11 +26651,15 @@
           "description": "The client's name for this prompt, which makes sending it again\nsafe, as after a connection that closed before the answer came. A\nprompt whose key an earlier prompt on the session named starts no\nturn: it answers as the first one does, once that one's turn began,\nwith [`SessionPromptAnswer::sent_again`] set. The daemon compares\nonly the key, never the content. It knows a key as long as the\nsession keeps the user message its prompt saved, across restarts\ntoo, and the key of a prompt that saved none, such as `/compact`,\nwhile the daemon has the session loaded or the prompt's turn is the\nsession's latest. A turn that ended before it began ran nothing and\nfrees its key: sending the prompt again starts a turn. An empty key\nis [`crate::ErrorCode::InvalidParams`]. The daemon never shows a key\nto clients."
         },
         "queue": {
-          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\nNEXT_MAJOR(rho-protocol): move SessionPromptQuery::queue into SessionPromptParams.",
+          "description": "Keep the prompt when the session has a turn under way, instead of\nrefusing it with [`crate::ErrorCode::SessionBusy`]: the daemon saves\nit in the session's queue ([`super::SessionQueue`]) before it\nanswers, with [`super::SessionPromptAnswer::queued`] set. In a\nsession with no turn under way, nor a setting still to apply, its\nturn starts at once. A daemon that does not name\n[`super::DaemonFeature::PromptQueue`] ignores it.\n\nA prompt that starts with a [`super::CommandKind::Slash`] command the\nsession lists ([`super::SessionOptions::commands`]) is never kept:\nwhile a turn is under way it is refused with `SessionBusy` all the\nsame. Keep its text, and say that it can run once the turn ends.\n\n[`Self::steer`] says what a major makes of both.",
           "type": "boolean"
         },
         "session": {
           "$ref": "#/$defs/SessionId"
+        },
+        "steer": {
+          "description": "Have the turn under way read the prompt at its next model request, as\na [`super::SESSION_STEER`] is, instead of leaving it for a turn of its\nown. Only with [`Self::queue`], and only a person's: the message is in\nthe session's queue ([`super::QueuedMessage::steer`]) until the turn\nread it, which shows as a user message with a steer id. A turn that\nends without reading it leaves it in the queue, before the messages\nsent without this. So does a session that takes no steers, or a prompt\nwith a [`super::ContentBlock::Context`] block. A daemon that does not\nname [`super::DaemonFeature::PromptSteers`] ignores it.\n\nNEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.",
+          "type": "boolean"
         },
         "timeout_ms": {
           "description": "How long the turn may run, in milliseconds from when the daemon\ntakes the prompt. A turn still running then is cancelled and ends\n[`crate::TurnOutcome::TimedOut`]. `None` sets no limit.",

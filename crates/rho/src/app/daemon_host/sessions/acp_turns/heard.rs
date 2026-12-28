@@ -78,7 +78,7 @@ impl<'a> Told<'a> {
                     .iter()
                     .any(|event| matches!(event, wire::SessionEvent::UserMessage { .. }));
                 view.inserted(&events);
-                view.session.feed.publish(events);
+                view.publish(events);
                 // The run recorded its prompt: the turn began.
                 if prompt {
                     view.began();
@@ -89,6 +89,7 @@ impl<'a> Told<'a> {
                 // The run has met its adapter: its clients learn what it
                 // takes, images and steers, for this turn already.
                 view.session.engine();
+                view.session.join_turn();
                 // A prompt the journal hides begins its turn as it goes out.
                 view.began();
             }

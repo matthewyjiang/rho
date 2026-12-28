@@ -1,6 +1,6 @@
 use std::{
     future::Future,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 
@@ -8,10 +8,13 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{MessageOrigin, SessionId};
 use rho_sdk::{
     model::{AbortedAssistant, AssistantMessage, ContentBlock, Message, ToolCall},
-    SessionStore, UserInput,
+    SessionStore, SteeringId, UserInput,
 };
 
-use super::{Anchor, SaveScope, SessionStorage, Steered, StoredSession, TurnDisplay};
+use super::{
+    steers::{SteerRow, Steered},
+    Anchor, KeptSteer, Receipt, SaveScope, SessionStorage, StoredSession, TurnDisplay,
+};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::session_runtime::{
@@ -21,7 +24,10 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     permission::PermissionMode,
-    session::{settled_turn::TurnEnd, tree::SessionTree},
+    session::{
+        settled_turn::TurnEnd,
+        tree::{MessageKey, SessionTree},
+    },
     tools::{
         sdk_registry::{AppToolSet, ToolSetOptions},
         todo::restated_for_tests,
@@ -97,7 +103,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let extended = vec![earlier.clone(), input.clone(), reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
-    display.mark_written(pending);
+    let _ = display.mark_written(pending);
     let compacted = vec![summary.clone(), later.clone()];
     assert!(display.appended(&compacted).is_none());
     assert_eq!(
@@ -108,7 +114,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     for written in [vec![later.clone()], vec![summary.clone()]] {
         let pending = display.pending_rows(&compacted, SaveScope::Settle);
         assert_eq!(pending.rows, written);
-        display.mark_written(pending);
+        let _ = display.mark_written(pending);
         compacted.push(summary.clone());
     }
 
@@ -121,7 +127,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
         assert!(display.appended(&history).is_none());
         let pending = display.pending_rows(&history, SaveScope::Step);
         assert_eq!(pending.rows, written);
-        display.mark_written(pending);
+        let _ = display.mark_written(pending);
     }
 
     // A continuation of an empty conversation, compacted after a save
@@ -131,7 +137,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let extended = vec![reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![reply.clone()]);
-    display.mark_written(pending);
+    let _ = display.mark_written(pending);
     let next = Message::assistant_text("next");
     assert!(display.appended(&[reply.clone(), next.clone()]).is_some());
     assert!(display
@@ -144,7 +150,7 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let mut display = TurnDisplay::continuing(Anchor::Empty { first: None });
     let pending = display.pending_rows(std::slice::from_ref(&result), SaveScope::Step);
     assert_eq!(pending.rows, Vec::<Message>::new());
-    display.mark_written(pending);
+    let _ = display.mark_written(pending);
     assert!(display
         .appended(&[Message::user_text("summary"), next])
         .is_none());
@@ -175,6 +181,9 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         model: steer.clone(),
         shown: steer_shown.clone(),
         origin: None,
+        kept: None,
+        id: None,
+        row: SteerRow::Unwritten,
     });
     let names = display.turn_keys.clone();
     let unrecorded = Message::user_text("not recorded");
@@ -213,7 +222,7 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
             (pending.rows.clone(), pending.marks.keys.clone()),
             (rows, keys.into_iter().collect())
         );
-        display.mark_written(pending);
+        let _ = display.mark_written(pending);
     }
 }
 
@@ -238,6 +247,9 @@ fn a_checklist_restatement_is_no_row_of_a_turn() {
         model: steer.clone(),
         shown: steer.clone(),
         origin: None,
+        kept: None,
+        id: None,
+        row: SteerRow::Unwritten,
     });
     let names = display.turn_keys.clone();
 
@@ -269,7 +281,7 @@ fn a_checklist_restatement_is_no_row_of_a_turn() {
             (pending.rows.clone(), pending.marks.keys.clone()),
             (rows, keys)
         );
-        display.mark_written(pending);
+        let _ = display.mark_written(pending);
         history = then;
     }
 }
@@ -292,11 +304,17 @@ fn turn_saves_mark_message_origins_on_their_rows() {
         model: steer.clone(),
         shown: steer_shown.clone(),
         origin: Some(steerer.clone()),
+        kept: None,
+        id: None,
+        row: SteerRow::Unwritten,
     });
     display.steered.push(Steered {
         model: person_steer.clone(),
         shown: person_steer.clone(),
         origin: None,
+        kept: None,
+        id: None,
+        row: SteerRow::Unwritten,
     });
 
     let mut history = vec![input.clone()];
@@ -318,7 +336,7 @@ fn turn_saves_mark_message_origins_on_their_rows() {
             (pending.rows.clone(), pending.marks.origins.clone()),
             (rows, origins)
         );
-        display.mark_written(pending);
+        let _ = display.mark_written(pending);
     }
 }
 
@@ -374,12 +392,12 @@ fn turn_display_shows_recorded_rows_for_background_results() {
 
     let pending = display.pending_rows(&history, SaveScope::Step);
     assert_eq!(pending.rows, vec![input]);
-    display.mark_written(pending);
+    let _ = display.mark_written(pending);
 
     display.applied.push_back((result, card.clone()));
     let pending = display.pending_rows(&history, SaveScope::Step);
     assert_eq!(pending.rows, vec![card, reply]);
-    display.mark_written(pending);
+    let _ = display.mark_written(pending);
     assert_eq!(
         display.pending_rows(&history, SaveScope::Settle).rows,
         Vec::<Message>::new()
@@ -622,4 +640,108 @@ async fn a_save_waiting_on_the_disk_leaves_the_worker_free() {
     };
     // The test's own future is polled off the worker.
     tokio::spawn(test).await.unwrap();
+}
+
+// Covers: of steers with the same words, each kept one is saved once under
+// its own key and tells its host then, and one that was withdrawn neither is
+// nor tells. Kills: a message taken back that a later load takes for read,
+// while the one that was read runs again.
+// Owner: session runtime turn persistence
+#[test]
+fn a_kept_steer_is_saved_under_its_own_key_among_equal_ones() {
+    let input = Message::user_text("input");
+    let steer = Message::user_text("[stamped] again");
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let key = |name: &str| MessageKey::new(name);
+    for (name, row) in [
+        ("withdrawn", SteerRow::Withdrawn),
+        ("first", SteerRow::Unwritten),
+        ("second", SteerRow::Unwritten),
+    ] {
+        let saved = Arc::clone(&saved);
+        display.steered.push(Steered {
+            model: steer.clone(),
+            shown: Message::user_text("again"),
+            origin: None,
+            kept: Some(KeptSteer {
+                key: key(name),
+                saved: Receipt::new(move || saved.lock().unwrap().push(name)),
+            }),
+            id: None,
+            row,
+        });
+    }
+
+    let mut history = vec![input];
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        history.push(steer.clone());
+        let pending = display.pending_rows(&history, SaveScope::Step);
+        keys.extend(pending.marks.keys.iter().map(|(_, key)| key.clone()));
+        let written = display.mark_written(pending);
+        written.iter().for_each(Receipt::run);
+    }
+
+    assert_eq!(
+        (keys, saved.lock().unwrap().clone()),
+        (vec![key("first"), key("second")], vec!["first", "second"])
+    );
+}
+
+// Covers: a compaction that takes the turn's rows and a steer from history
+// leaves the kept steer its row and its receipt at the next save, a step's
+// too, once the run said it applied it. One with the same words that the run
+// has not applied gets neither.
+// Kills: a message the model read that runs again after a compaction, and one
+// it never read that is lost.
+// Owner: session runtime turn persistence
+#[test]
+fn a_kept_steer_a_compaction_took_is_saved_as_read() {
+    let input = Message::user_text("input");
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let pending = display.pending_rows(&[input, Message::assistant_text("reply")], SaveScope::Step);
+    let _ = display.mark_written(pending);
+    for name in ["read", "unread"] {
+        let id = SteeringId::from_string(name).unwrap();
+        if name == "read" {
+            display.steered.applied.insert(id.clone());
+        }
+        let saved = Arc::clone(&saved);
+        display.steered.push(Steered {
+            model: Message::user_text("[stamped] again"),
+            shown: Message::user_text("again"),
+            origin: None,
+            kept: Some(KeptSteer {
+                key: MessageKey::new(name),
+                saved: Receipt::new(move || saved.lock().unwrap().push(name)),
+            }),
+            id: Some(id),
+            row: SteerRow::Unwritten,
+        });
+    }
+
+    let mut rows = Vec::new();
+    for scope in [SaveScope::Step, SaveScope::Settle] {
+        let pending = display.pending_rows(&[Message::user_text("summary")], scope);
+        let keys = pending.marks.keys.iter().map(|(_, key)| key.clone());
+        rows.push((pending.rows.clone(), keys.collect::<Vec<_>>()));
+        let written = display.mark_written(pending);
+        written.iter().for_each(Receipt::run);
+    }
+
+    assert_eq!(
+        (rows, saved.lock().unwrap().clone()),
+        (
+            vec![
+                (
+                    vec![Message::user_text("again")],
+                    vec![MessageKey::new("read")]
+                ),
+                (Vec::new(), Vec::new()),
+            ],
+            vec!["read"],
+        )
+    );
 }
