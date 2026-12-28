@@ -64,6 +64,21 @@ pub(crate) fn tui_client() -> ClientName {
     ClientName::new(TUI_CLIENT).expect("`tui` is a valid client name")
 }
 
+/// What is said of a settings file that doesn't load, without why.
+pub(super) const LAST_GOOD: &str = "could not use the edited settings, so the last good ones stay";
+
+/// [`LAST_GOOD`], and the `problems` that keep the file from loading, each
+/// with the setting it is about, which its message leaves out.
+pub(super) fn unused_edits(problems: &[ConfigError]) -> String {
+    let messages: Vec<_> = (problems.iter())
+        .map(|problem| match &problem.key {
+            Some(key) => format!("`{key}`: {}", problem.message),
+            None => problem.message.clone(),
+        })
+        .collect();
+    format!("{LAST_GOOD}: {}", messages.join("; "))
+}
+
 /// One namespace's values, as the daemon last sent them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NamespaceValues {

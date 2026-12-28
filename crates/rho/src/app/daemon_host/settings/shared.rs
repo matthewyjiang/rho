@@ -72,8 +72,15 @@ impl ConfigStore {
         if file.saving_at.is_some() {
             return Err(self.saving().into());
         }
-        let read =
-            read.map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
+        let read = match read {
+            Ok(read) => read,
+            Err(error) => {
+                let why = error.to_string();
+                // Told to those who show the settings, as any read does.
+                self.take_read(&mut file.seen, Contents::Unreadable(why.clone()))?;
+                return Err(RpcError::new(ErrorCode::InternalError, why).into());
+            }
+        };
         if let (None, Some(message)) = (&read, recovery) {
             return Err(RpcError::new(ErrorCode::ConfigConflict, message).into());
         }
