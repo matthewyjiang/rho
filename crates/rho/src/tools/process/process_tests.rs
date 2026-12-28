@@ -903,24 +903,8 @@ async fn leader_exit_terminates_surviving_descendants() {
         .trim()
         .parse::<i32>()
         .unwrap();
-    // A reparented descendant can linger as an unreaped zombie whose parent is
-    // a non-reaping init, so also accept a Linux Z state as gone.
     let gone = tokio::time::timeout(PROCESS_TRIPWIRE, async {
-        loop {
-            let alive = unsafe { libc::kill(pid, 0) } == 0;
-            #[cfg(target_os = "linux")]
-            let alive = alive
-                && std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                    .ok()
-                    .and_then(|stat| {
-                        // Field 3 of /proc/<pid>/stat; safe here because the comm
-                        // field of `sleep` contains no spaces.
-                        stat.split_whitespace().nth(2).map(|state| state != "Z")
-                    })
-                    .unwrap_or(false);
-            if !alive {
-                break;
-            }
+        while process_is_running(pid) {
             // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

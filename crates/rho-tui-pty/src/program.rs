@@ -7,6 +7,23 @@
 
 use std::path::Path;
 
+/// Whether a test process still runs. A killed grandchild can remain a
+/// zombie until its new parent reaps it.
+#[cfg(unix)]
+pub fn process_is_running(pid: libc::pid_t) -> bool {
+    // On macOS getpgid looks up live processes only, unlike kill(pid, 0).
+    // SAFETY: getpgid takes a plain process ID.
+    if unsafe { libc::getpgid(pid) } == -1 {
+        return false;
+    }
+    // Linux still reports a zombie's process group.
+    !cfg!(target_os = "linux")
+        || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .is_none_or(|(_, fields)| !fields.starts_with("Z "))
+        })
+}
+
 /// Writes `script` to `path` and makes it executable.
 #[cfg(unix)]
 pub fn write_program(path: &Path, script: &str) {
