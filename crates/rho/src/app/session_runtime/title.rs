@@ -131,8 +131,7 @@ impl SessionRuntime {
         }
         // The first message as its sender wrote it, from the transcript the
         // session saved: `prompt` itself in a new session. The model's
-        // history holds it with whatever context its client added, and not
-        // at all for a turn cut off before its first step.
+        // history holds it with whatever context its client added.
         let shown = stored.active_display_history().unwrap_or_else(|error| {
             tracing::debug!(%error, "could not read the session's first message");
             Vec::new()

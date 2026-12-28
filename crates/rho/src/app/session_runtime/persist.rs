@@ -297,22 +297,23 @@ impl SessionRuntime {
         Ok(checkpoint)
     }
 
-    /// Saves the turn's user message before its run starts, under the key
-    /// `prompt` names for it, if any, and returns the message as inserted.
+    /// Saves the turn's user message before its run starts, as shown and as
+    /// the model reads it, under the key `prompt` names for it, if any, and
+    /// returns the message as inserted.
     pub(super) fn insert_user_message(
         &mut self,
         checkpoint: &TurnCheckpoint,
         prompt: &PromptScope,
     ) -> anyhow::Result<InsertedMessage> {
-        let (user, origin) = {
+        let (model, user, origin) = {
             let display = checkpoint.0.lock_display();
             let Some(user) = display.unsaved_user.clone() else {
                 return Ok(InsertedMessage::Unreplayed);
             };
-            (user, display.user_origin.clone())
+            (display.last.clone(), user, display.user_origin.clone())
         };
-        let (inserted, []) =
-            self.save_user_rows(UserRow::Prompt, user, origin, prompt.take_user_key(), [])?;
+        let key = prompt.take_user_key();
+        let (inserted, []) = self.save_user_rows(UserRow::Prompt, model, user, origin, key, [])?;
         checkpoint.0.lock_display().mark_user_written();
         Ok(inserted)
     }
