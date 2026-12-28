@@ -1,5 +1,5 @@
 {
-  "crates/rho": "3.38.0",
+  "crates/rho": "3.38.1",
   "crates/rho-sdk": "6.13.1",
   "crates/rho-providers": "3.23.1",
   "crates/rho-tools": "2.37.0",
