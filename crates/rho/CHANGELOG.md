@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.38.1](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.38.0...rho-coding-agent-v3.38.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **bot:** stop reminding the bot to answer when its owner wrote nothing ([#3298](https://github.com/matthewyjiang/rho/issues/3298)) ([d5ab640](https://github.com/matthewyjiang/rho/commit/d5ab640ac7a95e0c0f16e302547a0721a67b2a01))
+* **tui:** keep the bot's own notes out of its private chat ([#3301](https://github.com/matthewyjiang/rho/issues/3301)) ([0a6fb6e](https://github.com/matthewyjiang/rho/commit/0a6fb6e32b66e03c5d73c5790bdf04470c133fe9))
+
 ## [3.38.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.37.0...rho-coding-agent-v3.38.0) (2026-12-28)
 
 

@@ -5148,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.38.0"
+version = "3.38.1"
 dependencies = [
  "agent-client-protocol",
  "anstream",
