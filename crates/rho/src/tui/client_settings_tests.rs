@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{TuiSettings, TUI_SETTINGS};
-use crate::config::{default_fits_kind, StreamingMode};
+use crate::config::{default_fits_kind, upgrade_2x, IconMode, StreamingMode};
 use crate::keybindings::{EditingMode, Keybindings};
 
 fn write(dir: &std::path::Path, relative: &str, text: &str) {
@@ -39,6 +39,49 @@ fn loads_client_and_local_files() {
             theme: "dracula".into(),
             keybindings,
             ..TuiSettings::default()
+        }
+    );
+}
+
+// Covers: the display, update-check and keybinding values of a home rho 2.x
+// saved reach the TUI from the files the upgrade writes.
+// Owner: TUI settings
+#[test]
+fn an_upgraded_2x_home_keeps_its_client_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "config.toml",
+        include_str!("../fixtures/config-saved-by-2x.toml"),
+    );
+    upgrade_2x(&dir.path().join("config.toml"), dir.path(), |_, _| {
+        panic!("this home holds no plaintext key")
+    })
+    .unwrap()
+    .expect("the file holds 2.x keys");
+
+    let mut keybindings = toml::from_str::<Keybindings>(
+        "queue_prompt = \"alt+q\"\nmanage_pending_input = \"alt+p\"\nundo = \"ctrl+u\"\n",
+    )
+    .unwrap();
+    keybindings.editing_mode = EditingMode::Vim;
+    assert_eq!(
+        TuiSettings::load(dir.path()).unwrap(),
+        TuiSettings {
+            zen_mode: true,
+            show_reasoning_output: false,
+            output_streaming: StreamingMode::Paragraph,
+            show_header_hints: false,
+            notifications: false,
+            // 2.x had none.
+            window_title: true,
+            max_tool_output_lines: 25,
+            prompt_history_limit: 500,
+            check_for_updates: false,
+            theme: "nord".into(),
+            keybindings,
+            minimal_mode: false,
+            icons: IconMode::Auto,
         }
     );
 }

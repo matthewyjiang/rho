@@ -191,7 +191,8 @@
     {
       "roots": ["crates/rho/src/config*", "crates/rho/src/provider_config*"],
       "sequences": [
-        ["compaction", "::"]
+        ["compaction", "::"],
+        ["tui", "::"]
       ],
       "reason": "the engine and the TUI read the settings, never the reverse; move what the settings need down to them"
     },

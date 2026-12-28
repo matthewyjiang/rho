@@ -1,0 +1,64 @@
+[model]
+provider = "openai"
+model = "gpt-5.5"
+auth = "api-key"
+reasoning = "medium"
+fast_mode = false
+favorite_models = []
+
+[display]
+show_reasoning_output = false
+zen_mode = true
+output_streaming = "paragraph"
+theme = "nord"
+max_tool_output_lines = 25
+prompt_history_limit = 500
+cache_miss_notices = true
+show_header_hints = false
+notifications = false
+
+[output]
+max_output_bytes = 51200
+
+[compaction]
+auto_compact = true
+compact_threshold_percent = 80
+compact_target_percent = 40
+
+[web_search]
+mode = "auto"
+backend = "openai"
+
+[behavior]
+check_for_updates = false
+enable_subagents = true
+agent_concurrency = 10
+advisor_mode = false
+workspace_rewind = true
+keep_cache_warm = false
+edit_tool = "auto"
+permission_mode = "plan"
+credential_store = "file"
+rtk = true
+inline_shell = "bash"
+
+[keybindings]
+editing_mode = "vim"
+search_prompt_history = "ctrl+r"
+search_transcript = "ctrl+f"
+open_editor = "ctrl+g"
+jump_to_bottom = "ctrl+end"
+toggle_tool_output = "ctrl+o"
+cycle_streaming_mode = "alt+s"
+cycle_permission_mode = "alt+m"
+insert_newline = "ctrl+j"
+queue_prompt = "alt+q"
+paste_image = "ctrl+v"
+edit_pending_input = "alt+up"
+manage_pending_input = "alt+p"
+cycle_pinned_model = "ctrl+p"
+cycle_pinned_model_back = "ctrl+shift+p"
+undo = "ctrl+u"
+redo = "ctrl+shift+z"
+
+[prompt_templates]
