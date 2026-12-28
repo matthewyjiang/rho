@@ -6,12 +6,43 @@
 use std::{io, sync::Arc};
 
 use rho_protocol::TurnId;
+use rho_sdk::SessionId;
 
-use super::{Message, Owner, Place, Queue, ReadUpTo};
-use crate::app::daemon_host::{
-    jobs::{JobRecord, JobRegistry, TurnEnd},
-    sessions::{LoadedSession, TurnKind, TurnSlot},
+use super::{Message, Owner, Queue, ReadUpTo};
+use crate::app::{
+    daemon_host::{
+        jobs::{JobRecord, JobRegistry, TurnEnd},
+        sessions::{LoadedSession, TurnKind, TurnSlot},
+    },
+    mesh::addressed::Addressed,
 };
+
+impl Queue {
+    /// A queued prompt returns before a turn owes its end to the sender.
+    /// Bridge that gap before returning, or a reporting sender can settle
+    /// and tell its starter it stopped. Call without the loaded map lock.
+    pub(super) fn await_read(&self, id: &SessionId, message: &Message) {
+        let Some(sender) = message.prompter().filter(|_| message.owed) else {
+            return;
+        };
+        let Some(loaded) = self.sessions.upgrade().and_then(|s| s.loaded_at(sender)) else {
+            return;
+        };
+        let Some(inbox) = loaded.peer_wake.inbox() else {
+            return;
+        };
+        self.edit(|state| {
+            // A stop or a removal may have won since the save.
+            let Some(at) = state.position(&message.turn) else {
+                return;
+            };
+            if !state.held || at < state.before_held {
+                let pending = inbox.expect(Addressed::Here(id.clone()));
+                state.unread.insert(message.turn.clone(), Arc::new(pending));
+            }
+        });
+    }
+}
 
 impl LoadedSession {
     /// Changes the queue and tells the session's clients what waits now,
@@ -49,22 +80,10 @@ impl LoadedSession {
         &self,
         message: &Arc<Message>,
     ) -> io::Result<()> {
-        let held = self.queue.lock().held;
-        let place = match held && message.owner == Owner::Person {
-            true => Place::FirstReleasing,
-            false => Place::Last,
-        };
         self.save_file()?;
-        self.change_queue(|queue| queue.add(message, place))?;
+        self.change_queue(|queue| queue.add(message))?;
+        self.queue.await_read(&self.id, message);
         self.queued_by(&message.owner);
-        if held && message.owed {
-            if let (Some(sessions), Some(sender)) =
-                (self.queue.sessions.upgrade(), message.prompter())
-            {
-                let problem = self.queue.lock().problem.clone();
-                sessions.tell_held_sender(&self.id, sender, problem.as_deref());
-            }
-        }
         Ok(())
     }
 

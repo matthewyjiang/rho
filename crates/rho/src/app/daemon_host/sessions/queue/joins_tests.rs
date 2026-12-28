@@ -3,7 +3,7 @@ use rho_protocol::{QueueRemoval, SteerId};
 use tempfile::TempDir;
 
 use super::{
-    super::{next::tests::answered, tests::message, Asker, Message, Owner, Place},
+    super::{next::tests::answered, tests::message, Asker, Message, Owner},
     *,
 };
 use crate::{
@@ -28,7 +28,7 @@ fn offered(session: &LoadedSession) -> Arc<Message> {
         steers: true,
         ..(*message("waits", Owner::Person)).clone()
     });
-    session.queue.add(&waits, Place::Last).unwrap();
+    session.queue.add(&waits).unwrap();
     session
         .queue
         .joins(&waits.turn, Some(Joining::Offered(Arc::new(Tally::Person))));
@@ -150,7 +150,7 @@ async fn a_turn_tells_the_first_two_senders_it_read() {
             grant: crate::caller_context::CallerContext::ROOT.child(),
             ..(*message("join", Owner::Session(sender.address()))).clone()
         });
-        target.queue.add(&waits, Place::Last).unwrap();
+        target.queue.add(&waits).unwrap();
         let tally = sessions
             .tally(waits.sender(), waits.prompter(), &target)
             .unwrap();

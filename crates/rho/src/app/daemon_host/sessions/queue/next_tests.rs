@@ -15,7 +15,7 @@ use tempfile::TempDir;
 use super::{
     super::{
         tests::{message, texts},
-        Asker, CutOff, Place,
+        Asker, CutOff,
     },
     *,
 };
@@ -299,7 +299,7 @@ async fn a_held_message_sent_again_runs_first() {
     let agents = message("agent's", Owner::Agent);
     let again = message("again", Owner::Person);
     for waits in [&agents, &message("waits", Owner::Person), &again] {
-        session.queue.add(waits, Place::Last).unwrap();
+        session.queue.add(waits).unwrap();
     }
     session.hold_queue();
     let send_again = |message| {
@@ -362,7 +362,7 @@ async fn a_prompt_does_not_wait_for_an_interrupted_turn() {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let (sessions, session) = answered(&root, &home).await;
         let waits = message("waits", Owner::Person);
-        session.queue.add(&waits, Place::Last).unwrap();
+        session.queue.add(&waits).unwrap();
         if interrupted {
             sessions.resume_after_restart(vec![session.id.clone()]);
         }
@@ -377,6 +377,32 @@ async fn a_prompt_does_not_wait_for_an_interrupted_turn() {
     }
 }
 
+// Covers: a follow-up runs despite a person's stopped message, without
+// releasing that message into the conversation.
+// Owner: session queue admission.
+#[tokio::test]
+async fn a_follow_up_runs_past_a_persons_held_message() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (sessions, target) = answered(&root, &home).await;
+    let sender = load(&sessions, &root, Load::Waking).await;
+    let held = message("later", Owner::Person);
+    target.queue.add(&held).unwrap();
+    stop(&sessions, &target).await;
+    let now = message("now", Owner::Session(sender.address()));
+    target.queue_message(&now).unwrap();
+    assert_eq!(
+        target.queue.next().map(|m| m.turn.clone()),
+        Some(now.turn.clone())
+    );
+    sessions.run_queue(&target).await;
+    until(|| prompts_shown(&target) == 1, "follow-up runs").await;
+    let queue = target.queue.listed();
+    assert_eq!(
+        (shown(&target), queue.held, queue.messages),
+        (vec!["now".to_owned()], true, vec![held.listed()])
+    );
+}
+
 // Covers: only a sender owed a result hears that its message waits, and
 // the notice says why when the queue could not run.
 // Owner: daemon session queue.
@@ -387,17 +413,18 @@ async fn a_sender_hears_why_its_message_is_held() {
     let sender = load(&sessions, &root, Load::Waking).await;
     let inbox = sender.peer_wake.inbox().unwrap();
     let sent = |text| message(text, Owner::Session(sender.address()));
-    target.queue.add(&sent("quiet"), Place::Last).unwrap();
+    target.queue.add(&sent("quiet")).unwrap();
     stop(&sessions, &target).await;
     assert!(!inbox.has_notices());
 
     let mut waits = sent("tell me");
     Arc::get_mut(&mut waits).unwrap().owed = true;
     target.queue_message(&waits).unwrap();
-    assert!(!target.queue.runs_on());
-    assert!(inbox.take().prompt().contains("saved"));
-    target.queue.release();
+    assert!(target.queue.runs_on());
+    assert!(!inbox.has_notices());
+    assert!(inbox.expecting(), "the sender waits before a turn starts");
     stop(&sessions, &target).await;
+    assert!(!inbox.expecting(), "a held message cannot wake its sender");
     let batch = inbox.take();
     assert_eq!(batch.notices.len(), 1);
     assert_eq!(batch.notices[0].session, target.address());
@@ -440,7 +467,7 @@ async fn a_sender_hears_that_its_message_does_not_run_on() {
     )
     .unwrap();
     let queue = sessions.queues.of(&id, SessionPersistence::Saved);
-    queue.add(&cut_off, Place::Last).unwrap();
+    queue.add(&cut_off).unwrap();
     queue.lock().cut_off = Some(cut_off.key.clone());
     assert_eq!(sessions.queues.cut_off(&id), Some(CutOff::RunsOn));
 
@@ -514,7 +541,7 @@ async fn a_command_that_waited_runs_as_a_command() {
         let (sessions, session) = answered(&root, &home).await;
         let command = message("/compact", Owner::Person);
         for waits in [&message("hello", Owner::Person), &command] {
-            session.queue.add(waits, Place::Last).unwrap();
+            session.queue.add(waits).unwrap();
         }
         if held {
             session.hold_queue();
@@ -565,7 +592,7 @@ async fn a_listed_command_never_waits() {
         if turn_runs {
             take(&sessions, &session, &before);
         } else {
-            session.queue.add(&before, Place::Last).unwrap();
+            session.queue.add(&before).unwrap();
         }
         let waits = |text: &str| {
             let mut turn = session.enter().unwrap();
@@ -601,7 +628,7 @@ async fn a_message_that_waited_still_goes_back_to_a_triggers_run() {
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let (sessions, session) = answered(&root, &home).await;
     let person = message("person's", Owner::Person);
-    session.queue.add(&person, Place::Last).unwrap();
+    session.queue.add(&person).unwrap();
     let from = wire::SessionId::new(uuid::Uuid::new_v4().to_string());
     sessions.triggers.reads_triggered(&from);
     let id = session_to_wire(session.id.clone());

@@ -273,20 +273,36 @@ async fn prompt_returns_while_target_reopens() {
     let agent = sandbox.new_session(&client).await;
     let armed = home.join("armed");
     std::fs::write(&armed, "").unwrap();
-    let command = bash_call("touch delivered").to_string();
-    send(&sandbox, &client, &agent, &target, &command).await;
+    send(&sandbox, &client, &agent, &target, "begin").await;
     sandbox
         .poll_until("MCP startup", async || {
             home.join("opening").exists().then_some(())
         })
         .await;
     let reply = turn_answer(&sandbox, &client, &host, &agent).await;
+    // Resending with the same key identifies the turn that read it.
+    let command = bash_call("touch delivered").to_string();
+    let mut second = crate::queue::keyed(&sandbox, &target, &command).steering();
+    second.from = Some(agent.clone());
+    second.params.grant = Some(rho_protocol::SessionGrant {
+        depth: 1,
+        access: rho_protocol::GrantAccess::Write,
+        workspaces: rho_protocol::GrantWorkspaces::Only(vec![sandbox.workspace.clone()]),
+        origin: None,
+        max_permission_mode: None,
+    });
+    let (waiting, queued) = crate::queue::send(&client, second.clone()).await;
     std::fs::remove_file(&armed).unwrap();
     sandbox
         .poll_until("target delivery", async || {
             sandbox.workspace.join("delivered").exists().then_some(())
         })
         .await;
+    stopped(&host, &target).await;
+    let (read, _) = crate::queue::send(&client, second).await;
+    assert!(queued);
+    assert_ne!(read, waiting, "the second message started a separate turn");
+    assert_eq!(times(&sandbox, &target, "touch delivered"), 1);
 
     // The server saw the release, rather than timing out before the reply.
     assert_eq!(

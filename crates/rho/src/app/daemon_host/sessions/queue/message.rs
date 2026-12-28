@@ -225,7 +225,9 @@ impl Message {
             self.turn.clone(),
             text,
             attachments,
-            self.written_by.clone(),
+            self.written_by
+                .clone()
+                .or_else(|| (self.owner != Owner::Person).then_some(MessageOrigin::Unknown)),
         );
         match self.steers {
             true => listed.steering(),

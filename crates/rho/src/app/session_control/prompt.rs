@@ -41,13 +41,19 @@ impl Delivery {
         Ok(match reached {
             Reached::Local(daemon) => {
                 let link = daemon.link().await?;
-                if link.names(feature) {
+                if link.names(feature) && link.names(DaemonFeature::SteerModeCaps) {
                     Self::QueueLocal(link)
                 } else {
                     Self::Start
                 }
             }
-            Reached::Peer { link, .. } if link.client.daemon_features().contains(&feature) => {
+            Reached::Peer { link, .. }
+                if link.client.daemon_features().contains(&feature)
+                    && link
+                        .client
+                        .daemon_features()
+                        .contains(&DaemonFeature::SteerModeCaps) =>
+            {
                 Self::QueuePeer
             }
             Reached::Peer { .. } => Self::Start,
@@ -75,7 +81,14 @@ impl SessionControl {
                     Delivery::negotiated(&reached).await?
                 };
                 let sent = self
-                    .send_prompt(&caller.on(&at.target), at, &reached, content, admitted, &delivery)
+                    .send_prompt(
+                        &caller.on(&at.target),
+                        at,
+                        &reached,
+                        content,
+                        admitted,
+                        &delivery,
+                    )
                     .await;
                 if !matches!(delivery, Delivery::Start) {
                     sent?;

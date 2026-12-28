@@ -236,7 +236,8 @@ fn write_reporter(linked: &Linked) {
 // its starter reports `done`, which the lead hears once, naming it as
 // `b:<id>`. A plain session the lead started there tells the lead its
 // first turn's end; another session of `a`'s prompts it, and only that
-// session hears how the turn it caused ended.
+// session hears how the turn it caused ended. A follow-up read by that
+// turn must not leave the sender waiting for a second notice.
 // Owner: daemon notices across linked machines (outbox and receipts),
 // through the native tool and two linked daemons.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -274,12 +275,32 @@ async fn a_starter_and_a_prompter_on_another_machine_each_hear_their_turns_end_o
     .await;
     running_on_b(&linked, &worker).await;
     let prompted = turn_answer(&linked.a, &linked.a_client, &linked.host, &other).await;
+    let follow_up = "use tabs";
+    call_as(
+        &linked,
+        &other,
+        json!({"action": "prompt", "session": worker, "prompt": follow_up}),
+    )
+    .await;
+    settled_job(&linked.a, &linked.a_client, &other).await;
     release(&linked, "second");
     let other_heard = heard(&linked, &other, 1).await;
+    assert_eq!(
+        super::super::joins::times(&linked.b, &on_b(&worker), follow_up),
+        1
+    );
+    let now = json!({"session": other, "timeout_secs": 0});
+    let waited = crate::mcp::call(&linked.host, "wait", now).await.unwrap();
+    assert_eq!(waited["done"], json!(true), "{waited}");
     let lead_heard = told(&session_notifications(&linked.a, &lead));
-    for answer in [started, prompted] {
-        assert!(answer.lines().nth(1).is_some(), "missing notice: {answer}");
-    }
+    assert!(
+        started.lines().nth(1).is_some(),
+        "missing notice: {started}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&prompted).unwrap()["turn"],
+        json!("queued")
+    );
 
     let at = |session: &SessionId, state: &str| (session.to_string(), state.to_owned());
     assert_eq!(

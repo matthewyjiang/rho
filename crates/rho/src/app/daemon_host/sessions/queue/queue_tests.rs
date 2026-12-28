@@ -84,9 +84,7 @@ fn who_sets_a_held_queue_going() {
     for (held, sender, goes) in cases {
         let queue = Queue::detached();
         for owner in &held {
-            queue
-                .add(&message("held", owner.clone()), Place::Last)
-                .unwrap();
+            queue.add(&message("held", owner.clone())).unwrap();
         }
         assert_eq!(queue.releases(&sender), goes, "{held:?} for {sender:?}");
     }
@@ -113,7 +111,7 @@ fn who_reaches_a_message() {
     for (asker, owner, reaches) in cases {
         let queue = Queue::detached();
         let message = message("text", owner);
-        queue.add(&message, Place::Last).unwrap();
+        queue.add(&message).unwrap();
         assert_eq!(
             (
                 queue.read(&message.turn, &asker).is_some(),
@@ -144,8 +142,8 @@ fn each_change_outlives_the_daemon() {
 
     let queues = queues(&home);
     let queue = queue(&queues);
-    queue.add(&first, Place::Last).unwrap();
-    queue.add(&second, Place::Last).unwrap();
+    queue.add(&first).unwrap();
+    queue.add(&second).unwrap();
     assert_eq!(of_next_daemon(), (waits(&["first", "second"]), false));
 
     queues.leave_running();
@@ -220,10 +218,8 @@ fn a_refused_message_leaves_only_for_good() {
     for (owner, error, meanwhile, expected) in cases {
         let queue = Queue::detached();
         let refused = message("a", owner);
-        queue.add(&refused, Place::Last).unwrap();
-        queue
-            .add(&message("b", Owner::Person), Place::Last)
-            .unwrap();
+        queue.add(&refused).unwrap();
+        queue.add(&message("b", Owner::Person)).unwrap();
         meanwhile(&queue, &refused.turn);
 
         let left = queue.refuse(&refused, &error);
@@ -285,7 +281,7 @@ fn a_forgotten_session_leaves_no_file() {
         }
         let queues = queues(&home);
         let first = message("first", Owner::Person);
-        queue(&queues).add(&first, Place::Last).unwrap();
+        queue(&queues).add(&first).unwrap();
         let files = || std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap());
         let mut kept: Vec<_> = files()
             .map(|file| std::fs::read_to_string(file.path()).unwrap())
@@ -316,7 +312,7 @@ fn a_forgotten_session_leaves_no_file() {
 fn a_cut_off_write_leaves_no_file() {
     let home = TempDir::new().unwrap();
     let first = message("first", Owner::Person);
-    queue(&queues(&home)).add(&first, Place::Last).unwrap();
+    queue(&queues(&home)).add(&first).unwrap();
     let dir = home.path().join("queues");
     let cut_off = format!(".rho-{}.tmp", uuid::Uuid::new_v4().simple());
     std::fs::write(dir.join(cut_off), "{ the text of").unwrap();
@@ -349,7 +345,7 @@ async fn starts_count_while_unloaded_and_run_in_order_after_restart() {
     ];
     let queue = sessions.queues.of(id, SessionPersistence::Saved);
     for sent in &messages {
-        queue.add(sent, Place::Last).unwrap();
+        queue.add(sent).unwrap();
     }
     let jobs = job_feed::list(&sessions.jobs, &sessions);
     assert_eq!(jobs.jobs[0].state, rho_protocol::JobState::Queued);
@@ -363,4 +359,14 @@ async fn starts_count_while_unloaded_and_run_in_order_after_restart() {
         after.left(&next.turn);
     }
     assert!(restart().of(id, SessionPersistence::Saved).is_empty());
+}
+
+// Covers: Stop must not put a message from an unnamed agent into a person's editor.
+// Owner: the daemon's queue listing.
+#[test]
+fn only_a_persons_message_lists_without_a_sender() {
+    for owner in [Owner::Person, Owner::Agent, Owner::Bot, there('a')] {
+        let listed = message("sent", owner.clone()).listed();
+        assert_eq!(listed.from.is_none(), owner == Owner::Person, "{owner:?}");
+    }
 }

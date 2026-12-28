@@ -12,7 +12,9 @@
 //! and the daemon claims that registration as it starts the prompt's turn
 //! ([`PeerInbox::claim`]): only that turn then owes this inbox a notice
 //! ([`Expectation`]), and turns that owe one keep the starter loaded and
-//! active while they run.
+//! active while they run. For a queued prompt the registration expires
+//! when the sender hears “queued”. Until a turn takes the message, the
+//! runnable queue holds an expectation of its own (see `Queue::await_read`).
 //!
 //! The inbox keeps one notice per started session, the latest, so one
 //! delivery takes them all, and a session that asked and then ended tells
@@ -93,7 +95,7 @@ struct State {
     /// What runs once the notices waiting, and those they replaced, are
     /// delivered.
     receipts: Receipts,
-    /// How many started turns still owe a notice.
+    /// How many turns or queued prompts still owe a notice.
     owed: usize,
     /// The prompts registered whose turn has yet to start: the prompted
     /// session and the prompt's idempotency key.
@@ -403,8 +405,8 @@ impl PeerInbox {
         self.state().registered.contains(&entry)
     }
 
-    /// What session `session`'s turn owes this inbox, for a turn that
-    /// continues one that owed it, which a restart interrupted.
+    /// Keep waiting for `session` without a live registration, as for a
+    /// queued message or a turn continuing one interrupted by a restart.
     pub(crate) fn expect(&self, session: Addressed) -> Expectation {
         self.state().owed += 1;
         Expectation {
@@ -435,7 +437,7 @@ impl PeerInbox {
         !self.state().notices.is_empty()
     }
 
-    /// Whether a started session's turn still owes a notice.
+    /// Whether a queued message or turn still owes a notice.
     pub(crate) fn expecting(&self) -> bool {
         self.state().owed > 0
     }

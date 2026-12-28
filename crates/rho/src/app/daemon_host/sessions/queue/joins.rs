@@ -38,6 +38,8 @@ pub(super) enum Joining {
     Staged(SteerId, Arc<Tally>),
     /// The turn showed it, and has yet to save it.
     Shown,
+    /// Refused for this run. Later messages can still be offered.
+    Refused,
 }
 
 /// What of the turn under way ended.
@@ -61,7 +63,7 @@ impl State {
     fn staged(&self) -> Vec<(TurnId, SteerId)> {
         let staged = |message: &Arc<Message>| match self.joins.get(&message.turn) {
             Some(Joining::Staged(steer, _)) => Some((message.turn.clone(), steer.clone())),
-            Some(Joining::Offered(_) | Joining::Shown) | None => None,
+            Some(Joining::Offered(_) | Joining::Shown | Joining::Refused) | None => None,
         };
         self.messages.iter().filter_map(staged).collect()
     }
@@ -108,7 +110,7 @@ impl LoadedSession {
         }
     }
 
-    async fn join_one_by_one(self: Arc<Self>) {
+    pub(in crate::app::daemon_host::sessions) async fn join_one_by_one(self: &Arc<Self>) {
         let _joining = self.queue.joining.lock().await;
         let Some(turn) = self.turn().active.clone() else {
             return;
@@ -120,8 +122,11 @@ impl LoadedSession {
             if let Err(error) = self.offer(&message, &turn).await {
                 // It waits for the turn to take steers again, or to end.
                 tracing::debug!(session = %self.id, %error, "a queued message did not join the turn");
-                self.queue.joins(&message.turn, None);
-                return;
+                if error.error_code() == Some(ErrorCode::NotSteerable) {
+                    self.queue.joins(&message.turn, None);
+                    return;
+                }
+                self.queue.joins(&message.turn, Some(Joining::Refused));
             }
         }
     }
@@ -263,6 +268,7 @@ impl LoadedSession {
             let message = state.messages[state.position(read)?].clone();
             match state.joins.get(read)? {
                 Joining::Shown => return Some(message),
+                Joining::Refused => return None,
                 Joining::Offered(tally) | Joining::Staged(_, tally) => (message, Arc::clone(tally)),
             }
         };

@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 use rho_protocol::{ErrorCode, RpcError, SessionPromptAnswer};
 use rho_sdk::SessionId;
 
-use super::{busy, Message, Owner, Place, Queue};
+use super::{busy, Message, Owner, Queue};
 use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
 use crate::{
     app::{
@@ -28,6 +28,9 @@ impl Sessions {
         limit: Option<&SessionLimit>,
     ) -> Result<SessionPromptAnswer, RpcError> {
         let id = parse_session(target)?;
+        let command = message.content.iter().any(|block| {
+            matches!(block, rho_protocol::ContentBlock::Text { text } if may_be_command(text))
+        });
         let answer = queued(message.turn.clone(), /*sent_again*/ false);
         loop {
             let loaded = self.loaded().get(&id).cloned();
@@ -48,24 +51,13 @@ impl Sessions {
                 if self.work_waits_to_begin(&session) {
                     return Err(busy());
                 }
-                if turn.active.is_some() && turn.kind == TurnKind::Prompt {
-                    let command = message.content.iter().any(|block| {
-                        matches!(block, rho_protocol::ContentBlock::Text { text } if may_be_command(text))
-                    });
-                    if command || message.prompter().and_then(|sender| sender.local()) == Some(&id)
-                    {
-                        return Err(busy());
-                    }
-
-                    // Never pass a message waiting to start its own turn.
-                    message.steers = session.queue.lock().waiting().all(|earlier| earlier.steers);
+                let running = turn.active.is_some() && turn.kind == TurnKind::Prompt;
+                let from = message.prompter().and_then(|sender| sender.local());
+                if running && (command || from == Some(&id)) {
+                    return Err(busy());
                 }
                 // Reserve each unread reply until the turn charges it on read.
-                if let Some(hop) = message
-                    .prompter()
-                    .and_then(|sender| sender.local())
-                    .and_then(|from| self.hop(from, &session))
-                {
+                if let Some(hop) = from.and_then(|from| self.hop(from, &session)) {
                     let waiting = session
                         .queue
                         .lock()
@@ -74,15 +66,18 @@ impl Sessions {
                         .count();
                     hop.check(&self.jobs, waiting)?;
                 }
+                message.steers = !command && session.queue.can_join();
                 let steers = message.steers;
-                session
-                    .queue_message(&Arc::new(message))
-                    .map_err(save_error)?;
+                let message = Arc::new(message);
+                session.queue_message(&message).map_err(save_error)?;
+                if limit.is_some() && message.prompter().is_none() {
+                    self.person_wrote_in(&id);
+                }
                 drop(turn);
                 if steers {
                     self.jobs.wait_saved(&session.job);
                 }
-                session.look_at_queue();
+                self.go_on_interrupted(&session);
                 return Ok(answer);
             }
             let workspace = saved_workspace(&id).await?;
@@ -109,19 +104,17 @@ impl Sessions {
             if let Some(turn) = queue.waits_with(&message.key) {
                 return Ok(queued(turn, /*sent_again*/ true));
             }
-            let open = queue.is_empty();
+            let open = !queue.runs_on() || self.restart_resumes.waits(&id);
+            message.steers = !command && queue.can_join();
             let message = Arc::new(message);
-            queue.add(&message, Place::Last).map_err(save_error)?;
+            queue.add(&message).map_err(save_error)?;
+            if limit.is_some() && message.prompter().is_none() {
+                self.person_wrote_in(&id);
+            }
             drop(loaded);
+            queue.await_read(&id, &message);
             if open {
                 queue.open_for_prompt(id, with);
-            } else if let Some(sender) = message.prompter().filter(|_| message.owed) {
-                let state = queue.lock();
-                if state.held {
-                    let problem = state.problem.clone();
-                    drop(state);
-                    self.tell_held_sender(&id, sender, problem.as_deref());
-                }
             }
             return Ok(answer);
         }
@@ -133,7 +126,7 @@ impl Sessions {
             .iter()
             .filter(|(_, queue)| {
                 let state = queue.lock();
-                !state.held
+                (!state.held || state.before_held != 0)
                     && state
                         .waiting()
                         .any(|message| message.owner != Owner::Person)
@@ -144,6 +137,11 @@ impl Sessions {
 }
 
 impl Queue {
+    /// Do not pass an earlier message that needs its own turn.
+    fn can_join(&self) -> bool {
+        self.lock().waiting().all(|earlier| earlier.steers)
+    }
+
     fn open_for_prompt(self: Arc<Self>, id: SessionId, with: OpenWith) {
         let Some(sessions) = self.sessions.upgrade() else {
             return;
@@ -153,7 +151,7 @@ impl Queue {
             match sessions.session(&target, &with, FirstTurn::Prompt).await {
                 Ok(opened) => {
                     opened.release_wake_for_prompt();
-                    opened.look_at_queue();
+                    sessions.go_on_interrupted(&opened);
                 }
                 Err(error) if error.error_code() == Some(ErrorCode::DaemonStopping) => {}
                 Err(error) => {

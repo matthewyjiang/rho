@@ -324,7 +324,7 @@ impl Sessions {
                         let by_owner =
                             limit.is_some() && message.prompter().is_none() && !is_for_bot;
                         if new && (by_owner || prompted_by == PromptedBy::Person) {
-                            self.person_wrote_in(session);
+                            self.person_wrote_in(&session.id);
                         }
                         Ok(entered)
                     },

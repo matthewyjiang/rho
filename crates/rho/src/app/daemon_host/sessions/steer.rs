@@ -154,6 +154,8 @@ impl Sessions {
             cap: query.max_permission_mode.map(ModeCap::from_wire),
             by_person,
         };
+        // A direct steer must not overtake an earlier saved steer.
+        session.join_one_by_one().await;
         let Staged {
             steer: response,
             turn,
@@ -178,7 +180,7 @@ impl Sessions {
             self.triggers.spoke(by, &query.params.session);
         }
         if by_owner {
-            self.person_wrote_in(&session);
+            self.person_wrote_in(&session.id);
         }
         if let Some((mut keys, digest)) = keyed {
             keys.insert(digest.clone(), response.id.clone());

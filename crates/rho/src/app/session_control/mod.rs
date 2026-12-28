@@ -534,7 +534,12 @@ impl SessionControl {
                 ))
             })?;
         }
-        let expecting = Expecting::new(caller, at, reached);
+        // Only a dedicated turn owes a notice. Several queued messages
+        // can join the same turn, which sends at most one.
+        let expecting = match delivery {
+            prompt::Delivery::Start => Expecting::new(caller, at, reached),
+            prompt::Delivery::QueueLocal(_) | prompt::Delivery::QueuePeer => None,
+        };
         let environment = reached.environment_for(caller);
         let mut query = SessionPromptQuery::from(SessionPromptParams {
             author: rho_protocol::PromptAuthor::Person,

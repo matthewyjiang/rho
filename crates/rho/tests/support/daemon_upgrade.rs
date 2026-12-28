@@ -594,7 +594,8 @@ async fn a_replaced_daemon_tells_its_clients_and_exits() {
 // turn runs with no limit, so it never continues a turn of a session opened
 // to take no daemon turns, as `rho run --detach` opens one, nor a turn that
 // had a time limit: such a session stays interrupted when the same client
-// attaches.
+// attaches. If an agent prompts another interrupted session before its
+// client returns, that prompt must run without waiting for an attach.
 // Owner: daemon restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again() {
@@ -609,6 +610,9 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
     let session = sandbox
         .new_session_with_setup(&client, taking_turns())
         .await;
+    let worker = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
     let detached = sandbox.new_session(&client).await;
     let limited = sandbox
         .new_session_with_setup(&client, taking_turns())
@@ -618,6 +622,7 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
     let attached = attach(&sandbox, &follower, &session, None).await;
     let blocked = blocked_on("never.fifo");
     sandbox.prompt_tool_call(&client, &session, &blocked).await;
+    sandbox.prompt_tool_call(&client, &worker, &blocked).await;
     sandbox.prompt_tool_call(&client, &detached, &blocked).await;
     sandbox
         .prompt_tool_call_limited(&client, &limited, &blocked, 600_000)
@@ -638,6 +643,26 @@ async fn restart_continues_the_interrupted_turn_once_its_client_attaches_again()
         let reattached = attach_with(&sandbox, &other, kept_session, None, taking_turns()).await;
         kept.push(reattached.state);
     }
+    // Observe the worker's command without opening its session: attaching
+    // would unblock the very turn we're testing.
+    assert_eq!(
+        settled_job(&sandbox, &other, &worker).await.state,
+        JobState::Interrupted
+    );
+    let agent = sandbox.new_session(&other).await;
+    let command = json!({"id": "bash", "name": "bash", "arguments": {"command": "touch prompted"}});
+    let prompt = json!({
+        "id": "sessions", "name": "sessions",
+        "arguments": {"action": "prompt", "session": worker, "prompt": command.to_string()},
+    });
+    sandbox.prompt_tool_call(&other, &agent, &prompt).await;
+    sandbox
+        .poll_until(
+            "the worker to run the agent's prompt without a client",
+            async || sandbox.workspace.join("prompted").exists().then_some(()),
+        )
+        .await;
+
     let after = cursor(&attached, &heard);
     let reattached = attach_with(&sandbox, &follower, &session, after, taking_turns()).await;
     let followed = until_state(&mut notifications, JobState::Completed).await;
