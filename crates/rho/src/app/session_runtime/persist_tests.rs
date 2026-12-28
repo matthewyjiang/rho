@@ -22,7 +22,10 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     permission::PermissionMode,
     session::{settled_turn::TurnEnd, tree::SessionTree},
-    tools::sdk_registry::{AppToolSet, ToolSetOptions},
+    tools::{
+        sdk_registry::{AppToolSet, ToolSetOptions},
+        todo::restated_for_tests,
+    },
 };
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
@@ -33,8 +36,8 @@ fn shown(stored: &StoredSession) -> Vec<Message> {
     SessionTree::load(stored.path())
         .unwrap()
         .nodes_in_storage_order()
-        .flat_map(|node| node.display_messages())
-        .map(|row| row.message.clone())
+        .flat_map(|node| node.shown_rows())
+        .map(|(_, row)| row.message.clone())
         .collect()
 }
 
@@ -211,6 +214,63 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
             (rows, keys.into_iter().collect())
         );
         display.mark_written(pending);
+    }
+}
+
+// Covers: a compaction's checklist restatement, which only the model reads, is
+// saved as a row someone sees, or keeps a step save from the rows after it;
+// or the keys, or where the next save begins, go wrong past it, also when the
+// next compaction moves it. A steer with its text still shows.
+// Owner: session runtime turn persistence
+#[test]
+fn a_checklist_restatement_is_no_row_of_a_turn() {
+    let reply = |text: &str| {
+        Message::assistant(AssistantMessage::from_content(vec![ContentBlock::Text(
+            text.into(),
+        )]))
+    };
+    let input = Message::user_text("input");
+    let summary = Message::user_text("summary");
+    let (first, second) = (restated_for_tests("first"), restated_for_tests("second"));
+    let steer = restated_for_tests("pasted");
+    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    display.steered.push(Steered {
+        model: steer.clone(),
+        shown: steer.clone(),
+        origin: None,
+    });
+    let names = display.turn_keys.clone();
+
+    let mut history = vec![input.clone(), reply("a"), first.clone()];
+    for (then, rows, keys) in [
+        (
+            vec![input.clone(), reply("a"), first.clone(), reply("b")],
+            vec![input, reply("a")],
+            vec![(1, names.reply(1))],
+        ),
+        (
+            vec![summary.clone(), reply("b"), second.clone()],
+            vec![reply("b")],
+            vec![(0, names.reply(2))],
+        ),
+        (
+            vec![summary, reply("b"), second, reply("c"), steer.clone()],
+            Vec::new(),
+            Vec::new(),
+        ),
+        (
+            Vec::new(),
+            vec![reply("c"), steer],
+            vec![(0, names.reply(3)), (1, names.steer(1))],
+        ),
+    ] {
+        let pending = display.pending_rows(&history, SaveScope::Step);
+        assert_eq!(
+            (pending.rows.clone(), pending.marks.keys.clone()),
+            (rows, keys)
+        );
+        display.mark_written(pending);
+        history = then;
     }
 }
 

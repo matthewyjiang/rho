@@ -433,6 +433,9 @@ struct IndexedFile {
     /// The transcript stamp `agent_starter` was read at, if it was.
     agent_starter_read_at: Option<FileStamp>,
     message_count: i64,
+    /// Whether the row's last user message may be a checklist restatement, as
+    /// an older Rho took one for a message.
+    may_end_in_restatement: bool,
 }
 
 impl IndexedFile {
@@ -457,6 +460,7 @@ impl IndexedFile {
             && self.file_mtime == file_mtime
             && self.added_dirs_read_at == Some(FileStamp(file_size, file_mtime))
             && self.agent_starter_read_at == Some(FileStamp(file_size, file_mtime))
+            && !self.may_end_in_restatement
     }
 }
 
@@ -528,6 +532,10 @@ struct StampedAgentStarter {
     /// Whether it read the runtime the header names, likewise.
     #[serde(default)]
     reads_runtime: bool,
+    /// Whether it knew a checklist restatement from a person's message, so
+    /// that a last user message that reads as one is a person's.
+    #[serde(default)]
+    knows_restatements: bool,
 }
 
 impl StampedAgentStarter {
@@ -539,6 +547,7 @@ impl StampedAgentStarter {
             runs_on: record.summary.runs_on,
             reads_handoff: true,
             reads_runtime: true,
+            knows_restatements: true,
         }
     }
 
@@ -561,13 +570,16 @@ impl StampedAgentStarter {
     }
 }
 
-/// The stamp the `agent_starter` `column` of the row of a file of
-/// `format_version` is current at, if it is.
-fn agent_starter_read_at(column: Option<String>, format_version: u32) -> Option<FileStamp> {
-    StampedAgentStarter::decode(column)?.current_at(format_version)
-}
-
 fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey, IndexedFile)> {
+    let stamped = StampedAgentStarter::decode(row.get(7)?);
+    let reads_as_restatement = row
+        .get_ref(10)?
+        .as_str_or_null()?
+        .is_some_and(crate::tools::todo::reads_as_restatement);
+    let knows_restatements = stamped
+        .as_ref()
+        .is_some_and(|stamped| stamped.knows_restatements);
+    let format_version = row.get(8)?;
     Ok((
         (row.get(0)?, row.get(1)?),
         IndexedFile {
@@ -576,8 +588,9 @@ fn indexed_file_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(IndexKey,
             file_size: row.get(4)?,
             file_mtime: row.get(5)?,
             added_dirs_read_at: StampedDirs::decode(row.get(6)?).map(|dirs| dirs.read_at),
-            agent_starter_read_at: agent_starter_read_at(row.get(7)?, row.get(8)?),
+            agent_starter_read_at: stamped.and_then(|stamped| stamped.current_at(format_version)),
             message_count: row.get(9)?,
+            may_end_in_restatement: reads_as_restatement && !knows_restatements,
         },
     ))
 }
@@ -591,7 +604,8 @@ fn indexed_file(
     connection
         .prepare_cached(
             "select workspace_key, id, cwd, path, file_size, file_mtime,
-                    added_dirs, agent_starter, effective_format_version, message_count
+                    added_dirs, agent_starter, effective_format_version, message_count,
+                    last_user_message
              from sessions where workspace_key = ?1 and id = ?2",
         )?
         .query_row(params![workspace_key, id], indexed_file_from_row)

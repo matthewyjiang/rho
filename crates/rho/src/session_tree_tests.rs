@@ -80,7 +80,7 @@ fn v4_nodes_restore_declared_parent_and_support_branching() {
     let root_node = tree.node(&root_id).unwrap();
     assert_eq!(root_node.kind(), SessionNodeKind::Commit);
     assert!(!root_node.timestamp().is_empty());
-    assert_eq!(root_node.display_messages().len(), 1);
+    assert_eq!(root_node.shown_rows().count(), 1);
     assert_eq!(tree.active_state().unwrap().model, right.history());
     assert_eq!(
         summarize_session_file(session.path(), cwd.path())

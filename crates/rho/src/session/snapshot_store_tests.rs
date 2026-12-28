@@ -700,3 +700,85 @@ fn external_file_growth_is_visible_on_next_save() {
         "cached tree ignored external growth: {error:#}"
     );
 }
+
+// Covers: a checklist restatement Rho 3.36 saved as a display row shows in a
+// replay, an export or search, or as a prompt in the session tree or the
+// session's list row; the rows around it lose their places, which name them to
+// clients; or a message someone sent with that text goes with it.
+// Owner: session persistence
+#[test]
+fn a_saved_checklist_restatement_is_shown_nowhere() -> anyhow::Result<()> {
+    let (root, cwd, session) = create_session();
+    let restated = crate::tools::todo::restated_for_tests("task");
+    let prompt = Message::user_text("prompt");
+    session.save_snapshot(
+        &snapshot(&session, 1, vec![prompt.clone()]),
+        std::slice::from_ref(&prompt),
+    )?;
+    let rows = [
+        restated.clone(),
+        Message::assistant_text("reply"),
+        restated.clone(),
+    ];
+    let marks = DisplayMarks {
+        keys: DisplayKeys::from([(2, MessageKey::new("steer"))]),
+        ..DisplayMarks::default()
+    };
+    let compacted = CompactionState::from_parts(1, 1, Some(Revision::from_u64(2)));
+    let mut history = vec![prompt.clone()];
+    history.extend(rows.clone());
+    session.save_turn(
+        &compacted_snapshot(&session, 2, history.clone(), compacted.clone()),
+        &rows,
+        marks,
+        TurnSave::Step.into(),
+    )?;
+    history.push(restated.clone());
+    session.save_turn(
+        &compacted_snapshot(&session, 3, history, compacted),
+        std::slice::from_ref(&restated),
+        DisplayMarks::default(),
+        TurnMark::settling(TurnSave::Step, TurnEnd::Completed.into()),
+    )?;
+
+    let tree = SessionTree::load(session.path())?;
+    let shown = active_display_from_tree(&tree)?;
+    let evidence = search_evidence::extract(&shown, vec![None; shown.len()]);
+    // The last is the compaction's own row, after the three saved with it.
+    assert_eq!(
+        shown
+            .iter()
+            .map(|row| row.origin.as_ref().unwrap().row)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2, 3]
+    );
+    let kept = [&prompt, &rows[1], &restated];
+    assert_eq!(
+        shown
+            .iter()
+            .take(3)
+            .map(|row| &row.message)
+            .collect::<Vec<_>>(),
+        kept
+    );
+    assert_eq!(evidence.len(), 3);
+    let exported = Session::export_by_id_in_root(root.path(), cwd.path(), session.id())?;
+    assert_eq!(
+        exported
+            .messages
+            .iter()
+            .take(3)
+            .map(|row| &row.message)
+            .collect::<Vec<_>>(),
+        kept
+    );
+    assert_eq!(
+        tree.state_for(tree.active_leaf_id().unwrap())?
+            .display
+            .len(),
+        3
+    );
+    // The last node shows no prompt of its own, so it has no row of its own.
+    assert_eq!(tree.turn_items()?.len(), 2);
+    Ok(())
+}
