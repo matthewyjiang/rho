@@ -45,11 +45,17 @@ pub(super) async fn run(asked: &[String], yes: bool) -> anyhow::Result<()> {
             .contains(&DaemonFeature::WorktreeDelete),
         "the rho daemon is older than this rho and can't delete worktrees; run `rho daemon restart` once its jobs finish, then try again"
     );
+    let cwd = std::env::current_dir().ok();
+    let mut list = WorktreeListParams::new(/*measure*/ false);
+    let names = asked.iter().filter_map(|asked| {
+        let path = path_of(asked, cwd.as_deref());
+        Some(path.file_name()?.to_str()?.to_owned())
+    });
+    list.names = Some(names.collect());
     let folders = client
-        .request::<methods::WorktreeList>(&WorktreeListParams::new(/*measure*/ false))
+        .request::<methods::WorktreeList>(&list)
         .await?
         .folders;
-    let cwd = std::env::current_dir().ok();
     let mut picked: Vec<WorktreeFolder> = Vec::new();
     for asked in asked {
         let folder = find(asked, cwd.as_deref(), &folders)
@@ -207,13 +213,17 @@ fn find<'a>(
     if let Some(folder) = folders.iter().find(|folder| folder.name == asked) {
         return Some(folder);
     }
-    let path = match cwd {
-        Some(cwd) => cwd.join(asked),
-        None => PathBuf::from(asked),
-    };
+    let path = path_of(asked, cwd);
     let parent = crate::paths::canonicalize(path.parent()?).ok()?;
     let path = parent.join(path.file_name()?);
     folders.iter().find(|folder| folder.path == path)
+}
+
+fn path_of(asked: &str, cwd: Option<&Path>) -> PathBuf {
+    match cwd {
+        Some(cwd) => cwd.join(asked),
+        None => PathBuf::from(asked),
+    }
 }
 
 /// What the sessions of `folders` are called.

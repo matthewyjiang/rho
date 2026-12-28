@@ -34115,6 +34115,16 @@
         "measure": {
           "description": "Also measure the space each folder takes ([`WorktreeFolder::bytes`]),\nwhich walks every file in it.",
           "type": "boolean"
+        },
+        "names": {
+          "description": "Check and list only the folders of these names\n([`WorktreeFolder::name`]); absent, every one. A daemon that doesn't\nknow this lists every one.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -34123,7 +34133,7 @@
       "description": "Result of [`WORKTREE_LIST`].",
       "properties": {
         "folders": {
-          "description": "Every folder directly in the daemon's worktree directory, by name.",
+          "description": "Every folder directly in the daemon's worktree directory, or those of\n[`WorktreeListParams::names`] that are there, by name.",
           "items": {
             "$ref": "#/$defs/WorktreeFolder"
           },

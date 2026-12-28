@@ -174,12 +174,20 @@ pub struct WorktreeListParams {
     /// which walks every file in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub measure: bool,
+    /// Check and list only the folders of these names
+    /// ([`WorktreeFolder::name`]); absent, every one. A daemon that doesn't
+    /// know this lists every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<Vec<String>>,
 }
 
 impl WorktreeListParams {
-    /// Builds it from each of its fields.
+    /// Asks for every folder.
     pub fn new(measure: bool) -> Self {
-        Self { measure }
+        Self {
+            measure,
+            names: None,
+        }
     }
 }
 
@@ -187,7 +195,8 @@ impl WorktreeListParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct WorktreeListResponse {
-    /// Every folder directly in the daemon's worktree directory, by name.
+    /// Every folder directly in the daemon's worktree directory, or those of
+    /// [`WorktreeListParams::names`] that are there, by name.
     pub folders: Vec<WorktreeFolder>,
 }
 

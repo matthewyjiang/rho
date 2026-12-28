@@ -679,6 +679,54 @@ async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
     );
 }
 
+// Covers: `rho worktrees delete` has git look at the worktree named and at no
+// other, however many there are.
+// Owner: deleting worktrees through `rho worktrees delete`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_worktree_checks_no_other() {
+    let sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let worktrees = sandbox.isolated.rho_home().join("worktrees");
+    for name in ["named", "other"] {
+        let path = worktrees.join(name);
+        let add = ["worktree", "add", "--quiet", path.to_str().unwrap()];
+        git(&sandbox.workspace, &add);
+    }
+    // The daemon's git notes where and with what it runs.
+    let bin = sandbox.workspace.parent().unwrap().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let (noted, path) = (bin.join("noted"), std::env::var("PATH").unwrap());
+    let noting = format!(
+        "#!/bin/sh\necho \"$PWD $*\" >> '{}'\nPATH='{path}'\nexport PATH\nexec git \"$@\"\n",
+        noted.display()
+    );
+    rho_tui_pty::write_program(&bin.join("git"), &noting);
+    let mut daemon = sandbox.rho("fixed");
+    daemon.env("PATH", format!("{}:{path}", bin.display()));
+    let _daemon = sandbox.spawn_daemon(daemon, &[]).await;
+
+    let deleted = sandbox
+        .rho("fixed")
+        .args(["worktrees", "delete", "named", "--yes"])
+        .output()
+        .unwrap();
+
+    let noted = std::fs::read_to_string(noted).unwrap();
+    let looked_at = |name: &str| noted.contains(&format!("/worktrees/{name}"));
+    assert_eq!(
+        (
+            deleted.status.code(),
+            worktrees.join("named").exists(),
+            looked_at("named"),
+            looked_at("other"),
+        ),
+        (Some(0), false, true, false),
+        "stderr: {}\ngit:\n{noted}",
+        String::from_utf8_lossy(&deleted.stderr)
+    );
+}
+
 // Covers: an agent's connection, as `rho mcp serve` opens, neither lists
 // the worktrees nor deletes one, even with what a person's list gave.
 // Owner: daemon capabilities (`rho/worktree/list`, `rho/worktree/delete`).

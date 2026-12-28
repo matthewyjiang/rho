@@ -300,7 +300,9 @@ impl Machine {
 impl rho_protocol::WorktreeService for Machine {
     async fn list(&self, params: WorktreeListParams) -> Result<WorktreeListResponse, RpcError> {
         let sessions = self.sessions()?;
-        let folders = sessions.list_worktree_folders(params.measure).await?;
+        let WorktreeListParams { measure, names, .. } = params;
+        let names = names.as_deref();
+        let folders = sessions.list_worktree_folders(measure, names).await?;
         Ok(WorktreeListResponse::new(folders))
     }
 

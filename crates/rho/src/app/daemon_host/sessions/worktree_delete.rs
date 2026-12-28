@@ -33,6 +33,7 @@
 //! 5 it only deletes the files left.
 
 use std::{
+    ffi::OsStr,
     io,
     path::{Component, Path, PathBuf},
     sync::PoisonError,
@@ -132,14 +133,20 @@ enum Unforgotten {
 pub(super) type AtStep = std::sync::Mutex<Option<Box<dyn Fn(Step) + Send>>>;
 
 impl Sessions {
-    /// Every folder in the worktree directory, by name, with what deleting
-    /// it loses, and, when asked to `measure`, its size. Refused once the
+    /// Every folder in the worktree directory, or only those of `names`, by
+    /// name, with what deleting it loses, and, when asked to `measure`, its
+    /// size. Refused once the
     /// daemon stops: the checks remove nothing, and those of hundreds of
     /// folders would hold up its stop.
     pub(in crate::app::daemon_host) async fn list_worktree_folders(
         &self,
         measure: bool,
+        names: Option<&[String]>,
     ) -> Result<Vec<WorktreeFolder>, RpcError> {
+        let wanted = |name: &OsStr| match names {
+            Some(names) => names.iter().any(|asked| name == &**asked),
+            None => true,
+        };
         let failed = |error: io::Error| {
             RpcError::new(
                 ErrorCode::InternalError,
@@ -152,7 +159,10 @@ impl Sessions {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(&root).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            if entry.file_type().map_err(failed)?.is_dir() && !Aside::is(&entry.path()) {
+            if wanted(&entry.file_name())
+                && entry.file_type().map_err(failed)?.is_dir()
+                && !Aside::is(&entry.path())
+            {
                 names.push(entry.file_name());
             }
         }

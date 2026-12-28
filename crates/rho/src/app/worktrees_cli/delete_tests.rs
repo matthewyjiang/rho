@@ -121,7 +121,8 @@ fn a_loss_this_rho_does_not_know_keeps_the_folder() {
 
 // Covers: a worktree is found by name, by absolute path, and by a path from
 // the current directory, and nothing inside or outside the listed folders,
-// nor a symlink to one, stands for it.
+// nor a symlink to one, stands for it. Another folder listed first, as an
+// older daemon lists all, is never taken for it.
 // Owner: `rho worktrees delete` (which folder an argument names).
 #[test]
 fn an_argument_names_only_a_folder_itself() {
@@ -129,16 +130,20 @@ fn an_argument_names_only_a_folder_itself() {
     let root = crate::paths::canonicalize(home.path()).unwrap();
     let path = root.join("kept");
     std::fs::create_dir(&path).unwrap();
-    let folders = [WorktreeFolder::new(
-        "kept".to_owned(),
-        path.clone(),
-        WorktreeContents::Leftover,
-        WorktreeDeletion::Refused {
-            why: WorktreeRefusal::InUse,
-        },
-    )];
+    let folders = ["another", "kept"].map(|name| {
+        WorktreeFolder::new(
+            name.to_owned(),
+            root.join(name),
+            WorktreeContents::Leftover,
+            WorktreeDeletion::Refused {
+                why: WorktreeRefusal::InUse,
+            },
+        )
+    });
     let elsewhere = TempDir::new().unwrap();
-    let named = |asked: &str, cwd: &Path| find(asked, Some(cwd), &folders).is_some();
+    let named = |asked: &str, cwd: &Path| {
+        find(asked, Some(cwd), &folders).is_some_and(|folder| folder.name == "kept")
+    };
     let inside = path.join("src");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&path, elsewhere.path().join("link")).unwrap();
