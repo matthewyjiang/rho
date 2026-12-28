@@ -68,6 +68,10 @@ impl JobRegistry {
             let Some(record) = jobs.get_mut(&id) else {
                 continue;
             };
+            // Work of it that was cut off no longer holds back who started it.
+            if let Some(parent) = &record.parent {
+                self.work_moved(parent);
+            }
             if !has_worktree(record) && self.store.remove(&id).is_ok() {
                 jobs.remove(&id);
                 continue;

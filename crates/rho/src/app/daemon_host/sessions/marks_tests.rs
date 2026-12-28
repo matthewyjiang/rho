@@ -723,6 +723,7 @@ fn end_a_turn(jobs: &JobRegistry, id: &JobId, left: Left) -> u64 {
 // Covers: a session that is not loaded and turns done, as once a lookup of its
 // branches succeeds, has those who follow the jobs list the sessions again.
 // Otherwise their lists show it active until something else makes them list.
+// Work it started that moves on while it stays done tells nobody.
 // Owner: daemon session marks.
 #[tokio::test]
 async fn a_session_not_loaded_that_turns_done_has_the_list_read_again() {
@@ -731,7 +732,7 @@ async fn a_session_not_loaded_that_turns_done_has_the_list_read_again() {
     let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
     let children = RemoteChildren::load(home.path());
     sessions.list_remote_children(children.clone());
-    let told = children.changes();
+    let mut told = children.changes();
     let job = JobRecord::new_session(JobId::generate(), "/work".into(), SessionId::new());
     let id = job.id.clone();
     sessions.jobs.register(job).unwrap();
@@ -744,6 +745,10 @@ async fn a_session_not_loaded_that_turns_done_has_the_list_read_again() {
     sessions.jobs.branches_read(&id, ended);
     assert!(futures_util::poll!(telling.as_mut()).is_pending());
     assert!(told.has_changed().unwrap());
+    told.mark_unchanged();
+    sessions.jobs.work_moved(&id);
+    assert!(futures_util::poll!(telling.as_mut()).is_pending());
+    assert!(!told.has_changed().unwrap(), "it was done already");
 }
 
 // Covers: a background command a restart took keeps a session active that

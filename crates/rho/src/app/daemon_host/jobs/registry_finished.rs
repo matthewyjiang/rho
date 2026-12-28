@@ -10,7 +10,9 @@ use tokio::sync::mpsc;
 
 use super::JobRegistry;
 use crate::app::{
-    daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, JobSubject, TurnEnd},
+    daemon_host::jobs::{
+        unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, Presence, TurnEnd,
+    },
     pull_requests::Standing,
 };
 
@@ -65,9 +67,11 @@ pub(in crate::app::daemon_host) struct Work {
     /// Whether something of the session waits: a question, a surface or a
     /// message.
     pub(in crate::app::daemon_host) waits: bool,
-    /// Whether work it started is in progress, or was cut off by a daemon's end
-    /// with no turn of the session since, which would have dealt with it.
+    /// Whether work it started is in progress.
     pub(in crate::app::daemon_host) started_runs: bool,
+    /// When a daemon's end last cut off work it started, with no turn of the
+    /// session since, which would have dealt with it.
+    cut_off_at: Option<u64>,
 }
 
 impl WorkFacts {
@@ -100,34 +104,41 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
 }
 
 impl JobRecord {
-    /// Whether job `started`, which this one started and a daemon's end cut
-    /// off, was cut off since this one's last turn ended.
-    pub(super) fn has_yet_to_hear_of(&self, started: &JobRecord) -> bool {
-        let ended = self.seen.turn_ended_at_ms;
-        ended.is_some_and(|ended| started.updated_at >= ended / 1000)
+    /// When a daemon's end cut off job `started`, which this one started, if it
+    /// did since this one's last turn ended and that job was not deleted.
+    pub(super) fn yet_to_hear_of(&self, started: &JobRecord) -> Option<u64> {
+        let cut_off = started.state == JobState::Ended(TurnEnd::Interrupted)
+            && started.presence != Presence::Deleted;
+        let ended = self.seen.turn_ended_at_ms.filter(|_| cut_off)?;
+        // The end of the second the job keeps.
+        (started.updated_at >= ended / 1000).then_some(started.updated_at * 1000 + 999)
     }
 }
 
 impl Work {
-    pub(super) fn of(record: &JobRecord, started_runs: bool) -> Self {
+    pub(super) fn of(record: &JobRecord, started_runs: bool, cut_off_at: Option<u64>) -> Self {
         Self {
             facts: record.work,
             turn_under_way: record.state.in_progress(),
             waits: !record.questions.is_empty() || record.waiting.wire().is_some(),
             started_runs,
+            cut_off_at,
         }
     }
 
     /// When the session's work was over, in unix milliseconds; `None` while it
     /// is not. It is over once its linked pull requests all merged with nothing
-    /// it started still running, or once it reported so with none left
-    /// unmerged, and nothing running that a later turn, which reported nothing,
-    /// may have started; never while something of it waits. A person who wrote
+    /// it started still running or cut off after, or once it reported so with
+    /// none left unmerged, and nothing running or cut off that a later turn,
+    /// which reported nothing, may have started; never while something of it waits. A person who wrote
     /// since, a turn that failed or was cut short since with none completed
     /// after, or one that asked for something makes it active again.
     pub(in crate::app::daemon_host) fn finished_at(&self, links: Standing) -> Option<u64> {
-        let merged = links.all_merged_at.filter(|_| !self.started_runs);
-        let begun_since = self.started_runs && self.facts.silent_at.is_some();
+        let merged = links
+            .all_merged_at
+            .filter(|merged| !self.started_runs && self.cut_off_at < Some(*merged));
+        let begun = self.started_runs || self.cut_off_at.is_some();
+        let begun_since = begun && self.facts.silent_at.is_some();
         let reported = self.facts.reported_at;
         let reported = reported.filter(|_| !links.unmerged && !begun_since);
         let at = merged.max(reported)?;
@@ -179,23 +190,24 @@ impl JobRegistry {
         work.unread_at
     }
 
-    /// Whether the work of the session job `id` runs the turns of may be over,
-    /// its linked pull requests standing as `standings` says. Looks at that
-    /// job alone: what the session started could only keep its work open.
+    /// The session job `id` runs the turns of, and whether its work may be
+    /// over, its linked pull requests standing as `standings` says. Looks at
+    /// that job alone: what the session started could only keep its work open.
     pub(in crate::app::daemon_host) fn may_be_over(
         &self,
         id: &JobId,
         standings: &HashMap<SessionId, Standing>,
-    ) -> bool {
+    ) -> Option<(SessionId, bool)> {
         let jobs = self.lock();
-        let Some((record, JobSubject::Session { session })) =
-            jobs.get(id).map(|record| (record, &record.subject))
-        else {
-            return false;
+        let record = jobs.get(id)?;
+        let JobSubject::Session { session } = &record.subject else {
+            return None;
         };
         let links = standings.get(session).copied().unwrap_or_default();
-        let work = Work::of(record, /*started_runs*/ false);
-        work.finished_at(links).is_some()
+        let work = Work::of(
+            record, /*started_runs*/ false, /*cut_off_at*/ None,
+        );
+        Some((session.clone(), work.finished_at(links).is_some()))
     }
 
     /// Whether the forge has yet to answer for the branches of job `id`'s
