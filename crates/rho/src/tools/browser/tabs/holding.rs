@@ -156,7 +156,9 @@ async fn asked<T>(
 ) -> Result<T, Place> {
     match tokio::time::timeout(limit, answer).await {
         Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(CdpError::AnotherDocument | CdpError::Detached { .. })) => Err(Place::Page),
+        Ok(Err(
+            CdpError::AnotherDocument | CdpError::Detached { .. } | CdpError::Crashed { .. },
+        )) => Err(Place::Page),
         Ok(Err(_)) | Err(_) => Err(Place::Unknown),
     }
 }
@@ -356,7 +358,7 @@ impl OpenTab {
         let held = &mut self.holding.presses;
         for press in held.iter_mut() {
             press.moved |= press.at != at;
-            press.met_isolated |= tab.may_have_isolated_frames();
+            press.met_isolated |= tab.has_isolated_frames();
         }
         // The first press has the drag, whichever button goes up.
         let dragged = held.first().map(|first| first.button);
@@ -484,7 +486,7 @@ impl OpenTab {
 
     /// `button`, about to be pressed `at` a place in the viewport.
     async fn pressed(&self, button: MouseButton, at: (f64, f64)) -> Press {
-        let began = if self.tab().may_have_isolated_frames() {
+        let began = if self.tab().has_isolated_frames() {
             let found = tokio::time::timeout(END_LIMIT, self.tab().frame_at(at.0, at.1)).await;
             match found {
                 Ok(Ok(path)) => Began::In(path),
@@ -512,7 +514,7 @@ impl OpenTab {
             began,
             drag: Drag::Near,
             moved: false,
-            met_isolated: self.tab().may_have_isolated_frames(),
+            met_isolated: self.tab().has_isolated_frames(),
         }
     }
 

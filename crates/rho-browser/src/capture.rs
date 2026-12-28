@@ -18,7 +18,7 @@
 use crate::cdp::log::EnableConsole;
 use crate::cdp::network::{self, GetRequestPostData, GetResponseBody, PostData, ResponseBody};
 use crate::cdp::page::{
-    self, AddScriptToEvaluateOnNewDocument, DialogKind, FrameNavigated, HandleJavaScriptDialog,
+    self, AddScriptToEvaluateOnNewDocument, DialogKind, HandleJavaScriptDialog,
     JavascriptDialogOpening,
 };
 use crate::cdp::runtime::{self, ExceptionThrown, RunIfWaitingForDebugger};
@@ -27,14 +27,13 @@ use crate::cdp::{FrameId, SessionId, TargetId};
 use crate::connection::Answered;
 use crate::{CdpError, Connection, Event, PageSession, StreamEnd};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::task::{JoinError, JoinSet};
 
 use console::Report;
 pub use console::{Console, Entry, Level, Place, Source, CONSOLE_BYTES};
-use isolation::PageSite;
 pub use requests::{
     Failure, Frame, Gap, Header, Network, Request, RequestId, NETWORK_BYTES, SOCKET_BYTES,
 };
@@ -45,7 +44,6 @@ pub(crate) use under_way::UnderWay;
 pub use under_way::{OpenRequest, Resource};
 
 mod console;
-mod isolation;
 mod requests;
 mod restart;
 mod store;
@@ -81,8 +79,6 @@ pub struct Capture {
     sessions: Arc<Mutex<HashMap<SessionId, TabCapture>>>,
     /// The tabs whose dialogs a [`Tab`](crate::tab::Tab) answers.
     answered: Arc<Mutex<HashSet<TargetId>>>,
-    /// The warning that the browser does not keep sites apart.
-    shares_warned: Arc<Once>,
 }
 
 impl std::fmt::Debug for Capture {
@@ -107,7 +103,6 @@ impl Capture {
             tabs: Arc::new(watch::Sender::new(HashMap::new())),
             sessions: Arc::default(),
             answered: Arc::default(),
-            shares_warned: Arc::new(Once::new()),
         };
         // Only so that a page whose process died can be told of with a reason.
         if let Err(error) = connection.tell_crashes().await {
@@ -234,7 +229,6 @@ impl Capture {
             origin: origin.clone(),
             marker,
             last_report: None,
-            page_site: PageSite::default(),
             restart: Restart::None,
         };
         let mut restarting = JoinSet::new();
@@ -316,7 +310,6 @@ struct Listener {
     origin: Origin,
     marker: String,
     last_report: Option<Report>,
-    page_site: PageSite,
     restart: Restart,
 }
 
@@ -341,9 +334,6 @@ impl Listener {
             self.restarted();
             return;
         }
-        if self.origin == Origin::Page {
-            self.warn_if_shared(event);
-        }
         self.tab.lock().store.event(
             event,
             &self.session,
@@ -353,22 +343,7 @@ impl Listener {
         );
     }
 
-    /// Warns once per browser when a frame from another site runs in the
-    /// page's process: with site isolation, one never comes from the page's
-    /// session.
-    fn warn_if_shared(&mut self, event: &Event) {
-        let Some(Ok(FrameNavigated { frame })) = event.parse() else {
-            return;
-        };
-        if self.page_site.shares_with(&frame) {
-            self.capture.shares_warned.call_once(|| {
-                tracing::warn!("the browser runs without site isolation: a frame from another site shares the process of the page around it");
-            });
-        }
-    }
-
     fn lagged(&mut self) {
-        self.page_site.lost();
         match self.restart {
             Restart::None | Restart::SentThenLagged => {}
             Restart::Sent => self.restart = Restart::SentThenLagged,
