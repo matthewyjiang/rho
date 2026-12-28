@@ -449,8 +449,8 @@ impl SessionRuntime {
 
     /// Whether the session's history holds a conversation. The SDK stores
     /// its initial system prompt and context in history; those alone are
-    /// not one. A session opened new, or reopened from a file saved before
-    /// its first prompt reached the model, holds none.
+    /// not one. A session opened new holds none, nor does one reopened from
+    /// a file whose first prompt an older rho saved only as shown.
     pub(crate) fn has_conversation(&self) -> bool {
         self.built
             .session

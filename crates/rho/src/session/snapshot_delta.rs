@@ -51,13 +51,13 @@ pub(crate) struct StoredSnapshotDelta {
 /// Mutable replay state. The header has no history; only the final snapshot
 /// materializes a second history copy for the session's model/snapshot pair.
 #[derive(Clone, Debug)]
-pub(super) struct SnapshotReplay {
+pub(crate) struct SnapshotReplay {
     pub(super) header: SessionSnapshot,
     pub(super) history: Vec<Message>,
 }
 
 impl SnapshotReplay {
-    pub(super) fn new(snapshot: &SessionSnapshot, history: Vec<Message>) -> Self {
+    pub(crate) fn new(snapshot: &SessionSnapshot, history: Vec<Message>) -> Self {
         let mut header = SessionSnapshot::new(
             snapshot.session_id().clone(),
             snapshot.revision(),
@@ -85,7 +85,7 @@ impl SnapshotReplay {
         }
     }
 
-    pub(super) fn into_snapshot(self) -> SessionSnapshot {
+    pub(crate) fn into_snapshot(self) -> SessionSnapshot {
         let mut snapshot = SessionSnapshot::new(
             self.header.session_id().clone(),
             self.header.revision(),

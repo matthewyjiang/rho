@@ -90,6 +90,7 @@ pub(crate) use lease::{is_held_alone, InUseBy, SessionInUse};
 use lease::{LeasePurpose, SessionLease};
 pub(crate) use mark::{NewMark, SessionMark};
 pub(crate) use persistence::{discord_line, discord_writer, NoSessionFound};
+pub(crate) use snapshot_delta::SnapshotReplay;
 pub(crate) use title::TitleRejected;
 pub(crate) use transcript::SnapshotError;
 pub(crate) use tree_reader::{read_saved_tree, KeptByAgent, TreeReader};
