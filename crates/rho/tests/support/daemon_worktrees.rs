@@ -493,6 +493,82 @@ async fn reading_a_session_brings_back_its_worktree_after_its_branch_was_deleted
     );
 }
 
+// Covers: a session started in the worktree of another stays in the session
+// list once a prune removed it, and reading it or reopening it adds the
+// worktree back; as it is recorded back, the session it was added for opens
+// too. One a person put there again meanwhile stays as it is.
+// Owner: daemon worktree cleanup through `rho/session/list`,
+// `rho/session/observe` and `rho attach`'s reopen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_in_anothers_worktree_gets_it_back() {
+    let mut sandbox = Sandbox::new();
+    init_repo(&sandbox.workspace);
+    let main = sandbox.workspace.clone();
+    let client = sandbox.start_daemon_with("fixed", &UNLOAD_SOON).await;
+    let (owner, worktree) = finished_worktree_session(&sandbox, &client).await;
+    sandbox.workspace = worktree.path.clone();
+    let guest = session_of(&detach(&sandbox, "fixed", &["hello"]));
+    settled_job(&sandbox, &client, &guest).await;
+    sandbox.wait_unloaded(&guest, 1).await;
+    sandbox.workspace = main;
+
+    for reads in [true, false] {
+        prune(&sandbox, "fixed", &[]);
+        let removed = !worktree.path.exists();
+        let listed = client
+            .request::<SessionList>(&rho_protocol::SessionListParams::default())
+            .await
+            .unwrap();
+        let is_listed = listed.sessions.iter().any(|row| row.session == guest);
+        let opened = match reads {
+            true => client
+                .request::<SessionObserve>(&SessionObserveParams {
+                    session: guest.clone(),
+                    after: None,
+                })
+                .await
+                .map(drop)
+                .map_err(|error| error.to_string()),
+            false => {
+                let attached = attach(&sandbox, "fixed", &guest);
+                match attached.status.success() {
+                    true => Ok(()),
+                    false => Err(String::from_utf8_lossy(&attached.stderr).into_owned()),
+                }
+            }
+        };
+        assert_eq!(
+            (removed, is_listed, opened, worktree.path.exists()),
+            (true, true, Ok(()), true),
+            "reads: {reads}\nlog:\n{}",
+            sandbox.isolated.daemon_log()
+        );
+        assert_eq!(
+            git(&worktree.path, &["branch", "--show-current"]),
+            worktree.branch
+        );
+    }
+    assert!(attach(&sandbox, "fixed", &owner).status.success());
+
+    sandbox.wait_unloaded(&guest, 2).await;
+    sandbox.wait_unloaded(&owner, 2).await;
+    prune(&sandbox, "fixed", &[]);
+    let path = worktree.path.to_str().unwrap();
+    git(
+        &sandbox.workspace,
+        &["worktree", "add", "--quiet", "--detach", path],
+    );
+    let draft = worktree.path.join("draft.txt");
+    std::fs::write(&draft, "draft").unwrap();
+    let attached = attach(&sandbox, "fixed", &guest);
+    assert_eq!(
+        (attached.status.code(), draft.exists()),
+        (Some(0), true),
+        "{}",
+        String::from_utf8_lossy(&attached.stderr)
+    );
+}
+
 // Covers: the daemon never adds back a worktree a person removed, nor makes
 // again the branch they deleted: reading the session then fails, as it did
 // before cleanup existed, instead of resuming it on unrelated code.
