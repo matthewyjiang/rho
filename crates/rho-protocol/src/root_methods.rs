@@ -9,6 +9,7 @@ pub use crate::methods::bot_approval::*;
 pub use crate::methods::bot_channel::*;
 pub use crate::methods::bot_linked::*;
 pub use crate::methods::forge::*;
+pub use crate::methods::place::*;
 pub use crate::methods::transcript::*;
 pub use crate::methods::AgentAccess;
 pub use crate::methods::AgentInfo;

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{BotFace, BotLevel};
+use rho_protocol::{BotFace, BotLevel, Place};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -21,7 +21,7 @@ use super::{
     work::Started,
 };
 use crate::{
-    app::mesh::state_file,
+    app::{mesh::state_file, pull_requests::unix_ms},
     paths::{BotPlace, BotRoot},
 };
 use uuid::Uuid;
@@ -334,16 +334,21 @@ pub(super) struct Bot {
     pub(super) chat: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) discord: Option<Discord>,
+    /// Its place among the bots; none in a record from before places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) place: Option<Place>,
 }
 
 impl Bot {
-    /// One that lives in Rho alone.
-    pub(super) fn new(name: String, face: BotFace) -> Self {
+    /// One that lives in Rho alone, after the bots of earlier seconds.
+    pub(super) fn new(name: String, face: BotFace, id: Uuid) -> Self {
+        let now = unix_ms() / 1000;
         Self {
             name,
             face,
             chat: None,
             discord: None,
+            place: Some(Place::since(now, &id.to_string())),
         }
     }
 }

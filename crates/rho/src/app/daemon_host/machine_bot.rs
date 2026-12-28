@@ -112,8 +112,11 @@ impl BotService for Machine {
     async fn set(&self, params: BotSetParams) -> Result<BotSetResponse, RpcError> {
         let sessions = self.sessions()?;
         let bot = target(sessions.bots(), params.bot_id)?;
-        bot.set(params.name.as_deref(), params.face)?;
-        sessions.name_bot_chat(&bot).await;
+        bot.set(params.name.as_deref(), params.face, params.place)?;
+        // Moving the bot leaves its chat's title as the person has it.
+        if params.name.is_some() {
+            sessions.name_bot_chat(&bot).await;
+        }
         Ok(BotSetResponse::default())
     }
 

@@ -69,12 +69,14 @@ async fn an_agents_shell_gives_nobody_access() {
     }
 }
 
-// Covers: a stale command or singleton watch targets the remaining namesake.
+// Covers: a stale command or singleton watch targets the remaining namesake;
+// a bot put before another is back at its old place after a rename.
 // Owner: CLI and public daemon protocol across connections and restart.
 #[tokio::test]
 async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     use rho_protocol::{
-        methods, BotGetParams, BotOpenParams, BotSetParams, BotState, DaemonNotification,
+        methods, BotGetParams, BotId, BotOpenParams, BotSetParams, BotState, DaemonNotification,
+        Place,
     };
 
     let sandbox = Sandbox::new();
@@ -132,6 +134,15 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
         .await
         .unwrap();
     assert_ne!(private.session, opened.session);
+    let place = |state: &BotState, id: &BotId| {
+        let entry = state.bots.iter().find(|entry| entry.id == *id).unwrap();
+        entry.bot.as_ref().unwrap().place.clone().unwrap()
+    };
+    let before = Place::between(None, Some(&place(&both, &a)), b.as_str()).unwrap();
+    legacy
+        .request::<methods::BotSet>(&BotSetParams::at_place(before.clone()).for_bot(b.clone()))
+        .await
+        .unwrap();
     ok(&["--id", b.as_str(), "set", "--name", "Finch"]);
     ok(&["--id", a.as_str(), "rm", "--yes"]);
     assert!(!run(&["--id", a.as_str(), "rm", "--yes"]).status.success());
@@ -143,6 +154,7 @@ async fn a_bot_id_survives_rename_but_does_not_transfer_on_removal() {
     };
     assert_eq!(survivor.id, b);
     assert_eq!(survivor.bot.as_ref().unwrap().name, "Finch");
+    assert_eq!(place(&after, &b), before);
     assert_eq!(
         survivor.bot.as_ref().unwrap().chat.as_ref(),
         Some(&opened.session)

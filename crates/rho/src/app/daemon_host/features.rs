@@ -12,6 +12,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::AgentRuntimes,
         DaemonFeature::AnswerFingerprints,
         DaemonFeature::ControlAct,
+        DaemonFeature::CustomOrder,
         DaemonFeature::DaemonUpdate,
         DaemonFeature::DaemonUpdateCheck,
         DaemonFeature::DeferredToolOutput,

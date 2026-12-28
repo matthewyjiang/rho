@@ -14,6 +14,7 @@
 
 use std::path::Path;
 
+use rho_protocol::Place;
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
@@ -25,15 +26,20 @@ use super::{
 
 /// A session's mark. Every time is unix seconds on the clock that stamps
 /// the session's saves, so it compares with `SessionSummary::updated_at`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum SessionMark {
     /// Finished with, as of `at`.
     Done { at: u64 },
     /// Hidden until `until`, which the person chose.
     Snoozed { until: u64 },
-    /// Kept on top since `at`.
-    Pinned { at: u64 },
+    /// Kept on top since `at`, at `place` among the pinned ones once the
+    /// person moved it.
+    Pinned {
+        at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<Place>,
+    },
     /// Put back on the active list at `at`.
     Kept { at: u64 },
 }
@@ -56,10 +62,10 @@ impl SessionMark {
         active_at: u64,
     ) -> Option<Self> {
         let finished_at = finished_at.map(|at| at / 1000);
-        match (saved, finished_at) {
+        match (&saved, finished_at) {
             (Some(Self::Pinned { .. }), _) | (_, None) => saved,
             (Some(Self::Snoozed { until: at } | Self::Kept { at }), Some(finished_at))
-                if at >= finished_at =>
+                if *at >= finished_at =>
             {
                 saved
             }
@@ -72,38 +78,46 @@ impl SessionMark {
     /// Whether it keeps a session last active at `active_at` out of the
     /// person's way at `now`: snoozed until later, or done with nothing
     /// since.
-    fn puts_away(self, active_at: u64, now: u64) -> bool {
+    fn puts_away(&self, active_at: u64, now: u64) -> bool {
         match self {
-            Self::Snoozed { until } => until > now,
-            Self::Done { at } => active_at <= at,
+            Self::Snoozed { until } => *until > now,
+            Self::Done { at } => active_at <= *at,
             Self::Pinned { .. } | Self::Kept { .. } => false,
         }
     }
 }
 
 /// A mark a person asks for, before the store stamps the time it is set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NewMark {
     Done,
     Snoozed { until: u64 },
-    Pinned,
+    Pinned { place: Option<Place> },
     Kept,
 }
 
 impl NewMark {
-    /// The mark as saved at `now`: only a snooze's end is the person's own.
-    pub(crate) fn at(self, now: u64) -> SessionMark {
-        match self {
-            Self::Done => SessionMark::Done { at: now },
-            Self::Snoozed { until } => SessionMark::Snoozed { until },
-            Self::Pinned => SessionMark::Pinned { at: now },
-            Self::Kept => SessionMark::Kept { at: now },
+    /// The mark as saved at `now` in place of `before`: only a snooze's end
+    /// and a place are the person's own. Moving a pinned session leaves when
+    /// it was pinned.
+    pub(crate) fn at(self, before: Option<&SessionMark>, now: u64) -> SessionMark {
+        match (self, before) {
+            (Self::Pinned { place: Some(place) }, Some(SessionMark::Pinned { at, .. })) => {
+                SessionMark::Pinned {
+                    at: *at,
+                    place: Some(place),
+                }
+            }
+            (Self::Done, _) => SessionMark::Done { at: now },
+            (Self::Snoozed { until }, _) => SessionMark::Snoozed { until },
+            (Self::Pinned { place }, _) => SessionMark::Pinned { at: now, place },
+            (Self::Kept, _) => SessionMark::Kept { at: now },
         }
     }
 }
 
 /// A session's mark before and after a change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarkChange {
     pub(crate) before: Option<SessionMark>,
     pub(crate) after: Option<SessionMark>,
@@ -229,8 +243,8 @@ fn change_mark(
             id_prefix: id.to_owned(),
         })?;
     let before = SessionMark::decode(column.clone());
-    let after = change(before, unix_timestamp_secs());
-    let saved = after.map(|mark| serde_json::to_string(&mark)).transpose()?;
+    let after = change(before.clone(), unix_timestamp_secs());
+    let saved = after.as_ref().map(serde_json::to_string).transpose()?;
     // Compared as saved, so clearing a mark this Rho cannot read removes it.
     let written = saved != column;
     if written {
