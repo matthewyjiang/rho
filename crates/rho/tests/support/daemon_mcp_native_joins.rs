@@ -193,6 +193,41 @@ async fn a_prompt_waits_out_a_turn_that_takes_no_input_yet() {
     );
 }
 
+// Covers: calls one caller makes at the same time: no more starts go through
+// than its cap allows, and messages to one session each go in once. Kills: two
+// starts that both take the last slot.
+// Owner: session control's cap and `prompt`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calls_at_once_stay_within_the_cap_and_go_in_once() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    let client = sandbox.start_daemon("tool-call").await;
+    let host = stdio_server(&sandbox, "tool-call", &["--max-sessions", "2"], &[]).await;
+    let new = json!({"workspace": sandbox.workspace, "prompt": blocked().to_string()});
+    let new = || call(&host, "new", new.clone());
+
+    let (a, b, c, d) = tokio::join!(new(), new(), new(), new());
+    let (ran, refused): (Vec<_>, Vec<_>) = [a, b, c, d].into_iter().partition(Result::is_ok);
+    let session = started(&ran[0]);
+    let send = |text| call(&host, "prompt", json!({"session": session, "prompt": text}));
+    let sent = tokio::join!(send("use tabs"), send("no semicolons"), send("be brief"));
+    std::fs::write(sandbox.workspace.join("go"), "").unwrap();
+    settled_job(&sandbox, &client, &session).await;
+
+    let over = Err("concurrent sessions budget for this server's caller: limit 2, asked 3".into());
+    assert_eq!(
+        (
+            ran.len(),
+            refused,
+            [sent.0, sent.1, sent.2].map(|sent| sent.map(drop)),
+            ["use tabs", "no semicolons", "be brief"].map(|text| times(&sandbox, &session, text)),
+        ),
+        (2, vec![over; 2], [Ok(()), Ok(()), Ok(())], [1; 3]),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
 /// A session's `sessions` call that prompts `session` with `text`.
 async fn send(
     sandbox: &Sandbox,
