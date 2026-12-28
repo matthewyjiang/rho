@@ -454,7 +454,8 @@ fn the_next_daemon_has_the_subagents_the_parent_was_not_told_of() {
 
 // Covers: an end the agent was not told of as its idle session is unloaded
 // waits for the session's next turn, in this daemon and the next, and wakes
-// nobody; one it was told of goes with the load.
+// nobody; one it was told of goes with the load. Clients see which is untold
+// before the unload, after it, and until the agent is told.
 // Owner: daemon ended-work record.
 #[test]
 fn an_untold_end_outlives_its_load() {
@@ -462,6 +463,11 @@ fn an_untold_end_outlives_its_load() {
     let mut record = Record::default();
     let untold = service("untold").untold(LostKind::Service);
     record.observe(LOAD, &[untold, service("told")], 1);
+    let listed_untold = |record: &Record, in_flight| {
+        let work = record.listing(in_flight).work.into_iter();
+        work.map(|ended| ended.untold).collect::<Vec<_>>()
+    };
+    assert_eq!(listed_untold(&record, InFlight::Running), [true, false]);
 
     let kept = record.keep_untold(LOAD);
     record.unload(LOAD, DaemonPhase::Running);
@@ -475,6 +481,9 @@ fn an_untold_end_outlives_its_load() {
     })];
     assert_eq!(
         (kept, next_daemon(&record).untold()),
-        (wanted.clone(), wanted)
+        (wanted.clone(), wanted.clone())
     );
+    assert_eq!(listed_untold(&record, InFlight::Lost), [true, false]);
+    record.tell(&wanted);
+    assert_eq!(listed_untold(&record, InFlight::Lost), [false, false]);
 }

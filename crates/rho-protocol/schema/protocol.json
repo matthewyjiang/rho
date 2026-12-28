@@ -7771,6 +7771,10 @@
         "title": {
           "description": "What it shows as: a process's command line, a workflow's name, a\nsubagent's title.",
           "type": "string"
+        },
+        "untold": {
+          "description": "Whether the session's model has yet to be given its result, which\nthe session's next turn does at the latest. Never for a workflow run\nor from a daemon that predates this field.",
+          "type": "boolean"
         }
       },
       "required": [

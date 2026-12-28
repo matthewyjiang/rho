@@ -120,6 +120,11 @@ pub struct EndedBackgroundWork {
     /// [`BackgroundStatus::Lost`] work, whose end it never saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<u64>,
+    /// Whether the session's model has yet to be given its result, which
+    /// the session's next turn does at the latest. Never for a workflow run
+    /// or from a daemon that predates this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untold: bool,
 }
 
 impl EndedBackgroundWork {
@@ -128,6 +133,7 @@ impl EndedBackgroundWork {
             work,
             started_at,
             ended_at,
+            untold: false,
         }
     }
 }
