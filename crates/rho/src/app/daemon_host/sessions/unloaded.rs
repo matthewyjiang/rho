@@ -53,7 +53,9 @@ impl Sessions {
                 run,
             });
         }
-        let restored = match &mut last {
+        let mut another = self.worktree_of_another(&workspace, last.as_ref())?;
+        let owner = another.as_mut().map(|(_, owner)| owner);
+        let restored = match owner.or(last.as_mut()) {
             Some(record) => {
                 let settings = config_for_saved(&self.settings).await?;
                 let trust = ProjectTrust::of_hooks_setting(settings.trust_project_hooks);
@@ -64,7 +66,8 @@ impl Sessions {
         };
         let read = self.read_saved(id, last.clone()).await;
         // Removed again however the read went.
-        if let (Restored::ForReading, Some(record)) = (restored, &last) {
+        let owner = another.as_ref().map(|(_, owner)| owner);
+        if let (Restored::ForReading, Some(record)) = (restored, owner.or(last.as_ref())) {
             self.end_read_checkout(record).await;
         }
         read

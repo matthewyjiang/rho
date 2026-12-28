@@ -462,7 +462,8 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
 // Covers: a session list keeps the sessions whose worktree a reopen adds
 // back, one worktree or a folder of them, by the workspace they are saved in,
 // which may be below the worktree; not one whose worktree is on disk or was
-// removed by hand, nor one whose removal only an older job recorded.
+// removed by hand, nor one whose removal only an older job recorded. It also
+// keeps a session that worked in another's worktree the daemon removed.
 // Owner: daemon job registry, pruned worktrees.
 #[test]
 fn pruned_worktrees_are_those_a_reopen_adds_back() {
@@ -483,6 +484,9 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
         record.set_removed_worktree(removed);
         record
     };
+    let in_folder = |session: &rho_sdk::SessionId, folder: &str| {
+        JobRecord::new_session(JobId::generate(), folder.into(), session.clone())
+    };
     let single = Removed::Worktree(RemovedWorktree {
         commit: "abc".to_owned(),
         branch: None,
@@ -494,7 +498,8 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
         commit: "abc".to_owned(),
         branch: None,
     }]);
-    let [one, several, on_disk, moved_on] = std::array::from_fn(|_| rho_sdk::SessionId::new());
+    let [one, several, on_disk, moved_on, guest, beside] =
+        std::array::from_fn(|_| rho_sdk::SessionId::new());
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     for record in [
@@ -504,6 +509,8 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
         job(&on_disk, 1, None),
         job(&moved_on, 1, Some(single)),
         job(&moved_on, 2, None),
+        in_folder(&guest, "/worktrees/shop/api"),
+        in_folder(&beside, "/worktrees/shop-2"),
     ] {
         registry.register(record).unwrap();
     }
@@ -513,7 +520,8 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
         registry.pruned_worktrees(),
         HashMap::from([
             (one.to_string(), workspace.clone()),
-            (several.to_string(), workspace),
+            (several.to_string(), workspace.clone()),
+            (guest.to_string(), workspace),
         ])
     );
 }

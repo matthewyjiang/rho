@@ -1,7 +1,6 @@
 //! What keeps a folder from every removal nobody asked for
 //! ([`Sessions::keeps_unasked`]): commits that nothing else names, and a
-//! session that worked in it lately, as the files git ignores go with it, and
-//! a session other than its owner can't open there again.
+//! session that worked in it lately, as the files git ignores go with it.
 //!
 //! When sessions worked in it is asked of the jobs, and of what is saved,
 //! which alone has a session run outside the daemon. Sessions open in a folder

@@ -288,7 +288,8 @@ that strips the output from notebooks, what it left out of your commits goes
 too.
 
 If you reopen a daemon session later, the daemon restores its worktree on the
-branch. A worktree no session owns doesn't come back.
+branch, also when you started the session in another one's worktree. A worktree
+no session owns doesn't come back.
 
 A folder there that holds worktrees of several repositories is
 [one thing](/daemon#sessions-in-worktrees): it goes only when all of this is
@@ -338,8 +339,8 @@ Delete 1 worktree? [y/N]
   amended, aren't counted, and git keeps nothing that names them after.
 - If you reopen the session, Rho adds its worktree back on the branch it had
   checked out, without the uncommitted changes.
-  Other sessions that worked in the folder, such as its forks, can't open
-  until it is back. A worktree no session owns doesn't come back.
+  Reopening another session that worked in the folder, such as its forks, adds
+  it back too. A worktree no session owns doesn't come back.
 - A worktree that changed after Rho described it stays, and Rho asks again with
   what it holds now.
 - Folders left over in `~/.rho/worktrees/` that are no longer git worktrees can

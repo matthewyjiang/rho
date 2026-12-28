@@ -15,16 +15,23 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use rho_protocol::SessionSeen;
 
 use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry};
 use crate::app::{
-    daemon_host::jobs::{unix_now_ms, JobEvent, JobRecord, JobState, JobSubject, TurnEnd},
+    daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, TurnEnd},
     mesh::addressed::Addressed,
 };
+
+/// Where the worktree was that was added for `record`'s session, if the daemon
+/// removed it.
+fn removed_from(record: &JobRecord) -> Option<&Path> {
+    record.removed_worktree()?;
+    Some(&record.worktree.as_ref()?.path)
+}
 
 /// Moves a session job's seen state on by `event`, at `now_ms` (unix
 /// milliseconds): a turn that ends, however it ends, stamps its end, and
@@ -96,17 +103,32 @@ impl JobRegistry {
 
     /// The workspace of each session whose worktree the daemon removed, by
     /// session id: what a reopen adds back, as the latest job of the
-    /// session's turns says ([`Self::session_job`]). One pass over the jobs.
+    /// session's turns says ([`Self::session_job`]), or for one without a
+    /// worktree of its own the job of the session whose it worked in.
     pub(in crate::app::daemon_host) fn pruned_worktrees(&self) -> HashMap<String, PathBuf> {
         let jobs = self.lock();
+        let removed: HashSet<&Path> = jobs.values().filter_map(removed_from).collect();
         latest_session_jobs(jobs.values())
             .into_iter()
-            .filter_map(|(id, record)| {
-                record.worktree.as_ref()?;
-                record.removed_worktree()?;
-                Some((id.to_string(), record.workspace.clone()))
+            .filter(|(_, record)| match &record.worktree {
+                Some(_) => removed_from(record).is_some(),
+                None => record.workspace.ancestors().any(|at| removed.contains(at)),
             })
+            .map(|(id, record)| (id.to_string(), record.workspace.clone()))
             .collect()
+    }
+
+    /// The job, and its session, that says how the worktree `workspace` was in
+    /// is added back, if the daemon removed it.
+    pub(in crate::app::daemon_host) fn removed_worktree_at(
+        &self,
+        workspace: &Path,
+    ) -> Option<(JobId, rho_sdk::SessionId)> {
+        let jobs = self.lock();
+        let owner = jobs
+            .values()
+            .find(|job| removed_from(job).is_some_and(|path| workspace.starts_with(path)))?;
+        Some((owner.id.clone(), owner.subject.session()?.clone()))
     }
 
     /// What the latest job of the turns of each session `ids` names says
