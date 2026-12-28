@@ -46,6 +46,7 @@ impl PersonTabs for Gated {
         &self,
         tab: String,
         input: BrowserInput,
+        _: u64,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move {
             self.got.lock().unwrap().push(name(&tab, &input));

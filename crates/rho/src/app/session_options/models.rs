@@ -18,7 +18,10 @@ use rho_providers::{
 };
 
 use super::reasoning::model_reasoning_levels;
-use crate::app::session_runtime::CurrentModel;
+use crate::{
+    app::session_runtime::CurrentModel,
+    config::{AuthOrigin, Config},
+};
 
 /// `current` and the models a session on it may switch to: every model in
 /// `available`, plus `current` when no catalog lists it so it stays
@@ -236,6 +239,38 @@ pub(crate) enum AuthPick<'a> {
     /// The session's own when the model takes it, else one of these, the
     /// profiles that have credentials.
     AnyOf(&'a [String]),
+}
+
+impl<'a> AuthPick<'a> {
+    /// Whether someone chose the auth this picks.
+    pub(crate) fn origin(self) -> AuthOrigin {
+        match self {
+            Self::Named(_) => AuthOrigin::Configured,
+            Self::AnyOf(_) => AuthOrigin::Inferred,
+        }
+    }
+
+    /// The pick for a switch from `current` to a model of `provider` that
+    /// names `asked`, if it names an auth: else, on another provider than
+    /// the session's, the one `config` names for it, when it is one of
+    /// `available`.
+    pub(crate) fn for_switch(
+        asked: Option<&'a str>,
+        provider: &str,
+        current: Option<&CurrentModel>,
+        config: &'a Config,
+        available: &'a [String],
+    ) -> Self {
+        let named = || {
+            config
+                .named_auth(provider)
+                .filter(|_| current.is_none_or(|current| current.provider != provider))
+                .filter(|named| available.iter().any(|auth| auth == named))
+        };
+        asked
+            .or_else(named)
+            .map_or(Self::AnyOf(available), Self::Named)
+    }
 }
 
 /// The selection for `provider`'s `model` on `auth`: the session's current

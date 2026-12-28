@@ -62,7 +62,7 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
     let mut store = Store::new(str::to_owned);
     for (session, origin, (method, params)) in events {
         let event = Event::new(method, params);
-        store.event(&event, session, origin, "marker", &mut None);
+        store.event(&event, session, &mut origin.clone(), "marker", &mut None);
     }
     let open = |resource, url: &str| OpenRequest {
         resource,
@@ -88,7 +88,7 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
     let show = |store: &mut Store, loader: &str| {
         let frame = json!({ "id": "tab", "loaderId": loader, "url": "http://b.test/" });
         let event = Event::new("Page.frameNavigated", json!({ "frame": frame }));
-        store.event(&event, &page, &Origin::Page, "marker", &mut None);
+        store.event(&event, &page, &mut Origin::Page, "marker", &mut None);
     };
     show(&mut store, "next");
     let nothing = UnderWay {
@@ -100,7 +100,7 @@ fn only_what_has_not_ended_on_this_page_is_under_way() {
 
     let feed = |store: &mut Store, (method, params): (&str, Value)| {
         let event = Event::new(method, params);
-        store.event(&event, &page, &Origin::Page, "marker", &mut None);
+        store.event(&event, &page, &mut Origin::Page, "marker", &mut None);
     };
     // Pushes out every request before.
     let flood = |store: &mut Store| {

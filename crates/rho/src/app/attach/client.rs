@@ -13,10 +13,10 @@ use std::{
 };
 
 use rho_protocol::{
-    methods::{JobList, SessionAttach, SessionObserve},
+    methods::{JobList, SessionAttachQueried, SessionObserve},
     Client, ClientError, Cursor, DaemonNotification, DetachReason, ErrorCode, JobId, JobKind,
-    JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachResponse,
-    SessionEvent, SessionId, SessionObserveParams, SessionSetup,
+    JobListParams, JobState, JobSummary, Replay, SessionAttachParams, SessionAttachQuery,
+    SessionAttachResponse, SessionEvent, SessionId, SessionObserveParams, SessionSetup,
 };
 
 use super::{
@@ -363,7 +363,10 @@ async fn request_attach(
                 environment: rho_protocol::ClientEnvironment::of_this_process(),
                 setup: SessionSetup::default(),
             };
-            client.request::<SessionAttach>(&params).await
+            // It prints no warning, so it opens no session that has one.
+            let query = SessionAttachQuery::from(params).unattended();
+            let answer = client.request::<SessionAttachQueried>(&query).await?;
+            Ok(answer.response)
         }
         Target::Run { session, .. } => {
             let params = SessionObserveParams {

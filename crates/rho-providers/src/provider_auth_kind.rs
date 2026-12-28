@@ -72,7 +72,33 @@ pub enum ProviderAuthKind {
     },
 }
 
+/// What a credential of an auth mode says about whoever has it, best first:
+/// the order a conversation takes one in when nobody chose an auth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum AuthStanding {
+    /// Someone signed in to an account, often a subscription.
+    SignedIn,
+    /// Someone set a key, which usually pays per request.
+    ApiKey,
+    /// Always available, so no proof that anyone set it up.
+    Unproven,
+}
+
 impl ProviderAuthKind {
+    pub(crate) fn standing(self) -> AuthStanding {
+        match self {
+            Self::CodexOAuth { .. }
+            | Self::GithubCopilotDevice { .. }
+            | Self::XaiOAuth { .. }
+            | Self::BearerCredential { .. }
+            | Self::KimiOAuth { .. }
+            | Self::MetaOAuth { .. }
+            | Self::OllamaDeviceKey { .. } => AuthStanding::SignedIn,
+            Self::ApiKey { .. } => AuthStanding::ApiKey,
+            Self::None | Self::AwsCli { .. } | Self::Command { .. } => AuthStanding::Unproven,
+        }
+    }
+
     pub fn env_var(self) -> Option<&'static str> {
         match self {
             Self::None

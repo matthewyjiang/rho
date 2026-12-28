@@ -43,6 +43,7 @@ pub(in crate::tui::sessions_view) fn job(
             },
             turn_elapsed_ms: None,
             usage: None,
+            activity: None,
             inputs: asks
                 .then_some(InputRequest {
                     id: InputRequestId(1),

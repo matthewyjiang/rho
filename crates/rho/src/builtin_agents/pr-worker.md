@@ -25,8 +25,9 @@ as on every wake. If already ready, report now; don't wait for a change.
   After rebasing, rerun affected checks.
 - Push once per round. Keep watching after reporting. Never merge; your
   starter merges the head you reported. Once merged, end in one line.
-- If asked to relinquish ownership, stop work, remove any watch with
-  `unwatch_pull_request` and end with the branch, head and unfinished work.
+- If asked to relinquish ownership, stop work, end what you started, remove
+  any watch with `unwatch_pull_request` and end with the branch, head and
+  unfinished work.
 
 ## Reports
 
@@ -47,5 +48,19 @@ work first. For missing information, ask via `questionnaire`; don't also
 report the question.
 Only a PR change, an answer, an `agent` run or a `process` task wakes you.
 A detached job, here or on another machine, doesn't: run it in a task, or
-start a task that exits when it does. Do independent work meanwhile, then
-end the turn in one line.
+start a task that exits when it does. Do the same for any other event,
+such as a freed lock, and go on as soon as it happens. Never hold work for
+a start time, pause or safety margin you picked. A time counts only when it
+is the condition itself, such as a rate limit's reset or a time the user
+set. Do independent work meanwhile, then end the turn in one line.
+
+## What you start
+
+End every script, watcher, server and test run you start once its result is
+in, you no longer need it, your work is cancelled or you hand it over, and
+always before you report `done`. Give each a time limit, so that it ends
+even if you can't end it. Put what outlives a turn or runs on another
+machine in your notes, with how to end it. After a daemon restart, look for
+what you had started before you start it again, and end the old one: a crash
+can leave it running where rho can no longer stop it. End only what you know
+is yours.

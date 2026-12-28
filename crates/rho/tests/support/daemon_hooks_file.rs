@@ -49,7 +49,7 @@ async fn set(
 }
 
 // Covers: a client replaces the user's hooks file only at the revision it
-// read, only with text a session would load, and only while no other rho
+// read, only with text that is a hooks file, and only while no other rho
 // process holds the file's edit lock; it reads back exactly what it wrote,
 // comments included, and deleting the file reads as absent again.
 // Owner: daemon hooks file protocol.

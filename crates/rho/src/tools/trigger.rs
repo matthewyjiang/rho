@@ -1,14 +1,18 @@
 //! The `trigger` tool: an agent's way to the daemon's triggers
 //! (`app::triggers`), reached through `codemode`.
 //!
-//! A check asks for exactly what running it through the shell tool would.
-//! Sending to another session, or to new ones, asks for what the `sessions`
-//! tool's `prompt` and `new` do, by the same rules. So does pausing or
-//! removing a trigger that is none of this session's.
+//! A check asks for what running it through the shell tool would. Sending to
+//! another session, or to new ones, asks for what the `sessions` tool's
+//! `prompt` and `new` do, by the same rules. Either request says when the
+//! trigger runs and its name, so that allowing the command or the prompt alone
+//! never allows the trigger. The prompt is the text a session is sent; a check
+//! sends none, so its reason ends with the prompt. Pausing or removing a
+//! trigger that is none of this session's asks to act on its session, with
+//! nothing to send.
 
 use std::{path::PathBuf, sync::Arc};
 
-use rho_protocol::{SessionId, Trigger, TriggerTarget};
+use rho_protocol::{PermissionMode, SessionId, Trigger, TriggerTarget};
 use rho_sdk::{
     model::ToolSpec,
     tool::{
@@ -23,7 +27,10 @@ use serde_json::{json, Value};
 use super::{sdk_registry::StaticToolBundle, sessions};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::triggers::{added, added_line, ran, time_of, when, Act, By, Refused, TriggerInbox},
+    app::triggers::{
+        added, added_line, as_trigger, in_full, ran, time_of, when, Act, By, Refused, Saved,
+        TriggerInbox,
+    },
     config::Config,
     session_environment::SessionEnvironment,
 };
@@ -42,7 +49,7 @@ and `list` shows them all.
 
 With a `check`, only lines it did not print before are sent, with the prompt, and nothing when \
 there are none. So have it print one line for each thing worth waking for, with an id in it, and \
-exit 0. `add` runs it once and returns what it printed, which counts as seen.";
+exit 0. Repeating checks count setup output as seen. With `once`, the first result wins.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,17 +70,27 @@ struct Arguments {
     prompt: Option<String>,
     every: Option<String>,
     at: Option<String>,
+    once: Option<Once>,
     check: Option<String>,
     session: Option<String>,
     workspace: Option<PathBuf>,
+    agent: Option<String>,
+    permission_mode: Option<PermissionMode>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum Once {
+    First(bool),
+    Timestamp(String),
 }
 
 /// A call whose arguments hold together.
 enum Call {
     Add(Box<Trigger>),
     List,
-    Run(Box<Trigger>),
-    Resume(Box<Trigger>),
+    Run(Box<Saved>),
+    Resume(Box<Saved>),
     Pause(Box<Trigger>),
     Remove(Box<Trigger>),
 }
@@ -125,8 +142,32 @@ fn invalid(message: impl Into<String>) -> ToolError {
 
 fn refused(refused: Refused) -> ToolError {
     let kind = match refused {
-        Refused::OwnSessionOnly | Refused::Rights(_) => ToolErrorKind::PolicyDenied,
-        _ => ToolErrorKind::Execution,
+        Refused::OwnSessionOnly | Refused::Rights(_) | Refused::LooserMode { .. } => {
+            ToolErrorKind::PolicyDenied
+        }
+        Refused::Name
+        | Refused::Once
+        | Refused::AlreadyWaiting
+        | Refused::NoPrompt
+        | Refused::TooOften
+        | Refused::DailyLimit
+        | Refused::PersonSetsLimit
+        | Refused::KeepsItsOwn(_)
+        | Refused::UnknownMode
+        | Refused::Agent(_)
+        | Refused::TimeOfDay(_)
+        | Refused::UnknownKind
+        | Refused::NotFound(_)
+        | Refused::Changed(_)
+        | Refused::Elsewhere { .. }
+        | Refused::Triggered
+        | Refused::UnknownSession(_)
+        | Refused::Session(_)
+        | Refused::Check(_)
+        | Refused::Limit(_)
+        | Refused::TriedLater { .. }
+        | Refused::Unreadable(_)
+        | Refused::NotSaved(_) => ToolErrorKind::Execution,
     };
     ToolError::new(kind, refused.to_string())
 }
@@ -146,17 +187,16 @@ impl TriggerTool {
             .ok_or_else(|| invalid("`name` says which trigger"))?;
         Ok(match arguments.action {
             Action::Add => Call::Add(Box::new(self.trigger(name, arguments, workspace)?)),
-            Action::Run => Call::Run(self.saved(&name)?),
-            Action::Resume => Call::Resume(self.saved(&name)?),
-            Action::Pause => Call::Pause(self.saved(&name)?),
-            Action::Remove => Call::Remove(self.saved(&name)?),
+            Action::Run => Call::Run(Box::new(self.saved(&name)?)),
+            Action::Resume => Call::Resume(Box::new(self.saved(&name)?)),
+            Action::Pause => Call::Pause(Box::new(self.saved(&name)?.trigger)),
+            Action::Remove => Call::Remove(Box::new(self.saved(&name)?.trigger)),
             Action::List => Call::List,
         })
     }
 
-    fn saved(&self, name: &str) -> Result<Box<Trigger>, ToolError> {
-        let trigger = self.inbox.triggers().get(name).map_err(refused)?;
-        Ok(Box::new(trigger))
+    fn saved(&self, name: &str) -> Result<Saved, ToolError> {
+        self.inbox.triggers().get(name).map_err(refused)
     }
 
     fn trigger(
@@ -194,11 +234,20 @@ impl TriggerTool {
                 )),
             };
         let mut trigger = Trigger::new(name, arguments.prompt.unwrap_or_default(), target);
+        let once = match &arguments.once {
+            None => None,
+            Some(Once::First(true)) => Some(None),
+            Some(Once::Timestamp(at)) => Some(Some(at.as_str())),
+            Some(Once::First(false)) => return Err(invalid("use `once: true` or omit `once`")),
+        };
         trigger.when =
-            time_of(arguments.every.as_deref(), arguments.at.as_deref()).map_err(invalid)?;
+            time_of(arguments.every.as_deref(), arguments.at.as_deref(), once).map_err(invalid)?;
         trigger.check = arguments.check;
+        (trigger.agent, trigger.permission_mode) = (arguments.agent, arguments.permission_mode);
         // One a person paused stays so.
-        trigger.paused = self.saved(&trigger.name).is_ok_and(|old| old.paused);
+        trigger.paused = self
+            .saved(&trigger.name)
+            .is_ok_and(|old| old.trigger.paused);
         Ok(trigger)
     }
 
@@ -207,11 +256,15 @@ impl TriggerTool {
     async fn asks(&self, call: &Call) -> Result<Vec<CapabilityRequest>, ToolError> {
         match call {
             Call::List => Ok(Vec::new()),
-            Call::Add(trigger) => self.asks_to_run(trigger, Some(self.inbox.session())).await,
-            Call::Run(trigger) | Call::Resume(trigger) => {
-                let added_by = self.inbox.triggers().added_by(&trigger.name);
-                let added_by = added_by.map_err(refused)?;
-                self.asks_to_run(trigger, added_by.as_ref()).await
+            Call::Add(trigger) => {
+                let (triggers, own) = (self.inbox.triggers(), self.inbox.session());
+                let admitted = triggers.admit(trigger, By::Agent(own)).await;
+                admitted.map_err(refused)?;
+                self.asks_to_run(trigger, Some(own)).await
+            }
+            Call::Run(saved) | Call::Resume(saved) => {
+                self.asks_to_run(&saved.trigger, saved.added_by.as_ref())
+                    .await
             }
             Call::Pause(trigger) | Call::Remove(trigger) if self.inbox.owns(&trigger.name) => {
                 Ok(Vec::new())
@@ -237,11 +290,11 @@ impl TriggerTool {
                 "this session may not run commands, so its triggers have no check",
             ));
         }
-        if let Some(execution) = triggers.check_of(trigger, &folder, added_by).await {
-            capabilities.push(CapabilityRequest::process(
-                execution,
-                CapabilitySource::built_in_tool(NAME),
-            ));
+        let check = triggers.check_of(trigger, &folder, added_by).await;
+        if let Some(execution) = check.map_err(refused)? {
+            let source = CapabilitySource::built_in_tool(NAME);
+            let check = CapabilityRequest::process(execution, source);
+            capabilities.push(check.with_purpose(in_full(trigger)));
         }
         let own = self.inbox.session();
         if !matches!(&trigger.target, TriggerTarget::Session { session } if session == own) {
@@ -259,7 +312,7 @@ impl TriggerTool {
             &trigger.target,
             &trigger.prompt,
         );
-        Ok(session_request(to.await?))
+        Ok(session_request(to.await?).with_purpose(as_trigger(trigger)))
     }
 
     /// Pausing or removing, as `verb` says, a `trigger` that is none of this
@@ -278,9 +331,8 @@ impl TriggerTool {
             self.inbox.session(),
             &self.environment,
             &trigger.target,
-            &act,
         );
-        Ok(session_request(to.await?))
+        Ok(session_request(to.await?).with_purpose(act))
     }
 
     /// Refuses, before anyone is asked, what the triggers would.
@@ -316,14 +368,14 @@ impl TriggerTool {
                 let listed = serde_json::to_string_pretty(&listed);
                 (listed.unwrap_or_default(), None)
             }
-            Call::Run(trigger) => (ran(&triggers.run(&trigger.name, None).await?), None),
+            Call::Run(allowed) => (ran(&triggers.run_allowed(&allowed).await?), None),
             Call::Pause(trigger) => {
                 triggers.pause(&trigger.name, /*paused*/ true, by)?;
                 done(format!("Paused trigger {}", trigger.name))
             }
-            Call::Resume(trigger) => {
-                triggers.pause(&trigger.name, /*paused*/ false, by)?;
-                done(format!("Resumed trigger {}", trigger.name))
+            Call::Resume(allowed) => {
+                triggers.resume_allowed(&allowed, self.inbox.session())?;
+                done(format!("Resumed trigger {}", allowed.trigger.name))
             }
             Call::Remove(trigger) => {
                 triggers.remove(&trigger.name)?;
@@ -335,10 +387,10 @@ impl TriggerTool {
 
 /// Asks for what the `sessions` tool would to act on `to`.
 fn session_request(to: SessionControlTarget) -> CapabilityRequest {
-    CapabilityRequest::session_control(
-        to,
-        CapabilitySource::built_in_tool(crate::session::search::TOOL_NAME),
-    )
+    CapabilityRequest::session_control(to, CapabilitySource::built_in_tool(NAME))
+        .with_legacy_hook_source(CapabilitySource::built_in_tool(
+            crate::session::search::TOOL_NAME,
+        ))
 }
 
 /// What a call shows as it starts.
@@ -348,9 +400,9 @@ fn summary(call: &Call) -> String {
             format!("add {} · {}", trigger.name, when(trigger.when.as_ref()))
         }
         Call::List => "list".into(),
-        Call::Run(trigger) => format!("run {}", trigger.name),
+        Call::Run(saved) => format!("run {}", saved.trigger.name),
         Call::Pause(trigger) => format!("pause {}", trigger.name),
-        Call::Resume(trigger) => format!("resume {}", trigger.name),
+        Call::Resume(saved) => format!("resume {}", saved.trigger.name),
         Call::Remove(trigger) => format!("remove {}", trigger.name),
     }
 }
@@ -375,9 +427,13 @@ impl Tool for TriggerTool {
                         "type": "string",
                         "description": "For `add`: what the session is told each time.",
                     },
+                    "once": {
+                        "anyOf": [{"type": "string"}, {"const": true}],
+                        "description": "For `add`: deliver once at an RFC 3339 timestamp with offset, or use true with `every` and `check` for the first nonempty result. A timestamp with both starts checks then. Not with `at`.",
+                    },
                     "every": {
                         "type": "string",
-                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With neither `every` nor `at`, it runs only by `run`.",
+                        "description": "For `add`: how often it runs, such as `5m`, `1h` or `1day`; at most once a minute. With none of `once`, `every` or `at`, it runs only by `run`.",
                     },
                     "at": {
                         "type": "string",
@@ -394,6 +450,15 @@ impl Tool for TriggerTool {
                     "workspace": {
                         "type": "string",
                         "description": "For `add`: an absolute folder; each run gets a new session there, in place of `session`.",
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "For `add` with `workspace`: the agent the new sessions run as, by its id.",
+                    },
+                    "permission_mode": {
+                        "type": "string",
+                        "enum": ["bypass", "auto", "allow_edits", "plan", "supervised"],
+                        "description": "For `add` with `workspace`: the mode the new sessions open in, no more permissive than this session's.",
                     },
                 },
                 "required": ["action"],

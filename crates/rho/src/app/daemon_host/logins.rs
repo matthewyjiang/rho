@@ -542,7 +542,7 @@ async fn save(
     let saved = match saved {
         Ok(Ok(config)) => {
             tracing::info!(auth, "login saved");
-            Ok(refresh_after_sign_in(auth, target.credentials.as_ref(), &config).await)
+            Ok(refresh_after_sign_in(auth, Arc::clone(&target.credentials), &config).await)
         }
         Ok(Err(error)) => {
             tracing::warn!(auth, "could not save a login: {error:#}");

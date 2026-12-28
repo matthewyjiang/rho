@@ -286,6 +286,7 @@ impl SessionsView {
         AskScroll {
             top: &self.scroll.ask_top,
             rows: &self.scroll.ask_rows,
+            cut: &self.scroll.ask_cut,
             more: match self.letters {
                 Letters::Act => "… PgDn for more",
                 Letters::Filter => "… Tab, PgDn for more",

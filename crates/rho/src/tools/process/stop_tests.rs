@@ -33,7 +33,7 @@ async fn start(manager: &ProcessManager, command: &str) -> String {
 #[cfg(unix)]
 async fn start_ready(manager: &ProcessManager, command: &str) -> String {
     let id = start(manager, command).await;
-    let read = manager.poll(&id, None, TRIPWIRE).await.unwrap();
+    let read = manager.poll(&id, /*cursor*/ None, TRIPWIRE).await.unwrap();
     assert!(output(&read).starts_with("ready\n"));
     id
 }
@@ -88,7 +88,12 @@ async fn a_stop_answers_with_the_end_and_nothing_else_tells_it() {
         let id = start_ready(&manager, command).await;
         let exited = manager.notified_owned();
         let (stopped, pending) = tokio::join!(
-            manager.stop_and_wait(&id, grace, 2 * TRIPWIRE, usize::MAX),
+            manager.stop_and_wait(
+                &id,
+                grace,
+                2 * TRIPWIRE,
+                /*max_output_bytes*/ usize::MAX
+            ),
             async {
                 exited.await;
                 manager.has_pending_notification()
@@ -131,7 +136,12 @@ async fn an_exit_just_before_the_stop_keeps_its_real_state() {
         let pid = std::fs::read_to_string(&gate).unwrap();
         wait_until_exited(pid.trim().parse().unwrap());
         let stopped = manager
-            .stop_and_wait(&id, Duration::ZERO, TRIPWIRE, usize::MAX)
+            .stop_and_wait(
+                &id,
+                Duration::ZERO,
+                TRIPWIRE,
+                /*max_output_bytes*/ usize::MAX,
+            )
             .await;
         let end = ended(stopped.unwrap());
         assert_eq!(
@@ -162,12 +172,22 @@ async fn an_unanswered_stop_leaves_the_exit_to_be_told() {
         let manager = ProcessManager::new(ProcessLimits::default());
         let id = start_ready(&manager, LEAVES_OUTPUT_OPEN).await;
         if cancelled {
-            let stop = manager.stop_and_wait(&id, Duration::ZERO, TRIPWIRE, usize::MAX);
+            let stop = manager.stop_and_wait(
+                &id,
+                Duration::ZERO,
+                TRIPWIRE,
+                /*max_output_bytes*/ usize::MAX,
+            );
             tokio::pin!(stop);
             assert!(futures_util::poll!(&mut stop).is_pending());
         } else {
             let stopped = manager
-                .stop_and_wait(&id, Duration::ZERO, Duration::ZERO, usize::MAX)
+                .stop_and_wait(
+                    &id,
+                    Duration::ZERO,
+                    Duration::ZERO,
+                    /*max_output_bytes*/ usize::MAX,
+                )
                 .await;
             assert!(matches!(stopped, Ok(Stopped::StillRunning(_))));
             manager.stop(&id, Duration::ZERO).await.unwrap();
@@ -203,7 +223,14 @@ async fn an_unanswered_stop_leaves_the_exit_to_be_told() {
 async fn stops_at_once_share_the_end() {
     let manager = ProcessManager::new(ProcessLimits::default());
     let id = start_ready(&manager, "echo ready; exec sleep 300").await;
-    let stop = || manager.stop_and_wait(&id, TRIPWIRE, 2 * TRIPWIRE, usize::MAX);
+    let stop = || {
+        manager.stop_and_wait(
+            &id,
+            TRIPWIRE,
+            2 * TRIPWIRE,
+            /*max_output_bytes*/ usize::MAX,
+        )
+    };
     let (first, second) = tokio::join!(stop(), stop());
     for stopped in [first, second] {
         assert_eq!(ended(stopped.unwrap()).snapshot.state, State::Terminated);
@@ -221,11 +248,49 @@ async fn a_stop_gives_up_on_output_left_open() {
     let manager = ProcessManager::new(ProcessLimits::default());
     let id = start_ready(&manager, LEAVES_OUTPUT_OPEN).await;
     let stopped = manager
-        .stop_and_wait(&id, Duration::ZERO, TRIPWIRE, usize::MAX)
+        .stop_and_wait(
+            &id,
+            Duration::ZERO,
+            TRIPWIRE,
+            /*max_output_bytes*/ usize::MAX,
+        )
         .await;
     let end = ended(stopped.unwrap());
     assert_eq!(end.snapshot.state, State::Terminated);
     assert!(end.snapshot.terminal_detail.is_some());
+}
+
+// Covers: a timeout too ends a process whose output is left open, also when
+// the process has exited by itself before.
+// Owner: process supervisor
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_timeout_gives_up_on_output_left_open() {
+    const EXITS: &str = "setsid sh -c 'touch in; while echo ready; do sleep 0.05; done' & until [ -e in ]; do sleep 0.01; done";
+    for (command, state) in [
+        (LEAVES_OUTPUT_OPEN, State::TimedOut),
+        (EXITS, State::Exited),
+    ] {
+        let manager = ProcessManager::new(ProcessLimits::default());
+        let dir = tempfile::tempdir().unwrap();
+        let timeout = Some(4 * TRIPWIRE);
+        let started = manager.start(command.into(), dir.path(), timeout);
+        let id = started.await.unwrap().process_id;
+        let read = manager.poll(&id, /*cursor*/ None, TRIPWIRE).await.unwrap();
+        assert!(output(&read).starts_with("ready\n"));
+        let record = manager.get(&id).unwrap();
+        while state == State::Exited && record.lock().unwrap().exited_at.is_none() {
+            tokio::task::yield_now().await;
+        }
+        let ended = manager.notified_owned();
+        // The clock jumps to each timer once the runtime idles.
+        tokio::time::pause();
+        ended.await;
+        tokio::time::resume();
+        let told = manager.take_notifications();
+        assert_eq!(told[0].state, state);
+        assert!(told[0].terminal_detail.is_some());
+    }
 }
 
 // Covers: output over the budget keeps the end of each stream, cut at a
@@ -281,7 +346,12 @@ async fn a_service_stop_answers_at_once_and_its_exit_is_told() {
         "sleep 300"
     };
     let here = std::path::Path::new(".");
-    let service = manager.start_as(command.into(), here, None, ProcessRole::Service);
+    let service = manager.start_as(
+        command.into(),
+        here,
+        /*timeout*/ None,
+        ProcessRole::Service,
+    );
     let id = service.await.unwrap().process_id;
     let exited = manager.notified_owned();
     let answer = super::super::Process::new(manager.clone())

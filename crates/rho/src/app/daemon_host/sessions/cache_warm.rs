@@ -40,6 +40,8 @@ use crate::{
 
 mod clock;
 mod quiet;
+#[cfg(test)]
+mod test_support;
 
 use clock::now;
 
@@ -322,7 +324,8 @@ impl LoadedSession {
             .processes()
             .is_some_and(|processes| processes.has_keep_warm_hold());
         let now = now();
-        let warms = enabled && held;
+        // Nor does the bot's chat ask a model while it misses a hook.
+        let warms = enabled && held && self.chat_misses().is_none();
         // Only a turn pauses the warming: its own requests refresh the cache.
         let turn_under_way = self.turn_under_way();
         // Asked only for an idle hold, so a session nothing warms never

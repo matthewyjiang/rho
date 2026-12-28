@@ -51,7 +51,7 @@
 //! activity an attach's replay ends with, carry none.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -60,16 +60,18 @@ use std::{
 use rho_protocol::{
     self as wire, Cursor, DetachReason, EntryId, Seq, StreamEvent, StreamId, Subscription,
 };
+use tokio::sync::Notify;
 
 use crate::{
     app::{
         pull_requests::unix_ms,
-        session_events::{defer, Deferrables, FeedEvent, SavedTranscript, SavedTurn},
+        session_events::{defer, FeedEvent, SavedTranscript, SavedTurn},
     },
     tools::ui::SurfaceViewer,
 };
 
 use self::{
+    buffer::{ReplayBuffer, REPLAY_BUFFER_BYTES},
     replay::{Replayed, ReplayedFrom},
     subscribers::Subscriber,
     usage::FeedUsage,
@@ -84,16 +86,6 @@ use super::capabilities::SessionEngine;
 // that stops reading for about 170 s of the busiest streaming measured.
 const SUBSCRIBER_BACKLOG: usize = 4096;
 
-/// How many bytes of encoded events the buffer keeps for reattaching
-/// clients.
-//
-// Measured over 1,697 real turns in 229 saved sessions: a turn's saved
-// content was at most 1.57 MB (p99 1.05 MB). Live events add JSON framing
-// per delta, so this keeps the largest turn seen about ten times over.
-// Evicting events of the turn in progress is a tripwire: it is logged, and a
-// reset replay says the turn's start is unavailable until the turn saves.
-const REPLAY_BUFFER_BYTES: usize = 16 * 1024 * 1024;
-
 /// Tells a client reset into a turn whose start the buffer no longer holds.
 const TURN_START_EVICTED: &str =
     "the start of this turn is no longer buffered; it appears once the turn is saved";
@@ -101,6 +93,8 @@ const TURN_START_EVICTED: &str =
 /// A loaded session's event stream.
 pub(super) struct Feed {
     state: Mutex<FeedState>,
+    /// Told as the session settles, or as the feed closes.
+    settled: Notify,
 }
 
 struct FeedState {
@@ -108,8 +102,7 @@ struct FeedState {
     stream: StreamId,
     /// The seq of the last event sent; `Seq(0)` before the first.
     last: Seq,
-    buffer: VecDeque<Buffered>,
-    buffered_bytes: usize,
+    buffer: ReplayBuffer,
     /// The seq the turn in progress began after. Events after it are the
     /// turn's; the transcript holds everything up to it.
     turn_start: Seq,
@@ -132,9 +125,12 @@ struct FeedState {
     /// them even once the buffer no longer holds the events that opened
     /// them.
     inputs: BTreeMap<wire::InputRequestId, wire::InputRequest>,
-    /// How many waiting spells `inputs` started (`feed_spells.rs`), so a
-    /// push can tell its spell is still the one under way.
-    spells: u64,
+    /// The waiting spells `inputs` started, for each `Asks`
+    /// (`feed_spells.rs`).
+    spells: [spells::Spells; 2],
+    /// The requests that wait on the person and whose push went, whether or
+    /// not it arrived: none starts a spell again.
+    pushed: BTreeSet<wire::InputRequestId>,
     /// The session's title: the saved one, then the last title change sent,
     /// so an attach reports it though no transcript holds it.
     title: Option<String>,
@@ -162,6 +158,9 @@ struct FeedState {
     /// The session's background work, as the last background event sent
     /// it.
     background: Vec<wire::BackgroundWork>,
+    /// The messages that wait in its queue, as the last queue event sent
+    /// them.
+    queue: wire::SessionQueue,
     /// The session's pull requests, as the last pull requests event sent
     /// them; empty until the first.
     pull_requests: wire::SessionPullRequests,
@@ -183,17 +182,6 @@ struct FeedState {
     subscribers: Vec<Subscriber>,
     /// Set by [`Feed::close`]: a client attaching later is detached at once.
     closed: Option<DetachReason>,
-}
-
-struct Buffered {
-    event: rho_protocol::StreamEvent,
-    bytes: usize,
-    /// What a deferral may leave out of it, with the refs a read finds the
-    /// items by: worked out when it was pushed if a client that defers
-    /// followed the session, else by the first read by ref that searches
-    /// it. Each item costs about 0.8 ms per MB to hash, so a session no
-    /// client defers for pays nothing.
-    deferrables: Option<Deferrables>,
 }
 
 /// Where a client attaching resumes from: its seq cursor, and the last
@@ -240,14 +228,18 @@ pub(super) struct Attached {
     pub(super) options: wire::SessionOptions,
     /// The session's background work as of the attach.
     pub(super) background: Vec<wire::BackgroundWork>,
+    /// What waits in its queue as of the attach.
+    pub(super) queue: wire::SessionQueue,
     pub(super) subscription: Subscription,
 }
 
-/// The answer to an attach or observe of the session in `workspace`, and
-/// the subscription its events then arrive on.
+/// The answer to an attach or observe of the session in `workspace`, which
+/// runs without the hooks `missing`, and the subscription its events then
+/// arrive on.
 pub(super) fn attach_response(
     workspace: &Path,
     attached: Attached,
+    missing: Vec<wire::MissingHook>,
 ) -> (wire::SessionAttachAnswer, Subscription) {
     let Attached {
         stream,
@@ -260,6 +252,7 @@ pub(super) fn attach_response(
         title,
         options,
         background,
+        queue,
         subscription,
     } = attached;
     let response = wire::SessionAttachResponse {
@@ -279,7 +272,10 @@ pub(super) fn attach_response(
     };
     let mut answer = wire::SessionAttachAnswer::new(response);
     from.answer(&mut answer);
-    (answer, subscription)
+    if !queue.messages.is_empty() {
+        answer = answer.with_queue(queue);
+    }
+    (answer.with_missing(missing), subscription)
 }
 
 impl Feed {
@@ -296,12 +292,12 @@ impl Feed {
         agent: String,
     ) -> Self {
         Self {
+            settled: Notify::new(),
             state: Mutex::new(FeedState {
                 guest: Default::default(),
                 stream: StreamId::new(uuid::Uuid::new_v4().to_string()),
                 last: Seq(0),
-                buffer: VecDeque::new(),
-                buffered_bytes: 0,
+                buffer: ReplayBuffer::default(),
                 turn_start: Seq(0),
                 turn_start_evicted: false,
                 transcript: SavedTranscript::default(),
@@ -312,7 +308,8 @@ impl Feed {
                 // run's does, times the turn from here.
                 turn_since: job.in_progress().then(Instant::now),
                 inputs: BTreeMap::new(),
-                spells: 0,
+                spells: Default::default(),
+                pushed: BTreeSet::new(),
                 title,
                 first_message: None,
                 options,
@@ -323,6 +320,7 @@ impl Feed {
                 engine: None,
                 runtime_options: None,
                 background: Vec::new(),
+                queue: wire::SessionQueue::default(),
                 pull_requests: wire::SessionPullRequests::default(),
                 usage: Default::default(),
                 saved_usage: Default::default(),
@@ -408,6 +406,19 @@ impl Feed {
         }
     }
 
+    /// Tells attached clients the session runs in `mode` now, its other
+    /// options as they are, unless it already does.
+    pub(super) fn update_permission_mode(&self, mode: wire::PermissionMode) {
+        let mut state = self.state();
+        if state.options.permission_mode.current != mode {
+            let mut options = state.options.clone();
+            options.permission_mode.current = mode;
+            state.push(wire::SessionEvent::OptionsChanged {
+                options: Box::new(options),
+            });
+        }
+    }
+
     /// Tells attached clients the session runs as agent `id` now, unless
     /// they already know: an `/agent:` rebind changes it.
     pub(super) fn update_agent(&self, id: &str) {
@@ -487,6 +498,9 @@ impl Feed {
         if state.activity != Some(activity) {
             state.push(wire::SessionEvent::Activity { state: activity });
         }
+        if activity == wire::SessionActivity::Settled {
+            self.settled.notify_waiters();
+        }
         activity
     }
 
@@ -518,8 +532,8 @@ impl Feed {
         let state = self.state();
         state
             .buffer
-            .iter()
-            .map(|buffered| buffered.event.event.clone())
+            .events()
+            .map(|event| event.event.clone())
             .collect()
     }
 
@@ -544,14 +558,15 @@ impl Feed {
     }
 
     /// Records that the turns since the last save saved as `saved`: it
-    /// joins the transcript, and resets stop replaying those turns' live
-    /// events.
+    /// joins the transcript, resets stop replaying those turns' live
+    /// events, and the buffer keeps only the newest of them.
     pub(super) fn end_turn(&self, saved: SavedTurn) {
         let mut state = self.state();
         state.save(saved);
         state.turn_start = state.last;
         state.turn_start_evicted = false;
         state.saved_usage = state.usage;
+        state.buffer.turns_saved();
     }
 
     /// Replaces the conversation the feed holds with `transcript`, the
@@ -579,8 +594,7 @@ impl Feed {
         if let Some(turn) = transcript {
             state.save(turn);
         }
-        state.buffer.clear();
-        state.buffered_bytes = 0;
+        state.buffer = ReplayBuffer::default();
         state.last = Seq(0);
         state.turn_start = Seq(0);
         state.turn_start_evicted = false;
@@ -651,6 +665,7 @@ impl Feed {
             title: state.title.clone(),
             options: state.options.clone(),
             background: state.background.clone(),
+            queue: state.queue.clone(),
             subscription,
         }
     }
@@ -707,6 +722,7 @@ impl Feed {
                 .turn_since
                 .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
             usage: state.usage.context,
+            activity: state.activity,
             inputs: state.inputs.values().cloned().collect(),
         }
     }
@@ -728,6 +744,7 @@ impl Feed {
         for subscriber in std::mem::take(&mut state.subscribers) {
             subscriber.publisher.close(reason);
         }
+        self.settled.notify_waiters();
     }
 
     fn state(&self) -> MutexGuard<'_, FeedState> {
@@ -887,6 +904,7 @@ impl FeedState {
                 self.runtime_options = Some(options.clone());
             }
             wire::SessionEvent::Background { work } => self.background.clone_from(work),
+            wire::SessionEvent::Queue(queue) => self.queue = (**queue).clone(),
             wire::SessionEvent::PullRequests { pull_requests } => {
                 self.pull_requests = (**pull_requests).clone();
             }
@@ -900,34 +918,29 @@ impl FeedState {
         // Worked out now only if a client thins it, and kept; else the
         // first read by ref works it out, and keeps it.
         let deferrables = subscribers::send(&mut self.subscribers, &event, &self.transcript);
-        self.buffer.push_back(Buffered {
-            event,
-            bytes,
-            deferrables,
-        });
-        self.buffered_bytes += bytes;
-        while self.buffered_bytes > REPLAY_BUFFER_BYTES {
-            let Some(evicted) = self.buffer.pop_front() else {
-                break;
-            };
-            self.buffered_bytes -= evicted.bytes;
-            if evicted.event.seq > self.turn_start && !self.turn_start_evicted {
-                self.turn_start_evicted = true;
-                tracing::warn!(
-                    limit = REPLAY_BUFFER_BYTES,
-                    "a turn outgrew REPLAY_BUFFER_BYTES; clients that reset into it miss its start until it saves"
-                );
-            }
+        let evicted = self.buffer.push(event, bytes, deferrables);
+        if evicted.is_some_and(|seq| seq > self.turn_start) && !self.turn_start_evicted {
+            self.turn_start_evicted = true;
+            tracing::warn!(
+                limit = REPLAY_BUFFER_BYTES,
+                "a turn outgrew REPLAY_BUFFER_BYTES; clients that reset into it miss its start until it saves"
+            );
         }
     }
 }
 
+#[path = "feed_buffer.rs"]
+mod buffer;
 #[path = "feed_guest.rs"]
 mod guest;
 #[path = "feed_history.rs"]
 mod history;
+#[path = "feed_queue.rs"]
+mod queue;
 #[path = "feed_replay.rs"]
 mod replay;
+#[path = "feed_settled.rs"]
+mod settled;
 #[path = "feed_spells.rs"]
 mod spells;
 pub(super) use spells::Spell;

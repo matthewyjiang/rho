@@ -19,17 +19,29 @@ impl Sessions {
         let session = self
             .between_turns(&params.session, SessionCapability::Hooks)
             .await?;
-        let runtime = session.engine.lock().await;
-        let runtime = runtime
+        let engine = session.engine.lock().await;
+        let runtime = engine
             .as_ref()
             .ok_or_else(not_loaded)?
             .rho_for(SessionCapability::Hooks)?;
+        let held = session.chat_misses().is_some();
         let outcome = match runtime.reload_hooks() {
             Ok(()) => HooksReloadOutcome::Reloaded,
             Err(error) => HooksReloadOutcome::Refused {
                 reason: error.to_string(),
             },
         };
+        drop(engine);
+        // What the bot's chat held back goes on.
+        if held && session.chat_misses().is_none() {
+            // With no client there it waits for one, as after any restart.
+            if session.feed.followed() {
+                self.go_on_interrupted(&session);
+            }
+            if let Some(wake) = &session.idle_wake {
+                wake.look_again();
+            }
+        }
         Ok(SessionHooksReloadResponse::new(outcome))
     }
 }

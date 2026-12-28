@@ -1,14 +1,22 @@
+use std::ops::Range;
+
 use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{backend::Backend, Terminal};
 use rho_sdk::ApprovalDecision;
 use tokio::sync::oneshot;
 
-use super::{composer_pointer::ChoiceClick, App, ComposerMode, UserWait};
+use super::{
+    composer_pointer::ChoiceClick, notifications::Notification, App, ComposerMode, UserWait,
+};
 
 mod daemon_ask;
 mod render;
+mod seen;
 
 use render::{approval_detail_line_count, approval_detail_page_lines};
-pub(in crate::tui) use render::{approval_frame, ApprovalPrompt};
+pub(in crate::tui) use render::{approval_frame, push_indented, ApprovalPrompt};
+pub(in crate::tui) use seen::Page;
+use seen::Seen;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApprovalKeyOutcome {
@@ -18,23 +26,45 @@ pub(super) enum ApprovalKeyOutcome {
 
 /// Fail-closed choice set for the supervised approval prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ApprovalChoice {
+pub(in crate::tui) enum ApprovalChoice {
     AllowOnce,
     AllowForSession,
     #[default]
     Deny,
 }
 
-impl ApprovalChoice {
-    pub(super) const ALL: [Self; 3] = [Self::AllowOnce, Self::AllowForSession, Self::Deny];
+/// What an approval prompt lets the person choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tui) enum Offer {
+    /// A tool may use a capability. The prompt takes the keyboard and
+    /// starts on [`ApprovalChoice::Deny`], as a turn waits.
+    Capability,
+    /// The bot may do what it asks, which `allow` names. No turn waits, so
+    /// the prompt waits beside the message box, with nothing chosen.
+    Bot { allow: &'static str },
+}
 
-    pub(super) const fn label(self) -> &'static str {
+impl Offer {
+    pub(in crate::tui) const fn choices(self) -> &'static [ApprovalChoice] {
         match self {
-            Self::AllowOnce => "Allow once",
-            Self::AllowForSession => "Allow for session",
-            Self::Deny => "Deny",
+            Self::Capability => &ApprovalChoice::ALL,
+            Self::Bot { .. } => &[ApprovalChoice::AllowOnce, ApprovalChoice::Deny],
         }
     }
+
+    pub(super) const fn label(self, choice: ApprovalChoice) -> &'static str {
+        match (self, choice) {
+            (Self::Bot { allow }, ApprovalChoice::AllowOnce) => allow,
+            (Self::Bot { .. }, ApprovalChoice::Deny) => "Refuse",
+            (Self::Capability, ApprovalChoice::AllowOnce) => "Allow once",
+            (_, ApprovalChoice::AllowForSession) => "Allow for session",
+            (Self::Capability, ApprovalChoice::Deny) => "Deny",
+        }
+    }
+}
+
+impl ApprovalChoice {
+    pub(super) const ALL: [Self; 3] = [Self::AllowOnce, Self::AllowForSession, Self::Deny];
 
     pub(super) fn decision(self) -> ApprovalDecision {
         match self {
@@ -45,22 +75,6 @@ impl ApprovalChoice {
             },
         }
     }
-
-    pub(super) const fn previous(self) -> Self {
-        match self {
-            Self::AllowOnce => Self::AllowOnce,
-            Self::AllowForSession => Self::AllowOnce,
-            Self::Deny => Self::AllowForSession,
-        }
-    }
-
-    pub(super) const fn next(self) -> Self {
-        match self {
-            Self::AllowOnce => Self::AllowForSession,
-            Self::AllowForSession => Self::Deny,
-            Self::Deny => Self::Deny,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -69,18 +83,25 @@ pub(super) struct ApprovalComposer {
     /// Where the decision goes. Dropped unanswered, it says nothing was
     /// decided.
     reply: Option<oneshot::Sender<ApprovalDecision>>,
-    active: ApprovalChoice,
+    active: Option<ApprovalChoice>,
     /// First visible detail line, measured from the start of the request.
     detail_offset: usize,
+    /// What the screen has shown of the details.
+    seen: Seen,
 }
 
 impl ApprovalComposer {
     fn new(prompt: ApprovalPrompt, reply: oneshot::Sender<ApprovalDecision>) -> Self {
+        let active = match prompt.offer {
+            Offer::Capability => Some(ApprovalChoice::Deny),
+            Offer::Bot { .. } => None,
+        };
         Self {
             prompt,
             reply: Some(reply),
-            active: ApprovalChoice::Deny,
+            active,
             detail_offset: 0,
+            seen: Seen::default(),
         }
     }
 
@@ -88,8 +109,13 @@ impl ApprovalComposer {
         &self.prompt
     }
 
-    pub(super) fn active(&self) -> ApprovalChoice {
+    pub(super) fn active(&self) -> Option<ApprovalChoice> {
         self.active
+    }
+
+    /// Whether it leaves the keyboard to the message box.
+    pub(super) fn waits_beside(&self) -> bool {
+        matches!(self.prompt.offer, Offer::Bot { .. })
     }
 
     pub(super) fn detail_offset(&self) -> usize {
@@ -107,18 +133,40 @@ impl ApprovalComposer {
         } else {
             current.saturating_add(delta_lines as usize).min(max_offset)
         };
+        if self.is_locked(ApprovalChoice::AllowOnce) {
+            // Two keys before a frame would pass over a page.
+            self.detail_offset = self.detail_offset.min(self.seen.until(width));
+        }
     }
 
-    fn move_previous(&mut self) {
-        self.active = self.active.previous();
+    /// Highlights the choice `by` places on, as far as there is one, or the
+    /// first when none is.
+    fn move_by(&mut self, by: isize) {
+        let choices = self.prompt.offer.choices();
+        let at = choices
+            .iter()
+            .position(|&choice| Some(choice) == self.active);
+        let next = at.map_or(0, |at| at.saturating_add_signed(by));
+        self.active = Some(choices[next.min(choices.len() - 1)]);
     }
 
-    fn move_next(&mut self) {
-        self.active = self.active.next();
+    /// The screen has rows `shown` of a frame with `page`.
+    pub(super) fn painted(&mut self, page: Page, shown: Range<usize>) {
+        self.seen.painted(page, shown);
+    }
+
+    /// Whether `choice` can't be made yet: a stranger wrote what the bot asks,
+    /// so nobody allows a part of it that no screen has shown them.
+    fn is_locked(&self, choice: ApprovalChoice) -> bool {
+        match (self.prompt.offer, choice) {
+            (Offer::Bot { .. }, ApprovalChoice::AllowOnce) => !self.seen.all(),
+            (Offer::Bot { .. }, ApprovalChoice::AllowForSession | ApprovalChoice::Deny)
+            | (Offer::Capability, _) => false,
+        }
     }
 
     fn set_active(&mut self, choice: ApprovalChoice) {
-        self.active = choice;
+        self.active = Some(choice);
     }
 
     fn respond(&mut self, decision: ApprovalDecision) {
@@ -136,9 +184,15 @@ impl App {
         prompt: ApprovalPrompt,
         reply: oneshot::Sender<ApprovalDecision>,
     ) {
-        self.open_request(ComposerMode::Approval(ApprovalComposer::new(prompt, reply)));
-        self.set_status("approval requested");
-        self.wait_for_user(UserWait::Approval).await;
+        let approval = ApprovalComposer::new(prompt, reply);
+        let holds_up_turn = !approval.waits_beside();
+        self.open_request(ComposerMode::Approval(approval));
+        if holds_up_turn || !self.daemon_turn_runs() {
+            self.set_status("approval requested");
+            self.wait_for_user(UserWait::Approval).await;
+        } else {
+            self.send_notification(Notification::Wait(UserWait::Approval));
+        }
     }
 
     /// Closes the approval prompt undecided, as when its request closed
@@ -152,6 +206,49 @@ impl App {
         }
     }
 
+    /// Whether an approval has the keyboard and `key` picks, reads, answers or
+    /// leaves it, so the key does nothing else. PgUp and PgDn read it with any
+    /// modifier, unless that is a jump in the history.
+    pub(super) fn is_approvals_own(&self, key: KeyEvent) -> bool {
+        matches!(self.input_ui.composer(), ComposerMode::Approval(_))
+            && match key.code {
+                KeyCode::PageUp | KeyCode::PageDown => {
+                    key.modifiers.is_empty() || !self.is_history_jump(key)
+                }
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Enter
+                | KeyCode::Esc
+                | KeyCode::Tab => key.modifiers.is_empty(),
+                _ => false,
+            }
+    }
+
+    /// [`Self::handle_approval_key`] at the size of `terminal`; returns
+    /// whether an approval had the keyboard. A key that is not the approval's
+    /// may move the history, so what led to the request can be read again.
+    pub(super) fn handle_approval_key_on<B: Backend>(
+        &mut self,
+        key: KeyEvent,
+        terminal: &mut Terminal<B>,
+    ) -> anyhow::Result<bool>
+    where
+        B::Error: Send + Sync + 'static,
+    {
+        if matches!(self.input_ui.composer(), ComposerMode::Approval(_))
+            && self.handle_history_key(key, terminal)?
+        {
+            return Ok(true);
+        }
+        let size = terminal.size()?;
+        let width = usize::from(size.width);
+        let height = self.request_viewport_height(width, usize::from(size.height));
+        let outcome = self.handle_approval_key(key, width, height)?;
+        Ok(outcome == ApprovalKeyOutcome::Handled)
+    }
+
     pub(super) fn handle_approval_key(
         &mut self,
         key: KeyEvent,
@@ -163,15 +260,16 @@ impl App {
         }
 
         let outcome = match key.code {
+            _ if !self.is_approvals_own(key) => ApprovalKeyOutcome::Handled,
             KeyCode::Left | KeyCode::Up => {
                 if let ComposerMode::Approval(approval) = self.input_ui.composer_mut() {
-                    approval.move_previous();
+                    approval.move_by(-1);
                 }
                 ApprovalKeyOutcome::Handled
             }
             KeyCode::Right | KeyCode::Down => {
                 if let ComposerMode::Approval(approval) = self.input_ui.composer_mut() {
-                    approval.move_next();
+                    approval.move_by(1);
                 }
                 ApprovalKeyOutcome::Handled
             }
@@ -209,12 +307,27 @@ impl App {
         }
     }
 
-    /// Answers with the highlighted choice.
+    /// Answers with the highlighted choice, if one is.
     fn finish_approval(&mut self) {
+        let ComposerMode::Approval(approval) = self.input_ui.composer() else {
+            return;
+        };
+        let (Some(choice), offer) = (approval.active, approval.prompt.offer) else {
+            return;
+        };
+        if approval.is_locked(choice) {
+            return self.set_status("read it to the end first: PgDn");
+        }
         if let Some(ComposerMode::Approval(mut approval)) = self.close_request() {
-            approval.respond(approval.active.decision());
-            self.turn.mark_approval_resolved();
-            self.set_status("running");
+            approval.respond(choice.decision());
+            match offer {
+                Offer::Capability => {
+                    self.turn.mark_approval_resolved();
+                    self.set_status("running");
+                }
+                // Its turn, if one runs, never waited.
+                Offer::Bot { .. } => {}
+            }
         }
     }
 }

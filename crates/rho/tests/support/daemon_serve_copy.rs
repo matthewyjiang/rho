@@ -21,24 +21,24 @@ use super::{
     sessions::{Sandbox, DEADLINE},
 };
 
-/// rho installed as Scoop lays it out, where the test can update it.
+/// rho installed as Scoop lays it out in a sandbox's folder, where the test
+/// can update it.
 struct ScoopInstall {
-    root: tempfile::TempDir,
+    root: PathBuf,
 }
 
 impl ScoopInstall {
-    fn new() -> Self {
+    fn new(sandbox: &Sandbox) -> Self {
         let install = Self {
-            root: tempfile::TempDir::new().unwrap(),
+            root: sandbox.isolated.path().join("install"),
         };
         fs::create_dir_all(install.rho().parent().unwrap()).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_rho"), install.rho()).unwrap();
+        rho_tui_pty::copy_program(env!("CARGO_BIN_EXE_rho").as_ref(), &install.rho());
         install
     }
 
     fn rho(&self) -> PathBuf {
         self.root
-            .path()
             .join("scoop/apps/rho/current")
             .join(format!("rho{}", std::env::consts::EXE_SUFFIX))
     }
@@ -47,7 +47,7 @@ impl ScoopInstall {
     /// directory: the installed file goes, which Windows refuses while a
     /// process runs it, and a newer one takes its path.
     fn update(&self) {
-        let staged = self.root.path().join("rho.new");
+        let staged = self.root.join("rho.new");
         write_newer_rho(&staged);
         fs::remove_file(self.rho()).expect("no process runs the installed rho");
         fs::rename(&staged, self.rho()).unwrap();
@@ -71,24 +71,6 @@ fn running_file(pid: u32) -> Option<PathBuf> {
     {
         let _ = pid;
         None
-    }
-}
-
-/// Ends the bridge serving at the end, passed or not, and waits until its
-/// copies can be removed: then it has exited and freed the port.
-struct Serving {
-    pid: u32,
-    copies: PathBuf,
-}
-
-impl Drop for Serving {
-    fn drop(&mut self) {
-        super::kill(self.pid);
-        let started = std::time::Instant::now();
-        while fs::remove_dir_all(&self.copies).is_err() && started.elapsed() < DEADLINE {
-            // timing-ok: poll interval of a DEADLINE tripwire loop in Drop cleanup
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
     }
 }
 
@@ -117,7 +99,7 @@ async fn a_scoop_bridge_runs_from_a_copy_and_moves_onto_the_updated_rho() {
     let address = HeldAddress::claim();
     let sandbox = Sandbox::new();
     let state = sandbox.isolated.rho_home().join("daemon");
-    let install = ScoopInstall::new();
+    let install = ScoopInstall::new(&sandbox);
     let mut command = tokio::process::Command::from(sandbox.rho_at(&install.rho(), "fixed"));
     command
         .args(["daemon", "serve", "--http", &address])
@@ -126,13 +108,10 @@ async fn a_scoop_bridge_runs_from_a_copy_and_moves_onto_the_updated_rho() {
     let mut server = command.spawn().unwrap();
     let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
     let listening = format!("rho daemon serve listening on ws://{address}/ws");
-    let mut serving = Serving {
-        pid: server.id().unwrap(),
-        copies: state.join("bridge-bin"),
-    };
+    let mut serving = server.id().unwrap();
 
-    until_listening(&mut stderr, &listening, &mut serving.pid).await;
-    let bridge_copies = fs::canonicalize(&serving.copies).unwrap();
+    until_listening(&mut stderr, &listening, &mut serving).await;
+    let bridge_copies = fs::canonicalize(state.join("bridge-bin")).unwrap();
     let first = copies(&bridge_copies);
     assert_eq!(first.len(), 1, "{first:?}");
     // On Windows the installed rho started the copy and exited; elsewhere
@@ -144,7 +123,7 @@ async fn a_scoop_bridge_runs_from_a_copy_and_moves_onto_the_updated_rho() {
             .unwrap();
         assert!(exited.success(), "{exited:?}");
     }
-    if let Some(file) = running_file(serving.pid) {
+    if let Some(file) = running_file(serving) {
         assert_eq!(
             Some(file),
             first.first().map(|name| bridge_copies.join(name))
@@ -185,12 +164,65 @@ async fn a_scoop_bridge_runs_from_a_copy_and_moves_onto_the_updated_rho() {
     drop(desk);
 
     install.update();
-    until_listening(&mut stderr, &listening, &mut serving.pid).await;
+    until_listening(&mut stderr, &listening, &mut serving).await;
     let second = copies(&bridge_copies);
     let fresh: Vec<_> = second.difference(&first).collect();
     assert_eq!(fresh.len(), 1, "{first:?} then {second:?}");
-    if let Some(file) = running_file(serving.pid) {
+    if let Some(file) = running_file(serving) {
         assert_eq!(file, bridge_copies.join(fresh[0]));
     }
     assert_eq!(status_without_token(&address).await, 401);
+}
+
+// Covers: a test that panics while its bridge runs from a copy leaves none
+// running. The copy is no child of the test, so it outlives the handle the
+// test started it with; the sandbox ends it, and what it held of the test's
+// output closes, so whoever reads that is not kept waiting.
+// Owner: daemon test sandbox teardown (process).
+#[cfg(windows)]
+#[tokio::test]
+async fn a_test_that_panics_leaves_no_bridge_running() {
+    let address = HeldAddress::claim();
+    let sandbox = Sandbox::new();
+    let install = ScoopInstall::new(&sandbox);
+    let mut command = tokio::process::Command::from(sandbox.rho_at(&install.rho(), "fixed"));
+    command
+        .args(["daemon", "serve", "--http", &address])
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut server = command.spawn().unwrap();
+    let mut stderr = BufReader::new(server.stderr.take().unwrap()).lines();
+    let listening = format!("rho daemon serve listening on ws://{address}/ws");
+    // In either order: the installed rho names the copy it started, and the
+    // copy says it listens.
+    let (mut copy, mut listens) = (None, false);
+    while copy.is_none() || !listens {
+        let line = next_line(&mut stderr).await;
+        listens |= line == listening;
+        copy = copy.or_else(|| took_over(&line));
+    }
+    let serving = copy.unwrap();
+    drop(server);
+    let without_its_handle = status_without_token(&address).await;
+
+    let test = tokio::spawn(async move {
+        let _sandbox = sandbox;
+        panic!("a test fails halfway, on purpose");
+    });
+    let panicked = test.await.is_err_and(|error| error.is_panic());
+    let output_closed = tokio::time::timeout(DEADLINE, async {
+        while let Ok(Some(_)) = stderr.next_line().await {}
+    })
+    .await
+    .is_ok();
+    if !output_closed {
+        // The bridge must not outlive a failed test either.
+        super::kill(serving);
+    }
+
+    assert_eq!(
+        (without_its_handle, panicked, output_closed),
+        (401, true, true),
+        "the bridge (pid {serving}) serves without its handle, and is gone after the panic"
+    );
 }

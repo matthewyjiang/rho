@@ -44,6 +44,7 @@ struct StrReplaceTool {
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
     seen_files: crate::SeenFiles,
+    limit: Option<Arc<dyn crate::FileLimit>>,
 }
 
 pub(super) fn build_sdk_tool(
@@ -52,6 +53,7 @@ pub(super) fn build_sdk_tool(
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_files: Option<Arc<dyn crate::HostTextFiles>>,
     seen_files: crate::SeenFiles,
+    limit: Option<Arc<dyn crate::FileLimit>>,
 ) -> Arc<dyn Tool> {
     match format {
         crate::EditFormat::ApplyPatch => Arc::new(ApplyPatchTool {
@@ -65,6 +67,7 @@ pub(super) fn build_sdk_tool(
             mutation_observer,
             host_files,
             seen_files,
+            limit,
         }),
     }
 }
@@ -98,9 +101,16 @@ impl Tool for StrReplaceTool {
             let args: StrReplaceArgs = parse_args(invocation.into_arguments())?;
             args.validate().map_err(map_invalid_app_error)?;
             let workspace = preparation_workspace(&context)?.clone();
-            let resolved = workspace
-                .resolve_for_write(&args.path)
-                .map_err(map_path_error)?;
+            // A few calls would make a file grow a thousandfold each.
+            if self.limit.is_some() && args.replace_all {
+                return Err(ToolError::new(
+                    ToolErrorKind::InvalidArguments,
+                    "You can't use replace_all here. Name each place.",
+                ));
+            }
+            let resolved =
+                crate::file_limit::resolve_for_write(&workspace, &args.path, self.limit.as_ref())
+                    .await?;
             let metadata = path_start_metadata(
                 &serde_json::json!({"path": args.path}),
                 OperationKind::Write,

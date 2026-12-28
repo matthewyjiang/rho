@@ -15,6 +15,7 @@ use crate::app::daemon_host::{
     wire::session_to_wire,
 };
 use crate::app::pull_requests::ScriptedForge;
+use crate::subagent::{self, RunState, RunStatus};
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
@@ -106,4 +107,42 @@ async fn a_delete_takes_the_loaded_sessions_its_session_owns_at_any_depth() {
     ];
     expected.sort();
     assert_eq!(owned, expected);
+}
+
+// Covers: a session that can't be deleted any more after a crash, which left
+// the run of its subagent marked as running; or one deleted under a run,
+// though its work wasn't to be stopped
+// Owner: daemon session delete.
+#[tokio::test]
+async fn a_delete_that_stops_the_work_takes_a_run_that_never_ended() {
+    let Some(home) = super::super::test_sessions::isolated_delete_home() else {
+        return;
+    };
+    let mut root = super::super::test_sessions::sessions_folder(&home);
+    root.disable_cleanup(true);
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
+    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+    let id = load(&sessions, &root, Load::Saved).await.id.clone();
+    let run = home.join("subagents").join("abc123");
+    std::fs::create_dir_all(&run).unwrap();
+    let status = RunStatus {
+        state: RunState::Running,
+        parent_session_id: Some(id.to_string()),
+        ..RunStatus::default()
+    };
+    subagent::initialize_status(&run.join(subagent::RESULT_FILE_NAME), &status).unwrap();
+
+    let delete = |work| {
+        sessions.delete(SessionDeleteParams {
+            session: session_to_wire(id.clone()),
+            unless_attached: false,
+            work,
+        })
+    };
+    let refused = delete(rho_protocol::DeleteWork::Refuse).await.map(drop);
+    let refused = refused.map_err(|error| error.error_code());
+    assert_eq!(refused, Err(Some(ErrorCode::SessionBusy)));
+    assert!(run.exists() && sessions.loaded().contains_key(&id));
+    delete(rho_protocol::DeleteWork::Stop).await.unwrap();
+    assert!(!run.exists() && !sessions.loaded().contains_key(&id));
 }

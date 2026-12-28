@@ -73,6 +73,90 @@ fn a_session_calls_in_every_tui_and_notifies_once() {
     assert_eq!(there.quit_with_exit_command().unwrap(), 0);
 }
 
+/// Shows something that waits for the person on the session's surface.
+const LEAVE_A_QUESTION: &str = concat!(
+    r#"fixture tools call {"tool":"ui","arguments":{"surface":"board","express":""#,
+    r#"root = Column([q1])\n"#,
+    r#"q1 = Collapsible(\"Which store?\", Text(\"details\"), actions=[file], waits=true)\n"#,
+    r#"file = Button(Text(\"File\"), action=Event(\"answer\", {choice: \"file\"}))"}}"#,
+);
+/// Takes it away.
+const CLEAR_THE_BOARD: &str = concat!(
+    r#"fixture tools call {"tool":"ui","arguments":{"surface":"board","express":""#,
+    r#"surface(\"board\", update=true)\nroot = Column([Text(\"Nothing open\")])"}}"#,
+);
+
+// Covers: a session whose turn ended with something waiting on its surface
+// needs the person: another TUI counts it, and lists it as one to message
+// too. It is told once, not again when the turn that took the answer left it
+// there, and it is gone once the agent takes it away.
+// Owner: interactive TUI event loop, as one of several daemon clients.
+#[test]
+fn what_waits_on_a_surface_calls_once_until_it_is_gone() {
+    let home = IsolatedHome::new().unwrap();
+    let size = PtySize {
+        rows: 40,
+        cols: 110,
+    };
+    let plan = RhoLaunchPlan::matrix(PathBuf::from(env!("CARGO_BIN_EXE_rho")), &home, size)
+        .with_env("TERM_PROGRAM", "ghostty");
+    let mut here = PtyHarness::spawn_named(&plan, "surface_calls_here").unwrap();
+    here.wait_for_text("gpt-5.5", WAIT).unwrap();
+    let mut there = PtyHarness::spawn_named(&plan, "surface_calls_there").unwrap();
+    there.wait_for_text("gpt-5.5", WAIT).unwrap();
+    there.submit_text("two").unwrap();
+    there.wait_for_text("session titled:", WAIT).unwrap();
+    for tui in [&mut here, &mut there] {
+        tui.inject_bytes(FOCUS_LOST).unwrap();
+    }
+
+    there.submit_text(LEAVE_A_QUESTION).unwrap();
+    here.wait_for_text("─ 1 needs you · Ctrl+T ─", WAIT)
+        .unwrap();
+    there
+        .wait_for_raw_sequence_occurrences(&sent("waiting for your answers"), 1, WAIT)
+        .unwrap();
+    there.wait_for_text("tools calls complete", WAIT).unwrap();
+    here.inject_key(&Key::Ctrl('t')).unwrap();
+    here.wait_for_text("1 waiting", WAIT).unwrap();
+    here.inject_key(&Key::Tab).unwrap();
+    here.wait_for_text("m message", WAIT).unwrap();
+    here.inject_key(&Key::Char('m')).unwrap();
+    here.wait_for_text("Message >", WAIT).unwrap();
+    here.inject_key(&Key::Esc).unwrap();
+    here.wait_for_text_gone("Message >", WAIT).unwrap();
+    here.inject_key(&Key::Ctrl('t')).unwrap();
+
+    let finished = sent("turn finished");
+    let before = there.raw_sequence_occurrences(&finished);
+    there.inject_key(&Key::Alt('u')).unwrap();
+    there.wait_for_text("Tab move", WAIT).unwrap();
+    there.inject_key(&Key::Tab).unwrap();
+    there.inject_key(&Key::Enter).unwrap();
+    there
+        .wait_for_text("surface action delivered: answer", WAIT)
+        .unwrap();
+    there
+        .wait_for_raw_sequence_occurrences(&finished, before + 1, WAIT)
+        .unwrap();
+    here.wait_for_text("─ 1 needs you · Ctrl+T ─", WAIT)
+        .unwrap();
+
+    there.inject_key(&Key::Esc).unwrap();
+    there.submit_text(CLEAR_THE_BOARD).unwrap();
+    here.wait_for_text("─ 1 done · Ctrl+T ─", WAIT).unwrap();
+    there
+        .wait_for_raw_sequence_occurrences(&finished, before + 2, WAIT)
+        .unwrap();
+    let asked = sent("waiting for your answers");
+    let told = [&here, &there].map(|tui| tui.raw_sequence_occurrences(&asked));
+    assert_eq!(told, [0, 1]);
+
+    for tui in [&mut here, &mut there] {
+        assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
+    }
+}
+
 // Covers: a daemon that is stopped leaves no count behind, in a TUI with an
 // open session and in one that never sent a prompt, and neither starts the
 // daemon again to go on counting.

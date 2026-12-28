@@ -3,15 +3,15 @@
 
 use super::SessionTabs;
 use crate::browser::config::BrowserConfig;
-use crate::browser::drive::Refused;
+use crate::browser::drive::{PersonTabs as _, Refused};
 use crate::browser::fake_browser::{install, OnClose};
-use crate::browser::view::Driver;
+use crate::browser::view::{Driver, ViewTab};
 use crate::browser::{Browsers, SessionBrowser};
 use crate::tools::browser::session_tabs;
 use crate::tools::sdk_registry::ToolBundle;
 use futures_util::poll;
 use pretty_assertions::assert_eq;
-use rho_protocol::ConnectionId;
+use rho_protocol::{BrowserInput, ConnectionId};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -112,6 +112,42 @@ async fn a_take_over_whose_session_closes_as_the_browser_starts_changes_nothing(
     assert_eq!(
         (starting, taken, browser.driver(), browser.takeovers()),
         (true, Err(Refused::Closing), Driver::Agent, 0)
+    );
+    browsers.close().await;
+}
+
+// Covers: a person's input that waited for the tabs while another person took
+// over is refused. Otherwise it lands in the next person's turn, and what it
+// presses counts as theirs.
+// Owner: session tabs
+#[tokio::test]
+async fn input_that_waited_past_the_end_of_its_turn_is_refused() {
+    let (browser, browsers, _home) = fake();
+    let session = SessionTabs::new(browser.clone());
+
+    let running = session.hold().await.unwrap();
+    browser.show(|view| {
+        view.tabs.push(ViewTab {
+            id: "tab-1".to_owned(),
+            target: "target-1".into(),
+            title: String::new(),
+            url: String::new(),
+            loading: false,
+        });
+    });
+    browser.drive_unheld(ConnectionId::new(1));
+    let input = BrowserInput::Text { text: "a".into() };
+    let mut queued = Box::pin(session.input("tab-1".into(), input, browser.takeovers()));
+    let is_behind_the_call = poll!(&mut queued).is_pending();
+    browser.drive_unheld(ConnectionId::new(2));
+    drop(running);
+    let refused = tokio::time::timeout(TRIPWIRE, queued)
+        .await
+        .expect("the input should answer once the tabs are free");
+
+    assert_eq!(
+        (is_behind_the_call, refused.err()),
+        (true, Some(Refused::NotDriver))
     );
     browsers.close().await;
 }

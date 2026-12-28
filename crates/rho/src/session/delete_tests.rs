@@ -271,7 +271,7 @@ fn refused_child_session_keeps_its_parent() {
 // holds or a child's unfinished run, but deletes nothing, not even the
 // children before the refused one that the delete itself would take; it
 // skips the leases of the sessions that host holds and names, the session's
-// own or a child's, and only those (#1670).
+// own or a child's, and those of the runs it stops, and only those (#1670).
 // Owner: session deletion
 #[test]
 fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
@@ -283,15 +283,21 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
         ChildInUse(String),
         ChildRunNotFinished(String),
     }
+    /// How a child's session is held: as by its run, or by a person.
+    enum Held {
+        Shared(&'static str),
+        Alone(&'static str),
+    }
     // (label, child session held open, child whose run is unfinished,
-    // sessions the host names as its own, expected)
-    let cases: [(_, _, _, &[&str], _); 5] = [
-        ("clear", None, None, &["parent"], Ok(())),
+    // sessions the host names as its own, whether it stops their work, expected)
+    let cases: [(_, _, _, &[&str], bool, _); 7] = [
+        ("clear", None, None, &["parent"], false, Ok(())),
         (
             "child held",
-            Some("child-b"),
+            Some(Held::Shared("child-b")),
             None,
             &["parent"],
+            false,
             Err(Refusal::ChildInUse("child-b".into())),
         ),
         (
@@ -299,13 +305,15 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             None,
             Some("child-b"),
             &["parent"],
+            false,
             Err(Refusal::ChildRunNotFinished("child-b".into())),
         ),
         (
             "child the host holds",
-            Some("child-b"),
+            Some(Held::Shared("child-b")),
             None,
             &["parent", "child-b"],
+            false,
             Ok(()),
         ),
         (
@@ -313,10 +321,27 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             None,
             None,
             &[],
+            false,
             Err(Refusal::InUse),
         ),
+        (
+            "a run the host stops",
+            Some(Held::Shared("child-b")),
+            Some("parent"),
+            &["parent"],
+            true,
+            Ok(()),
+        ),
+        (
+            "a subagent's session a person reopened",
+            Some(Held::Alone("child-b")),
+            None,
+            &["parent"],
+            true,
+            Err(Refusal::ChildInUse("child-b".into())),
+        ),
     ];
-    for (label, held_child, running_child, named, expected) in cases {
+    for (label, held_child, running_child, named, stops_work, expected) in cases {
         let sessions = tempfile::tempdir().unwrap();
         let subagents = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
@@ -339,8 +364,19 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
         // The host's own hold on the session it deletes.
         let _host =
             Session::open_by_id_in_root(sessions.path(), workspace.path(), "parent").unwrap();
-        let _held = held_child
-            .map(|id| Session::open_by_id_in_root(sessions.path(), workspace.path(), id).unwrap());
+        let open = |id| {
+            Session::open_by_id_in_root(sessions.path(), workspace.path(), id)
+                .unwrap()
+                .0
+        };
+        let _held = held_child.map(|held| match held {
+            Held::Shared(id) => open(id),
+            Held::Alone(id) => {
+                let session = open(id);
+                session.hold_alone().unwrap();
+                session
+            }
+        });
         if let Some(id) = running_child {
             write_linked_run_for_tests(subagents.path(), "ee33ff", id, RunState::Running);
         }
@@ -349,7 +385,7 @@ fn delete_check_refuses_as_the_delete_would_and_deletes_nothing() {
             sessions.path(),
             subagents.path(),
             &parent,
-            &DeleteOptions::default(),
+            &DeleteOptions { force: stops_work },
             &named.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>(),
         )
         .map_err(|error| {

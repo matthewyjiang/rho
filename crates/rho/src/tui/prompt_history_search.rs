@@ -55,7 +55,9 @@ impl App {
             .iter()
             .rposition(|entry| entry == prompt)
         {
-            self.recall_history_entry(index);
+            if !self.recall_history_entry(index) {
+                return;
+            }
         }
         self.set_status("prompt recalled");
     }

@@ -7,7 +7,7 @@
 
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::path::PathBuf;
 
 use super::acp_e2e::{path_with_fake, FakeAcpAgent};
 
@@ -55,9 +55,9 @@ pub fn install_fake_claude_login() -> FakeClaudeLogin {
     let bin_dir = tempfile::tempdir().expect("fake claude login bin dir");
     let adapter = bin_dir.path().join("claude-agent-acp");
     let marker = bin_dir.path().join("login-ran");
-    fs::write(
+    rho_tui_pty::write_program(
         &adapter,
-        format!(
+        &format!(
             r#"#!/bin/sh
 if [ "$1" != "--cli" ]; then
   echo "unexpected args: $*" >&2
@@ -86,10 +86,7 @@ exit 1
 "#,
             marker = marker.display(),
         ),
-    )
-    .expect("write fake claude login");
-    fs::set_permissions(&adapter, fs::Permissions::from_mode(0o755))
-        .expect("chmod fake claude login");
+    );
     let path = path_with_fake(bin_dir.path());
     FakeClaudeLogin {
         bin_dir,

@@ -25,11 +25,16 @@ use super::{
 
 /// A command whose shell starts a child that sleeps, records the child's
 /// pid in `file` in the workspace, and waits for it. The child is the
-/// tool's grandchild, so only ending the tool's whole process group ends
-/// it. It sleeps far past the test's deadline, so it never ends on its own
-/// while the test waits.
+/// tool's grandchild, so only ending all the tool started ends it. On Linux
+/// `timeout` first moves it to another process group than the tool's. It
+/// sleeps far past the test's deadline, so it never ends on its own while
+/// the test waits.
 fn sleeper(file: &str) -> String {
-    format!("sleep 600 & echo $! > {file} && wait")
+    if cfg!(target_os = "linux") {
+        format!("timeout 600 sh -c 'echo $$ > {file}; exec sleep 600'; true")
+    } else {
+        format!("sleep 600 & echo $! > {file} && wait")
+    }
 }
 
 /// The pid a [`sleeper`] recorded in `file` under `workspace`, once it has.
@@ -59,7 +64,7 @@ pub(super) fn running(pid: libc::pid_t) -> bool {
 
 /// Kills the process groups of the sleepers still running when dropped, so
 /// a failed test, whose daemon the harness kills without a stop, leaves
-/// none behind. Each sleeper's group is its tool's.
+/// none behind. Each sleeper's group is its tool's, or its `timeout`'s.
 pub(super) struct Sleepers(pub(super) Vec<libc::pid_t>);
 
 impl Drop for Sleepers {
@@ -598,8 +603,6 @@ fn client_environment_with_bin(
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_mcp_servers_and_hooks_see_its_clients_environment() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     // Only clients have this directory on their `PATH`.
@@ -614,12 +617,10 @@ async fn a_sessions_mcp_servers_and_hooks_see_its_clients_environment() {
     // Records what it was started with, then exits: the session goes on
     // without its tools.
     let server = bin.join("probe-mcp-1659");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &server,
-        format!("#!/bin/sh\n{}\n", record("mcp.txt", "${TOKEN-unset}")),
-    )
-    .unwrap();
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\n{}\n", record("mcp.txt", "${TOKEN-unset}")),
+    );
     sandbox.set_config(
         "bypass",
         r#"
@@ -684,8 +685,6 @@ timeout = "10s"
 // Owner: MCP stored secrets, daemon user path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     let bin = root.join("client-bin-2103");
@@ -694,15 +693,13 @@ async fn a_sessions_mcp_server_reads_the_secret_the_daemon_stores() {
     // Records what it was started with, then exits: the session goes on
     // without its tools.
     let server = bin.join("probe-mcp-2103");
-    std::fs::write(
+    rho_tui_pty::write_program(
         &server,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"${{TOKEN-unset}}\" >> {}\n",
             log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     sandbox.set_config(
         "bypass",
         r#"
@@ -838,8 +835,6 @@ timeout = "30s"
 // Owner: daemon session environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sessions_cli_agents_and_workflow_commands_see_its_clients_environment() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sandbox = Sandbox::new();
     let root = sandbox.workspace.parent().unwrap().to_path_buf();
     // Only clients have this directory on their `PATH`.
@@ -849,8 +844,7 @@ async fn a_sessions_cli_agents_and_workflow_commands_see_its_clients_environment
     // included.
     let install = |name: &str, contents: String| {
         let path = bin.join(name);
-        std::fs::write(&path, contents).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&path, &contents);
     };
     let record = |file: &str| {
         format!(

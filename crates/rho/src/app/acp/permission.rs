@@ -11,7 +11,12 @@ use agent_client_protocol::v1::schema::{
 };
 use rho_protocol::{self as wire, ApprovalAsk, InputAnswer, Operation, PlanApprovalAsk};
 
-use crate::{permission::PermissionMode, tools::plan_exit};
+use crate::{
+    app::asked_act::asked_act,
+    control_chars::{escape_controls, LineBreaks},
+    permission::PermissionMode,
+    tools::plan_exit,
+};
 
 const OPTION_ALLOW_ONCE: &str = "allow_once";
 const OPTION_ALLOW_ALWAYS: &str = "allow_always";
@@ -59,12 +64,14 @@ impl<'a> Card<'a> {
     }
 }
 
-/// The prompt for one approval, drawn on `card`, titled with the policy's
-/// reason. The card of a call the host already saw keeps the kind it was
-/// announced with; only a placeholder, which has no kind yet, takes one
-/// from the operation. A policy may ask without a reason, as supervised mode
-/// does: the title is then left unset, so a v1 card keeps its own and a v2
-/// host gets the default question, instead of a blank one.
+/// The prompt for one approval, drawn on `card`, titled with its reason, after
+/// the command it runs or the session it acts on, and before the text it sends
+/// there: the title takes the place of the card's own. The card of a call the
+/// host already saw keeps the kind it was announced with; only a placeholder,
+/// which has no kind yet, takes one from the operation. A policy may ask
+/// without a reason, as supervised mode does: the title is then left unset, so
+/// a v1 card keeps its own and a v2 host gets the default question, instead of
+/// a blank one.
 pub(super) fn permission_request(
     session_id: &SessionId,
     ask: &ApprovalAsk,
@@ -73,7 +80,35 @@ pub(super) fn permission_request(
     let fields = ToolCallUpdateFields::new();
     let fields = match ask.reason.as_str() {
         "" => fields,
-        reason => fields.title(reason.to_owned()),
+        reason => {
+            let title = match &ask.operation {
+                Operation::RunProcess {
+                    shell_command: Some(command),
+                    ..
+                } => format!("{command} ({reason})"),
+                Operation::ControlSession {
+                    action,
+                    session,
+                    workspace,
+                    text,
+                } => {
+                    let act = asked_act(*action, session.as_ref(), text.as_deref());
+                    let act = format!("{act} in {} ({reason})", workspace.display());
+                    // Last, as an agent writes it at any length.
+                    match text {
+                        Some(sent) => format!("{act}: {sent}"),
+                        None => act,
+                    }
+                }
+                _ => reason.to_owned(),
+            };
+            let breaks = match &ask.operation {
+                // Its reason is all it asks, in lines the daemon wrote.
+                Operation::Bot(_) => LineBreaks::Keep,
+                _ => LineBreaks::Escape,
+            };
+            fields.title(escape_controls(&title, breaks))
+        }
     };
     let fields = match card {
         Card::Call(_) => fields,
@@ -82,7 +117,14 @@ pub(super) fn permission_request(
     RequestPermissionRequest::new(
         session_id.clone(),
         ToolCallUpdate::new(card.id(), fields),
-        permission_options(),
+        match &ask.operation {
+            // Allowed once or not at all.
+            Operation::Bot(_) => permission_options()
+                .into_iter()
+                .filter(|option| option.kind != PermissionOptionKind::AllowAlways)
+                .collect(),
+            _ => permission_options(),
+        },
     )
 }
 
@@ -137,7 +179,8 @@ fn tool_kind_for_operation(operation: &Operation) -> ToolKind {
         Operation::Network { .. } => ToolKind::Fetch,
         Operation::LoadSkill { .. }
         | Operation::ControlSession { .. }
-        | Operation::AgentTool { .. } => ToolKind::Other,
+        | Operation::AgentTool { .. }
+        | Operation::Bot(_) => ToolKind::Other,
         // `Unknown`, or an operation a newer daemon sends.
         _ => ToolKind::Other,
     }

@@ -1,4 +1,5 @@
-//! Webhook watches for `rho mcp serve --http`: a caller asks to hear of a
+//! Webhook watches for the HTTP MCP server, `rho mcp serve --http`'s and the
+//! daemon's own: a caller asks to hear of a
 //! session at a webhook target the owner configured (`webhooks.rs`), with
 //! `watch` or with `notify` on `new` and `prompt`, and the server POSTs the
 //! session's news there: each time it stops to wait for a person, and once
@@ -50,10 +51,10 @@ use super::{
     control::DaemonControl,
     lasts::{control_lasts, Lasts},
     remotes::{RouteError, Target},
-    token_store,
+    token_store::Accounts,
     tool::ServedTool,
     webhooks::{Unbound, WebhookSet},
-    Asker,
+    Asker, Terms,
 };
 use crate::app::session_control::{parse_arguments, Action, ControlError, OutsideCaller};
 
@@ -107,12 +108,9 @@ pub(crate) enum WatchError {
     Unbound(#[from] Unbound),
     #[error(transparent)]
     Budget(#[from] OverBudget),
-    /// Another server keeps this rho home's watches ([`WatchMode::Off`]);
-    /// the lock's path is in this server's log.
-    #[error(
-        "this server keeps no webhook watches: another `rho mcp serve --http` on this rho home keeps them"
-    )]
-    Off,
+    /// The server keeps no watches ([`WatchMode::Off`]).
+    #[error("this server keeps no webhook watches: {0}")]
+    Off(WhyOff),
     #[error("{0}")]
     Failed(String),
 }
@@ -124,7 +122,7 @@ impl WatchError {
         match self {
             Self::Control(error) => control_lasts(error),
             Self::Route(error) => error.lasts(),
-            Self::Unbound(_) | Self::Off => Lasts::ForGood,
+            Self::Unbound(_) | Self::Off(_) => Lasts::ForGood,
             Self::Budget(_) | Self::Failed(_) => Lasts::ForNow,
         }
     }
@@ -135,8 +133,19 @@ impl WatchError {
 pub(crate) enum WatchMode {
     /// It does, and offers `watch`, `unwatch`, and `notify`.
     On(Arc<Watches>),
-    /// Another server does: this one lists none of them and refuses them.
-    Off,
+    /// It does not: it lists none of them and refuses them.
+    Off(WhyOff),
+}
+
+/// Why a server keeps no watches; its log says more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum WhyOff {
+    /// Another server on the rho home does.
+    #[error("the rho daemon or another `rho mcp serve --http` on this rho home keeps them")]
+    KeptElsewhere,
+    /// A server that serves on without them could not read them.
+    #[error("it could not read the saved ones")]
+    Unread,
 }
 
 impl WatchMode {
@@ -152,10 +161,10 @@ impl WatchMode {
     ) -> Result<Value, WatchError> {
         match self {
             Self::On(watches) => watches.call(call, tool, arguments, target).await,
-            Self::Off => match tool {
-                ServedTool::Watch | ServedTool::Unwatch => Err(WatchError::Off),
+            Self::Off(why) => match tool {
+                ServedTool::Watch | ServedTool::Unwatch => Err(WatchError::Off(*why)),
                 ServedTool::Core(action) => match take_notify(action, &mut arguments)? {
-                    Some(_) => Err(WatchError::Off),
+                    Some(_) => Err(WatchError::Off(*why)),
                     None => Ok(target.call(call, action, arguments).await?),
                 },
             },
@@ -167,6 +176,8 @@ impl WatchMode {
 pub(crate) struct Watches {
     /// How the watchers reach the daemon, outside any call.
     control: DaemonControl,
+    /// Where the tokens, the webhook targets and the remotes are.
+    accounts: Accounts,
     /// The name news says it is from (`--name`).
     server: String,
     schedule: RetrySchedule,
@@ -179,8 +190,8 @@ struct State {
     book: WatchBook,
     /// The task running each watch the book runs.
     tasks: HashMap<Key, AbortHandle>,
-    /// The store's lock, held for the server's life.
-    _lock: File,
+    /// The store's lock, held until [`Watches::close`].
+    lock: Option<File>,
 }
 
 impl State {
@@ -194,38 +205,39 @@ impl State {
 
 impl Watches {
     /// Takes the watches in `dir` (`<rho home>/mcp-serve`) and resumes each
-    /// one, for a server called `server`. When another server holds them,
+    /// one, for a server on `terms`. When another server holds them,
     /// this one serves on and refuses watches ([`WatchMode::Off`]). A file
     /// that does not parse is an error.
     pub(crate) fn open(
         control: DaemonControl,
-        server: String,
-        max_watches: u32,
+        accounts: Accounts,
+        terms: &Terms,
         dir: PathBuf,
     ) -> anyhow::Result<WatchMode> {
         let store = WatchStore::new(dir);
         let Some(held) = store.lock()? else {
             tracing::warn!(
                 lock = %store.lock_path().display(),
-                "another rho mcp serve --http keeps this rho home's webhook watches; this one refuses watch and notify"
+                "the rho daemon or another rho mcp serve --http keeps this rho home's webhook watches; this one refuses watch and notify"
             );
-            return Ok(WatchMode::Off);
+            return Ok(WatchMode::Off(WhyOff::KeptElsewhere));
         };
         let writer = Writer::new(store.clone());
-        let (mut book, starts) = WatchBook::resume(store.load()?, max_watches);
+        let (mut book, starts) = WatchBook::resume(store.load()?, terms.max_watches);
         // Before the server serves or any watch runs, so nothing waits on
         // this write.
         writer.write_now(&book.snapshot())?;
         let watches = Arc::new(Self {
             control,
-            server,
+            accounts,
+            server: terms.name.clone(),
             schedule: RetrySchedule::DEFAULT,
             poster: HttpPoster::new()?,
             writer,
             state: Mutex::new(State {
                 book,
                 tasks: HashMap::new(),
-                _lock: held,
+                lock: Some(held),
             }),
         });
         {
@@ -235,6 +247,27 @@ impl Watches {
             }
         }
         Ok(WatchMode::On(watches))
+    }
+
+    /// Stops every watcher and gives the watches up to the next server on
+    /// this rho home, which resumes them. Nothing here changes the file
+    /// after. Blocking.
+    pub(crate) fn close(&self) {
+        // Taken first, so that no watcher starts after these stop.
+        let held = {
+            let mut state = lock(&self.state);
+            for (_, task) in state.tasks.drain() {
+                task.abort();
+            }
+            state.lock.take()
+        };
+        self.writer.close();
+        if let Some(held) = held {
+            // A process started meanwhile may hold a copy of the file.
+            if let Err(error) = fs2::FileExt::unlock(&held) {
+                tracing::warn!(%error, "could not give up the webhook watches");
+            }
+        }
     }
 
     /// The name news says it is from: the remote's the session is on, or
@@ -296,7 +329,9 @@ impl Watches {
     ) -> Result<Value, WatchError> {
         let token = token_of(call.caller)?;
         target.check_follow(call, &params.session).await?;
-        load_webhooks().await?.for_token(token, &params.webhook)?;
+        self.load_webhooks()
+            .await?
+            .for_token(token, &params.webhook)?;
         let key = (token.to_owned(), params.session);
         // Before `now`, so a call that changes the watch meanwhile, as a
         // `notify` starting a turn after `now` saw the session settled,
@@ -364,7 +399,7 @@ impl Watches {
         target: &Target,
     ) -> Result<Value, WatchError> {
         let token = token_of(call.caller)?;
-        load_webhooks().await?.for_token(token, &webhook)?;
+        self.load_webhooks().await?.for_token(token, &webhook)?;
         // A prompt renews the session's watch; a new session adds one.
         let prompted = arguments
             .get("session")
@@ -407,8 +442,11 @@ impl Watches {
     }
 
     /// Runs `start` as a task of its own, in place of any task that ran
-    /// its watch.
+    /// its watch; not once closed.
     fn spawn(self: &Arc<Self>, state: &mut State, start: Start) {
+        if state.lock.is_none() {
+            return;
+        }
         let Start {
             key,
             generation,
@@ -429,6 +467,18 @@ impl Watches {
             ports.finish(end).await;
         });
         state.tasks.insert(key, task.abort_handle());
+    }
+
+    /// The saved targets, read past the store's cache as tokens are. A
+    /// failure's cause goes to the server's log only, as a save's does.
+    async fn load_webhooks(&self) -> Result<WebhookSet, WatchError> {
+        self.accounts.load_fresh().await.map_err(|error| {
+            tracing::error!(error = %format!("{error:#}"), "could not read the webhook targets");
+            WatchError::Failed(
+                "the server could not read its webhook targets; the server's log says why"
+                    .to_owned(),
+            )
+        })
     }
 
     /// Writes `snapshot`, returning once it is on disk; whether it is. A
@@ -505,16 +555,6 @@ fn token_of(caller: &OutsideCaller) -> Result<&str, WatchError> {
         .ok_or_else(|| WatchError::Failed("webhook watches are for HTTP tokens".to_owned()))
 }
 
-/// The saved targets, read past the store's cache as tokens are. A
-/// failure's cause goes to the server's log only, as a save's does.
-async fn load_webhooks() -> Result<WebhookSet, WatchError> {
-    token_store::load_fresh::<WebhookSet>()
-        .await
-        .map_err(|error| {
-            tracing::error!(error = %format!("{error:#}"), "could not read the webhook targets");
-            WatchError::Failed(
-                "the server could not read its webhook targets; the server's log says why"
-                    .to_owned(),
-            )
-        })
-}
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

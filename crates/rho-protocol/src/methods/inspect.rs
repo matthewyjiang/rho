@@ -24,7 +24,7 @@ pub use context::{
 };
 pub use hooks::{
     HookActivityRecord, HookContract, HookEvent, HookOutcome, HookStatus, HookTools, HookWarning,
-    InvalidHooksFile, SessionHooksReport, SkippedHooksFile,
+    InvalidHooksFile, MissingHook, SessionHooksReport, SkippedHooksFile,
 };
 pub use provider_context::{ProviderContextBlockId, SessionProviderContextReport};
 

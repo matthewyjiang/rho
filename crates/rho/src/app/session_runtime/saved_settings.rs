@@ -23,7 +23,9 @@ use super::{
     switch::NextProvider, CurrentModel, SessionRuntime, SettingChangeError, StartedSessions,
 };
 use crate::{
-    config::Config, permission::PermissionMode, prompt::model_prompts::ModelPromptProblem,
+    config::{AuthOrigin, Config},
+    permission::PermissionMode,
+    prompt::model_prompts::ModelPromptProblem,
     session::Session as StoredSession,
 };
 
@@ -223,7 +225,9 @@ impl SessionRuntime {
         };
         // The model first: a switch keeps the level it can, which the saved
         // level then replaces.
-        let model = self.switch_model(&selection, process_config).await;
+        let model = self
+            .switch_model(&selection, AuthOrigin::Configured, process_config)
+            .await;
         match model {
             Err(SettingChangeError::Apply(error)) if error.is::<ModelPromptProblem>() => {
                 return Err(error);

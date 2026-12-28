@@ -28,6 +28,7 @@ fn snapshot() -> Snapshot {
         ],
         exit_code: None,
         terminal_detail: None,
+        note: None,
     }
 }
 

@@ -13,10 +13,6 @@ pub(crate) enum Reach {
     WebReads,
 }
 
-impl Reach {
-    pub(crate) const ALL: [Self; 2] = [Self::Commands, Self::WebReads];
-}
-
 /// The capabilities whose tools the agent is served, as far as the
 /// session's config leaves them, each with the reach a definition must
 /// grant for its agent to get them: none for a tool that only reaches the

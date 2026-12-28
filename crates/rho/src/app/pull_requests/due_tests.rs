@@ -94,7 +94,7 @@ fn quiet(number: u32) -> PrDetail {
         threads: Vec::new(),
         older_threads: 0,
         merge_methods: Vec::new(),
-        viewer: Some("me".into()),
+        viewer: super::super::model::Viewer::Login("me".into()),
         merged_by: None,
         merge_commit: None,
         actions: Vec::new(),
@@ -205,6 +205,13 @@ fn read_undetermined(state: &mut State, number: u32, at: u64) {
     summary.mergeable = Some(Mergeable::Unknown);
 }
 
+/// PR `number`'s summary was read at `at`, which found it `ended`.
+fn read_ended(state: &mut State, number: u32, ended: PrState, at: u64) {
+    read_summary(state, number, at);
+    let snapshot = state.snapshots.get_mut(&pr(number)).unwrap();
+    snapshot.summary.as_mut().unwrap().state = ended;
+}
+
 struct Case {
     name: &'static str,
     given: fn(&mut State),
@@ -218,7 +225,8 @@ struct Case {
 // request merged or closed, so a merge nobody asks about is found; a
 // listed session's links get summaries and its branch a lookup, never a
 // detail, once their cadence is due, which is the watched one while the
-// forge works out whether they merge; a shown PR gets its detail when it needs one,
+// forge works out whether they merge, and an hour once they merged, unless a
+// link is newer, the last read failed or a watch waits; a shown PR gets its detail when it needs one,
 // else its summary, and a shown branch's PR comes with its lookup; the
 // default branch is not looked up while its observation is younger than the
 // reread period (else a default that moved is never seen), and a checkout on
@@ -305,6 +313,31 @@ fn a_lease_decides_what_a_tick_reads() {
                 read_summary(state, 12, ago(290));
             },
             asked: asks(&[], &[12], &[], &[], &[]),
+            period: WATCH_POLL,
+        },
+        Case {
+            name: "listed and merged: only 12, read within the hour, is left alone",
+            given: |state| {
+                for number in 12..=16 {
+                    link_read(state, number, Stood::Merged);
+                }
+                read_ended(state, 12, PrState::Merged, ago(3500));
+                read_ended(state, 13, PrState::Merged, ago(3600));
+                // 14 was not read since the daemon started.
+                read_ended(state, 15, PrState::Merged, ago(290));
+                let failed = state.snapshots.get_mut(&pr(15)).unwrap();
+                failed.trouble = Some(Trouble::Failed(ReadError::Failed("timed out".into())));
+                read_ended(state, 16, PrState::Closed, ago(290));
+                let record = &mut state.entry(&session()).record;
+                record.link(pr(17), pr(17).url(), LinkOrigin::Agent, ago(50) / 1000);
+                read_ended(state, 17, PrState::Merged, ago(100));
+                watch(state, 18);
+                read_quiet(state, 18, ago(60));
+                let watched = state.snapshots.get_mut(&pr(18)).unwrap();
+                watched.summary.as_mut().unwrap().state = PrState::Merged;
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+            },
+            asked: asks(&[], &[13, 14, 15, 16, 17, 18], &[], &[18], &[]),
             period: WATCH_POLL,
         },
         Case {
@@ -412,6 +445,25 @@ fn a_lease_decides_what_a_tick_reads() {
                     .interest
                     .show(&session(), Checkout::NotGit, Shown::Linked(pr(12)), NOW);
                 read_quiet(state, 12, ago(30));
+            },
+            asked: asks(&[], &[12], &[], &[12], &[]),
+            period: SHOWN_POLL,
+        },
+        Case {
+            name: "a shown request without a watch does not retry the viewer lookup",
+            given: |state| {
+                link(state, 12);
+                state
+                    .interest
+                    .show(&session(), Checkout::NotGit, Shown::Linked(pr(12)), NOW);
+                let mut detail = quiet(12);
+                detail.viewer = super::super::model::Viewer::Unavailable;
+                read_quiet(state, 12, ago(30));
+                state
+                    .snapshots
+                    .get_mut(&pr(12))
+                    .unwrap()
+                    .saw_detail(detail, ago(30));
             },
             asked: asks(&[], &[12], &[], &[12], &[]),
             period: SHOWN_POLL,

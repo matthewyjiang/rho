@@ -4,7 +4,10 @@
 //! The on-disk shape of these selections is read and written by `config_load`.
 
 use {
-    crate::{config::AuthOrigin, model_aliases::ModelAliases},
+    crate::{
+        config::{AuthOrigin, ProviderConfigs},
+        model_aliases::ModelAliases,
+    },
     rho_providers::{reasoning::ReasoningLevel, CredentialStore},
 };
 
@@ -31,7 +34,8 @@ pub(crate) enum AuthSource {
 }
 
 impl AuthSource {
-    /// Whether someone chose it, so a run uses it as it is.
+    /// Whether someone chose it, so a run keeps it (but see
+    /// [`crate::config::auth_to_run`] on a custom host's `none`).
     pub(crate) fn origin(self) -> AuthOrigin {
         match self {
             Self::Entry | Self::Conversation => AuthOrigin::Configured,
@@ -58,10 +62,21 @@ pub struct RhoInternalAgentModel {
 }
 
 impl RhoInternalAgentModel {
-    /// The auth a run signed in with `store` uses: the entry's own, else
-    /// the one a conversation on this provider would start on.
-    pub(crate) fn auth_for(&self, store: &dyn CredentialStore) -> String {
-        crate::config::auth_to_run(&self.provider, &self.auth, self.auth_source.origin(), store)
+    /// The auth a run on `providers` signed in with `store` uses (see
+    /// [`crate::config::auth_to_run`]).
+    pub(crate) fn auth_for(
+        &self,
+        providers: &ProviderConfigs,
+        store: &dyn CredentialStore,
+    ) -> String {
+        crate::config::auth_to_run(
+            providers,
+            &self.provider,
+            &self.model,
+            &self.auth,
+            self.auth_source.origin(),
+            store,
+        )
     }
 
     /// The auth the entry names; `None` when it was filled in, so a write

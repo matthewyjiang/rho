@@ -79,6 +79,27 @@ impl Updates {
             .unwrap_or_else(|_| Err(error("acp: a setup answer was lost")))
     }
 
+    /// Puts the slash `commands` a setup answer named for `session` in the
+    /// answer's place in the stream, for the turn to read as an update; call
+    /// it before what follows the answer is read. None is what an answer that
+    /// leaves them out reads as.
+    pub(super) fn answered_commands(
+        &mut self,
+        session: &v2::SessionId,
+        commands: Vec<v2::AvailableCommand>,
+    ) {
+        if commands.is_empty() {
+            return;
+        }
+        let update = v2::AvailableCommandsUpdate::new(commands);
+        self.queued.push_back(Inbound::Update(Box::new(
+            v2::UpdateSessionNotification::new(
+                session.clone(),
+                v2::SessionUpdate::AvailableCommandsUpdate(update),
+            ),
+        )));
+    }
+
     /// Reads what arrived since the last setup answer: the options of the
     /// latest config update of `session`, which replace the answer's; the
     /// rest waits for the turn.

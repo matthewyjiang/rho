@@ -43,8 +43,10 @@ use super::{
     acp_background, acp_tools,
     acp_turns::{self, Opener, StartedAs},
     agent_fit,
+    bot_work::away_from_work,
     budget::ModelSlot,
     engine::Engine,
+    grant::OpenWith,
     open_agent::{bind_agent, bind_saved_agent, Wanted},
     open_failed::open_failed,
     reopen::reading_trust,
@@ -71,15 +73,15 @@ use crate::{
         tools_prompt::{ModelSettles, ToolSourceLoad},
     },
     browser::SessionBrowser,
-    caller_context::CallerContext,
     config::Config,
-    paths::BotPlace,
+    hooks::Presence,
+    paths::{BotPlace, BotRoot},
     permission::PermissionMode,
     session::Session as StoredSession,
     session_environment::{Ambient, SessionEnvironment},
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
-    workspace::{HooksSaid, ProjectTrust},
+    workspace::ProjectTrust,
 };
 
 /// The directory a session works in: an existing directory, canonicalized
@@ -246,6 +248,9 @@ async fn open_on_own_model(
     if current.is_none() && auth.is_none() && model.provider.is_empty() && model.model.is_empty() {
         return Ok(());
     }
+    // One config names for this provider is named for this session too.
+    let named = config.named_auth(&model.provider).map(str::to_owned);
+    let auth = auth.or(named.as_deref());
     let auths = available_auths(environment.credentials()).await;
     let pick = auth.map_or(AuthPick::AnyOf(&auths), AuthPick::Named);
     match resolve_model(&model.provider, &model.model, current.as_ref(), pick) {
@@ -265,23 +270,6 @@ async fn open_on_own_model(
         Err(refused) if refusable => Err(refused.into()),
         Err(_) => Ok(()),
     }
-}
-
-/// What a request brings for the session it names, which applies only when
-/// that request opens the session: a new session, or a saved one it
-/// reopens. A session the daemon has loaded keeps what it opened with, so a
-/// request for it leaves this unused.
-pub(super) struct OpenWith {
-    /// The environment the session's children start in.
-    pub(super) environment: Ambient,
-    /// What it says of the project's hooks, which `environment` alone does
-    /// not tell.
-    pub(super) hooks: HooksSaid,
-    /// The client's choices for the session.
-    pub(super) setup: SessionSetup,
-    /// What a turn the request starts may do through session control, which
-    /// `environment` carries too (see `grant.rs`).
-    pub(super) grant: CallerContext,
 }
 
 /// A session, open, and the config it runs with.
@@ -326,7 +314,7 @@ enum Purpose<'a> {
         setup: Box<SessionSetup>,
         services: RunServices<'a>,
         /// Where it talks, if it is the bot's.
-        place: Option<BotPlace>,
+        place: Option<(BotRoot, BotPlace)>,
         /// Who opens it, which an agent of another runtime that runs the
         /// session asks what its policy leaves to a person.
         opener: Opener,
@@ -404,27 +392,26 @@ pub(super) async fn open_session(
         job,
         remote_starter,
     } = under;
-    let place = opening.bot_place(services.rho_home).map_err(open_failed)?;
-    if place.is_some() && services.bot.is_none() {
-        // It would open as any other, with all its tools.
-        return Err(RpcError::new(
-            ErrorCode::InvalidParams,
-            "This session is the bot's, and this Rho has no bot.",
-        ));
-    }
+    let place = opening
+        .bot_address(services.rho_home)
+        .map_err(open_failed)?;
     let base = match &opening {
         Opening::New { .. } => Base::New,
         Opening::Saved(stored) => Base::Reopened(stored),
         Opening::Fork(parent) => Base::Forked(parent),
     };
     let requested = match place {
-        Some(BotPlace::Chat) => for_chat(with.setup.clone()),
+        Some((_, BotPlace::Chat)) => for_chat(with.setup.clone()),
         _ => with.setup.clone(),
     };
     let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
-        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global));
-    if matches!(place, Some(BotPlace::Channel(_))) {
+        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
+        .watched(with.watch.clone());
+    if matches!(place, Some((_, BotPlace::Channel(_)))) {
+        // Whoever opens it, the channel is answered next, and its people see
+        // no warning.
+        environment = environment.watched(with.watch.reopened(Presence::NobodyThere));
         // Whatever its client brought: the channel alone gives it tools.
         setup.confine();
     }
@@ -612,10 +599,13 @@ async fn open_runtime(
         Opening::New { .. } | Opening::Fork(_) => rho_sdk::SessionId::new(),
         Opening::Saved(stored) => rho_sdk::SessionId::from_string(stored.id())?,
     };
-    let bots = services.and_then(|services| services.bot);
-    let bot = bots
-        .zip(place)
-        .map(|(bots, place)| bots.session_in(place, &id));
+    let bot = match services.zip(place) {
+        Some((services, (root, place))) => {
+            let owner = services.bots.by_root(root)?;
+            Some(owner.session_in(place, &id))
+        }
+        None => None,
+    };
     let is_new = matches!(opening, Opening::New { .. });
     let is_channel = bot.as_ref().is_some_and(|bot| bot.channel().is_some());
     // An agent on another runtime runs the session's turns itself, with
@@ -725,24 +715,29 @@ async fn open_runtime(
             .ok();
         environment.use_daemon_dirs(services.rho_home, temp_dir)?;
     }
-    // Only a session whose idle turns the daemon starts links and watches
-    // pull requests, since news could wake no other: one that waits as
-    // `HostTurns`. A T3 Code session (`HostWakes`) has T3's own. A client
-    // that takes no daemon turns (`rho run --detach`, ACP, `idle_wake:
-    // never`) gets no tools, so its agent waits as a headless run does. A
-    // session an agent of another runtime runs is gated by the same wait,
-    // above (`acp_background::idle_delivery`). Likewise, only such a session
-    // hears of the turns it starts in other sessions through session
+    // Only a session whose idle turns the daemon starts watches pull
+    // requests, since news could wake no other: one that waits as
+    // `HostTurns`. One whose client takes no daemon turns (`rho run
+    // --detach`, ACP, `idle_wake: never`) links and reads them. A T3 Code
+    // session (`HostWakes`) has T3's own. A session an agent of another
+    // runtime runs is gated by the same wait, above
+    // (`acp_background::idle_delivery`). Likewise, only a session the daemon
+    // wakes hears of the turns it starts in other sessions through session
     // control (see `peer_wake`), and takes triggers' runs.
-    // A session that answers in a channel has the channel's tools alone.
+    // A session that answers in a channel has the channel's tools alone, one
+    // of which reads pull requests.
+    let inbox = services.map(|services| services.pull_requests.inbox(&id, cwd));
+    let mut peer_inbox = PeerInbox::default();
+    peer_inbox.bots = services.map(|services| services.bots.clone());
     let (pull_requests, triggers, peer_sessions) = match background_wait {
-        _ if is_channel => (None, None, None),
+        _ if is_channel => (inbox, None, None),
         BackgroundWait::HostTurns => (
-            services.map(|services| services.pull_requests.inbox(&id, cwd)),
+            inbox,
             services.map(|services| services.trigger_inbox(&id)),
-            Some(PeerInbox::default()),
+            Some(peer_inbox),
         ),
-        BackgroundWait::HostWakes | BackgroundWait::HoldPrompt => (None, None, None),
+        BackgroundWait::HoldPrompt => (inbox.map(|inbox| inbox.without_wakes()), None, None),
+        BackgroundWait::HostWakes => (None, None, None),
     };
     // Every session the daemon runs may browse, whoever starts its turns:
     // the browser needs nothing to wake it.
@@ -765,6 +760,7 @@ async fn open_runtime(
             surfaces,
             pull_requests,
             triggers,
+            lost_work: services.map(|services| services.lost_inbox(&id)),
             browser: browser.clone(),
             peer_sessions,
             starter_report,
@@ -773,7 +769,11 @@ async fn open_runtime(
             subagent_pool,
             environment: environment.clone(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,
-            approvals: ApprovalPolicy::Host,
+            approvals: ApprovalPolicy::Host(
+                services
+                    .map(|services| away_from_work(services.bots, &id))
+                    .unwrap_or_default(),
+            ),
             parent_notices: None,
             session_use,
             // Opening never waits for a slow MCP server, as the in-process

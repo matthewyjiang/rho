@@ -106,6 +106,31 @@
     },
     {
       "roots": ["crates/rho/src"],
+      "sequences": [["Command", "::", "new", "\"git\""]],
+      "allow": [
+        "crates/rho/src/git/reading.rs",
+        "crates/rho/src/git/test_git.rs",
+        "crates/rho/src/worktree/programs.rs",
+        "crates/rho/src/plugins/git_source.rs",
+        "crates/rho/src/app/daemon_host/machine_test_support.rs",
+        "crates/rho/src/app/daemon_host/sessions/test_sessions.rs"
+      ],
+      "production_only": true,
+      "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
+    },
+    {
+      "roots": ["crates/rho/src"],
+      "sequences": [["host_command"]],
+      "allow": [
+        "crates/rho/src/git.rs",
+        "crates/rho/src/git/reading.rs",
+        "crates/rho/src/app/daemon_host/machine_git/clone.rs"
+      ],
+      "production_only": true,
+      "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
+    },
+    {
+      "roots": ["crates/rho/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"

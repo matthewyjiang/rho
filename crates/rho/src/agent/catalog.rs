@@ -95,16 +95,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("kiro", include_str!("../builtin_agents/kiro.md")),
 ];
 
-/// The built-in agents this Rho has: the bot's only with the bot.
-fn builtins() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    BUILTINS
-        .iter()
-        .filter(|(id, _)| *id != BOT_AGENT_ID || crate::app::bot::is_on())
-}
-
 /// The definition file rho embeds for the built-in agent `id`.
 pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
-    builtins()
+    BUILTINS
+        .iter()
         .find(|(builtin, _)| *builtin == id)
         .map(|(_, contents)| *contents)
 }
@@ -344,7 +338,7 @@ impl AgentCatalog {
 
     fn load_builtins(&mut self) -> Result<(), AgentCatalogError> {
         let mut tier = TierLoad::new(AgentOrigin::BuiltIn);
-        for (id, contents) in builtins() {
+        for (id, contents) in BUILTINS {
             let path = PathBuf::from(format!("<builtin:{id}>"));
             let definition = parse_definition(&path, id, contents)?;
             tier.insert(definition, path)?;
@@ -570,7 +564,7 @@ impl ReservedId {
             Some(Self::Internal)
         } else if session_agent_runtime(id).is_some() {
             Some(Self::Runtime)
-        } else if builtins().any(|(builtin, _)| *builtin == id) {
+        } else if BUILTINS.iter().any(|(builtin, _)| *builtin == id) {
             Some(Self::BuiltIn)
         } else if id == crate::permission_classifier::DECISION_SCREEN_ID {
             Some(Self::Host)

@@ -61,7 +61,8 @@ impl App {
     /// else the matching commands in the built-in order with an exact
     /// match's arguments after them, then the session's own commands. A
     /// built-in the daemon runs as a prompt is listed only while the session
-    /// offers it.
+    /// offers it, and one the session's runtime cannot run gives its name to
+    /// the agent's command.
     pub(super) fn command_matches(&mut self) -> Vec<CommandChoice> {
         // A `$` mention can sit anywhere in a prompt, command arguments
         // included, and asks only for skills.
@@ -131,9 +132,10 @@ impl App {
                 .iter()
                 .filter(|command| command.name.to_ascii_lowercase().starts_with(&prefix))
                 .filter(|command| {
-                    !commands::COMMANDS
-                        .iter()
-                        .any(|builtin| builtin.name == command.name)
+                    !commands::COMMANDS.iter().any(|builtin| {
+                        builtin.name == command.name
+                            && !self.is_the_agents(builtin.id, builtin.name)
+                    })
                 })
                 .map(|command| session_choice(command)),
         );

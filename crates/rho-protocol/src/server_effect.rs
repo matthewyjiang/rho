@@ -15,6 +15,7 @@ use crate::{
     server_host_fs::FsCall,
     server_host_git::GitCall,
     server_mesh::MeshCall,
+    server_queue::QueueCall,
     server_settings::WatchRequest,
     server_skills::SkillsCall,
     server_streams::{AttachRequest, StreamRequest},
@@ -150,6 +151,7 @@ impl ServiceCall {
             | Self::SharedOnlyHere(_)
             | Self::SharedFollow(_)
             | Self::RefreshModels(_) => Effect::Changes,
+            Self::Queue(call) => call.effect(),
             Self::GlobalFiles(call) => call.effect(),
             Self::Skills(call) => call.effect(),
             Self::Sync(call) => call.effect(),
@@ -175,6 +177,8 @@ impl BotCall {
         match self {
             // They ask Discord with a token that no use spends.
             Self::Channels(_) | Self::ChannelWriters(_) => Effect::Reads,
+            Self::Removal(_) => Effect::Reads,
+            Self::LinkedFolder(_) | Self::LinkedRead(_) => Effect::Reads,
             Self::Add(_)
             | Self::Set(_)
             | Self::Open(_)
@@ -184,8 +188,23 @@ impl BotCall {
             | Self::ChannelAdd(_)
             | Self::ChannelOpen(_)
             | Self::ChannelRemove(_)
+            | Self::ChannelLead(_)
             | Self::ChannelLevel(_)
+            | Self::ChannelWorkApproval(_)
+            | Self::ChannelPostApproval(_)
+            | Self::ChannelDefaultMode(_)
+            | Self::ChannelShellAccess(_)
+            | Self::ChannelWebAccess(_)
             | Self::ChannelCanRead(_) => Effect::Changes,
+        }
+    }
+}
+
+impl QueueCall {
+    fn effect(&self) -> Effect {
+        match self {
+            Self::Read(_) => Effect::Reads,
+            Self::Remove(_) => Effect::Changes,
         }
     }
 }
@@ -329,7 +348,11 @@ impl ForgeCall {
     fn effect(&self) -> Effect {
         match self {
             // They run `gh` or a forge adapter, which may refresh a sign-in.
-            Self::List(_) | Self::Status(_) => Effect::Changes,
+            Self::List(_)
+            | Self::Status(_)
+            | Self::Diff(_)
+            | Self::Artifacts(_)
+            | Self::Show(_) => Effect::Changes,
             Self::ActByHost(_) | Self::Act(_) | Self::Fetch(_) => Effect::Changes,
         }
     }
@@ -355,14 +378,14 @@ impl StreamRequest {
     pub(crate) fn effect(&self) -> Effect {
         match self {
             Self::Watch(WatchRequest::Config(_) | WatchRequest::Models(_))
-            | Self::Jobs(_)
+            | Self::Jobs(..)
             | Self::Triggers(_)
             | Self::Bot(_) => Effect::Reads,
             // `SharedStore::get` may save recovered state and write
             // `config.toml`.
             Self::Watch(WatchRequest::Shared(_)) => Effect::Changes,
             // An observe restores a worktree as `rho/session/history` does.
-            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_))
+            Self::Attach(AttachRequest::Attach(_) | AttachRequest::Observe(_), _)
             | Self::Login(_)
             | Self::McpLogin(_)
             | Self::RuntimeLogin(..)

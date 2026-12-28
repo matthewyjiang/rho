@@ -145,7 +145,7 @@ pub fn fallback_summary(
 pub(super) fn description(after: Duration) -> String {
     let after = human_duration(after);
     format!(
-        "Decide each time whether you could carry on without the user. If you could carry on with a sensible answer, give each question an if_unanswered and the form an assumption; the form expires after {after} and you continue with those answers. Leave them out only when you truly can't proceed without the user; the form then waits. Never give if_unanswered for approvals, permissions, destructive actions, purchases, or other authorization."
+        "Decide each time: if you could carry on with a sensible answer, give each question an if_unanswered and the form an assumption; the form expires after {after} and you continue with those answers. Leave them out only when you truly can't proceed without the user; the form then waits. Never give if_unanswered for approvals, permissions, destructive actions, purchases, or other authorization."
     )
 }
 
@@ -153,7 +153,7 @@ pub(super) fn description(after: Duration) -> String {
 pub(super) fn assumption_schema() -> Value {
     json!({
         "type": "string",
-        "description": "With if_unanswered: what you're going with, in one short line the user sees while the form waits, e.g. \"carrying on with nextest; say otherwise anytime\"."
+        "description": "With if_unanswered: what you're going with, in one short line the user sees, e.g. \"carrying on with nextest; say otherwise anytime\"."
     })
 }
 
@@ -161,7 +161,7 @@ pub(super) fn assumption_schema() -> Value {
 /// expire.
 pub(super) fn if_unanswered_schema() -> Value {
     json!({
-        "description": "Your answer if the user doesn't answer in time, shaped like an answer: a choice label, a list of labels for multi_select, true or false for confirm.",
+        "description": "Your answer if the user doesn't answer in time, shaped like default.",
         "oneOf": [
             { "type": "string" },
             { "type": "boolean" },

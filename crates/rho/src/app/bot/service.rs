@@ -5,7 +5,7 @@ use std::{
     future::Future,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
 };
 
 use rho_protocol::{BotConnection, BotState, ErrorCode, RpcError};
@@ -18,14 +18,15 @@ use super::{
         Hosts,
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
-    record::{Channel, Discord, Record},
+    record::{self, Channel, Discord, Identity, Record},
+    registry::Directory,
     reminder::Tallies,
     shown::NAME_CHARS,
+    work::MOST_OPEN_APPROVALS,
 };
-use crate::{app::mesh::state_file, paths::BotPlace};
+use crate::{app::self_questions::QuestionId, paths::BotRoot};
 
-/// The file's name in the daemon's state directory.
-const FILE: &str = "bot.json";
+pub(crate) use super::record::{bot_sessions, is_saved_chat, saved_talk, SavedTalk};
 
 /// What Discord calls the permission to read what was written before.
 pub(super) const HISTORY: &str = "Read Message History";
@@ -38,6 +39,14 @@ pub(crate) type LeadName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 pub(crate) enum Refused {
     #[error("this Rho has no bot; add one with `rho bot add`")]
     NoBot,
+    #[error("choose a bot with `rho bot --id <id>`; `rho bot list` shows their IDs")]
+    ChooseBot,
+    #[error("a bot is being added; try again in a moment")]
+    Creating,
+    #[error("that bot is gone or unknown; check `rho bot list`")]
+    UnknownBot,
+    #[error("another bot on this machine uses that Discord application")]
+    ApplicationInUse,
     #[error("a bot needs a name")]
     NoName,
     #[error("a bot's name can have {NAME_CHARS} characters; this one has {0}")]
@@ -66,18 +75,62 @@ pub(crate) enum Refused {
     NoHistory,
     #[error("that channel is not added")]
     NotAdded,
-    #[error("the bot is yours, so you always have access")]
+    #[error("the bot is yours, so you can always start work")]
     Owner,
     #[error("no account on Discord has this id")]
     NoAccount,
+    #[error("the channel or this setting changed; look at it again, then try again")]
+    ApprovalChanged,
+    #[error("work from a channel can run in Supervised, Allow edits, Auto or Bypass")]
+    NotADefaultMode,
     #[error("the level of that account changed meanwhile; try again")]
     LevelChanged,
+    #[error("that account can't start work there")]
+    MayNotStart,
+    #[error(
+        "this channel has no designated lead; the bot's owner sets one with \
+         `rho bot lead <channel> <session>`"
+    )]
+    NoLead,
+    #[error(
+        "it takes a new message in which someone who can start work @s the bot while it is \
+         connected, as plain text, with no reply or attachment"
+    )]
+    NotDirect,
+    #[error("this message has its request already; another one needs a new message")]
+    AlreadyRequested,
+    #[error(
+        "{MOST_OPEN_APPROVALS} requests of that account wait for an answer here already, \
+         the most there can be"
+    )]
+    TooManyOpen,
+    #[error("that session does other work of the bot's already")]
+    OtherWork,
+    #[error("no work with that id goes on here: it ended, the owner took it over, or it isn't this channel's")]
+    NoOpenWork,
+    #[error("it runs on a linked machine, where only the owner can stop it, in its session")]
+    OnLinkedMachine,
+    #[error("someone in the channel had it stopped")]
+    HadStopped,
+    #[error("this question is not open any more")]
+    NotAsked,
+    #[error("this is being started already")]
+    Deciding,
     #[error("the bot can't read that folder anyway")]
     NotReadable,
     #[error("this Rho does not know that level")]
     UnknownLevel,
+    #[error("this Rho does not know that part of a bot")]
+    UnknownPart,
+    #[error("what was removed of the bot is still being deleted: {0}")]
+    Removing(String),
+    #[error("could not delete everything yet, which Rho tries again: {0}")]
+    NotRemoved(String),
     #[error("{0}")]
     Folder(String),
+    /// A folder that can't be read, by now or for now, and why.
+    #[error("{0}")]
+    FolderAway(String),
     #[error(transparent)]
     Discord(ApiError),
     #[error("could not read the bot's token: {0}")]
@@ -111,45 +164,15 @@ impl From<ApiError> for Refused {
 impl From<Refused> for RpcError {
     fn from(refused: Refused) -> Self {
         let code = match refused {
-            Refused::NotSaved(_) | Refused::TokenNotRead(_) | Refused::Unreadable(_) => {
-                ErrorCode::InternalError
-            }
+            Refused::NotSaved(_)
+            | Refused::NotRemoved(_)
+            | Refused::TokenNotRead(_)
+            | Refused::Unreadable(_) => ErrorCode::InternalError,
             Refused::Discord(_) | Refused::NotConnected => ErrorCode::HostCallFailed,
             _ => ErrorCode::InvalidParams,
         };
         Self::new(code, refused.to_string())
     }
-}
-
-/// What is saved of the bot of `rho_home`: nothing where that is gone or
-/// can't be read.
-fn saved(rho_home: &Path) -> Record {
-    let file = crate::daemon::state_dir(rho_home).join(FILE);
-    state_file::read(&file, "a bot's record").unwrap_or_default()
-}
-
-/// Whether `session`, which works in `workspace`, is the private chat of this
-/// machine's bot. A subagent of the chat works there too and is not.
-pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
-    let Ok(rho_home) = crate::paths::rho_dir() else {
-        return false;
-    };
-    // The folder first, which spares other sessions the read.
-    crate::paths::bot_place(workspace, &rho_home) == Some(BotPlace::Chat)
-        && saved(&rho_home).bot.and_then(|bot| bot.chat).as_deref() == Some(session)
-}
-
-/// The sessions of the bot of `rho_home`, its private chat's and each that
-/// answers in a channel, as its record names them now: none without one, so
-/// that a list which leaves them out hides none for good.
-pub(crate) fn bot_sessions(rho_home: &Path) -> BTreeSet<String> {
-    let record = saved(rho_home);
-    let channels = record.discord().ok().into_iter();
-    let channels = channels.flat_map(|discord| discord.channels.values());
-    let talks = channels.filter_map(|channel| channel.talk.as_ref());
-    let talks = talks.map(|talk| talk.session.clone());
-    let chat = record.bot.as_ref().and_then(|bot| bot.chat.clone());
-    talks.chain(chat).collect()
 }
 
 /// The machine's bot, if it has one. Cheap to clone; clones share it.
@@ -159,15 +182,16 @@ pub(crate) struct Bots(pub(super) Arc<Shared>);
 pub(super) struct Shared {
     /// The rho home, symlinks followed.
     pub(super) rho_home: PathBuf,
-    file: PathBuf,
+    pub(super) identity: Identity,
+    pub(super) directory: OnceLock<Weak<Directory>>,
     /// Why the state file could not be read, which then takes no change.
     unreadable: Option<String>,
     pub(super) hosts: Hosts,
     pub(super) credentials: Arc<dyn CredentialStore>,
-    pub(super) lead_name: LeadName,
+    pub(super) lead_name: Arc<LeadName>,
     state: Mutex<State>,
-    /// Held while the bot is added or removed, so its token and its record
-    /// are of one bot.
+    /// Held while the bot is added, and while what was removed is deleted, so
+    /// its token and its record are of one bot.
     pub(super) signing: tokio::sync::Mutex<()>,
     /// Held while a channel's history is read and while a level is raised,
     /// so no older @ gets the raised one.
@@ -180,6 +204,8 @@ pub(super) struct Shared {
     changed: Notify,
     /// Held while a channel's session is found or started.
     pub(super) opening: tokio::sync::Mutex<()>,
+    /// The questions a person answered, until the record has that.
+    pub(super) deciding: Mutex<HashSet<QuestionId>>,
     shown: watch::Sender<Arc<BotState>>,
     pub(super) reminded: Tallies,
 }
@@ -206,8 +232,14 @@ pub(super) struct Live {
     /// The permission to write that the bot lacks in an added channel or its
     /// threads, as Discord calls it.
     pub(super) unwritable: HashMap<ChannelId, &'static str>,
+    /// The channels a task of the daemon answers in now (see
+    /// [`Bots::attend`]).
+    pub(super) attended: BTreeSet<ChannelId>,
     /// The servers whose channels changed since Rho looked.
     pub(super) changed: BTreeSet<ServerId>,
+    pub(super) refreshing: Option<ServerId>,
+    /// Why what was removed could not all be deleted at the last try.
+    pub(super) removal_failed: Option<String>,
 }
 
 /// Why the bot can't read a channel.
@@ -223,6 +255,7 @@ pub(super) struct LiveServer {
     pub(super) name: String,
     /// The bot's own role there.
     pub(super) role: Option<RoleId>,
+    pub(super) avatars: super::backlog::MemberAvatars,
 }
 
 /// How the messages of a channel are read: from its history once, then as
@@ -231,7 +264,7 @@ pub(super) struct Reading {
     /// The @s the connection brought since the history was asked for, which
     /// come after those in it, as [`At::replaces`] says; `None` once it is
     /// read.
-    pub(super) heard: Option<Vec<At>>,
+    pub(super) heard: Option<Vec<(At, Option<super::handoff::LiveRequest>)>>,
     /// The messages the history had, which the connection may bring too.
     pub(super) read: HashSet<MessageId>,
 }
@@ -296,6 +329,9 @@ impl Default for Live {
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),
             changed: BTreeSet::new(),
+            attended: BTreeSet::new(),
+            refreshing: None,
+            removal_failed: None,
         }
     }
 }
@@ -324,20 +360,53 @@ impl Bots {
         credentials: Arc<dyn CredentialStore>,
         lead_name: LeadName,
     ) -> Self {
-        let file = state_dir.join(FILE);
-        let (record, unreadable) = match state_file::read(&file, "a bot's record") {
+        let mut identity = Identity::new(state_dir, BotRoot::Legacy);
+        let (record, unreadable) = match identity.read() {
             Ok(record) => (record, None),
             Err(error) => {
-                let why = format!("could not read {}: {error:#}", file.display());
+                let why = format!("could not read {}: {error:#}", identity.file.display());
                 tracing::error!("{why}; the bot stays offline until it is repaired or deleted and Rho starts again");
                 (Record::default(), Some(why))
             }
         };
+        let home = crate::paths::canonicalize(rho_home).unwrap_or_else(|_| rho_home.to_path_buf());
+        Self::new(
+            hosts,
+            home,
+            credentials,
+            Arc::new(lead_name),
+            identity,
+            record,
+            unreadable,
+        )
+    }
+
+    pub(super) fn named(&self, identity: Identity, record: Record) -> Self {
+        Self::new(
+            self.0.hosts.clone(),
+            self.0.rho_home.clone(),
+            self.0.credentials.clone(),
+            self.0.lead_name.clone(),
+            identity,
+            record,
+            None,
+        )
+    }
+
+    fn new(
+        hosts: Hosts,
+        rho_home: PathBuf,
+        credentials: Arc<dyn CredentialStore>,
+        lead_name: Arc<LeadName>,
+        identity: Identity,
+        record: Record,
+        unreadable: Option<String>,
+    ) -> Self {
         let live = Live::default();
         Self(Arc::new(Shared {
-            rho_home: crate::paths::canonicalize(rho_home)
-                .unwrap_or_else(|_| rho_home.to_path_buf()),
-            file,
+            rho_home,
+            identity,
+            directory: OnceLock::new(),
             unreadable,
             hosts,
             credentials,
@@ -349,6 +418,7 @@ impl Bots {
             behind: Notify::new(),
             changed: Notify::new(),
             opening: tokio::sync::Mutex::default(),
+            deciding: Mutex::default(),
             shown: watch::Sender::default(),
             reminded: Tallies::default(),
         }))
@@ -376,13 +446,21 @@ impl Bots {
     ) -> Result<T, Refused> {
         self.readable()?;
         let mut state = self.state();
+        if self.0.directory.get().is_some() && (self.retired() || self.directory().is_none()) {
+            return Err(Refused::UnknownBot);
+        }
         let State { record, live } = &mut *state;
         let before = record.clone();
         let changed = change(record, live).and_then(|answer| {
             if *record != before {
-                self.tell_changed();
                 self.save(record)
                     .map_err(|error| Refused::NotSaved(error.to_string()))?;
+                if record.bot.is_none() && record.removal.is_none() {
+                    self.retire();
+                }
+                // Told of a change that is taken back, one who retries it
+                // would do so without a pause.
+                self.tell_changed();
             }
             Ok(answer)
         });
@@ -402,7 +480,7 @@ impl Bots {
     }
 
     fn save(&self, record: &Record) -> io::Result<()> {
-        state_file::write(&self.0.file, record).map_err(io::Error::other)
+        record::save(&self.0.identity.file, self.id(), record).map_err(io::Error::other)
     }
 
     /// Saves how far the channels were read as the daemon stops, which a
@@ -414,7 +492,7 @@ impl Bots {
         }
     }
 
-    pub(super) fn tell_changed(&self) {
+    pub(crate) fn tell_changed(&self) {
         self.0.changed.notify_waiters();
     }
 
@@ -426,10 +504,7 @@ impl Bots {
 
     /// The folder of `channel`'s session.
     pub(crate) fn folder(&self, channel: ChannelId) -> PathBuf {
-        self.0
-            .rho_home
-            .join(crate::paths::BOT)
-            .join(channel.to_string())
+        self.chat_folder().join(channel.to_string())
     }
 
     /// The bot as it stands, and each later change.
@@ -442,10 +517,11 @@ impl Bots {
 
     /// Tells the followers how the bot stands, if that changed.
     pub(super) fn publish(&self) {
-        if self.0.shown.receiver_count() == 0 {
+        let directory = self.directory();
+        if self.0.shown.receiver_count() == 0 && directory.is_none() {
             return;
         }
-        self.0.shown.send_if_modified(|current| {
+        let changed = self.0.shown.send_if_modified(|current| {
             let next = self.shown();
             let differs = **current != next;
             if differs {
@@ -453,5 +529,10 @@ impl Bots {
             }
             differs
         });
+        if changed {
+            if let Some(directory) = directory {
+                directory.notify();
+            }
+        }
     }
 }

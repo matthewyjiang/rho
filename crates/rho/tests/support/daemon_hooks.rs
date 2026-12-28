@@ -5,12 +5,20 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{SessionHooksReload, SessionReportRead},
-    Client, HookStatus, HooksReloadOutcome, SessionHooksReloadParams, SessionHooksReport,
-    SessionId, SessionReport, SessionReportData, SessionReportParams,
+    methods::{
+        JobList, SessionAttachQueried, SessionHooksReload, SessionNew, SessionObserveQueried,
+        SessionReportRead,
+    },
+    Client, HookStatus, HooksReloadOutcome, JobKind, JobListParams, SessionAttachParams,
+    SessionHooksReloadParams, SessionHooksReport, SessionId, SessionNewParams,
+    SessionObserveParams, SessionReport, SessionReportData, SessionReportParams, SessionSetup,
 };
+use serde_json::json;
 
-use super::sessions::{settled_job, Sandbox};
+use super::{
+    detach::detach,
+    sessions::{settled_job, Sandbox},
+};
 
 /// A user hooks file whose one observing hook, `notify`, appends `word` to
 /// `log` once each run completes.
@@ -147,6 +155,149 @@ async fn a_sessions_hooks_change_only_when_reloaded() {
             vec![hook(HookStatus::Active, "new")],
             vec!["old".to_owned(), "old".to_owned(), "new".to_owned()],
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a wrong entry that blocks tools leaves the other hooks running,
+// and a session a person opens says it is missing until a reload finds it
+// right, as does one that session starts. A detached run, with nobody there,
+// does not open meanwhile, and names the entry.
+// Owner: daemon session open.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_blocking_hook_is_told_to_a_person_and_stops_a_run_with_nobody_there() {
+    const GUARD: &str = "\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ntimeout = \"10s\"\n";
+    let sandbox = Sandbox::new();
+    let home = sandbox.isolated.rho_home();
+    let file = home.join("hooks.toml");
+    let right = hooks_file(&home.join("notified.log"), "ran");
+    std::fs::write(&file, format!("{right}{GUARD}")).unwrap();
+    let client = sandbox.start_daemon("fixed").await;
+    let missing = async |session: &SessionId| {
+        let report = hooks_report(&client, session).await;
+        let runs = listed(&report).len();
+        let missing: Vec<_> = report
+            .missing
+            .into_iter()
+            .map(|hook| (hook.path, hook.hook, hook.may_block))
+            .collect();
+        (missing, runs)
+    };
+
+    let persons = sandbox.new_session(&client).await;
+    let started = client
+        .request::<SessionNew>(&SessionNewParams {
+            cwd: sandbox.workspace.clone(),
+            environment: sandbox.client_environment(),
+            agent: None,
+            setup: SessionSetup::default(),
+            parent: Some(persons.clone()),
+            grant: None,
+            worktree: false,
+        })
+        .await
+        .expect("it opens as its starter did")
+        .session;
+    let wrong = [missing(&persons).await, missing(&started).await];
+    let attach = SessionAttachParams {
+        session: persons.clone(),
+        after: None,
+        environment: sandbox.client_environment(),
+        setup: SessionSetup::default(),
+    };
+    let attached = client
+        .request::<SessionAttachQueried>(&attach.into())
+        .await
+        .expect("a person attaches");
+    let refused = detach(&sandbox, "fixed", &["hello"]);
+
+    std::fs::write(&file, &right).unwrap();
+    let reloaded = reload(&client, &persons).await;
+    let still = missing(&persons).await;
+    let reloaded = reloaded && reload(&client, &started).await && reload(&client, &persons).await;
+    let fixed = missing(&persons).await;
+    let ran = detach(&sandbox, "fixed", &["hello"]);
+
+    let guard = (vec![(file, Some("guard".to_owned()), true)], 1);
+    assert_eq!(
+        attached
+            .missing
+            .iter()
+            .map(|hook| hook.hook.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("guard")],
+        "an attach says so too"
+    );
+    assert_eq!(still, guard, "the session it started still runs without it");
+    let refusal = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(
+        (wrong, refused.status.code(), refusal.contains("'guard'")),
+        ([guard.clone(), guard], Some(2), true),
+        "{refusal}"
+    );
+    assert_eq!(
+        (reloaded, fixed, ran.status.code()),
+        (true, (vec![], 1), Some(0)),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a client that only observes hears of a wrong blocking hook too, of
+// a session the daemon has loaded and of a subagent run under way. A list
+// left out there reads as nothing being wrong.
+// Owner: daemon session observe.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_observer_is_told_of_a_missing_blocking_hook() {
+    const GUARD: &str =
+        "version = 1\n\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ntimeout = \"10s\"\n";
+    let sandbox = Sandbox::new();
+    std::fs::write(sandbox.isolated.rho_home().join("hooks.toml"), GUARD).unwrap();
+    // The fixture makes the call the prompt spells out as JSON.
+    let client = sandbox.start_daemon("tool-call").await;
+    let session = sandbox.new_session(&client).await;
+    // The run's prompt is a call too: it asks and waits, so the run is under
+    // way while it is observed.
+    let ask = json!({
+        "id": "ask",
+        "name": "questionnaire",
+        "arguments": {"questions": [{"id": "color", "question": "Which color?", "choices": ["Red"]}]},
+    });
+    let delegate = json!({
+        "id": "delegate",
+        "name": "agent",
+        "arguments": {"agent_id": "worker", "prompt": ask.to_string()},
+    });
+    sandbox.prompt_tool_call(&client, &session, &delegate).await;
+    let run = sandbox
+        .poll_until("the run's stream to open", async || {
+            let jobs = client.request::<JobList>(&JobListParams {}).await.unwrap();
+            let run = (jobs.jobs.into_iter())
+                .find(|job| job.kind == JobKind::Subagent && job.live.is_some())?;
+            run.session
+        })
+        .await;
+
+    let mut missing = Vec::new();
+    for session in [session, run] {
+        let params = SessionObserveParams {
+            session,
+            after: None,
+        };
+        let observed = client
+            .request::<SessionObserveQueried>(&params.into())
+            .await
+            .unwrap();
+        let hooks = observed.missing.into_iter();
+        missing.push(hooks.map(|hook| hook.hook).collect::<Vec<_>>());
+    }
+    let guard = vec![Some("guard".to_owned())];
+    assert_eq!(
+        missing,
+        [guard.clone(), guard],
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );

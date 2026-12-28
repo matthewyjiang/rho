@@ -274,6 +274,7 @@ fn view_without_footer() -> View {
     };
     View::of(
         &DocumentSnapshot {
+            frame_id: 0,
             nodes: NodeTreeSnapshot {
                 backend_node_id: boxes.iter().map(|(id, _)| BackendNodeId(*id)).collect(),
             },

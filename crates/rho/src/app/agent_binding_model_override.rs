@@ -48,7 +48,7 @@ pub(super) fn bind_config(
             current: Some(host_auth),
             available: &available,
         };
-        let selection = match resolved.provider.as_deref() {
+        let mut selection = match resolved.provider.as_deref() {
             Some(provider) => catalog::resolve_model_selection_for_provider(
                 provider,
                 &resolved.model,
@@ -66,6 +66,23 @@ pub(super) fn bind_config(
                 &available,
             )?,
         };
+        // On another provider than the parent's, the auth the file names for it
+        // wins, unless the reference is a retired name, which has its own.
+        let named_provider = resolved
+            .provider
+            .as_deref()
+            .or_else(|| Some(resolved.model.split_once('/')?.0.trim()));
+        let names_auth = named_provider.is_some_and(|provider| {
+            rho_providers::provider::legacy_provider_alias(provider).is_some()
+        });
+        if selection.provider != host_provider && !names_auth {
+            if let Some(named) = host
+                .named_auth(&selection.provider)
+                .filter(|named| available.iter().any(|auth| auth == named))
+            {
+                selection.auth = named.to_owned();
+            }
+        }
         if !credentials::auth_has_credentials(store, &selection.auth)? {
             anyhow::bail!(
                 "no credentials available for {}/{} with auth '{}'; log in to the selected provider",

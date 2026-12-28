@@ -10,7 +10,8 @@
 //! never holds completion, whichever prompt started it; its exit result
 //! still delivers at the next boundary of any prompt. The wait stays inside
 //! the original run, so cancellation and the SDK step budget still govern
-//! parent continuations.
+//! parent continuations. A steer ends the wait for one provider step, and the
+//! run waits again before it completes.
 //! Notices of turns the session started in other sessions through session
 //! control (see `app::peer_sessions`) deliver like finished work and never
 //! hold completion; only a session whose host starts its turns has them.
@@ -67,7 +68,7 @@ pub(super) struct Delegation {
     /// Where the prompt makes its reports, for a session that reports to
     /// its starter.
     report: Option<StarterReport>,
-    /// Reminds the prompt of an answer it owes, in a session of the machine's
+    /// Knows what the prompt did and still owes, in a session of the machine's
     /// bot.
     bot: Option<BotSession>,
     /// Display rows for each delivery offered to the runtime, when a host asked.
@@ -143,7 +144,8 @@ impl Delegation {
         self
     }
 
-    /// Reminds the prompt, before it ends, of an answer it owes as `bot`.
+    /// Reminds the prompt, before it ends, of an answer it owes as `bot`, and
+    /// lets its model end without a word once it did something for that.
     pub(super) fn answering(mut self, bot: Option<BotSession>) -> Self {
         self.bot = bot;
         self
@@ -179,13 +181,19 @@ impl Delegation {
     }
 
     async fn serve(&mut self) {
-        while let Some(request) = self.requests.recv().await {
-            self.respond(request).await;
+        let mut asked = self.requests.recv().await;
+        while let Some(request) = asked {
+            asked = match self.respond(request).await {
+                Some(next) => Some(next),
+                None => self.requests.recv().await,
+            };
         }
         std::future::pending().await
     }
 
-    async fn respond(&mut self, request: BoundaryInputRequest) {
+    /// Answers `request`, or returns the run's next one if it went on without
+    /// the answer.
+    async fn respond(&mut self, request: BoundaryInputRequest) -> Option<BoundaryInputRequest> {
         let boundary = request.boundary();
         let held = self.report.as_ref().is_some_and(|report| {
             report.is_writing()
@@ -193,19 +201,22 @@ impl Delegation {
         });
         if held {
             let _ = request.respond(None).await;
-            return;
+            return None;
         }
         if boundary == InputBoundary::BeforeCompletion {
-            let reminder = self.bot.as_ref().and_then(BotSession::reminder);
-            if let Some(reminder) = reminder {
+            let owing = self.bot.as_ref();
+            let owing = owing.and_then(|bot| Some((bot, bot.reminder()?)));
+            if let Some((bot, reminder)) = owing {
                 let input = UserInput::text(reminder);
                 if let Some(sink) = &self.displays {
                     let shown =
                         DisplayRow::Notice("Reminded to answer with message_channel".to_owned());
                     let _ = sink.send((input.clone(), DisplayTranscript(vec![shown])));
                 }
-                let _ = request.respond(Some(input)).await;
-                return;
+                if request.respond(Some(input)).await {
+                    bot.reminded();
+                }
+                return None;
             }
         }
         let (receipt, reservation, notices) = loop {
@@ -257,17 +268,26 @@ impl Delegation {
                                 })
                         {
                             request.finish_after_tool(call);
-                            return;
+                            return None;
+                        }
+                        if self.bot.as_ref().is_some_and(BotSession::may_end) {
+                            request.respond_or_end();
+                            return None;
                         }
                     }
                     break (request.respond(input), batch, notices);
                 }
             }
-            self.delivery.changed(arrived).await;
+            tokio::select! {
+                () = self.delivery.changed(arrived) => {}
+                // A steer ended the wait.
+                next = self.requests.recv() => return next,
+            }
         };
         if receipt.await {
             self.delivery.commit(reservation, notices);
         }
+        None
     }
 
     /// Work whose result could still arrive and should hold natural
@@ -296,6 +316,7 @@ impl Delegation {
                 processes.has_pending_notification()
                     || (holds && processes.has_live_task_started_since(started))
             }
+            BoundarySource::LostWork(inbox) => inbox.has_any(),
             BoundarySource::Surfaces(surfaces) => surfaces.has_action(),
             BoundarySource::PullRequests(inbox) => inbox.has_news(),
             BoundarySource::Triggers(inbox) => inbox.has_runs(),
@@ -326,6 +347,9 @@ impl OfferedDisplays {
     }
 }
 
+#[cfg(test)]
+#[path = "delegation_bot_tests.rs"]
+mod bot_tests;
 #[cfg(test)]
 #[path = "delegation_tests.rs"]
 mod tests;

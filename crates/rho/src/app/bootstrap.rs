@@ -24,7 +24,7 @@ use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
-    agent_binding::{host_capabilities, AgentBinder, AgentInvocation, AgentRole},
+    agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
     automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
@@ -32,8 +32,22 @@ use super::{
     sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
 
+/// The runtime [`run`] runs `cli` on: a thread per core, but only the calling
+/// thread for the workflow planner worker. Each further thread takes about
+/// 64 MiB of address space for its memory arena, so on a machine with many
+/// cores they alone would exceed the worker's address-space limit.
+pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
+    let mut builder = if workflow_cli::planner_worker_requested(cli) {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        tokio::runtime::Builder::new_multi_thread()
+    };
+    builder.enable_all().build()
+}
+
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
-    if !daemon_cli::runs_daemon(cli.command.as_ref()) {
+    let daemon = daemon_cli::runs_daemon(cli.command.as_ref());
+    if !daemon {
         crate::logging::install_from_env();
     }
     // `rho update` on Windows moves the rho it replaces aside; a later run
@@ -57,6 +71,12 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Run { output, .. }) => Some(*output),
         _ => None,
     };
+    rho_providers::auth::set_renewal_process_kind(match &cli.command {
+        _ if daemon => "daemon",
+        Some(Command::Run { .. }) => "rho run",
+        Some(Command::Workflow { .. }) => "workflow",
+        _ => "rho",
+    });
     let result = run_inner(cli)
         .instrument(tracing::info_span!("startup"))
         .await;
@@ -235,12 +255,16 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             machines_cli::run(command.clone(), *json).await,
         ));
     }
-    // The chat opens a terminal further on, but for a Rho with no bot.
-    let opens_chat = cli.opens_bot_chat() && super::bot::is_on();
-    if let (Some(Command::Bot { command, json }), false) = (&cli.command, opens_chat) {
-        return Ok(EarlyDispatch::Handled(
-            bot_cli::run(command.clone(), *json).await,
-        ));
+    // The chat opens a terminal further on.
+    if let Some(Command::Bot { command, json, id }) = &cli.command {
+        if *json && !matches!(command, None | Some(crate::cli::BotCommand::List)) {
+            anyhow::bail!("--json is for `rho bot list`");
+        }
+        if !cli.opens_bot_chat() {
+            return Ok(EarlyDispatch::Handled(
+                bot_cli::run(command.clone(), *json, id.as_deref()).await,
+            ));
+        }
     }
     if let Some(Command::Triggers { command, json }) = &cli.command {
         return Ok(EarlyDispatch::Handled(
@@ -438,7 +462,11 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         };
         let root = crate::worktree::root(&crate::paths::rho_dir()?);
         let start = crate::worktree::Start::of(&config);
-        let added = crate::worktree::add(&root, &workspace, start).await?;
+        let added = {
+            // The person asks for it themselves.
+            let allowed = crate::worktree::Allowed::All;
+            crate::worktree::add(&root, &workspace, start, allowed).await?
+        };
         eprintln!(
             "rho: {}",
             crate::worktree::hint(&added.worktree, crate::worktree::Removal::Unowned)
@@ -508,7 +536,10 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
         definition,
         AgentInvocation {
             role,
-            available_tools: host_capabilities(&cli, &config, role),
+            available_tools: root_host_tools(
+                &config,
+                LaunchTools::from_flags(cli.no_tools, cli.no_subagents),
+            ),
         },
         &config,
     )?;

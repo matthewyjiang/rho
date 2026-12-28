@@ -1,6 +1,6 @@
 //! Input and command handling while a model turn is running.
 //!
-//! Owns key routing, steering/follow-up queues, during-turn slash commands,
+//! Owns key routing, what Enter and the queue key send, during-turn slash commands,
 //! running picker/config overlays, and terminal event routing for the live
 //! turn loop.
 
@@ -12,12 +12,11 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use super::{
     activity::LoadingSpinner,
     command_palette::CommandPaletteKeyOutcome,
-    commands::{self, CommandId, CommandInvocation},
+    commands::{CommandId, CommandInvocation},
     composer_buffer::ComposerEditKey,
-    daemon_gate::SlashWord,
+    daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ApprovalKeyOutcome, ComposerMode, InputSubmissionMode, PasteSegment, QueuedPrompt,
-    StreamControl,
+    App, ComposerMode, InputSubmissionMode, QueuedPrompt, StreamControl,
 };
 
 /// What Esc does in the live TUI.
@@ -35,6 +34,24 @@ pub(super) enum RunningEscapeAction {
     /// The focused composer owns Esc; use the normal key-routing chain.
     FocusedComposer,
     AbortTurn,
+}
+
+/// When a message sent during a turn reaches the model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Delivery {
+    /// With the turn's next request.
+    #[default]
+    Steer,
+    /// In a turn of its own, once this one ended.
+    AfterTurn,
+}
+
+/// A command that Enter did not send, as a turn runs.
+#[derive(Debug)]
+pub(super) struct UnsentCommand {
+    /// What the composer held, pastes in full.
+    text: String,
+    notice: String,
 }
 
 pub(super) enum RunningTerminalError {
@@ -71,12 +88,8 @@ impl App {
             return Ok(());
         }
 
-        let size = terminal.size()?;
-        let width = usize::from(size.width);
-        let height = self.request_viewport_height(width, usize::from(size.height));
-        match self.handle_approval_key(key, width, height)? {
-            ApprovalKeyOutcome::Ignored => {}
-            ApprovalKeyOutcome::Handled => return Ok(()),
+        if self.handle_approval_key_on(key, terminal)? {
+            return Ok(());
         }
         if self.handle_secret_ask_key(key) {
             return Ok(());
@@ -85,7 +98,7 @@ impl App {
             return Ok(());
         }
 
-        if self.handle_plan_scroll_key(key) {
+        if self.handle_questionnaire_scroll_key(key) {
             return Ok(());
         }
         if self.handle_history_key(key, terminal)? {
@@ -129,7 +142,7 @@ impl App {
             CommandPaletteKeyOutcome::Ignored => {}
             CommandPaletteKeyOutcome::Handled => return Ok(()),
             CommandPaletteKeyOutcome::Submit => {
-                self.submit_during_turn(terminal).await?;
+                self.submit_during_turn(Delivery::Steer, terminal).await?;
                 return Ok(());
             }
         }
@@ -157,6 +170,13 @@ impl App {
         match self.handle_configurable_running_key(key, terminal)? {
             RunningKey::Unbound => {}
             RunningKey::Handled => return Ok(()),
+            RunningKey::QueuePrompt => {
+                self.submit_during_turn(Delivery::AfterTurn, terminal)
+                    .await?;
+                self.input_ui.clear_paste_burst();
+                self.ctrl_c_streak = 0;
+                return Ok(());
+            }
             RunningKey::NewSession => return self.execute_new_command(terminal).await,
         }
 
@@ -170,6 +190,7 @@ impl App {
         match (key.modifiers, key.code) {
             (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
                 if self.ctrl_c_streak == 0 {
+                    self.unsent_command = None;
                     self.clear_submitted_input();
                     self.input_ui
                         .set_submission_mode(InputSubmissionMode::ParseCommands);
@@ -180,7 +201,7 @@ impl App {
                 }
             }
             (_, KeyCode::Enter) => {
-                self.submit_during_turn(terminal).await?;
+                self.submit_during_turn(Delivery::Steer, terminal).await?;
                 self.ctrl_c_streak = 0;
             }
             _ => {
@@ -193,11 +214,14 @@ impl App {
         Ok(())
     }
 
+    /// Sends what the composer holds during a turn. A command does the same
+    /// for either key; `delivery` is a message's.
     pub(super) async fn submit_during_turn(
         &mut self,
+        delivery: Delivery,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
+        if self.submission_waits_for_attachments() || !self.may_send_message_box(terminal).await? {
             return Ok(());
         }
         let prompt = self.expanded_input().trim().to_string();
@@ -205,12 +229,17 @@ impl App {
         let paste_segments = self.input_ui.paste_segments().to_vec();
         if prompt.is_empty()
             && self.input_ui.attachment_slots().is_empty()
-            && self.input_ui.shell_mode().is_none()
+            && (delivery == Delivery::AfterTurn || self.input_ui.shell_mode().is_none())
         {
             self.clear_submitted_input();
             return Ok(());
         }
         if let Some((mode, command)) = self.shell_submission() {
+            // Queued, it would reach the model as text.
+            if delivery == Delivery::AfterTurn {
+                self.notify_status("! commands can't be queued; Enter runs them now");
+                return Ok(());
+            }
             if !self.input_ui.paste_segments().is_empty() {
                 return self.block_pasted_inline_shell();
             }
@@ -219,127 +248,81 @@ impl App {
             return Ok(());
         }
 
-        let parsed = self.parse_input_command();
-        let slash_word = match &parsed {
-            Err(commands::CommandParseError::Unknown(name)) => Some(self.slash_word(name)),
-            Ok(_) => None,
-        };
         // The composer keeps what is not sent, attachments and all.
-        match &slash_word {
-            Some(SlashWord::Unsettled) => return Ok(()),
-            Some(SlashWord::Refused(notice)) => {
-                self.refuse_slash_word(notice.clone());
+        match self.sent_text() {
+            SentText::BuiltIn(invocation) => {
+                if self.refuse_command_during_turn(&invocation) {
+                    return Ok(());
+                }
+                self.clear_submitted_input();
+                return self.execute_command_during_turn(invocation, terminal).await;
+            }
+            SentText::Listed(name) => {
+                self.warn_command_waits(&name);
                 return Ok(());
             }
-            Some(SlashWord::Skill(_)) => {
-                self.set_status("/skill is unavailable while a model turn is running");
+            SentText::Unsettled => {
+                self.command_refresh.resubmit_as(delivery);
                 return Ok(());
             }
-            Some(SlashWord::Command | SlashWord::Message) | None => {}
+            SentText::Refused(notice) => {
+                self.refuse_slash_word(notice);
+                return Ok(());
+            }
+            SentText::Message => {}
         }
-        if let Ok(Some(invocation)) = &parsed {
-            if self.refuse_command_during_turn(invocation) {
-                return Ok(());
-            }
-        }
-        // What the daemon runs as a prompt, a steer or a follow-up, takes
-        // the composer's attachments with it.
         let media = self
             .input_ui
             .take_ready_media()
             .expect("pending attachments block submission");
-        match parsed {
-            Ok(Some(invocation)) => {
-                self.clear_submitted_input();
-                // A command the daemon runs is queued as typed, with the
-                // pasted body its parsed arguments only mark.
-                if super::daemon_gate::command_route(invocation.id)
-                    == super::daemon_gate::CommandRoute::Prompt
-                {
-                    return self.queue_prompt(prompt, display_prompt, paste_segments, media);
-                }
-                self.execute_command_during_turn(invocation, terminal)
-                    .await?;
-            }
-            Err(_) if matches!(slash_word, Some(SlashWord::Command)) => {
-                return self.queue_prompt(prompt, display_prompt, paste_segments, media);
-            }
-            Ok(None) | Err(_) => {
-                self.queue_steering_prompt(prompt, display_prompt, paste_segments, media)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn queue_steering_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
-        self.clear_submitted_input();
-        self.pending.steering_prompts_mut().push_back(QueuedPrompt {
+        // Now rather than once the turn reads it: a crash may come first, and
+        // Up should still bring the text back.
+        self.push_input_history(&prompt);
+        let prompt = QueuedPrompt {
             prompt,
             display_prompt,
             paste_segments,
             media,
+        };
+        match delivery {
+            Delivery::Steer => {
+                self.queue_steering_prompt(prompt);
+                Ok(())
+            }
+            Delivery::AfterTurn => self.queue_prompt(prompt, terminal).await,
+        }
+    }
+
+    /// Says that the daemon's command `/name` in the composer is not sent
+    /// while the turn runs, for as long as both stay.
+    fn warn_command_waits(&mut self, name: &str) {
+        let notice = if name.starts_with("agent:") {
+            format!("/{name} only works as a new session's first message.")
+        } else {
+            format!("Wait for the agent to finish, then send /{name}.")
+        };
+        self.unsent_command = Some(UnsentCommand {
+            text: self.expanded_input(),
+            notice,
         });
+    }
+
+    /// The warning about the command in the composer, if one shows.
+    pub(super) fn unsent_command_notice(&self) -> Option<&str> {
+        self.unsent_command
+            .as_ref()
+            .filter(|unsent| self.daemon_turn_runs() && unsent.text == self.expanded_input())
+            .map(|unsent| unsent.notice.as_str())
+    }
+
+    fn queue_steering_prompt(&mut self, prompt: QueuedPrompt) {
+        self.clear_submitted_input();
+        self.pending.steering_prompts_mut().push_back(prompt);
         self.select_pending_recall_target();
         self.set_status(format!(
             "queued steer {} for after the current assistant turn",
             self.pending.steering_prompts().len()
         ));
-        Ok(())
-    }
-
-    pub(super) fn queue_prompt_after_turn(&mut self) -> anyhow::Result<()> {
-        if self.submission_waits_for_attachments() {
-            return Ok(());
-        }
-        // Queued, it would reach the session's runtime as a prompt.
-        if let Ok(Some(invocation)) = commands::parse_command(self.input_ui.text()) {
-            if self.refuse_command(&invocation) {
-                return Ok(());
-            }
-        }
-        let prompt = self.expanded_input().trim().to_string();
-        let display_prompt = self.input_ui.text().to_string();
-        let paste_segments = self.input_ui.paste_segments().to_vec();
-        if prompt.is_empty() && self.input_ui.attachment_slots().is_empty() {
-            self.clear_submitted_input();
-            return Ok(());
-        }
-        let media = self
-            .input_ui
-            .take_ready_media()
-            .expect("pending attachments block submission");
-        self.queue_prompt(prompt, display_prompt, paste_segments, media)
-    }
-
-    pub(super) fn queue_prompt(
-        &mut self,
-        prompt: String,
-        display_prompt: String,
-        paste_segments: Vec<PasteSegment>,
-        media: Vec<super::ChatMedia>,
-    ) -> anyhow::Result<()> {
-        self.reset_input_history_navigation();
-        self.clear_submitted_input();
-        self.pending.push_follow_up(QueuedPrompt {
-            prompt,
-            display_prompt,
-            paste_segments,
-            media,
-        });
-        self.select_pending_recall_target();
-        self.pending_input_changed();
-        self.set_status(format!(
-            "queued message {} for after the current turn",
-            self.pending.queued_prompts().len()
-        ));
-        Ok(())
     }
 
     /// Says why `invocation` cannot run while a turn does; false when it can.
@@ -349,13 +332,20 @@ impl App {
             return true;
         }
         let command = match invocation.id {
-            id if super::daemon_gate::command_route(id)
-                == super::daemon_gate::CommandRoute::Prompt =>
-            {
+            // The daemon runs these in place of a turn, or to begin one.
+            id @ (CommandId::Init
+            | CommandId::Compact
+            | CommandId::Handoff
+            | CommandId::CreateAgent) => {
                 if self.daemon_offers_built_in(id) {
-                    return false;
+                    self.warn_command_waits(match invocation.name.as_str() {
+                        // `/agents` alone opens the list of agents.
+                        "agents" => "agents create",
+                        name => name,
+                    });
+                } else {
+                    self.daemon_command_unavailable(&invocation.name);
                 }
-                self.daemon_command_unavailable(&invocation.name);
                 return true;
             }
             // A new login is refused: its prompt arrives later and would
@@ -414,11 +404,7 @@ impl App {
             | CommandId::Codemode
             | CommandId::Permissions
             | CommandId::Fast
-            | CommandId::Persistent
-            | CommandId::Init
-            | CommandId::Compact
-            | CommandId::Handoff
-            | CommandId::CreateAgent => return false,
+            | CommandId::Persistent => return false,
         };
         self.set_status(format!(
             "/{command} is unavailable while a model turn is running"
@@ -438,12 +424,7 @@ impl App {
             super::daemon_gate::CommandRoute::Options => {
                 return self.execute_daemon_option_command(&invocation);
             }
-            super::daemon_gate::CommandRoute::Prompt => {
-                // Raw arguments keep `/agents create`'s sub-action.
-                let prompt = format!("/{} {}", invocation.name, invocation.raw_args.trim());
-                return self.queue_prompt(prompt.clone(), prompt, Vec::new(), Vec::new());
-            }
-            super::daemon_gate::CommandRoute::Ui => {}
+            super::daemon_gate::CommandRoute::Prompt | super::daemon_gate::CommandRoute::Ui => {}
         }
         match invocation.id {
             CommandId::Exit => self.execute_exit_command(),
@@ -497,17 +478,17 @@ impl App {
             CommandId::Side => self.execute_side_command(invocation).await,
             CommandId::Model
             | CommandId::Advisor
-            | CommandId::CreateAgent
             | CommandId::Codemode
             | CommandId::Permissions
-            | CommandId::Init
             | CommandId::Fast
-            | CommandId::Persistent
-            | CommandId::Compact
-            | CommandId::Handoff => {
-                unreachable!("option and prompt commands returned above")
+            | CommandId::Persistent => {
+                unreachable!("option commands returned above")
             }
             CommandId::AddDir
+            | CommandId::Compact
+            | CommandId::CreateAgent
+            | CommandId::Handoff
+            | CommandId::Init
             | CommandId::Context
             | CommandId::Hooks
             | CommandId::Logout
@@ -556,6 +537,7 @@ impl App {
         self.observe_questionnaire_input(&first_event);
         self.notifier.observe_focus(&first_event);
         self.give_up_wanted(&first_event);
+        self.end_key_notice(&first_event);
         self.pull_requests.observe(&first_event, Instant::now());
         // Only a resolution caused by this event counts.
         self.turn.take_approval_resolved();

@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use crate::methods::*;
 use crate::{
-    server_calls::{answer, Answer},
+    server_calls::{answer, refuse, Answer},
     server_codec::{decode_params, unsupported},
     ErrorCode, RpcError,
 };
@@ -66,6 +66,15 @@ pub trait BotService: Send + Sync {
     ) -> impl Future<Output = Result<BotState, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_DISCORD_ADD)
+    }
+
+    /// Handles `rho/bot/removal`, and deletes nothing.
+    fn removal(
+        &self,
+        params: BotRemovalParams,
+    ) -> impl Future<Output = Result<BotRemoval, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_REMOVAL)
     }
 
     /// Handles `rho/bot/discord/remove`.
@@ -131,6 +140,15 @@ pub trait BotService: Send + Sync {
         unsupported(BOT_CHANNEL_WRITERS)
     }
 
+    /// Handles `rho/bot/channel/lead`.
+    fn channel_lead(
+        &self,
+        params: BotChannelLeadParams,
+    ) -> impl Future<Output = Result<BotChannelLeadResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_LEAD)
+    }
+
     /// Handles `rho/bot/channel/level`.
     fn set_level(
         &self,
@@ -138,6 +156,51 @@ pub trait BotService: Send + Sync {
     ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
         let _ = params;
         unsupported(BOT_CHANNEL_LEVEL)
+    }
+
+    /// Handles `rho/bot/channel/work_approval`.
+    fn set_work_approval(
+        &self,
+        params: BotChannelWorkApprovalParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_WORK_APPROVAL)
+    }
+
+    /// Handles `rho/bot/channel/post_approval`.
+    fn set_post_approval(
+        &self,
+        params: BotChannelWorkApprovalParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_POST_APPROVAL)
+    }
+
+    /// Handles `rho/bot/channel/default_mode`.
+    fn set_default_mode(
+        &self,
+        params: BotChannelDefaultModeParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_DEFAULT_MODE)
+    }
+
+    /// Handles `rho/bot/channel/shell_access`.
+    fn set_shell_access(
+        &self,
+        params: BotChannelShellAccessParams,
+    ) -> impl Future<Output = Result<BotChannelShellAccessResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_SHELL_ACCESS)
+    }
+
+    /// Handles `rho/bot/channel/web_access`.
+    fn set_web_access(
+        &self,
+        params: BotChannelWebAccessParams,
+    ) -> impl Future<Output = Result<BotChangeResponse, RpcError>> + Send {
+        let _ = params;
+        unsupported(BOT_CHANNEL_WEB_ACCESS)
     }
 
     /// Handles `rho/bot/channel/can_read`.
@@ -156,6 +219,7 @@ pub(crate) enum BotCall {
     Set(BotSetParams),
     Open(BotOpenParams),
     DiscordAdd(BotDiscordAddParams),
+    Removal(BotRemovalParams),
     DiscordRemove(BotDiscordRemoveParams),
     Remove(BotRemoveParams),
     Channels(BotChannelsParams),
@@ -163,8 +227,18 @@ pub(crate) enum BotCall {
     ChannelOpen(BotChannelParams),
     ChannelRemove(BotChannelParams),
     ChannelWriters(BotChannelParams),
+    ChannelLead(BotChannelLeadParams),
     ChannelLevel(BotChannelLevelParams),
+    ChannelWorkApproval(BotChannelWorkApprovalParams),
+    ChannelPostApproval(BotChannelWorkApprovalParams),
+    ChannelDefaultMode(BotChannelDefaultModeParams),
+    ChannelShellAccess(BotChannelShellAccessParams),
+    ChannelWebAccess(BotChannelWebAccessParams),
     ChannelCanRead(BotChannelCanReadParams),
+    /// A linked machine's, which [`crate::LinkedService`] answers.
+    LinkedFolder(BotLinkedFolderParams),
+    /// As [`Self::LinkedFolder`].
+    LinkedRead(BotLinkedReadParams),
 }
 
 impl BotCall {
@@ -178,7 +252,17 @@ impl BotCall {
             BOT_ADD => decode_params::<BotAdd>(params).map(Self::Add),
             BOT_SET => decode_params::<BotSet>(params).map(Self::Set),
             BOT_OPEN => decode_params::<BotOpen>(params).map(Self::Open),
-            BOT_DISCORD_ADD => decode_params::<BotDiscordAdd>(params).map(Self::DiscordAdd),
+            BOT_DISCORD_ADD => {
+                let params = decode_params::<BotDiscordAdd>(params)?;
+                if params.create_only && params.bot_id.is_some() {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "choose either create_only or bot_id, not both",
+                    ));
+                }
+                Ok(Self::DiscordAdd(params))
+            }
+            BOT_REMOVAL => decode_params::<BotRemovalRead>(params).map(Self::Removal),
             BOT_DISCORD_REMOVE => {
                 decode_params::<BotDiscordRemove>(params).map(Self::DiscordRemove)
             }
@@ -192,12 +276,32 @@ impl BotCall {
             BOT_CHANNEL_WRITERS => {
                 decode_params::<BotChannelWriters>(params).map(Self::ChannelWriters)
             }
+            BOT_CHANNEL_LEAD => decode_params::<BotChannelLead>(params).map(Self::ChannelLead),
             BOT_CHANNEL_LEVEL => {
                 decode_params::<BotChannelSetLevel>(params).map(Self::ChannelLevel)
+            }
+            BOT_CHANNEL_WORK_APPROVAL => {
+                decode_params::<BotChannelSetWorkApproval>(params).map(Self::ChannelWorkApproval)
+            }
+            BOT_CHANNEL_POST_APPROVAL => {
+                decode_params::<BotChannelSetPostApproval>(params).map(Self::ChannelPostApproval)
+            }
+            BOT_CHANNEL_DEFAULT_MODE => {
+                decode_params::<BotChannelSetDefaultMode>(params).map(Self::ChannelDefaultMode)
+            }
+            BOT_CHANNEL_SHELL_ACCESS => {
+                decode_params::<BotChannelSetShellAccess>(params).map(Self::ChannelShellAccess)
+            }
+            BOT_CHANNEL_WEB_ACCESS => {
+                decode_params::<BotChannelSetWebAccess>(params).map(Self::ChannelWebAccess)
             }
             BOT_CHANNEL_CAN_READ => {
                 decode_params::<BotChannelCanRead>(params).map(Self::ChannelCanRead)
             }
+            BOT_LINKED_FOLDER => {
+                decode_params::<BotLinkedFolderAsked>(params).map(Self::LinkedFolder)
+            }
+            BOT_LINKED_READ => decode_params::<BotLinkedRead>(params).map(Self::LinkedRead),
             method => Err(RpcError::new(
                 ErrorCode::MethodNotFound,
                 format!("unknown method {method}"),
@@ -212,6 +316,7 @@ impl BotCall {
             Self::Set(params) => answer::<BotSet, _>(|| service.set(params)),
             Self::Open(params) => answer::<BotOpen, _>(|| service.open(params)),
             Self::DiscordAdd(params) => answer::<BotDiscordAdd, _>(|| service.add_discord(params)),
+            Self::Removal(params) => answer::<BotRemovalRead, _>(|| service.removal(params)),
             Self::DiscordRemove(params) => {
                 answer::<BotDiscordRemove, _>(|| service.remove_discord(params))
             }
@@ -227,12 +332,42 @@ impl BotCall {
             Self::ChannelWriters(params) => {
                 answer::<BotChannelWriters, _>(|| service.writers(params))
             }
+            Self::ChannelLead(params) => {
+                answer::<BotChannelLead, _>(|| service.channel_lead(params))
+            }
             Self::ChannelLevel(params) => {
                 answer::<BotChannelSetLevel, _>(|| service.set_level(params))
+            }
+            Self::ChannelWorkApproval(params) => {
+                answer::<BotChannelSetWorkApproval, _>(|| service.set_work_approval(params))
+            }
+            Self::ChannelPostApproval(params) => {
+                answer::<BotChannelSetPostApproval, _>(|| service.set_post_approval(params))
+            }
+            Self::ChannelDefaultMode(params) => {
+                answer::<BotChannelSetDefaultMode, _>(|| service.set_default_mode(params))
+            }
+            Self::ChannelShellAccess(params) => {
+                answer::<BotChannelSetShellAccess, _>(|| service.set_shell_access(params))
+            }
+            Self::ChannelWebAccess(params) => {
+                answer::<BotChannelSetWebAccess, _>(|| service.set_web_access(params))
             }
             Self::ChannelCanRead(params) => {
                 answer::<BotChannelCanRead, _>(|| service.set_can_read(params))
             }
+            // A linked machine's never comes here: `ServiceCall::run_linked`
+            // answers it.
+            Self::LinkedFolder(_) => refuse(for_linked_machines(BOT_LINKED_FOLDER)),
+            Self::LinkedRead(_) => refuse(for_linked_machines(BOT_LINKED_READ)),
         }
     }
+}
+
+/// The refusal of `method` to anyone but a linked machine.
+fn for_linked_machines(method: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::InvalidRequest,
+        format!("only a linked machine's own connection calls {method}"),
+    )
 }

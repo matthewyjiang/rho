@@ -11,7 +11,8 @@ under a `responseId`, and `get_search_content` pulls them back by exact
 selectors from the prior tool result.
 
 Do not open web-access cache directories with `read_file`. Use
-`get_search_content` with the returned `responseId`.
+`get_search_content` with the returned `responseId`. Rho's own loop calls it
+through [`codemode`](/tools-workspace/codemode).
 
 ```mermaid
 flowchart TD
@@ -47,7 +48,9 @@ flowchart TD
 - Stores full source pages only when `includeContent` succeeds and the provider
   returned fetchable URLs.
 - The summary stays inline as numbered `title` / url / snippet lines under a
-  `responseId` header. Call `get_search_content` for stored snippets or pages.
+  `responseId` header. Pass a hit’s number as `urlIndex` to `get_search_content`.
+  Numbers start at zero and continue across queries. A query with no hits
+  still occupies one index for its stored message.
 
 ### `fetch_content`
 
@@ -58,7 +61,7 @@ Accepts `url` or `urls`, plus optional `prompt`, `timestamp`, `frames`, and
 | --- | --- |
 | `http` / `https` page | Fetch text under SSRF rules. PDFs use the shared [document extractor](/tools-workspace/documents-and-images). |
 | Local path | Read through the workspace; documents extract the same way as `read_file`. |
-| GitHub repo, tree, file, or commit | Uses the GitHub API by default. Set `forceClone` to clone a repo, tree, or file URL locally instead (not commit URLs); only files inside the clone are read, after following links. |
+| GitHub repo, tree, file, or commit | Uses the GitHub API by default. Set `forceClone` to clone a repo, tree, or file URL locally instead (not commit URLs); only files inside the clone are read, after following links. On Windows, a cloned repository's links aren't created: each is a text file that holds its target. |
 | YouTube or local video | Optional video path. `timestamp` is a point or range such as `23:41` or `23:41-25:00`. `frames` defaults to 6 and clamps to 1–12. |
 
 A single successful target returns compact text: a `responseId` header, optional

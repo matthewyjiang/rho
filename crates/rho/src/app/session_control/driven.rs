@@ -9,7 +9,10 @@
 //! leaves alone a holder that added a session since, whose new turn it may
 //! have missed.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use super::Holder;
 use crate::app::mesh::addressed::Addressed;
@@ -107,6 +110,16 @@ impl Driven {
     #[cfg(test)]
     pub(super) fn holders(&self) -> usize {
         self.holders.len()
+    }
+}
+
+/// A prune of other holders' sessions running, until dropped
+/// (`SessionControl::prune_others`), however its task ends.
+pub(super) struct Pruning(pub(super) &'static AtomicBool);
+
+impl Drop for Pruning {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 

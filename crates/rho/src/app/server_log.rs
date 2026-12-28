@@ -3,7 +3,7 @@
 //! runs in the daemon's log, as an auto-started daemon's stderr goes
 //! nowhere.
 
-use std::fmt;
+use std::{fmt, io::Write as _};
 
 /// One server's log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +19,7 @@ impl ServerLog {
     /// Something that went as it should.
     pub(crate) fn info(self, line: fmt::Arguments<'_>) {
         match self {
-            Self::Stderr(server) => eprintln!("{server}: {line}"),
+            Self::Stderr(server) => say(server, line),
             Self::Daemon => tracing::info!("{line}"),
         }
     }
@@ -27,8 +27,14 @@ impl ServerLog {
     /// Something refused or failed.
     pub(crate) fn warn(self, line: fmt::Arguments<'_>) {
         match self {
-            Self::Stderr(server) => eprintln!("{server}: {line}"),
+            Self::Stderr(server) => say(server, line),
             Self::Daemon => tracing::warn!("{line}"),
         }
     }
+}
+
+/// Writes `line` to stderr. Unlike `eprintln!`, it does not panic once
+/// stderr is closed, which would cut short the connection it is about.
+fn say(server: &str, line: fmt::Arguments<'_>) {
+    let _ = writeln!(std::io::stderr().lock(), "{server}: {line}");
 }

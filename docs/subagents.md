@@ -6,6 +6,7 @@ Orchestrate agents across providers from one Rho parent session. Each agent can 
 
 Rho uses one agent definition model for interactive sessions, `rho run`, and delegated work. The built-in catalog contains:
 
+- `bot` - the machine's [bot](/bot); Rho starts it, one session for each place it talks in
 - `default` - standard root coding-agent behavior
 - `explorer` - fast read-only investigation
 - `lead` - takes a goal to merged pull requests by running other sessions; see [Leading a goal](#leading-a-goal)
@@ -84,7 +85,7 @@ For the full value set, constraints, and defaults, see [Agent definition schema]
 | `provider` | no | Provider selected with the model. Valid only for `runtime: rho`; rejected on `runtime: claude-cli` |
 | `fast` | no | `runtime: rho` with a pinned model only. `true` turns on fast serving for this agent at a higher credit rate. Subagents never inherit the parent's `/fast`; without `fast: true` they run at standard speed. Launch fails when the bound model cannot use fast mode |
 | `reasoning` | no | For `runtime: rho`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. For `runtime: claude-cli`: maps to Claude `effort` as `low`, `medium`, `high`, `xhigh`, or `max`. Omit to inherit Claude's default. `off` and `minimal` are rejected on `claude-cli` |
-| `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)) |
+| `tools` | no | Tool allowlist. Vocabulary depends on `runtime` (see [definition schema](/subagents/definition-schema)). It does not hold [MCP and OpenAPI tools](/integrations/mcp#what-holds-these-tools) |
 | `inherit_claude_config` | no | `true` or `false` (default). Opt in only with `runtime: claude-cli` to load the user's full Claude settings (`user,project,local`). Default stays closed |
 | `starter_hears` | no | `turn_ends` (default) or `reports`, with `runtime: rho` only. With `reports`, a session another session starts as this agent runs on the daemon's turns, so it works on its own between prompts, and tells its starter only what it reports with its `report_to_starter` tool: see [Sessions other sessions start](/daemon#sessions-other-sessions-start). Such an agent runs only as a started session and is not offered to the `agent` tool |
 | `options` | no | For `runtime: claude-cli`, `antigravity`, `devin`, or `kiro`: the agent's own session options, one indented `id: value` per line, such as Devin's `platform: macos` ([runtime options](/subagents/definition-schema#runtime-options)) |

@@ -6,6 +6,8 @@ use std::{path::PathBuf, sync::Arc};
 mod bundle;
 #[path = "sdk_registry_caller.rs"]
 mod caller;
+#[path = "sdk_registry_channel.rs"]
+mod channel;
 #[path = "sdk_registry_inventory.rs"]
 mod inventory;
 pub(crate) use bundle::{StaticToolBundle, ToolBundle};
@@ -63,6 +65,7 @@ pub struct ToolSetOptions {
     process_keep_warm: super::process::KeepWarmOffer,
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
+    pub(crate) session_secret_asks: super::request_secret::SessionSecretAsks,
     pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
     triggers: Option<crate::app::triggers::TriggerInbox>,
     browser: Option<crate::browser::SessionBrowser>,
@@ -87,6 +90,7 @@ impl ToolSetOptions {
             process_keep_warm: super::process::KeepWarmOffer::Hidden,
             environment: Default::default(),
             surfaces: None,
+            session_secret_asks: Default::default(),
             pull_requests: None,
             triggers: None,
             browser: None,
@@ -254,7 +258,6 @@ pub struct AppToolSet {
     workflow_tracker: super::workflow_tracker::WorkflowRunTracker,
     checkpoint_tracker: Arc<crate::session::workspace_checkpoint::WorkspaceCheckpointTracker>,
     web_access: super::web::WebAccessStore,
-    web_search_capable: bool,
     mcp_report: super::mcp::McpSessionReport,
     mcp_catalog: super::mcp::McpCatalog,
     /// The connected MCP servers, apart from `bundles`, shared with the
@@ -311,7 +314,6 @@ impl AppToolSet {
                 crate::session::workspace_checkpoint::WorkspaceCheckpointTracker::new(false),
             ),
             web_access: super::web::WebAccessStore::new(),
-            web_search_capable: false,
             mcp_report: super::mcp::McpSessionReport::default(),
             mcp_catalog: super::mcp::McpCatalog::default(),
             mcp: super::mcp::McpHost::default(),
@@ -340,6 +342,7 @@ impl AppToolSet {
             process_keep_warm,
             environment,
             surfaces,
+            session_secret_asks,
             pull_requests,
             triggers,
             browser,
@@ -358,25 +361,26 @@ impl AppToolSet {
         // delegated agents share through `environment`.
         let process_environment = environment.process();
 
-        tool_set.add_bundle(super::coding::sdk_bundle(
-            &capabilities,
-            config.max_output_bytes,
-            process_environment.clone(),
-            tool_set.checkpoint_tracker.clone(),
-            config.resolved_edit_tool(),
-            config.rtk,
-            tool_set.seen_files.clone(),
-        ));
-        if capabilities.contains(&ToolCapability::Process) {
-            let bundle = super::process::sdk_bundle(
+        let processes = capabilities.contains(&ToolCapability::Process).then(|| {
+            super::process::sdk_bundle(
                 config.max_output_bytes,
                 process_environment.clone(),
                 tool_set.checkpoint_tracker.clone(),
                 process_keep_warm,
                 caller,
                 Arc::new(tool_set.secrets.filter()),
-            );
-            tool_set.processes = Some(bundle.manager_handle());
+            )
+        });
+        tool_set.processes = processes.as_ref().map(|bundle| bundle.manager_handle());
+        tool_set.add_bundle(super::coding::sdk_bundle(
+            config,
+            &capabilities,
+            process_environment.clone(),
+            tool_set.checkpoint_tracker.clone(),
+            tool_set.seen_files.clone(),
+            tool_set.processes.clone(),
+        ));
+        if let Some(bundle) = processes {
             tool_set.add_bundle(bundle);
         }
         if capabilities.contains(&ToolCapability::Skill) {
@@ -422,6 +426,7 @@ impl AppToolSet {
         if let (true, Some(surfaces)) = (capabilities.contains(&ToolCapability::Ui), surfaces) {
             tool_set.add_bundle(super::ui::UiBundle::new(
                 surfaces.clone(),
+                session_secret_asks,
                 caller,
                 result_limit,
             ));
@@ -431,7 +436,7 @@ impl AppToolSet {
             capabilities.contains(&ToolCapability::PullRequests),
             pull_requests,
         ) {
-            for bundle in super::pull_request::bundles(&inbox, caller) {
+            for bundle in super::pull_request::bundles(&inbox, caller, config.max_output_bytes) {
                 tool_set.add_bundle(bundle);
             }
             tool_set.pull_requests = Some(inbox);
@@ -487,15 +492,17 @@ impl AppToolSet {
                 tool_set.add_bundle(bundle);
             }
         }
-        tool_set.web_search_capable = capabilities.contains(&ToolCapability::WebSearch);
         let web_access = tool_set.web_access.clone();
-        tool_set.add_bundle(super::web::sdk_bundle(
+        for bundle in super::web::sdk_bundles(
             config,
             &capabilities,
             process_environment,
             web_access,
             tool_set.credentials(),
-        ));
+            super::web::Audience::Owner,
+        ) {
+            tool_set.add_bundle(bundle);
+        }
 
         let delegation_tools = DelegationToolSelection::from_capabilities(&capabilities);
         if let (Some(selection), Some(delegation)) = (delegation_tools, delegation) {
@@ -653,27 +660,6 @@ impl AppToolSet {
         self.bundles.push(Box::new(bundle));
     }
 
-    /// Adds the tools of a session that answers in `channel`, to a set with
-    /// no others: what they reach is `channel`'s to say.
-    pub(crate) fn add_channel_tools(
-        &mut self,
-        channel: &crate::app::bot::ChannelSession,
-        max_output_bytes: usize,
-    ) {
-        let recall = crate::session::recall::RecallStore::default();
-        self.recall = Some(recall.clone());
-        self.add_bundle(super::coding::limited_bundle(
-            Arc::new(channel.clone()),
-            max_output_bytes,
-        ));
-        self.add_bundle(super::sessions::own_bundle(
-            self.session_search.clone(),
-            recall,
-            max_output_bytes,
-        ));
-        self.add_bundle(super::message_channel::bundle(channel.clone()));
-    }
-
     pub(crate) fn bind_session_search(&self, id: &str) {
         self.session_search.bind(id);
     }
@@ -709,6 +695,11 @@ impl AppToolSet {
                 crate::session::seen_files::keep(&seen, session);
             }
         }
+    }
+
+    /// What the agent saw of files.
+    pub(crate) fn seen_files(&self) -> &rho_tools::SeenFiles {
+        &self.seen_files
     }
 
     /// Gives a fork what `parent`'s agent saw of files.
@@ -938,13 +929,14 @@ impl AppToolSet {
         self.advertised_agents = Some(advertised);
     }
 
-    /// Gives a tool set built without a config a session's pull request
-    /// inbox, as a daemon session whose turns the daemon starts has.
+    /// Gives a tool set built without a config a process manager and a session's
+    /// pull request inbox, as a daemon session whose turns the daemon starts has.
     #[cfg(test)]
-    pub(crate) fn set_pull_requests_for_tests(
+    pub(crate) fn set_awaited_for_tests(
         &mut self,
         inbox: crate::app::pull_requests::PullRequestInbox,
     ) {
+        self.processes = Some(super::process::ProcessManager::new(Default::default()));
         self.pull_requests = Some(inbox);
     }
 

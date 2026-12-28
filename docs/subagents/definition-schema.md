@@ -70,9 +70,9 @@ Model selection depends on `runtime`. Rho can inherit or pin host models. Claude
 | omitted, no `model` | omitted | omitted | omitted | `inherit` |
 | omitted, with `model` | required | optional | optional | treated as `select` |
 | `inherit` | must omit | must omit | must omit | keep parent provider/model/auth |
-| `prefer` \| `require` \| `select` | required | optional | optional | pin that selection; `@alias` allowed. Unset `auth` keeps a compatible parent auth mode, otherwise selects an available host login for the target provider, falling back to the provider default when none is available |
+| `prefer` \| `require` \| `select` | required | optional | optional | pin that selection; `@alias` allowed. Unset `auth` keeps a compatible parent auth mode, unless nobody chose the parent's and the model is one only an API key is sure to serve; otherwise it selects an available host login for the target provider, falling back to the provider default when none is available |
 
-The editor's `host` auth choice leaves `auth` unset. For example, a SpaceXSI agent can use your signed-in `xai-oauth` login even when its parent runs on Codex. When switching providers, available credentials follow the model picker's preference order. An explicit `auth` pin always wins, even if another login is available.
+The editor's `host` auth choice leaves `auth` unset. For example, a SpaceXSI agent can use your signed-in `xai-oauth` login even when its parent runs on Codex. When switching providers, an account you signed in to goes before an API key. An explicit `auth` pin always wins, even if another login is available.
 
 **`runtime: claude-cli`**
 
@@ -176,12 +176,14 @@ write
 Notes:
 
 - `shell` resolves at bind time to the platform shell (`bash` or `powershell`) when that capability is available
-- unknown names become extension capabilities and still fail bind unless the host supplies them
-- delegated agents never receive `agent` / `agents` / `advisor` even if listed
-- `questionnaire` is offered on delegated Rho runs when a parent session can answer; if the host cannot offer it for that launch, bind omits it instead of failing
-- `ui` is offered only to a daemon session whose client draws [surfaces](/tools-workspace#surfaces), never to a delegated run; elsewhere bind omits it instead of failing
-- `pull_requests` is offered only to a session the daemon runs, except one a T3 Code thread opened, and never to a delegated run; elsewhere bind omits it instead of failing
-- `browser` is offered only to a session the daemon runs, in a build with the default `browser` feature, and never to a delegated or workflow run; elsewhere bind omits it instead of failing
+- an unknown name makes the file invalid
+- the list is a limit, not a requirement: a listed tool that a session can't have, such as `agent` with `--no-subagents`, is left out. What the launch flags or the agent's role take away is logged at `info`: in the daemon's log, or on stderr of a `rho run` with `RHO_LOG=info`
+- delegated agents never receive `agent` / `agents` / `advisor` / `workflow`
+- `questionnaire` is offered on delegated Rho runs when a parent session can answer
+- a workflow node gets what a delegated run gets, without `questionnaire`
+- `ui` is offered only to a daemon session whose client draws [surfaces](/tools-workspace#surfaces), never to a delegated run
+- `pull_requests` is offered only to a session the daemon runs, except one a T3 Code thread opened, and never to a delegated run
+- `browser` is offered only to a session the daemon runs, in a build with the default `browser` feature, and never to a delegated or workflow run
 
 **`runtime: claude-cli`**
 

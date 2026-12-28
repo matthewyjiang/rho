@@ -75,7 +75,8 @@ impl SlowDisk {
 
 // Covers: a compaction that rewrites history before or during the turn must
 // not make display copy unrelated rows, even once history grows past the
-// turn's old position; the turn then shows its final reply instead. A
+// turn's old position; the turn goes on after its last saved row where the
+// compaction kept it, and else shows its final reply instead. A
 // continuation of an empty conversation holds to the first row it wrote.
 // Owner: session runtime turn persistence
 #[test]
@@ -88,18 +89,25 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
 
     let shown = Message::user_text("shown");
 
-    // Compacted mid-turn, after a save wrote the reply.
+    // Compacted mid-turn, after a save wrote the reply: gone, then kept.
     let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1, /*user_origin*/ None);
     let extended = vec![earlier.clone(), input.clone(), reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
     display.mark_written(pending);
-    let compacted = vec![summary.clone(), reply.clone(), later.clone()];
+    let compacted = vec![summary.clone(), later.clone()];
     assert!(display.appended(&compacted).is_none());
     assert_eq!(
         display.pending_rows(&compacted, SaveScope::Settle).rows,
         Vec::<Message>::new()
     );
+    let mut compacted = vec![summary.clone(), reply.clone(), later.clone()];
+    for written in [vec![later.clone()], vec![summary.clone()]] {
+        let pending = display.pending_rows(&compacted, SaveScope::Settle);
+        assert_eq!(pending.rows, written);
+        display.mark_written(pending);
+        compacted.push(summary.clone());
+    }
 
     // Compacted before the first save, then grown past the turn's position.
     let mut display = TurnDisplay::new(shown.clone(), input, 1, /*user_origin*/ None);
@@ -166,6 +174,7 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         origin: None,
     });
     let names = display.turn_keys.clone();
+    let unrecorded = Message::user_text("not recorded");
 
     let mut history = vec![input.clone()];
     for (added, scope, rows, keys) in [
@@ -175,23 +184,24 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
             vec![input.clone(), reply("a")],
             vec![(1, names.reply(1))],
         ),
-        // A step save stops at a user row, whose shown row may not be
-        // recorded yet.
+        // A step save stops at a user row whose shown row is not recorded.
         (
-            vec![result.clone(), batch.clone(), steer, reply("b")],
+            vec![
+                result.clone(),
+                batch.clone(),
+                steer,
+                unrecorded.clone(),
+                reply("b"),
+            ],
             SaveScope::Step,
-            vec![result, batch],
-            Vec::new(),
+            vec![result, batch, steer_shown],
+            vec![(2, names.steer(1))],
         ),
         (
             vec![aborted.clone()],
             SaveScope::Settle,
-            vec![steer_shown, reply("b"), aborted],
-            vec![
-                (0, names.steer(1)),
-                (1, names.reply(2)),
-                (2, names.reply(3)),
-            ],
+            vec![unrecorded, reply("b"), aborted],
+            vec![(1, names.reply(2)), (2, names.reply(3))],
         ),
     ] {
         history.extend(added);

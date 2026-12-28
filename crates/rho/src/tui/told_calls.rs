@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fs::OpenOptions, io, path::Path, time::Duration
 use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
-use super::session_states::{Call, Calling};
+use super::session_states::{asking, Call, Calling};
 use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The file, under the rho home.
@@ -20,18 +20,21 @@ const FILE: &str = "tui/told-calls.json";
 const RETRY: Duration = Duration::from_millis(2);
 const RETRIES: u32 = 25;
 
-/// What was told of a session: the requests last told, and the newest turn's
-/// end.
-#[derive(Default, Serialize, Deserialize)]
+/// What was told of a session: the requests last told, when the newest thing
+/// told on its surfaces began to wait, and the newest turn's end.
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Told {
     requests: Vec<u64>,
+    newest_at_ms: Option<u64>,
     ended_at_ms: Option<u64>,
 }
 
-/// Claims `due` for this TUI: those that no other told. Forgets the sessions
-/// that are not among `calling`. A file that cannot be used claims them all:
-/// twice is better than never.
+/// Claims `due` for this TUI: those that no other told, and only the ask when
+/// a session's turn also ended. Forgets the sessions that are not among
+/// `calling`, but for what was told on their surfaces: something acted on may
+/// wait again. A file that cannot be used claims them all: twice is better
+/// than never.
 pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
     let claimed = crate::paths::rho_dir()
         .and_then(|rho_home| Ok(claim_in(&rho_home.join(FILE), &due, calling)?));
@@ -52,17 +55,18 @@ fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec
         Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
         Err(error) => return Err(error),
     };
-    told.retain(|session, _| {
-        calling
-            .iter()
-            .any(|calling| calling.session.as_str() == session)
+    told.retain(|session, told| {
+        let mut calling = calling.iter();
+        if !calling.any(|calling| calling.session.as_str() == session) {
+            *told = Told {
+                newest_at_ms: told.newest_at_ms,
+                ..Told::default()
+            };
+        }
+        *told != Told::default()
     });
     let mut claimed = due.to_vec();
-    claimed.retain(|due| {
-        told.entry(due.session.to_string())
-            .or_default()
-            .take(&due.call)
-    });
+    claimed.retain(|due| told.entry(due.session.to_string()).or_default().take(due));
     if !claimed.is_empty() {
         write_bytes_atomically_with_durability(
             path,
@@ -70,17 +74,23 @@ fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec
             WriteDurability::Replaceable,
         )?;
     }
+    let asks = asking(&claimed);
+    claimed
+        .retain(|told| matches!(told.call, Call::NeedsYou { .. }) || !asks.contains(&told.session));
     Ok(claimed)
 }
 
 impl Told {
-    /// Notes `call` as told: whether some of it was not.
-    fn take(&mut self, call: &Call) -> bool {
-        match call {
+    /// Notes `calling` as told: whether some of it was not.
+    fn take(&mut self, calling: &Calling) -> bool {
+        match &calling.call {
             Call::NeedsYou { requests, .. } => {
                 let untold = |request| !self.requests.contains(request);
-                let new = requests.is_empty() || requests.iter().any(untold);
+                let new = (requests.is_empty() && calling.newest_at_ms.is_none())
+                    || calling.newest_at_ms > self.newest_at_ms
+                    || requests.iter().any(untold);
                 if new {
+                    self.newest_at_ms = self.newest_at_ms.max(calling.newest_at_ms);
                     self.requests.clone_from(requests);
                 }
                 new

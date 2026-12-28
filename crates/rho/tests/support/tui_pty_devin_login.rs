@@ -1,10 +1,12 @@
 //! `/login devin`: the Devin CLI's own sign-in, reached from the login
 //! picker, with a scripted `devin` on `PATH`.
 
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+use rho_tui_pty::{
+    write_program, IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout,
+};
 
 use super::acp_e2e;
 
@@ -17,9 +19,9 @@ fn install_fake_devin(home: &IsolatedHome) -> (PathBuf, PathBuf) {
     let login_args = bin.join("login-args");
     let signed_in = bin.join("signed-in");
     let devin = bin.join("devin");
-    std::fs::write(
+    write_program(
         &devin,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              case \"$*\" in\n\
              'auth login'*) printf '%s' \"$*\" > '{args}'; : > '{signed_in}'; exit 0 ;;\n\
@@ -30,9 +32,7 @@ fn install_fake_devin(home: &IsolatedHome) -> (PathBuf, PathBuf) {
             args = login_args.display(),
             signed_in = signed_in.display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&devin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     (bin, login_args)
 }
 

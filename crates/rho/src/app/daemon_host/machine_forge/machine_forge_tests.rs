@@ -338,7 +338,7 @@ async fn act_runs_gh_on_the_repository_and_says_why_it_failed() {
 }
 
 /// `machine`, with `text` as its `[forges]`.
-fn with_config(machine: Machine, text: &str) -> Machine {
+pub(super) fn with_config(machine: Machine, text: &str) -> Machine {
     let config: ForgesConfig = toml_edit::de::from_str(text).unwrap();
     let read = move || -> futures_util::future::BoxFuture<'static, _> {
         Box::pin(std::future::ready(config.clone()))
@@ -413,6 +413,18 @@ async fn act_by_host_runs_the_gh_that_serves_the_host() {
     );
 }
 
+fn missing_builtin(host: &str, name: &str, program: &str) -> ListedForge {
+    ListedForge::new(
+        host,
+        name,
+        ForgeKind::Adapter {
+            program: HostPath::new(program),
+        },
+        ForgeSource::BuiltIn,
+        ForgeState::Missing,
+    )
+}
+
 /// The `gh` forge of `host`, found as `found` says, with its accounts
 /// still to add.
 fn gh_forge(
@@ -484,6 +496,10 @@ async fn list_answers_for_every_forge_by_host() {
         [
             gh_forge("github.com", on_path, ForgeSource::BuiltIn, ready())
                 .with_accounts(me("github.com")),
+            missing_builtin("codeberg.org", "Forgejo", "tea"),
+            missing_builtin("git.cafe", "GitCafe", "cafe"),
+            missing_builtin("gitea.com", "Gitea", "tea"),
+            missing_builtin("gitlab.com", "GitLab", "glab"),
             gh_forge(
                 "signed.example.com",
                 on_path,
@@ -525,6 +541,10 @@ async fn list_answers_though_a_forge_hangs() {
         [
             missing("github.com", ForgeSource::BuiltIn),
             gh_forge("a.example.com", set, ForgeSource::Config, late),
+            missing_builtin("codeberg.org", "Forgejo", "tea"),
+            missing_builtin("git.cafe", "GitCafe", "cafe"),
+            missing_builtin("gitea.com", "Gitea", "tea"),
+            missing_builtin("gitlab.com", "GitLab", "glab"),
             missing("z.example.com", ForgeSource::Config),
         ]
     );
@@ -550,7 +570,7 @@ case "$1 $2" in
 "--of=out status") echo '{{"error":{{"kind":"signed_out","message":"Set TOKEN."}}}}'; exit 1 ;;
 *describe) echo '{{"protocol":1,"name":"Gitea","verbs":["status"],"actions":["comment"]}}' ;;
 *status) echo '{{"version":"0.1","accounts":[{{"login":"ana"}},{{"login":"ben","active":false,"error":"Expired."}}]}}' ;;
-*act) cat > '{}'; echo '{{}}' ;;
+*act) /bin/cat > '{}'; echo '{{}}' ;;
 esac
 "#,
             dir.path().join("acted").display()
@@ -560,7 +580,7 @@ esac
     let machine = with_config(
         machine_in(&[
             ("HOME", dir.path().to_str().unwrap()),
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", dir.path().to_str().unwrap()),
         ]),
         &format!(
             r#"
@@ -626,7 +646,11 @@ esac
                 HostPath::new("no-such-adapter"),
                 ForgeState::Missing,
             ),
+            missing_builtin("codeberg.org", "Forgejo", "tea"),
             entry("d.example.com", "Forge adapter", found(), broken(unset)),
+            missing_builtin("git.cafe", "GitCafe", "cafe"),
+            missing_builtin("gitea.com", "Gitea", "tea"),
+            missing_builtin("gitlab.com", "GitLab", "glab"),
         ]
     );
 

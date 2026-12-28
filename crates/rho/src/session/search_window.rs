@@ -70,6 +70,18 @@ pub(super) fn window(text: &str, highlighted: &str) -> Window {
         .first()
         .map_or(0, |first| text[..first.start].chars().count());
     let start = first.saturating_sub(LEAD_CHARS);
+    // With the indent of a line it starts at, which says that the line goes
+    // on what another says (`discord_line`).
+    let before = text
+        .char_indices()
+        .nth(start)
+        .map_or("", |(at, _)| &text[..at]);
+    let indent = if before.ends_with("\n  ") {
+        2
+    } else {
+        usize::from(before.ends_with("\n "))
+    };
+    let start = start - indent;
     let byte_at = |chars: usize| {
         text.char_indices()
             .nth(chars)

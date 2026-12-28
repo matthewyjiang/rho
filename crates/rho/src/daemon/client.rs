@@ -18,12 +18,14 @@ use rho_protocol::{
 //
 // Tripwire. The restart first answers the requests the daemon already read,
 // then waits up to `RESTART_DRAIN_TIMEOUT` (10 s, in `daemon_host::sessions`)
-// for the turns under way to save, then re-executes. Measured with the debug
-// binary, all of `rho daemon restart` with no sessions, 150 runs each: 22 ms
-// median (25 ms max) idle, and 78 ms median (306 ms max) with all 12 cores
-// saturated. 20 s covers the drain, seconds of requests before it, a cold page
-// cache for the new binary, and its wait for a config someone is saving
-// (2.25 s, or twice that for a file that never stops changing).
+// for the turns under way to save, then on Unix up to `RENEWAL_TIMEOUT` (45 s,
+// in `rho_providers::auth`) for a sign-in renewal to save, then re-executes.
+// Measured with the debug binary, all of `rho daemon restart` with no sessions,
+// 150 runs each: 22 ms median (25 ms max) idle, and 78 ms median (306 ms max)
+// with all 12 cores saturated. 65 s covers both waits, seconds of requests
+// before them, a cold page cache for the new binary, and its wait for a config
+// someone is saving (2.25 s, or twice that for a file that never stops
+// changing).
 // Other clients read the number from `rho-protocol` or docs/protocol.md.
 pub(crate) const DAEMON_RESTART_TIMEOUT: Duration =
     Duration::from_secs(DAEMON_RESTART_TIMEOUT_SECS);
@@ -52,6 +54,17 @@ impl ConnectError {
     /// As [`is_incompatible_handshake`].
     pub(crate) fn is_incompatible(&self) -> bool {
         matches!(self, Self::Handshake(error) if is_incompatible_handshake(error))
+    }
+
+    /// Whether a daemon that was to come back exited instead: nothing listens
+    /// any more, or its exit closed the connection that waited for it, at
+    /// whichever step that was.
+    pub(crate) fn daemon_exited(&self) -> bool {
+        match self {
+            Self::NotRunning => true,
+            Self::Io { source, .. } => source.kind() == io::ErrorKind::ConnectionReset,
+            Self::Handshake(error) => matches!(error, ClientError::Closed | ClientError::Frame(_)),
+        }
     }
 
     /// The handshake's failure, if that is what this is.

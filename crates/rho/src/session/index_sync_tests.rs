@@ -8,14 +8,22 @@ use rho_providers::model::Message;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+use super::super::file_record::AFTER_READ;
 use super::super::persistence::{
     session_dir_in_root, session_file_stats, workspace_key, SessionStore,
 };
-use super::super::{SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary};
+use super::super::{
+    SessionIndexRecord, SessionOrigin, SessionProvenance, SessionSummary, SessionTarget,
+};
 use super::{
-    list_all_sessions, list_workspace_sessions, migrate_index, open_index,
-    reconcile::{apply_reconciliation_updates, reconcile_sessions_with_hook, ReconcileScope},
-    sync_workspace,
+    child_summaries,
+    list::{one_row_per_file, read_unsorted, SQL_SORTS},
+    list_all_sessions, list_workspace_sessions, matching_session_paths,
+    matching_sessions_any_workspace, migrate_index, open_index, open_spelled,
+    reconcile::{
+        apply_reconciliation_updates, fill, is_filled, reconcile_sessions_with_hook, ReconcileScope,
+    },
+    summaries_matching_id_prefix, sync_workspace, RootSpelling, BEFORE_FILE_CHECK,
 };
 
 #[test]
@@ -124,11 +132,13 @@ fn workspace_sync_repairs_mismatched_index_cwd() {
     assert_eq!(summaries[0].cwd, owner.path());
 }
 
-// Covers: same-size header replacement with an unchanged mtime must invalidate
-// a warm index row when the transcript now names another workspace.
+// Covers: a list must not open a transcript whose size and time match its row,
+// as opening every one made it slow with the size of the store; once either
+// differs, one that now names another workspace must lose its row. Rho writes a
+// session's workspace once, so only another program can change it and keep both.
 // Owner: session index reconciliation
 #[test]
-fn warm_sync_rejects_header_cwd_change_with_unchanged_file_stats() {
+fn a_warm_sync_opens_only_transcripts_whose_stats_changed() {
     let root = TempDir::new().unwrap();
     let owner = TempDir::new().unwrap();
     let foreign = TempDir::new().unwrap();
@@ -142,26 +152,216 @@ fn warm_sync_rejects_header_cwd_change_with_unchanged_file_stats() {
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let original_stats = session_file_stats(&path);
     fs::write(&path, replacement).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_times(std::fs::FileTimes::new().set_modified(modified))
-        .unwrap();
+    let set_modified = |modified| {
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+    };
+    let rows = || -> i64 {
+        open_index(root.path())
+            .unwrap()
+            .lock()
+            .unwrap()
+            .query_row(
+                "select count(*) from sessions where workspace_key = ?1 and id = ?2",
+                params![workspace_key(owner.path()), "warm-owner"],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    set_modified(modified);
     assert_eq!(session_file_stats(&path), original_stats);
+    sync_workspace(root.path(), owner.path()).unwrap();
+    let unchanged = rows();
 
+    set_modified(modified + std::time::Duration::from_secs(1));
     sync_workspace(root.path(), owner.path()).unwrap();
 
-    let connection = open_index(root.path()).unwrap();
-    let connection = connection.lock().unwrap();
-    let count: i64 = connection
-        .query_row(
-            "select count(*) from sessions where workspace_key = ?1 and id = ?2",
-            params![workspace_key(owner.path()), "warm-owner"],
-            |row| row.get(0),
+    assert_eq!((unchanged, rows()), (1, 0));
+}
+
+// Covers: a save holds the index's one write connection while its commit
+// waits for the disk; a list with nothing to write must answer meanwhile.
+// Owner: session index list
+#[test]
+fn an_unchanged_list_does_not_wait_for_a_save() {
+    const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(60);
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    write_test_session(root.path(), cwd.path(), "saved", 10, "prompt");
+    let listed = list_all_sessions(root.path()).unwrap();
+    let index = open_index(root.path()).unwrap();
+    let saving = index.lock().unwrap();
+
+    let (answer, answered) = std::sync::mpsc::channel();
+    let (list_root, list_cwd) = (root.path().to_owned(), cwd.path().to_owned());
+    std::thread::spawn(move || {
+        answer.send(list_all_sessions(&list_root).unwrap()).unwrap();
+        answer
+            .send(list_workspace_sessions(&list_root, &list_cwd).unwrap())
+            .unwrap();
+    });
+    let lists = [(); 2].map(|()| answered.recv_timeout(TRIPWIRE));
+
+    drop(saving);
+    assert_eq!(lists, [Ok(listed.clone()), Ok(listed)]);
+}
+
+// Covers: rows carry whole messages, so a list that sorts them in SQL writes
+// temporary files and holds the connection meanwhile. The order, and the row
+// kept of a file that has several, must stay what callers were given.
+// Owner: session index list
+#[test]
+fn a_list_orders_its_rows_without_sorting_them_in_sql() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    for id in ["b", "a", "older", "newest"] {
+        write_test_session(root.path(), cwd.path(), id, 10, "prompt");
+    }
+    list_all_sessions(root.path()).unwrap();
+    open_index(root.path())
+        .unwrap()
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "update sessions set updated_at = 20, created_at = 5;
+             update sessions set updated_at = 30, created_at = 1 where id = 'newest';
+             update sessions set created_at = 4 where id = 'older';",
         )
         .unwrap();
-    assert_eq!(count, 0);
+    SQL_SORTS.take();
+
+    let ids = |listed: Vec<SessionSummary>| -> Vec<String> {
+        listed.into_iter().map(|session| session.id).collect()
+    };
+    let everywhere = ids(list_all_sessions(root.path()).unwrap());
+    let here = ids(list_workspace_sessions(root.path(), cwd.path()).unwrap());
+
+    assert_eq!(everywhere, ["newest", "a", "b", "older"]);
+    assert_eq!(here, everywhere);
+    assert_eq!(SQL_SORTS.take(), [0, 0]);
+}
+
+// Covers: rows sorted here must come out as SQL sorted them, which compares
+// text: `/a-b` before `/a/b`, and `/p//a` apart from the `/p/a` next to it.
+// Owner: session index list
+#[test]
+fn rows_sorted_here_come_out_as_sql_sorted_them() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate_index(&mut connection).unwrap();
+    for (workspace, id, path, cwd, updated_at, created_at) in [
+        ("k1", "one", "/p/one", "/a/b", 5, 1),
+        ("k2", "one", "/p/one", "/a-b", 5, 1),
+        ("k3", "one", "/p//a", "/y", 5, 1),
+        ("k4", "two", "/p/two", "/a", 3, 9),
+        ("k5", "two", "/p/two", "/z", 9, 1),
+        ("k6", "tie", "/p/a", "/c/d", 5, 1),
+        ("k7", "tie", "/p/b", "/c-d", 5, 1),
+        ("k8", "later", "/p/later", "/a", 5, 2),
+        ("k9", "a", "/p/last", "/a", 1, 1),
+    ] {
+        connection
+            .execute(
+                "insert into sessions (workspace_key, id, path, cwd, updated_at, created_at,
+                    message_count) values (?1, ?2, ?3, ?4, ?5, ?6, 1)",
+                params![workspace, id, path, cwd, updated_at, created_at],
+            )
+            .unwrap();
+    }
+    let in_sql: Vec<(String, String, String)> = connection
+        .prepare(
+            "select id, path, cwd
+             from (
+                 select *, row_number() over (
+                     partition by path order by updated_at desc, cwd asc
+                 ) as rn
+                 from sessions
+             )
+             where rn = 1
+             order by updated_at desc, created_at desc, id asc, cwd asc",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+
+    let spelling = RootSpelling::of(Path::new("/p"));
+    let rows = one_row_per_file(read_unsorted(&connection, &spelling, "", []).unwrap());
+
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    let here: Vec<_> = rows
+        .into_iter()
+        .map(|row| (row.id, text(row.path), text(row.cwd)))
+        .collect();
+    assert_eq!(here, in_sql);
+}
+
+// Covers: a list or lookup checks each file it found, which can wait for the
+// disk; it must hold neither connection meanwhile, or every other list and
+// save waits with it.
+// Owner: session index list
+#[test]
+fn no_file_check_holds_an_index_connection() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    write_test_session(root.path(), cwd.path(), "saved", 10, "prompt");
+    list_all_sessions(root.path()).unwrap();
+    let index = open_spelled(root.path()).unwrap();
+    let free = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = std::rc::Rc::clone(&free);
+    BEFORE_FILE_CHECK.set(Some(Box::new(move || {
+        let is_free = |connection: &std::sync::Mutex<Connection>| connection.try_lock().is_ok();
+        seen.borrow_mut()
+            .push((is_free(&index.reader), is_free(&index.db)));
+    })));
+
+    list_all_sessions(root.path()).unwrap();
+    let parent = SessionTarget::new("saved", cwd.path().to_owned());
+    child_summaries(root.path(), &parent).unwrap();
+    summaries_matching_id_prefix(root.path(), "saved").unwrap();
+    matching_session_paths(root.path(), cwd.path(), "saved").unwrap();
+    matching_sessions_any_workspace(root.path(), "saved").unwrap();
+
+    // A reconcile reads the header of the one to write and of the one whose row
+    // is to go, each when it finds it and again before it writes.
+    let lists = free.take();
+    write_test_session(root.path(), cwd.path(), "new", 20, "prompt");
+    let saved = session_dir_in_root(root.path(), cwd.path()).join("10_saved.jsonl");
+    fs::write(saved, "no header").unwrap();
+    sync_workspace(root.path(), cwd.path()).unwrap();
+
+    BEFORE_FILE_CHECK.set(None);
+    assert_eq!(lists, vec![(true, true); 5]);
+    assert_eq!(free.take(), vec![(true, true); 4]);
+    let left = list_workspace_sessions(root.path(), cwd.path()).unwrap();
+    let left: Vec<_> = left.into_iter().map(|row| row.id).collect();
+    assert_eq!(left, ["new"]);
+}
+
+// Covers: a session deleted after a reconcile read it, and before it writes, must
+// not get its row, and with it its text, back.
+// Owner: session index reconciliation
+#[test]
+fn a_session_deleted_during_a_reconcile_gets_no_row() {
+    let root = TempDir::new().unwrap();
+    let cwd = TempDir::new().unwrap();
+    let path = write_test_session(root.path(), cwd.path(), "deleted", 10, "private");
+    reconcile_sessions_with_hook(root.path(), ReconcileScope::All, || {
+        Ok(fs::remove_file(&path)?)
+    })
+    .unwrap();
+
+    let index = open_index(root.path()).unwrap();
+    let rows: i64 = index
+        .lock()
+        .unwrap()
+        .query_row("select count(*) from sessions", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
 }
 
 // Covers: a transcript and index row recreated between scan and commit must not
@@ -644,6 +844,85 @@ fn a_home_moved_under_an_open_index_keeps_its_titles() {
     assert_eq!(titles, [Some("kept".to_owned())]);
 }
 
+// Covers: what can't be read is no evidence that a session was deleted, whose
+// title only the row holds, and keeps no other session from being listed, also
+// in an index not filled yet. What is gone loses its row.
+// Owner: session index reconciliation
+#[cfg(unix)]
+#[test]
+fn only_a_session_that_is_gone_loses_its_row() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // SAFETY: geteuid takes nothing and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        // Root reads every file.
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let set_mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let saved = [
+        "shut workspace",
+        "shut session",
+        "shut file",
+        "gone",
+        "gone workspace",
+    ]
+    .map(|id| {
+        let cwd = TempDir::new().unwrap();
+        let legacy = write_test_session(root.path(), cwd.path(), id, 10, "prompt");
+        let dir = legacy.with_extension("");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("session.jsonl");
+        fs::rename(legacy, &file).unwrap();
+        sync_workspace(root.path(), cwd.path()).unwrap();
+        super::set_title(root.path(), cwd.path(), id, id).unwrap();
+        (cwd, dir, file)
+    });
+    let [(_, in_shut, _), (_, shut_session, _), (_, _, shut_file), (_, gone, _), (_, in_gone, _)] =
+        &saved;
+    let locked = [in_shut.parent().unwrap(), shut_session, shut_file];
+    // Its row is behind, so the check wants to read it.
+    fs::write(shut_file, "changed").unwrap();
+    fs::remove_dir_all(gone).unwrap();
+    fs::remove_dir_all(in_gone.parent().unwrap()).unwrap();
+    let new = TempDir::new().unwrap();
+    write_test_session(root.path(), new.path(), "new", 20, "prompt");
+
+    for path in locked {
+        set_mode(path, 0o000);
+    }
+    let checked = fill(root.path());
+    // So the temporary folder can be removed.
+    for path in locked {
+        set_mode(path, 0o700);
+    }
+
+    assert!(checked.unwrap());
+    assert!(is_filled(&open_spelled(root.path()).unwrap()).unwrap());
+    let index = open_index(root.path()).unwrap();
+    let connection = index.lock().unwrap();
+    let mut rows = connection
+        .prepare("select id, title from sessions order by id")
+        .unwrap();
+    let rows = rows
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<(String, Option<String>)>>>()
+        .unwrap();
+    let kept = |id: &str| (id.to_owned(), Some(id.to_owned()));
+    let new = ("new".to_owned(), None);
+    assert_eq!(
+        rows,
+        [
+            new,
+            kept("shut file"),
+            kept("shut session"),
+            kept("shut workspace")
+        ]
+    );
+}
+
 // Covers: cross-project list must index never-synced workspace dirs
 // Owner: session index
 #[test]
@@ -692,6 +971,50 @@ fn an_exact_id_finds_its_workspace_even_before_it_is_indexed() {
             None,
         ]
     );
+}
+
+// Covers: a session that is saved but cannot be read is a failure to look it
+// up, never "nothing is saved", whether its transcript or its folder is what
+// does not read; once deleted, nothing is.
+// Kills: forgetting a session's queued messages over a read error.
+// Owner: session lookup by exact id.
+#[test]
+fn a_session_that_cannot_be_read_is_not_reported_gone() {
+    let id = "unread-session";
+    let lookups = |root: &TempDir, cwd: &TempDir| {
+        [
+            SessionStore::workspace_of(root.path(), id).map(|found| found.is_some()),
+            SessionStore::workspaces_of(root.path(), &[id.to_owned()])
+                .remove(0)
+                .map(|found| found.is_some()),
+            SessionStore::new(root.path(), cwd.path())
+                .resolve_exact_local(id)
+                .map(|found| found.is_some()),
+        ]
+        .map(Result::ok)
+    };
+    // The transcript, legacy or in its session's folder, is a directory:
+    // it is there, and does not read on any system.
+    for transcript in [format!("10_{id}.jsonl"), format!("10_{id}/session.jsonl")] {
+        let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let workspace = session_dir_in_root(root.path(), cwd.path());
+        fs::create_dir_all(workspace.join(&transcript)).unwrap();
+        assert_eq!(lookups(&root, &cwd), [None; 3], "{transcript}");
+
+        fs::remove_dir_all(&workspace).unwrap();
+        assert_eq!(lookups(&root, &cwd), [Some(false); 3], "{transcript}");
+    }
+    // The home went away while its index is open, and an empty one is there.
+    // Windows removes no open file.
+    #[cfg(unix)]
+    {
+        let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        open_index(root.path()).unwrap();
+        fs::remove_dir_all(root.path()).unwrap();
+        fs::create_dir(root.path()).unwrap();
+        let [of_one, of_all, _] = lookups(&root, &cwd);
+        assert_eq!([of_one, of_all], [None; 2]);
+    }
 }
 
 // Covers: global listing must return one canonical summary when two index rows
@@ -791,6 +1114,58 @@ fn list_all_sessions_drops_absent_workspace_row_for_live_path() {
     assert_eq!(stale_count, 0);
 }
 
+// Covers: an append that lands while a list or a lookup reads the transcript,
+// and that no row write follows, shows in the next list. A session without a
+// row is listed at once, as it was read.
+// Owner: session index.
+#[test]
+fn an_append_during_a_read_shows_in_the_next_list() {
+    type Read = fn(&Path, &Path, &Path);
+    let list: Read = |root, cwd, _| drop(list_workspace_sessions(root, cwd).unwrap());
+    let lookup: Read = |root, cwd, path| super::sync_session_file(root, cwd, path).unwrap();
+    for (reader, read) in [("list", list), ("lookup", lookup)] {
+        for has_row in [false, true] {
+            let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+            let (root, cwd) = (root.path(), cwd.path());
+            let write = |prompt| write_test_session(root, cwd, "grows", 10, prompt);
+            let shown = |connection: &Connection| {
+                connection
+                    .query_row("select last_user_message from sessions", [], |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .unwrap()
+            };
+            let index = open_index(root).unwrap();
+            if has_row {
+                write("first");
+                sync_workspace(root, cwd).unwrap();
+            }
+            let path = write("second one");
+            let during = {
+                let (cwd, path) = (cwd.to_owned(), path.clone());
+                move || {
+                    let grown = session_transcript_contents(&cwd, "grows", 10, "third, longer");
+                    fs::write(&path, grown).unwrap();
+                }
+            };
+            AFTER_READ.set(Some(Box::new(during)));
+
+            read(root, cwd, &path);
+            assert!(AFTER_READ.take().is_none(), "{reader} read the file");
+            let first = shown(&index.lock().unwrap());
+            let listed = list_workspace_sessions(root, cwd).unwrap();
+
+            let expected = if has_row { "first" } else { "second one" };
+            assert_eq!(first, expected, "{reader}, has a row: {has_row}");
+            assert_eq!(
+                listed[0].last_user_message.as_deref(),
+                Some("third, longer"),
+                "{reader}, has a row: {has_row}"
+            );
+        }
+    }
+}
+
 fn write_test_session(
     session_root: &Path,
     cwd: &Path,
@@ -813,7 +1188,7 @@ fn session_transcript_contents(cwd: &Path, id: &str, created_at: u64, prompt: &s
     super::super::persistence::test_transcript(cwd, id, created_at, &[prompt])
 }
 
-fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexRecord {
+pub(super) fn test_index_record(id: &str, path: &str, first_user: &str) -> SessionIndexRecord {
     SessionIndexRecord {
         summary: SessionSummary {
             id: id.into(),

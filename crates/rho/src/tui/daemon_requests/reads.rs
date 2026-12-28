@@ -6,8 +6,8 @@ use std::future::Future;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
 use rho_protocol::{
-    methods::{SessionBackgroundEnded, SessionInspect, SessionMcp, SessionProcesses},
-    ProcessOutputParams, SessionBackgroundEndedParams, SessionInspectParams, SessionMcpParams,
+    methods::{SessionBackgroundEnded, SessionInspect, SessionProcesses},
+    ProcessOutputParams, SessionBackgroundEndedParams, SessionInspectParams,
     SessionProcessesParams, SessionReport,
 };
 use tokio::sync::{mpsc, watch};
@@ -18,7 +18,10 @@ use super::{
 };
 use crate::{
     app::{daemon_client::Daemon, machines_sync::View},
-    tui::{daemon_background::BackgroundUpdate, daemon_events::DaemonView, sync_state::SyncUpdate},
+    tui::{
+        daemon_background::BackgroundUpdate, daemon_events::DaemonView,
+        missing_hooks::MissingHooksOf, sync_state::SyncUpdate,
+    },
 };
 
 /// A control request that only reads; its answer arrives as a view.
@@ -32,6 +35,9 @@ pub(super) enum Read {
     /// The session's ended background work.
     BackgroundEnded,
     Inspect(SessionReport),
+    /// The hooks the session runs without; unanswered while the daemon does
+    /// not say.
+    MissingHooks(MissingHooksOf),
     /// What this machine syncs.
     Sync,
 }
@@ -61,18 +67,7 @@ impl Read {
                 });
                 return;
             }
-            Self::Mcp => {
-                let answer = on_attachment(&mut target, |link, session| async move {
-                    link.ask::<SessionMcp>(&SessionMcpParams { session }).await
-                })
-                .await;
-                DaemonView::McpInventory(match answer {
-                    Some((_, answer)) => answer
-                        .map(Box::new)
-                        .map_err(|error| format!("could not read session MCP inventory: {error}")),
-                    None => Err(LOST.to_owned()),
-                })
-            }
+            Self::Mcp => DaemonView::McpInventory(super::mcp_servers::read(&mut target).await),
             Self::Jobs => jobs.read(target, daemon, views).await,
             Self::Processes(output) => {
                 let answer = on_attachment(&mut target, |link, session| {
@@ -112,6 +107,10 @@ impl Read {
                     None => Err(LOST.to_owned()),
                 },
             )),
+            Self::MissingHooks(of) => match of.read(&mut target, daemon).await {
+                Some(missing) => DaemonView::MissingHooks(missing),
+                None => return,
+            },
             Self::Inspect(report) => {
                 let answer = on_attachment(&mut target, |link, session| async move {
                     link.ask::<SessionInspect>(&SessionInspectParams { session, report })

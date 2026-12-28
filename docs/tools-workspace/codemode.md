@@ -34,12 +34,15 @@ what scripts can call.
 | `codemode`, `tool_search` | declared | declared |
 | `ui` | declared | declared |
 | Native tools | declared | script-only |
-| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `request_secret`, `mcp_reload` | script-only | script-only |
+| Rarely used built-ins: `workflow`, `rho`, the browser, `link_pull_request`, `unlink_pull_request`, `list_session_pull_requests`, `read_pull_request`, `request_secret`, `mcp_reload`, `get_search_content` | script-only | script-only |
 | MCP and OpenAPI tools | script-only | script-only |
 
 - `on`: the model can call native tools directly or through a script.
 - `only`: other tools are hidden, so the model reaches them through `codemode`.
   Calling an undeclared tool directly returns an unavailable-tool error.
+
+`unwatch_pull_request` is script-only too in a session that
+[can't watch pull requests](/tools-workspace#pull-requests).
 
 The tools list the model sees changes only when the mode, plan mode, or advisor
 mode changes. Searching, connecting an MCP server later, or reloading one never
@@ -88,7 +91,8 @@ applies to the next model request and saves the preference. `/codemode status`
 
 Codemode is not a permission level. Each nested call goes through the same
 [permission mode](/configuration/permissions), hooks, and approval session as a
-direct call. A call that needs approval pauses the script until you allow or deny
+direct call. [MCP and OpenAPI tools](/integrations/mcp#what-holds-these-tools)
+are held by less than Rho's own. A call that needs approval pauses the script until you allow or deny
 it, and approvals you already gave apply to nested calls too. Questions from a
 nested tool reach you through the parent `codemode` call. Cancelling the parent
 call cancels the nested call that is running.
@@ -140,7 +144,9 @@ spelling of an MCP tool name, such as T3 Code's `mcp__t3_code__task_status` for
 Each result is a native Starlark dictionary with three string keys. Use bracket
 indexing, not dot access:
 
-- `"is_error"`: `True` when the call failed. See
+- `"is_error"`: `True` when the call failed, or when its command
+  [still runs](/tools-workspace/background-processes#commands-that-take-long):
+  `"data"` then has a `"state"` of `"running"` and the `"process_id"`. See
   [Failed calls](#failed-calls).
 - `"content"`: the text the model would have seen from a direct call.
 - `"data"`: the tool's structured result, or `None` when the tool returns text only
@@ -183,6 +189,8 @@ the tool itself refuses, such as `sessions` for a workspace outside the session'
 scope. A script that ignores `"is_error"` therefore runs to its end, so check it
 before a call that depends on the last one. If it also prints and returns
 nothing, the model gets the names of the calls that failed and the first error.
+It is always told which commands
+[still run in the background](/tools-workspace/background-processes#commands-that-take-long).
 
 These stop the script instead:
 

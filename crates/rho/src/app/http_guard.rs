@@ -126,6 +126,16 @@ impl AllowedOrigin {
             )
         })
     }
+
+    /// The origin with its port, also where that is its scheme's default,
+    /// which rmcp would otherwise take as any port.
+    pub(crate) fn with_port(&self) -> String {
+        let default = url::Url::parse(&self.0)
+            .ok()
+            .filter(|url| url.port().is_none())
+            .and_then(|url| url.port_or_known_default());
+        default.map_or_else(|| self.0.clone(), |port| format!("{}:{port}", self.0))
+    }
 }
 
 /// Validates the HTTP `Host` header against `allowed_hosts` (DNS rebinding

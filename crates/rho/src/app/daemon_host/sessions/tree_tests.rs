@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::super::{
-    test_sessions::{load, Load, TEST_BUDGET},
+    test_sessions::{load, sessions_folder, Load, TEST_BUDGET},
     LoadedSession, Sessions,
 };
 use super::rewind_to_wire;
@@ -484,16 +484,6 @@ fn listed(tree: wire::SessionTreeResponse) -> (Vec<(String, usize)>, Option<wire
         })
         .collect();
     (turns, tree.current)
-}
-
-/// A folder named as a Rho home names the one its sessions are in, so the
-/// sessions [`load`] saves in it are found in `home`.
-fn sessions_folder(home: &Path) -> TempDir {
-    tempfile::Builder::new()
-        .prefix("sessions")
-        .rand_bytes(0)
-        .tempdir_in(home)
-        .unwrap()
 }
 
 /// Every file under `folder` with what it holds, but the index's, which a

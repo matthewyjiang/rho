@@ -213,16 +213,54 @@ async fn an_edit_of_the_forges_applies_without_a_restart() {
             .map(|served| served.host)
             .collect::<Vec<_>>()
     };
-    assert_eq!(trusted().await, ["github.com"]);
+    assert_eq!(
+        trusted().await,
+        [
+            "codeberg.org",
+            "git.cafe",
+            "gitea.com",
+            "github.com",
+            "gitlab.com"
+        ]
+    );
 
     std::fs::write(&config, "[forges.\"ghe.example.com\"]\ngh = \"gh\"\n").unwrap();
-    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+    assert_eq!(
+        trusted().await,
+        [
+            "codeberg.org",
+            "git.cafe",
+            "gitea.com",
+            "github.com",
+            "gitlab.com",
+            "ghe.example.com"
+        ]
+    );
 
     std::fs::write(&config, "[forges.\"https://broken\"]\n").unwrap();
-    assert_eq!(trusted().await, ["github.com", "ghe.example.com"]);
+    assert_eq!(
+        trusted().await,
+        [
+            "codeberg.org",
+            "git.cafe",
+            "gitea.com",
+            "github.com",
+            "gitlab.com",
+            "ghe.example.com"
+        ]
+    );
 
     std::fs::write(&config, "").unwrap();
-    assert_eq!(trusted().await, ["github.com"]);
+    assert_eq!(
+        trusted().await,
+        [
+            "codeberg.org",
+            "git.cafe",
+            "gitea.com",
+            "github.com",
+            "gitlab.com"
+        ]
+    );
 }
 
 // Covers: while an adapter hangs, a link and an unlink that wait for it
@@ -308,6 +346,28 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     assert_eq!(view.linked, []);
 }
 
+// Covers: a list still looking at its sessions' folders when the daemon
+// stops is refused at once, so the looks of many sessions don't hold up the
+// stop. Owner: daemon session pull requests.
+#[tokio::test]
+async fn a_stop_ends_a_list_under_way() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = daemon_sessions(&home, &ScriptedForge::new());
+    let session = load(&sessions, &root, Load::Saved).await;
+    let list = wire::SessionPullRequestListParams::new(vec![session_to_wire(session.id.clone())]);
+
+    let (listed, ()) = tokio::join!(
+        // First, so it waits for its look as the stop begins.
+        sessions.pull_request_list(list, NOW),
+        async { sessions.begin_stop(wire::DetachReason::Restarting) },
+    );
+
+    assert_eq!(
+        listed.unwrap_err().error_code(),
+        Some(wire::ErrorCode::DaemonStopping)
+    );
+}
+
 // Covers: a session in a folder that holds repositories lists the one on
 // a branch by its absolute folder, as `rho/git/repos` names it, with the
 // pull request a poll's lookup finds, and links none; a show by that
@@ -372,5 +432,61 @@ async fn a_session_in_a_folder_of_repositories_shows_each_by_its_folder() {
             Some(12),
             wire::ErrorCode::InvalidParams.code(),
         )
+    );
+}
+
+// Covers: the pull request of each repository's branch in a folder of
+// worktrees rho made for a session is linked to it, as a single worktree's
+// is, and only once all of them merged has its work merged. Otherwise such a
+// session is never marked done, or is with half of its work open.
+// Owner: daemon session pull requests.
+#[tokio::test]
+async fn a_folder_of_its_own_worktrees_links_the_pull_request_of_each() {
+    const OTHER_PULL_REQUEST: &str = "acme/gadgets#7";
+    // Past the list's 5-minute cadence, so each list reads again.
+    const LATER: u64 = 6 * 60 * 1000;
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let forge = ScriptedForge::new();
+    let sessions = daemon_sessions(&home, &forge);
+    let session = load(&sessions, &root, Load::WakingInOwnWorktree).await;
+    for (name, pull_request) in [
+        ("widgets", TEST_PULL_REQUEST),
+        ("gadgets", OTHER_PULL_REQUEST),
+    ] {
+        let repository = session.workspace.join(name);
+        std::fs::create_dir(&repository).unwrap();
+        git(&repository, &["init", "--quiet", "--initial-branch=made"]);
+        let origin = format!("git@github.com:acme/{name}.git");
+        git(&repository, &["remote", "add", "origin", &origin]);
+        forge.set_open(pull_request, &[], &[]);
+        forge.set_branch(pull_request, "made");
+    }
+    let service = sessions.pull_requests.service();
+    let mut merges = service.take_all_merged().unwrap();
+    let id = session_to_wire(session.id.clone());
+    let mut list_and_poll = async |now: u64| {
+        let list = wire::SessionPullRequestListParams::new(vec![id.clone()]);
+        sessions.pull_request_list(list, now).await.unwrap();
+        service.tick(now).await;
+        merges.try_recv().is_ok()
+    };
+
+    let mut merged = vec![list_and_poll(NOW).await];
+    let mut linked: Vec<_> = service
+        .view(&session.id, NOW)
+        .linked
+        .into_iter()
+        .map(|linked| (linked.id.number, linked.origin))
+        .collect();
+    linked.sort_by_key(|(number, _)| *number);
+    for (nth, pull_request) in (1..).zip([OTHER_PULL_REQUEST, TEST_PULL_REQUEST]) {
+        forge.set_merged(pull_request);
+        merged.push(list_and_poll(NOW + nth * LATER).await);
+    }
+
+    let branch = wire::PullRequestLinkOrigin::Branch;
+    assert_eq!(
+        (linked, merged),
+        (vec![(7, branch), (12, branch)], vec![false, false, true])
     );
 }

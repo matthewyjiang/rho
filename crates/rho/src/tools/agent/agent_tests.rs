@@ -375,10 +375,13 @@ fn agent_list_never_names_an_agent_model() {
     assert!(!agents.contains("openai/gpt-5.5"), "{agents}");
 
     manager.update_selection(
-        "anthropic",
-        "claude-fable-5",
+        crate::config::ConversationModel::new(
+            "anthropic",
+            "claude-fable-5",
+            "anthropic-api-key",
+            crate::config::AuthOrigin::Configured,
+        ),
         rho_sdk::ReasoningLevel::High,
-        "anthropic-api-key",
     );
 
     assert_eq!(

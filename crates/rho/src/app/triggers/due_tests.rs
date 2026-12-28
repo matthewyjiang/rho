@@ -30,10 +30,13 @@ impl TimeZone for Changing {
     }
 
     fn offset_from_local_datetime(&self, local: &NaiveDateTime) -> LocalResult<FixedOffset> {
-        let before = *local - self.before < self.at;
+        let before = *local - self.before;
         let after = *local - self.after >= self.at;
+        // As `chrono::Local` has it on Unix: the later one first, and the end
+        // of the hour that comes twice as one that does too.
+        let before = before < self.at || (after && before == self.at);
         match (before, after) {
-            (true, true) => LocalResult::Ambiguous(self.before, self.after),
+            (true, true) => LocalResult::Ambiguous(self.after, self.before),
             (true, false) => LocalResult::Single(self.before),
             (false, true) => LocalResult::Single(self.after),
             (false, false) => LocalResult::None,
@@ -168,6 +171,13 @@ fn a_daily_time_runs_once_a_day() {
             ("2026-10-25 00:30:00", due("2026-10-25 00:30:00")),
             ("2026-10-25 01:30:00", at("2026-10-26 01:30:00")),
         ],
+    );
+    // 03:00 ends the hour that comes twice, and comes once.
+    assert_looks(
+        daily(3, 0),
+        &berlin_autumn,
+        "2026-10-24 12:00:00",
+        &[("2026-10-24 12:00:00", at("2026-10-25 02:00:00"))],
     );
     // The whole of 2011-12-30 was skipped: it runs as the 31st begins.
     assert_looks(

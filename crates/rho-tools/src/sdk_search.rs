@@ -21,9 +21,9 @@ use rho_sdk::{
 };
 
 use crate::{
+    file_limit::{self, FileLimit},
     glob::GlobSearch,
     grep::GrepSearch,
-    read_limit::{self, ReadLimit},
     sdk_support::{
         check_preparation_cancelled, map_app_error, map_path_error, path_request,
         preparation_workspace, PathCapability,
@@ -41,11 +41,11 @@ pub(crate) type GlobTool = SearchTool<GlobSearch>;
 pub(crate) struct SearchTool<S> {
     max_output_bytes: usize,
     search: S,
-    limit: Option<Arc<dyn ReadLimit>>,
+    limit: Option<Arc<dyn FileLimit>>,
 }
 
 impl SearchTool<GrepSearch> {
-    pub(crate) fn grep(max_output_bytes: usize, limit: Option<Arc<dyn ReadLimit>>) -> Self {
+    pub(crate) fn grep(max_output_bytes: usize, limit: Option<Arc<dyn FileLimit>>) -> Self {
         Self {
             max_output_bytes: max_output_bytes.max(1),
             search: GrepSearch,
@@ -55,7 +55,7 @@ impl SearchTool<GrepSearch> {
 }
 
 impl SearchTool<GlobSearch> {
-    pub(crate) fn new(max_output_bytes: usize, limit: Option<Arc<dyn ReadLimit>>) -> Self {
+    pub(crate) fn new(max_output_bytes: usize, limit: Option<Arc<dyn FileLimit>>) -> Self {
         Self {
             max_output_bytes: max_output_bytes.max(1),
             search: GlobSearch,
@@ -104,7 +104,7 @@ impl<S: WorkspaceSearch> Tool for SearchTool<S> {
             let workspace = preparation_workspace(&context)?.clone();
             let requested_root = S::root(&request).to_owned();
             let resolved =
-                read_limit::resolve(&workspace, &requested_root, self.limit.as_ref()).await?;
+                file_limit::resolve(&workspace, &requested_root, self.limit.as_ref()).await?;
             let rules = match self.limit {
                 Some(_) => IgnoreRules::Git,
                 None => IgnoreRules::Any,

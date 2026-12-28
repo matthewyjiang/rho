@@ -1,9 +1,13 @@
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     AwayReason, BridgeToken, Client, ClientHello, ClientInfo, DaemonId, DaemonIdentity, LinkOpener,
-    PROTOCOL_VERSION,
+    LinkState, PROTOCOL_VERSION,
 };
 use rho_sdk::CancellationToken;
 use serde_json::json;
@@ -178,6 +182,7 @@ async fn answer(stream: DuplexStream) {
 /// A connection `dialer` opened, on which the other daemon asks until
 /// `other_ends` when this one dialed it.
 async fn opened(opened_by: LinkOpener, dialer: &str, other_ends: &CancellationToken) -> Opened {
+    let reached = Instant::now();
     let (near, far) = tokio::io::duplex(64 * 1024);
     let mut halves = Halves::default();
     halves.asking.spawn(answer(far));
@@ -189,7 +194,7 @@ async fn opened(opened_by: LinkOpener, dialer: &str, other_ends: &CancellationTo
         }),
     );
     halves.asking.spawn(io);
-    let (client, notifications, _) = handshake.await.unwrap();
+    let (client, notifications, answered) = handshake.await.unwrap();
     if opened_by == LinkOpener::ThisMachine {
         let other_ends = other_ends.clone();
         halves
@@ -201,6 +206,8 @@ async fn opened(opened_by: LinkOpener, dialer: &str, other_ends: &CancellationTo
         notifications,
         opened_by,
         dialer: DaemonId::new(dialer).unwrap(),
+        pid: answered.daemon.pid,
+        reached,
         halves,
         close: CancellationToken::new(),
     }
@@ -286,4 +293,178 @@ async fn a_connection_the_other_daemon_gave_up_gives_way_to_any() {
         );
         links.stop();
     }
+}
+
+/// How `links` show `machine`, without when, which is the clock's.
+fn shown(links: &Links, machine: &DaemonId) -> LinkState {
+    match links.view(machine).state {
+        LinkState::Online { .. } => LinkState::Online {
+            since: 0,
+            rtt_ms: None,
+        },
+        LinkState::Asleep { reason, .. } => LinkState::Asleep { since: 0, reason },
+        LinkState::Unreachable { .. } => LinkState::Unreachable { since: 0 },
+        state => state,
+    }
+}
+
+/// A connection the machine with the lower id opened, which the two keep
+/// over one the higher id opened.
+async fn opened_by_the_lower() -> Opened {
+    opened(LinkOpener::ThisMachine, LOWER, &CancellationToken::new()).await
+}
+
+/// A connection the machine with the higher id opened.
+async fn opened_by_the_higher() -> Opened {
+    opened(LinkOpener::Peer, HIGHER, &CancellationToken::new()).await
+}
+
+/// Ends the connection `close` closes, once the links heard of it.
+async fn end(links: &Links, machine: &DaemonId, close: &CancellationToken) {
+    let mut up = links.peers().by_id[machine].up.subscribe();
+    close.cancel();
+    tokio::time::timeout(Duration::from_secs(30), up.wait_for(|up| !up))
+        .await
+        .expect("the links hear that the connection ended")
+        .unwrap();
+}
+
+// Covers: a machine whose daemon says it is stopping while it still opens
+// another connection shows stopped, not online and then unreachable, though
+// that connection comes up after the goodbye, or after the one the goodbye
+// came on ended. A daemon started since shows online at once, even with the
+// same pid and whoever dialed, and stays so as a connection to the one
+// before still comes up; so does one that said it goes to sleep and connects again.
+// Owner: mesh::supervisor.
+#[tokio::test]
+async fn a_goodbye_of_a_stopping_daemon_holds_for_what_it_was_still_opening() {
+    #[derive(Clone, Copy, Debug)]
+    enum Next {
+        /// Reached the daemon that says the goodbye before it did.
+        Opening,
+        /// The same, but up only once the first connection ended.
+        OpeningPastTheFirst,
+        /// Reached a daemon of another pid, before a goodbye that came late.
+        AnotherPid,
+        /// Reached a daemon with the same pid after the goodbye, as once a
+        /// container started again.
+        SamePidLater,
+        /// As the first, but up only after one to the next daemon.
+        OpeningPastANewer,
+        /// To the next daemon, as the one the goodbye came on, which this
+        /// machine opened, hasn't ended here yet.
+        PastOneNotEnded,
+    }
+    let stopped = || LinkState::Asleep {
+        since: 0,
+        reason: AwayReason::Stopping,
+    };
+    let online = || LinkState::Online {
+        since: 0,
+        rtt_ms: None,
+    };
+    let unreachable = || LinkState::Unreachable { since: 0 };
+    // What the goodbye says and which connection comes up next: how the
+    // machine shows then, and once that ended.
+    let cases = [
+        (AwayReason::Stopping, Next::Opening, (stopped(), stopped())),
+        (
+            AwayReason::Stopping,
+            Next::OpeningPastTheFirst,
+            (stopped(), stopped()),
+        ),
+        (
+            AwayReason::Stopping,
+            Next::AnotherPid,
+            (online(), unreachable()),
+        ),
+        (
+            AwayReason::Stopping,
+            Next::SamePidLater,
+            (online(), unreachable()),
+        ),
+        (
+            AwayReason::Stopping,
+            Next::OpeningPastANewer,
+            (online(), unreachable()),
+        ),
+        (
+            AwayReason::Stopping,
+            Next::PastOneNotEnded,
+            (online(), unreachable()),
+        ),
+        (AwayReason::Sleep, Next::Opening, (online(), unreachable())),
+    ];
+    let higher = DaemonId::new(HIGHER).unwrap();
+    for (reason, next, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let links = linked_with_the_higher(dir.path()).await;
+        let first = match next {
+            Next::PastOneNotEnded => opened_by_the_lower().await,
+            _ => opened_by_the_higher().await,
+        };
+        let first_close = first.close.clone();
+        links.install(&higher, first);
+
+        let mut opening = opened_by_the_higher().await;
+        let mut close = opening.close.clone();
+        links.note_away(&higher, reason);
+        match next {
+            Next::Opening => {}
+            Next::OpeningPastTheFirst => end(&links, &higher, &first_close).await,
+            Next::AnotherPid => opening.pid += 1,
+            Next::SamePidLater | Next::PastOneNotEnded => {
+                opening = opened_by_the_higher().await;
+                close = opening.close.clone();
+            }
+            Next::OpeningPastANewer => {
+                let since = opened_by_the_higher().await;
+                close = since.close.clone();
+                links.install(&higher, since);
+            }
+        }
+        links.install(&higher, opening);
+        let once_up = shown(&links, &higher);
+        end(&links, &higher, &close).await;
+
+        assert_eq!(
+            (once_up, shown(&links, &higher)),
+            expected,
+            "{reason:?}, {next:?}"
+        );
+        links.stop();
+    }
+}
+
+// Covers: a daemon that said it is stopping but still answers on the
+// connection it was opening, long after, shows online again.
+// Owner: mesh::supervisor.
+#[tokio::test(start_paused = true)]
+async fn a_daemon_that_did_not_stop_shows_online_on_what_it_was_opening() {
+    let higher = DaemonId::new(HIGHER).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let links = linked_with_the_higher(dir.path()).await;
+    links.install(&higher, opened_by_the_higher().await);
+    let opening = opened_by_the_higher().await;
+    links.note_away(&higher, AwayReason::Stopping);
+    links.install(&higher, opening);
+    let at_first = shown(&links, &higher);
+
+    // timing-ok: the paused clock passes `AWAY_CHECK` (45 s) at once.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+
+    assert_eq!(
+        (at_first, shown(&links, &higher)),
+        (
+            LinkState::Asleep {
+                since: 0,
+                reason: AwayReason::Stopping
+            },
+            LinkState::Online {
+                since: 0,
+                rtt_ms: None
+            }
+        )
+    );
+    links.stop();
 }

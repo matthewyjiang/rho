@@ -241,14 +241,21 @@ const NEEDS_ANSWER: &[&str] = &[
     BOT_ADD,
     BOT_CHANNEL_ADD,
     BOT_CHANNEL_CAN_READ,
+    BOT_CHANNEL_DEFAULT_MODE,
+    BOT_CHANNEL_LEAD,
     BOT_CHANNEL_LEVEL,
     BOT_CHANNEL_OPEN,
+    BOT_CHANNEL_POST_APPROVAL,
     BOT_CHANNEL_REMOVE,
+    BOT_CHANNEL_SHELL_ACCESS,
+    BOT_CHANNEL_WEB_ACCESS,
+    BOT_CHANNEL_WORK_APPROVAL,
     BOT_CHANNEL_WRITERS,
     BOT_CHANNELS,
     BOT_DISCORD_ADD,
     BOT_DISCORD_REMOVE,
     BOT_OPEN,
+    BOT_REMOVAL,
     BOT_REMOVE,
     BOT_SET,
     // Driving a session's browser acts for the person watching it; watching
@@ -377,6 +384,10 @@ const NEEDS_ANSWER: &[&str] = &[
 /// ([`crate::MeshService::device_mint`], [`crate::MeshService::link_mint`]);
 /// the rest read, or take access away.
 const FOR_LINKED_MACHINES: &[&str] = &[
+    // What the caller's bot may do in a folder here, and what it reads there:
+    // no more than a session the link lets it start there could.
+    BOT_LINKED_FOLDER,
+    BOT_LINKED_READ,
     JOB_LIST,
     // What two linked machines say to each other over their live link,
     // each about the link to the caller alone.
@@ -421,6 +432,8 @@ const FOR_LINKED_MACHINES: &[&str] = &[
     SESSION_NEW,
     SESSION_OBSERVE,
     SESSION_PROMPT,
+    SESSION_QUEUE_READ,
+    SESSION_QUEUE_REMOVE,
     SESSION_STEER,
 ];
 

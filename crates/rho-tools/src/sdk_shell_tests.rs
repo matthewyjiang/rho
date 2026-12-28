@@ -188,6 +188,100 @@ mod unix {
         }
     }
 
+    // Covers: a result that `rtk` may have shortened doesn't say so when the
+    // command fails, times out or prints more than fits; the note reaches a
+    // card or a script's data; or what it says to do doesn't give all of the
+    // output.
+    // Owner: shell tool adapter
+    #[tokio::test]
+    async fn a_result_rtk_may_have_shortened_says_how_to_get_all_of_it() {
+        const MAX_OUTPUT_BYTES: usize = 2000;
+        let rtk_dir = tempfile::tempdir().unwrap();
+        let fake_rtk = rtk_dir.path().join("rtk.sh");
+        // The rewritten command drops the first line, as `rtk` might.
+        std::fs::write(
+            &fake_rtk,
+            "case \"$1\" in\n\
+             --version) echo 'rtk 1.1.0' ;;\n\
+             rewrite) printf 'rtk() { shift 2; \"$@\" | tail -n +2; }; rtk git log %s' \"$2\" ;;\n\
+             esac\n",
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let host = ToolHost::builder()
+            .workspace(Workspace::new(root.path()).unwrap())
+            .workspace_policy(ScopedWorkspacePolicy::new().allow_processes())
+            .tool(SdkShellTool::bash(
+                ShellToolOptions::new()
+                    .max_output_bytes(MAX_OUTPUT_BYTES)
+                    .environment(rho_sdk::ProcessEnvironment::Explicit {
+                        variables: [
+                            ("PATH", std::env::var("PATH").unwrap()),
+                            ("CLAUDE_CONFIG_DIR", rtk_dir.path().display().to_string()),
+                        ]
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), value))
+                        .collect(),
+                    })
+                    .rtk_with(crate::rtk::Rtk::new("sh".into(), vec![fake_rtk.into()])),
+            ))
+            .build()
+            .unwrap();
+        // The text of a result, of a timeout too, and the data of one.
+        let run = async |arguments: serde_json::Value| match host
+            .invoke(ToolHostCall::new("bash", arguments))
+            .await
+        {
+            Ok(output) => (
+                output.content().to_owned(),
+                output.structured_content().cloned(),
+            ),
+            Err(rho_sdk::Error::Tool(error)) => (error.message().to_owned(), None),
+            Err(error) => panic!("the host failed: {error}"),
+        };
+
+        for (command, timeout_seconds, exit_code) in [
+            ("seq 3", None, None),
+            ("seq 3; exit 4", None, Some(4)),
+            ("seq 900", None, None),
+            ("seq 3; sleep 60", Some(1), None),
+        ] {
+            let mut arguments = json!({ "command": command });
+            if let Some(seconds) = timeout_seconds {
+                arguments["timeout_seconds"] = json!(seconds);
+            }
+            let (text, data) = run(arguments.clone()).await;
+            assert!(text.len() <= MAX_OUTPUT_BYTES, "{command}: {}", text.len());
+            let (note, rest) = text.split_once('\n').unwrap();
+            assert!(note.starts_with("[rtk "), "{command}: {text}");
+            assert!(!rest.contains("[rtk "), "{command}: {text}");
+            let card = crate::parse_shell_content(&text);
+            assert_eq!(card, crate::parse_shell_content(rest), "{command}");
+            assert_eq!(card.exit_code, exit_code, "{command}");
+            // A command that times out may not have printed by then.
+            let is_whole_run = timeout_seconds.is_none();
+            assert!(
+                !is_whole_run || card.stdout.starts_with("2\n3"),
+                "{command}: {text}"
+            );
+            // A script that parses it gets what the command printed alone.
+            if let Some(data) = data {
+                assert_eq!(data["stdout"], "2\n3\n", "{command}");
+            }
+
+            // As the note says it, to the letter.
+            let start = note.split('`').nth(1).unwrap();
+            arguments["command"] = json!(format!("{start} {command}"));
+            let (text, _) = run(arguments).await;
+            assert!(!text.contains("[rtk "), "{command}: {text}");
+            let card = crate::parse_shell_content(&text);
+            assert!(
+                !is_whole_run || card.stdout.starts_with("1\n2\n3"),
+                "{command}: {text}"
+            );
+        }
+    }
+
     #[derive(Debug, PartialEq)]
     struct FakeRtkOutcome {
         started_command: Option<String>,

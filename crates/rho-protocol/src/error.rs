@@ -277,14 +277,14 @@ error_codes! {
         NotForLinkedMachines = -32049,
         /// No model request is taking input.
         NotSteerable = -32005,
-        /// The prompt would take a peer conversation past its budget, so the
-        /// daemon started no turn: the prompting session and the prompted
-        /// one, neither of which started the other, have prompted each other
-        /// in reply as often as the prompting session's
-        /// `behavior.max_peer_conversation_hops` allows since a person last
-        /// prompted either. The message names the sessions, the limit and
-        /// the hops asked. A person's prompt to either session starts the
-        /// count over.
+        /// The prompt or steer would take a peer conversation past its
+        /// budget, so the daemon took nothing of it: the sending session and
+        /// the one it goes to, neither of which started the other, have
+        /// replied to each other as often as the sending session's
+        /// `behavior.max_peer_conversation_hops` allows. The message names
+        /// the sessions, the limit, the hops asked and what starts the count
+        /// over: a message from a person to either session, or from the
+        /// session that started one of them to that one.
         PeerConversationLimit = -32070,
         /// The session's runtime does not take its permission mode, so the
         /// daemon changed nothing. Either a `model` change

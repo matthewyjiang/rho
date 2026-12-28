@@ -32,7 +32,8 @@
 //! session's commands is in [`session_secrets`]; a daemon that runs out of
 //! open files is in [`open_files`], and one that listens on the network
 //! itself in [`network`]; the job of a session only looked at is in
-//! [`unused_jobs`].
+//! [`unused_jobs`]; the messages a session keeps while a turn runs are in
+//! [`queue`].
 
 use std::{
     fs::File,
@@ -146,6 +147,12 @@ mod message_origins;
 #[path = "support/daemon_steer_retries.rs"]
 mod steer_retries;
 
+#[cfg(unix)]
+#[path = "support/daemon_linked_bot.rs"]
+mod linked_bot;
+#[path = "support/daemon_queue.rs"]
+mod queue;
+
 #[path = "support/git_repo.rs"]
 mod git_repo;
 
@@ -154,6 +161,11 @@ mod tool_output;
 
 #[path = "support/daemon_worktrees.rs"]
 mod worktrees;
+
+// Unix: its hooks are shell commands.
+#[cfg(unix)]
+#[path = "support/daemon_folder_of_worktrees.rs"]
+mod folder_of_worktrees;
 
 // Unix: the tool processes are shell commands, found by process group.
 #[cfg(unix)]
@@ -174,6 +186,11 @@ mod session_secrets;
 #[cfg(unix)]
 #[path = "support/daemon_mcp_probe.rs"]
 mod mcp_probe;
+
+// Unix: its MCP server is a Python script run through `python3`.
+#[cfg(unix)]
+#[path = "support/daemon_mcp_marks.rs"]
+mod mcp_marks;
 
 // Unix: it starts `mcp_reload`'s probe MCP server.
 #[cfg(unix)]
@@ -253,6 +270,10 @@ mod sync;
 #[cfg(unix)]
 #[path = "support/daemon_devices.rs"]
 mod devices;
+// Unix: it stands before a bridge `devices` sets up.
+#[cfg(unix)]
+#[path = "support/daemon_gate.rs"]
+mod gate;
 #[cfg(unix)]
 #[path = "support/daemon_limits.rs"]
 mod limits;
@@ -367,6 +388,11 @@ mod identity;
 #[cfg(unix)]
 #[path = "support/daemon_grants.rs"]
 mod grants;
+
+// Unix: it opens its sessions as `trigger_shell` does.
+#[cfg(unix)]
+#[path = "support/daemon_trigger_mode.rs"]
+mod trigger_mode;
 
 // Unix: its sessions run shell commands.
 #[cfg(unix)]
@@ -740,6 +766,9 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
     let free = || fs2::FileExt::try_lock_shared(&lock).is_ok();
     assert!(!free(), "the daemon holds its lock");
     let pid = sandbox.isolated.daemon_pid().expect("the daemon's record");
+    // SAFETY: `getsid` takes a plain integer.
+    #[cfg(unix)]
+    let session = unsafe { libc::getsid(libc::pid_t::try_from(pid).unwrap()) };
 
     // Caught so the daemon is killed below if the teardown panics because it
     // failed to stop it.
@@ -753,6 +782,10 @@ fn a_dropped_sandbox_stops_the_daemon_a_client_started() {
         std::panic::resume_unwind(panic);
     }
     assert!(released, "the daemon (pid {pid}) still holds its lock");
+    // A tool that ran the client would otherwise take the daemon along when
+    // it is ended.
+    #[cfg(unix)]
+    assert_eq!(u32::try_from(session), Ok(pid), "not its session's leader");
 }
 
 /// Set on the test process [`a_killed_test_leaves_no_daemon_running`]
@@ -873,9 +906,10 @@ fn kill(pid: u32) {
         libc::kill(libc::pid_t::try_from(pid).unwrap(), libc::SIGKILL);
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output();
+    if let Err(error) = rho_tui_pty::end_process(pid) {
+        // Not a panic: a test that failed calls this before it says why.
+        eprintln!("could not end process {pid}: {error}");
+    }
 }
 
 #[path = "support/daemon_uploads.rs"]

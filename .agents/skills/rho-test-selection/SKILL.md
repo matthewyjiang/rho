@@ -88,6 +88,7 @@ Tests never synchronize on wall-clock time: wait for an event or condition behin
 
 - `std::thread::sleep` / `tokio::time::sleep` used so "the other task can finish"
 - Polling loops with fixed delays instead of an explicit condition
+- Running a script or program the test itself just wrote or copied: another test's fork can hold it open, and Linux then refuses to run it (`ETXTBSY`). Use `rho_tui_pty::write_program` or `copy_program`, or run it through `/bin/sh`
 - Tests that fail under load or need retries / longer sleeps to pass
 - Parking known flakes with `#[ignore]` without a rewrite or delete plan
 

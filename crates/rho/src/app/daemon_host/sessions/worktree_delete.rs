@@ -46,6 +46,7 @@ use rho_protocol::{
 };
 
 use super::{
+    errors::stopping,
     keyed_locks::KeyGuard,
     reopen::ReopenGuard,
     worktree::{wire_head, worktree_stale, Removable},
@@ -59,8 +60,8 @@ use crate::{
         wire::session_to_wire,
     },
     worktree::{
-        forget_all, identify, is_held_open, is_opening_in, left_of, remove_tree, survey, Aside,
-        Folder, Head, NotForgotten, Survey, Unfit, Unowned, WorktreeError,
+        forget_all, identify, is_held_open, left_of, remove_tree, survey, Aside, Folder, Head,
+        NotForgotten, Survey, Unfit, Unowned, WorktreeError,
     },
 };
 
@@ -132,7 +133,9 @@ pub(super) type AtStep = std::sync::Mutex<Option<Box<dyn Fn(Step) + Send>>>;
 
 impl Sessions {
     /// Every folder in the worktree directory, by name, with what deleting
-    /// it loses, and, when asked to `measure`, its size.
+    /// it loses, and, when asked to `measure`, its size. Refused once the
+    /// daemon stops: the checks remove nothing, and those of hundreds of
+    /// folders would hold up its stop.
     pub(in crate::app::daemon_host) async fn list_worktree_folders(
         &self,
         measure: bool,
@@ -154,7 +157,7 @@ impl Sessions {
             }
         }
         names.sort();
-        let folders = join_all(names.into_iter().map(|name| {
+        let checks = join_all(names.into_iter().map(|name| {
             let path = root.join(&name);
             async move {
                 let checking = self.worktrees.checks.acquire().await;
@@ -190,8 +193,10 @@ impl Sessions {
                 }
                 Some(folder)
             }
-        }))
-        .await;
+        }));
+        let Some(folders) = self.unless_stopping(checks).await else {
+            return Err(stopping());
+        };
         Ok(folders.into_iter().flatten().collect())
     }
 
@@ -640,8 +645,7 @@ impl Sessions {
         at: &Path,
         found: &mut Folder,
     ) -> Result<Survey, WorktreeRefusal> {
-        // In this order: a session is loaded before it stops opening.
-        if is_opening_in(path) || self.worktrees_in_use(&self.jobs.list()).holds(path) {
+        if self.is_open_in(path) {
             return Err(WorktreeRefusal::InUse);
         }
         match &*found {
@@ -820,7 +824,7 @@ fn put_back(from: &Path, path: &Path) -> io::Result<()> {
     })
 }
 
-fn refusal(unfit: Unfit) -> WorktreeRefusal {
+pub(super) fn refusal(unfit: Unfit) -> WorktreeRefusal {
     // A client can't be sent one that isn't Unicode, nor then the list.
     let shown = |path: PathBuf| PathBuf::from(path.to_string_lossy().into_owned());
     match unfit {

@@ -83,6 +83,8 @@ pub enum Lookup {
 #[non_exhaustive]
 pub enum OptionalVerb {
     Detail,
+    /// Reads what a pull request changes.
+    Diff,
     Status,
     /// Turns a link or id of `link_hosts` or `reference_pattern` into a
     /// pull request.

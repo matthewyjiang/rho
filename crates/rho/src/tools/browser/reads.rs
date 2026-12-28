@@ -28,7 +28,8 @@ pub(super) async fn read_page(
         .map(|name| Ok((name, open.refs.element(name)?.clone())))
         .transpose()
         .map_err(stale)?;
-    let documents = gather(open, filter).await?;
+    let element_at = start.as_ref().map(|(_, element)| element);
+    let documents = gather(open, filter, element_at).await?;
     let root = match &start {
         Some((name, element)) => root_of(open, &documents, name, element).await?,
         None => 0,
@@ -99,7 +100,7 @@ pub(super) async fn find(
     query: &str,
     limit: usize,
 ) -> Result<Reply, ToolError> {
-    let documents = gather(open, Filter::All).await?;
+    let documents = gather(open, Filter::All, /*start*/ None).await?;
     let lines = snapshot::find(&documents.all, query, FIND_LIMIT, &mut open.refs);
     let body = if lines.is_empty() {
         format!("No elements match {query:?}.")

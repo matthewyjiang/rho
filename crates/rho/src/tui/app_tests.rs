@@ -52,6 +52,8 @@ pub(super) fn test_bootstrap() -> TuiBootstrap {
             added_dirs: Default::default(),
             show_reasoning_output: true,
             zen_mode: false,
+            bot: None,
+            bot_details: false,
             advisor_mode: false,
             show_header_hints: true,
             notifications: true,
@@ -274,7 +276,7 @@ fn queued_pasted_prompt_preserves_leading_space_segment_offsets() {
     };
     app.input_ui.clear_text();
     app.input_ui.clear_paste_segments();
-    app.pending.push_follow_up(queued);
+    app.pending.steering_prompts_mut().push_back(queued);
 
     assert!(app.handle_pending_input_key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT,)));
     assert_eq!(

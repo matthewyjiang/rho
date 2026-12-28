@@ -19,8 +19,8 @@ use super::{
     jwt::{tests::verified, Signer},
     sender::{ApnsSender, Endpoints},
     test_key::{TEST_KEY_ID, TEST_KEY_PEM, TEST_TEAM_ID},
-    trigger::Due,
-    Push, PushContext, Target,
+    trigger::{Category, Due},
+    Notification, Push, PushContext, Target,
 };
 
 /// RFC 9180 A.2.1's receiver keys, as `docs/push.md`'s vector uses them:
@@ -222,6 +222,21 @@ fn title() -> Option<String> {
     Some("Fix the flaky test".to_owned())
 }
 
+// Covers: what the bot asks taking a tool approval, and its buttons, off the
+// lock screen, as Apple replaces a notification by one with the same id
+// Owner: push notification.
+#[test]
+fn what_the_bot_asks_replaces_no_other_request() {
+    let session = SessionId::new("sess-1");
+    let approval = due(&session, &approval(7));
+    let of_bot = Due {
+        category: Category::Bot,
+        ..approval.clone()
+    };
+    let id = |due| Notification::request(due, "").collapse_id;
+    assert_ne!(id(&of_bot), id(&approval));
+}
+
 // Covers: a waiting spell's push is one POST to the device's
 // environment, with APNs's headers and a provider token that verifies with
 // the key's public half, whose sealed content opens with the device's key
@@ -237,6 +252,7 @@ async fn a_waiting_spell_sends_one_sealed_push() {
     let sending = push.schedule(
         due(&session, &approval(7)),
         context as _,
+        Arc::default(),
         std::future::ready(grace),
         || true,
         title,
@@ -331,7 +347,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let context = MemoryContext::new();
     let session = SessionId::new("sess-1");
     let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let still_waiting = {
+    let begin = {
         let answered = Arc::clone(&answered);
         move || !answered.load(std::sync::atomic::Ordering::SeqCst)
     };
@@ -340,8 +356,9 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let waiting = push.schedule(
         due(&session, &approval(1)),
         context.clone(),
+        Arc::default(),
         grace,
-        still_waiting,
+        begin,
         title,
     );
     answered.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -354,6 +371,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let turned_off = push.schedule(
         due(&session, &approval(2)),
         context.clone(),
+        Arc::default(),
         grace,
         || true,
         title,
@@ -364,6 +382,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
         .schedule(
             due(&session, &approval(3)),
             context.clone(),
+            Arc::default(),
             std::future::ready(Duration::ZERO),
             || true,
             title
@@ -377,6 +396,7 @@ async fn an_answer_in_the_grace_period_or_push_off_sends_nothing() {
     let back_on = push.schedule(
         due(&session, &approval(4)),
         context,
+        Arc::default(),
         std::future::ready(Duration::ZERO),
         || true,
         title,
@@ -404,6 +424,7 @@ async fn a_dead_token_drops_its_registration_and_5xx_retries() {
     let sending = push.schedule(
         due(&session, &approval(1)),
         context.clone() as _,
+        Arc::default(),
         std::future::ready(grace),
         || true,
         title,

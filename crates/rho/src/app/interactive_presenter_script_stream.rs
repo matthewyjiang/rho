@@ -1,4 +1,4 @@
-//! Incremental extraction of the top-level script string from tool arguments.
+//! Incremental extraction of top-level strings from tool arguments.
 //!
 //! Only new argument bytes are scanned. Escapes (including surrogate pairs)
 //! stay pending across provider deltas; source rows are assembled once rather
@@ -48,7 +48,7 @@ impl ScriptStream {
             if self.invalid {
                 break;
             }
-            self.consume(character);
+            self.consume(character, "script");
         }
         self.consumed = arguments.len();
         self.revision != revision
@@ -65,7 +65,19 @@ impl ScriptStream {
         lines
     }
 
-    fn consume(&mut self, character: char) {
+    /// Stop as soon as the first character decodes, including whitespace.
+    pub(super) fn has_text(&mut self, arguments: &str) -> bool {
+        for character in arguments[self.consumed..].chars() {
+            if self.invalid || !self.lines.is_empty() {
+                break;
+            }
+            self.consume(character, "text");
+        }
+        self.consumed = arguments.len();
+        !self.lines.is_empty()
+    }
+
+    fn consume(&mut self, character: char, field: &str) {
         if let Some(role) = self.role {
             match self.escape {
                 Escape::Slash => {
@@ -155,7 +167,7 @@ impl ScriptStream {
             '"' => {
                 let role = if self.depth == 1 && self.expecting_key {
                     StringRole::Key
-                } else if self.depth == 1 && self.key == "script" {
+                } else if self.depth == 1 && self.key == field {
                     self.lines.clear();
                     self.visible_end = None;
                     self.revision += 1;

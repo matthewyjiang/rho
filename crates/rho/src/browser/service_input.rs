@@ -209,7 +209,7 @@ impl SessionBrowser {
 
     /// Whether the person who took the browser over as takeover `takeover`
     /// still drives it.
-    fn turn_lasts(&self, takeover: u64) -> bool {
+    pub(crate) fn turn_lasts(&self, takeover: u64) -> bool {
         let control = lock(&self.control);
         control.person.is_some() && control.takeovers == takeover
     }
@@ -222,7 +222,7 @@ impl SessionBrowser {
             input,
             takeover,
         } = taken;
-        if let Some(cursor) = tabs.input(tab.clone(), input).await? {
+        if let Some(cursor) = tabs.input(tab.clone(), input, takeover).await? {
             self.point(&tab, takeover, cursor);
         }
         Ok(())

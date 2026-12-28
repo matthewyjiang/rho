@@ -78,6 +78,7 @@ impl SessionRuntime {
             };
             return Err(AddDirError::Change(SettingChangeError::Apply(error)));
         }
+        self.report_prompt_problems();
         Ok(())
     }
 

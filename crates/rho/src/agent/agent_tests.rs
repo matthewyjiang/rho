@@ -176,11 +176,11 @@ fn golden_legacy_v1_fingerprints_for_builtin_rho_agents() {
         ),
         (
             "reviewer",
-            "e3df0b76cab91c24944c5e30547b9f4fa08bdf4d38ad31786629a04b069be460",
+            "28aa628da9f0521c91ac56e02473d79eded3975b7955a1e90118776f6f5eab83",
         ),
         (
             "worker",
-            "3974c0730d03a37c063e0a9cb43496f17aab9bb152c97397b52d9425c1329079",
+            "42426528540b9b1c65fee564d155e7a04295f451080a76438f71a8b9e9e8e871",
         ),
     ];
     for (id, expected_legacy) in expected {

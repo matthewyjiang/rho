@@ -34,7 +34,8 @@ use crate::daemon::{paths::DaemonPaths, platform::TakenOver, server::Restarting}
 /// an upgraded HTTP server, waits for that one to exit.
 //
 // Tripwire. The one before has saved its work and released what it held by
-// then, and exits as soon as starting this one returned, as both do.
+// then, and exits as soon as starting this one returned, as both do, or
+// after its `UNFINISHED_WORK_GRACE` (2 s) if a call hangs.
 // Measured on the daemon with the debug binary over 300 restarts each:
 // idle, it had always exited before this one looked; with all 16 cores
 // loaded it was still running 2 times, for under 3 µs. Hitting the limit

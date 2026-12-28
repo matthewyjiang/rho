@@ -7,7 +7,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{WorktreeHead, WorktreeLoss};
+use rho_protocol::{DetachReason, WorktreeHead, WorktreeLoss};
 use tempfile::TempDir;
 
 use super::*;
@@ -24,6 +24,7 @@ use crate::{
     },
     caller_context::CallerContext,
     git::test_git::git,
+    workspace::ProjectTrust,
     worktree::Start,
 };
 
@@ -76,10 +77,14 @@ impl Fixture {
 
     /// The name and path of a worktree added for a session, not loaded.
     async fn worktree(&self) -> (String, PathBuf) {
-        let added =
-            crate::worktree::add(&self.sessions.worktrees.root, &self.repository, Start::Head)
-                .await
-                .unwrap();
+        let added = crate::worktree::add(
+            &self.sessions.worktrees.root,
+            &self.repository,
+            Start::Head,
+            crate::worktree::Allowed::Nothing,
+        )
+        .await
+        .unwrap();
         let path = added.worktree.path.clone();
         self.sessions
             .jobs
@@ -440,6 +445,33 @@ async fn a_delete_does_not_wait_for_sizes() {
 
     assert_eq!(outcome, WorktreeDeleteOutcome::Deleted);
     assert_eq!(listing.await.unwrap().len(), 1);
+}
+
+// Covers: a list of worktrees whose checks still wait when the daemon stops
+// is refused at once, so it doesn't hold up the stop until each was checked.
+// Owner: daemon worktree list (what it waits for).
+#[tokio::test]
+async fn a_stop_ends_a_worktree_list_under_way() {
+    let fixture = Fixture::new();
+    fixture.leftover("left").await;
+    let checks = &fixture.sessions.worktrees.checks;
+    let permits = checks.available_permits() as u32;
+    let _stuck = checks.acquire_many(permits).await.unwrap();
+
+    let (listed, ()) = tokio::time::timeout(TEST_BUDGET, async {
+        tokio::join!(
+            // First, so it waits for its check as the stop begins.
+            fixture.sessions.list_worktree_folders(/*measure*/ true),
+            async { fixture.sessions.begin_stop(DetachReason::Restarting) },
+        )
+    })
+    .await
+    .expect("the list waits for its checks");
+
+    assert_eq!(
+        listed.unwrap_err().error_code(),
+        Some(ErrorCode::DaemonStopping)
+    );
 }
 
 // Covers: a worktree a session is loaded, running or opening in, one git
@@ -846,7 +878,7 @@ async fn a_delete_cut_short_at_any_step_recovers() {
             "{dies_at:?}"
         );
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
         assert_eq!(
@@ -893,7 +925,7 @@ async fn a_deleted_worktree_comes_back_on_the_branch_it_had() {
         let restarted = fixture.restarted().await;
         let mut job = restarted.job_of(&path).unwrap();
         let restored = restarted
-            .restore_worktree(&mut job, Restore::Turns)
+            .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
             .await
             .unwrap();
 
@@ -1006,7 +1038,7 @@ async fn a_leftover_folder_goes_once_seen_as_it_is() {
     let mut job = fixture.sessions.job_of(&path).unwrap();
     let restored = fixture
         .sessions
-        .restore_worktree(&mut job, Restore::Turns)
+        .restore_worktree(&mut job, Restore::Turns, ProjectTrust::Untrusted)
         .await
         .unwrap();
     assert_eq!(

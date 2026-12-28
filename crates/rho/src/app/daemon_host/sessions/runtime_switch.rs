@@ -24,7 +24,7 @@ use super::{
     agent_fit::RhoOnly,
     capabilities,
     engine::Engine,
-    open::OpenWith,
+    grant::OpenWith,
     open_agent::bind_session_agent,
     open_failed::{labels, mode_unsupported},
     reopen::FirstTurn,
@@ -42,6 +42,7 @@ use crate::{
     },
     caller_context::CallerContext,
     display_transcript::side_label,
+    hooks::Presence,
     permission::PermissionMode,
 };
 
@@ -297,6 +298,8 @@ impl Sessions {
             () = self.stopping.cancelled() => return Err(stopping()),
             reopening = self.reopening.lock(id) => reopening,
         };
+        // From before it is unloaded.
+        let open = self.begin_open();
         {
             let mut turn = session.turn();
             if !self.evict(&mut [(id, session, &mut *turn)]) {
@@ -311,9 +314,13 @@ impl Sessions {
             rho.shutdown().await;
         }
         // To its clients it never closed.
-        let with = OpenWith::of_open(session, grant);
+        // The person who switches it is there.
+        let with = OpenWith {
+            watch: session.environment.watch().reopened(Presence::PersonThere),
+            ..OpenWith::of_open(session, grant)
+        };
         let reopened = self
-            .reopen(id, &with, FirstTurn::Daemon, /*within*/ None)
+            .reopen(&open, id, &with, FirstTurn::Daemon, /*within*/ None)
             .await;
         // Either way: a client attaching again finds the reopened session,
         // or reopens it itself and is told why it does not open. Evicted,

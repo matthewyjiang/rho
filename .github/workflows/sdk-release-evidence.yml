@@ -63,6 +63,9 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           shared-key: sdk-release-evidence
+      - uses: ./.github/actions/keep-packages
+        if: hashFiles('.github/actions/keep-packages/action.yml') != ''
+        continue-on-error: true
       - name: Run redaction audit
         run: RHO_AUDIT_OUTPUT="$RUNNER_TEMP/sdk-redaction.json" ./scripts/run_sdk_redaction_audit.sh
       - name: Upload redaction evidence

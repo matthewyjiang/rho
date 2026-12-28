@@ -65,7 +65,7 @@ For bug fixes, reproduce the issue through the closest practical user path befor
 
 ## 3. Run validation
 
-Use the repository validation wrapper instead of assembling overlapping Cargo commands by hand. It caps Cargo at 8 jobs, keeps the edit loop narrow, and reserves all-target and all-feature checks for the final gate.
+Use the repository validation wrapper instead of assembling overlapping Cargo commands by hand. It keeps the edit loop narrow and reserves all-target and all-feature checks for the final gate.
 
 Capture verbose output in temporary logs and inspect only relevant excerpts.
 
@@ -156,9 +156,9 @@ run it separately only for focused validation or when its inputs changed since
 the full run:
 
 ```bash
-bash scripts/check_docs_ui_demo.sh --check --jobs 8
+bash scripts/check_docs_ui_demo.sh --check
 # on drift:
-bash scripts/check_docs_ui_demo.sh --write --jobs 8
+bash scripts/check_docs_ui_demo.sh --write
 ```
 
 After `--write`, run `--check` to confirm the regenerated output and include all

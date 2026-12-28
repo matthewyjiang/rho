@@ -35,6 +35,7 @@ event/plan tui
 event/provider_request tui
 event/provider_retry tui
 event/pull_requests tui
+event/queue tui
 event/response_discarded tui
 event/runtime_options gap: seeing and changing a runtime's own options
 event/started_session_defaults gap: choosing what a session's child sessions run with
@@ -68,15 +69,24 @@ rho/bot/add cli: rho bot add
 rho/bot/changed cli: rho bot add discord
 rho/bot/channel/add cli: rho bot channel add
 rho/bot/channel/can_read cli: rho bot can-read
+rho/bot/channel/default_mode cli: rho bot mode
+rho/bot/channel/lead cli: rho bot lead
 rho/bot/channel/level cli: rho bot access
 rho/bot/channel/open gap: opening a channel's session with the bot
+rho/bot/channel/post_approval cli: rho bot approval
 rho/bot/channel/remove cli: rho bot channel rm
+rho/bot/channel/shell_access cli: rho bot shell
+rho/bot/channel/web_access cli: rho bot web
+rho/bot/channel/work_approval cli: rho bot approval
 rho/bot/channel/writers cli: rho bot access
 rho/bot/channels cli: rho bot channel
 rho/bot/discord/add cli: rho bot add discord
-rho/bot/discord/remove gap: taking the bot off Discord and keeping it
-rho/bot/get cli: rho bot
+rho/bot/discord/remove cli: rho bot rm discord
+rho/bot/get cli: rho bot list
+rho/bot/linked/folder no: between machines
+rho/bot/linked/read no: between machines
 rho/bot/open cli: rho bot chat
+rho/bot/removal cli: rho bot rm
 rho/bot/remove cli: rho bot rm
 rho/bot/set cli: rho bot set
 rho/browser/close no: a terminal can't show the browser
@@ -116,9 +126,12 @@ rho/device/revokes cli: rho machines
 rho/device/revokes/dismiss cli: rho machines dismiss
 rho/device/vouch cli: rho machines pair --all
 rho/forge/act tui
+rho/forge/artifacts gap: showing a pull request's artifacts
+rho/forge/diff gap: reading what a pull request changes
 rho/forge/fetch no: pictures from a forge
 rho/forge/list gap: seeing which forges and accounts rho uses
 rho/forge/pull_request/act no: rho/forge/act replaced it
+rho/forge/show gap: showing a pull request no session has linked
 rho/forge/status no: rho/forge/list replaced it
 rho/fs/files no: the TUI runs on the machine itself
 rho/fs/is_file no: the TUI runs on the machine itself
@@ -160,8 +173,8 @@ rho/limits/cliproxyapi/enable tui
 rho/limits/cliproxyapi/get tui
 rho/limits/cliproxyapi/validate tui
 rho/limits/read tui
-rho/mcp/config/get gap: adding, editing and removing MCP servers
-rho/mcp/config/set gap: adding, editing and removing MCP servers
+rho/mcp/config/get tui
+rho/mcp/config/set tui
 rho/mcp/get gap: seeing which rho mcp servers run and who uses them
 rho/mcp/list no: /mcp shows the open session's servers
 rho/mcp/login tui
@@ -249,11 +262,14 @@ rho/session/observe no: the TUI attaches instead
 rho/session/owned no: /attach and the agent rail list a session's subagents
 rho/session/processes tui
 rho/session/prompt tui
-rho/session/prompt_sent no: the TUI sends the prompt again with its key
+rho/session/prompt_sent tui
 rho/session/pull_request/link tui
 rho/session/pull_request/list tui
 rho/session/pull_request/show tui
 rho/session/pull_request/unlink tui
+rho/session/queue/read tui
+rho/session/queue/remove tui
+rho/session/remote_changed no: the terminal lists local sessions
 rho/session/rename tui
 rho/session/report no: the TUI reads rho/session/inspect
 rho/session/rewind tui

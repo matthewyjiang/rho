@@ -32,6 +32,9 @@
 //! and a call for another machine goes to that machine's server. The hub
 //! keeps the watches of remote sessions itself, so remotes need no webhook.
 //!
+//! The daemon runs the HTTP server itself on the addresses it listens on
+//! (`app::daemon_listen`), by the same code (`http_server::HttpMcp`).
+//!
 //! Every server records itself for its daemon, which reports it through
 //! `rho/mcp/get` (`status/`): how its clients reach it while it runs, and
 //! over HTTP each token's last use and the client that made it.
@@ -58,6 +61,7 @@ mod control;
 mod http_server;
 mod lasts;
 pub(crate) mod remotes;
+mod settings;
 pub(super) mod shared_reads;
 mod status;
 pub(crate) mod token_store;
@@ -67,11 +71,14 @@ pub(crate) mod watch;
 pub(crate) mod webhooks;
 
 pub(super) use control::DaemonControl;
-pub(super) use http_server::{serve_http, HttpOptions};
+pub(super) use http_server::{serve_http, HttpMcp, HttpMcpAddress, HttpOptions, ENDPOINT};
 use lasts::Lasts;
 use remotes::{Arrival, Asked, Machines, Route, Servers, LASTING};
+pub(super) use settings::{Settings, Terms};
+pub(super) use status::Registration;
 pub(crate) use status::{forget as forget_token_uses, read as read_status};
 use status::{RecordedTransport, UseRecorder, UsedBy};
+use token_store::Accounts;
 use tool::ServedTool;
 use watch::{WatchMode, Watches};
 
@@ -91,10 +98,10 @@ pub(super) struct SessionTools {
     /// This server, by name, and the remotes it reaches.
     servers: Servers,
     /// The environment the sessions a call starts or prompts run with, the
-    /// call's context set in it: this process's.
+    /// call's context set in it: this process's, or what the listen record
+    /// gives its address.
     environment: ClientEnvironment,
-    /// What every call is held to: `--max-sessions`, and `--max-depth`,
-    /// else `behavior.max_session_depth`.
+    /// What every call is held to ([`Terms::limits`]).
     limits: Limits,
 }
 
@@ -128,7 +135,7 @@ impl Transport {
             } => Some(watches.as_ref()),
             Self::Stdio { .. }
             | Self::Http {
-                watches: WatchMode::Off,
+                watches: WatchMode::Off(_),
                 ..
             } => None,
         }
@@ -377,16 +384,15 @@ fn server_id() -> String {
 
 /// Serves the tools over stdio until the host closes stdin, for the
 /// process's caller with `access`, in `context` unless a call sends its
-/// own, the sessions they start running with `environment`, held to
-/// `limits`, as the server called `name`, recorded for the daemon in
+/// own, the sessions they start running with `environment`, on `terms`,
+/// recorded for the daemon in
 /// `dir`, `<rho home>/mcp-serve`, while it runs.
 pub(super) async fn serve_stdio(
     control: DaemonControl,
     access: Access,
     context: CallerContext,
     environment: ClientEnvironment,
-    limits: Limits,
-    name: String,
+    terms: Terms,
     dir: &std::path::Path,
 ) -> anyhow::Result<()> {
     let id = server_id();
@@ -397,9 +403,9 @@ pub(super) async fn serve_stdio(
             grant: Box::new(OutsideGrant::local(access, id)),
             context,
         },
-        servers: Servers::new(name),
+        servers: Servers::new(terms.name, Accounts::rho()),
         environment,
-        limits,
+        limits: terms.limits,
     };
     let running = tools.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;

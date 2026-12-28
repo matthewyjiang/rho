@@ -100,7 +100,7 @@ impl ReplayWindow {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionAttachParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -139,6 +139,10 @@ pub struct SessionAttachQuery {
     /// ignores it, as does a session an agent runtime ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_tool_output: Option<super::ToolOutputDeferral>,
+    /// As [`super::SessionNewQuery::unattended`], for a session this attach
+    /// reopens. One that is loaded is attached to as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
 }
 
 impl From<SessionAttachParams> for SessionAttachQuery {
@@ -155,7 +159,14 @@ impl SessionAttachQuery {
             after_entry: None,
             window: None,
             defer_tool_output: None,
+            unattended: false,
         }
+    }
+
+    /// From a client that shows no warning ([`Self::unattended`]).
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
     }
 
     /// Resumes after `entry` when the seq cursor cannot.
@@ -186,7 +197,7 @@ impl SessionAttachQuery {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionObserveParams` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -252,7 +263,7 @@ impl SessionObserveQuery {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+/// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
 ///
 /// `SessionAttachResponse` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change. Until then the schema
@@ -274,6 +285,21 @@ pub struct SessionAttachAnswer {
     /// beginning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<EntryId>,
+    /// The session's queue; absent when nothing waits, as from a daemon
+    /// that does not name [`super::DaemonFeature::PromptQueue`].
+    ///
+    /// NEXT_MAJOR(rho-protocol): move SessionAttachAnswer::queue into SessionAttachResponse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<super::SessionQueue>,
+    /// What the session runs without because a hooks file is wrong, as its
+    /// hooks report lists it ([`super::SessionHooksReport::missing`]), which
+    /// a daemon refuses during a turn. A client that shows it tells the
+    /// person at once. Empty from a daemon of an earlier minor, on an
+    /// observe of a session that is neither loaded nor written by a run
+    /// under way of a subagent or a workflow's agent, and for a run on an
+    /// external agent runtime, which runs none of Rho's hooks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<super::MissingHook>,
 }
 
 impl SessionAttachAnswer {
@@ -283,7 +309,22 @@ impl SessionAttachAnswer {
             response,
             resumed_after: None,
             earlier: None,
+            queue: None,
+            missing: Vec::new(),
         }
+    }
+
+    /// What waits in the session's queue (see [`Self::queue`]).
+    #[must_use]
+    pub fn with_queue(mut self, queue: super::SessionQueue) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    /// The session runs without `missing` (see [`Self::missing`]).
+    pub fn with_missing(mut self, missing: Vec<super::MissingHook>) -> Self {
+        self.missing = missing;
+        self
     }
 
     /// The replay resumes after `entry` (see [`Self::resumed_after`]).

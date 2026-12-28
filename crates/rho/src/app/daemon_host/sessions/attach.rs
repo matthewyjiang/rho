@@ -7,8 +7,14 @@ use std::sync::Arc;
 use rho_protocol::{RpcError, SessionAttachAnswer, SessionAttachQuery, Subscription, Surfaces};
 
 use super::{
-    attach_response, grant, host_prompt, open::OpenWith, reopen::FirstTurn, restart_resume, setup,
-    turn::TurnTask, ResumeFrom, Sessions,
+    attach_response,
+    feed::Attached,
+    grant::{self, OpenWith},
+    host_prompt,
+    reopen::FirstTurn,
+    restart_resume, setup,
+    turn::TurnTask,
+    LoadedSession, ResumeFrom, Sessions,
 };
 
 impl Sessions {
@@ -25,6 +31,7 @@ impl Sessions {
             after_entry,
             window,
             defer_tool_output,
+            unattended,
             ..
         } = query;
         // Taken under the turn lock a prompt starts its turn under, so an
@@ -42,11 +49,14 @@ impl Sessions {
             .as_ref()
             .map(setup::host_prompt)
             .transpose()?;
-        let with = OpenWith::under(
+        let mut with = OpenWith::under(
             grant::asked(/*named*/ None, &params.environment)?,
             &params.environment,
             params.setup,
         )?;
+        if unattended {
+            with = with.watched_like(None);
+        }
         // A turn the restart interrupted continues first, so the client
         // attaches to the turn that continues it.
         let (session, (resumed, attached)) = self
@@ -66,18 +76,21 @@ impl Sessions {
                             .surfaces()
                             .map(|surfaces| surfaces.viewer()),
                     };
-                    Ok((
-                        resumed,
-                        session.feed.attach_viewer(
-                            ResumeFrom {
-                                after: params.after.as_ref(),
-                                entry: after_entry.as_ref(),
-                                window,
-                                deferral: defer_tool_output,
-                            },
-                            viewer,
-                        ),
-                    ))
+                    let attached = session.feed.attach_viewer(
+                        ResumeFrom {
+                            after: params.after.as_ref(),
+                            entry: after_entry.as_ref(),
+                            window,
+                            deferral: defer_tool_output,
+                        },
+                        viewer,
+                    );
+                    // No client follows it once the daemon stops: the next
+                    // one tells.
+                    if !unattended && session.feed.followed() {
+                        self.queues.tell_set_aside(session);
+                    }
+                    Ok((resumed, attached))
                 },
             )
             .await?;
@@ -90,10 +103,25 @@ impl Sessions {
                 session: Arc::clone(&session),
                 turn,
                 stopping: self.stopping.clone(),
-                pull_requests: self.pull_requests.service().clone(),
+                pull_requests: self.pull_requests.at_turn_end(),
             }
             .spawn_daemon(restart_resume::resume_turn());
+        } else {
+            // It waited while that turn might continue.
+            session.look_at_queue();
         }
-        Ok(attach_response(&session.workspace, attached))
+        Ok(session.attach_response(attached))
+    }
+}
+
+impl LoadedSession {
+    /// The answer to a client that follows the session from `attached`, by
+    /// an attach or an observe.
+    pub(super) fn attach_response(
+        &self,
+        attached: Attached,
+    ) -> (SessionAttachAnswer, Subscription) {
+        let missing = self.environment.watch().reported();
+        attach_response(&self.workspace, attached, missing)
     }
 }

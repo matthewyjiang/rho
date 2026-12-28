@@ -92,11 +92,123 @@ fn giving_a_held_question_back_starts_a_spell_only_if_none_is_under_way() {
     }
 }
 
+// Covers: a push that reached no device ends its spell, so a request that
+// opened meanwhile, or else the next one, starts another; one whose push
+// was lost never does again, and only the last spell's push counts. A miss
+// leaves the person unaware of later requests, or tells them twice of one.
+// Owner: feed waiting spells.
+#[test]
+fn a_push_that_reached_no_device_ends_its_spell() {
+    let feed = idle_feed();
+    let begun_by = |spell: &Option<super::Spell>| spell.as_ref().map(|spell| spell.request.id.0);
+    let open = |id| feed.publish_inputs([opened(id, None)]);
+    let resolve = |id| {
+        feed.publish_inputs([wire::SessionEvent::InputResolved {
+            id: InputRequestId(id),
+            resolution: wire::Resolution::Withdrawn,
+        }])
+    };
+
+    let first = open(1).expect("the person begins to wait");
+    let held_back = open(2);
+    assert!(feed.begin_push(&first));
+    let second = feed.push_missed(&first);
+    let again = feed.push_missed(&first);
+    assert_eq!(
+        [&held_back, &second, &again].map(begun_by),
+        [None, Some(2), None]
+    );
+
+    // 2 is answered while its push is sent; 1, lost, still waits.
+    let answered = resolve(2);
+    let only_lost_left = feed.push_missed(&second.unwrap());
+    let third = open(3);
+    assert_eq!(
+        [&answered, &only_lost_left, &third].map(begun_by),
+        [None, None, Some(3)]
+    );
+
+    // 3 goes to a session within its grace period, and comes back.
+    let to_holder = feed
+        .move_held(&[InputRequestId(3)], None, Some(&holder()))
+        .1;
+    let no_one_told = feed.push_missed(&third.unwrap());
+    let back = feed
+        .move_held(&[InputRequestId(3)], Some(&holder()), None)
+        .1;
+    assert_eq!(
+        [&to_holder, &no_one_told, &back].map(begun_by),
+        [None, None, Some(3)]
+    );
+}
+
+// Covers: a question of the bot that waits for days and keeps every tool
+// approval of the chat meanwhile from the person's phone, that is pushed
+// again with each, or that a turn's request keeps from the phone
+// Owner: feed waiting spells.
+#[test]
+fn a_question_of_the_bot_holds_back_no_turn() {
+    let of_bot = |id| {
+        let action = wire::BotAction::StartWork(wire::BotWork::new(
+            "~/shop",
+            "Fix it",
+            wire::PermissionMode::Bypass,
+        ));
+        let mut event = opened(id, None);
+        if let wire::SessionEvent::InputRequested { request } = &mut event {
+            request.ask = wire::Ask::Approval(wire::ApprovalAsk {
+                source: wire::ApprovalSource::Rho,
+                operation: wire::Operation::Bot(wire::BotApproval::new(action, None)),
+                reason: String::new(),
+            });
+        }
+        event
+    };
+    let answered = |id| wire::SessionEvent::InputResolved {
+        id: InputRequestId(id),
+        resolution: wire::Resolution::Answered,
+    };
+    // Both are pushed, whichever came first, and a missed push of the one
+    // says nothing of the other's.
+    let feed = idle_feed();
+    let first = feed.publish_inputs([of_bot(9)]).unwrap();
+    let turns = feed.publish_inputs([opened(10, None)]).unwrap();
+    assert!(feed.begin_push(&first) && feed.begin_push(&turns));
+    feed.publish_inputs([answered(9)]);
+    let again = feed.publish_inputs([of_bot(11)]).unwrap();
+    assert_eq!(feed.push_missed(&turns), None);
+    assert_eq!(
+        [&first, &turns, &again].map(|spell| feed.begin_push(spell)),
+        [false, true, true]
+    );
+
+    let feed = idle_feed();
+    let begun = [
+        of_bot(0),
+        of_bot(1),
+        opened(2, None),
+        opened(3, None),
+        answered(2),
+        answered(3),
+        opened(4, None),
+    ]
+    .map(|event| Some(feed.publish_inputs([event])?.request.id.0));
+    assert_eq!(begun, [Some(0), None, Some(2), None, None, None, Some(4)]);
+
+    // Told of once, it isn't again as a turn's is answered in time.
+    let feed = idle_feed();
+    let asked = feed.publish_inputs([of_bot(0)]).unwrap();
+    assert!(feed.begin_push(&asked));
+    let of_turn = feed.publish_inputs([opened(1, None)]).unwrap();
+    feed.publish_inputs([answered(1)]);
+    assert_eq!(feed.push_missed(&of_turn), None);
+}
+
 // Covers: a spell's push is due only while that spell is under way. A
 // question the person waits on (as one reopened after a restart is, for a
-// moment) that goes to its holder and comes back within the grace period
-// starts a second spell on the same request; the first spell's push must
-// then not go, or the person gets two notifications for one question.
+// moment) that goes to its holder and comes back starts a second spell on
+// the same request, even once its push went; the first spell's push must
+// then not go, or the person gets two notifications for one return.
 // Owner: feed waiting spells.
 #[test]
 fn only_the_spell_under_way_is_due() {
@@ -104,14 +216,14 @@ fn only_the_spell_under_way_is_due() {
     let first = feed
         .publish_inputs([opened(1, None)])
         .expect("the person's question starts a spell");
-    assert!(feed.spell_waits(&first));
+    assert!(feed.begin_push(&first));
     let (_, none) = feed.move_held(&[InputRequestId(1)], None, Some(&holder()));
     assert_eq!(none, None, "held: the spell ends");
-    assert!(!feed.spell_waits(&first));
+    assert!(!feed.begin_push(&first));
     let (_, second) = feed.move_held(&[InputRequestId(1)], Some(&holder()), None);
     let second = second.expect("back to the person: a new spell");
     assert_eq!(
-        [feed.spell_waits(&first), feed.spell_waits(&second)],
+        [feed.begin_push(&first), feed.begin_push(&second)],
         [false, true]
     );
 }

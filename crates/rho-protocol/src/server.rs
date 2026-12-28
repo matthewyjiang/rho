@@ -130,7 +130,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add clients, network and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
+    /// NEXT_MAJOR(rho-protocol): add clients, network, service and a required identity to DaemonStatus and remove DaemonStatusAnswer, StatusAnswered and Service::answer_status.
     fn answer_status(&self) -> impl Future<Output = DaemonStatusAnswer> + Send {
         async move {
             DaemonStatusAnswer::new(self.status().await, /*clients*/ None)
@@ -245,7 +245,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id } and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
+    /// NEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.
     fn answer_prompt_query(
         &self,
         query: SessionPromptQuery,
@@ -287,16 +287,17 @@ pub trait Service: SettingsService + Send + Sync {
     }
 
     /// Handles `rho/session/steer` with the full query. By default, refuses
-    /// attachments and [`SessionSteerQuery::expected_turn`] with
+    /// attachments, [`SessionSteerQuery::expected_turn`] and
+    /// [`SessionSteerQuery::max_permission_mode`] with
     /// [`crate::ErrorCode::InvalidParams`] rather than silently dropping
-    /// either. Otherwise calls [`Self::steer_session`], ignoring
+    /// them. Otherwise calls [`Self::steer_session`], ignoring
     /// [`SessionSteerQuery::from`] and
     /// [`SessionSteerQuery::idempotency_key`]. A service that takes
     /// attachments names [`DaemonFeature::SteerAttachments`] in [`Self::features`].
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key and expected_turn to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
+    /// NEXT_MAJOR(rho-protocol): replace SessionSteerParams::text with content: Vec<ContentBlock>, as a prompt carries, add from, idempotency_key, expected_turn and max_permission_mode to SessionSteerParams, and remove SessionSteerQuery, SessionSteerQueried and Service::steer_session_query.
     fn steer_session_query(
         &self,
         query: SessionSteerQuery,
@@ -412,7 +413,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
     fn answer_session_mcp(
         &self,
         params: SessionMcpParams,
@@ -470,7 +471,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add missing_secrets to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
+    /// NEXT_MAJOR(rho-protocol): add missing_secrets and tools to SessionMcpServer and remove SessionMcpInventoryAnswer, SessionMcpServerAnswer, SessionMcpReloadAnswer, SessionMcpAnswered, SessionMcpReloadAnswered, Service::answer_session_mcp and Service::answer_session_mcp_reload.
     fn answer_session_mcp_reload(
         &self,
         params: SessionMcpReloadParams,
@@ -686,7 +687,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn attach_session_query(
         &self,
         query: SessionAttachQuery,
@@ -702,7 +703,7 @@ pub trait Service: SettingsService + Send + Sync {
     ///
     /// # Next major
     ///
-    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, and resumed_after and earlier to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
+    /// NEXT_MAJOR(rho-protocol): add after_entry, window and defer_tool_output to SessionAttachParams and SessionObserveParams, unattended to SessionAttachParams, and resumed_after, earlier and missing to SessionAttachResponse, and remove SessionAttachQuery, SessionObserveQuery, SessionAttachAnswer, SessionAttachQueried, SessionObserveQueried, Service::attach_session_query and Service::observe_session_query.
     fn observe_session_query(
         &self,
         query: SessionObserveQuery,

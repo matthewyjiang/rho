@@ -19,7 +19,7 @@ pub(super) const RUNS_A_DAY: u32 = 50;
 /// The limits a person may set, up to a run at each [`SHORTEST_EVERY`].
 pub(super) const MAY_RUN_A_DAY: RangeInclusive<u32> = 1..=(DAY / SHORTEST_EVERY) as u32;
 
-const DAY: u64 = 24 * 60 * 60;
+pub(super) const DAY: u64 = 24 * 60 * 60;
 
 /// A limit reached, and what would lift it.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -47,7 +47,9 @@ pub(super) fn runs_a_day(trigger: &Trigger) -> u32 {
     trigger.daily_limit.unwrap_or(RUNS_A_DAY)
 }
 
-/// When a trigger ran in the last 24 hours, in unix seconds.
+/// When the runs of a trigger in the last 24 hours were due, or started for
+/// one run by hand, in unix seconds. Not when a late one ran, which would
+/// still hold the next one that is on time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct RecentRuns(Vec<u64>);
@@ -67,9 +69,14 @@ impl RecentRuns {
         }
     }
 
-    /// Counts a run at `now`.
-    pub(super) fn record(&mut self, now: u64) {
-        self.0 = self.recent(now).chain([now]).collect();
+    /// Counts a run that was due `at`, seen at `now`.
+    pub(super) fn record(&mut self, at: u64, now: u64) {
+        self.0 = self.recent(now).chain([at]).collect();
+    }
+
+    /// The run counted last doesn't count.
+    pub(super) fn take_back(&mut self) {
+        self.0.pop();
     }
 
     /// The runs within a day of `now`, on either side: one far ahead was

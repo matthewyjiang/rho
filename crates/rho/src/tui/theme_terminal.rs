@@ -81,7 +81,8 @@ impl AnsiColor {
     }
 }
 
-/// GitHub-dark well used by the docs PTY proof plate (`SvgPalette::github_dark`).
+/// GitHub-dark well the light docs proof plate is captured on
+/// (`SvgPalette::github_dark`).
 ///
 /// Matrix PTYs do not answer OSC palette queries. The proof-plate launcher
 /// sets `RHO_TUI_MATRIX_PALETTE=github-dark` so that capture gets RGB

@@ -129,7 +129,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
     opened.local_starter = Some(super::super::choices::LocalStarter::New(id.clone()));
     // An independent store caller takes no daemon locks.
     assert!(matches!(
-        super::StoredSession::delete_exact(id.as_str()).unwrap(),
+        super::StoredSession::delete_exact(id.as_str(), Default::default()).unwrap(),
         crate::session::ExactDelete::Deleted(_)
     ));
     let result = sessions
@@ -481,6 +481,7 @@ fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
         Opener::LinkedMachine(RemoteStarter::Machine(machine)),
         Opener::LinkedMachine(RemoteStarter::Unnamed),
         Opener::Trigger,
+        Opener::ApprovedWork,
         Opener::Client,
     ]
     .map(|opener| [false, true].map(|parented| opener.admission(parented)));
@@ -488,6 +489,7 @@ fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
     assert_eq!(
         admitted,
         [
+            [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],
             [Admission::SharedBudget, Admission::SharedBudget],

@@ -63,6 +63,58 @@ fn bound_agent(config: &Config) -> crate::app::agent_binding::BoundAgent {
     .unwrap()
 }
 
+/// What the options of an assembly borrow.
+struct Fixture {
+    diagnostics: RuntimeDiagnostics,
+    agent: crate::app::agent_binding::BoundAgent,
+    added_dirs: crate::added_dirs::AddedDirs,
+}
+
+impl Fixture {
+    fn new(config: &Config) -> Self {
+        Self {
+            diagnostics: RuntimeDiagnostics::new(config),
+            agent: bound_agent(config),
+            added_dirs: Default::default(),
+        }
+    }
+
+    /// An unattended session's options, each source of tools awaited.
+    fn options<'a>(
+        &'a self,
+        config: &'a Config,
+        cwd: &'a std::path::Path,
+    ) -> ToolsAndPromptOptions<'a> {
+        ToolsAndPromptOptions {
+            model_settles: ModelSettles::AtOpen,
+            config,
+            config_path: cwd.join("config.toml"),
+            cwd,
+            no_system_prompt: false,
+            no_tools: false,
+            questionnaire_enabled: false,
+            surfaces: None,
+            pull_requests: None,
+            triggers: None,
+            browser: None,
+            mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
+            session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
+            tool_source_attach: super::ToolSourceAttach::Connect,
+            mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
+            await_catalog_names: false,
+            defer_tool_sources: false,
+            diagnostics: &self.diagnostics,
+            agent: &self.agent,
+            added_dirs: &self.added_dirs,
+            process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
+            environment: Default::default(),
+            subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
+            host_prompt: None,
+            system_prompt_suffix: None,
+        }
+    }
+}
+
 async fn assemble(config: &Config, cwd: &std::path::Path) -> (bool, String) {
     assemble_awaiting_catalog(config, cwd, /*await_catalog_names*/ false).await
 }
@@ -72,35 +124,10 @@ async fn assemble_awaiting_catalog(
     cwd: &std::path::Path,
     await_catalog_names: bool,
 ) -> (bool, String) {
-    let diagnostics = RuntimeDiagnostics::new(config);
-    let agent = bound_agent(config);
+    let fixture = Fixture::new(config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
-        model_settles: ModelSettles::AtOpen,
-        config,
-        config_path: cwd.join("config.toml"),
-        cwd,
-        no_system_prompt: false,
-        no_tools: false,
-        no_subagents: true,
-        questionnaire_enabled: false,
-        surfaces: None,
-        pull_requests: None,
-        triggers: None,
-        browser: None,
-        mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
-        tool_source_attach: super::ToolSourceAttach::Connect,
-        mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
         await_catalog_names,
-        defer_tool_sources: false,
-        diagnostics: &diagnostics,
-        agent: &agent,
-        added_dirs: &Default::default(),
-        process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
-        environment: Default::default(),
-        subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
-        host_prompt: None,
-        system_prompt_suffix: None,
+        ..fixture.options(config, cwd)
     })
     .await
     .unwrap();
@@ -146,45 +173,35 @@ async fn the_advisor_tool_needs_both_the_mode_and_a_model() {
     }
 }
 
+// Covers: a `--no-tools` session whose prompt names a tool to call through
+// `codemode`, which it doesn't have.
+// Owner: root tool/prompt assembly.
+#[tokio::test]
+async fn a_session_without_tools_is_told_of_none() {
+    let cwd = tempfile::tempdir().unwrap();
+    let config = Config::with_test_model();
+    let fixture = Fixture::new(&config);
+    let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        no_tools: true,
+        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Available,
+        ..fixture.options(&config, cwd.path())
+    })
+    .await
+    .unwrap();
+    assert_eq!(assembled.tools.script_only_tools(), Default::default());
+}
+
 // Covers: the advisor must review the prompt the executor actually runs with.
 // Owner: root tool/prompt assembly.
 #[tokio::test]
 async fn the_advisor_receives_the_executor_system_prompt() {
     let cwd = tempfile::tempdir().unwrap();
     let config = advisor_config(true, true);
-    let diagnostics = RuntimeDiagnostics::new(&config);
-    let agent = bound_agent(&config);
+    let fixture = Fixture::new(&config);
 
-    let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
-        model_settles: ModelSettles::AtOpen,
-        config: &config,
-        config_path: cwd.path().join("config.toml"),
-        cwd: cwd.path(),
-        no_system_prompt: false,
-        no_tools: false,
-        no_subagents: true,
-        questionnaire_enabled: false,
-        surfaces: None,
-        pull_requests: None,
-        triggers: None,
-        browser: None,
-        mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
-        tool_source_attach: super::ToolSourceAttach::Connect,
-        mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
-        await_catalog_names: false,
-        defer_tool_sources: false,
-        diagnostics: &diagnostics,
-        agent: &agent,
-        added_dirs: &Default::default(),
-        process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
-        environment: Default::default(),
-        subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
-        host_prompt: None,
-        system_prompt_suffix: None,
-    })
-    .await
-    .unwrap();
+    let assembled = assemble_tools_and_prompt(fixture.options(&config, cwd.path()))
+        .await
+        .unwrap();
     let tools = assembled.tools;
     let prompt = assembled.prompt.system;
 
@@ -279,37 +296,12 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
         },
         ..Config::with_test_model()
     };
-    let diagnostics = RuntimeDiagnostics::new(&config);
-    let agent = bound_agent(&config);
+    let fixture = Fixture::new(&config);
     let assembled = tokio::time::timeout(
         TEST_BUDGET,
         assemble_tools_and_prompt(ToolsAndPromptOptions {
-            model_settles: ModelSettles::AtOpen,
-            config: &config,
-            config_path: cwd.path().join("config.toml"),
-            cwd: cwd.path(),
-            no_system_prompt: false,
-            no_tools: false,
-            no_subagents: true,
-            questionnaire_enabled: false,
-            surfaces: None,
-            pull_requests: None,
-            triggers: None,
-            browser: None,
-            mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-            session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
-            tool_source_attach: super::ToolSourceAttach::Connect,
-            mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
-            await_catalog_names: false,
             defer_tool_sources: true,
-            diagnostics: &diagnostics,
-            agent: &agent,
-            added_dirs: &Default::default(),
-            process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
-            environment: Default::default(),
-            subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
-            host_prompt: None,
-            system_prompt_suffix: None,
+            ..fixture.options(&config, cwd.path())
         }),
     )
     .await
@@ -350,35 +342,10 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
         },
         ..Config::with_test_model()
     };
-    let diagnostics = RuntimeDiagnostics::new(&config);
-    let agent = bound_agent(&config);
+    let fixture = Fixture::new(&config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
-        model_settles: ModelSettles::AtOpen,
-        config: &config,
-        config_path: cwd.path().join("config.toml"),
-        cwd: cwd.path(),
-        no_system_prompt: false,
-        no_tools: false,
-        no_subagents: true,
-        questionnaire_enabled: false,
-        surfaces: None,
-        pull_requests: None,
-        triggers: None,
-        browser: None,
-        mcp_elicitation: crate::tools::mcp::McpElicitationSupport::Unavailable,
-        session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
-        tool_source_attach: super::ToolSourceAttach::Connect,
-        mcp_authorization: crate::tools::mcp::McpAuthorizationMode::NonInteractive,
-        await_catalog_names: false,
         defer_tool_sources: true,
-        diagnostics: &diagnostics,
-        agent: &agent,
-        added_dirs: &Default::default(),
-        process_keep_warm: crate::tools::process::KeepWarmOffer::Hidden,
-        environment: Default::default(),
-        subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
-        host_prompt: None,
-        system_prompt_suffix: None,
+        ..fixture.options(&config, cwd.path())
     })
     .await
     .unwrap();
@@ -545,6 +512,7 @@ fn untemplated_prompts_apply_the_host_prompt_as_templates_do() {
         (None, Some(&append), None, Some("host")),
         (None, Some(&override_), None, Some("host")),
         (Some(""), None, None, Some("You are a coding agent.")),
+        (Some(""), Some(&append), None, Some("host")),
     ];
     for (replacing, host, suffix, expected) in cases {
         let prompt = super::untemplated_prompt(replacing, host, suffix);

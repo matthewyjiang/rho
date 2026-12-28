@@ -10,24 +10,17 @@
 > [!IMPORTANT]
 > **Rho 3 is out.** Sessions now keep running after you quit the TUI or close your editor. Upgrading from Rho 2? Read [Upgrading to Rho 3](https://matthewyjiang.github.io/rho/upgrading-to-3) first.
 
-Rho is a fast Rust agent harness with a small footprint and opinionated defaults.
+Rho runs coding agents on your own machines, with the model you choose. It's written in Rust and it's lightning fast. Use it in the terminal, in the [desktop app](https://github.com/matthewyjiang/rho-ui) or from [Discord](https://matthewyjiang.github.io/rho/bot#discord).
 
 [![Rho terminal UI showing a request-ID middleware edit with read, edit, and test tool cards](docs/assets/rho-ui-demo.svg)](https://matthewyjiang.github.io/rho/interactive-tui)
 
-## Why Rho
+## What you can do
 
-- **Native Rust CLI**: Size-optimized release builds with a terminal-first interface.
-- **Bring your own provider**: OpenAI, Kimi, SpaceXSI, Anthropic, Gemini, Copilot, Ollama, Ollama Cloud, OpenRouter, and more. Use API keys or subscription plans.
-- **Agent orchestration**: Delegate work across providers, including [Claude Code agents](https://matthewyjiang.github.io/rho/subagents/claude-cli) backed by your Claude subscription. Setup: [agents and delegation](https://matthewyjiang.github.io/rho/subagents).
-- **Embeddable SDK**: Build headless Rust agents with explicit providers, tools, sessions, and cancellation.
-
-## Your tools, no setup
-
-Rho comes with the developer tools you already use, integrated with no configuration.
-
-- **Built-in [RTK](https://github.com/rtk-ai/rtk)**: when the `rtk` binary is on your PATH, Rho rewrites shell commands for you. No `rtk init`, no host hooks. Docs: [RTK](https://matthewyjiang.github.io/rho/integrations/rtk).
-- **Built-in [Herdr](https://github.com/herdrdev/herdr)**: under Herdr, Rho reports agent state, restores sessions, and handles host image paste. No extra integration. Docs: [Herdr](https://matthewyjiang.github.io/rho/integrations/herdr).
-- **Coding tools included**: read, edit, search, shell, web, skills, and workflows ship with Rho. Install, sign in, work.
+- Quit the terminal while an agent works. The session runs in the [background](https://matthewyjiang.github.io/rho/daemon), and `rho --resume` takes you back to it.
+- [Link your machines](https://matthewyjiang.github.io/rho/mesh), so an agent on your laptop can start sessions on your workstation.
+- Use OpenAI, Anthropic, Gemini, Kimi, SpaceXSI, Copilot, OpenRouter, Ollama or [another provider](https://matthewyjiang.github.io/rho/authentication-and-models#providers), with an API key or a subscription such as ChatGPT or Copilot.
+- Split work between [subagents](https://matthewyjiang.github.io/rho/subagents) on different models, including [Claude Code](https://matthewyjiang.github.io/rho/subagents/claude-cli).
+- Add a [bot](https://matthewyjiang.github.io/rho/bot#discord) to your Discord server that answers questions about the projects you share with it.
 
 ## Install
 
@@ -45,42 +38,70 @@ On Windows PowerShell:
 irm https://matthewyjiang.github.io/rho/install.ps1 | iex
 ```
 
-Or with Scoop:
+<details>
+<summary>Scoop, Fedora and Cargo</summary>
+
+With Scoop:
 
 ```powershell
 scoop bucket add rho https://github.com/matthewyjiang/rho
 scoop install rho
 ```
 
-Or on Fedora 44 or newer (x86_64) with dnf:
+On Fedora 44 or newer (x86_64) with dnf:
 
 ```bash
 sudo dnf config-manager addrepo --from-repofile=https://repo.matthewyjiang.com/mjiang-extras.repo
 sudo dnf install rho-coding-agent
 ```
 
-Or install from crates.io with Cargo:
+From crates.io with Cargo:
 
 ```bash
 cargo install rho-coding-agent
 ```
 
-## Usage
+</details>
+
+## Rho UI, the desktop app
+
+[Rho UI](https://github.com/matthewyjiang/rho-ui) shows the same sessions in a window, next to their changes and pull requests. It runs on Linux, macOS and Windows.
+
+[![A session in Rho UI fixing a bug: the turn's tool calls and reply, beside its change in the Changes panel](https://matthewyjiang.github.io/rho-ui/shots/work-steps.webp)](https://matthewyjiang.github.io/rho-ui/)
+
+On macOS (Apple silicon) and Linux (x86_64):
 
 ```bash
-rho
+curl -fsSL https://matthewyjiang.github.io/rho-ui/install.sh | sh
 ```
 
-Sessions run in a per-user background [daemon](https://matthewyjiang.github.io/rho/daemon), so a turn keeps going after you quit the TUI. `rho --resume` reattaches to it.
+On Windows (x86_64), in PowerShell:
 
-For one-off prompts:
+```powershell
+irm https://matthewyjiang.github.io/rho-ui/install.ps1 | iex
+```
+
+If Rho isn't installed yet, Rho UI offers to do it. The [user guide](https://matthewyjiang.github.io/rho-ui/) covers the rest.
+
+## Get started
+
+Run `rho` in a project. The first time, it asks you to sign in and pick a model.
 
 ```bash
-rho run "summarize this repository"
+rho                                      # start a session
+rho --resume                             # go back to one
+rho run "summarize this repository"      # ask once and print the answer
 ```
 
-For a deterministic multi-step graph, see the
-[workflow guide](https://matthewyjiang.github.io/rho/workflows).
+By default, Rho runs commands and edits files without asking. Change that with a [permission mode](https://matthewyjiang.github.io/rho/configuration/permissions).
+
+## Extend it
+
+- Add tools with [MCP](https://matthewyjiang.github.io/rho/integrations/mcp), [OpenAPI](https://matthewyjiang.github.io/rho/integrations/openapi), [plugins](https://matthewyjiang.github.io/rho/integrations/plugins) and [skills](https://matthewyjiang.github.io/rho/skills).
+- Run a prompt on a schedule or when something changes with a [trigger](https://matthewyjiang.github.io/rho/tools-workspace/triggers).
+- Run your own programs on Rho's events with [hooks](https://matthewyjiang.github.io/rho/hooks), or a fixed series of steps as a [workflow](https://matthewyjiang.github.io/rho/workflows).
+- Use Rho in Zed and other editors over [ACP](https://matthewyjiang.github.io/rho/integrations/acp).
+- Build your own agents with the [Rust SDK](https://matthewyjiang.github.io/rho/sdk/).
 
 ## Docs
 

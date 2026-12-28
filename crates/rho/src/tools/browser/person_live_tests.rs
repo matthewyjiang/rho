@@ -2,14 +2,16 @@
 //! `RHO_BROWSER_EXECUTABLE` to one and run with `--include-ignored`.
 
 use super::super::tabs::SessionTabs;
+use super::PAGE_CRASHED;
 use crate::browser::config::BrowserConfig;
-use crate::browser::drive::PersonTabs;
+use crate::browser::drive::{PersonTabs, Refused};
 use crate::browser::view::{BrowserState, BrowserView, Driver};
 use crate::browser::{Browsers, SessionBrowser, VIEWPORT};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::runtime::Evaluate;
-use rho_browser::screencast::Fit;
+use rho_browser::screencast::{Fit, Screencast};
 use rho_browser::tab::Viewport;
+use rho_browser::CdpError;
 use rho_protocol::{
     BrowserCursor, BrowserDestination, BrowserInput, BrowserKeyAction, BrowserModifiers,
     BrowserMouseAction, BrowserMouseButton, BrowserTabAction, ConnectionId,
@@ -445,6 +447,7 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
     let connection = ConnectionId::new(1);
     take_over_and_load(&browser, &mut view, connection, &page).await;
     browser.take_over(connection, None).await.unwrap();
+    let turn = browser.takeovers();
 
     let moved = |x, y| BrowserInput::Mouse {
         action: BrowserMouseAction::Moved,
@@ -456,13 +459,18 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
     };
     let mut cursors = Vec::new();
     for y in [15.0, 55.0, 95.0, 135.0, 175.0, 400.0] {
-        cursors.push(person.input("tab-1".into(), moved(20.0, y)).await.unwrap());
+        cursors.push(
+            person
+                .input("tab-1".into(), moved(20.0, y), turn)
+                .await
+                .unwrap(),
+        );
     }
     // Across the line of text, a pixel at a time, up to its end.
     let mut across = Vec::new();
     for x in 1..100 {
         let cursor = person
-            .input("tab-1".into(), moved(f64::from(x), 55.0))
+            .input("tab-1".into(), moved(f64::from(x), 55.0), turn)
             .await
             .unwrap();
         if cursor != Some(BrowserCursor::Text) {
@@ -470,7 +478,7 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
         }
     }
     let key = person
-        .input("tab-1".into(), key(BrowserKeyAction::Down, Some("h")))
+        .input("tab-1".into(), key(BrowserKeyAction::Down, Some("h")), turn)
         .await
         .unwrap();
 
@@ -491,5 +499,75 @@ async fn the_tabs_answer_the_cursor_under_the_persons_pointer() {
             None,
         )
     );
+    browsers.close().await;
+}
+
+// Covers: a person's click, key and text to a page whose process died are
+// refused with what to do about it, a watch that starts then answers, and their
+// reload brings the page back, and the watch's picture with it. Otherwise they
+// see a still picture that answers nothing.
+// Owner: person driving the session's tabs
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn a_person_is_told_that_their_page_crashed_and_reloads_it() {
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let browsers = Browsers::for_tests(
+        home.path(),
+        BrowserConfig {
+            executable: Some(executable.into()),
+            ..BrowserConfig::default()
+        },
+    );
+    let browser = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
+    let tabs = Arc::new(SessionTabs::new(browser.clone()));
+    let person: Arc<dyn PersonTabs> = tabs.clone();
+    browser.drive_with(Arc::downgrade(&person));
+    let mut view = browser.view();
+    let page = format!("http://{}/", serve(PAGE).await);
+    let connection = ConnectionId::new(1);
+    take_over_and_load(&browser, &mut view, connection, &page).await;
+    browser.take_over(connection, None).await.unwrap();
+    let mut held = tabs.hold_now().await.unwrap();
+    let session = held.tabs.get(None).unwrap().tab().page().clone();
+    let context = Arc::clone(&held.context);
+    drop(held);
+
+    // The page dies of it, so it has no other answer.
+    let died = session.call_raw("Page.crash", serde_json::json!({}));
+    let died = tokio::time::timeout(BUDGET, died).await.unwrap();
+    assert!(matches!(died, Err(CdpError::Crashed { .. })), "{died:?}");
+    let fit = Fit {
+        max_width: 400,
+        max_height: 300,
+    };
+    let watch = Screencast::start(context.connection(), session.target_id(), fit, 60);
+    let mut watch = tokio::time::timeout(BUDGET, watch).await.unwrap().unwrap();
+    let [_, press, _] = click(600.0, 35.0);
+    let inputs = [
+        press,
+        key(BrowserKeyAction::Down, Some("h")),
+        BrowserInput::Text { text: "h".into() },
+    ];
+    let answers = async || {
+        let mut answers = Vec::new();
+        for input in inputs.clone() {
+            answers.push(browser.person_input("tab-1".into(), input).await);
+        }
+        answers
+    };
+    let crashed = || Err(Refused::Browser(PAGE_CRASHED.to_owned()));
+    assert_eq!(answers().await, [crashed(), crashed(), crashed()]);
+
+    let reload = browser.person_navigate("tab-1".into(), BrowserDestination::Reload);
+    reload.await.unwrap();
+    until(&mut view, "the page should load again", |view| {
+        view.tabs.iter().all(|tab| !tab.loading)
+    })
+    .await;
+    let picture = tokio::time::timeout(BUDGET, watch.next()).await;
+    assert!(picture.expect("a picture of the page").is_some());
+    assert_eq!(answers().await, [Ok(()), Ok(()), Ok(())]);
     browsers.close().await;
 }

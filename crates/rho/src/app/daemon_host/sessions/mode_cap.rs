@@ -2,13 +2,15 @@
 //! that a line of sessions a linked machine started opens or is prompted
 //! in (`docs/mesh.md`). A session asked to open above it is refused
 //! ([`refuse_asked`]); one that would open above it otherwise is put in
-//! the most permissive mode it offers within it, or deleted when it offers
-//! none, so nothing runs above the cap for a person here. A prompt of a
-//! session running above it is refused before its turn starts
-//! ([`refuse_above`]), as a person here may have raised it since. A mode
-//! a linked machine asks a session to open in, within the cap, is held to
-//! the mode the session opens in ([`Sessions::hold_to_asked`]), as a
-//! linked machine changes no session's mode.
+//! the most permissive mode it offers within it, or refused, and so deleted
+//! ([`Sessions::discard_opened`]), when it offers none, so nothing runs
+//! above the cap for a person here. A prompt of a session running above it
+//! is refused before its turn starts ([`refuse_above`]), as a person here
+//! may have raised it since. So is a steer of its turn
+//! ([`refuse_running_above`]). A mode a linked machine asks a session to open
+//! in, within the cap, is held to the mode the session opens in
+//! ([`Sessions::hold_to_asked`]), as a linked machine changes no session's
+//! mode.
 
 use rho_protocol::{
     self as wire, DeleteWork, ErrorCode, RpcError, SessionChange, SessionConfigureParams,
@@ -22,13 +24,14 @@ use crate::{caller_context::ModeCap, permission::PermissionMode};
 /// Whose cap a linked machine's limit is, as a refusal names it.
 pub(super) const THIS_MACHINE: &str = "this machine";
 
-/// Whose cap a prompt's grant carries, as a refusal names it.
+/// Whose cap a prompt or steer carries, as a refusal names it.
 const PROMPTERS_GRANT: &str = "its prompter's grant";
 
 impl Sessions {
     /// Puts `opened`, a session just opened under `cap`, in a mode within
-    /// it, when it opened in a more permissive one; deletes it, stopping
-    /// whatever it runs, when it offers none, and refuses the open.
+    /// it, when it opened in a more permissive one, or refuses the open when
+    /// it offers none. The caller deletes a refused one
+    /// ([`Self::discard_opened`]).
     pub(super) async fn hold_to_cap(
         &self,
         opened: &mut SessionNewResponse,
@@ -56,16 +59,8 @@ impl Sessions {
             }
             Err(error) => Err(error),
         };
-        match configured {
-            Ok(configured) => {
-                opened.options = configured.options;
-                Ok(())
-            }
-            Err(error) => {
-                self.discard_opened(opened).await;
-                Err(error)
-            }
-        }
+        opened.options = configured?.options;
+        Ok(())
     }
 
     /// Puts `opened`, a session a linked machine just opened asking for
@@ -75,7 +70,8 @@ impl Sessions {
     /// `InvalidParams`, as is any when this rho cannot read that one; one
     /// the session's runtime does not take is `SessionOpenFailed`, though a
     /// client's own asked mode gets `PermissionModeUnsupported`
-    /// (`open_failed::ModeUnsupported`). A refused session is deleted.
+    /// (`open_failed::ModeUnsupported`). The caller deletes a refused one
+    /// ([`Self::discard_opened`]).
     pub(super) async fn hold_to_asked(
         &self,
         opened: &mut SessionNewResponse,
@@ -119,28 +115,28 @@ impl Sessions {
                 ),
             },
         };
-        self.discard_opened(opened).await;
         Err(refused)
     }
 
-    /// Deletes `opened`, a session just opened in a mode it may not run in:
-    /// left loaded, it would run in it for a person here. Nothing has
-    /// prompted it, but whatever it runs stops with it.
-    async fn discard_opened(&self, opened: &SessionNewResponse) {
+    /// Deletes `opened`, a session just opened that is not to be, as one in a
+    /// mode it may not run in: left loaded, it would run in it for a person here. Nothing has
+    /// prompted it, but whatever it runs stops with it. Whether it is gone.
+    pub(super) async fn discard_opened(&self, opened: &wire::SessionId) -> bool {
         let deleted = self
             .delete(SessionDeleteParams {
-                session: opened.session.clone(),
+                session: opened.clone(),
                 unless_attached: false,
                 work: DeleteWork::Stop,
             })
             .await;
-        if let Err(failed) = deleted {
+        if let Err(failed) = &deleted {
             tracing::warn!(
-                session = %opened.session,
-                "could not delete a session that opened in a mode it may not run in: {}",
+                session = %opened,
+                "could not delete a session that is not to be: {}",
                 failed.message
             );
         }
+        deleted.is_ok()
     }
 }
 
@@ -223,10 +219,21 @@ pub(super) fn refuse_above(
     turn: &TurnSlot,
     cap: ModeCap,
 ) -> Result<(), RpcError> {
-    if let Some(why) = above_cap(session, cap, PROMPTERS_GRANT) {
-        return Err(RpcError::new(ErrorCode::InvalidParams, why));
-    }
+    refuse_running_above(session, cap)?;
     settled_mode(session, turn)
+}
+
+/// Refuses a message to `session` under a grant whose mode cap is `cap`
+/// while the session runs above it ([`above_cap`]). Enough for a steer
+/// staged under the same hold of the turn lock: a change queued on the
+/// session applies between turns. A turn itself changes mode only as a
+/// person approves its plan, which the session shows under that same lock
+/// before telling the agent; an earlier steer is one the turn already held.
+pub(super) fn refuse_running_above(session: &LoadedSession, cap: ModeCap) -> Result<(), RpcError> {
+    match above_cap(session, cap, PROMPTERS_GRANT) {
+        Some(why) => Err(RpcError::new(ErrorCode::InvalidParams, why)),
+        None => Ok(()),
+    }
 }
 
 /// Busy while a change queued on `session`, whose turn lock `turn` is, may

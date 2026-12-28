@@ -191,7 +191,9 @@ impl EngineParts {
         let report = turns.served().and_then(ServedTools::report).cloned();
         // What Rho's loop saved before a handoff moved the session to the
         // agent keeps its keys.
-        let keys = PromptKeys::loaded(job, &turns.saved_keys());
+        let saved_keys = turns.saved_keys();
+        let job = &turns.journal_saved_prompt(job, &saved_keys);
+        let keys = PromptKeys::loaded(job, &saved_keys);
         Self {
             wake: None,
             idle_wake: IdleWatch::for_wait(background.wait()),

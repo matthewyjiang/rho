@@ -6,11 +6,14 @@
 
 use std::path::Path;
 
-use rho_protocol::{ErrorCode, RpcError, SessionId};
+use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionId};
 
-use super::{mode_cap, reopen::parse_session, LoadedSession, Sessions, TurnSlot};
+use super::{
+    mode_cap, open::config_for_new, reopen::parse_session, runtime_modes::opens_in_auto,
+    LoadedSession, Sessions, TurnSlot,
+};
 use crate::{
-    app::mesh::addressed::Addressed,
+    app::{bot::Modes, mesh::addressed::Addressed},
     caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
     permission::PermissionMode,
 };
@@ -113,6 +116,26 @@ impl SessionLimit {
 }
 
 impl Sessions {
+    /// The mode of work that the bot of a linked machine held to `limit`
+    /// starts here. A session opens in the config's mode, or the most `limit`
+    /// allows, and that machine can ask for a stricter one only.
+    pub(in crate::app::daemon_host) async fn mode_of_linked_work(
+        &self,
+        limit: &SessionLimit,
+    ) -> Result<PermissionMode, RpcError> {
+        let config = config_for_new(self.settings()).await?;
+        let opens_in = ModeCap(limit.max_mode).lower(ModeCap(config.permission_mode));
+        // As that machine opens it, with no variables.
+        let runs_auto = opens_in.allows(PermissionMode::Auto)
+            && opens_in_auto(&config, &ClientEnvironment::default()).await?;
+        Ok(Modes::mode_of_work(opens_in.0, runs_auto))
+    }
+
+    /// The most text a tool answers with on this machine.
+    pub(in crate::app::daemon_host) fn max_output_bytes(&self) -> usize {
+        self.settings().max_output_bytes()
+    }
+
     /// Refuses a linked machine's call on session `id`, loaded or saved,
     /// when it works outside `limit`'s folders, without reopening it. An id
     /// nothing is saved under is `SessionNotFound`.

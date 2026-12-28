@@ -195,6 +195,13 @@ fn a_draft_on_an_auth_nothing_chose_follows_the_credentials() {
             [oauth, key],
         ),
         (
+            "signed in beside a key",
+            AuthOrigin::Inferred,
+            false,
+            [&[key][..], &[key, oauth]],
+            [key, oauth],
+        ),
+        (
             "signed out",
             AuthOrigin::Inferred,
             false,
@@ -459,5 +466,106 @@ fn auto_reads_the_classifier_saved_now() {
                 "{case}"
             );
         }
+    }
+}
+
+// Covers: `/new` after a model change keeps the auth someone named, by the
+// change, an earlier one or a flag, until config changes, and otherwise
+// starts on the auth any new conversation on that model would.
+// Owner: session options (starting auth)
+#[test]
+fn a_new_session_carries_an_auth_only_when_someone_named_it() {
+    let (key, oauth) = ("xai-api-key", "xai-oauth");
+    let config = |model: &str, named: Option<&str>| {
+        let origin = match named {
+            Some(_) => AuthOrigin::Configured,
+            None => AuthOrigin::Inferred,
+        };
+        let mut config = Config::default();
+        // A file that names none loads with the provider's default.
+        let auth = named.unwrap_or(key).into();
+        config.set_conversation_model("xai".into(), model.into(), auth, origin);
+        config
+    };
+    let before = Arc::new(Config::default());
+    let plain = Arc::new(config("grok-4.7", None));
+    let names_key = Arc::new(config("grok-4.7", Some(key)));
+    let names_account = Arc::new(config("grok-4.7", Some(oauth)));
+    let unlisted = Arc::new(config("grok-not-listed", None));
+    let picks = |picks: &[(Option<&str>, &Arc<Config>)]| {
+        let mut origins = SettingOrigins::default();
+        for (auth, made_on) in picks {
+            let change = wire::SessionChange::Model {
+                model: wire::ModelRef {
+                    provider: "xai".into(),
+                    model: "grok-4.5".into(),
+                },
+                auth: auth.map(str::to_owned),
+                setup: false,
+            };
+            origins.choose(&change, Arc::clone(made_on));
+        }
+        origins
+    };
+    let flags = |auth: Option<&str>| {
+        SettingOrigins::of_launch_flags([LaunchFlag::Model], Arc::clone(&before))
+            .naming_auth(auth.map(str::to_owned))
+    };
+    // (case, origins, config.toml now, expected auth)
+    let cases = [
+        ("nobody", picks(&[(None, &plain)]), &plain, oauth),
+        ("the pick", picks(&[(Some(key), &plain)]), &plain, key),
+        (
+            "an earlier pick",
+            picks(&[(Some(key), &plain), (None, &plain)]),
+            &plain,
+            key,
+        ),
+        (
+            "an earlier pick, before config named the account",
+            picks(&[(Some(key), &before), (None, &names_account)]),
+            &names_account,
+            oauth,
+        ),
+        (
+            "a pick, before config dropped the key",
+            picks(&[(Some(key), &names_key), (None, &plain)]),
+            &plain,
+            oauth,
+        ),
+        (
+            "a flag, then a pick",
+            flags(Some(key)).with_picks(&picks(&[(None, &plain)])),
+            &plain,
+            key,
+        ),
+        ("no flag", flags(/*auth*/ None), &plain, oauth),
+        ("config", picks(&[(None, &names_key)]), &names_key, key),
+        (
+            "nobody, config's own model on the key",
+            picks(&[(None, &unlisted)]),
+            &unlisted,
+            oauth,
+        ),
+    ];
+    // The session replaced ran on the key, the only credential then.
+    let old = DraftOptions::new(
+        config("grok-4.5", None),
+        vec![key.into()],
+        Vec::new(),
+        Vec::new(),
+    )
+    .options();
+    assert_eq!(old.model.auth, key);
+    for (case, origins, file, expected) in cases {
+        let auths = vec![key.into(), oauth.into()];
+        let mut new = DraftOptions::new((**file).clone(), auths, Vec::new(), Vec::new());
+        new.carry(&old, &origins.holding_on(file));
+        let model = new.options().model;
+        assert_eq!(
+            (model.current.model.as_str(), model.auth.as_str()),
+            ("grok-4.5", expected),
+            "{case}"
+        );
     }
 }

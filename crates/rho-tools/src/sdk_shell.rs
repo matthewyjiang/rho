@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use rho_sdk::{
     tool::{
@@ -13,13 +13,17 @@ use serde_json::Value;
 
 use crate::{
     cancellation::RunCancellation,
-    shell_process::ShellArgs,
-    tool::{Tool as AppTool, ToolError as AppToolError},
+    long_command::{HandOver, HandOverRule},
+    shell_process::{ShellArgs, TIMED_OUT},
+    tool::ToolError as AppToolError,
     DEFAULT_MAX_OUTPUT_BYTES,
 };
 
 use super::{
-    rtk::{CommandRun, DiscoverRecord, Prepared, Rtk},
+    rtk::{
+        note::{self, Rewrite},
+        CommandRun, DiscoverRecord, Prepared, Rtk,
+    },
     sdk_support::{map_app_error, map_invalid_app_error},
 };
 
@@ -31,6 +35,7 @@ pub struct ShellToolOptions {
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_terminals: Option<Arc<dyn crate::HostTerminals>>,
     rtk: Option<Rtk>,
+    hand_over: Option<HandOverRule>,
 }
 
 impl Default for ShellToolOptions {
@@ -41,6 +46,7 @@ impl Default for ShellToolOptions {
             mutation_observer: None,
             host_terminals: None,
             rtk: None,
+            hand_over: None,
         }
     }
 }
@@ -78,15 +84,26 @@ impl ShellToolOptions {
         self
     }
 
+    /// Hands a command that still runs `after` its start to `host`, and
+    /// returns its output so far and the id `host` gave it. Without this, a
+    /// call blocks until its command ends. A command's own timeout still
+    /// holds, on either side. Commands in [`Self::host_terminals`] stay there.
+    pub fn long_commands(mut self, after: Duration, host: Arc<dyn crate::LongCommands>) -> Self {
+        self.hand_over = Some(HandOverRule { after, host });
+        self
+    }
+
     /// Rewrite commands through [RTK](https://github.com/rtk-ai/rtk) when an
     /// `rtk` 0.23+ binary is on `PATH`. Off by default, and off for a
-    /// command whose environment has `RTK_DISABLED=1`.
+    /// command whose environment has `RTK_DISABLED=1` or that starts with it.
     ///
     /// The rewrite happens before authorization, so approval and hooks see the
     /// command that runs (`rtk git status`), while start metadata keeps the
     /// command the model wrote. Nothing is rewritten or recorded while `rtk`
-    /// is unavailable. Each run is also recorded under the Claude Code projects
-    /// directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`) for `rtk discover`.
+    /// is unavailable. A result RTK may have shortened starts with a line that
+    /// says so and how to get all of it. Each run is also recorded under the
+    /// Claude Code projects directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`)
+    /// for `rtk discover`.
     pub fn rtk(mut self, enabled: bool) -> Self {
         self.rtk = enabled.then(Rtk::system);
         self
@@ -114,6 +131,7 @@ struct SdkShellTool {
     mutation_observer: Option<Arc<dyn crate::WorkspaceMutationObserver>>,
     host_terminals: Option<Arc<dyn crate::HostTerminals>>,
     rtk: Option<Rtk>,
+    hand_over: Option<HandOverRule>,
 }
 
 impl SdkShellTool {
@@ -124,6 +142,9 @@ impl SdkShellTool {
             max_output_bytes: options.max_output_bytes,
             environment: options.environment,
             mutation_observer: options.mutation_observer,
+            hand_over: options
+                .hand_over
+                .filter(|_| options.host_terminals.is_none()),
             host_terminals: options.host_terminals,
             rtk: options.rtk,
         }
@@ -139,14 +160,19 @@ impl SdkShellTool {
             // Host terminals run `bash` scripts; PowerShell stays local.
             host_terminals: None,
             rtk: options.rtk,
+            hand_over: options.hand_over,
         }
     }
 }
 
 struct ShellPlan {
+    /// The command as the model wrote it.
+    requested: String,
     execution: ProcessExecution,
     resolved_cwd: ResolvedWorkspacePath,
-    /// Written for `rtk discover` once the command finishes.
+    /// Set when RTK changed the command, whose result may then need a note.
+    rewrite: Option<Rewrite>,
+    /// Written for `rtk discover` once the call returns.
     discover_record: Option<DiscoverRecord>,
 }
 
@@ -173,14 +199,22 @@ impl ShellPlan {
             .resolve_for_read(workspace.root())
             .map_err(|error| ToolError::new(ToolErrorKind::PolicyDenied, error.to_string()))?;
         let requested = arguments.command;
-        let Prepared { command, record } = match rtk {
+        let Prepared {
+            command,
+            rewrite,
+            record,
+        } = match rtk {
             Some(rtk) => {
                 rtk.prepare(requested.clone(), resolved_cwd.path(), &environment)
                     .await
             }
             None => Prepared::unchanged(requested.clone()),
         };
-        let rewritten = command != requested;
+        // The note goes on top of a result that is already cut to size.
+        let max_output_bytes = match rewrite {
+            Some(_) => max_output_bytes.saturating_sub(note::MAX_BYTES).max(1),
+            None => max_output_bytes,
+        };
         let execution = ProcessExecution::new(
             resolved_cwd.path(),
             kind.invocation(command),
@@ -188,14 +222,16 @@ impl ShellPlan {
             ProcessOutputLimits::new(max_output_bytes, timeout),
         );
         // Hooks see what the model asked for next to what runs.
-        let execution = if rewritten {
-            execution.with_requested_command(requested)
+        let execution = if rewrite.is_some() {
+            execution.with_requested_command(requested.clone())
         } else {
             execution
         };
         Ok(Self {
+            requested,
             execution,
             resolved_cwd,
+            rewrite,
             discover_record: record,
         })
     }
@@ -209,16 +245,19 @@ impl ShellPlan {
     }
 
     /// Runs the plan in a host terminal when `host_terminals` can take it,
-    /// else as a local child process.
+    /// else as a local child process, which `hand_over` may give away.
     async fn execute(
         self,
         kind: ShellKind,
         host_terminals: Option<&dyn crate::HostTerminals>,
+        hand_over: Option<HandOverRule>,
         context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let Self {
+            requested,
             execution,
             resolved_cwd,
+            rewrite,
             discover_record,
         } = self;
         let workspace = context.workspace().ok_or_else(|| {
@@ -251,11 +290,23 @@ impl ShellPlan {
                     context.progress(),
                 )
                 .await
-                .map_err(map_app_error)?;
+                .map_err(|error| timeout_noted(map_app_error(error), rewrite.as_ref()))?;
                 metadata = metadata.host_terminal(terminal);
                 run
             }
-            None => execute_with_progress(kind, execution, context).await?,
+            None => {
+                let hand_over = hand_over.map(|rule| HandOver {
+                    rule,
+                    command: requested,
+                    // Its end isn't known yet, nor is all of its output.
+                    note: rewrite
+                        .as_ref()
+                        .and_then(|rewrite| rewrite.note(/*finished*/ None)),
+                });
+                execute_with_progress(kind, execution, hand_over, context)
+                    .await
+                    .map_err(|error| timeout_noted(error, rewrite.as_ref()))?
+            }
         };
         if let Some(record) = discover_record {
             let run = CommandRun {
@@ -265,9 +316,11 @@ impl ShellPlan {
             record.write(resolved_cwd.path(), run).await;
         }
         // Taken before `limit_data`, which may drop the structured view.
-        let process = run.data().map(|outcome| outcome.process.clone());
+        let process = run.data().and_then(|outcome| outcome.process.clone());
+        let note = rewrite.and_then(|rewrite| rewrite.note(process.as_ref()));
         let mut output = run
             .limit_data(max_output_bytes)?
+            .map_text(|text| note::on_top(note, text))
             .into_tool_output(metadata)?;
         if let Some(process) = process {
             output = output.with_process_result(process);
@@ -308,13 +361,17 @@ impl ShellKind {
         execution: ProcessExecution,
         cancellation: RunCancellation,
         on_update: &mut (dyn FnMut(Vec<String>) + Send),
+        hand_over: Option<HandOver>,
     ) -> Result<crate::Rendered<crate::shell_process::ShellOutcome>, AppToolError> {
         match self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            Self::Bash => super::bash::execute_process(execution, cancellation, on_update).await,
+            Self::Bash => {
+                super::bash::execute_process(execution, cancellation, on_update, hand_over).await
+            }
             #[cfg(windows)]
             Self::PowerShell => {
-                super::powershell::execute_process(execution, cancellation, on_update).await
+                super::powershell::execute_process(execution, cancellation, on_update, hand_over)
+                    .await
             }
         }
     }
@@ -322,11 +379,12 @@ impl ShellKind {
 
 impl Tool for SdkShellTool {
     fn spec(&self) -> rho_sdk::model::ToolSpec {
+        let hand_over_after = self.hand_over.as_ref().map(|hand_over| hand_over.after);
         match self.kind {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            ShellKind::Bash => super::bash::Bash::new().spec(),
+            ShellKind::Bash => super::bash::spec(hand_over_after),
             #[cfg(windows)]
-            ShellKind::PowerShell => super::powershell::PowerShell::new().spec(),
+            ShellKind::PowerShell => super::powershell::spec(hand_over_after),
         }
     }
 
@@ -381,8 +439,13 @@ impl Tool for SdkShellTool {
                                 self.kind.name(),
                             );
                         }
-                        plan.execute(self.kind, self.host_terminals.as_deref(), &context)
-                            .await
+                        plan.execute(
+                            self.kind,
+                            self.host_terminals.as_deref(),
+                            self.hand_over.clone(),
+                            &context,
+                        )
+                        .await
                     })
                 },
             ))
@@ -390,16 +453,33 @@ impl Tool for SdkShellTool {
     }
 }
 
+/// A timeout with the note its partial output needs. Other errors hold none.
+// NEXT_MAJOR(rho-tools): add a TimedOut variant to tool::ToolError and match it here instead of the text.
+fn timeout_noted(error: ToolError, rewrite: Option<&Rewrite>) -> ToolError {
+    if !error.message().starts_with(TIMED_OUT) {
+        return error;
+    }
+    let note = rewrite.and_then(|rewrite| rewrite.note(/*finished*/ None));
+    let message = note::on_top(note, error.message().to_owned());
+    ToolError::new(error.kind(), message)
+}
+
 async fn execute_with_progress(
     kind: ShellKind,
     execution: ProcessExecution,
+    hand_over: Option<HandOver>,
     context: &ToolContext,
 ) -> Result<crate::Rendered<crate::shell_process::ShellOutcome>, ToolError> {
     let (update_sender, mut updates) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
     let mut on_update = move |lines: Vec<String>| {
         let _ = update_sender.send(lines);
     };
-    let call = kind.execute(execution, context.cancellation().clone(), &mut on_update);
+    let call = kind.execute(
+        execution,
+        context.cancellation().clone(),
+        &mut on_update,
+        hand_over,
+    );
     tokio::pin!(call);
     let mut updates_open = true;
     let result = loop {

@@ -42,6 +42,36 @@ pub trait ForgeService: Send + Sync {
         unsupported(FORGE_ACT)
     }
 
+    /// Answers `rho/forge/diff`.
+    fn diff(
+        &self,
+        caller: Caller,
+        params: ForgeDiffParams,
+    ) -> impl Future<Output = Result<ForgeDiff, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_DIFF)
+    }
+
+    /// Answers `rho/forge/artifacts`.
+    fn artifacts(
+        &self,
+        caller: Caller,
+        params: ForgeArtifactsParams,
+    ) -> impl Future<Output = Result<ForgeArtifactsResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_ARTIFACTS)
+    }
+
+    /// Answers `rho/forge/show`.
+    fn show(
+        &self,
+        caller: Caller,
+        params: ForgeShowParams,
+    ) -> impl Future<Output = Result<PullRequestDetail, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(FORGE_SHOW)
+    }
+
     /// Answers `rho/forge/status`.
     fn status(
         &self,
@@ -77,6 +107,9 @@ pub trait ForgeService: Send + Sync {
 pub(crate) enum ForgeCall {
     List(ForgeListParams),
     ActByHost(ForgeActParams),
+    Diff(ForgeDiffParams),
+    Artifacts(ForgeArtifactsParams),
+    Show(ForgeShowParams),
     Status(ForgeStatusParams),
     Act(ForgePullRequestActParams),
     Fetch(ForgeFetchParams),
@@ -92,6 +125,9 @@ impl ForgeCall {
         match method {
             FORGE_LIST => decode_params::<ForgeList>(params).map(Self::List),
             FORGE_ACT => decode_params::<ForgeAct>(params).map(Self::ActByHost),
+            FORGE_DIFF => decode_params::<ForgeDiffMethod>(params).map(Self::Diff),
+            FORGE_ARTIFACTS => decode_params::<ForgeArtifacts>(params).map(Self::Artifacts),
+            FORGE_SHOW => decode_params::<ForgeShow>(params).map(Self::Show),
             FORGE_STATUS => decode_params::<ForgeStatus>(params).map(Self::Status),
             FORGE_PULL_REQUEST_ACT => decode_params::<ForgePullRequestAct>(params).map(Self::Act),
             FORGE_FETCH => decode_params::<ForgeFetch>(params).map(Self::Fetch),
@@ -114,6 +150,11 @@ impl ForgeCall {
             Self::ActByHost(params) => {
                 call.answer::<ForgeAct>(forge.act_by_host(caller, params).await)
             }
+            Self::Diff(params) => call.answer::<ForgeDiffMethod>(forge.diff(caller, params).await),
+            Self::Artifacts(params) => {
+                call.answer::<ForgeArtifacts>(forge.artifacts(caller, params).await)
+            }
+            Self::Show(params) => call.answer::<ForgeShow>(forge.show(caller, params).await),
             Self::Status(params) => call.answer::<ForgeStatus>(forge.status(caller, params).await),
             Self::Act(params) => {
                 call.answer::<ForgePullRequestAct>(forge.act(caller, params).await)

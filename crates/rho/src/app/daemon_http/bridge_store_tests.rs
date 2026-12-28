@@ -124,6 +124,40 @@ fn the_daemon_reads_the_store_only_a_running_bridge_recorded() {
     assert!(recorded(dir).is_err());
 }
 
+// Covers: whoever reads the record while a bridge writes it finds the old one
+// or the new, never a file in use or none, as setup run again did on Windows.
+// Owner: daemon_http::bridge_store.
+#[test]
+fn a_record_being_replaced_is_read_whole() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = state.path();
+    let live = std::process::id();
+    let write = |address| record(dir, fresh(File, live), &[address]);
+    let holding = |address| Recorded {
+        backend: File,
+        earlier: None,
+        listening: vec![Listener { pid: live, address }],
+    };
+    let whole = [holding(overlay()), holding(loopback())];
+    write(overlay()).unwrap();
+
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for _ in 0..100 {
+                write(loopback()).unwrap();
+                write(overlay()).unwrap();
+            }
+        });
+        while !writer.is_finished() {
+            let read = recorded(dir);
+            assert!(
+                matches!(&read, Ok(Some(read)) if whole.contains(read)),
+                "{read:?}"
+            );
+        }
+    });
+}
+
 // Covers: the record runs, and serves where each bridge listens, while
 // any bridge it lists runs, the first one to record it or a later one,
 // whose store a bridge on another store cannot replace; a bridge an

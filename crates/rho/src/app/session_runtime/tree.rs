@@ -272,10 +272,11 @@ impl SessionRuntime {
             return;
         };
         let auths = crate::app::session_options::available_auths(self.credentials()).await;
-        let Some(selection) = self.writer_selection(&writer, &auths) else {
+        let Some((selection, origin)) = self.writer_selection(&writer, process_config, &auths)
+        else {
             return;
         };
-        if let Err(error) = self.switch_model(&selection, process_config).await {
+        if let Err(error) = self.switch_model(&selection, origin, process_config).await {
             tracing::warn!(
                 %error,
                 provider = writer.provider,

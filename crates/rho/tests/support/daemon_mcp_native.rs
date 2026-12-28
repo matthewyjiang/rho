@@ -22,6 +22,8 @@ use crate::sessions::{settled_job, Follower, REPLY};
 
 #[path = "daemon_mcp_native_depth.rs"]
 mod depth;
+#[path = "daemon_mcp_native_joins.rs"]
+mod joins;
 #[path = "daemon_mcp_native_mesh.rs"]
 mod mesh;
 #[path = "daemon_mcp_native_prompted_by.rs"]
@@ -83,8 +85,8 @@ fn started(result: &Result<Value, String>) -> SessionId {
 
 // Covers: from a daemon session, an agent starts a session in another
 // workspace with the native tool, waits for its turn, and reads its final
-// answer; the started session's job is a child of the agent's, which `list`
-// names as its parent (#1714).
+// answer; the started session's job is a child of the agent's, which a
+// script reads as its parent from `list`'s data (#1714).
 // Owner: native sessions tool over the session-control core.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
@@ -122,9 +124,13 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
     )
     .await
     .unwrap();
-    let listed = call(&host, "list", json!({"workspace": workspace}))
-        .await
-        .unwrap();
+    let list = json!({"action": "list", "workspace": workspace});
+    let script = format!(
+        r#"result = [entry["parent"] for entry in call_tool("sessions", {list})["data"]["sessions"]]"#
+    );
+    let script = json!({"id": "script", "name": "codemode", "arguments": {"script": script}});
+    sandbox.prompt_tool_call(&client, &agent, &script).await;
+    let parents: Value = serde_json::from_str(&answer(&host, &agent).await).unwrap();
     let (agent_job, child_job) = (job_of(&client, &agent).await, job_of(&client, &child).await);
 
     assert_eq!(
@@ -136,7 +142,7 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
             read["text"]
                 .as_str()
                 .is_some_and(|text| text.ends_with(REPLY)),
-            listed["sessions"][0]["parent"].clone(),
+            parents,
             child_job.parent,
             child_job.workspace,
         ),
@@ -146,7 +152,7 @@ async fn an_agent_starts_a_session_elsewhere_and_reads_its_answer() {
             json!(true),
             json!(REPLY),
             true,
-            json!(agent),
+            json!([agent]),
             Some(agent_job.id),
             workspace,
         ),

@@ -67,12 +67,22 @@ Use a multiline prompt when you need to paste or write a longer request. Type `@
 
 ### Interrupt, steer, reset, or quit
 
-- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, partial assistant output remains in the session, and queued prompts are restored to the composer, with their attachments, instead of running automatically.
+- Press `esc` to abort the current response without closing Rho. The provider request and active tool receive the same cancellation signal, and partial assistant output remains in the session. A steer the model has not read comes back to the message box with its attachments. So does the first [queued message](#queue-messages) when the message box is empty; the others wait for your next message.
 - Press `enter` while Rho is working to steer the run. Rho finishes every tool call from the current assistant turn, adds their results to context, then inserts the steering message before the next model request. Once applied, that text appears in the transcript as a user message. A steer carries the images and files you attached during the run ([attachments](/interactive-tui/attachments)).
-- Press `alt-enter` while Rho is working to queue a follow-up that starts after the current turn ends, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
+- Press `alt-enter` while Rho is working to [queue a message](#queue-messages) that starts after the current turn, instead of steering the live run. `ctrl-enter` does the same thing for terminals that bind `alt-enter` to fullscreen.
 - Press `ctrl-r` to reset the conversation history. The next message starts a new [session](/sessions).
 - Press `ctrl-c` to clear the current input line.
 - Press `ctrl-c` twice to quit.
+
+### Queue messages
+
+A message you queue with `alt-enter` during a turn waits in the [daemon](/daemon#queued-messages) and gets a turn of its own, in order. It runs with the terminal closed too, and every terminal and app that shows the session lists the same messages above the message box, with who sent one when it wasn't you.
+
+After a turn that completed, the next message starts by itself. After you stop a turn, the first message goes into the message box, if that is empty: press `enter` to go on with it, or clear it and send something else. The others stay in the list under `Waiting for your next message`: what you send next runs first, and the rest follow. When you had something in the message box, or another session sent the first message, that one stays in the list too. So do all of them after a turn that failed or that you stopped from another terminal or app; `alt-up` then takes the first one.
+
+`alt-up` takes a message back into the message box to edit, above anything you typed there. `Alt+Q` moves to the list to pick another one or remove it. A long paste comes back in full. When Rho can't run the first message, the line above the list says why.
+
+A `!` command can't be queued; `enter` runs it during the turn. With a daemon from before the queue, a message stays in the message box and the status line says `Restart Rho to queue messages`; run `rho daemon restart`.
 
 ### Keyboard shortcuts
 
@@ -80,7 +90,7 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 
 | Key | Action |
 | --- | --- |
-| `esc` | Abort the current response and restore queued work, or hide the command palette when it is open |
+| `esc` | Abort the current response, or hide the command palette when it is open |
 | `/` at start | Open the command palette |
 | `/help` | Open the keyboard shortcuts overlay |
 | `@` | Open workspace file path autocomplete |
@@ -91,14 +101,14 @@ Most editing keys work the way they do in a normal terminal input. Run `/help` f
 | `ctrl-p` | Cycle to the next pinned model. `ctrl-shift-p` cycles backward on terminals that report it. Does nothing when no models are pinned |
 | `Ctrl+T` | Open or close the [list of all sessions](#all-sessions), also during a turn; configurable as `open_sessions` |
 | `Alt+M` | Cycle permission modes until Rho exits (not saved); during a turn, queue the next mode. Skips Auto without a classifier; configurable as `cycle_permission_mode` |
-| `Alt+U` | Move the keyboard to the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui) the `ui` tool showed: `tab` and the arrow keys move between its controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
+| `Alt+U` | Go to the next part that needs you, then the latest [surface](/tools-workspace#surfaces-in-the-terminal-ui). If none do, go straight to the latest. `tab` and the arrow keys move between controls, `enter` or `space` operates one, and `esc` returns to the composer. What you entered there and haven't sent [comes back](/tools-workspace#surfaces-in-the-terminal-ui) after another session or a restart |
 | `Alt+S` | Cycle output streaming for this TUI, without saving: live → paragraph → off → live. Works during a turn; configurable as `cycle_streaming_mode` |
 | `Alt+J` | List the session's [background work](/interactive-tui/activity#background-work), to read or stop it. Works during a turn; configurable as `open_background` |
 | `enter` | Send a prompt, run a selected slash command, or steer after the current assistant turn while a response is running |
-| `alt-enter` | Queue the composer contents as a follow-up that runs after the current turn ends; while idle, insert a newline. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
+| `alt-enter` | [Queue](#queue-messages) the composer contents as a message that runs after the current turn; while idle, insert a newline. A [command](#commands) is never queued. `ctrl-enter` always works as a fallback for terminals that bind `alt-enter` to fullscreen (Windows Terminal, Windows Alacritty, WezTerm). Configurable as `queue_prompt` |
 | `shift-enter` / `ctrl-j` | Insert a newline. `ctrl-j` is configurable as `insert_newline` |
-| `alt-up` | Pull the most recent queued prompt back into the composer for editing |
-| `Alt+Q` | Move to the list of queued prompts: `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
+| `alt-up` | Take a steer or [queued message](#queue-messages) back into the composer, above what it holds: the latest, or the first of those that wait for your next message |
+| `Alt+Q` | Move to the list of steers and [queued messages](#queue-messages): `up` and `down` select, `enter` edits, `delete` removes, and `esc` returns. Configurable as `manage_pending_input` |
 | `ctrl-r` | Search previous prompts, newest first. Type to filter, then `enter` recalls the prompt into the composer; `down` steps forward and back to your draft. Configurable as `search_prompt_history`. Start a new session with `/new`; `reset_conversation` has no default key |
 | `ctrl-f` | Find text in the transcript. See [Find in the transcript](/interactive-tui/transcript#find-in-the-transcript). Configurable as `search_transcript` |
 | `ctrl-o` | Expand or collapse the latest tool output that is cut short. Configurable as `toggle_tool_output` |
@@ -153,11 +163,13 @@ The config menu and shortcut change the running TUI. Set `output_streaming` in `
 
 Type `/` at the start of the message box to open the command palette. Keep typing to filter commands, use `up` and `down` to select, press `tab` to complete the selected command, and press `enter` to run it. With the mouse, click a row to select it, scroll over the palette to move the selection, and double-click a row to complete it like `tab`. A double click never runs a command. Most built-in slash commands run locally. Commands that start agent work say so below.
 
-Suggestions reflect what the session and its model can do. A session that runs on [another runtime](/daemon#external-agent-sessions), such as Claude Code, leaves out the commands that runtime can't run, such as `/compact`, `/hooks` and `/tree`; typing one in full says why. `/fast` and its argument suggestions appear only for models that support fast mode, and switching models updates the suggestions immediately. You can still type a hidden command explicitly: unsupported actions explain why they cannot run. `/fast off` can disable the saved preference even on a model that does not support fast mode. `/agent:<name> <task>` commands, which orchestration tools such as T3 Code use to start a child agent, are never suggested, but typing one in full in a new session still turns it into that agent.
+Suggestions reflect what the session and its model can do. A session that runs on [another runtime](/daemon#external-agent-sessions), such as Claude Code, leaves out the commands that runtime can't run, such as `/hooks` and `/tree`; typing one in full says why. After its first message it offers [the agent's own commands](/daemon#external-agent-sessions) too, and where both have a name, such as `/compact`, `/context` or `/mcp`, the agent's runs if Rho's can't. `/fast` and its argument suggestions appear only for models that support fast mode, and switching models updates the suggestions immediately. You can still type a hidden command explicitly: unsupported actions explain why they cannot run. `/fast off` can disable the saved preference even on a model that does not support fast mode. `/agent:<name> <task>` commands, which orchestration tools such as T3 Code use to start a child agent, are never suggested, but typing one in full in a new session still turns it into that agent.
 
 A single `/` as the first character opens the command palette. Any later `/` characters are treated as normal message text and do not reopen the palette.
 
 A message whose first word starts with `/` but is no command, such as `/etc/hosts has a bad line`, is sent as typed. A word one slip away from a command is not: `/modle` says `did you mean /model?` and stays in the message box, as does an unknown `/<namespace>:<name>`. So does a command such as `/fast maybe`, whose argument is none of those it takes, and its usage shows. A command the session or a running turn cannot run stays there too.
+
+Commands that begin or replace agent work, such as `/compact`, `/handoff`, `/init`, `/prompt:<name>` and `/skill:<name>`, don't wait behind a running turn. Sent during one, with `enter` or `alt-enter`, the command stays in the message box and Rho says to wait for the agent to finish; then `enter` sends it. Commands that only open something here, such as `/side`, `/config` and `/pr`, work during a turn with either key.
 
 | Command | Action |
 | --- | --- |
@@ -213,7 +225,7 @@ A message whose first word starts with `/` but is no command, such as `/etc/host
 | `/help` | Show keyboard shortcuts and composer controls in a searchable overlay. |
 | `/exit` | Quit the TUI. |
 
-Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. Submitting a template during a running turn queues it as a follow-up, as any command the session runs is queued: the session expands it once the turn ends and runs it as its next prompt. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
+Custom prompt templates loaded from prompt files or [`[prompt_templates]`](/configuration#prompt-templates) also appear in the command palette. Completing one inserts its prompt into the composer so you can add or edit text before sending. A template with argument placeholders lists them in its usage hint and completes to its command instead, so you can type the arguments first. A template submitted during a running turn stays in the message box, as [any such command](#commands) does; press `enter` once the turn ends. The palette lists a template file added while Rho runs as soon as you type `/`, and submitting a template the palette did not list yet waits for the session to read its files again.
 
 ### Session usage in `/info` {#session-usage-in-info}
 
@@ -366,13 +378,13 @@ another question or an approval then gets its whole timeout.
 
 | State | Meaning |
 | --- | --- |
-| `needs you` | An approval or a question waits for a person |
+| `needs you` | An approval, a question or something on its [surfaces](/tools-workspace#surfaces) waits for a person |
 | `failed`, `done` | Its last turn ended so, and nobody has seen it since |
 | `working`, `queued` | A turn runs, or waits for a slot |
 | `watching` | Between turns, while its agent watches an open pull request |
 | none | At rest |
 
-After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply. In a smaller window that goes below the list, and in a narrow one only an ask or an error shows, under its row.
+After the title come the project, the pull request, and how long the turn has run or how long ago the session changed. What a session started is folded under it (`▸ 3`), except when it needs you. The selected session shows beside the list: what it asks, why it failed, or its last prompt and the end of its last reply, and how much waits on its surfaces (`2 waiting`). In a smaller window that goes below the list, and in a narrow one only an ask, an error or that count shows, under its row.
 
 | Key | Action |
 | --- | --- |
@@ -389,7 +401,7 @@ After `Tab`, `y`, `a`, and `d` allow an approval once, allow it for the session,
 
 Click a row to select it, and double-click to open it.
 
-The list leaves out sessions whose folder is gone. `rho sessions cleanup` deletes those, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
+The list leaves out sessions whose folder is gone, unless it was a worktree the daemon removed, which opening the session [adds back](/daemon#sessions-in-worktrees). `rho sessions cleanup` offers to delete every session whose folder is gone, those included, and `rho sessions rm <ID>...` deletes several at once, such as all of a folder's. See [sessions](/sessions#listing-renaming-exporting-and-deleting-sessions).
 
 What you were typing [stays with the session you leave](/sessions#leave-a-session). Under `--no-save`, no session can be opened from the list.
 

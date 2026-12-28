@@ -1,9 +1,11 @@
 //! Leaving rho during Bedrock's AWS login.
 
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::path::PathBuf;
 
 use pretty_assertions::assert_eq;
-use rho_tui_pty::{IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout};
+use rho_tui_pty::{
+    write_program, IsolatedHome, Key, PtyHarness, PtySize, RhoLaunchPlan, WaitTimeout,
+};
 
 use super::acp_e2e;
 
@@ -27,8 +29,7 @@ fn quitting_during_an_aws_login_puts_back_the_profile() {
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let aws = bin.join("aws");
-    std::fs::write(&aws, "#!/bin/sh\nexec sleep 1000\n").unwrap();
-    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&aws, "#!/bin/sh\nexec sleep 1000\n");
     let plan = RhoLaunchPlan::matrix(
         PathBuf::from(env!("CARGO_BIN_EXE_rho")),
         &home,

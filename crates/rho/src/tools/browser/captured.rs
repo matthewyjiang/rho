@@ -229,11 +229,14 @@ fn heading(number: u64, documents: &[Document]) -> String {
 
 fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> String {
     let items = console.entries.iter().map(|entry| {
-        let line = entry_line(entry);
+        let line = entry_line(entry, &origin(&entry.origin));
         Item {
             cursor: entry.number,
             document: entry.document,
-            wanted: entry.level >= filter.level && matches(&line, filter.text.as_deref()),
+            wanted: entry.level >= filter.level
+                && matches(filter.text.as_deref(), &entry.origin, |from| {
+                    entry_line(entry, from)
+                }),
             line,
         }
     });
@@ -252,14 +255,16 @@ fn console_text(console: &Console, filter: &ConsoleFilter, limit: usize) -> Stri
 
 fn network_text(network: &Network, filter: &NetworkFilter, limit: usize) -> String {
     let items = network.requests.iter().map(|request| {
-        let line = request_line(request);
+        let line = request_line(request, &origin(&request.origin));
         let kind = filter.kind.as_ref();
         Item {
             cursor: request.cursor(),
             document: request.document,
             wanted: (!filter.failed || request.is_failed())
                 && kind.is_none_or(|kind| kind.eq_ignore_ascii_case(&request.kind))
-                && matches(&line, filter.text.as_deref()),
+                && matches(filter.text.as_deref(), &request.origin, |from| {
+                    request_line(request, from)
+                }),
             line,
         }
     });
@@ -276,10 +281,18 @@ fn network_text(network: &Network, filter: &NetworkFilter, limit: usize) -> Stri
     list(items, &listed, limit)
 }
 
-/// Whether `line`, as shown, has `wanted` in it: secrets stay hidden from a
-/// search as well.
-fn matches(line: &str, wanted: Option<&str>) -> bool {
-    wanted.is_none_or(|wanted| line.to_lowercase().contains(&wanted.to_lowercase()))
+/// Whether the `line` of something that came `from` there, as shown, has
+/// `wanted` in it: secrets stay hidden from a search as well. The frame a line
+/// names is left out of it: only one in a process of its own is named, and a
+/// search for its page would find all that the page requested too.
+fn matches(wanted: Option<&str>, from: &Origin, line: impl FnOnce(&str) -> String) -> bool {
+    wanted.is_none_or(|wanted| {
+        let from = match from {
+            Origin::Frame(_) => String::new(),
+            Origin::Page | Origin::Worker(_) => origin(from),
+        };
+        line(&from).to_lowercase().contains(&wanted.to_lowercase())
+    })
 }
 
 /// Page-supplied `text`, redacted, on one line of at most `limit`
@@ -304,7 +317,8 @@ fn on_one_line(redacted: &str, limit: usize) -> String {
     }
 }
 
-fn entry_line(entry: &Entry) -> String {
+/// The line of `entry`, which came `from` there, as [`origin`] says it.
+fn entry_line(entry: &Entry, from: &str) -> String {
     let level = match entry.level {
         Level::Debug => "debug",
         Level::Info => "info",
@@ -327,11 +341,7 @@ fn entry_line(entry: &Entry) -> String {
         .at
         .as_ref()
         .map_or_else(String::new, |at| format!(" ({})", place(at)));
-    format!(
-        "{} {level}{source}{}: {message}{at}",
-        clock(entry.time),
-        origin(&entry.origin)
-    )
+    format!("{} {level}{source}{from}: {message}{at}", clock(entry.time))
 }
 
 fn place(at: &Place) -> String {
@@ -423,7 +433,8 @@ fn stacks_text(stacks: &Stacks, limit: usize) -> String {
     text
 }
 
-fn request_line(request: &Request) -> String {
+/// As [`entry_line`].
+fn request_line(request: &Request, from: &str) -> String {
     let size = request
         .size
         .map_or_else(String::new, |size| format!(" {size} B"));
@@ -431,12 +442,11 @@ fn request_line(request: &Request) -> String {
         .took
         .map_or_else(String::new, |took| format!(" {took:.0} ms"));
     format!(
-        "{} {} {} {}{size}{took}{} {}",
+        "{} {} {} {}{size}{took}{from} {}",
         request.id.0,
         shown(&request.method, 40),
         outcome(request, /*status_text*/ ""),
         shown(&request.kind, 40).to_lowercase(),
-        origin(&request.origin),
         shown(&request.url, LISTED_URL)
     )
 }
@@ -635,7 +645,7 @@ fn push_body(
         }
         Err(error) => {
             text.push_str(&format!(
-                "{title}: the browser no longer has it, or never had one ({}). It lets go of bodies when the page navigates and when newer ones fill its buffer.\n",
+                "{title}: the browser no longer has it, or never had one ({}). It lets go of bodies when the page or frame that made the request navigates and when newer ones fill its buffer.\n",
                 shown(&error, 200)
             ));
             return;

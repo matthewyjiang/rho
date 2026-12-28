@@ -77,6 +77,7 @@ fn session_job(state: JobState, told: Option<Vec<bool>>) -> JobSummary {
             },
             turn_elapsed_ms: None,
             usage: None,
+            activity: None,
             inputs: (0..).zip(told).map(request).collect(),
         }),
         worktree: None,

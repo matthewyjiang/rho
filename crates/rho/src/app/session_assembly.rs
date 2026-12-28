@@ -47,7 +47,6 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     pub cwd: &'a Path,
     pub no_system_prompt: bool,
     pub no_tools: bool,
-    pub no_subagents: bool,
     pub questionnaire_enabled: bool,
     /// The session's A2UI surfaces, when its host's clients draw them.
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
@@ -233,7 +232,6 @@ where
         cwd,
         no_system_prompt,
         no_tools,
-        no_subagents,
         questionnaire_enabled,
         surfaces,
         pull_requests,
@@ -339,7 +337,6 @@ where
         cwd,
         no_system_prompt,
         no_tools,
-        no_subagents,
         questionnaire_enabled,
         surfaces,
         pull_requests,
@@ -401,7 +398,14 @@ where
     let hooks = match hook_start {
         HookStart::Start => crate::hooks::start_for_cwd(&workspace_root, environment),
         HookStart::Gate => crate::hooks::start_gate_for_cwd(&workspace_root, environment),
-        HookStart::Skip => None,
+        HookStart::Skip => Ok(None),
+    };
+    let hooks = match hooks {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            teardown_startup(None, tool_set).await;
+            return Err(error.into());
+        }
     };
     if let Some(hooks) = hooks.as_ref() {
         diagnostics.attach_hooks(hooks);

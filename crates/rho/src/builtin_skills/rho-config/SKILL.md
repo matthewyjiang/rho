@@ -54,7 +54,7 @@ Call the read-only `rho` tool (through `codemode` in a Rho session) with action 
 
 ## Common tasks
 
-- **Set the default model or provider**: use `/model provider/model` in the TUI, or `rho --provider <provider> --model <model> --auth <auth>`. For the exact `--provider`/`--auth`/`--model` combination a provider expects, check the provider page.
+- **Set the default model or provider**: use `/model provider/model` in the TUI, or `rho --provider <provider> --model <model> --auth <auth>`. For the exact `--provider`/`--auth`/`--model` combination a provider expects, check the provider page. Without `auth`, a new conversation takes an account the user signed in to before an API key; to keep a provider on the key, set `auth` in `[model]` (for example `xai-api-key`).
 - **Change reasoning**: cycle `model.reasoning` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) in `/config` under Models, or set it in config; Shift+Tab cycles the current session's level. Change `show_reasoning_output` and `zen_mode` under Display in `/config`, which saves them to `clients/tui.toml` and applies them at once; the theme is its own `/config` row and `/theme`, kept in `tui.toml` by hand.
 - **Manage credentials**: `/login [provider]` and `/logout [provider]`. The credential backend is `behavior.credential_store` (`os` or `file`). When unset, rho asks where to store secrets at first login.
 - **Model aliases**: define `[model.aliases]` in config and reference them with an `@` prefix, for example `model = "@deep"`. Alias values must be concrete models and cannot begin with `@`. Update the alias table in one place to change the model everywhere it is referenced.

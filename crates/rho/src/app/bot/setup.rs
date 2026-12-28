@@ -14,14 +14,15 @@ use super::{
     },
     folders,
     ids::{AccountId, ChannelId},
+    modes::DefaultMode,
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
     shown::{cleaned, shown_account, NAME_CHARS},
 };
-use crate::credential_store::read_off_workers;
+use crate::{credential_store::read_off_workers, permission::PermissionMode};
 
 /// The credential-store account that holds the bot's token.
-const TOKEN: &str = "discord:bot-token";
+pub(super) const TOKEN: &str = "discord:bot-token";
 
 /// The id `text` names.
 pub(crate) fn id<T: FromStr>(text: &str) -> Result<T, Refused> {
@@ -57,15 +58,29 @@ fn known(face: BotFace) -> Result<BotFace, Refused> {
 }
 
 impl Bots {
+    pub(super) fn token_key(&self) -> String {
+        match self.root() {
+            crate::paths::BotRoot::Legacy => TOKEN.to_owned(),
+            crate::paths::BotRoot::Named(id) => format!("{TOKEN}:{id}"),
+        }
+    }
+
     /// Adds a bot that lives in Rho alone.
     pub(crate) fn add(&self, name: &str, face: BotFace) -> Result<BotState, Refused> {
         let bot = Bot::new(name_of_bot(name)?, known(face)?);
-        self.change(|record, _| match &record.bot {
-            Some(bot) => Err(Refused::AnotherBot(bot.name.clone())),
-            None => {
-                record.bot = Some(bot);
-                Ok(())
+        let directory = self.directory();
+        let _creating = directory
+            .as_ref()
+            .map(|d| d.creating.try_read())
+            .transpose()
+            .map_err(|_| Refused::Creating)?;
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            if let Some(bot) = &record.bot {
+                return Err(Refused::AnotherBot(bot.name.clone()));
             }
+            record.bot = Some(bot);
+            Ok(())
         })?;
         Ok(self.shown())
     }
@@ -90,8 +105,24 @@ impl Bots {
     /// replaces its token, and keeps its channels. A machine without a bot
     /// gets one, called what it is on Discord.
     pub(crate) async fn add_discord(&self, token: &SecretValue) -> Result<BotState, Refused> {
-        let _signing = self.0.signing.lock().await;
-        self.readable()?;
+        self.sign_in(token, /*creating*/ false, || Ok(())).await
+    }
+
+    pub(super) async fn sign_in(
+        &self,
+        token: &SecretValue,
+        creating: bool,
+        register: impl FnOnce() -> Result<(), Refused>,
+    ) -> Result<BotState, Refused> {
+        let _signing = self.signing().await?;
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
+            match &record.bot {
+                Some(bot) if creating => Err(Refused::AnotherBot(bot.name.clone())),
+                None if !creating && self.0.directory.get().is_some() => Err(Refused::NoBot),
+                _ => Ok(()),
+            }
+        })?;
         let token = token.expose().trim();
         if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
             return Err(Refused::NotAToken);
@@ -110,9 +141,11 @@ impl Bots {
                 return Err(Refused::AnotherBot(name.clone()));
             }
         }
+        let claim = self.claim(app.id)?;
         api.turn_on_text(&app).await?;
         let credentials = Arc::clone(&self.0.credentials);
-        read_off_workers(move || credentials.set_secret(TOKEN, token.expose()))
+        let key = self.token_key();
+        read_off_workers(move || credentials.set_secret(&key, token.expose()))
             .await
             .and_then(|saved| saved)
             .map_err(|error| Refused::NotSaved(error.to_string()))?;
@@ -127,20 +160,39 @@ impl Bots {
                 channels: BTreeMap::new(),
             });
             discord.is_of(owner);
-            Ok(())
+            Ok((account.bot && discord.account == account.id).then_some(bot.face))
         });
         if saved.is_err() && self.state().record.discord().is_err() {
             // Or it would be of a bot nobody can remove.
             let credentials = Arc::clone(&self.0.credentials);
-            let _ = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
+            let key = self.token_key();
+            let _ = read_off_workers(move || credentials.delete_secret(&key)).await;
         }
-        saved?;
+        let face = saved?;
+        claim.keep();
+        register()?;
+        let api = Arc::new(api);
         self.state().live = Live {
-            api: Some(Arc::new(api)),
+            api: Some(Arc::clone(&api)),
             ..Live::default()
         };
         self.publish();
         self.0.signed_in.notify_one();
+        // Keep the sign-in lock through the optional write. Neither a new
+        // token nor a removal can supersede this association in between.
+        if let Some(face) = face {
+            let current = || {
+                self.state()
+                    .record
+                    .bot
+                    .as_ref()
+                    .is_some_and(|bot| bot.face == face)
+            };
+            let picture = api.fill_picture(account.id, face, &current);
+            // Five seconds total, not two 30-second request timeouts
+            // holding up removal for a cosmetic change.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), picture).await;
+        }
         Ok(self.shown())
     }
 
@@ -157,26 +209,6 @@ impl Bots {
         })
     }
 
-    /// Removes the bot, and returns the session its private chat had. Its
-    /// token goes first, so none outlives it.
-    pub(crate) async fn remove(&self) -> Result<Option<String>, Refused> {
-        let _signing = self.0.signing.lock().await;
-        self.readable()?;
-        let on_discord = self.state().record.discord().is_ok();
-        let credentials = Arc::clone(&self.0.credentials);
-        let deleted = read_off_workers(move || credentials.delete_secret(TOKEN)).await;
-        // One that isn't on Discord has none, and goes without the store.
-        if let Err(error) = deleted.and_then(|deleted| deleted).map(drop) {
-            if on_discord {
-                return Err(Refused::NotSaved(error.to_string()));
-            }
-        }
-        let removed = self.change(|record, _| record.bot.take().ok_or(Refused::NoBot))?;
-        self.state().live = Live::default();
-        self.0.signed_in.notify_one();
-        Ok(removed.chat)
-    }
-
     /// Asks Discord as the bot, with the token read from the credential
     /// store the first time.
     pub(super) async fn api(&self) -> Result<Arc<Api>, Refused> {
@@ -189,7 +221,8 @@ impl Bots {
             }
         }
         let credentials = Arc::clone(&self.0.credentials);
-        let token = read_off_workers(move || credentials.get_secret_fresh(TOKEN))
+        let key = self.token_key();
+        let token = read_off_workers(move || credentials.get_secret_fresh(&key))
             .await
             .and_then(|read| read)
             .map_err(|error| Refused::TokenNotRead(error.to_string()))?;
@@ -241,10 +274,13 @@ impl Bots {
             noticed => noticed?,
         };
         let folder = self.folder(channel);
-        std::fs::create_dir_all(&folder)
-            .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
-        self.change(|record, _| {
+        self.change(|record, live| {
+            record.refuse_while_removing(live)?;
             let discord = record.discord_mut()?;
+            // Under the record's lock: made before, a removal could begin in
+            // between and leave it behind.
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| Refused::NotSaved(format!("{}: {error}", folder.display())))?;
             discord.channels.entry(channel).or_insert_with(|| {
                 let server = Server {
                     id: server,
@@ -256,19 +292,6 @@ impl Bots {
             Ok(())
         })?;
         self.0.behind.notify_one();
-        Ok(())
-    }
-
-    /// Removes `channel`, with the @s that wait there.
-    pub(crate) fn remove_channel(&self, channel: ChannelId) -> Result<(), Refused> {
-        self.change(|record, _| {
-            let discord = record.discord_mut()?;
-            discord.channels.remove(&channel).ok_or(Refused::NotAdded)
-        })?;
-        let live = &mut self.state().live;
-        live.reading.remove(&channel);
-        live.unreadable.remove(&channel);
-        live.unwritable.remove(&channel);
         Ok(())
     }
 
@@ -383,8 +406,107 @@ impl Bots {
                 }
                 Level::Ask | Level::Work => {
                     channel.accounts.insert(account, user);
+                    if level < Level::Work {
+                        channel.withdraw_work(account);
+                    }
                 }
             }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn set_work_approval(
+        &self,
+        channel: ChannelId,
+        revision: &str,
+        required: bool,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channel = record
+                .discord_mut()?
+                .channels
+                .get_mut(&channel)
+                .ok_or(Refused::NotAdded)?;
+            channel.work_approval.change(revision, required)?;
+            channel.invalidate_requests();
+            Ok(())
+        })
+    }
+
+    /// Whether the owner confirms each post of the private chat to `channel`.
+    pub(crate) fn set_post_approval(
+        &self,
+        channel: ChannelId,
+        revision: &str,
+        required: bool,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.post_approval.change(revision, required)
+        })
+    }
+
+    /// The loosest mode new work from `channel` runs in. What was asked for
+    /// keeps the mode its question named.
+    pub(crate) fn set_default_mode(
+        &self,
+        channel: ChannelId,
+        mode: rho_protocol::PermissionMode,
+    ) -> Result<(), Refused> {
+        let mode = PermissionMode::try_from(mode).ok();
+        let mode = mode.and_then(DefaultMode::new);
+        let mode = mode.ok_or(Refused::NotADefaultMode)?;
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.default_mode = mode;
+            Ok(())
+        })
+    }
+
+    /// Lets the bot use the web in `channel`, or no longer.
+    pub(crate) fn set_web_access(&self, channel: ChannelId, allowed: bool) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.web_access = allowed;
+            Ok(())
+        })
+    }
+
+    /// What [`Self::allow_shell_access`] takes, from before the check whether
+    /// this machine can run commands.
+    pub(crate) fn shell_link(&self, channel: ChannelId) -> Result<Arc<()>, Refused> {
+        let state = self.state();
+        let channel = state.record.discord()?.channels.get(&channel);
+        Ok(channel.ok_or(Refused::NotAdded)?.shell_link.clone())
+    }
+
+    /// Lets the bot run commands in `channel`, unless that was taken away since
+    /// `link` was read.
+    pub(crate) fn allow_shell_access(
+        &self,
+        channel: ChannelId,
+        link: &Arc<()>,
+    ) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            if !Arc::ptr_eq(&channel.shell_link, link) {
+                return Err(Refused::ApprovalChanged);
+            }
+            channel.shell_access = true;
+            Ok(())
+        })
+    }
+
+    /// Lets the bot run no more commands in `channel`.
+    pub(crate) fn take_shell_access(&self, channel: ChannelId) -> Result<(), Refused> {
+        self.change(|record, _| {
+            let channels = &mut record.discord_mut()?.channels;
+            let channel = channels.get_mut(&channel).ok_or(Refused::NotAdded)?;
+            channel.take_shell_access();
             Ok(())
         })
     }
@@ -402,11 +524,11 @@ impl Bots {
         };
         self.change(|record, _| {
             let discord = record.discord_mut()?;
-            let can_read = &mut discord
+            let added = discord
                 .channels
                 .get_mut(&channel)
-                .ok_or(Refused::NotAdded)?
-                .can_read;
+                .ok_or(Refused::NotAdded)?;
+            let can_read = &mut added.can_read;
             if allowed {
                 can_read.extend(real);
                 return Ok(());
@@ -415,12 +537,19 @@ impl Bots {
             // elsewhere by now, comes off by that.
             let by_real = real.is_some_and(|real| can_read.remove(&real));
             match can_read.remove(path) || by_real {
-                true => Ok(()),
+                true => {
+                    added.invalidate_projects();
+                    Ok(())
+                }
                 false => Err(Refused::NotReadable),
             }
         })
     }
 }
+
+#[cfg(test)]
+#[path = "work_approval_tests.rs"]
+mod work_approval_tests;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]

@@ -30,7 +30,7 @@ use rmcp::{
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::sessions::{Follower, Sandbox, DEADLINE, UNLOAD_SOON};
+use super::sessions::{settled_job, Follower, Sandbox, DEADLINE, UNLOAD_SOON};
 
 #[path = "daemon_mcp_act.rs"]
 mod act;
@@ -40,6 +40,9 @@ mod answer;
 
 #[path = "daemon_mcp_caller.rs"]
 mod caller;
+
+#[path = "daemon_mcp_listen.rs"]
+mod listen;
 
 #[path = "daemon_mcp_native.rs"]
 mod native;
@@ -150,6 +153,30 @@ async fn stopped(host: &McpClient, session: &SessionId) -> Value {
 /// A bash command that blocks until `go` exists in its workspace, then
 /// prints the depth its session runs at.
 const BLOCKED: &str = "while [ ! -e go ]; do sleep 0.02; done; echo \"depth $RHO_SESSION_DEPTH\"";
+
+/// The daemon of `sandbox`, logging each time a prompt waits to try again.
+async fn daemon_logging_waits(sandbox: &Sandbox) -> (std::process::Child, rho_protocol::Client) {
+    let mut daemon = sandbox.rho("tool-call");
+    daemon.env(
+        "RHO_LOG",
+        "info,rho_coding_agent::app::session_control::prompt=debug",
+    );
+    sandbox.spawn_daemon(daemon, &[]).await
+}
+
+/// Waits until a prompt was refused as busy and waits to try again, in a
+/// daemon of [`daemon_logging_waits`].
+async fn waits_to_try_again(sandbox: &Sandbox) {
+    sandbox
+        .poll_until("the daemon to refuse the prompt once", async || {
+            sandbox
+                .isolated
+                .daemon_log()
+                .contains("waiting to send its message again")
+                .then_some(())
+        })
+        .await;
+}
 
 /// A session a person opens in `sandbox`'s workspace outside MCP, over
 /// `person`, a frontend's connection to its daemon, with its first turn
@@ -407,6 +434,74 @@ async fn reading_an_unloaded_session_starts_nothing_of_it() {
                 "mcp 3".to_owned(),
             ],
         ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: `read` finds a session whose row was never written, though the list,
+// which reads only the index, lacks it; and a daemon's start brings the index in
+// line, as after a process was killed while it saved.
+// Owner: session-control lookup of a session no job names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_without_a_row_is_found_by_its_id_and_at_a_start() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let mut saved = Vec::new();
+    for _ in 0..2 {
+        let session = sandbox.new_session(&client).await;
+        sandbox.prompt(&client, &session).await.unwrap();
+        settled_job(&sandbox, &client, &session).await;
+        let folder = sandbox.session_dir(&session).unwrap();
+        saved.push((session, folder));
+    }
+    drop(client);
+    let rho = |args: &[&str]| assert!(sandbox.rho("fixed").args(args).status().unwrap().success());
+    rho(&["daemon", "stop"]);
+    daemon.wait().unwrap();
+    let [(first, first_folder), (second, second_folder)] = &saved[..] else {
+        unreachable!("two were saved");
+    };
+    let index =
+        rusqlite::Connection::open(sandbox.isolated.rho_home().join("sessions/index.sqlite3"))
+            .unwrap();
+    let has_row = |id: &SessionId| {
+        let sql = "select exists(select 1 from sessions where id = ?1)";
+        index
+            .query_row(sql, [id.as_str()], |row| row.get::<_, bool>(0))
+            .unwrap()
+    };
+    let away = |folder: &PathBuf| sandbox.isolated.home.join(folder.file_name().unwrap());
+    for (_, folder) in &saved {
+        std::fs::rename(folder, away(folder)).unwrap();
+    }
+    // Drops both rows. The daemon then drops the job of the one still away.
+    rho(&["sessions", "list", "--all-projects"]);
+    std::fs::rename(away(first_folder), first_folder).unwrap();
+    assert!(!has_row(first) && !has_row(second));
+
+    let client = sandbox.start_daemon("fixed").await;
+    // Nothing lists the sessions.
+    let row = async || has_row(first).then_some(());
+    sandbox
+        .poll_until("the start to write the first row", row)
+        .await;
+    let forgotten = async || {
+        let listed = client.request::<JobList>(&JobListParams::default()).await;
+        let mut jobs = listed.unwrap().jobs.into_iter();
+        jobs.all(|job| job.session.as_ref() != Some(second))
+            .then_some(())
+    };
+    sandbox
+        .poll_until("the second job to be forgotten", forgotten)
+        .await;
+    std::fs::rename(away(second_folder), second_folder).unwrap();
+    let host = stdio_server(&sandbox, "fixed", &[], &[]).await;
+    let read = call(&host, "read", json!({"session": second})).await;
+
+    assert_eq!(
+        read.map(drop),
+        Ok(()),
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
@@ -929,6 +1024,13 @@ async fn http_refuses_what_its_tokens_do_not_allow() {
     )
     .await;
 
+    let outside_project = call(
+        &write,
+        "new",
+        json!({"workspace": sandbox.workspace, "agent": "lead", "projects": [outside], "prompt": "hello"}),
+    )
+    .await;
+    assert_eq!(outside_project, outside_new);
     assert_eq!(
         (statuses, listed, read_only_new, outside_new),
         (

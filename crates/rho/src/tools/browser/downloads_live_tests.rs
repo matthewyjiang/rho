@@ -17,12 +17,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// that would leave the directory.
 const PAGE: &str = r##"<title>start</title><a href="/file" style="position: absolute; left: 0; top: 0; width: 200px; height: 100px">get</a>"##;
 
+/// A frame from another site, which downloads a file that never ends.
+const EMBEDS: &str = r##"<iframe src="http://localhost:PORT/downloads"></iframe>"##;
+const DOWNLOADS: &str = "<script>location = '/hangs'</script>";
+
 /// What each file starts with. The browser starts no download before it has
 /// read enough to tell the type of the file, which a few bytes are not.
 const START: [u8; 1024] = [b'x'; 1024];
 
-/// Serves [`PAGE`], a file at `/file`, at `/slow` one that takes longer than
-/// a call waits for, and at `/hangs` one that never ends.
+/// Serves [`PAGE`], [`EMBEDS`] at `/embeds`, a file at `/file`, at `/slow` one
+/// that takes longer than a call waits for, and at `/hangs` one that never ends.
 async fn serve() -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -37,8 +41,14 @@ async fn serve() -> std::net::SocketAddr {
                     format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\nconnection: close\r\n")
                 };
                 let attachment = "content-disposition: attachment; filename=\"../notes.txt\"";
-                if path == "/" {
-                    let page = format!("{}\r\n{PAGE}", head("text/html", PAGE.len()));
+                let page = match path {
+                    "/" => Some(PAGE.to_owned()),
+                    "/embeds" => Some(EMBEDS.replace("PORT", &address.port().to_string())),
+                    "/downloads" => Some(DOWNLOADS.to_owned()),
+                    _ => None,
+                };
+                if let Some(page) = page {
+                    let page = format!("{}\r\n{page}", head("text/html", page.len()));
                     let _ = stream.write_all(page.as_bytes()).await;
                     return;
                 }
@@ -175,4 +185,50 @@ async fn replies_say_where_downloads_were_saved() {
     );
     SessionTempDir::delete_downloads(&temp_root(), &session).unwrap();
     assert!(!dir.exists());
+}
+
+// Covers: closing a tab cancels what a frame in a process of its own
+// downloads, as for the page itself. Otherwise the file goes on arriving, and
+// keeps the browser open, for a tab that is gone.
+// Owner: browser tools, as a session runs them
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE"]
+async fn closing_a_tab_cancels_the_downloads_of_its_isolated_frames() {
+    use crate::tools::browser::recipient::live_tests::isolating;
+    use crate::tools::browser::tabs::{SessionTabs, CALL_LIMIT};
+    let executable = std::env::var_os("RHO_BROWSER_EXECUTABLE")
+        .expect("needs chrome-headless-shell in RHO_BROWSER_EXECUTABLE");
+    let home = tempfile::tempdir().unwrap();
+    let config = BrowserConfig {
+        executable: Some(isolating(executable.as_ref(), home.path())),
+        ..BrowserConfig::default()
+    };
+    let browsers = Browsers::for_tests(home.path(), config);
+    let session = SessionId::new();
+    let browser = Browsers::session(Some(&browsers), &session).unwrap();
+    let tabs = SessionTabs::new(browser.clone());
+    let site = format!("http://{}", serve().await);
+
+    let mut held = tabs.hold().await.unwrap();
+    let context = std::sync::Arc::clone(&held.context);
+    let open = held.tabs.open(&context).await.unwrap();
+    let id = open.id.clone();
+    open.load(&format!("{site}/embeds")).await.unwrap();
+    let downloads = browser.downloads();
+    let began = async {
+        while !downloads.is_running() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(CALL_LIMIT, began)
+        .await
+        .expect("the frame should start a download");
+    held.tabs.close(&id, downloads).await.unwrap();
+    let told = super::tell(&downloads.take_reports()).unwrap_or_default();
+    drop(held);
+    browsers.close().await;
+
+    assert!(told.contains("its tab was closed"), "{told}");
+    SessionTempDir::delete_downloads(&temp_root(), &session).unwrap();
 }

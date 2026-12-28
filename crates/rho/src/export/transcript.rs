@@ -74,6 +74,11 @@ pub(super) fn write_markdown(
             match block {
                 // Keep source with active markup or unbalanced fences literal.
                 Block::Text(text) if text.contains(['<', '[', '`', '~']) => fenced(out, "", text)?,
+                // Markdown drops an indent, which says that a line goes on
+                // what someone on Discord says.
+                Block::Text(text) if entry.role == Role::User && text.contains("\n  ") => {
+                    fenced(out, "", text)?;
+                }
                 Block::Text(text) => writeln!(out, "{text}\n")?,
                 Block::Notice(text) => fenced(out, "", text)?,
                 Block::Image(attachment) => image(out, attachment)?,

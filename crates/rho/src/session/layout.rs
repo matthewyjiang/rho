@@ -2,7 +2,7 @@ use anyhow::Context as _;
 use std::{
     collections::HashSet,
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -156,6 +156,39 @@ pub(super) fn unit_id(name: &str) -> Option<&str> {
     name.rsplit_once('_').map(|(_, id)| id)
 }
 
+/// The transcripts in workspace directory `dir` of the sessions whose id is
+/// `wanted`, each with its id, whether or not it can be read. Fails when what
+/// is there cannot be told.
+pub(super) fn transcripts_in(
+    dir: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let legacy = is_legacy_transcript(&path);
+        let name = if legacy {
+            path.file_stem()
+        } else {
+            path.file_name()
+        };
+        // By name first, so only a wanted session's own trouble counts.
+        let id = name.and_then(|name| name.to_str()).and_then(unit_id);
+        let Some(id) = id.filter(|id| wanted(id)).map(str::to_owned) else {
+            continue;
+        };
+        let transcript = if legacy {
+            path
+        } else {
+            path.join(SESSION_TRANSCRIPT_FILE_NAME)
+        };
+        if transcript.try_exists()? {
+            found.push((id, transcript));
+        }
+    }
+    Ok(found)
+}
+
 pub(super) fn session_id_from_path(path: &Path) -> Option<String> {
     SessionUnit::from_path(path)?.id()
 }
@@ -288,7 +321,10 @@ pub(super) fn set_private_dir_permissions(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        const PRIVATE: u32 = 0o700;
+        if !has_mode(fs::metadata(path), PRIVATE) {
+            fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE))?;
+        }
     }
     #[cfg(not(unix))]
     {
@@ -301,13 +337,25 @@ pub(super) fn set_private_file_permissions(file: &fs::File) -> anyhow::Result<()
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        const PRIVATE: u32 = 0o600;
+        if !has_mode(file.metadata(), PRIVATE) {
+            file.set_permissions(fs::Permissions::from_mode(PRIVATE))?;
+        }
     }
     #[cfg(not(unix))]
     {
         let _ = file;
     }
     Ok(())
+}
+
+/// Whether a mode need not be set. Setting one waits for the file system's
+/// journal even when it changes nothing, and every list, lookup and save asks
+/// for modes that are right already.
+#[cfg(unix)]
+fn has_mode(metadata: std::io::Result<fs::Metadata>, mode: u32) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.is_ok_and(|metadata| metadata.permissions().mode() & 0o7777 == mode)
 }
 
 pub(super) fn workspace_key(cwd: &Path) -> String {

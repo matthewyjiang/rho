@@ -94,7 +94,7 @@ impl App {
     pub(super) fn jump_to_bottom_line(&self, width: usize) -> Line<'static> {
         let state = self.jump_chip_state();
         let text = self.jump_to_bottom_text(width, state);
-        let binding = self.info.runtime.keybindings.jump_to_bottom.to_string();
+        let binding = self.jump_to_bottom_binding().unwrap_or_default();
         let Some(action) = text.strip_suffix(&binding) else {
             return Line::styled(text, Theme::jump_to_bottom());
         };
@@ -134,6 +134,12 @@ impl App {
         }
     }
 
+    /// The key that goes to the end; `None` while an approval uses it.
+    fn jump_to_bottom_binding(&self) -> Option<String> {
+        let binding = &self.info.runtime.keybindings.jump_to_bottom;
+        (!self.is_approvals_own(binding.key())).then(|| binding.to_string())
+    }
+
     pub(super) fn jump_to_bottom_text(
         &self,
         width: usize,
@@ -141,7 +147,7 @@ impl App {
     ) -> String {
         activity::jump_to_bottom_text(
             width,
-            &self.info.runtime.keybindings.jump_to_bottom.to_string(),
+            self.jump_to_bottom_binding().as_deref(),
             /*alongside_activity*/ self.activity_status().is_some(),
             state,
         )
@@ -153,7 +159,10 @@ impl App {
         terminal: &mut Terminal<B>,
     ) -> Result<bool, B::Error> {
         // Minimal mode leaves scrolling to the terminal's scrollback.
-        if self.input_ui.composer().is_centered_overlay() || self.terminal_owns_scrollback() {
+        if self.input_ui.composer().is_centered_overlay()
+            || self.terminal_owns_scrollback()
+            || self.is_approvals_own(key)
+        {
             return Ok(false);
         }
         // Before paging, which takes PgUp and PgDn with any modifier.
@@ -161,6 +170,12 @@ impl App {
             let size = terminal.size()?;
             let area = ratatui::layout::Rect::new(0, 0, size.width, size.height);
             self.jump_history(area, jump);
+            self.input_ui.clear_paste_burst();
+            self.ctrl_c_streak = 0;
+            return Ok(true);
+        }
+        if self.info.runtime.keybindings.jump_to_bottom.matches(key) {
+            self.scroll_history_to_bottom();
             self.input_ui.clear_paste_burst();
             self.ctrl_c_streak = 0;
             return Ok(true);
@@ -182,12 +197,6 @@ impl App {
                     page
                 };
                 self.scroll_history_lines(&ctx.layout, ctx.settings, delta);
-                self.input_ui.clear_paste_burst();
-                self.ctrl_c_streak = 0;
-                Ok(true)
-            }
-            _ if self.info.runtime.keybindings.jump_to_bottom.matches(key) => {
-                self.scroll_history_to_bottom();
                 self.input_ui.clear_paste_burst();
                 self.ctrl_c_streak = 0;
                 Ok(true)

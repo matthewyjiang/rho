@@ -103,7 +103,9 @@ impl Bots {
     }
 
     fn connection_is(&self, connection: BotConnection) {
-        self.state().live.connection = connection;
+        {
+            self.state().live.connection = connection;
+        }
         self.publish();
     }
 
@@ -126,6 +128,7 @@ impl Bots {
             Event::Ready => {
                 tracing::info!("the bot is connected to Discord");
                 live.connection = BotConnection::Connected;
+                live.refreshing = None;
                 live.servers.clear();
                 live.threads.clear();
                 live.reading.clear();
@@ -135,6 +138,7 @@ impl Bots {
             Event::Resumed => {
                 tracing::info!("the bot is connected to Discord again");
                 live.connection = BotConnection::Connected;
+                live.refreshing = None;
                 // One may have been looked at as the connection was lost.
                 live.changed.extend(with_channels);
                 self.tell_changed();
@@ -151,11 +155,18 @@ impl Bots {
                 if with_channels.any(|with| with == *id) {
                     live.changed.insert(*id);
                 }
-                let known = LiveServer {
-                    name: cleaned(name),
-                    role: server.role_of(discord.account),
-                };
-                live.servers.insert(*id, known);
+                let role = server.role_of(discord.account);
+                live.servers
+                    .entry(*id)
+                    .and_modify(|known| {
+                        known.name = cleaned(name);
+                        known.role = role;
+                    })
+                    .or_insert_with(|| LiveServer {
+                        name: cleaned(name),
+                        role,
+                        avatars: super::backlog::MemberAvatars::new(*id),
+                    });
                 live.learn(&server.threads);
             }
             Event::ServerGone(server) => {
@@ -163,6 +174,9 @@ impl Bots {
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }
+            }
+            Event::ThreadGone(thread) => {
+                live.threads.remove(&thread);
             }
             Event::ServerChanged(server) => {
                 if with_channels.any(|with| with == server) {
@@ -198,11 +212,19 @@ impl Bots {
     pub(super) async fn catch_up(&self, api: &Arc<Api>) -> Result<(), Refused> {
         loop {
             // Taken before it is asked about, so a change meanwhile counts.
-            let Some(server) = self.state().live.changed.pop_first() else {
-                break;
+            let server = {
+                let mut state = self.state();
+                let Some(server) = state.live.changed.pop_first() else {
+                    break;
+                };
+                state.live.refreshing = Some(server);
+                server
             };
-            if let Err(error) = self.look_at(api, server).await {
-                self.state().live.changed.insert(server);
+            let result = self.look_at(api, server).await;
+            let mut state = self.state();
+            state.live.refreshing = None;
+            if let Err(error) = result {
+                state.live.changed.insert(server);
                 return Err(error.into());
             }
         }
@@ -339,21 +361,31 @@ impl State {
         let Ok(discord) = record.discord_mut() else {
             return false;
         };
+        if let Some(added) = discord.channels.get(&channel) {
+            if let Some(server) = live.servers.get_mut(&added.server.id) {
+                server.avatars.remember(&message);
+            }
+        }
         let changed = by_person(&message) && discord.person_wrote(channel);
+        let source = if live.can_read(channel) && thread.is_none() {
+            discord.capture(channel, &message)
+        } else {
+            None
+        };
         // Until its history is asked for, that will have this one too.
         let Some(reading) = live.reading.get_mut(&channel) else {
             return changed;
         };
         match (&mut reading.heard, at) {
             (Some(heard), Some(at)) => {
-                match heard.iter_mut().find(|earlier| at.replaces(earlier)) {
-                    Some(earlier) => *earlier = at,
-                    None => heard.push(at),
+                match heard.iter_mut().find(|(earlier, _)| at.replaces(earlier)) {
+                    Some(earlier) => *earlier = (at, source),
+                    None => heard.push((at, source)),
                 }
             }
             (Some(_), None) => {}
             (None, Some(at)) if !reading.read.contains(&at.message) => {
-                return discord.notice(channel, &at) || changed
+                return discord.notice(channel, &at, source) || changed;
             }
             (None, _) => discord.noticed(channel, message.id),
         }

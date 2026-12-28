@@ -30,7 +30,7 @@ async fn ask(sessions: &Sessions, arguments: Value) -> Result<Value, Option<Erro
 
 // Covers: a linked machine gets, by search or by the anchor of a passage, a
 // session the asked machine's bot, a channel or a subagent had, whatever
-// scope it names and also while that bot is off, as here; a limit this rho doesn't know is dropped, or the call is
+// scope it names; a limit this rho doesn't know is dropped, or the call is
 // passed on to a third machine; and a call given up while the index is first
 // built leaves it unbuilt.
 // Owner: daemon, what a linked machine reads of its history.

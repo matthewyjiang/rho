@@ -98,6 +98,30 @@ async fn a_picture_is_read_while_its_item_is_open() {
     assert!(pictures.has_pending(), "opening it again tries again");
 }
 
+// Covers: a long list keeps its rows beside the tree, and their pictures must
+// still be read.
+// Owner: which files a surface reads
+#[test]
+fn pictures_in_the_rows_of_a_long_list_are_read() {
+    let names: Vec<String> = (0..20).map(|at| format!("{at}.png")).collect();
+    let rows: Vec<String> = names
+        .iter()
+        .map(|name| format!("Image(\"{name}\")"))
+        .collect();
+    let list = format!("root = List([{}])", rows.join(", "));
+    let notation =
+        Express::with_default(Catalog::basic().clone(), vec![Catalog::rho().clone()]).unwrap();
+    let call = ToolCallId::from_string("call").unwrap();
+    let mut store = SurfaceStore::default();
+    store.apply(&call, "s", &notation.compile(&list, "s").unwrap());
+    let tree = store.tree("s").unwrap();
+    assert_eq!(tree.lists.len(), 1, "the list has a search");
+
+    let wanted = wanted("s", &call, &tree, Path::new("/work"));
+    let urls: Vec<String> = wanted.into_iter().map(|wanted| wanted.url).collect();
+    assert_eq!(urls, names);
+}
+
 // Covers: past the limit the newest surface keeps its picture, and the other
 // is read again once there is room.
 // Owner: which files a surface reads

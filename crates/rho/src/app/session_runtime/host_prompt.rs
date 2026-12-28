@@ -48,6 +48,11 @@ pub(super) fn decorate(prompt: Option<&HostPrompt>, snapshot: SessionSnapshot) -
 }
 
 impl super::SessionRuntime {
+    /// What the session's agent saw of files.
+    pub(crate) fn seen_files(&self) -> &rho_tools::SeenFiles {
+        self.built.tools.seen_files()
+    }
+
     /// Gives the session's model `prompt` as its host's instructions, in
     /// place of any it had, from its next model request, and saves the
     /// session with them. A failure to build the prompt leaves the session
@@ -101,7 +106,7 @@ impl super::SessionRuntime {
         self.built
             .prompt
             .adopt(next, &self.built.diagnostics, self.built.tools.advisor());
-        self.report_ignored_model_prompts();
+        self.report_prompt_problems();
         self.build.launch.host_prompt = Some(prompt);
         self.save_state()
             .context("gave the session the system prompt, but could not save it")

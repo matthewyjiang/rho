@@ -32,7 +32,7 @@
 //! prompts or closes the session, so a cancel that arrives while a prompt
 //! is still starting cancels its run once it exists.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use rho_providers::model::models_dev;
 
@@ -76,6 +76,7 @@ mod prompt_gate;
 mod prompt_turn;
 mod providers;
 mod pump;
+mod ran_on;
 mod saved_settings;
 mod session_tools;
 mod settings;
@@ -89,6 +90,7 @@ mod title;
 mod tool_sources;
 mod tree;
 mod turn;
+mod turn_anchor;
 mod workflow;
 mod workspace_rewind;
 
@@ -246,8 +248,8 @@ pub(crate) struct SessionRuntime {
     opening_notices: Vec<String>,
     /// A card the next turn shows the person, for the same reason.
     opening_card: Option<Box<NotificationRow>>,
-    /// The problems with other models' prompt files already reported.
-    reported_model_prompts: Vec<crate::prompt::model_prompts::ModelPromptProblem>,
+    /// What [`Self::report_prompt_problems`] already reported.
+    reported_prompt_problems: Vec<String>,
     /// Child notice binding kept between prompts, since children outlive them.
     held_notices: Option<HeldNotices>,
     /// Where the questions of the session's subagents go when the host
@@ -317,7 +319,7 @@ impl SessionRuntime {
             unsaved_compaction: false,
             opening_notices: Vec::new(),
             opening_card: None,
-            reported_model_prompts: Vec::new(),
+            reported_prompt_problems: Vec::new(),
             held_notices: None,
             child_questions: None,
             settings,
@@ -325,25 +327,35 @@ impl SessionRuntime {
             started_sessions: started_sessions::SharedChoice::default(),
             checkpoints_paused: false,
         };
-        runtime.report_ignored_model_prompts();
+        runtime.report_prompt_problems();
         runtime
     }
 
-    /// Tells the person, with the next turn, which other models' prompt files
-    /// the prompt just installed ignored, each problem once a session. A
-    /// subagent only logs them, not to repeat its parent's: a parent that
-    /// never reads the folder, as one on another runtime, tells nobody, but
+    /// Tells the person, with the next turn, which files the session's prompt
+    /// lacks: the other models' prompt files it ignored and the AGENTS.md
+    /// files that could not be read, each problem once a session. A subagent
+    /// only logs them, not to repeat its parent's: a parent that never reads
+    /// the model prompts, as one on another runtime, tells nobody, but
     /// `rho doctor` lists them all the same.
-    fn report_ignored_model_prompts(&mut self) {
-        for problem in std::mem::take(&mut self.built.prompt.ignored) {
-            if self.reported_model_prompts.contains(&problem) {
+    fn report_prompt_problems(&mut self) {
+        let ignored = std::mem::take(&mut self.built.prompt.ignored)
+            .into_iter()
+            .map(|problem| format!("ignored {problem}"));
+        let unread = self
+            .built
+            .prompt_template
+            .iter()
+            .flat_map(|template| template.unread_instructions())
+            .map(ToString::to_string);
+        for problem in ignored.chain(unread) {
+            if self.reported_prompt_problems.contains(&problem) {
                 continue;
             }
-            tracing::warn!("ignored {problem}");
+            tracing::warn!("{problem}");
             if self.build.run.role.parent().is_none() {
-                self.opening_notices.push(format!("ignored {problem}"));
+                self.opening_notices.push(problem.clone());
             }
-            self.reported_model_prompts.push(problem);
+            self.reported_prompt_problems.push(problem);
         }
     }
 
@@ -357,6 +369,16 @@ impl SessionRuntime {
                 inbox.begin_lead_delivery();
             }
         }
+    }
+
+    /// Whether this session runs the built-in lead, not a namesake.
+    pub(in crate::app) fn builtin_lead(&self) -> bool {
+        // Reopening can restore a saved custom prompt under today's catalog
+        // origin. Check the effective binding, not just the catalog entry.
+        self.agent.builtin_lead()
+            && crate::agent::builtin_definition(crate::agent::LEAD_AGENT_ID).is_some_and(
+                |builtin| self.agent.definition().fingerprint() == builtin.fingerprint(),
+            )
     }
 
     /// The id of the agent the session runs as now, which an `/agent:`
@@ -383,6 +405,18 @@ impl SessionRuntime {
         &self.build.launch.config_path
     }
 
+    /// The names of the MCP servers the session's client brought, which may
+    /// replace the user's of the same name.
+    pub(crate) fn host_mcp_servers(&self) -> BTreeSet<String> {
+        let invalid = self.host_mcp.invalid_servers.iter();
+        self.host_mcp
+            .servers
+            .keys()
+            .chain(invalid.map(|server| &server.identity))
+            .cloned()
+            .collect()
+    }
+
     /// The context window the session's current model is configured with,
     /// when its catalog entry knows one.
     pub(crate) fn configured_context_window(&self) -> Option<u64> {
@@ -399,6 +433,11 @@ impl SessionRuntime {
     /// granted.
     pub(crate) fn project_trust(&self) -> crate::workspace::ProjectTrusts {
         self.build.host.environment.project_trust()
+    }
+
+    /// Who is told what hooks the session misses.
+    pub(crate) fn hooks_watch(&self) -> &crate::hooks::Watch {
+        self.build.host.environment.watch()
     }
 
     /// The root the session's tools resolve paths against: the workspace
@@ -517,6 +556,11 @@ impl SessionRuntime {
     /// (see [`BackgroundWait::of`]).
     pub(crate) fn background_wait(&self) -> BackgroundWait {
         BackgroundWait::of(self.build.host.children, self.build.host.idle_turns)
+    }
+
+    /// The work an earlier daemon's end took from the session.
+    pub(crate) fn lost_work(&self) -> Option<&crate::app::lost_work::LostInbox> {
+        self.build.host.lost_work.as_ref()
     }
 
     /// Where notices of the sessions this one started through session

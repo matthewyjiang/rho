@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -8,7 +8,8 @@ use super::{
     WorkLeft,
 };
 use crate::app::daemon_host::jobs::{
-    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, TurnEnd, TurnRecord,
+    Admission, JobEvent, JobId, JobRecord, JobState, JobStore, Presence, Removed, RemovedInFolder,
+    RemovedWorktree, TurnEnd, TurnRecord,
 };
 use crate::app::mesh::addressed::Addressed;
 
@@ -188,6 +189,8 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
         Turn(TurnEnd),
         /// The stop closes the registry with the turn still under way.
         Closed,
+        /// It closes, then a stop is asked for.
+        ClosedThenStop,
     }
     // A session job running a turn that `began`, or has yet to save its
     // prompt, and `continues` after a restart, as its record says.
@@ -224,7 +227,7 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
     type Job<'a> = &'a dyn Fn(&rho_sdk::SessionId) -> JobRecord;
     // Name, job, the endings asked for in order, how the turn ends, and
     // whether the next start continues it.
-    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 10] = [
+    let cases: [(&str, Job<'_>, &[Ending], Ends, bool); 11] = [
         (
             "dead daemon",
             &running_session,
@@ -253,6 +256,13 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
             &running_session,
             &[Restart, Stop],
             interrupted(),
+            false,
+        ),
+        (
+            "restart, then stop once it interrupted the turn",
+            &running_session,
+            &[Restart],
+            Ends::ClosedThenStop,
             false,
         ),
         (
@@ -318,6 +328,11 @@ fn only_a_restart_marks_the_turns_it_interrupts_to_continue() {
                     .unwrap();
             }
             Ends::Closed => stopping(&store, job, endings).close(),
+            Ends::ClosedThenStop => {
+                let registry = stopping(&store, job, endings);
+                registry.close();
+                registry.stopping_for(Stop);
+            }
         }
 
         let next_start = JobRegistry::open(store.clone()).take_restart_interrupted();
@@ -442,6 +457,65 @@ fn a_session_reopens_on_its_latest_job_unless_one_writes_it() {
         }
         assert_eq!(registry.session_job(&session), expected, "{name}");
     }
+}
+
+// Covers: a session list keeps the sessions whose worktree a reopen adds
+// back, one worktree or a folder of them, by the workspace they are saved in,
+// which may be below the worktree; not one whose worktree is on disk or was
+// removed by hand, nor one whose removal only an older job recorded.
+// Owner: daemon job registry, pruned worktrees.
+#[test]
+fn pruned_worktrees_are_those_a_reopen_adds_back() {
+    let job = |session: &rho_sdk::SessionId, created_at, removed| {
+        let mut record = JobRecord {
+            created_at,
+            worktree: Some(rho_protocol::SessionWorktree {
+                branch: "own".to_owned(),
+                path: "/worktrees/shop".into(),
+                origin: "/shop".into(),
+            }),
+            ..JobRecord::new_session(
+                JobId::generate(),
+                PathBuf::from("/worktrees/shop/api"),
+                session.clone(),
+            )
+        };
+        record.set_removed_worktree(removed);
+        record
+    };
+    let single = Removed::Worktree(RemovedWorktree {
+        commit: "abc".to_owned(),
+        branch: None,
+        git_dir: None,
+    });
+    let folder = Removed::Folder(vec![RemovedInFolder {
+        place: "api".into(),
+        git_dir: "/shop/api/.git".into(),
+        commit: "abc".to_owned(),
+        branch: None,
+    }]);
+    let [one, several, on_disk, moved_on] = std::array::from_fn(|_| rho_sdk::SessionId::new());
+    let home = TempDir::new().unwrap();
+    let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
+    for record in [
+        job(&one, 1, None),
+        job(&one, 2, Some(single.clone())),
+        job(&several, 1, Some(folder)),
+        job(&on_disk, 1, None),
+        job(&moved_on, 1, Some(single)),
+        job(&moved_on, 2, None),
+    ] {
+        registry.register(record).unwrap();
+    }
+
+    let workspace = PathBuf::from("/worktrees/shop/api");
+    assert_eq!(
+        registry.pruned_worktrees(),
+        HashMap::from([
+            (one.to_string(), workspace.clone()),
+            (several.to_string(), workspace),
+        ])
+    );
 }
 
 // Covers: a session job's record holds the grant of its turn under way, each
@@ -940,8 +1014,51 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
     }
     let registry = JobRegistry::open(store.clone());
 
-    registry.forget_session(&deleted);
+    registry.forget_session(&deleted).unwrap();
 
     assert_eq!(states(registry.list()), stay);
     assert_eq!(states(store.load().unwrap()), stay);
+}
+
+// Covers: the record of a deleted session kept for its worktree holds none of
+// the session's text, on disk too, but keeps the worktree and the limit.
+// Owner: daemon job registry.
+#[test]
+fn a_deleted_sessions_kept_job_holds_no_text() {
+    let home = TempDir::new().unwrap();
+    let store = JobStore::open(home.path()).unwrap();
+    let worktree = TempDir::new().unwrap();
+    let id = rho_sdk::SessionId::new();
+    let kept = JobRecord {
+        worktree: Some(rho_protocol::SessionWorktree {
+            path: worktree.path().to_owned(),
+            branch: "rho/worker".into(),
+            origin: PathBuf::from("/work"),
+        }),
+        grant_limit: Some(crate::caller_context::CallerContext::ROOT),
+        ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id.clone())
+    };
+    let starter = Addressed::Here(rho_sdk::SessionId::new());
+    store
+        .write(&JobRecord {
+            title: Some("needle".into()),
+            turn: Some(TurnRecord {
+                starter: Some(starter.clone()),
+                ..TurnRecord::starting(None)
+            }),
+            state: JobState::Ended(TurnEnd::Failed("needle".into())),
+            ..kept.clone()
+        })
+        .unwrap();
+    let registry = JobRegistry::open(store.clone());
+
+    registry.forget_session(&id).unwrap();
+
+    let expected = JobRecord {
+        presence: Presence::Deleted,
+        state: JobState::Ended(TurnEnd::Failed(String::new())),
+        ..kept
+    };
+    assert_eq!(store.load().unwrap(), [expected]);
+    assert!(registry.untold_ends(&starter, |_| false).is_empty());
 }

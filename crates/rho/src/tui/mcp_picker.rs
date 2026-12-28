@@ -1,27 +1,37 @@
 //! `/mcp` inventory picker for the daemon session's MCP inventory.
 
-use rho_protocol::{SessionMcpInventory, SessionMcpMode, SessionMcpServer, SessionMcpStatus};
+use std::sync::Arc;
 
-use super::{
-    picker::OverlayChrome, PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
+use rho_protocol::{
+    SessionMcpInventoryAnswer, SessionMcpMode, SessionMcpServerAnswer, SessionMcpStatus,
 };
 
-pub(super) fn picker(inventory: &SessionMcpInventory) -> UiPicker {
+use super::{
+    mcp_marks::{self, McpPage, McpServers},
+    picker::OverlayChrome,
+    PickerBadge, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
+};
+
+pub(super) fn picker(servers: &Arc<McpServers>) -> UiPicker {
+    let inventory = &servers.inventory;
     let mut items = Vec::with_capacity(inventory.servers.len().saturating_add(1));
     items.push(mode_item(inventory));
     items.extend(inventory.servers.iter().map(server_item));
-    inventory_picker(items)
+    inventory_picker(items, McpPage::Servers(Arc::clone(servers)))
 }
 
 pub(super) fn loading() -> UiPicker {
-    inventory_picker(vec![PickerItem::new(
-        "Loading session inventory…".into(),
-        "loading".into(),
-    )])
+    inventory_picker(
+        vec![PickerItem::new(
+            "Loading session inventory…".into(),
+            String::new(),
+        )],
+        McpPage::Loading,
+    )
 }
 
-fn inventory_picker(items: Vec<PickerItem>) -> UiPicker {
-    UiPicker::view_mcp("MCP servers", items)
+fn inventory_picker(items: Vec<PickerItem>, page: McpPage) -> UiPicker {
+    UiPicker::mcp("MCP servers", items, page)
         .with_layout(PickerLayout::Overlay)
         .with_badge_placement(super::PickerBadgePlacement::Detail)
         .with_overlay_chrome(OverlayChrome {
@@ -32,24 +42,24 @@ fn inventory_picker(items: Vec<PickerItem>) -> UiPicker {
         .with_confirm_verb("close")
 }
 
-fn mode_item(inventory: &SessionMcpInventory) -> PickerItem {
+fn mode_item(inventory: &SessionMcpInventoryAnswer) -> PickerItem {
     let config = crate::paths::display(&inventory.config_path);
     let connected = inventory
         .servers
         .iter()
-        .filter(|server| server.status == SessionMcpStatus::Connected)
+        .filter(|server| server.server.status == SessionMcpStatus::Connected)
         .count();
     let connecting = inventory
         .servers
         .iter()
-        .filter(|server| server.status == SessionMcpStatus::Connecting)
+        .filter(|server| server.server.status == SessionMcpStatus::Connecting)
         .count();
     let problems = inventory
         .servers
         .iter()
         .filter(|server| {
             !matches!(
-                server.status,
+                server.server.status,
                 SessionMcpStatus::Connected
                     | SessionMcpStatus::Connecting
                     | SessionMcpStatus::Disabled
@@ -60,10 +70,10 @@ fn mode_item(inventory: &SessionMcpInventory) -> PickerItem {
     let enabled = inventory
         .servers
         .iter()
-        .filter(|server| server.enabled)
+        .filter(|server| server.server.enabled)
         .count();
     let exported_tools = inventory.servers.iter().fold(0_u64, |total, server| {
-        total.saturating_add(server.tool_count)
+        total.saturating_add(server.server.tool_count)
     });
     let (status, healthy, detail) = if inventory.servers.is_empty() {
         (
@@ -108,11 +118,12 @@ fn mode_item(inventory: &SessionMcpInventory) -> PickerItem {
                 PickerBadgeTone::Warning
             },
         }),
-        ..PickerItem::new("Session".into(), "session".into())
+        ..PickerItem::new("Session".into(), String::new())
     }
 }
 
-fn server_item(server: &SessionMcpServer) -> PickerItem {
+fn server_item(answer: &SessionMcpServerAnswer) -> PickerItem {
+    let server = &answer.server;
     let (status, tone) = match server.status {
         SessionMcpStatus::Connected => ("connected", PickerBadgeTone::Healthy),
         SessionMcpStatus::Connecting => ("connecting", PickerBadgeTone::Internal),
@@ -125,11 +136,13 @@ fn server_item(server: &SessionMcpServer) -> PickerItem {
         SessionMcpStatus::NeedsLogin => ("needs sign-in", PickerBadgeTone::Warning),
         _ => ("unknown", PickerBadgeTone::Warning),
     };
+    let tools = mcp_marks::summary(answer);
     PickerItem {
         section: Some("SERVERS".into()),
+        selection_verb: tools.is_some().then_some("tools"),
         detail: Some(server.detail.clone().into()),
         badge: Some(PickerBadge {
-            text: status.into(),
+            text: tools.map_or_else(|| status.to_owned(), |tools| format!("{status} · {tools}")),
             tone,
         }),
         ..PickerItem::new(server.identity.clone(), server.identity.clone())

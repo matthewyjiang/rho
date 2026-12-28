@@ -10,7 +10,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -95,9 +94,7 @@ exec {rho} __acp-fixture-agent --script {script} --journal {journal}
             journal = quote(&paths.journal_path),
             prelude = self.prelude,
         );
-        fs::write(&paths.program, shim).expect("write fake ACP agent");
-        fs::set_permissions(&paths.program, fs::Permissions::from_mode(0o755))
-            .expect("chmod fake ACP agent");
+        rho_tui_pty::write_program(&paths.program, &shim);
         paths
     }
 }

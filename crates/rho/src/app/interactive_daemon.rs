@@ -159,7 +159,8 @@ pub(super) async fn open(
             .into_iter()
             .flatten(),
             std::sync::Arc::clone(&config_file),
-        ),
+        )
+        .naming_auth(auth_flags_named(config, &config_file, auth.is_some())),
         config_file,
         capabilities: bound.rho_capabilities().cloned().map(std::sync::Arc::new),
     };
@@ -194,7 +195,7 @@ pub(super) async fn open(
         StartupSession::ById(prefix) => {
             resumed(Session::resolve_target(cwd, prefix)?, agent, bound)?
         }
-        StartupSession::BotChat => super::super::bot_cli::open_chat().await?,
+        StartupSession::BotChat(id) => super::super::bot_cli::open_chat(*id).await?,
         StartupSession::Latest(target) => resumed(target.clone(), agent, bound)?,
     };
     tui::DaemonSession::open(launch, id, tui::InitialSettings::Required(changes)).await
@@ -234,3 +235,16 @@ fn resumed(
     }
     Ok(rho_protocol::SessionId::new(session.id))
 }
+
+/// The auth the launch's flags named, which `config` settled on: by `--auth`,
+/// or by a retired provider name such as `xai-oauth`, which chooses one that
+/// `file`, `config.toml`, does not.
+fn auth_flags_named(config: &Config, file: &Config, auth_flag: bool) -> Option<String> {
+    let chosen = config.conversation_model.as_ref()?;
+    let named = config.named_auth(&chosen.provider)?;
+    (auth_flag || file.named_auth(&chosen.provider) != Some(named)).then(|| named.to_owned())
+}
+
+#[cfg(test)]
+#[path = "interactive_daemon_tests.rs"]
+mod tests;

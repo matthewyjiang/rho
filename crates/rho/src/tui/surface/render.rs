@@ -1,6 +1,8 @@
 //! Draws a surface as transcript lines: a function of its tree, where the
 //! keyboard is, and the width.
 
+use std::cell::Cell;
+
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},
@@ -13,6 +15,7 @@ mod icons;
 mod ink;
 mod layout;
 mod media;
+mod search;
 mod tabs;
 
 pub(super) use icons::icon_glyph;
@@ -41,10 +44,13 @@ pub(super) const MAX_WIDTH: usize = 80;
 
 /// A block carries the rows to keep visible with its keyboard stop, and the
 /// cells of its lines that its pictures are drawn over.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::tui) struct Block {
     pub(in crate::tui) lines: Vec<Line<'static>>,
     pub(super) focus: Option<std::ops::Range<usize>>,
+    /// The control and rows of each part drawn that opens: sections, tabs
+    /// and modals, with what they opened to.
+    pub(super) sections: Vec<(usize, std::ops::Range<usize>)>,
     pub(in crate::tui) pictures: Vec<RenderedImagePlacement>,
 }
 
@@ -61,6 +67,7 @@ pub(in crate::tui) fn surface_layout(
     let margin = if width < MIN_FRAMED { 0 } else { MARGIN };
     let painter = Painter {
         inside_card: false,
+        row: None,
         margin,
         picture_rows: (usize::from(max_image_height) * 2 / 3).max(1),
         view,
@@ -111,6 +118,9 @@ struct Painter<'a> {
     view: &'a SurfaceView,
     /// The control the keyboard is on.
     focused: Option<usize>,
+    /// The stop of a long list's row that has the keyboard and no control: the
+    /// first line drawn of it takes the marker.
+    row: Option<&'a Cell<Option<usize>>>,
 }
 
 impl Painter<'_> {
@@ -167,6 +177,10 @@ impl Painter<'_> {
                 span.style = ink::sent(span.style);
             }
         }
+        let focus = match self.row {
+            Some(row) if !lines.is_empty() => row.take().or(focus),
+            _ => focus,
+        };
         for (i, line) in lines.iter_mut().enumerate() {
             line.spans.insert(0, self.marker(focus.filter(|_| i == at)));
         }
@@ -200,6 +214,9 @@ impl Painter<'_> {
                     Control::Collapsible { open: true } => "Tab move  Enter collapse  Esc leave",
                     Control::Collapsible { open: false } => "Tab move  Enter expand  Esc leave",
                     Control::Button(Button::Sent | Button::Locked) => SENT_KEYS,
+                    Control::Search if self.searching(*index) => "Tab move  Esc clear",
+                    Control::Search => "Type to search  Tab move  Esc leave",
+                    Control::Row => "Tab move  Esc leave",
                     Control::Button(_)
                     | Control::Modal
                     | Control::CheckBox { .. }
@@ -207,6 +224,12 @@ impl Painter<'_> {
                 })
             }
         }
+    }
+
+    /// Whether something is typed in the search that `stop` is.
+    fn searching(&self, stop: usize) -> bool {
+        let mut lists = self.view.tree.lists.iter().zip(&self.view.searches);
+        lists.any(|(list, shown)| list.focus == stop && !shown.text.is_empty())
     }
 
     fn text(&self, text: &str, role: TextRole, width: usize) -> Vec<Line<'static>> {
@@ -291,6 +314,10 @@ impl Painter<'_> {
             Node::Column { children, align } => {
                 return self.column(children, outer, *align, Titled::No)
             }
+            Node::LongList(index) => {
+                let (list, shown) = (&self.view.tree.lists[*index], &self.view.searches[*index]);
+                return self.long_list(list, shown, outer);
+            }
             Node::Card(content) => return self.group(content, outer),
             Node::Tabs {
                 focus,
@@ -303,6 +330,7 @@ impl Painter<'_> {
                 if let Some(body) = body {
                     tabs.append(self.block(body, outer));
                 }
+                tabs.sections.push((*focus, 0..tabs.lines.len()));
                 return tabs;
             }
             Node::Modal {
@@ -323,6 +351,7 @@ impl Painter<'_> {
                     let inside = Painter { margin: 0, ..*self };
                     modal.append(inside.card(content, width).indented(self.gutter()));
                 }
+                modal.sections.push((*focus, 0..modal.lines.len()));
                 return modal;
             }
             Node::Collapsible { .. } => {

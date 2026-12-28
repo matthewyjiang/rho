@@ -9,23 +9,35 @@ use std::{
 };
 
 use rho_protocol as wire;
-use rho_sdk::provider::ModelProvider;
+use rho_sdk::{
+    model::{ContentBlock as SavedBlock, Message},
+    provider::ModelProvider,
+    SessionId,
+};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::{
-    background::SessionBackground, open::OpenedSession, LoadedSession, Owner, SavedOpening,
-    Sessions,
+    acp_turns::{settings::tests::claude_code, AcpTurns},
+    background::SessionBackground,
+    engine::Engine,
+    open::OpenedSession,
+    LoadedSession, Owner, SavedOpening, Sessions,
 };
 use crate::{
     app::{
-        daemon_host::jobs::{JobId, JobRecord, TurnRecord},
+        daemon_host::{
+            jobs::{Admission, JobId, JobRecord, TurnRecord},
+            wire::session_to_wire,
+        },
         session_runtime::{
             idle_woken_runtime_on, reporting_runtime_on, unattended_runtime_on,
             unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
+    caller_context::{Access, CallerContext, Scope, Workspaces},
     config::Config,
+    session::{SessionOrigin, SessionProvenance},
     session_environment::SessionEnvironment,
 };
 
@@ -53,6 +65,16 @@ pub(super) fn isolated_delete_home() -> Option<PathBuf> {
     None
 }
 
+/// A folder named as a Rho home names the one its sessions are in, so the
+/// sessions [`load`] saves in it are found in `home`.
+pub(super) fn sessions_folder(home: &Path) -> TempDir {
+    tempfile::Builder::new()
+        .prefix("sessions")
+        .rand_bytes(0)
+        .tempdir_in(home)
+        .unwrap()
+}
+
 /// How a test session is loaded.
 #[derive(Clone, Copy)]
 pub(super) enum Load {
@@ -77,6 +99,9 @@ pub(super) enum Load {
     Unsaved,
     /// As [`Self::Saved`], a session that reports to a starter not loaded.
     Reporting,
+    /// As [`Self::Reporting`], in a worktree of its own as
+    /// [`Self::WakingInOwnWorktree`] is.
+    ReportingInOwnWorktree,
     /// As [`Self::Reporting`], with a question of its own open, its answer
     /// still to come.
     Asking,
@@ -189,11 +214,82 @@ pub(super) async fn load_started(
     insert(sessions, session)
 }
 
+/// A saved session loaded in `sessions` as [`load`] loads it, whose turns
+/// wait for a slot in the daemon-wide budget.
+pub(super) async fn load_budgeted(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession> {
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) =
+        opened_unadded(sessions, root, Load::Saved, provider, /*parent*/ None).await;
+    let job = record.id.clone();
+    let record = JobRecord {
+        admission: Admission::SharedBudget,
+        ..record
+    };
+    sessions.jobs.register(record).unwrap();
+    insert(sessions, recorded(sessions, &job, opened))
+}
+
+/// A session another runtime's agent, which is not installed here, runs.
+pub(super) async fn agent_session(sessions: &Sessions, root: &TempDir) -> Arc<LoadedSession> {
+    let id = SessionId::new();
+    let provenance = SessionProvenance {
+        origin: SessionOrigin::Daemon,
+        parent: None,
+        started_by: None,
+    };
+    let workspace = root.path().to_owned();
+    let agent = claude_code(root.path());
+    let turns = AcpTurns::create(id.clone(), workspace, agent, provenance).unwrap();
+    let provider = Arc::new(HangUntilCancel);
+    let (record, opened) =
+        opened_unadded(sessions, root, Load::Saved, provider, /*parent*/ None).await;
+    let job = record.id.clone();
+    let record = JobRecord {
+        admission: Admission::SharedBudget,
+        ..JobRecord::new_session(job.clone(), record.workspace, id)
+    };
+    sessions.jobs.register(record).unwrap();
+    let opened = OpenedSession {
+        engine: Engine::Acp(Box::new(turns)),
+        ..opened
+    };
+    insert(sessions, recorded(sessions, &job, opened))
+}
+
+/// How many messages in `session`'s file say `said`.
+pub(super) async fn saved(session: &LoadedSession, said: &str) -> usize {
+    let engine = session.engine.lock().await;
+    let history = match engine.as_ref().unwrap() {
+        Engine::Rho(runtime) => runtime.saved_file().unwrap().active_display_history(),
+        Engine::Acp(turns) => turns.file().active_display_history(),
+    };
+    let says = |block: &SavedBlock| matches!(block, SavedBlock::Text(text) if text == said);
+    history
+        .unwrap()
+        .into_iter()
+        .filter(|row| matches!(&row.message, Message::User(blocks) if blocks.iter().any(says)))
+        .count()
+}
+
 /// A session that takes daemon turns, as [`load`] loads one, opened but not
 /// yet added, so a test can record what waits for its id before it loads.
 pub(super) async fn opened_waking(sessions: &Sessions, root: &TempDir) -> LoadedSession {
     let provider = Arc::new(HangUntilCancel);
     opened(sessions, root, Load::Waking, provider, /*parent*/ None).await
+}
+
+/// A session as [`load`] loads one [`Load::Unsaved`], opened but not yet
+/// added.
+pub(super) async fn opened_unsaved(sessions: &Sessions, root: &TempDir) -> LoadedSession {
+    let provider = Arc::new(HangUntilCancel);
+    opened(
+        sessions,
+        root,
+        Load::Unsaved,
+        provider,
+        /*parent*/ None,
+    )
+    .await
 }
 
 /// A session loaded in `sessions` as [`load`] loads one, which works in
@@ -232,7 +328,7 @@ pub(super) fn insert(sessions: &Sessions, session: LoadedSession) -> Arc<LoadedS
     session
 }
 
-async fn opened(
+pub(super) async fn opened(
     sessions: &Sessions,
     root: &TempDir,
     load: Load,
@@ -259,6 +355,7 @@ async fn opened(
         | Load::InOwnWorktree
         | Load::Unsaved
         | Load::Reporting
+        | Load::ReportingInOwnWorktree
         | Load::Asking => {}
     }
     recorded(sessions, &job, opened)
@@ -267,8 +364,8 @@ async fn opened(
 /// `opened` as a loaded session of `sessions` on `job`, which its registry
 /// already records, and which keeps what it opened with, as the daemon's
 /// `add` has it.
-fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
-    let session = LoadedSession::new(
+pub(super) fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSession {
+    let mut session = LoadedSession::new(
         &sessions.jobs.get(job).unwrap(),
         Arc::clone(&sessions.jobs),
         opened,
@@ -276,6 +373,7 @@ fn recorded(sessions: &Sessions, job: &JobId, opened: OpenedSession) -> LoadedSe
         &sessions.wakes,
         &sessions.settings,
     );
+    session.queue = sessions.queues.of(&session.id, session.persistence);
     sessions.jobs.set_opening(job, SavedOpening::of(&session));
     session
 }
@@ -305,7 +403,9 @@ pub(super) async fn opened_unadded(
             idle_woken_runtime_on(root.path(), &config, sdk, provider, inbox).await
         }
         Load::Unsaved => unsaved_unattended_runtime_on(root.path(), &config, sdk, provider).await,
-        Load::Reporting => reporting_runtime_on(root.path(), &config, sdk, provider).await,
+        Load::Reporting | Load::ReportingInOwnWorktree => {
+            reporting_runtime_on(root.path(), &config, sdk, provider).await
+        }
         Load::Asking => {
             let runtime = reporting_runtime_on(root.path(), &config, sdk, provider).await;
             let questions = runtime
@@ -327,6 +427,7 @@ pub(super) async fn opened_unadded(
         | Load::Busy
         | Load::Unsaved
         | Load::Reporting
+        | Load::ReportingInOwnWorktree
         | Load::Asking => wire::IdleWake::Never,
     };
     let mut record = JobRecord {
@@ -334,7 +435,7 @@ pub(super) async fn opened_unadded(
         ..JobRecord::new_session(JobId::generate(), PathBuf::from("/work"), id)
     };
     match load {
-        Load::WakingInOwnWorktree | Load::InOwnWorktree => {
+        Load::WakingInOwnWorktree | Load::InOwnWorktree | Load::ReportingInOwnWorktree => {
             record.worktree = Some(wire::SessionWorktree {
                 branch: "feature".into(),
                 path: root.path().to_owned(),
@@ -448,6 +549,21 @@ pub(super) fn prompts_shown(session: &LoadedSession) -> usize {
         .count()
 }
 
+/// The prompts clients of `session` were shown, in order.
+pub(super) fn shown(session: &LoadedSession) -> Vec<String> {
+    let events = session.feed.buffered_for_tests().into_iter();
+    events
+        .filter_map(|event| match event {
+            wire::SessionEvent::UserMessage { content, .. } => content.into_iter().next(),
+            _ => None,
+        })
+        .filter_map(|block| match block {
+            wire::ContentBlock::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every file under `dir` by its path there, with what it holds, or where
 /// a symlink leads; `.git` folders of repositories inside it too.
 pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -469,4 +585,35 @@ pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     files
+}
+
+/// Prompts `to` as session `from`'s `sessions` tool does: under a grant one
+/// level down, naming `from`. Returns once the turn began; the provider
+/// never answers, so it runs on.
+pub(super) async fn prompt_from(sessions: &Sessions, from: &LoadedSession, to: &LoadedSession) {
+    let grant = CallerContext {
+        depth: 1,
+        scope: Scope {
+            access: Access::Write,
+            workspaces: Workspaces::Any,
+            origin: None,
+            max_mode: None,
+        },
+    };
+    let mut query = wire::SessionPromptQuery::from(wire::SessionPromptParams {
+        author: wire::PromptAuthor::Person,
+        session: session_to_wire(to.id.clone()),
+        content: vec![wire::ContentBlock::Text {
+            text: "hello".into(),
+        }],
+        timeout_ms: None,
+        environment: std::iter::empty::<(String, String)>().collect(),
+        idempotency_key: None,
+        grant: Some(grant.into()),
+    });
+    query.from = Some(session_to_wire(from.id.clone()));
+    timeout(TEST_BUDGET, sessions.prompt(query))
+        .await
+        .expect("the daemon answers the prompt")
+        .expect("the prompt starts a turn");
 }

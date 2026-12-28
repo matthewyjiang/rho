@@ -7,9 +7,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{ConfigGet, ConfigSet, SessionAttach, SessionDetach, SessionNew},
-    Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, ModelSelection,
-    SessionAttachParams, SessionDetachParams, SessionNewParams, SessionSetup, SettingChange,
-    SettingKey, SettingValue,
+    Client, ConfigGetParams, ConfigLayer, ConfigNamespace, ConfigSetParams, ModelRef,
+    ModelSelection, SessionAttachParams, SessionDetachParams, SessionNewParams, SessionSetup,
+    SettingChange, SettingKey, SettingValue, SetupModel,
 };
 use rho_providers::{
     credentials::{save_xai_tokens, CredentialStore, FileCredentialStore, XaiTokens},
@@ -32,14 +32,22 @@ fn config(provider: &str, auth: Option<&str>) -> String {
     )
 }
 
-/// The auth profile a session `client` opens now reports.
-async fn new_session_auth(sandbox: &Sandbox, client: &Client) -> String {
+/// The auth profile a session `client` opens now reports, on the model of
+/// its setup, `asked`, if any, which names no auth.
+async fn new_session_auth(sandbox: &Sandbox, client: &Client, asked: Option<&str>) -> String {
+    let mut setup = SessionSetup::default();
+    if let Some(model) = asked {
+        setup.model = Some(SetupModel::new(ModelRef {
+            provider: "xai".into(),
+            model: model.into(),
+        }));
+    }
     client
         .request::<SessionNew>(&SessionNewParams {
             cwd: sandbox.workspace.clone(),
             environment: sandbox.client_environment(),
             agent: None,
-            setup: SessionSetup::default(),
+            setup,
             parent: None,
             grant: None,
             worktree: false,
@@ -80,33 +88,39 @@ fn sandbox(config: &str, signed_in: &[&str]) -> Sandbox {
 
 // Covers: the auth profile a new daemon session reports in its options,
 // which rho-ui's sign-in card reads: with no auth in config, the
-// provider's auth with credentials, by the selection rules (a key first
-// when both are saved, the provider's default when none is); a configured
+// provider's auth with credentials, by the selection rules (the account
+// someone signed in to when a key is saved too, the provider's default when
+// none is); a configured
 // auth stays as configured even when only the other one is signed in, as
-// does the auth a retired provider name such as `xai-oauth` carries.
+// does the auth a retired provider name such as `xai-oauth` carries; and all
+// the same for a session whose client asks for a model without an auth.
 // Owner: session starting auth (config auth origin, settled config).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_session_starts_on_the_auth_with_credentials_unless_config_names_one() {
-    let cases: [(&str, Option<&str>, &[&str], &str); 6] = [
+    let cases: [(&str, Option<&str>, &[&str], &str); 7] = [
         ("xai", None, &[OAUTH], OAUTH),
         ("xai", None, &[KEY], KEY),
-        ("xai", None, &[KEY, OAUTH], KEY),
+        ("xai", None, &[KEY, OAUTH], OAUTH),
         ("xai", None, &[], KEY),
         ("xai", Some(KEY), &[OAUTH], KEY),
+        ("xai", Some(KEY), &[KEY, OAUTH], KEY),
         ("xai-oauth", None, &[KEY], OAUTH),
     ];
     let mut started = Vec::new();
     for (provider, auth, signed_in, _) in cases {
         let sandbox = sandbox(&config(provider, auth), signed_in);
         let client = sandbox.start_daemon("fixed").await;
-        let opened = new_session_auth(&sandbox, &client).await;
+        let opened = [
+            new_session_auth(&sandbox, &client, /*asked*/ None).await,
+            new_session_auth(&sandbox, &client, Some("grok-4.5")).await,
+        ];
         started.push((provider, auth, signed_in, opened));
     }
 
     assert_eq!(
         started,
         cases.map(|(provider, auth, signed_in, expected)| {
-            (provider, auth, signed_in, expected.to_owned())
+            (provider, auth, signed_in, [expected; 2].map(str::to_owned))
         })
     );
 }
@@ -144,7 +158,7 @@ async fn a_model_picked_in_settings_starts_sessions_on_the_auth_with_credentials
         .unwrap();
 
     let written = std::fs::read_to_string(&sandbox.isolated.config_path).unwrap();
-    let opened = new_session_auth(&sandbox, &client).await;
+    let opened = new_session_auth(&sandbox, &client, /*asked*/ None).await;
 
     assert_eq!(
         (written.contains("auth"), opened.as_str()),

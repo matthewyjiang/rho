@@ -201,15 +201,19 @@ pub(in crate::tools::web) async fn read_clone(
     github: &GitHubTarget,
     local_path: &Path,
 ) -> Result<FetchedTarget, ToolError> {
-    let clone = Workspace::new(local_path)
+    // Resolved, as a workspace's root has no `..`.
+    let clone = Workspace::new(local_path.canonicalize()?)
         .map_err(|error| ToolError::Message(error.to_string()))?
         .without_network_paths();
     let target_path = clone
         .resolve_for_read(&github.path)
         .map_err(|error| ToolError::Message(unread(Path::new(&github.path), &error)))?;
+    let unreadable = |error: std::io::Error| {
+        ToolError::Message(format!("could not read path '{}': {error}", github.path))
+    };
     match github.kind {
         GitHubKind::Root | GitHubKind::Tree => {
-            let tree = directory_listing(target_path.path())?;
+            let tree = directory_listing(target_path.path()).map_err(unreadable)?;
             let readme = readme(&clone, &github.path);
             let content = format!(
                 "GitHub repository {}/{}\n\n{}{}",
@@ -228,7 +232,7 @@ pub(in crate::tools::web) async fn read_clone(
             })
         }
         GitHubKind::Blob => {
-            let content = fs::read_to_string(target_path.path())?;
+            let content = fs::read_to_string(target_path.path()).map_err(unreadable)?;
             Ok(FetchedTarget {
                 title: Some(github.path.clone()),
                 content,
@@ -246,12 +250,15 @@ fn unread(path: &Path, error: &WorkspacePathError) -> String {
     let path = path.display();
     match error.kind() {
         WorkspacePathErrorKind::Missing => format!("path '{path}' is not in the repository"),
-        WorkspacePathErrorKind::Io => error.to_string(),
+        WorkspacePathErrorKind::Io => {
+            let reason = error.io_kind().unwrap_or(std::io::ErrorKind::Other);
+            format!("could not read path '{path}': {reason}")
+        }
         _ => format!("path '{path}' is outside the repository"),
     }
 }
 
-fn directory_listing(path: &Path) -> Result<String, ToolError> {
+fn directory_listing(path: &Path) -> std::io::Result<String> {
     let mut entries = fs::read_dir(path)?
         .map(|entry| {
             let entry = entry?;

@@ -153,7 +153,7 @@ pub(crate) fn session_name(session: &crate::session::SessionSummary) -> Option<S
 /// task, that has text, as plain text ([`label`]). `None` when no line has
 /// any.
 pub(crate) fn placeholder(prompt: &str) -> Option<String> {
-    plain_text(prompt, Extent::FirstLine)
+    plain_text(prompt, Extent::FirstLine).map(shorten)
 }
 
 /// `text`, a message, as a list row or title bar shows it: plain text on
@@ -165,6 +165,11 @@ pub(crate) fn placeholder(prompt: &str) -> Option<String> {
 /// no place in a list or a terminal's title, do not. `None` when no text
 /// is left.
 pub(crate) fn label(text: &str) -> Option<String> {
+    plain_line(text).map(shorten)
+}
+
+/// `text` as [`label`] shows it, but whole, however long it is.
+pub(crate) fn plain_line(text: &str) -> Option<String> {
     plain_text(text, Extent::Whole)
 }
 
@@ -285,11 +290,13 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    if line.is_empty() {
-        return None;
-    }
+    (!line.is_empty()).then_some(line)
+}
+
+/// `line` cut at a word to at most [`TITLE_MAX_CHARS`], with an ellipsis.
+pub(crate) fn shorten(line: String) -> String {
     if line.chars().count() <= TITLE_MAX_CHARS {
-        return Some(line);
+        return line;
     }
     // Room for the ellipsis. The word the limit splits is left out, unless
     // that leaves out more than a word's worth: a URL, a path, or text
@@ -303,7 +310,7 @@ fn plain_text(text: &str, extent: Extent) -> Option<String> {
         Some((words, split)) if split_word && split.chars().count() < LONGEST_WORD_CHARS => words,
         _ => kept.as_str(),
     };
-    Some(format!("{}…", kept.trim_end()))
+    format!("{}…", kept.trim_end())
 }
 
 /// What the terminal calls a model that reasons, and one that replies: on the

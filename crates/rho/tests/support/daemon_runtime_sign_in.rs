@@ -59,11 +59,8 @@ impl StandIns {
 
 /// An executable shell script at `path` that runs `body`.
 fn program(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    rho_tui_pty::write_program(path, &format!("#!/bin/sh\n{body}\n"));
 }
 
 /// Whether the daemon asks Claude Code here. On macOS that depends on the

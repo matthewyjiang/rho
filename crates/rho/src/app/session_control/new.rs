@@ -113,7 +113,7 @@ impl SessionControl {
             (None, _) => (None, None),
             (Some(wanted), true) => {
                 let listed = reached
-                    .request::<ModelListMethod>(&ModelListParams {
+                    .read::<ModelListMethod>(&ModelListParams {
                         environment: environment.clone(),
                     })
                     .await?;
@@ -164,6 +164,7 @@ impl SessionControl {
                 agent: params.agent,
                 setup: SessionSetup {
                     model,
+                    additional_directories: params.projects,
                     ..SessionSetup::default()
                 },
                 // A job of this machine's; another machine's session names
@@ -312,6 +313,7 @@ impl SessionControl {
             title: None,
             state: None,
             updated_at: unix_ms() / 1000,
+            job: None,
             detached_since: None,
         });
     }
@@ -372,7 +374,7 @@ fn needed(params: &NewParams) -> Vec<(DaemonFeature, String)> {
 /// Refuses what `opens` says unless `reached`'s daemon names `feature`: an
 /// earlier one would refuse it in other words, or open the session without
 /// it.
-async fn requires(
+pub(super) async fn requires(
     reached: &Reached<'_>,
     feature: DaemonFeature,
     opens: &str,
@@ -391,7 +393,7 @@ async fn requires(
 }
 
 /// The refusal of what `opens` says, which the rho on `machine` predates.
-fn update_first(machine: &str, opens: &str) -> ControlError {
+pub(super) fn update_first(machine: &str, opens: &str) -> ControlError {
     ControlError::Invalid(format!("update rho on {machine} to {opens}"))
 }
 

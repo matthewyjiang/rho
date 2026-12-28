@@ -25,7 +25,9 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::hooks::{HookActivityView, HookContractView, HookListedStatus, HookReport};
+use crate::hooks::{
+    HookActivityView, HookContractView, HookListedStatus, HookReport, InvalidHooksFileView,
+};
 
 const TITLE: &str = "Hooks";
 const FOOTER: &str = "Enter/Esc close";
@@ -176,8 +178,10 @@ fn trust_lines(trust: HooksTrust, error: Option<&str>, width: usize) -> Vec<Line
 }
 
 fn hooks_body_lines(report: &HookReport, trust: HooksTrust, width: usize) -> Vec<Line<'static>> {
-    // A file named below did not load, but it was found.
-    let names_unloaded_file = report.skipped_untrusted.is_some() || report.invalid.is_some();
+    // A file named below did not load whole, but it was found.
+    let names_unloaded_file = report.skipped_untrusted.is_some()
+        || report.invalid.is_some()
+        || !report.missing.is_empty();
     let files_status = match report.files.len() {
         0 if names_unloaded_file => String::new(),
         count => count_status(count),
@@ -203,7 +207,23 @@ fn hooks_body_lines(report: &HookReport, trust: HooksTrust, width: usize) -> Vec
     if names_unloaded_file && !report.files.is_empty() {
         lines.push(Line::default());
     }
-    if let Some(invalid) = &report.invalid {
+    for hook in &report.missing {
+        let style = match hook.may_block {
+            true => Theme::error(),
+            false => Theme::warning(),
+        };
+        lines.extend(indented_wrapped_lines(
+            &hook.warning(),
+            ROW_INDENT,
+            width,
+            style,
+        ));
+    }
+    let told = |invalid: &InvalidHooksFileView| {
+        let mut missing = report.missing.iter();
+        missing.any(|hook| hook.path == invalid.path && hook.error == invalid.error)
+    };
+    if let Some(invalid) = report.invalid.as_ref().filter(|invalid| !told(invalid)) {
         // The session keeps the hooks it runs, which the list below shows.
         lines.extend(indented_wrapped_lines(
             &format!("could not load {}: {}", invalid.path, invalid.error),
@@ -236,7 +256,7 @@ fn hooks_body_lines(report: &HookReport, trust: HooksTrust, width: usize) -> Vec
     }
     if let Some(error) = &report.skipped_untrusted_error {
         lines.extend(indented_wrapped_lines(
-            &format!("could not inspect untrusted hooks: {error}"),
+            &format!("could not read all untrusted hooks: {error}"),
             ROW_INDENT,
             width,
             Theme::error(),

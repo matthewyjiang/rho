@@ -5,7 +5,10 @@ use rho_protocol::{self as wire, Cursor, Replay, Seq, StreamEvent};
 use rho_sdk::model::Message;
 
 use super::super::cost::Spend;
-use super::{Feed, ReplayedFrom, ResumeFrom, REPLAY_BUFFER_BYTES, TURN_START_EVICTED};
+use super::{
+    buffer::{REPLAY_BUFFER_BYTES, SAVED_REPLAY_BUFFER_BYTES},
+    Feed, ReplayedFrom, ResumeFrom, TURN_START_EVICTED,
+};
 use crate::{
     app::{
         session_events::{LiveEvents, SavedTurn},
@@ -642,6 +645,59 @@ fn a_turn_larger_than_the_buffer_resets_with_a_notice_instead_of_its_start() {
     assert_eq!(replay(&feed, cursor(&feed, 1)).0, Replay::Reset);
 }
 
+// Covers: a saved turn's events stay in every loaded session's buffer, up to
+// 16 MiB each, though the transcript holds them; and, once they leave it, a
+// client that comes back misses part of the turn or gets it twice. It left
+// partway through the turn, and comes back while the turn runs, or once it
+// is saved, with its last event still buffered or no longer.
+// Owner: daemon session feed
+#[test]
+fn a_client_back_after_a_save_gets_the_conversation_once_though_most_of_the_turn_left_the_buffer() {
+    let feed = idle_feed();
+    feed.end_turn(saved(&["earlier"]));
+    // Two of these fit what a save keeps, and all eight fit the buffer.
+    let large = |n: u32| notice(&format!("{n}{}", "x".repeat(SAVED_REPLAY_BUFFER_BYTES / 3)));
+    feed.publish((1..=8).map(large));
+    let left_early = || cursor(&feed, 2);
+    let left_late = || cursor(&feed, 7);
+
+    let while_it_runs: Vec<_> = (3..=8).map(|n| (u64::from(n), large(n))).collect();
+    assert_eq!(replay(&feed, left_early()), (Replay::Tail, while_it_runs));
+
+    feed.end_turn(saved(&["the turn"]));
+    feed.publish(notices(&["next"]));
+
+    assert_eq!(
+        replay(&feed, left_late()),
+        (Replay::Tail, vec![(8, large(8)), (9, notice("next"))]),
+    );
+    assert_eq!(
+        replay(&feed, left_early()),
+        (
+            Replay::Reset,
+            vec![
+                (0, shown("earlier")),
+                (8, shown("the turn")),
+                (9, notice("next")),
+            ]
+        ),
+    );
+    let (from, events) = resumed(
+        &feed,
+        left_early(),
+        Some("earlier/0"),
+        /*max_bytes*/ None,
+    );
+    assert_eq!(from, after_entry("earlier/0"));
+    assert_eq!(
+        events[2..],
+        [
+            (8, shown("the turn"), entry("earlier/0")),
+            (9, notice("next"), entry("the turn/0")),
+        ],
+    );
+}
+
 // Covers: once a session's conversation moved to another node of its tree,
 // the feed replays that conversation to everyone: a cursor from before the
 // move resets instead of tailing the branch left behind, what is published
@@ -690,6 +746,32 @@ fn an_attach_reports_the_job_state_its_replay_ends_in_and_its_turn() {
     assert_eq!(
         (running.job, running.turn),
         (wire::JobState::Running, Some(turn))
+    );
+}
+
+// Covers: a turn's time goes on while it is queued and while it waits for
+// input, so a client that counts it itself stays right with no message.
+// Owner: daemon session feed.
+#[test]
+fn a_turns_time_goes_on_while_it_is_queued_or_waits() {
+    let feed = idle_feed();
+    let since = |state, turn: &str| {
+        feed.publish([wire::SessionEvent::State {
+            state,
+            turn: Some(wire::TurnId::new(turn)),
+        }]);
+        feed.state().turn_since
+    };
+    let started = since(wire::JobState::Queued, "t1");
+    assert!(started.is_some());
+    assert_eq!(
+        [
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::WaitingForInput, "t1"),
+            since(wire::JobState::Running, "t1"),
+            since(wire::JobState::Completed, "t1"),
+        ],
+        [started, started, started, None]
     );
 }
 

@@ -14,7 +14,7 @@ use std::{
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{JobList, SessionObserve, WorktreeDelete, WorktreeList, WorktreePrune},
+    methods::{JobList, SessionList, SessionObserve, WorktreeDelete, WorktreeList, WorktreePrune},
     Client, ClientError, ErrorCode, JobKind, JobListParams, SessionId, SessionObserveParams,
     SessionWorktree, WorktreeDeleteParams, WorktreeListParams, WorktreePruneParams,
     WorktreeToDelete, WorktreeVerdict,
@@ -345,7 +345,8 @@ async fn prune_leaves_a_running_sessions_worktree_alone() {
 
 // Covers: `rho worktrees prune` removes a finished session's clean, merged
 // worktree after its creating checkout disappeared. The child cannot prove
-// its own merge, and reopening still restores its branch.
+// its own merge. Listing keeps the session without restoring the branch;
+// reopening restores it.
 // Owner: daemon worktree cleanup through `rho worktrees prune` and the
 // daemon's reopen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -407,6 +408,21 @@ async fn a_reopened_session_gets_its_removed_worktree_back() {
     );
 
     let pruned = prune(&sandbox, "fixed", &[]);
+    // Its folder alone lists none: a path that is gone never does.
+    for (cwd, expected) in [
+        (None, vec![&session]),
+        (Some(worktree.path.clone()), Vec::new()),
+    ] {
+        let listed = client
+            .request::<SessionList>(&rho_protocol::SessionListParams {
+                cwd,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ids: Vec<_> = listed.sessions.iter().map(|row| &row.session).collect();
+        assert_eq!(ids, expected);
+    }
     let removed = !worktree.path.exists();
     let attached = attach(&sandbox, "fixed", &session);
 

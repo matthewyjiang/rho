@@ -42,8 +42,10 @@ use crate::{
     config::Config,
     credential_store::{AppCredentialStore, ClientCredentialStore},
     daemon::DaemonPaths,
+    hooks::{Presence, Watch},
     session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
+    tools::mcp::McpAuthorizationMode,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_HOOKS_ENV},
 };
 
@@ -336,6 +338,8 @@ pub(crate) struct SessionEnvironment {
     /// ([`HooksSaid::Withheld`]), so a client that still grants it may
     /// prompt the session, which goes on without.
     hooks_withheld: bool,
+    /// Who sees what hooks the session misses.
+    watch: Watch,
     /// The [`Ambient`] the session opened with, whose credentials it keeps
     /// through every [`Self::replace`].
     opened_with: Ambient,
@@ -347,7 +351,8 @@ pub(crate) struct SessionEnvironment {
 
 impl SessionEnvironment {
     /// A session's environment, starting as `ambient`, with the project
-    /// trust `ambient` grants for as long as the session is open.
+    /// trust `ambient` grants for as long as the session is open, and nobody
+    /// there until [`Self::watched`] says otherwise.
     pub(crate) fn new(ambient: Ambient) -> Self {
         // Whatever a client sent: only the daemon names it.
         let ambient = ambient.naming(/*session*/ None);
@@ -357,6 +362,7 @@ impl SessionEnvironment {
             dirs: Arc::default(),
             project_trust: ambient.project_trusts(),
             hooks_withheld: false,
+            watch: Watch::new(Presence::NobodyThere),
             opened_with: ambient.clone(),
             ambient: Arc::new(RwLock::new(ambient)),
             secrets: SessionSecrets::default(),
@@ -365,10 +371,32 @@ impl SessionEnvironment {
 
     /// This process's environment, for a session a terminal command such as
     /// `rho run` runs itself, whose hooks `config` decides unless the
-    /// command's environment does.
+    /// command's environment does. A person is there when it runs in a
+    /// terminal, not in CI or a script.
     pub(crate) fn of_terminal(config: &Config) -> Self {
         let said = HooksSaid::of(&ClientEnvironment::of_this_process().knowing_hooks_setting());
-        Self::default().with_hooks(said, ProjectTrust::of_hooks_setting(config))
+        let presence = match McpAuthorizationMode::from_process() {
+            McpAuthorizationMode::Interactive => Presence::PersonThere,
+            McpAuthorizationMode::NonInteractive => Presence::NobodyThere,
+        };
+        Self::default()
+            .with_hooks(said, ProjectTrust::of_hooks_setting(config))
+            .watched(Watch::new(presence))
+    }
+
+    /// This environment, just opened, watched as `watch` says.
+    pub(crate) fn watched(self, watch: Watch) -> Self {
+        Self { watch, ..self }
+    }
+
+    /// This environment for a subagent or a workflow this session runs, whose
+    /// missing hooks are listed for as long as it runs ([`Watch::of_started`]).
+    pub(crate) fn of_started(&self) -> Self {
+        self.clone().watched(self.watch.of_started())
+    }
+
+    pub(crate) fn watch(&self) -> &Watch {
+        &self.watch
     }
 
     /// This environment, just opened, with its project's hooks trusted as
@@ -412,6 +440,7 @@ impl SessionEnvironment {
             dirs: Arc::clone(&self.dirs),
             project_trust: self.project_trust,
             hooks_withheld: self.hooks_withheld,
+            watch: self.watch.clone(),
             opened_with: self.opened_with.clone(),
             ambient: Arc::new(RwLock::new(current)),
             secrets: SessionSecrets::default(),
@@ -557,6 +586,19 @@ impl SessionEnvironment {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The environment a hook started now sees: [`Self::current`], and where
+    /// the daemon that runs it listens, so that its `rho` finds that daemon.
+    pub(crate) fn for_hook(&self) -> Ambient {
+        let current = self.current();
+        let runtime_dir = self.dirs.get().and_then(|dirs| dirs.runtime_dir.clone());
+        match runtime_dir {
+            Some(dir) => {
+                current.edited(|variables| variables.insert(DaemonPaths::RUNTIME_ENV.into(), dir))
+            }
+            None => current,
+        }
     }
 
     /// The handle the session's process tools take their environment from.

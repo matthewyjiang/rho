@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_sdk::{
-    model::{ContentBlock, ModelIdentity, ModelResponse},
+    model::{ContentBlock, Message, ModelIdentity, ModelResponse},
     provider::{ScriptedProvider, ScriptedTurn},
     BoundaryInputRequest, InputBoundary, Rho, RunEvent, SessionOptions, UserInput,
 };
@@ -113,6 +113,18 @@ impl Fixture {
         .await
     }
 
+    /// A prompt without a child, which waits for the work it starts.
+    async fn holding() -> Self {
+        Self::build(
+            Child::Absent,
+            BackgroundWait::HoldPrompt,
+            ProcessManager::new(ProcessLimits::default()),
+            WorkflowRunTracker::new(),
+            /*pull_requests*/ None,
+        )
+        .await
+    }
+
     /// `processes` and `workflows` may already hold work from an earlier
     /// prompt; running work holds the prompt as `wait` says.
     async fn build(
@@ -132,7 +144,7 @@ impl Fixture {
         let runtime = Rho::builder()
             .provider(ScriptedProvider::new(
                 ModelIdentity::new("scripted", "test", "model"),
-                ["initial answer", "result incorporated"].map(|text| {
+                ["initial answer", "result incorporated", "last answer"].map(|text| {
                     ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
                         text.into(),
                     )]))
@@ -151,6 +163,7 @@ impl Fixture {
                 surfaces: None,
                 pull_requests: pull_requests.as_ref(),
                 triggers: None,
+                lost_work: None,
                 subagents: Some(&manager),
                 processes: Some(&processes),
                 workflows: &workflows,
@@ -200,6 +213,10 @@ impl Fixture {
         let first = self.host.requests.recv().await.unwrap();
         assert_eq!(first.boundary(), InputBoundary::BeforeProvider);
         self.host.respond(first).await;
+        self.completion_boundary().await
+    }
+
+    async fn completion_boundary(&mut self) -> BoundaryInputRequest {
         let request = loop {
             tokio::select! {
                 request = self.host.requests.recv() => break request.unwrap(),
@@ -227,6 +244,25 @@ impl Fixture {
         })
         .await;
         (run.outcome().await.unwrap().text().to_owned(), applied)
+    }
+
+    /// As [`Self::finish_run`], with what the model was told in order, each
+    /// background delivery as `result`.
+    async fn finish_told(self) -> (String, Vec<String>) {
+        let session = self.session.clone();
+        let (text, _) = self.finish_run().await;
+        let told = |message| match message {
+            Message::User(blocks) => blocks.iter().find_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.clone()),
+                ContentBlock::Image(_) | ContentBlock::ToolCall(_) => None,
+            }),
+            Message::BoundaryInput(_) => Some("result".to_owned()),
+            _ => None,
+        };
+        (
+            text,
+            session.history().into_iter().filter_map(told).collect(),
+        )
     }
 
     async fn start_process(&self, role: ProcessRole) -> String {
@@ -413,6 +449,58 @@ async fn background_work_holds_or_releases_natural_completion() {
             "{label}"
         );
     }
+}
+
+// Covers: a steer sent while the prompt holds its completion for a running task
+// must reach the model at once, not when the task ends; the prompt then holds
+// again, and the task's result still continues the same run.
+// Owner: shared CLI/daemon background delivery lifecycle.
+#[tokio::test]
+async fn a_steer_is_read_while_the_prompt_waits_for_its_task() {
+    let mut fixture = Fixture::holding().await;
+    let request = fixture.final_boundary().await;
+    let task = fixture.start_process(TASK).await;
+    let next = {
+        let reply = fixture.host.respond(request);
+        tokio::pin!(reply);
+        assert!(futures_util::poll!(&mut reply).is_pending());
+        let steer = UserInput::text("change course");
+        fixture.run.steer(steer).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), reply)
+            .await
+            .expect("a steer ends the wait while the task still runs")
+            .expect("the run went on without an answer")
+    };
+    assert_eq!(next.boundary(), InputBoundary::BeforeProvider);
+    fixture.host.respond(next).await;
+    let request = fixture.completion_boundary().await;
+    {
+        let reply = fixture.host.respond(request);
+        tokio::pin!(reply);
+        assert!(futures_util::poll!(&mut reply).is_pending());
+        Fixture::stop_process(&fixture.processes, &task).await;
+        reply.await;
+    }
+    let (final_text, sent) = fixture.finish_told().await;
+    assert_eq!(final_text, "last answer");
+    assert_eq!(sent, ["delegate work", "change course", "result"]);
+}
+
+// Covers: a steer that arrives while the host's answer with a finished result is
+// on its way must not lose the result or give it twice.
+// Owner: shared CLI/daemon delivery receipts.
+#[tokio::test]
+async fn a_result_refused_for_a_steer_is_given_once() {
+    let mut fixture = Fixture::holding().await;
+    let request = fixture.final_boundary().await;
+    let task = fixture.start_process(TASK).await;
+    Fixture::stop_process(&fixture.processes, &task).await;
+    let steer = UserInput::text("change course");
+    fixture.run.steer(steer).await.unwrap();
+    assert!(fixture.host.respond(request).await.is_none());
+    let (final_text, sent) = fixture.finish_told().await;
+    assert_eq!(final_text, "result incorporated");
+    assert_eq!(sent, ["delegate work", "change course", "result"]);
 }
 
 // Covers: an offer the runtime rejected must never be shown, even when a
@@ -767,7 +855,11 @@ async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
 
     assert_eq!(
         (rejected, applied, acknowledged),
-        ((true, true), UserInput::text(news.prompt()), (false, false))
+        (
+            (true, true),
+            UserInput::text(news.prompt(inbox)),
+            (false, false)
+        )
     );
 }
 
@@ -838,6 +930,7 @@ async fn failed_attach_keeps_held_notices() {
             surfaces: None,
             pull_requests: None,
             triggers: None,
+            lost_work: None,
             subagents: Some(&manager),
             processes: Some(&processes),
             workflows: &workflows,
@@ -913,6 +1006,7 @@ async fn only_live_processes_and_task_results_are_background_work() {
             surfaces: None,
             pull_requests: pull_requests.as_ref().map(|watched| &watched.inbox),
             triggers: None,
+            lost_work: None,
             subagents: None,
             processes: Some(&processes),
             workflows: &workflows,

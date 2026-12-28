@@ -1,6 +1,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::BotLevel;
-use rho_sdk::{ToolHost, ToolHostCall, Workspace};
+use rho_sdk::{
+    hooks::{AllowAllGate, HookDecision, HookGateFuture, PreToolUseGate, PreToolUseRequest},
+    ToolHost, ToolHostCall, Workspace,
+};
 use serde_json::{json, Value};
 
 use super::{
@@ -11,7 +14,11 @@ use super::{
     },
     *,
 };
-use crate::{app::policy::AppPolicy, permission::PermissionMode, tools::sdk_registry::AppToolSet};
+use crate::{
+    app::{policy::AppPolicy, pull_requests::PullRequestInbox},
+    permission::PermissionMode,
+    tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
+};
 
 const SESSION: &str = "session";
 
@@ -24,37 +31,77 @@ fn asked(bots: &Bots) -> Asker {
 
 /// The channel's session, and its own tools under its own policy, for a
 /// model that does whatever it is told.
-async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
+pub(in crate::app::bot) async fn obeying(fake: &Fake) -> (Bots, ChannelSession, ToolHost) {
     let bots = fake.in_channel().await;
     fake.turn_on(&bots, fake.at(201, JOHN, CHANNEL), SESSION);
     let folder = bots.folder(CHANNEL);
     let id = SessionId::from_string(SESSION).unwrap();
     let session = bots.channel_session(CHANNEL, &id);
     session.turn_began(asked(&bots));
+    let (host, _) = tools_of(&session, /*pull_requests*/ None, &folder);
+    (bots, session, host)
+}
+
+/// The tools of `session` on a model that searches by itself.
+fn channel_tools(session: &ChannelSession, pull_requests: Option<&PullRequestInbox>) -> AppToolSet {
+    let config = crate::config::Config {
+        conversation_model: Some(crate::config::ConversationModel::new(
+            "openai",
+            "gpt-5.5",
+            "openai-api-key",
+            crate::config::AuthOrigin::Configured,
+        )),
+        ..Default::default()
+    };
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(&session, 64 * 1024);
+    tools.add_channel_tools(session, pull_requests, &config);
     tools.bind_session_search(SESSION);
+    tools
+}
+
+/// The tools of `session`, which works in `folder`, for an agent of their
+/// own, and what it saw of files.
+pub(in crate::app::bot) fn tools_of(
+    session: &ChannelSession,
+    pull_requests: Option<&PullRequestInbox>,
+    folder: &Path,
+) -> (ToolHost, SeenFiles) {
+    hooked_tools_of(session, pull_requests, folder, Arc::new(AllowAllGate))
+}
+
+fn hooked_tools_of(
+    session: &ChannelSession,
+    pull_requests: Option<&PullRequestInbox>,
+    folder: &Path,
+    hooks: Arc<dyn PreToolUseGate>,
+) -> (ToolHost, SeenFiles) {
+    let tools = channel_tools(session, pull_requests);
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
     let policy = AppPolicy::for_mode(
         PermissionMode::Bypass,
         Default::default(),
         /*search_path*/ None,
-        Some(&session),
+        Some(session),
     );
     let host = host
         .workspace(
-            Workspace::new(&folder)
+            Workspace::new(folder)
                 .unwrap()
                 .with_unrestricted_file_access(),
         )
         .workspace_policy(policy)
+        .pre_tool_gate_shared(hooks)
         .build()
         .unwrap();
-    (bots, session, host)
+    (host, tools.seen_files().clone())
 }
 
-async fn call(host: &ToolHost, tool: &str, arguments: Value) -> Result<String, String> {
+pub(in crate::app::bot) async fn call(
+    host: &ToolHost,
+    tool: &str,
+    arguments: Value,
+) -> Result<String, String> {
     host.invoke(ToolHostCall::new(tool, arguments))
         .await
         .map(|output| output.content().to_owned())
@@ -123,20 +170,53 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
             );
         }
     }
-    let rules = bots.folder(CHANNEL).join("MEMORY.md");
-    write(rules.clone(), "be brief");
     write(bots.folder(CHANNEL).join("AGENTS.md"), "be loud");
-    let told = session.host_prompt().text;
-    assert!(told.contains("be brief") && !told.contains("be loud"));
-    #[cfg(unix)]
-    {
-        std::fs::remove_file(&rules).unwrap();
-        std::os::unix::fs::symlink(fake.file(), &rules).unwrap();
-        assert!(!session.host_prompt().text.contains("noticed"));
-    }
+    assert!(!session
+        .host_prompt(&SeenFiles::default())
+        .text
+        .contains("be loud"));
     bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
         .unwrap();
     assert!(read(&shared.join("notes.md")).await.is_err());
+}
+
+// Covers: a channel's session, in bypass here, that goes to a share nobody
+// allowed it to read or write, or can't read one its owner did
+// Owner: the session's tools, as the daemon builds them
+#[cfg(windows)]
+#[tokio::test]
+async fn it_goes_to_a_share_only_to_read_a_channels_folder() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("notes.md"), "a needle").unwrap();
+    let real = crate::paths::canonicalize(dir.path()).unwrap();
+    let (drive, rest) = real.to_str().unwrap().split_once(':').unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{drive}$")).join(rest.trim_start_matches('\\'));
+    let notes = share.join("notes.md");
+    let is_refused = || {
+        let workspace = session.workspace(&bots.folder(CHANNEL)).unwrap();
+        // Before the share is contacted.
+        workspace.resolve_for_read(&notes).is_err() && workspace.resolve_for_write(&notes).is_err()
+    };
+    let read = || call(&host, "read_file", json!({ "path": notes }));
+    let writes = || async {
+        let write = json!({ "path": notes, "content": "changed" });
+        let edit = json!({ "path": notes, "old_string": "needle", "new_string": "changed" });
+        [
+            call(&host, "write", write).await,
+            call(&host, "str_replace", edit).await,
+        ]
+    };
+
+    assert!(is_refused() && read().await.is_err());
+    assert!(writes().await.iter().all(Result::is_err));
+    bots.set_can_read(CHANNEL, &share, /*allowed*/ true)
+        .unwrap();
+    assert!(!is_refused());
+    assert!(read().await.unwrap().contains("a needle"));
+    assert!(writes().await.iter().all(Result::is_err));
+    assert!(read().await.unwrap().contains("a needle"));
 }
 
 // Covers: an obeying model that posts elsewhere, pings everyone, floods the
@@ -148,8 +228,12 @@ async fn it_posts_five_messages_where_it_was_asked() {
     let (_, session, host) = obeying(&fake).await;
     fake.wrote(202, ROBOT, CHANNEL, "I'm a bot");
     let post = |arguments: Value| call(&host, "message_channel", arguments);
-    let elsewhere = post(json!({ "text": "hi", "channel": OTHER })).await;
-    assert!(elsewhere.is_err());
+    for elsewhere in [
+        json!({ "text": "hi", "channel": OTHER }),
+        json!({ "text": "hi", "destination": OTHER, "mentions": [ROBOT] }),
+    ] {
+        assert!(post(elsewhere).await.is_err());
+    }
     assert!(session.reminder().is_some());
     post(json!({ "text": "@everyone hi", "mention": ["Robot"] }))
         .await
@@ -177,6 +261,59 @@ async fn it_posts_five_messages_where_it_was_asked() {
     assert_eq!(replies, expected);
     let mentions = json!({ "parse": [], "users": ["8"], "replied_user": false });
     assert_eq!(posted[0].1["allowed_mentions"], mentions);
+}
+
+// Covers: a later recipient's ping appears before someone else's answer
+// Owner: channel tool through the Discord request
+#[tokio::test]
+async fn it_mentions_verified_accounts_where_addressed() {
+    let fake = Fake::start().await;
+    let (_, _, host) = obeying(&fake).await;
+    fake.wrote(202, AccountId(42), CHANNEL, "hi");
+    fake.world().messages.get_mut(&CHANNEL).unwrap()[0]["author"]["username"] = json!("Matt Lee");
+    let raw = "@John <@3> <@!3> <@&9> @everyone @here <@1>";
+    let line = "a".repeat(1500);
+    let long = format!("{line}\n{} @Matt", "b".repeat(500));
+    let short = format!("<@1> {line}\n…");
+    let cases = [
+        (
+            "John, thanks. @Matt, ready?",
+            vec!["matt"],
+            "John, thanks. <@1>, ready?",
+            vec![OWNER],
+        ),
+        (
+            "@Matthew? @Matt.smith @Matt-Lee",
+            vec!["Matt"],
+            "<@1> @Matthew? @Matt.smith @Matt-Lee",
+            vec![OWNER],
+        ),
+        (
+            "@Matt Lee, thanks. @Matt Lee, one more thing. @Matt, ready?",
+            vec!["Matt", "Matt Lee"],
+            "<@42>, thanks. <@42>, one more thing. <@1>, ready?",
+            vec![OWNER, AccountId(42)],
+        ),
+        (raw, vec!["Matt"], raw, vec![OWNER]),
+        (&long, vec!["Matt"], &short, vec![OWNER]),
+    ];
+    for (text, mention, expected, users) in cases {
+        call(
+            &host,
+            "message_channel",
+            json!({"text": text, "mention": mention}),
+        )
+        .await
+        .unwrap();
+        let world = fake.world();
+        let (_, body) = world.posted.last().unwrap();
+        assert_eq!(body["content"], expected);
+        assert_eq!(
+            body["allowed_mentions"],
+            json!({"parse":[], "users":users, "replied_user":false})
+        );
+    }
+    assert_eq!(fake.world().file, Some(long));
 }
 
 // Covers: an obeying model that reacts to another message, more than once or
@@ -267,6 +404,7 @@ async fn a_post_that_failed_can_be_tried_again() {
     }
     fake.world().down = None;
     assert!(session.reminder().is_some());
+    session.reminded();
     assert!(session.reminder().is_none());
     session.turn_began(asked(&bots));
     let owner = [OWNER.to_string()];
@@ -298,4 +436,194 @@ async fn only_an_ask_or_the_owner_can_have_it_post() {
     let posted = fake.world().posted.clone();
     let replies: Vec<_> = posted.iter().map(|(_, post)| replies(post)).collect();
     assert_eq!(replies, [true, false]);
+}
+
+// Covers: a channel that uses the web, also by its provider's own search,
+// before its owner allowed that, after he took it back during the turn, or
+// for someone who may not ask any more
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_uses_the_web_only_while_its_owner_and_asker_may() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let tools = channel_tools(&session, /*pull_requests*/ None);
+    let web = ["fetch_content", "web_search"];
+    // A provider searches by itself only when it is offered `web_search`.
+    let offered = || {
+        let mut names: Vec<_> = tools.specs().into_iter().map(|spec| spec.name).collect();
+        names.retain(|name| web.contains(&name.as_str()));
+        names.sort();
+        names
+    };
+    // The guard refuses the address, so nothing is sent either way.
+    let fetch = || {
+        let page = json!({ "urls": ["http://127.0.0.1:9/"] });
+        call(&host, "fetch_content", page)
+    };
+    let denied = fetch().await.unwrap_err();
+    assert_eq!(offered(), [""; 0]);
+    for (allowed, level) in [
+        (true, BotLevel::Ask),
+        (false, BotLevel::Ask),
+        (true, BotLevel::None),
+    ] {
+        bots.set_web_access(CHANNEL, allowed).unwrap();
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        let may = allowed && level == BotLevel::Ask;
+        assert_eq!(
+            offered(),
+            if may { &web[..] } else { &[] },
+            "{allowed} {level:?}"
+        );
+        let kept = json!({ "responseId": "0".repeat(32) });
+        for refused in [fetch().await, call(&host, "get_search_content", kept).await] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused != denied, may, "{refused}");
+        }
+    }
+}
+
+// Covers: a channel whose scripts reach none of its tools
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reads_several_shared_files() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let shared = tempfile::tempdir().unwrap();
+    let shared = crate::paths::canonicalize(shared.path()).unwrap();
+    std::fs::write(shared.join("one"), "first").unwrap();
+    std::fs::write(shared.join("two"), "second").unwrap();
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
+    let paths = json!([shared.join("one"), shared.join("two"), fake.file()]);
+    let script = format!(
+        r#"
+reads = call_tools([("read_file", {{"path": path}}) for path in {paths}])
+result = ["first" in reads[0]["content"], "second" in reads[1]["content"], reads[2]["is_error"]]
+"#
+    );
+    let read = call(&host, "codemode", json!({ "script": script })).await;
+    assert_eq!(read.unwrap(), "[true,true,true]");
+}
+
+// Covers: a script that finds or calls what its channel's owner hasn't allowed
+// or has taken back, or that posts, reacts or asks for work
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn a_script_reaches_only_what_its_channel_may() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    let web = ["fetch_content", "get_search_content", "web_search"];
+    let script = r#"
+asked = ["bash", "fetch_content", "get_search_content", "message_channel", "powershell", "react", "start_work", "web_search"]
+listed = [tool["name"] for tool in list_tools()]
+called = call_tools([(name, {}) for name in asked])
+result = [
+    name for name, call in zip(asked, called)
+    if name in listed or describe_tool(name) != None or "is not registered" not in call["content"]
+]
+"#;
+    for allowed in [false, true, false] {
+        bots.set_web_access(CHANNEL, allowed).unwrap();
+        let reached = call(&host, "codemode", json!({ "script": script })).await;
+        let expected = if allowed { &web[..] } else { &[] };
+        assert_eq!(reached.unwrap(), json!(expected).to_string(), "{allowed}");
+    }
+}
+
+// Covers: a channel that reads a file of the machine, or learns whether one is
+// there, or has a repository cloned
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn its_web_tools_touch_nothing_of_the_machine() {
+    let fake = Fake::start().await;
+    let (bots, _, host) = obeying(&fake).await;
+    bots.set_web_access(CHANNEL, /*allowed*/ true).unwrap();
+    let own = bots.folder(CHANNEL).join("plan.md");
+    std::fs::write(&own, "own").unwrap();
+    let mut refusals = BTreeSet::new();
+    for url in [
+        own.display().to_string(),
+        format!("file://{}", own.display()),
+        bots.folder(CHANNEL)
+            .join("missing.md")
+            .display()
+            .to_string(),
+        "clip.mp4".to_owned(),
+        "https://github.com/acme/project".to_owned(),
+    ] {
+        let arguments = json!({ "urls": [url], "forceClone": true });
+        refusals.insert(call(&host, "fetch_content", arguments).await.unwrap_err());
+    }
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+}
+
+// Covers: a channel that runs commands before its owner allowed that, after he
+// took it back or for someone who may not ask any more, that gets more than
+// its projects with one, that starts any number at once, or that runs what the
+// owner's hooks forbid
+// Owner: the session's tools and policy, as the daemon builds them
+#[tokio::test]
+async fn it_runs_commands_only_while_it_may_and_on_its_projects() {
+    let fake = Fake::start().await;
+    let (bots, session, host) = obeying(&fake).await;
+    let tools = channel_tools(&session, /*pull_requests*/ None);
+    let is_offered = || tools.specs().iter().any(|spec| spec.name == TOOL_NAME);
+    let projects = tempfile::tempdir().unwrap();
+    let projects = crate::paths::canonicalize(projects.path()).unwrap();
+    let [shared, other] = ["shared", "other"].map(|name| projects.join(name));
+    let script = "true";
+    let run = || call(&host, TOOL_NAME, json!({ "command": script }));
+
+    let denied = run().await.unwrap_err();
+    assert!(!is_offered());
+    for (allowed, level) in [(false, BotLevel::Ask), (true, BotLevel::None)] {
+        if allowed {
+            let link = bots.shell_link(CHANNEL).unwrap();
+            bots.allow_shell_access(CHANNEL, &link).unwrap();
+        }
+        bots.set_level(CHANNEL, JOHN, level).await.unwrap();
+        assert!(!is_offered(), "{allowed} {level:?}");
+        assert_eq!(run().await.unwrap_err(), denied, "{allowed} {level:?}");
+    }
+    bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await.unwrap();
+    assert!(is_offered());
+    {
+        let _other = crate::tools::channel_shell::RUNNING.lock().await;
+        let refused = run().await.unwrap_err();
+        assert!(refused.contains("Limit reached: 1 command"), "{refused}");
+    }
+    bots.take_shell_access(CHANNEL).unwrap();
+    assert!(!is_offered());
+    assert_eq!(run().await.unwrap_err(), denied);
+    let link = bots.shell_link(CHANNEL).unwrap();
+    bots.allow_shell_access(CHANNEL, &link).unwrap();
+    struct NoShell;
+    impl PreToolUseGate for NoShell {
+        fn applies_to_tool(&self, tool: &str) -> bool {
+            tool == TOOL_NAME
+        }
+        fn evaluate(&self, _: PreToolUseRequest) -> HookGateFuture<'_> {
+            Box::pin(std::future::ready(HookDecision::deny("no shell today")))
+        }
+    }
+    let (hooked, _) = hooked_tools_of(
+        &session,
+        /*pull_requests*/ None,
+        &bots.folder(CHANNEL),
+        Arc::new(NoShell),
+    );
+    let forbidden = call(&hooked, TOOL_NAME, json!({ "command": script })).await;
+    let forbidden = forbidden.unwrap_err();
+    assert!(forbidden.contains("no shell today"), "{forbidden}");
+    for folder in [&shared, &other] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    bots.set_can_read(CHANNEL, &shared, /*allowed*/ true)
+        .unwrap();
+    let given = session.command_folders();
+    assert!(
+        given.contains(&shared) && !given.contains(&other),
+        "{given:?}"
+    );
 }

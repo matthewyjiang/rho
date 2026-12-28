@@ -186,6 +186,14 @@ pub(super) struct JobRecord {
     /// `None` for every other job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) started_by_machine: Option<rho_protocol::MachineStarter>,
+    /// The session whose subagent's this session job's session is, for one
+    /// a client opened again once the run ended: only what lists the job
+    /// reads it. Not `parent`, which would give that session's job the
+    /// questions, notices and marks of turns it didn't start. `None` for
+    /// other sessions and jobs, and in a record an earlier daemon wrote
+    /// until its session reopens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) subagent_of: Option<rho_sdk::SessionId>,
     /// What a session job's turn under way, or its last, may do through
     /// session control (#1780): the session's own depth and the scope the
     /// request that started the turn asked for, held to `grant_limit` (see
@@ -231,6 +239,12 @@ pub(super) struct JobRecord {
     /// for a session in its own workspace and for other jobs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) worktree: Option<rho_protocol::SessionWorktree>,
+    /// The repositories `worktree` was made of, by their place in it, for a
+    /// folder of worktrees; empty for a single worktree. It tells the two
+    /// apart, whose project files apply ([`crate::worktree::Made`]). What
+    /// the folder holds now is only ever read from disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) worktree_repos: Vec<PathBuf>,
     /// The commit `worktree` had checked out when the daemon removed it, by
     /// its cleanup or as a person asked it to, which a reopen or read adds
     /// it back at. `None` while it is on disk, and for one a person removed
@@ -346,6 +360,11 @@ pub(super) struct JobRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) opening: Option<SavedOpening>,
+    /// Every turn that named a message of the session's queue which began
+    /// (see [`TurnRecord::waited_as`]). A client that asks to remove one
+    /// hears that it ran, however long ago, and does not send it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) queue_ran: Vec<rho_protocol::TurnId>,
     /// Whether a session job's session is there, which decides whether
     /// clients are shown the job and the runs under it. Other jobs keep
     /// [`Presence::There`].
@@ -386,6 +405,10 @@ pub(super) enum Keeping {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TurnRecord {
     pub(super) id: rho_protocol::TurnId,
+    /// The turns its message waited in the queue as, this one included,
+    /// until this one begins; none for a message that did not wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) waited_as: Vec<rho_protocol::TurnId>,
     /// The digest of the key the prompt that started the turn named, if it
     /// named one; never the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -411,8 +434,10 @@ pub(super) struct TurnRecord {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) continues_after_restart: bool,
     /// The session whose `sessions` call started the turn, at any depth,
-    /// or the interrupted turn this one continues, while the turn owes it
-    /// the notice of its end (see `sessions/peer_wake.rs`). Cleared once a
+    /// or the interrupted turn this one continues, or the first whose
+    /// message joined it when no session's call started it, unless that one
+    /// started this session (see `prompter`), while the turn owes it the
+    /// notice of its end (see `sessions/peer_wake.rs`). Cleared once a
     /// turn of the starter took that notice ([`JobRegistry::delivered`]).
     /// The notice lives in the daemon's memory until then, so a turn whose
     /// notice was not delivered, as one the daemon's end interrupted, tells
@@ -427,11 +452,12 @@ pub(super) struct TurnRecord {
     /// ([`JobRecord::reports`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::app::starter_report::ReportKind>,
-    /// The session whose `sessions` call started the turn, when its session
-    /// reports to another one, `starter` above, while the turn owes it the
-    /// notice of its end too, as `starter` is owed (see
-    /// `sessions/peer_wake.rs`). Cleared once a turn of it took that
-    /// notice.
+    /// Another session, whose message joined the turn, or whose `sessions`
+    /// call started it when its session reports to another one, `starter`
+    /// above, while the turn owes it the notice of its end, as `starter` is
+    /// owed (see `sessions/peer_wake.rs`). The session that started this one
+    /// joins as this even when the turn has no `starter`. Cleared once a turn
+    /// of it took that notice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) prompter: Option<Addressed>,
     /// The steers sent to the turn under an idempotency key, each written
@@ -458,11 +484,20 @@ pub(in crate::app::daemon_host) struct SentSteer {
 }
 
 impl TurnRecord {
+    /// Turn `id`, about to start for the prompt whose key `key_digest` is of.
+    pub(super) fn of_prompt(id: rho_protocol::TurnId, key_digest: KeyDigest) -> Self {
+        Self {
+            id,
+            ..Self::starting(Some(key_digest))
+        }
+    }
+
     /// A turn about to start, under a new id, for a prompt that named the
     /// key `key_digest` is of, which no restart continues.
     pub(super) fn starting(key_digest: Option<KeyDigest>) -> Self {
         Self {
             id: rho_protocol::TurnId::new(uuid::Uuid::new_v4().hyphenated().to_string()),
+            waited_as: Vec::new(),
             key_digest,
             began: false,
             message: None,
@@ -513,6 +548,12 @@ pub(super) struct RemovedInFolder {
 }
 
 impl JobRecord {
+    /// Whether a linked machine started its session.
+    pub(super) fn is_from_another_machine(&self) -> bool {
+        matches!(&self.parent_address, Some(Addressed::There(_)))
+            || self.started_by_machine.is_some()
+    }
+
     /// Its worktree as the daemon removed it, `None` while it is on disk.
     pub(super) fn removed_worktree(&self) -> Option<Removed> {
         if !self.worktrees_removed.is_empty() {
@@ -524,6 +565,26 @@ impl JobRecord {
             branch: self.worktree_branch.as_ref().or(own).cloned(),
             git_dir: self.worktree_git_dir.clone(),
         }))
+    }
+
+    /// The worktree rho made for its session or run, as it made it, if it can
+    /// be told.
+    pub(super) fn made_worktree(&self) -> Option<crate::worktree::Made> {
+        let run = match &self.subject {
+            JobSubject::Subagent { worktree, .. } => worktree.as_ref(),
+            JobSubject::Session { .. } | JobSubject::Workflow { .. } => None,
+        };
+        let worktree = self.worktree.as_ref().or(run)?.clone();
+        let repos = match self.worktree_repos.is_empty() {
+            false => self.worktree_repos.clone(),
+            // A folder's record by a rho that did not say of what still says
+            // what the folder held when it was removed.
+            true => {
+                let held = self.worktrees_removed.iter();
+                held.map(|one| one.place.clone()).collect()
+            }
+        };
+        crate::worktree::Made::recorded(worktree, repos)
     }
 
     /// Records that the daemon removed its worktree, or, with `None`, that
@@ -658,6 +719,7 @@ impl JobRecord {
             parent,
             parent_address: None,
             started_by_machine: None,
+            subagent_of: None,
             grant: CallerContext::ROOT,
             grant_limit: None,
             admission: Admission::Immediate,
@@ -666,6 +728,7 @@ impl JobRecord {
             outcome: None,
             turn: None,
             worktree: None,
+            worktree_repos: Vec::new(),
             worktree_removed_at: None,
             worktree_git_dir: None,
             worktree_branch: None,
@@ -683,6 +746,7 @@ impl JobRecord {
             waiting: WaitingOnSurfaces::default(),
             peer_hops: Vec::new(),
             opening: None,
+            queue_ran: Vec::new(),
             presence: Presence::There,
             keeping: Keeping::Stored,
         }

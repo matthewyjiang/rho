@@ -3,7 +3,6 @@
 //! and `diff_here`), streamed whole file by whole file up to a limit.
 
 use std::{
-    ffi::OsString,
     path::{Path, PathBuf},
     process::ExitStatus,
 };
@@ -20,33 +19,22 @@ use tokio::{
 };
 
 use super::{
-    absolute, failed, git_command, host_path, log_call, spawn_stream, toplevel, Machine,
-    PIPE_READ_BYTES,
+    absolute, failed, host_path, log_call, spawn_stream, toplevel, Machine, PIPE_READ_BYTES,
 };
-use crate::git::{did_not_start, git_failure, output_within, Running, UNTRACKED_FILES};
+use crate::git::{
+    did_not_start, git_failure, os_string, output_within, Contents, Reader, Running,
+    UNTRACKED_FILES,
+};
 
 /// Where each file's patch starts, after the newline that ends the file
 /// before: rho-ui cuts a patch here, so it keeps whole files.
 const FILE_START: &[u8] = b"\ndiff --git ";
 
-/// `git diff` as rho-ui ran it: no colors or external diff tool a user's
-/// configuration may set, so the patch is one a client reads, and names
-/// that are not ASCII left as they are rather than quoted. Its headers name
-/// files `a/…` and `b/…` whatever `diff.noprefix` or `diff.mnemonicPrefix`
-/// say, a submodule's change is a patch of its commit whatever
-/// `diff.submodule` says, and it takes no optional lock, as on the index it
-/// would refresh, so it never races the user's own git.
-const DIFF: &[&str] = &[
-    "--no-optional-locks",
-    "-c",
-    "core.quotepath=off",
-    "diff",
-    "--no-color",
-    "--no-ext-diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--submodule=short",
-];
+/// What `git diff` ([`Contents::diff`]) runs with, as rho-ui ran it: no
+/// colors a user's configuration may set, so the patch is one a client
+/// reads. Its headers name files `a/…` and `b/…` whatever `diff.noprefix`
+/// or `diff.mnemonicPrefix` say.
+const DIFF: &[&str] = &["--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /// Answers `rho/git/diff`: from the top of the work tree `folder` is in,
 /// the changes to tracked files against `HEAD`, or the empty tree before
@@ -76,15 +64,21 @@ pub(super) async fn diff(
         return Ok(GitDiff::NotRepo);
     };
     let base = base(&top, &environment).await?;
+    let reader = Reader::of_client(&top, &environment);
+    let contents = reader.contents().await.map_err(failed)?;
     let tracked = Running::start(
-        git_command(&top, &environment)
-            .args(DIFF)
-            .args([base.as_str(), "--"]),
+        contents.diff(reader).args(DIFF).args([base.as_str(), "--"]),
         HOST_STREAM_FAILURE_MAX_BYTES,
     )
     .map_err(|error| failed(did_not_start(&top, &error)))?;
     let stream = spawn_stream(&caller, move |writer| {
-        stream_changes(Patch::new(writer, limit), top, environment, tracked)
+        stream_changes(
+            Patch::new(writer, limit),
+            top,
+            environment,
+            contents,
+            tracked,
+        )
     })?;
     Ok(GitDiff::Patch {
         top: top_path,
@@ -96,8 +90,9 @@ pub(super) async fn diff(
 /// first commit the empty tree. Fails when git doesn't answer within its
 /// deadline, rather than taking a `HEAD` it couldn't read for none.
 async fn base(top: &Path, environment: &ClientEnvironment) -> Result<String, RpcError> {
+    let reader = Reader::of_client(top, environment);
     let head = output_within(
-        git_command(top, environment).args(["rev-parse", "-q", "--verify", "HEAD"]),
+        &mut reader.names(&["rev-parse", "-q", "--verify", "HEAD"]),
         top,
     )
     .await
@@ -108,7 +103,7 @@ async fn base(top: &Path, environment: &ClientEnvironment) -> Result<String, Rpc
     // Hashed from an empty stdin, so a repository whose objects are named
     // by SHA-256 gets its own empty tree.
     let output = output_within(
-        git_command(top, environment).args(["hash-object", "-t", "tree", "--stdin"]),
+        &mut reader.names(&["hash-object", "-t", "tree", "--stdin"]),
         top,
     )
     .await
@@ -272,9 +267,11 @@ async fn stream_changes(
     mut patch: Patch,
     top: PathBuf,
     environment: ClientEnvironment,
+    contents: Contents,
     tracked: Running,
 ) {
-    let stopped = write_changes(&mut patch, &top, &environment, tracked).await;
+    let reader = Reader::of_client(&top, &environment);
+    let stopped = write_changes(&mut patch, &top, reader, &contents, tracked).await;
     patch.end(stopped).await;
 }
 
@@ -285,7 +282,8 @@ async fn stream_changes(
 async fn write_changes(
     patch: &mut Patch,
     top: &Path,
-    environment: &ClientEnvironment,
+    reader: Reader<'_>,
+    contents: &Contents,
     mut tracked: Running,
 ) -> Result<(), Stop> {
     feed(patch, &mut tracked.stdout).await?;
@@ -293,7 +291,7 @@ async fn write_changes(
         .finish(ExitStatus::success)
         .await
         .map_err(Stop::Failed)?;
-    let mut untracked = start(git_command(top, environment).args(UNTRACKED_FILES), top)?;
+    let mut untracked = start(&mut reader.names(&UNTRACKED_FILES), top)?;
     let mut names = BufReader::new(&mut untracked.stdout);
     let mut name = Vec::new();
     loop {
@@ -309,11 +307,12 @@ async fn write_changes(
             name.pop();
         }
         // One this machine cannot name cannot be diffed.
-        let Some(file) = os_name(&name).filter(|file| !file.is_empty()) else {
+        let Some(file) = os_string(&name).filter(|file| !file.is_empty()) else {
             continue;
         };
         let mut git = start(
-            git_command(top, environment)
+            contents
+                .diff(reader)
                 .args(DIFF)
                 .args(["--no-index", "--", "/dev/null"])
                 .arg(file),
@@ -365,19 +364,6 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
-}
-
-/// A path `ls-files` printed, as an argument: its bytes on Unix.
-#[cfg(unix)]
-fn os_name(bytes: &[u8]) -> Option<OsString> {
-    use std::os::unix::ffi::OsStrExt as _;
-    Some(std::ffi::OsStr::from_bytes(bytes).to_owned())
-}
-
-/// A path `ls-files` printed, as an argument: git prints UTF-8 here.
-#[cfg(not(unix))]
-fn os_name(bytes: &[u8]) -> Option<OsString> {
-    String::from_utf8(bytes.to_vec()).ok().map(OsString::from)
 }
 
 #[cfg(test)]

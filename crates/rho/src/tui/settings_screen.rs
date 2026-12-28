@@ -259,7 +259,7 @@ impl App {
         if hidden && fresh.selected_item().is_some() {
             fresh.withdraw_selection();
         }
-        fresh.keep_error_of(&mut stale);
+        fresh.keep_error_of(&stale);
         match stale.take_parent() {
             Some(parent) => fresh.with_parent(parent),
             None => fresh,
@@ -694,11 +694,13 @@ impl App {
         }
     }
 
-    /// Says what could not be saved: on the open `/config` page or `/hooks`,
+    /// Says what could not be saved: on the open page of `/config` or `/mcp`, or `/hooks`,
     /// else in the transcript.
     pub(super) fn show_settings_error(&mut self, message: String) {
         match self.input_ui.composer_mut() {
-            ComposerMode::Picker(picker) if picker.config_page().is_some() => {
+            ComposerMode::Picker(picker)
+                if picker.config_page().is_some() || picker.mcp_page().is_some() =>
+            {
                 picker.show_error(message);
             }
             ComposerMode::Panel(PanelOverlay::Hooks(hooks)) => hooks.show_error(message),

@@ -287,3 +287,52 @@ fn a_model_override_keeps_its_auth_through_credential_changes() {
 
     assert_eq!(kept, ["xai-oauth", "xai-oauth"].map(String::from));
 }
+
+// Covers: with both credentials, a call that names a model on another provider
+// than the parent's runs on the auth the file names for it, else on the
+// account; a retired provider name keeps the auth it stands for.
+// Owner: agent binding.
+#[test]
+fn a_model_override_takes_the_auth_the_file_names() {
+    let store = MemoryCredentialStore::default();
+    save_provider_api_key(&store, "xai-api-key", "fixture-key").unwrap();
+    let tokens = XaiTokens {
+        access_token: "fixture".into(),
+        refresh_token: None,
+        expires_at_unix: None,
+        id_token: None,
+    };
+    save_xai_tokens(&store, &tokens).unwrap();
+    let named = "auth = \"xai-api-key\"\n";
+    for (file_auth, reference, expected) in [
+        (named, "xai/grok-4.7", "xai-api-key"),
+        (named, "grok-4.7", "xai-api-key"),
+        (named, "xai-oauth/grok-4.7", "xai-oauth"),
+        ("", "xai/grok-4.7", "xai-oauth"),
+    ] {
+        let mut host = Config::parse_settings(&format!(
+            "[model]\nprovider = \"xai\"\nmodel = \"grok-4.7\"\n{file_auth}"
+        ))
+        .unwrap();
+        host.set_conversation_model(
+            "openai-codex".into(),
+            "gpt-6.1-sol".into(),
+            "codex".into(),
+            crate::config::AuthOrigin::Configured,
+        );
+        let bound = AgentBinder::bind_with_credentials(
+            definition(ModelPolicy::Inherit),
+            invocation(),
+            &host,
+            Some(ModelOverride::Reference(reference)),
+            &store,
+        )
+        .unwrap();
+        let config = bound.rho_config().unwrap();
+        assert_eq!(
+            config.expect_conversation_model().auth,
+            expected,
+            "{file_auth}{reference}"
+        );
+    }
+}

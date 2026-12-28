@@ -26,7 +26,12 @@ use super::{
 /// Has `sandbox`'s next daemon listen on `addresses`, each
 /// `(address, serves)`. One runs first to make its private folder, which it
 /// would refuse from a test.
-async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
+pub(super) async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
+    listen_as(sandbox, json!({}), addresses).await;
+}
+
+/// [`listen_on`], with the MCP server set to `mcp`.
+pub(super) async fn listen_as(sandbox: &Sandbox, mcp: Value, addresses: &[(&str, &str)]) {
     let addresses: Vec<Value> = addresses
         .iter()
         .map(|(address, serves)| json!({"address": address, "serves": serves}))
@@ -42,7 +47,7 @@ async fn listen_on(sandbox: &Sandbox, addresses: &[(&str, &str)]) {
     daemon.wait().unwrap();
     std::fs::write(
         sandbox.isolated.rho_home().join("daemon/network.json"),
-        json!({"version": 1, "addresses": addresses}).to_string(),
+        json!({"version": 1, "mcp": mcp, "addresses": addresses}).to_string(),
     )
     .unwrap();
 }
@@ -60,7 +65,7 @@ async fn addresses(sandbox: &Sandbox) -> Vec<NetworkAddress> {
 }
 
 /// Waits until the daemon listens on its `at`th address, and answers it.
-async fn listening(sandbox: &Sandbox, at: usize) -> String {
+pub(super) async fn listening(sandbox: &Sandbox, at: usize) -> String {
     sandbox
         .poll_until("the daemon to listen", async || {
             let address = addresses(sandbox).await.swap_remove(at);
@@ -70,7 +75,7 @@ async fn listening(sandbox: &Sandbox, at: usize) -> String {
 }
 
 /// The secret of a new token named `device`, as a device keeps one.
-async fn token(sandbox: &Sandbox, device: &str) -> String {
+pub(super) async fn token(sandbox: &Sandbox, device: &str) -> String {
     let made = tokio::process::Command::from(sandbox.rho("fixed"))
         .args(["daemon", "token", "rotate", device])
         .stdout(std::process::Stdio::piped())
@@ -82,10 +87,10 @@ async fn token(sandbox: &Sandbox, device: &str) -> String {
 }
 
 /// A WebSocket on which a device sends whatever frames it likes.
-struct Raw(WebSocketStream<MaybeTlsStream<TcpStream>>);
+pub(super) struct Raw(WebSocketStream<MaybeTlsStream<TcpStream>>);
 
 impl Raw {
-    async fn open(address: &str, token: &str) -> Self {
+    pub(super) async fn open(address: &str, token: &str) -> Self {
         let mut request = format!("ws://{address}/ws").into_client_request().unwrap();
         request.headers_mut().insert(
             "authorization",
@@ -95,7 +100,7 @@ impl Raw {
     }
 
     /// Sends `frame` and reads the daemon's answer to it.
-    async fn ask(&mut self, frame: impl Into<String>) -> Value {
+    pub(super) async fn ask(&mut self, frame: impl Into<String>) -> Value {
         let frame: String = frame.into();
         self.0.send(WsMessage::Text(frame.into())).await.unwrap();
         loop {
@@ -150,12 +155,12 @@ impl Raw {
     }
 }
 
-fn request(method: &str, params: Value) -> String {
+pub(super) fn request(method: &str, params: Value) -> String {
     json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string()
 }
 
 /// A person's hello, with `claims` on who opened its connection.
-fn hello(claims: &Value) -> Value {
+pub(super) fn hello(claims: &Value) -> Value {
     let mut params = json!({
         "protocol": PROTOCOL_VERSION,
         "client": {"name": "network-test", "version": "0"},
@@ -240,23 +245,14 @@ async fn a_device_cannot_pass_for_anyone_else() {
 
 // Covers: an address another program has is said in the status and tried
 // again until it is free, while the daemon's other address and its own
-// socket serve; one set to serve only MCP, which the daemon does not serve
-// yet, does not listen and says why.
+// socket serve.
 // Owner: daemon_listen's address tasks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_taken_address_is_tried_again_and_holds_up_no_other() {
     let address = HeldAddress::claim();
     let sandbox = Sandbox::new();
     let taken = std::net::TcpListener::bind(&*address).unwrap();
-    listen_on(
-        &sandbox,
-        &[
-            (&address, "bridge"),
-            ("127.0.0.1:0", "bridge"),
-            ("127.0.0.1:0", "mcp"),
-        ],
-    )
-    .await;
+    listen_on(&sandbox, &[(&address, "bridge"), ("127.0.0.1:0", "bridge")]).await;
     let _client = sandbox.start_daemon("fixed").await;
     let free = listening(&sandbox, 1).await;
     assert_eq!(status_without_token(&free).await, 401);
@@ -271,7 +267,7 @@ async fn a_taken_address_is_tried_again_and_holds_up_no_other() {
             .iter()
             .map(|address| (address.listening, address.problem.is_some()))
             .collect::<Vec<_>>(),
-        [(false, true), (true, false), (false, true)]
+        [(false, true), (true, false)]
     );
 
     drop(taken);
@@ -312,6 +308,79 @@ async fn a_restarted_daemon_serves_its_devices_again() {
     let mut raw = Raw::open(&after, &token).await;
     let accepted = raw.ask(request("rho/hello", hello(&json!({})))).await;
     assert!(accepted.get("result").is_some(), "{accepted}");
+}
+
+// Covers: a running daemon follows its record without a restart. One half
+// written, or that names an address it may not serve on, leaves the device
+// connected and the address open, as does putting its record back; one that names a further address opens it
+// and keeps the first's port; and without a record it closes both, and the
+// device's WebSocket with them.
+// Owner: daemon_listen's follower.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_daemon_follows_its_record() {
+    let (first, second) = (HeldAddress::claim(), HeldAddress::claim());
+    let sandbox = Sandbox::new();
+    listen_on(&sandbox, &[(&first, "bridge")]).await;
+    let _client = sandbox.start_daemon("fixed").await;
+    assert_eq!(listening(&sandbox, 0).await, &*first);
+    let token = token(&sandbox, "phone").await;
+    let mut held = Raw::open(&first, &token).await;
+    held.ask(request("rho/hello", hello(&json!({})))).await;
+    let record = |addresses: Value| json!({"version": 1, "addresses": addresses}).to_string();
+    let entry = |address: &str| json!({"address": address, "serves": "bridge"});
+    let file = sandbox.isolated.rho_home().join("daemon/network.json");
+    let log = sandbox.isolated.rho_home().join("logs/daemon.log");
+
+    let served = std::fs::read(&file).unwrap();
+    let both = record(json!([entry(&first), entry(&second)]));
+    let unusable = [
+        both[..both.len() - 2].to_owned(),
+        String::new(),
+        record(json!([entry("203.0.113.1:8766")])),
+    ];
+    for (at, unusable) in unusable.iter().enumerate() {
+        std::fs::write(&file, unusable).unwrap();
+        sandbox
+            .poll_until("the daemon to refuse the record", async || {
+                let log = std::fs::read_to_string(&log).unwrap();
+                (log.matches("listens as before").count() > at).then_some(())
+            })
+            .await;
+        assert_eq!(listening(&sandbox, 0).await, &*first, "{unusable}");
+        let asked = held.ask(request("rho/device/list", json!({}))).await;
+        assert!(asked.get("result").is_some(), "{unusable}: {asked}");
+    }
+    std::fs::write(&file, served).unwrap();
+    sandbox
+        .poll_until("the daemon to see its record again", async || {
+            let log = std::fs::read_to_string(&log).unwrap();
+            log.contains("again as the daemon listens").then_some(())
+        })
+        .await;
+    let asked = held.ask(request("rho/device/list", json!({}))).await;
+    assert!(asked.get("result").is_some(), "{asked}");
+
+    std::fs::write(&file, &both).unwrap();
+    assert_eq!(held.goodbye().await, (vec![], Some(CloseCode::Away)));
+    sandbox
+        .poll_until("the second address to listen", async || {
+            let addresses = addresses(&sandbox).await;
+            (addresses.len() == 2 && addresses.iter().all(|on| on.listening)).then_some(())
+        })
+        .await;
+    let mut held = Raw::open(&first, &token).await;
+    held.ask(request("rho/hello", hello(&json!({})))).await;
+    assert_eq!(status_without_token(&second).await, 401);
+
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(held.goodbye().await, (vec![], Some(CloseCode::Away)));
+    sandbox
+        .poll_until("both addresses to close", async || {
+            let refused =
+                |address: String| async move { TcpStream::connect(address).await.is_err() };
+            (refused(first.to_string()).await && refused(second.to_string()).await).then_some(())
+        })
+        .await;
 }
 
 /// The file of the daemon's state directory that holds its reverse channel

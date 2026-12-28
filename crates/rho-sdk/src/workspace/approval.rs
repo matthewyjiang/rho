@@ -115,6 +115,9 @@ impl ApprovalRequest {
         &self.capability
     }
 
+    /// Why this needs approval: what the request says it is for
+    /// ([`CapabilityRequest::purpose`]), then the policy's own reason. Empty
+    /// when neither says.
     pub fn reason(&self) -> &str {
         &self.reason
     }

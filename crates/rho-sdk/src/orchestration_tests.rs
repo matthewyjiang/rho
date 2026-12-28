@@ -94,6 +94,7 @@ async fn committed_compaction_event_survives_cancelled_backpressure() {
                 session_id: &session_id,
                 run_id: &run_id,
                 step_index: 0,
+                may_end_empty: false,
             },
             &[],
             &mut history,

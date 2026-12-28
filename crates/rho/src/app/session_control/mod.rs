@@ -83,10 +83,10 @@ use std::{
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    methods::{JobList, SessionCancel, SessionPromptQueried, SessionSteerQueried},
+    methods::{SessionCancel, SessionPromptQueried},
     ClientEnvironment, ClientError, ContentBlock, ControlFailureKind, DaemonId, ErrorCode, JobKind,
-    JobListParams, JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId,
-    SessionPromptParams, SessionPromptQuery, SessionSteerParams, SessionSteerQuery,
+    JobState, JobSummary, SessionAddress, SessionCancelParams, SessionId, SessionPromptParams,
+    SessionPromptQuery,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -111,6 +111,7 @@ mod act;
 mod answer;
 mod catalog;
 mod check;
+mod delivery;
 mod dispatch;
 mod driven;
 mod evidence;
@@ -120,6 +121,8 @@ mod list;
 mod new;
 mod params;
 mod policy;
+mod prompt;
+mod read;
 mod router;
 mod transcript;
 
@@ -127,16 +130,17 @@ pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
+pub(crate) use delivery::{messaged, unanswered};
 use dispatch::json;
 pub(crate) use dispatch::{parse_arguments, schema_of};
 pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
-pub(crate) use follow::{Connect, Follow, FollowEnd, Followed, NewsKey};
+pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
 pub(crate) use list::EVERY_MACHINE;
 pub(crate) use params::{
-    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, ReadResult,
-    SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
+    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
+    ReadResult, SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
 };
 use params::{
     AnswerParams, CancelParams, ListParams, NewParams, PromptParams, ReadParams, SteerParams,
@@ -167,6 +171,18 @@ pub(crate) enum ControlError {
     /// it is starting, ending, or running a command.
     #[error("session {0} has no running turn to steer; `prompt` starts one")]
     NotSteerable(SessionId),
+    /// Neither a prompt nor a steer got `session` to take a message, which
+    /// so was not sent; `why` is the daemon's last refusal of the prompt.
+    #[error("the message was not sent: session {session} is busy ({why}) and no turn of it took the message, as while one starts, is queued, or runs a command, or when the message is itself a command; `wait` for it, then prompt again")]
+    NotTaken { session: SessionId, why: String },
+    /// `session` was sent a message, and no answer says whether it took it;
+    /// `why` is what failed, and `kind` its kind.
+    #[error("whether session {session} got the message is unknown: {why}; it may have arrived, so look with `read` or `wait` before sending it again")]
+    MaybeSent {
+        session: SessionId,
+        why: String,
+        kind: ControlFailureKind,
+    },
     /// The daemon refused a prompt that would take a peer conversation past
     /// its budget; `message` names the sessions, the limit, the hops asked
     /// and the setting.
@@ -177,6 +193,11 @@ pub(crate) enum ControlError {
     Machine(#[from] MachineError),
     #[error(transparent)]
     Daemon(#[from] DaemonError),
+    /// The daemon was asked to end while a linked machine kept a read
+    /// waiting ([`router::unless_ending`]). A call that changes something
+    /// fails so only for a read before it was sent, so trying again is safe.
+    #[error("the daemon you are connected to is stopping; try again")]
+    Stopping,
 }
 
 impl ControlError {
@@ -193,9 +214,12 @@ impl ControlError {
             | Self::Invalid(_)
             | Self::Folder(_)
             | Self::NotSteerable(_)
+            | Self::NotTaken { .. }
+            | Self::MaybeSent { .. }
             | Self::PeerConversationLimit { .. }
             | Self::Machine(_)
-            | Self::Daemon(_) => false,
+            | Self::Daemon(_)
+            | Self::Stopping => false,
         }
     }
 
@@ -209,7 +233,8 @@ impl ControlError {
             Self::Refused(_) => ControlFailureKind::Refused,
             Self::UnknownSession(_) => ControlFailureKind::UnknownSession,
             Self::Invalid(_) => ControlFailureKind::Invalid,
-            Self::NotSteerable(_) => ControlFailureKind::NotSteerable,
+            Self::NotSteerable(_) | Self::NotTaken { .. } => ControlFailureKind::NotSteerable,
+            Self::MaybeSent { kind, .. } => *kind,
             Self::PeerConversationLimit { .. } => ControlFailureKind::PeerConversationLimit,
             Self::Machine(
                 MachineError::NoLinks { .. }
@@ -238,7 +263,7 @@ impl ControlError {
                 ControlFailureKind::MachineUnavailable
             }
             Self::Machine(MachineError::Busy { .. }) => ControlFailureKind::Busy,
-            Self::Folder(_) | Self::Daemon(_) => ControlFailureKind::Daemon,
+            Self::Folder(_) | Self::Daemon(_) | Self::Stopping => ControlFailureKind::Daemon,
         }
     }
 }
@@ -261,6 +286,37 @@ impl From<ClientError> for ControlError {
 impl From<Unreachable> for ControlError {
     fn from(error: Unreachable) -> Self {
         Self::Daemon(error.into())
+    }
+}
+
+/// What a call did.
+pub(crate) struct Ran {
+    /// Its result, as JSON.
+    pub(crate) result: Value,
+    pub(crate) news: News,
+}
+
+/// What the calling session hears of the turn its call started or joined,
+/// without asking (see `app::peer_sessions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum News {
+    /// The call has no turn to tell of, or its caller is told of none here.
+    None,
+    /// It started a turn, which tells of its end and its questions.
+    Started,
+    /// It joined a turn, which tells of its end.
+    Joined,
+    /// It joined a turn, which does not tell of its end on this call's
+    /// account.
+    JoinedUntold,
+}
+
+impl News {
+    fn started(caller: &Caller) -> Self {
+        match &caller.told {
+            Some(_) => Self::Started,
+            None => Self::None,
+        }
     }
 }
 
@@ -297,26 +353,38 @@ pub(crate) fn shared() -> &'static SessionControl {
 
 impl SessionControl {
     /// Runs a checked call: admits a start or prompt under the per-holder
-    /// session cap, then acts, and returns its result as JSON.
-    pub(crate) async fn run(
-        &self,
-        caller: &Caller,
-        checked: Checked,
-    ) -> Result<Value, ControlError> {
-        match checked.call {
+    /// session cap, then acts, and returns its result as JSON, with what the
+    /// caller hears next.
+    pub(crate) async fn run(&self, caller: &Caller, checked: Checked) -> Result<Ran, ControlError> {
+        let mut news = News::None;
+        let result = match checked.call {
             CheckedCall::List(params) => json(self.list(caller, params).await?),
             CheckedCall::Read { params, at } => {
-                let read = self.read(&at, params).await?;
+                let read = self.read(caller, &at, params).await?;
                 self.titled(&at, read).await
             }
             CheckedCall::New {
                 params,
                 target,
                 workspace,
-            } => json(self.new_session(caller, params, target, workspace).await?),
+            } => {
+                news = News::started(caller);
+                json(self.new_session(caller, params, target, workspace).await?)
+            }
             CheckedCall::Prompt { params, at } => {
-                let prompted = self.prompt(caller, &at, params).await?;
-                self.titled(&at, prompted).await
+                let (turn, heard) = self.prompt(caller, &at, params).await?;
+                news = heard;
+                let (title, state) = self.now(&at).await;
+                let prompted = PromptResult {
+                    session: at.shown(),
+                    turn,
+                    waiting_for_input: turn == PromptedTurn::Joined
+                        && state == Some(JobState::WaitingForInput),
+                };
+                json(Titled {
+                    result: prompted,
+                    title,
+                })
             }
             CheckedCall::Steer { params, at } => {
                 let steered = self.steer(caller, &at, params).await?;
@@ -339,26 +407,27 @@ impl SessionControl {
                 let answered = self.answer(&at, request, answer, by).await?;
                 self.titled(&at, answered).await
             }
-        }
+        }?;
+        Ok(Ran { result, news })
     }
 
     /// `result` of an action on the session `at` names, as JSON, with the
     /// session's title as it is now.
     async fn titled(&self, at: &Routed, result: impl Serialize) -> Result<Value, ControlError> {
-        let title = self.title_now(at).await;
+        let (title, _) = self.now(at).await;
         json(Titled { result, title })
     }
 
     /// The title now of the session `at` names: the one its daemon follows
     /// while it has the session loaded, else the saved one, as `list` gives
     /// it; `None` before its first title. A lookup that fails costs the
-    /// title, not the call. What it hears of a remote child of this
-    /// machine's sessions, it records.
-    async fn title_now(&self, at: &Routed) -> Option<String> {
+    /// title, not the call. With it, the state of the session's job. What it
+    /// hears of a remote child of this machine's sessions, it records.
+    async fn now(&self, at: &Routed) -> (Option<String>, Option<JobState>) {
         let session = &at.session;
         let looked_up = async {
             let reached = self.reached(&at.target)?;
-            let jobs = jobs_of(&reached).await?;
+            let jobs = reached.jobs_of([session.clone()]).await?;
             let job = jobs
                 .into_iter()
                 .find(|job| job.session.as_ref() == Some(session));
@@ -370,91 +439,20 @@ impl SessionControl {
                 Some(job) => catalog::titles(&reached, [(session, job.workspace.as_path())])
                     .await
                     .remove(session),
-                None => catalog::scan(&reached, /*cwd*/ None, |saved| {
-                    (&saved.session == session).then_some(saved.title)
-                })
-                .await?
-                .flatten(),
+                None => catalog::find(&reached, session)
+                    .await?
+                    .and_then(|(title, _)| title),
             };
             reached.heard(session, title.clone(), state);
-            Ok::<_, ControlError>(title)
+            Ok::<_, ControlError>((title, state))
         };
         match looked_up.await {
-            Ok(title) => title,
+            Ok(now) => now,
             Err(error) => {
                 tracing::warn!(%error, session = %at.shown(), "could not look up the session's title; answering without it");
-                None
+                (None, None)
             }
         }
-    }
-
-    /// A window of the session's transcript as text, its turn in progress
-    /// included.
-    async fn read(&self, at: &Routed, params: ReadParams) -> Result<ReadResult, ControlError> {
-        let window = params.window()?;
-        let reached = self.reached(&at.target)?;
-        let text = follow::transcript(Via::of(&reached), &at.session).await?;
-        let may_be_channels = !matches!(reached, Reached::Local(_)) || crate::app::bot::is_on();
-        let is_channels = may_be_channels
-            && jobs_of(&reached)
-                .await?
-                .iter()
-                .any(|job| job.session.as_ref() == Some(&at.session) && job.bot_channel.is_some());
-        Ok(ReadResult {
-            note: is_channels.then(|| crate::session::search::CHANNEL_NOTE.to_owned()),
-            ..ReadResult::window(at.shown(), &text, window)
-        })
-    }
-
-    /// Starts a turn on a session that has none in progress.
-    async fn prompt(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: PromptParams,
-    ) -> Result<PromptResult, ControlError> {
-        let content = prompt_content(&params.prompt)?;
-        let _admitted = self.admit(caller, Some(at)).await?;
-        let reached = self.reached(&at.target)?;
-        self.start_turn(&caller.on(&at.target), at, &reached, content)
-            .await?;
-        Ok(PromptResult {
-            session: at.shown(),
-        })
-    }
-
-    /// Stages text for the running turn's next model request, as sent by
-    /// the calling session. The daemon answers as soon as the turn staged
-    /// it, and refuses at once a session with no turn taking input.
-    async fn steer(
-        &self,
-        caller: &Caller,
-        at: &Routed,
-        params: SteerParams,
-    ) -> Result<SteerResult, ControlError> {
-        let reached = self.reached(&at.target)?;
-        let mut query = SessionSteerQuery::from(SessionSteerParams {
-            session: at.session.clone(),
-            text: params.prompt,
-        });
-        match reached.sender(caller) {
-            Sender::Here(from) => query.from = from,
-            Sender::There(from) => query = query.sent_from(from),
-            // The other machine takes it as this machine's: it names no
-            // session there to tell of the turn.
-            Sender::Machine { .. } | Sender::Nobody => {}
-        }
-        let steered = reached
-            .request::<SessionSteerQueried>(&query)
-            .await
-            .map_err(|error| match error_code(&error) {
-                Some(ErrorCode::NotSteerable) => ControlError::NotSteerable(at.shown()),
-                _ => error,
-            })?;
-        Ok(SteerResult {
-            id: steered.id,
-            session: at.shown(),
-        })
     }
 
     /// Cancels the session's turn in progress, if any.
@@ -558,16 +556,7 @@ impl SessionControl {
         reached
             .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
             .await
-            .map_err(|error| match (error_code(&error), &error) {
-                (
-                    Some(ErrorCode::PeerConversationLimit),
-                    ControlError::Daemon(DaemonError::Request(ClientError::Rpc { error, .. })),
-                ) => ControlError::PeerConversationLimit {
-                    session: at.shown(),
-                    message: error.message.clone(),
-                },
-                _ => error,
-            })?;
+            .map_err(|error| at.message_error(error))?;
         drop(registration);
         if let Some(expecting) = expecting {
             expecting.started();
@@ -667,7 +656,7 @@ impl SessionControl {
         let core = shared();
         debug_assert!(std::ptr::eq(self, core), "the one session-control core");
         tokio::spawn(async move {
-            let _pruning = Pruning(&core.pruning);
+            let _pruning = driven::Pruning(&core.pruning);
             let sessions: HashSet<Addressed> = seen
                 .iter()
                 .flat_map(|seen| seen.sessions.iter().cloned())
@@ -686,7 +675,8 @@ impl SessionControl {
     /// Which of `driven` still run a turn: this machine's as its job list
     /// says, another machine's as that machine's says, or all of a machine
     /// that cannot be asked now, which so keep counting. A machine no
-    /// longer linked runs none of them, as none can be driven again.
+    /// longer linked runs none of them, as none can be driven again. Fails
+    /// once this daemon stops, so that no start it admits is still sent.
     async fn running_of(
         &self,
         driven: &HashSet<Addressed>,
@@ -697,7 +687,17 @@ impl SessionControl {
                 .filter_map(|job| job.session)
                 .collect()
         };
-        let here = in_progress(self.jobs().await?);
+        // Those of linked machine `at`, or of this one.
+        let on = |at: Option<&DaemonId>| -> Vec<SessionId> {
+            let on = driven.iter().filter_map(|session| match session {
+                Addressed::Here(id) => at.is_none().then(|| SessionId::new(id.as_str())),
+                Addressed::There(there) => {
+                    (at == Some(&there.machine)).then(|| there.session.clone())
+                }
+            });
+            on.collect()
+        };
+        let here = in_progress(Reached::Local(&self.daemon).jobs_of(on(None)).await?);
         let machines: HashSet<&DaemonId> = driven
             .iter()
             .filter_map(|session| match session {
@@ -709,12 +709,13 @@ impl SessionControl {
         // `PEER_TIMEOUT` at most.
         let there: HashMap<&DaemonId, Option<HashSet<SessionId>>> =
             join_all(machines.into_iter().map(async |machine| {
-                let running = self.running_on(machine).await.map(in_progress);
-                (machine, running)
+                let jobs = self.running_on(machine, on(Some(machine))).await?;
+                let running = jobs.map(in_progress);
+                Ok::<_, ControlError>((machine, running))
             }))
             .await
             .into_iter()
-            .collect();
+            .collect::<Result<_, _>>()?;
         Ok(driven
             .iter()
             .filter(|session| match session {
@@ -728,14 +729,27 @@ impl SessionControl {
             .collect())
     }
 
-    /// Linked machine `machine`'s jobs, none once it is no longer linked,
-    /// or `None` while it cannot be asked.
-    async fn running_on(&self, machine: &DaemonId) -> Option<Vec<JobSummary>> {
-        let Some(peer) = MeshReach::get()?.links.find(machine.as_str()) else {
-            return Some(Vec::new());
+    /// Linked machine `machine`'s jobs of `sessions`, none once it is no longer
+    /// linked, or `None` while it cannot be asked. Fails only as this daemon stops.
+    async fn running_on(
+        &self,
+        machine: &DaemonId,
+        sessions: Vec<SessionId>,
+    ) -> Result<Option<Vec<JobSummary>>, ControlError> {
+        let Some(reach) = MeshReach::get() else {
+            return Ok(None);
         };
-        let reached = self.reached(&Target::Peer(peer)).ok()?;
-        jobs_of(&reached).await.ok()
+        let Some(peer) = reach.links.find(machine.as_str()) else {
+            return Ok(Some(Vec::new()));
+        };
+        let Ok(reached) = self.reached(&Target::Peer(peer)) else {
+            return Ok(None);
+        };
+        match reached.jobs_of(sessions).await {
+            Ok(jobs) => Ok(Some(jobs)),
+            Err(ControlError::Stopping) => Err(ControlError::Stopping),
+            Err(_) => Ok(None),
+        }
     }
 
     /// The workspace of the session `at` names, which must be one its
@@ -744,10 +758,6 @@ impl SessionControl {
     async fn reach_session(&self, caller: &Caller, at: &Routed) -> Result<PathBuf, ControlError> {
         let reached = self.reached(&at.target)?;
         reach_session_on(&reached, &caller.on(&at.target), &at.session).await
-    }
-
-    async fn jobs(&self) -> Result<Vec<JobSummary>, ControlError> {
-        jobs_of(&Reached::Local(&self.daemon)).await
     }
 
     /// The environment a session `caller` starts or prompts runs with: the
@@ -771,16 +781,6 @@ impl SessionControl {
                     .map(|(name, value)| (name.to_owned(), value)),
             )
             .collect()
-    }
-}
-
-/// A prune of other holders' sessions running, until dropped
-/// ([`SessionControl::prune_others`]), however its task ends.
-struct Pruning(&'static AtomicBool);
-
-impl Drop for Pruning {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -866,7 +866,7 @@ async fn reach_session_on(
 /// Where `session` works: its job's workspace and project, or, for a
 /// saved session no daemon has run, the catalog's workspace.
 async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, ControlError> {
-    let jobs = jobs_of(daemon).await?;
+    let jobs = daemon.jobs_of([session.clone()]).await?;
     if let Some(job) = jobs
         .iter()
         .find(|job| job.session.as_ref() == Some(session))
@@ -876,14 +876,12 @@ async fn place_of(daemon: &Reached<'_>, session: &SessionId) -> Result<Place, Co
             project: job.project().to_path_buf(),
         });
     }
-    catalog::scan(daemon, /*cwd*/ None, |saved| {
-        (&saved.session == session).then(|| Place {
-            workspace: saved.cwd.clone(),
-            project: saved.cwd,
-        })
-    })
-    .await?
-    .ok_or_else(|| {
+    let saved = catalog::find(daemon, session).await?;
+    let place = saved.map(|(_, cwd)| Place {
+        workspace: cwd.clone(),
+        project: cwd,
+    });
+    place.ok_or_else(|| {
         let shown = Routed {
             target: daemon.target(),
             session: session.clone(),
@@ -899,7 +897,7 @@ async fn placed(daemon: &Reached<'_>, mut waited: WaitResult) -> WaitResult {
     if waited.state != JobState::Queued {
         return waited;
     }
-    match jobs_of(daemon).await {
+    match daemon.jobs_of([waited.session.clone()]).await {
         Ok(jobs) => waited.queue = session_job(jobs, &waited.session).and_then(|job| job.queue),
         Err(error) => {
             tracing::warn!(%error, session = %waited.session, "could not read a queued turn's place; waiting without it");
@@ -912,10 +910,6 @@ async fn placed(daemon: &Reached<'_>, mut waited: WaitResult) -> WaitResult {
 fn session_job(jobs: Vec<JobSummary>, session: &SessionId) -> Option<JobSummary> {
     jobs.into_iter()
         .find(|job| job.kind == JobKind::Session && job.session.as_ref() == Some(session))
-}
-
-async fn jobs_of(daemon: &Reached<'_>) -> Result<Vec<JobSummary>, ControlError> {
-    Ok(daemon.request::<JobList>(&JobListParams {}).await?.jobs)
 }
 
 /// Where a session works: its workspace, and the project it works for,
@@ -932,11 +926,11 @@ fn workspaces_of(job: &JobSummary) -> [&Path; 2] {
     [job.workspace.as_path(), job.project()]
 }
 
-/// `path`, which must be absolute: a workspace another machine resolves.
+/// `path`, which must be absolute: a workspace on this machine.
 fn absolute(path: &Path) -> Result<&Path, ControlError> {
     if !path.is_absolute() {
         return Err(ControlError::Invalid(format!(
-            "workspace {} is not an absolute path",
+            "{} is not an absolute path",
             path.display()
         )));
     }
@@ -959,11 +953,11 @@ fn resolved(path: &Path) -> Result<PathBuf, ControlError> {
     match absolute(path)?.canonicalize() {
         Ok(resolved) if resolved.is_dir() => Ok(resolved),
         Ok(_) => Err(ControlError::Invalid(format!(
-            "workspace {} is not a directory",
+            "{} is not a directory",
             path.display()
         ))),
         Err(error) => Err(ControlError::Invalid(format!(
-            "workspace {}: {error}",
+            "{}: {error}",
             path.display()
         ))),
     }

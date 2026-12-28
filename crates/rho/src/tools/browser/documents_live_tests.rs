@@ -19,7 +19,10 @@ const HOSTS: [&str; 2] = [PAGE_HOST, FRAME_HOST];
 async fn read(fixture: &Fixture, filter: Filter) -> String {
     let mut held = fixture.tabs.hold().await.unwrap();
     let open = held.tabs.get(None).unwrap();
-    let read = reads::read_page(open, filter, /*depth*/ 15, None, READ_LIMIT).await;
+    let read = reads::read_page(
+        open, filter, /*depth*/ 15, /*element*/ None, READ_LIMIT,
+    )
+    .await;
     read.unwrap().text
 }
 

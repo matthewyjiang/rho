@@ -262,16 +262,19 @@ pub(crate) async fn execute_run(
         crate::usage::default_recording().await,
     );
     let config = ConfigRepository::new(config_path.clone()).load()?;
+    // A run driven from the terminal, `rho workflow run` or `resume`, runs in
+    // this process's environment (#1659).
+    let environment = SessionEnvironment::of_terminal(&config);
     let runtime = WorkflowRuntime::build(
         &run,
         &std::env::current_dir()?,
         config_path,
         approval_mode,
         SubagentPool::Own,
-        // A run driven from the terminal, `rho workflow run` or `resume`,
-        // runs in this process's environment (#1659).
-        SessionEnvironment::of_terminal(&config),
+        environment.clone(),
     )?;
+    let watch = environment.watch().clone();
+    let said = crate::hooks::warn_on_stderr(&watch, 0);
     let custom_providers = runtime.custom_providers.clone();
     rho_providers::provider::scope_custom_openai_compatible_providers(
         custom_providers,
@@ -294,6 +297,8 @@ pub(crate) async fn execute_run(
             };
             drop(runner);
             runtime.shutdown().await;
+            // What its agents missed since.
+            crate::hooks::warn_on_stderr(&watch, said);
             let interrupted = execution?;
             if interrupted {
                 anyhow::bail!(
@@ -470,6 +475,7 @@ impl WorkflowRuntime {
         // session since (#1659).
         environment: SessionEnvironment,
     ) -> anyhow::Result<Self> {
+        let environment = environment.of_started();
         let cwd = cwd.canonicalize()?;
         let repository = ConfigRepository::new(config_path);
         let config_path = repository.absolute_path()?;
@@ -501,7 +507,7 @@ impl WorkflowRuntime {
         }
         let workspace =
             permission_mode.tool_workspace(Workspace::new(&cwd)?.with_unrestricted_file_access());
-        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone());
+        let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
         let hook_engine = hooks.as_ref().map(|pipeline| Arc::clone(pipeline.engine()));
         let command_classifier = approvals
             .classifier

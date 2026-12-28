@@ -8,8 +8,7 @@ use crate::{
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
-    cli::Cli,
-    config::{AuthOrigin, Config, ConversationModel},
+    config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,
 };
 
@@ -85,11 +84,6 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         LaunchTools::NoSubagents => false,
     };
     let mut tools = AgentCapabilities::all_host_tools();
-    // web_search is gated after bind against the resolved provider/model.
-    #[cfg(windows)]
-    tools.remove(&ToolCapability::Bash);
-    #[cfg(not(windows))]
-    tools.remove(&ToolCapability::Powershell);
     if !subagents {
         tools.remove(&ToolCapability::Agent);
         tools.remove(&ToolCapability::Agents);
@@ -101,19 +95,6 @@ pub(crate) fn root_host_tools(config: &Config, launch: LaunchTools) -> AgentCapa
         tools.insert(ToolCapability::Extension(
             crate::tools::tui_fixture::NAME.into(),
         ));
-    }
-    tools
-}
-
-/// The host tools a session of `role` gets under the launch flags in `cli`.
-pub(super) fn host_capabilities(cli: &Cli, config: &Config, role: AgentRole) -> AgentCapabilities {
-    let launch = LaunchTools::from_flags(cli.no_tools, cli.no_subagents);
-    if launch == LaunchTools::None {
-        return AgentCapabilities::default();
-    }
-    let mut tools = root_host_tools(config, launch);
-    if role != AgentRole::InteractiveRoot {
-        tools.remove(&ToolCapability::Questionnaire);
     }
     tools
 }
@@ -388,11 +369,7 @@ impl AgentBinder {
         let fingerprint = definition.fingerprint();
         // Only Rho agents take a configured `[internal_agents.<id>]` entry; an
         // entry for any other runtime fails here instead of being ignored.
-        let configured = crate::agent::configured_model_to_run(
-            &definition,
-            &host_config.internal_agents,
-            store,
-        )?;
+        let configured = crate::agent::configured_model_to_run(&definition, host_config, store)?;
         let runtime = match &definition.runtime {
             AgentRuntimeSpec::Rho {
                 tools,
@@ -409,6 +386,7 @@ impl AgentBinder {
                     reasoning,
                     host_config,
                     model_override,
+                    invocation.role,
                     store,
                 )?;
                 // Every Rho session, root or child, binds here, so none
@@ -422,7 +400,7 @@ impl AgentBinder {
                 }
                 apply_fast_mode(&definition.id, model, invocation.role, &mut config)?;
                 BoundRuntime::Rho {
-                    capabilities: bind_rho_capabilities(&definition, tools, &invocation)?,
+                    capabilities: bind_rho_capabilities(&definition, tools, &invocation),
                     config: Box::new(config),
                 }
             }
@@ -496,103 +474,76 @@ impl AgentBinder {
     }
 }
 
+/// Takes out of `capabilities` the tools that can't work in a run of `role`,
+/// or would escape what holds it.
+fn remove_tools_beyond(role: AgentRole, capabilities: &mut AgentCapabilities) {
+    match role {
+        AgentRole::InteractiveRoot | AgentRole::DaemonRoot | AgentRole::AutomationRoot => return,
+        AgentRole::Delegated => {}
+        // A node has no parent session to answer for it.
+        AgentRole::Workflow => capabilities.remove(&ToolCapability::Questionnaire),
+    }
+    for tool in [
+        // A workflow run's agent nodes are agents too, which would take
+        // capacity outside the budget and job tree of the session that
+        // started this child (#1658).
+        ToolCapability::Agent,
+        ToolCapability::Agents,
+        ToolCapability::Workflow,
+        // It reviews the root session.
+        ToolCapability::Advisor,
+        // The daemon gives them to the sessions it runs, not to their
+        // children.
+        ToolCapability::Browser,
+        ToolCapability::PullRequests,
+        ToolCapability::Triggers,
+        ToolCapability::Ui,
+    ] {
+        capabilities.remove(&tool);
+    }
+}
+
 fn bind_rho_capabilities(
     definition: &AgentDefinition,
     tools: &ToolPolicy,
     invocation: &AgentInvocation,
-) -> anyhow::Result<AgentCapabilities> {
+) -> AgentCapabilities {
     let mut capabilities = invocation.available_tools.clone();
-    if matches!(invocation.role, AgentRole::Delegated | AgentRole::Workflow) {
-        // Keep questionnaire when the host offers it. The executor strips it
-        // before bind when no parent bridge can answer.
-        capabilities.remove(&ToolCapability::Agent);
-        capabilities.remove(&ToolCapability::Agents);
-        // A workflow run's agent nodes are agents too, which would take
-        // capacity outside the budget and job tree of the session that
-        // started this child (#1658).
-        capabilities.remove(&ToolCapability::Workflow);
-        // The advisor reviews the root session. A child run has its own
-        // session and nothing to review.
-        capabilities.remove(&ToolCapability::Advisor);
-    }
-    if invocation.role == AgentRole::Workflow {
-        for capability in [
-            ToolCapability::Advisor,
-            ToolCapability::Agent,
-            ToolCapability::Agents,
-            ToolCapability::Questionnaire,
-            ToolCapability::Rho,
-            ToolCapability::Workflow,
-        ] {
-            capabilities.remove(&capability);
-        }
-    }
+    remove_tools_beyond(invocation.role, &mut capabilities);
 
     match tools {
         ToolPolicy::All => {
             capabilities.remove(&ToolCapability::Shell);
-            Ok(capabilities)
+            capabilities
         }
         ToolPolicy::Allow(requested) => {
+            // The list is a limit: what this session can't have is left out.
             let mut resolved = crate::agent::ToolCapabilitySet::new();
-            let mut unavailable = Vec::new();
+            let mut left_out = Vec::new();
             for tool in requested {
-                if tool == &ToolCapability::Shell {
-                    let shell = if capabilities.contains(&ToolCapability::Bash) {
-                        Some(ToolCapability::Bash)
-                    } else if capabilities.contains(&ToolCapability::Powershell) {
-                        Some(ToolCapability::Powershell)
-                    } else {
-                        None
-                    };
-                    if let Some(shell) = shell {
-                        resolved.insert(shell);
-                    } else {
-                        unavailable.push(tool.to_string());
+                let granted = match tool {
+                    ToolCapability::Shell => [ToolCapability::Bash, ToolCapability::Powershell]
+                        .into_iter()
+                        .find(|shell| capabilities.contains(shell)),
+                    tool => capabilities.contains(tool).then(|| tool.clone()),
+                };
+                match granted {
+                    Some(tool) => {
+                        resolved.insert(tool);
                     }
-                } else if capabilities.contains(tool) {
-                    resolved.insert(tool.clone());
-                } else if may_omit_unavailable_tool(tool, invocation.role) {
-                    // Role and host gates strip some built-ins for this launch.
-                    // Definitions may still list them for other invocations.
-                } else {
-                    unavailable.push(tool.to_string());
+                    None => left_out.push(tool.as_str()),
                 }
             }
-            if !unavailable.is_empty() {
-                anyhow::bail!(
-                    "agent '{}': requested tools are unavailable for {:?}: {}",
-                    definition.id,
-                    invocation.role,
-                    unavailable.join(", ")
+            if !left_out.is_empty() {
+                tracing::info!(
+                    agent = %definition.id,
+                    role = ?invocation.role,
+                    tools = left_out.join(", "),
+                    "left out tools the agent lists but this session can't have"
                 );
             }
-            Ok(AgentCapabilities::new(resolved))
+            AgentCapabilities::new(resolved)
         }
-    }
-}
-
-/// Built-ins that a definition may list even when this launch cannot offer them.
-///
-/// Host and role policy remove these before bind (no parent questionnaire bridge,
-/// no nested agents, workflow isolation). Soft-omit keeps the allowlist valid so
-/// the same definition still binds when those tools are present.
-fn may_omit_unavailable_tool(tool: &ToolCapability, role: AgentRole) -> bool {
-    match tool {
-        // Only a session whose client draws A2UI surfaces offers `ui`, and
-        // only a daemon root session offers the pull request, trigger and
-        // browser tools.
-        ToolCapability::Questionnaire
-        | ToolCapability::Ui
-        | ToolCapability::PullRequests
-        | ToolCapability::Triggers
-        | ToolCapability::Browser => true,
-        ToolCapability::Agent
-        | ToolCapability::Agents
-        | ToolCapability::Advisor
-        | ToolCapability::Workflow => matches!(role, AgentRole::Delegated | AgentRole::Workflow),
-        ToolCapability::Rho => matches!(role, AgentRole::Workflow),
-        _ => false,
     }
 }
 
@@ -608,8 +559,7 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         return host_config.clone();
     };
     let store = &crate::credential_store::AppCredentialStore;
-    let Ok(configured) =
-        crate::agent::configured_model_to_run(definition, &host_config.internal_agents, store)
+    let Ok(configured) = crate::agent::configured_model_to_run(definition, host_config, store)
     else {
         return host_config.clone();
     };
@@ -621,6 +571,7 @@ pub(crate) fn relaunch_config(definition: &AgentDefinition, host_config: &Config
         reasoning,
         host_config,
         /*model_override*/ None,
+        AgentRole::InteractiveRoot,
         store,
     )
     .unwrap_or_else(|_| host_config.clone())
@@ -632,13 +583,14 @@ fn bind_rho_config(
     reasoning: Option<ReasoningLevel>,
     host_config: &Config,
     model_override: Option<ModelOverride<'_>>,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<Config> {
     let mut config = match model_override {
         Some(reference) => model_override::bind_config(agent_id, reference, host_config, store)?,
         None => {
             let mut config = host_config.clone();
-            apply_rho_model_policy(agent_id, model, &mut config, store)?;
+            apply_rho_model_policy(agent_id, model, &mut config, role, store)?;
             config
         }
     };
@@ -691,6 +643,7 @@ fn apply_rho_model_policy(
     agent_id: &str,
     model: &ModelPolicy,
     config: &mut Config,
+    role: AgentRole,
     store: &dyn CredentialStore,
 ) -> anyhow::Result<()> {
     match model {
@@ -716,7 +669,7 @@ fn apply_rho_model_policy(
             let provider = resolved.provider.or_else(|| selection.provider.clone());
             let bound = bound_provider_auth(
                 agent_id,
-                config.conversation_model.as_ref(),
+                config,
                 provider.as_deref(),
                 selection.auth.as_deref(),
                 store,
@@ -735,13 +688,25 @@ fn apply_rho_model_policy(
             // host; a pin replaces the provider after both.
             crate::config::ensure_serves_chat(&provider)
                 .map_err(|error| anyhow::anyhow!("agent '{agent_id}': {error}"))?;
-            config.conversation_model = Some(ConversationModel {
+            let mut chosen = ConversationModel {
                 provider,
                 model: resolved.model,
                 auth,
                 auth_origin,
                 alias: resolved.alias,
-            });
+            };
+            if chosen.auth_origin == AuthOrigin::Inferred {
+                let available = provider_auths_with_credentials(&chosen.provider, store);
+                match role {
+                    AgentRole::Delegated => chosen.settle_parents_auth(&available),
+                    // No parent: a filled-in auth is only the default.
+                    AgentRole::InteractiveRoot
+                    | AgentRole::DaemonRoot
+                    | AgentRole::AutomationRoot
+                    | AgentRole::Workflow => chosen.settle_inferred_auth(&available),
+                }
+            }
+            config.conversation_model = Some(chosen);
             Ok(())
         }
     }
@@ -755,17 +720,19 @@ struct BoundProviderAuth {
 }
 
 /// Applies optional provider/auth pins from an agent definition over the
-/// host's conversation model, `host`; `None` when neither names a provider.
+/// host's conversation model in `config`; `None` when neither names a
+/// provider.
 ///
 /// - Explicit `auth` wins and must resolve to a known profile. When `provider` is
 ///   also set, it must accept that auth.
-/// - Provider without `auth` keeps compatible host auth; otherwise it selects
-///   an available target-provider login using the catalog's preference order,
+/// - Provider without `auth` keeps compatible host auth, or takes the auth
+///   `config` names for it when that has credentials; otherwise it selects an
+///   available target-provider login using the catalog's preference order,
 ///   falling back to the provider default when none is available.
 /// - Auth without `provider` sets both from the auth profile.
 fn bound_provider_auth(
     agent_id: &str,
-    host: Option<&ConversationModel>,
+    config: &Config,
     provider: Option<&str>,
     auth: Option<&str>,
     store: &dyn CredentialStore,
@@ -780,6 +747,7 @@ fn bound_provider_auth(
         auth: auth.to_string(),
         auth_origin: AuthOrigin::Configured,
     };
+    let host = config.conversation_model.as_ref();
     match (provider, auth) {
         (None, None) => Ok(host.map(|host| BoundProviderAuth {
             provider: host.provider.clone(),
@@ -806,6 +774,12 @@ fn bound_provider_auth(
                         auth_origin: host.auth_origin,
                     }));
                 }
+            }
+            let named = config.named_auth(provider).filter(|auth| {
+                rho_providers::credentials::auth_has_credentials(store, auth).unwrap_or(false)
+            });
+            if let Some(named) = named {
+                return Ok(Some(chosen(provider, named)));
             }
             // A retired name such as `xai-oauth` chose its auth. Otherwise
             // it is picked with credentials now; a session settles it again.

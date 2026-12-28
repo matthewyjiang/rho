@@ -127,10 +127,12 @@ async fn tools_list_validates_only_selected_output_schemas() {
             McpToolFilter {
                 allow: vec!["count".into()],
                 deny: vec![],
+                ..McpToolFilter::default()
             },
             McpToolFilter {
                 allow: vec!["count".into(), "broken".into()],
                 deny: vec!["broken".into()],
+                ..McpToolFilter::default()
             },
         ] {
             let discovered = list_tool_definitions(
@@ -270,7 +272,12 @@ async fn refreshed_output_schema_replaces_validator_atomically() {
         .invoke(ToolHostCall::new(&name, json!({"count": 7})))
         .await
         .is_err());
-    assert_eq!(maintenance.live.snapshot(), Default::default());
+    // Nor does it touch what the good listing before it told.
+    let told = crate::tools::mcp::report::LiveServerFacts {
+        read_only_hints: [("count".to_owned(), None)].into(),
+        ..Default::default()
+    };
+    assert_eq!(maintenance.live.snapshot(), told);
 
     client.close().await.unwrap();
     server_task.await.unwrap();

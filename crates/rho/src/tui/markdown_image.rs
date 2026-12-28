@@ -7,7 +7,7 @@ use super::markdown::{
     escapes::{find_unescaped, unescape},
     is_closing_fence, parse_opening_fence,
 };
-use super::{feed_image::FeedImage, Entry};
+use super::{bot_talk::Speaker, feed_image::FeedImage, Entry};
 use ratatui_image::picker::Picker;
 
 const MAX_MARKDOWN_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
@@ -380,10 +380,12 @@ impl super::App {
                 .enumerate()
                 .skip(dirty_from)
                 .filter_map(|(index, entry)| {
-                    let Entry::Assistant(assistant) = entry else {
-                        return None;
+                    let text = match entry {
+                        Entry::Assistant(assistant) => &assistant.text,
+                        Entry::Said(said) if said.by != Speaker::Other => &said.text,
+                        _ => return None,
                     };
-                    let sources = collect_markdown_image_sources(&assistant.text);
+                    let sources = collect_markdown_image_sources(text);
                     if sources.is_empty() {
                         None
                     } else {

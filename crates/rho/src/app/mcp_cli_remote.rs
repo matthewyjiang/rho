@@ -16,7 +16,7 @@ use crate::{
     app::{
         mcp_server::{
             remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
-            token_store,
+            token_store::{self, Accounts},
         },
         session_control::Action,
     },
@@ -33,7 +33,7 @@ const DEPRECATED: &str = "`rho mcp remote` is deprecated and goes away in the ne
 /// mcp serve` as it starts. Remotes that cannot be read say nothing here:
 /// the server warns of that as it serves.
 pub(super) async fn note_if_configured() {
-    let remotes = token_store::load_fresh::<RemoteSet>().await;
+    let remotes = Accounts::rho().load_fresh::<RemoteSet>().await;
     if remotes.is_ok_and(|set| !set.remotes.is_empty()) {
         eprintln!("{DEPRECATED}");
     }

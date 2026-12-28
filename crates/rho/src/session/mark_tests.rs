@@ -173,7 +173,9 @@ fn an_unreadable_mark_reads_as_none_and_can_be_cleared() {
 
 // Covers: a session the person snoozed or is done with sends no push for
 // what waits in it, but one whose snooze ended, or that went on since it
-// was done, by a save or by a turn that has saved nothing yet, does
+// was done, by a save or by a turn that has saved nothing yet, does; only
+// the one that is done is not woken for a lost background task, since
+// nothing wakes a snoozed one for it later
 // Owner: session store
 #[test]
 fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
@@ -182,20 +184,53 @@ fn a_session_is_put_away_until_its_snooze_ends_or_it_goes_on() {
     save(&root, cwd, SAVED_AT, &["first"]);
     listed(&root, cwd);
     let later = unix_timestamp_secs() + 1_000;
+    // (mark, last turn moved at, put away, done)
     let cases = [
-        (None, SAVED_AT, false),
-        (Some(NewMark::Pinned), SAVED_AT, false),
-        (Some(NewMark::Snoozed { until: later }), later, true),
-        (Some(NewMark::Snoozed { until: SAVED_AT }), SAVED_AT, false),
-        (Some(NewMark::Done), SAVED_AT, true),
-        (Some(NewMark::Done), later, false),
+        (None, SAVED_AT, false, false),
+        (Some(NewMark::Pinned), SAVED_AT, false, false),
+        (Some(NewMark::Snoozed { until: later }), later, true, false),
+        (
+            Some(NewMark::Snoozed { until: SAVED_AT }),
+            SAVED_AT,
+            false,
+            false,
+        ),
+        (Some(NewMark::Done), SAVED_AT, true, true),
+        (Some(NewMark::Done), later, false, false),
     ];
-    for (asked, moved_at, put_away) in cases {
+    for (asked, moved_at, put_away, done) in cases {
         mark(&root, cwd, asked);
         assert_eq!(
-            Session::is_put_away(home.path(), ID, moved_at).unwrap(),
-            put_away,
+            (
+                Session::is_put_away(home.path(), ID, moved_at).unwrap(),
+                Session::is_done(home.path(), ID, moved_at).unwrap(),
+            ),
+            (put_away, done),
             "{asked:?} moved at {moved_at}"
         );
     }
+}
+
+// Covers: every turn reads its session's mark and `updated_at` as it starts and
+// ends. A save that waits for a slow disk holds the index's write connection,
+// and must not hold that read up; the read still sees the mark saved last.
+// Owner: session marks.
+#[test]
+fn a_mark_is_read_while_a_save_is_under_way() {
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    save(root.path(), cwd.path(), SAVED_AT, &["prompt"]);
+    listed(root.path(), cwd.path());
+    let made = mark(root.path(), cwd.path(), Some(NewMark::Done)).after;
+    assert!(made.is_some());
+
+    let index = open_index(root.path()).unwrap();
+    let saving = index.lock().unwrap();
+    let (read, answer) = std::sync::mpsc::channel();
+    let (sessions, key) = (root.path().to_owned(), workspace_key(cwd.path()));
+    std::thread::spawn(move || read.send(super::listed(&sessions, &key, ID).unwrap()));
+    // A failure bound: a read that waits for the save never comes.
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(30));
+    drop(saving);
+
+    assert_eq!(answer.ok(), Some(Some((made, SAVED_AT))));
 }

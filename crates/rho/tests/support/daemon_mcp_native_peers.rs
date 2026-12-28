@@ -4,7 +4,7 @@
 //! session another session prompts tells that session how the turn ended.
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{Client, SessionId};
+use rho_protocol::{Client, JobState, SessionId};
 use serde_json::{json, Value};
 
 use super::{
@@ -59,9 +59,9 @@ fn prompts(sandbox: &Sandbox, session: &SessionId) -> usize {
 fn refused(from: &SessionId, to: &SessionId, limit: u32) -> String {
     format!(
         "could not prompt {to}: peer conversation budget: limit {limit}, asked {}; sessions \
-         {from} and {to} have prompted each other in reply {limit} times since a person last \
-         prompted either, and a person's prompt to either starts the count over (the limit is \
-         `behavior.max_peer_conversation_hops` in config.toml)",
+         {from} and {to} have replied to each other {limit} times; the count starts over once a \
+         person writes to either, or the session that started one of them writes to that one (the \
+         limit is `behavior.max_peer_conversation_hops` in config.toml)",
         limit + 1
     )
 }
@@ -239,6 +239,137 @@ async fn a_reporting_session_tells_a_prompter_that_did_not_start_it() {
         (
             vec![reported.clone(), reported],
             vec![(worker.to_string(), "completed".to_owned())]
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+/// The bash call that says it started, then holds the turn until `go`
+/// exists, both in `dir`.
+fn held(dir: &std::path::Path) -> Value {
+    let command = format!(
+        "touch {0}/started; while [ ! -e {0}/go ]; do sleep 0.02; done",
+        dir.display()
+    );
+    tool_call("hold", "bash", json!({ "command": command }))
+}
+
+// Covers: A prompts B, whose turn writes back three times while A's turn
+// still runs: with `behavior.max_peer_conversation_hops = 2`, two of the
+// messages join A's turn and the third is refused, naming the limit, the
+// count and what starts it over, as a refused prompt does. A miss lets two
+// sessions talk past the budget as long as neither ends its turn.
+// Owner: daemon peer conversation budget, joined turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_that_join_a_turn_count_toward_the_budget() {
+    let sandbox = Sandbox::new();
+    sandbox.set_config("bypass", "max_peer_conversation_hops = 2\n");
+    let hold = workspace_named(&sandbox, "hold");
+    let client = sandbox.start_daemon("tool-call").await;
+    let (a, b) = two_people(&sandbox, &client).await;
+    // One after the other, as calls of one reply may run together.
+    let replies = format!(
+        r#"result = [call_tool("sessions", {{"action": "prompt", "session": "{a}", "prompt": "a reply"}})["content"] for _ in range(3)]"#
+    );
+    let replies = tool_call("replies", "codemode", json!({ "script": replies }));
+    let first = native(json!({
+        "action": "prompt", "session": b, "prompt": script(&[vec![replies]]),
+    }));
+
+    // B is prompted once A's turn holds, so B finds A's turn running.
+    sandbox
+        .prompt_tool_call(&client, &a, &json!({ "script": [[first, held(&hold)]] }))
+        .await;
+    sandbox
+        .poll_until("B's turn to end", async || {
+            let state = super::job_of(&client, &b).await.state;
+            (state == JobState::Completed).then_some(())
+        })
+        .await;
+    let answered = messages(&sandbox, &b)
+        .iter()
+        .find_map(|message| message["ToolResult"]["content"].as_str().map(str::to_owned))
+        .expect("B's script answered");
+    std::fs::write(hold.join("go"), "").unwrap();
+    notified_times(&sandbox, &client, &a, 1).await;
+    let answers: Vec<String> = serde_json::from_str(&answered).unwrap();
+    let joined = |answer: &String| {
+        let result = answer.lines().next().unwrap_or_default();
+        serde_json::from_str::<Value>(result).is_ok_and(|result| result["turn"] == "joined")
+    };
+
+    assert_eq!(
+        (
+            answers.iter().map(joined).collect::<Vec<_>>(),
+            answers.last(),
+            messages(&sandbox, &a)
+                .iter()
+                .filter(|message| message.get("User").is_some())
+                .map(Value::to_string)
+                // A's own prompt holds the script that writes them.
+                .filter(|message| message.contains("a reply") && !message.contains("script"))
+                .count(),
+        ),
+        (vec![true, true, false], Some(&refused(&b, &a, 2)), 2),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a starter that sends the session it started, which reports to it,
+// two messages while that session's turn runs hears of the turn once, by its
+// one report: neither its own start nor a message that joined adds a notice.
+// A miss tells it of one turn two or three times.
+// Owner: daemon wake for started sessions, joined turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starter_that_joins_its_reporters_turn_hears_only_the_report() {
+    let sandbox = Sandbox::new();
+    sandbox.set_permission_mode("bypass");
+    write_agent(&sandbox, "reporter", "starter_hears: reports\n");
+    let workspace = workspace_named(&sandbox, "reporter-work");
+    let client = sandbox.start_daemon("tool-call").await;
+    let starter = sandbox
+        .new_session_with_setup(&client, taking_turns())
+        .await;
+    // Its first input holds; the two that join are its second and third.
+    let worker_steps = [vec![held(&workspace)], vec![], vec![report("done")]];
+    let start = native(json!({
+        "action": "new",
+        "workspace": workspace,
+        "agent": "reporter",
+        "prompt": script(&worker_steps),
+    }));
+    sandbox.prompt_tool_call(&client, &starter, &start).await;
+    let worker = session_in(
+        &children(&sandbox, &client, &starter, Children::Running, 1).await,
+        None,
+    );
+    sandbox
+        .poll_until("the reporter's turn to hold", async || {
+            workspace.join("started").exists().then_some(())
+        })
+        .await;
+
+    for _ in 0..2 {
+        sandbox
+            .prompt_tool_call(&client, &starter, &prompt(worker.as_str()))
+            .await;
+        settled_job(&sandbox, &client, &starter).await;
+    }
+    std::fs::write(workspace.join("go"), "").unwrap();
+    let notices = notified_times(&sandbox, &client, &starter, 1).await;
+
+    assert_eq!(
+        (
+            failures(&sandbox, &starter),
+            prompts(&sandbox, &worker),
+            told(&notices)
+        ),
+        (
+            Vec::<String>::new(),
+            3,
+            vec![(worker.to_string(), "completed, reporting done".to_owned())]
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()

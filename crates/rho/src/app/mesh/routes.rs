@@ -106,13 +106,20 @@ impl SessionRoutes {
     pub(crate) fn serve(
         self: Arc<Self>,
         mut notifications: Notifications,
+        jobs: Option<mpsc::Sender<rho_protocol::JobChangedParams>>,
     ) -> impl Future<Output = ()> + Send {
         let closing = CloseOnDrop(self);
         async move {
             let routes = &closing.0;
             while let Some(notification) = notifications.recv().await {
+                if let DaemonNotification::JobChanged(change) = notification {
+                    if let Some(sender) = &jobs {
+                        let _ = sender.send(change).await;
+                    }
+                    continue;
+                }
                 let session = match &notification {
-                    DaemonNotification::SessionEvent(params) => &params.session,
+                    DaemonNotification::SessionEventEnvelope(event) => &event.params.session,
                     DaemonNotification::SessionDetached(params) => &params.session,
                     // Nothing here asks for any other.
                     _ => continue,

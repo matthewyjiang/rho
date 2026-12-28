@@ -18,7 +18,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    index::{open_index, sync_committed_writes},
+    index::{open_index, open_index_to_read, sync_committed_writes},
     persistence::{session_root_in, unix_timestamp_secs, workspace_key, SessionStore},
     NoSessionFound, Session,
 };
@@ -114,14 +114,19 @@ impl Session {
     /// `id`, whose last turn moved at `moved_at`, away
     /// ([`SessionMark::puts_away`]). `false` when nothing is saved under it.
     pub(crate) fn is_put_away(rho_home: &Path, id: &str, moved_at: u64) -> anyhow::Result<bool> {
-        let root = session_root_in(rho_home);
-        let Some(cwd) = SessionStore::workspace_of(&root, id)? else {
-            return Ok(false);
-        };
-        let Some((Some(mark), updated_at)) = listed(&root, &workspace_key(&cwd), id)? else {
-            return Ok(false);
-        };
-        Ok(mark.puts_away(updated_at.max(moved_at), unix_timestamp_secs()))
+        Ok(saved_mark(rho_home, id)?.is_some_and(|(mark, updated_at)| {
+            mark.puts_away(updated_at.max(moved_at), unix_timestamp_secs())
+        }))
+    }
+
+    /// Whether the session `rho_home` keeps under exactly `id`, whose last
+    /// turn moved at `moved_at`, is marked done with nothing since. `false`
+    /// when nothing is saved under it.
+    pub(crate) fn is_done(rho_home: &Path, id: &str, moved_at: u64) -> anyhow::Result<bool> {
+        let saved = saved_mark(rho_home, id)?;
+        Ok(saved.is_some_and(|(mark, updated_at)| {
+            matches!(mark, SessionMark::Done { at } if updated_at.max(moved_at) <= at)
+        }))
     }
 
     /// [`Self::change_mark`] of the session saved under exactly `id`, in
@@ -145,14 +150,26 @@ impl Session {
     }
 }
 
+/// The mark and `updated_at` of the session `rho_home` keeps under exactly
+/// `id`; `None` for one without a mark or with nothing saved under it.
+fn saved_mark(rho_home: &Path, id: &str) -> anyhow::Result<Option<(SessionMark, u64)>> {
+    let root = session_root_in(rho_home);
+    let Some(cwd) = SessionStore::workspace_of(&root, id)? else {
+        return Ok(None);
+    };
+    let row = listed(&root, &workspace_key(&cwd), id)?;
+    Ok(row.and_then(|(mark, updated_at)| Some((mark?, updated_at))))
+}
+
 /// The mark and `updated_at` of the row `workspace_key` and `id` name;
-/// `None` while the session is not indexed.
+/// `None` while the session is not indexed. Never waits for a save, as each
+/// turn asks this at its start and its end.
 fn listed(
     session_root: &Path,
     workspace_key: &str,
     id: &str,
 ) -> anyhow::Result<Option<(Option<SessionMark>, u64)>> {
-    let connection = open_index(session_root)?;
+    let connection = open_index_to_read(session_root)?;
     let connection = connection
         .lock()
         .expect("session index connection poisoned");

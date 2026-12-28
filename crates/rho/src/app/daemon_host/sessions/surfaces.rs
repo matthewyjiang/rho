@@ -3,6 +3,7 @@
 use rho_protocol::{ErrorCode, RpcError, SessionSurfaceActionParams, SessionSurfaceActionResponse};
 
 use super::{super::jobs::PersonWaits, Sessions};
+use crate::app::bot::BotSession;
 
 impl Sessions {
     /// Hands a session what the user did on an A2UI surface its `ui` tool
@@ -28,6 +29,9 @@ impl Sessions {
         surfaces
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
+        if let Some(BotSession::Chat(chat)) = &session.bot {
+            chat.acted_on();
+        }
         // A person's, as an answer is.
         session
             .jobs

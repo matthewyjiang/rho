@@ -467,7 +467,8 @@ fn watcher_title(labels: &[String]) -> String {
 }
 
 /// The watcher's final message, shown as its result in T3's panel: the
-/// oldest finished task's, never a service's, which wakes nothing.
+/// oldest finished task's, never a service's, which wakes nothing. Work that
+/// only has something to say, such as a silent command, hasn't finished.
 fn finished_summary(background: &AwaitedWork) -> String {
     let task = background
         .tasks()
@@ -478,6 +479,7 @@ fn finished_summary(background: &AwaitedWork) -> String {
             Some(code) => format!("{} exited {code}", summary.command),
             None => format!("{} finished", summary.command),
         },
+        None if background.running() => "background work has news".into(),
         None => "background work finished".into(),
     }
 }

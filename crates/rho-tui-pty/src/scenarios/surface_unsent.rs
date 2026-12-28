@@ -36,7 +36,7 @@ const SHOW: &str = concat!(
     r#"store = ChoicePicker(variant=\"mutuallyExclusive\", options=[{label: \"File\", value: \"file\"}, {label: \"Keyring\", value: \"keyring\"}], value=$/a/store, displayStyle=\"chips\")\n"#,
     r#"done = CheckBox(\"Certificate renewed\", $/a/cert)\n"#,
     r#"reason = TextField(\"Reason\", $/a/reason)\n"#,
-    r#"token = TextField(\"Token\", $/token, variant=\"obscured\")\n"#,
+    r#"token = TextField(\"Token\", $/token, variant=\"shortText\")\n"#,
     r#"send = Button(Text(\"Send answers\"), \"primary\", Event(\"answers\", {a: $/a}))"}}]"#,
 );
 
@@ -108,7 +108,15 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.submit_text(SHOW)?;
         harness.wait_for_text("Alt+U interact", STREAM)?;
         harness.wait_for_text("Type a message", STREAM)?;
-        let (session, _) = config::find_latest_session(&home)?;
+        let (session, path) = config::find_latest_session(&home)?;
+        // Reopen a board saved before ui stopped accepting obscured fields.
+        ensure!(harness.quit_with_exit_command()? == 0, "seed run failed");
+        home.stop_daemon();
+        let saved = std::fs::read_to_string(&path)?;
+        std::fs::write(path, saved.replace("shortText", "obscured"))?;
+        let resumed = plan.clone().with_arg("--resume").with_arg(&session);
+        harness = spawn(&resumed)?;
+        harness.wait_for_text("Alt+U interact", STREAM)?;
         focus_board(&mut harness)?;
         harness.inject_key(&Key::Enter)?;
         harness.wait_for_text("● File", SETTLE)?;
@@ -172,7 +180,6 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         let saved = saved_bytes(&home);
         ensure!(holds(&saved, REASON), "the entered text is not on disk");
         ensure!(!holds(&saved, PASSWORD), "the password is on disk");
-        let resumed = plan.clone().with_arg("--resume").with_arg(&session);
         harness = spawn(&resumed)?;
         wait_for_answers(&mut harness)?;
 

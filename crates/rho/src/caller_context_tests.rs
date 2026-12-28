@@ -111,3 +111,20 @@ fn a_context_reads_back_from_the_environment_it_wrote() {
         vec![(SESSION_DEPTH_ENV, "0".to_owned())]
     );
 }
+
+// Covers: a person's terminal or a person's trigger taken for a session's
+// agent, since a command of that session started the daemon whose
+// environment stands for the login.
+// Owner: caller context.
+#[test]
+fn a_login_is_in_no_session() {
+    let daemons = [
+        ("PATH", "/bin"),
+        ("RHO_SESSION_ID", "someone"),
+        ("RHO_SESSION_DEPTH", "2"),
+        ("RHO_SESSION_SCOPE", "scope"),
+    ];
+    let daemons = daemons.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let environment = outside_sessions(daemons.into_iter().collect());
+    assert_eq!(environment.iter().collect::<Vec<_>>(), [("PATH", "/bin")]);
+}

@@ -11,7 +11,7 @@ use rho_sdk::tool::Tool;
 
 use super::{
     config::{McpConfig, McpServerConfig},
-    report::{self, LiveServerFacts, McpLiveServerState},
+    report::{self, McpLiveServerState},
     session::{self, ConnectResult, ConnectedServer, McpLaunch, McpSession, SessionMaintenance},
     stdio_watch::McpStdio,
     tool::{McpTool, McpToolSlot},
@@ -67,7 +67,7 @@ impl LiveServer {
             .await
             .as_ref()
             .is_some_and(|session| !session.peer().is_transport_closed());
-        if !connected || self.live.snapshot() != LiveServerFacts::default() {
+        if !connected || self.live.needs_restart() {
             return false;
         }
         match McpLaunch::now(identity, now, options).await {
@@ -416,6 +416,7 @@ impl McpBundleBuilder {
                 collision_skipped_count += 1;
                 continue;
             }
+            let read_only_hint = definition.read_only_hint;
             let slot = Arc::new(McpToolSlot::new(definition));
             slots.insert(remote_name.clone(), Arc::clone(&slot));
             tools.push(Arc::new(McpTool {
@@ -432,6 +433,7 @@ impl McpBundleBuilder {
             exported.push(McpToolReport {
                 remote_name,
                 exported_name: name,
+                read_only_hint,
             });
         }
 

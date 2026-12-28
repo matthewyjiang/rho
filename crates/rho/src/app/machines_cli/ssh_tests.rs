@@ -7,6 +7,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{classify, find_rho, Asks, Remote};
+use crate::executable::write_program;
 
 const LINK: &str = "machines link --json";
 
@@ -66,7 +67,9 @@ fn a_failed_ssh_link_says_which_side_failed_and_what_to_do() {
 // Owner: the machines CLI's remote shell command.
 #[test]
 fn the_far_shell_finds_rho_unless_given_a_path() {
-    use std::os::unix::fs::{symlink, PermissionsExt as _};
+    use std::os::unix::fs::symlink;
+
+    const SAYS_HOW_IT_RAN: &str = "#!/bin/sh\necho \"$0 $*\"\n";
 
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin");
@@ -90,15 +93,14 @@ fn the_far_shell_finds_rho_unless_given_a_path() {
         let path = home.path().join(dir);
         fs::create_dir_all(&path).unwrap();
         let rho = path.join("rho");
-        fs::write(&rho, "#!/bin/sh\necho \"$0 $*\"\n").unwrap();
-        fs::set_permissions(&rho, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&rho, SAYS_HOW_IT_RAN);
         assert_eq!(
             run(&find_rho(LINK)),
             (Some(0), format!("{} machines link --json\n", rho.display()))
         );
     }
     let explicit = home.path().join("my rho");
-    fs::copy(home.path().join(".local/bin/rho"), &explicit).unwrap();
+    write_program(&explicit, SAYS_HOW_IT_RAN);
     assert_eq!(
         run(&lab(Some("~/my rho")).command(LINK)),
         (

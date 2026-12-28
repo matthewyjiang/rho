@@ -13,7 +13,7 @@
 
 use super::calls::authorize;
 use super::schema::Action;
-use super::tabs::{answer, execution, Node, OpenTab};
+use super::tabs::{answer, execution, frame_answer, Node, OpenTab};
 use super::text;
 use rho_browser::frames::{DocumentId, Frame, FrameError, FramePath, Origin};
 use rho_sdk::tool::{ToolContext, ToolError};
@@ -88,7 +88,7 @@ impl<'a> Asks<'a> {
                 "rho could not tell which frame of the page would get this, so it stopped: {error}. Take a screenshot to see the page, then try again."
             ))
         };
-        let path = answer(path).await.map_err(unclear)?;
+        let path = frame_answer(path, unclear).await?;
         self.still_on(&path.page().url)?;
         Recipient::of(&path).await.map_err(unclear)
     }
@@ -98,9 +98,12 @@ impl<'a> Asks<'a> {
     pub(super) fn still_on(&self, page: &str) -> Result<(), ToolError> {
         // The browser's own page for a failed load goes by the URL that failed.
         if !page.starts_with("chrome-error:") && site(page) != site(&self.page) {
+            let to = match page {
+                "" => "another page".to_owned(),
+                page => text::url(page),
+            };
             return Err(execution(format!(
-                "The tab moved to {} meanwhile, so rho stopped. Take a screenshot to see the page.",
-                text::url(page)
+                "The tab moved to {to} meanwhile, so rho stopped. Take a screenshot to see the page."
             )));
         }
         Ok(())

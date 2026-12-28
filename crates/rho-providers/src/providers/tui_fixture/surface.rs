@@ -50,7 +50,7 @@ root = Card(Column([
 const GALLERY: &str = r#"$/when = "2026-01-31"
 $/tags = ["rust"]
 $/note = ""
-$/secret = "hunter2"
+$/count = "3"
 $/files = [{name: "main.rs"}, {name: "lib.rs"}]
 root = Column([
   Row([Icon("info"), Text("**Component gallery**")]),
@@ -60,7 +60,7 @@ root = Column([
       DateTimeInput(value=$/when, enableDate=true, label="Due"),
       ChoicePicker(label="Tags", variant="multipleSelection", options=[{label: "Rust", value: "rust"}, {label: "Go", value: "go"}, {label: "Zig", value: "zig"}], value=$/tags, displayStyle="chips"),
       TextField("Note", $/note, "Anything to add?", "longText"),
-      TextField("Token", $/secret, variant="obscured")
+      TextField("Count", $/count, variant="number")
     ])},
     {title: "Media", child: Column([
       Image("https://example.com/diagram.png", "Architecture diagram"),

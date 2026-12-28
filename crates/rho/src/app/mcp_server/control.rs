@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use rho_protocol::{
     methods::SessionControlAct, Client, ClientError, ControlFailureKind, DaemonFeature,
-    SessionControlActParams, SessionControlFailure,
+    SessionControlActParams, SessionControlFailure, SessionId,
 };
 use serde_json::{Map, Value};
 
@@ -25,7 +25,7 @@ use super::lasts::{denies, lasts_of, Lasts};
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
-        session_control::{Action, OutsideCaller, Reach},
+        session_control::{messaged, unanswered, Action, ControlError, OutsideCaller, Reach},
     },
     daemon::ConnectAs,
 };
@@ -37,6 +37,7 @@ pub(crate) struct DaemonControl {
     daemon: Arc<Daemon>,
     /// The daemon only while it runs, which [`Self::running_only`] asks.
     running: Arc<Daemon>,
+    reach: Reach,
 }
 
 /// Why a call through the daemon failed. Its `Display` is what the caller
@@ -78,6 +79,27 @@ impl ActError {
         }
     }
 
+    /// This error of a call that sent `session` a message: one that leaves
+    /// unknown whether the message arrived says so.
+    fn of_message_to(self, session: SessionId) -> Self {
+        let why = match &self {
+            Self::Daemon(error) => match &**error {
+                DaemonError::Request(error) if unanswered(error) => error.to_string(),
+                DaemonError::Request(_) | DaemonError::Unreachable(_) => return self,
+            },
+            Self::Failed { .. } | Self::Outdated => return self,
+        };
+        let error = ControlError::MaybeSent {
+            session,
+            why,
+            kind: ControlFailureKind::Daemon,
+        };
+        Self::Failed {
+            kind: error.kind(),
+            message: error.to_string(),
+        }
+    }
+
     /// Whether a check that failed so never passes again ([`denies`]).
     pub(crate) fn denies(&self) -> bool {
         match self {
@@ -91,10 +113,24 @@ impl DaemonControl {
     /// Session control through this rho home's daemon, which a call starts
     /// when none runs.
     pub(crate) fn new() -> Self {
+        let reach = Reach::StartIfNeeded;
         Self {
-            daemon: Arc::new(Daemon::reaching(Reach::StartIfNeeded, ConnectAs::Agent)),
+            daemon: Arc::new(Daemon::reaching(reach, ConnectAs::Agent)),
             running: Arc::new(Daemon::reaching(Reach::Running, ConnectAs::Agent)),
+            reach,
         }
+    }
+
+    /// Session control through the daemon this process is, over its own
+    /// socket as an agent, as its sessions' `sessions` tool reaches it. It
+    /// starts none, which a call that comes as the daemon stops would.
+    pub(crate) fn within_daemon() -> Self {
+        Self::new().running_only()
+    }
+
+    /// Whether a call may start the daemon.
+    pub(crate) fn reach(&self) -> Reach {
+        self.reach
     }
 
     /// This handle, asking only a daemon already running: for a check
@@ -103,6 +139,7 @@ impl DaemonControl {
         Self {
             daemon: self.running.clone(),
             running: self.running.clone(),
+            reach: Reach::Running,
         }
     }
 
@@ -114,8 +151,13 @@ impl DaemonControl {
         action: Action,
         arguments: Map<String, Value>,
     ) -> Result<Value, ActError> {
+        let messaged = messaged(action, &arguments);
         let params = caller.params(action, arguments);
-        self.act(&params).await?.ok_or_else(|| ActError::Failed {
+        let acted = self.act(&params).await.map_err(|error| match messaged {
+            Some(session) => error.of_message_to(session),
+            None => error,
+        });
+        acted?.ok_or_else(|| ActError::Failed {
             kind: ControlFailureKind::Daemon,
             message: "the rho daemon answered the call without its result".to_owned(),
         })

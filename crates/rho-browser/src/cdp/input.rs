@@ -56,6 +56,16 @@ impl Command for DispatchMouseEvent {
     type Response = Empty;
 }
 
+/// `Input.cancelDragging`: ends a drag of the page's own drag and drop, if
+/// one is under way, with no drop.
+#[derive(Debug, Clone, Serialize)]
+pub struct CancelDragging {}
+
+impl Command for CancelDragging {
+    const METHOD: &'static str = "Input.cancelDragging";
+    type Response = Empty;
+}
+
 /// The modifier keys held during an input event, as the protocol's bit
 /// field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]

@@ -47,7 +47,28 @@ fn remark(body: &str) -> Remark {
         verdict: None,
         url: "https://github.com/acme/widgets/pull/12#discussion_r1".into(),
         at: 0,
+        restricted: false,
     }
+}
+
+// Covers: people who aren't the user being told of a comment that not everyone
+// who can read the page sees, or why the forge refused the user's sign-in
+// Owner: pull request news
+#[test]
+fn others_hear_no_internal_comment_nor_what_the_forge_said() {
+    let internal = || Remark {
+        restricted: true,
+        ..remark("the secret plan")
+    };
+    let remarks = |remarks| vec![Change::Remarks { remarks }];
+    let mixed = news(12, remarks(vec![internal(), remark("looks good")]), None);
+    let shown = news(12, remarks(vec![remark("looks good")]), None);
+    assert_eq!(mixed.for_others(), Some(shown));
+    assert_eq!(news(12, remarks(vec![internal()]), None).for_others(), None);
+
+    let unread = news(12, Vec::new(), Some(End::Unreadable("bad token".into())));
+    let told = section(&unread.for_others().unwrap(), /*may_watch*/ true);
+    assert!(!told.contains("bad token"), "{told}");
 }
 
 // Covers: a card's color and urgency say the most pressing thing that
@@ -272,6 +293,28 @@ fn an_unreadable_watchs_item_is_one_line() {
     );
 }
 
+// Covers: news that tells a session nothing wakes to use
+// `watch_pull_request`, which it doesn't have.
+// Owner: news rendering.
+#[test]
+fn news_tells_no_session_that_cannot_watch_to_watch() {
+    let ends = [
+        End::Closed,
+        End::CommentLoop,
+        End::Unreadable("not found".into()),
+    ];
+    for end in ends {
+        let all = [news(12, vec![], Some(end))];
+        let names = [true, false].map(|may_watch| {
+            let news = prompt(&all, /*dropped*/ 0, may_watch);
+            // Its name is part of the other's, which either session has.
+            let news = news.replace("unwatch_pull_request", "");
+            news.contains("watch_pull_request")
+        });
+        assert_eq!(names, [true, false], "{all:?}");
+    }
+}
+
 // Covers: a full queue's wake stays within budget and says what it left out.
 // Owner: news rendering.
 #[test]
@@ -283,7 +326,7 @@ fn many_updates_fit_the_budget_and_count_what_is_left_out() {
         })
         .collect();
 
-    let model = prompt(&all, /*dropped*/ 0);
+    let model = prompt(&all, /*dropped*/ 0, /*may_watch*/ true);
 
     assert!(
         model.len() <= MODEL_NOTIFICATION_BYTES,
@@ -292,7 +335,7 @@ fn many_updates_fit_the_budget_and_count_what_is_left_out() {
     );
     let shown = all
         .iter()
-        .take_while(|news| model.contains(&section(news)))
+        .take_while(|news| model.contains(&section(news, /*may_watch*/ true)))
         .count();
     assert!((1..all.len()).contains(&shown), "{shown} of 60 shown");
     assert!(

@@ -120,7 +120,7 @@ impl DaemonRail {
 
 /// Applies a push and returns the sessions whose rails gained a subagent.
 /// Its parent may arrive in the same push. Updates to a known job, such
-/// as elapsed time, leave the regular rail refresh in charge.
+/// as its usage, leave the regular rail refresh in charge.
 pub(super) fn apply_job_change(
     list: &mut JobListResponse,
     change: JobChangedParams,
@@ -174,7 +174,8 @@ pub(super) fn session_jobs<'a>(
 
 /// The jobs of `kind` the session `session` started itself, whatever they
 /// are doing. A workflow's agent nodes are not the session's own, and keep
-/// their artifacts elsewhere.
+/// their artifacts elsewhere. A reopened subagent's session is not one it
+/// started: its run stands for it.
 pub(super) fn own_jobs<'a>(
     jobs: &'a [JobSummary],
     session: &str,
@@ -184,6 +185,7 @@ pub(super) fn own_jobs<'a>(
     jobs.iter()
         .filter(|job| {
             job.kind == kind
+                && !daemon_job::is_reopened_subagent(job)
                 && job
                     .parent
                     .as_ref()
@@ -207,7 +209,7 @@ pub(super) fn starter_job<'a>(jobs: &'a [JobSummary], session: &str) -> Option<&
 pub(super) fn shows_on_rail(job: &JobSummary, now: u64) -> bool {
     let working = match job.kind {
         // Between turns, one still waits on a person while its
-        // subagent's question does.
+        // subagent's question does, or something on its surfaces.
         JobKind::Session => job.state.in_progress() || daemon_job::waits_on(job).is_some(),
         JobKind::Subagent | JobKind::Workflow => may_still_change(job.state),
         // `JobKind` is non-exhaustive.
@@ -277,6 +279,9 @@ impl App {
         let now = subagent::unix_now_secs();
         // A session not opened yet runs nothing.
         let session = self.info.session.daemon.id();
+        self.surfaces.waiting = session
+            .and_then(|id| session_jobs(&jobs, id).last())
+            .map(|job| job.waiting.map_or(0, |waiting| waiting.count));
         let rail = |kind| match session {
             Some(session) => rail_jobs(&jobs, session, kind, now),
             None => Vec::new(),

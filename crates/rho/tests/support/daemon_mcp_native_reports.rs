@@ -310,7 +310,7 @@ fn report(kind: &str) -> serde_json::Value {
 
 /// Each session a session notification in `notices` tells of, with what it
 /// says of that session's state, from the notification's summary lines.
-fn told(notices: &[String]) -> Vec<(String, String)> {
+pub(super) fn told(notices: &[String]) -> Vec<(String, String)> {
     notices
         .iter()
         .flat_map(|text| text.lines())

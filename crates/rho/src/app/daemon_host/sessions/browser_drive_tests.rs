@@ -49,6 +49,7 @@ impl PersonTabs for NoTabs {
         &self,
         tab: String,
         _: BrowserInput,
+        _: u64,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>> {
         Box::pin(async move { Err(Refused::NoTab(tab)) })
     }

@@ -20,26 +20,29 @@ use std::time::Duration;
 
 use rho_protocol::{
     methods::{SessionDetach, SessionObserve},
-    Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
+    ContentBlock, Cursor, DaemonNotification, DetachReason, InputRequest, InputRequestId, JobState,
     Notifications, Replay, Seq, SessionActivity, SessionAttachResponse, SessionDetachParams,
-    SessionEvent, SessionId, SessionObserveParams, StreamId, TurnId, TurnOutcome,
+    SessionEvent, SessionEventEnvelope, SessionId, SessionObserveParams, StreamId, TurnId,
+    TurnOutcome,
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    params::{format_cursor, WaitResult},
-    router::{within_timeout, MachineError, Reached, PEER_TIMEOUT},
+    params::{format_cursor, parse_cursor, WaitResult},
+    router::{unless_ending, within_timeout, MachineError, Reached, PEER_TIMEOUT},
     transcript::Transcript,
     ControlError,
 };
 use crate::{
     app::{
+        bot::asked_by_bot,
         daemon_cli::{self, Reach},
         mesh::{
             routes::{Busy, Route},
             supervisor::PeerLink,
         },
+        session_runtime::IMPLEMENT_PLAN,
     },
     daemon::{ConnectAs, Connection},
 };
@@ -94,11 +97,23 @@ enum Notice {
     Closed,
 }
 
+/// Whether `event` is a message that its person wrote if nobody else did:
+/// what Rho starts an approved plan with is saved with no origin.
+fn is_a_message(event: &SessionEvent) -> bool {
+    let SessionEvent::UserMessage { content, .. } = event else {
+        return false;
+    };
+    !matches!(&content[..], [ContentBlock::Text { text }] if text == IMPLEMENT_PLAN)
+}
+
 /// An observation of one session, on its own connection.
 struct Attached {
     observer: Observer,
     session: SessionId,
     response: SessionAttachResponse,
+    /// Whether an event read so far is a message its person wrote; only a
+    /// linked machine's events tell.
+    person_wrote: bool,
 }
 
 impl Attached {
@@ -141,6 +156,7 @@ impl Attached {
             observer,
             session: session.clone(),
             response,
+            person_wrote: false,
         })
     }
 
@@ -155,10 +171,19 @@ impl Attached {
                 Observer::Link { route, .. } => route.recv().await,
             };
             match notification {
+                // A link's come with who wrote a message.
+                Some(DaemonNotification::SessionEventEnvelope(SessionEventEnvelope {
+                    params,
+                    origin,
+                    ..
+                })) if params.session == self.session => {
+                    self.person_wrote |= origin.is_none() && is_a_message(&params.event);
+                    return Notice::Event(params.seq, params.event);
+                }
                 Some(DaemonNotification::SessionEvent(params))
                     if params.session == self.session =>
                 {
-                    return Notice::Event(params.seq, params.event)
+                    return Notice::Event(params.seq, params.event);
                 }
                 Some(DaemonNotification::SessionDetached(params))
                     if params.session == self.session =>
@@ -187,20 +212,28 @@ impl Attached {
     }
 }
 
-/// The session's transcript as text: its saved turns, then the turn in
+/// The session's transcript: its saved turns, then the turn in
 /// progress.
-pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<String, ControlError> {
-    let mut attached = Attached::open(via, session, None).await?;
-    let mut transcript = Transcript::default();
-    for _ in 0..attached.response.replay_events {
-        match attached.next().await {
-            Notice::Event(_, event) => transcript.push(&event),
-            Notice::Detached(_) => break,
-            Notice::Closed => return Err(rho_protocol::ClientError::Closed.into()),
+pub(super) async fn transcript(via: Via, session: &SessionId) -> Result<Transcript, ControlError> {
+    let linked = matches!(via, Via::Link { .. });
+    let reading = async {
+        let mut attached = Attached::open(via, session, None).await?;
+        let mut transcript = Transcript::default();
+        for _ in 0..attached.response.replay_events {
+            match attached.next().await {
+                Notice::Event(_, event) => transcript.push(&event),
+                Notice::Detached(_) => break,
+                Notice::Closed => return Err(rho_protocol::ClientError::Closed.into()),
+            }
         }
+        attached.detach().await;
+        Ok(transcript)
+    };
+    if linked {
+        unless_ending(reading).await
+    } else {
+        reading.await
     }
-    attached.detach().await;
-    Ok(transcript.text())
 }
 
 /// The agent the session runs as, by id, which its replay names first;
@@ -224,7 +257,10 @@ pub(super) async fn agent(via: Via, session: &SessionId) -> Result<Option<String
 }
 
 /// Follows the session from `after` until it is done (see [`Watch::done`])
-/// or `timeout` passes, and reports where it is.
+/// or `timeout` passes, and reports where it is. In a daemon asked to end,
+/// which waits for the requests it read, it reports that at once: a session
+/// of its own detaches the follow then, and a linked machine's, which goes
+/// on, ends it here.
 pub(super) async fn wait(
     via: Via,
     session: SessionId,
@@ -233,21 +269,64 @@ pub(super) async fn wait(
 ) -> Result<WaitResult, ControlError> {
     let deadline = tokio::time::Instant::now() + timeout;
     // The replay arrives at once; the deadline bounds only the wait for
-    // live events. A timeout polls `next` before its deadline, so a session
+    // live events. `next` is polled before the deadline, so a session
     // done already is reported even with no time to wait.
-    let mut follow = Follow::open(via, session, after).await?;
-    let result = match tokio::time::timeout_at(deadline, follow.next()).await {
-        Err(_elapsed) => follow.now(),
-        Ok(Followed::News(result)) => result,
-        // Dropped, as a lagging client is: report what was seen, and the
-        // next call resumes from the cursor.
-        Ok(Followed::Ended(FollowEnd::Detached(_))) => return Ok(follow.now()),
-        Ok(Followed::Ended(FollowEnd::Closed)) => {
-            return Err(rho_protocol::ClientError::Closed.into())
-        }
+    let linked = matches!(via, Via::Link { .. });
+    let opening = Follow::open(via, session, after);
+    let mut follow = if linked {
+        unless_ending(opening).await?
+    } else {
+        opening.await?
+    };
+    let result = tokio::select! {
+        biased;
+        next = follow.next() => match next {
+            Followed::News(result) => result,
+            // Dropped, as a lagging client is: report what was seen, and the
+            // next call resumes from the cursor.
+            Followed::Ended(FollowEnd::Detached(_)) => return Ok(follow.now()),
+            Followed::Ended(FollowEnd::Closed) => {
+                return Err(rho_protocol::ClientError::Closed.into())
+            }
+        },
+        () = tokio::time::sleep_until(deadline) => follow.now(),
+        () = crate::daemon::ending_here(), if linked => follow.now(),
     };
     follow.detach().await;
     Ok(result)
+}
+
+/// Where a session of a linked machine is, in one look.
+pub(crate) struct Look {
+    /// Its cursor is where a next look can go on.
+    pub(crate) at: WaitResult,
+    /// Whether its person wrote in it past the cursor this look went on from.
+    pub(crate) person_wrote: bool,
+    /// Another one than at an earlier look if that machine restarted since, or
+    /// unloaded the session.
+    pub(crate) stream: StreamId,
+}
+
+/// Looks at `session` on linked machine `machine`, from `after`. It holds the
+/// session from no other reader for longer than that.
+pub(crate) async fn look(
+    machine: String,
+    link: PeerLink,
+    session: SessionId,
+    after: Option<&str>,
+) -> Result<Look, ControlError> {
+    let after = after.map(parse_cursor).transpose()?;
+    let follow = Follow::open(Via::Link { machine, link }, session, after).await?;
+    if let Some(FollowEnd::Closed) = follow.ended {
+        return Err(rho_protocol::ClientError::Closed.into());
+    }
+    let look = Look {
+        at: follow.now(),
+        person_wrote: follow.attached.person_wrote,
+        stream: follow.attached.response.stream.clone(),
+    };
+    follow.detach().await;
+    Ok(look)
 }
 
 /// A follow of one session: where it is, and its news as it comes.
@@ -332,10 +411,13 @@ impl Follow {
             state: response.state,
             turn: response.turn.clone(),
             ended: None,
-            inputs: response.inputs.clone(),
+            inputs: Vec::new(),
             activity: None,
             reported: None,
         };
+        for request in &response.inputs {
+            watch.asked(request);
+        }
         // The replay ends in the state the attach reported, then the
         // session's activity.
         let mut ended = None;
@@ -437,6 +519,15 @@ struct Ended {
 }
 
 impl Watch {
+    /// `request` is open. What the bot asks holds up no turn, and only its
+    /// person is to answer it, so nothing waits for that here.
+    fn asked(&mut self, request: &InputRequest) {
+        let is_new = !self.inputs.iter().any(|open| open.id == request.id);
+        if is_new && asked_by_bot(&request.ask).is_none() {
+            self.inputs.push(request.clone());
+        }
+    }
+
     /// The replay is over: the attach's snapshot says where the job is.
     fn finish_replay(&mut self, state: JobState, turn: Option<TurnId>) {
         self.state = state;
@@ -493,11 +584,7 @@ impl Watch {
                     before,
                 });
             }
-            SessionEvent::InputRequested { request } => {
-                if !self.inputs.iter().any(|open| open.id == request.id) {
-                    self.inputs.push((**request).clone());
-                }
-            }
+            SessionEvent::InputRequested { request } => self.asked(request),
             SessionEvent::InputResolved { id, .. } => self.inputs.retain(|open| open.id != *id),
             SessionEvent::InputHolderChanged { id, held_by } => {
                 if let Some(open) = self.inputs.iter_mut().find(|open| open.id == *id) {

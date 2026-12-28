@@ -115,95 +115,92 @@ async fn completion_checkpoint_incorporates_input_before_committing() {
     assert!(requests.try_recv().is_err());
 }
 
-// Covers: a steer sent while the host holds the completion checkpoint open,
-// as the daemon does while a background task the turn waits for still runs,
-// answers at once, as does its withdrawal; a steer still staged when the host
-// then lets the run complete applies at one more provider step, never dropped.
+// Covers: a steer sent while the host holds the completion checkpoint open, as
+// the daemon does while a background task the turn waits for still runs, must
+// reach the model without the host's answer. The answer that comes too late is
+// refused, so its input is not lost, and the host is asked again before the run
+// completes. A steer that comes with the host's last answer still applies. The steer can't be withdrawn into a step with nothing new.
 // Owner: SDK orchestration.
 #[tokio::test]
-async fn steering_answers_while_the_completion_checkpoint_waits() {
-    for withdraw in [false, true] {
-        let provider = ScriptedProvider::new(
-            ModelIdentity::new("scripted", "test", "model"),
-            ["candidate", "steered"].map(|text| {
-                ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
-                    text.into(),
-                )]))
-            }),
-        );
-        let runtime = Rho::builder().provider(provider.clone()).build().unwrap();
-        let session = runtime.session(SessionOptions::default()).await.unwrap();
-        let (source, mut requests) = boundary_input_channel();
-        session.set_boundary_inputs(Some(source)).unwrap();
-        let mut run = session.start(UserInput::text("work")).await.unwrap();
-        let mut held = None;
-        let mut applied = Vec::new();
-        loop {
-            tokio::select! {
-                Some(request) = requests.recv() => {
-                    if request.boundary() == InputBoundary::BeforeCompletion && held.is_none() {
-                        // The checkpoint stays unanswered until the steer is.
-                        let steered = tokio::time::timeout(TEST_BUDGET, async {
-                            let id = run
-                                .request_steer_retractable(UserInput::text("change course"))
-                                .unwrap()
-                                .await
-                                .unwrap();
-                            let withdrawn = match withdraw {
-                                true => Some(
-                                    run.request_steering_retraction(id.clone())
-                                        .unwrap()
-                                        .await
-                                        .unwrap(),
-                                ),
-                                false => None,
-                            };
-                            (id, withdrawn)
+async fn a_steer_takes_the_run_off_a_held_completion_checkpoint() {
+    let answers = ["candidate", "steered", "incorporated", "steered last"];
+    let provider = ScriptedProvider::new(
+        ModelIdentity::new("scripted", "test", "model"),
+        answers.map(|text| {
+            ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                text.into(),
+            )]))
+        }),
+    );
+    let runtime = Rho::builder().provider(provider.clone()).build().unwrap();
+    let session = runtime.session(SessionOptions::default()).await.unwrap();
+    let (source, mut requests) = boundary_input_channel();
+    session.set_boundary_inputs(Some(source)).unwrap();
+    let mut run = session.start(UserInput::text("work")).await.unwrap();
+    let finding = || UserInput::text("finding");
+    // The provider requests made before each completion checkpoint.
+    let mut held = Vec::new();
+    let (mut steered, mut applied) = (Vec::new(), Vec::new());
+    loop {
+        tokio::select! {
+            Some(request) = requests.recv() => {
+                if request.boundary() == InputBoundary::BeforeProvider {
+                    assert!(request.respond(None).await);
+                    continue;
+                }
+                held.push(provider.recorded_requests().len());
+                let (input, taken) = match held.len() {
+                    1 => {
+                        let withdrawn = tokio::time::timeout(TEST_BUDGET, async {
+                            let steer = UserInput::text("change course");
+                            let id = run.steer_retractable(steer).await.unwrap();
+                            steered.push(id.clone());
+                            run.retract_steering(id).await.unwrap()
                         })
                         .await
                         .expect("the run answers while the checkpoint waits");
-                        held = Some(steered);
+                        assert_eq!(withdrawn, SteeringRetraction::AlreadyApplied);
+                        (Some(finding()), false)
                     }
-                    assert!(request.respond(None).await);
-                }
-                event = run.next_event() => match event {
-                    Some(RunEvent::SteeringApplied { ids }) => applied.extend(ids),
-                    Some(_) => {}
-                    None => break,
+                    2 => (Some(finding()), true),
+                    _ => (None, true),
+                };
+                // Queued with the answer, which the run sees first.
+                let with_answer = (held.len() == 3).then(|| {
+                    run.request_steer_retractable(UserInput::text("one more"))
+                        .unwrap()
+                });
+                assert_eq!(request.respond(input).await, taken);
+                if let Some(steer) = with_answer {
+                    steered.push(steer.await.unwrap());
                 }
             }
+            event = run.next_event() => match event {
+                Some(RunEvent::SteeringApplied { ids }) => applied.extend(ids),
+                Some(_) => {}
+                None => break,
+            },
         }
-        let (id, withdrawn) = held.expect("the run reached its completion checkpoint");
-        let outcome = run.outcome().await.unwrap();
-        // What each provider request ended with.
-        let request_tails = provider
-            .recorded_requests()
-            .into_iter()
-            .filter_map(|request| request.messages.last().cloned())
-            .collect::<Vec<_>>();
-        let expected = match withdraw {
-            false => (
-                None,
-                vec![id],
-                "steered",
-                vec![
-                    Message::user_text("work"),
-                    Message::user_text("change course"),
-                ],
-            ),
-            true => (
-                Some(SteeringRetraction::Retracted),
-                Vec::new(),
-                "candidate",
-                vec![Message::user_text("work")],
-            ),
-        };
-        assert_eq!(
-            (withdrawn, applied, outcome.text(), request_tails),
-            expected,
-            "withdraw: {withdraw}"
-        );
     }
+    assert_eq!(applied, steered);
+    let request_tails = provider
+        .recorded_requests()
+        .into_iter()
+        .filter_map(|request| request.messages.last().cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        (held, run.outcome().await.unwrap().text(), request_tails),
+        (
+            vec![1, 2, 3, 4],
+            "steered last",
+            vec![
+                Message::user_text("work"),
+                Message::user_text("change course"),
+                Message::BoundaryInput(finding().blocks().into()),
+                Message::user_text("one more"),
+            ]
+        )
+    );
 }
 
 // Covers: the final step must leave completion notices queued with the host.
@@ -450,5 +447,97 @@ async fn finish_after_tool_requires_an_idle_matching_model_turn() {
             );
         }
         assert_eq!(completed, vec![outcome]);
+    }
+}
+
+// Covers: a run that did its work retried because the model had no more to
+// say; and one that ends on an answer cut short, on another failure, without
+// the host's leave, or before the input that waits at its end
+// Owner: SDK orchestration.
+#[tokio::test(start_paused = true)]
+async fn an_empty_answer_ends_a_run_only_where_the_host_lets_it() {
+    use crate::{
+        model::{ModelEvent, ModelStopReason, ToolCall, ToolSpec},
+        tool::{ScriptedTool, ScriptedToolOutcome, ToolOutput},
+        ProviderError, ProviderErrorKind, Retryability, StopReason,
+    };
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Host {
+        Lets,
+        LetsWithInputAtTheEnd,
+        DoesNot,
+    }
+    let empty = || ProviderError::empty_response("nothing");
+    let cut_short = vec![ModelEvent::Stopped(ModelStopReason::MaxTokens)];
+    let broken = ProviderError::new(
+        ProviderErrorKind::InvalidResponse,
+        "broken",
+        Retryability::Retryable,
+    );
+    let nothing = || ScriptedTurn::completed(ModelResponse::Assistant(Vec::new()));
+    for (host, turn, expected) in [
+        (Host::Lets, ScriptedTurn::failed(empty()), ""),
+        (Host::Lets, nothing(), ""),
+        (Host::LetsWithInputAtTheEnd, nothing(), "more"),
+        (Host::DoesNot, ScriptedTurn::failed(empty()), "more"),
+        (Host::Lets, ScriptedTurn::failed(broken), "more"),
+        (
+            Host::Lets,
+            ScriptedTurn::streaming_failed(cut_short, empty()),
+            "more",
+        ),
+    ] {
+        let case = format!("{host:?}, {turn:?}");
+        let call = ToolCall::new("call".into(), "work".into(), serde_json::json!({}));
+        let provider = ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [
+                ScriptedTurn::completed(ModelResponse::Assistant(vec![
+                    ContentBlock::Text("on it".into()),
+                    ContentBlock::ToolCall(call),
+                ])),
+                turn,
+                ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(
+                    "more".into(),
+                )])),
+            ],
+        );
+        let runtime = Rho::builder()
+            .provider(provider.clone())
+            .tool(ScriptedTool::new(
+                ToolSpec {
+                    name: "work".into(),
+                    description: "work".into(),
+                    input_schema: serde_json::json!({"type":"object"}),
+                },
+                ScriptedToolOutcome::Success(ToolOutput::text("ok")),
+            ))
+            .build()
+            .unwrap();
+        let session = runtime.session(SessionOptions::default()).await.unwrap();
+        let (source, mut requests) = boundary_input_channel();
+        session.set_boundary_inputs(Some(source)).unwrap();
+        let mut run = session.start(UserInput::text("work")).await.unwrap();
+        let mut at_the_end = (host == Host::LetsWithInputAtTheEnd).then(|| UserInput::text("news"));
+        loop {
+            tokio::select! {
+                Some(request) = requests.recv() => match request.boundary() {
+                    InputBoundary::BeforeProvider if host != Host::DoesNot => request.respond_or_end(),
+                    InputBoundary::BeforeProvider => assert!(request.respond(None).await),
+                    InputBoundary::BeforeCompletion => assert!(request.respond(at_the_end.take()).await),
+                },
+                event = run.next_event() => if event.is_none() { break },
+            }
+        }
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.stop_reason(), StopReason::EndTurn, "{case}");
+        assert_eq!(outcome.text(), expected, "{case}");
+        let requests = 2 + usize::from(expected == "more");
+        assert_eq!(provider.recorded_requests().len(), requests, "{case}");
+        let history = session.history();
+        let mut answers = history
+            .iter()
+            .filter_map(Message::completed_assistant_content);
+        assert!(answers.all(|answer| !answer.is_empty()), "{case}");
     }
 }

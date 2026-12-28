@@ -96,6 +96,8 @@ If your platform has no prebuilt binary, such as Intel macOS, install from crate
 cargo install rho-coding-agent
 ```
 
+On Linux, that needs `pkg-config` and OpenSSL's development files, such as `pkg-config libssl-dev` on Debian and Ubuntu or `openssl-devel` on Fedora. The prebuilt Rho doesn't need them.
+
 Run Rho directly:
 
 ```bash
@@ -116,18 +118,18 @@ rm ~/.local/bin/rho
 
 ## The daemon and services
 
-Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. The one optional service, a [systemd unit or LaunchAgent](/daemon#running-as-a-service) for `rho mcp serve --http`, is one you save yourself.
+Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. The one optional service [keeps Rho running](/daemon#service). `rho daemon service on` installs it, as do setting up the bridge and pairing a device.
 
 What an update does to a running daemon depends on how you installed Rho:
 
 | Install method | After `rho update` |
 | --- | --- |
 | `install.sh`, a release archive on macOS or Linux, `cargo install`, the Arch `PKGBUILD`, or the Fedora RPM | The daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. `rho update` reports the restart or what the daemon waits for. |
-| mise | `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. |
+| mise | `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. With the [service](/daemon#service) on, run `rho daemon service on` and then `rho daemon restart` from the new version. |
 | Scoop | `rho update` stops an idle daemon and prints the update command to run. An update through the daemon runs that command itself (see below). The daemon runs from a copy under `~/.rho/daemon/bin`, so `scoop update` works while it runs, and the next `rho` command replaces the old daemon once it is idle. Scoop still skips Rho while a `rho` session or other `rho` command runs, so close those first. Updating from 3.3.0 or earlier also needs `rho daemon stop` first, because those daemons run from Scoop's app directory. |
 | `install.ps1` or a release archive on Windows | `rho update` replaces `rho.exe` itself ([`rho update`](/automation-cli#rho-update)), and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. Installing with `install.ps1` again still needs `rho daemon stop` first. |
 
-An idle daemon has no queued, running, or waiting job, no login or runtime install under way, and no session with its own background process, subagent, or workflow. The table applies too when you update with a package manager or the install script.
+An idle daemon has no queued, running, or waiting job, no session being opened, no login, runtime or guest page install under way, and no session with its own background process, subagent, or workflow. The table applies too when you update with a package manager or the install script.
 
 A frontend can also ask the daemon to update Rho on its machine ([`rho/daemon/update`](/protocol#updating-rho-on-the-daemon-s-machine)), as Rho UI does for a machine it reaches over the bridge. The daemon updates as `rho update` would and moves to the new binary as the table says, with one addition on Windows: for a Scoop install in your own Scoop folder, the daemon runs `scoop update` (which refreshes Scoop's buckets, so the new release's manifest is seen) and then `scoop update rho` itself. Once no work would be cut short, the daemon stops, and the next `rho` command or Rho UI starts it from the new version. Two cases still need you at a terminal:
 

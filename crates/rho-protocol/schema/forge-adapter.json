@@ -873,6 +873,42 @@
       ],
       "type": "object"
     },
+    "Diff": {
+      "description": "What `diff` answers. Each file the pull request changes is in `patch`, or\nin `left_out`, or only counted in `files`.",
+      "properties": {
+        "files": {
+          "description": "How many files the pull request changes, those in `patch` and in\n`left_out` included.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head_oid": {
+          "$ref": "#/$defs/CommitId",
+          "description": "The pull request's head commit the changes were read at."
+        },
+        "left_out": {
+          "default": [],
+          "description": "The files that are not in `patch`.",
+          "items": {
+            "$ref": "#/$defs/LeftOutFile"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "patch": {
+          "description": "The changes since the pull request left its base, in git's patch\nformat: a `diff --git a/... b/...` line starts each file. Whole files\nonly, and empty when there are none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "head_oid",
+        "files",
+        "patch"
+      ],
+      "type": "object"
+    },
     "Failure": {
       "description": "What an adapter prints when it exits nonzero.",
       "properties": {
@@ -922,6 +958,52 @@
       "description": "A button's or a step's text: 1 to 80 characters of plain text, with\nno control characters, newlines included.",
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]{1,80}$",
       "type": "string"
+    },
+    "LeftOutFile": {
+      "description": "A file the pull request changes that is not in the patch.",
+      "properties": {
+        "additions": {
+          "description": "How many lines are added in it.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deletions": {
+          "description": "How many lines are deleted in it.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Its path in the repository, the new one if it was renamed.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/LeftOutWhy"
+        }
+      },
+      "required": [
+        "path",
+        "additions",
+        "deletions",
+        "why"
+      ],
+      "type": "object"
+    },
+    "LeftOutWhy": {
+      "description": "Why a file is not in the patch.",
+      "oneOf": [
+        {
+          "const": "no_text",
+          "description": "The forge gives no text for it, as for one that is too large, or its\ntext is not UTF-8, which JSON can't hold.",
+          "type": "string"
+        },
+        {
+          "const": "limit",
+          "description": "It doesn't fit in what an adapter may answer.",
+          "type": "string"
+        }
+      ]
     },
     "LinkHost": {
       "description": "A host an adapter's links are on: `review.example.com`, or\n`*.review.example.com` for each of its subdomains and not itself. In\nlowercase, with no scheme, port or path.",
@@ -993,6 +1075,11 @@
             "detail",
             "status"
           ],
+          "type": "string"
+        },
+        {
+          "const": "diff",
+          "description": "Reads what a pull request changes.",
           "type": "string"
         },
         {
@@ -1076,7 +1163,7 @@
       "type": "object"
     },
     "PullRequestRequest": {
-      "description": "What `summary` and `detail` read.",
+      "description": "What `summary`, `detail` and `diff` read.",
       "properties": {
         "host": {
           "description": "The forge's host.",
@@ -1467,6 +1554,17 @@
           "description": "The file it is on, from the repository's root.",
           "type": "string"
         },
+        "side": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadSide"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which version of the file `line` counts in. Absent when the forge\ndoesn't say."
+        },
         "state": {
           "$ref": "#/$defs/ThreadState"
         }
@@ -1478,6 +1576,21 @@
         "comments"
       ],
       "type": "object"
+    },
+    "ThreadSide": {
+      "description": "A version of a file that a pull request changes.",
+      "oneOf": [
+        {
+          "const": "old",
+          "description": "The one before the pull request, which has the lines it removes.",
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "The one the pull request makes.",
+          "type": "string"
+        }
+      ]
     },
     "ThreadState": {
       "description": "Where a thread is.",
@@ -1548,6 +1661,12 @@
     },
     "detail_output": {
       "$ref": "#/$defs/Detail"
+    },
+    "diff_input": {
+      "$ref": "#/$defs/PullRequestRequest"
+    },
+    "diff_output": {
+      "$ref": "#/$defs/Diff"
     },
     "failure": {
       "$ref": "#/$defs/Failure"

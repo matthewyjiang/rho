@@ -133,18 +133,37 @@ pub(crate) fn names_another_computer(path: &Path) -> bool {
     )
 }
 
-/// Whether `path` is absolute and names no `..`, so it reads as the one
-/// folder it names on another machine, which this one cannot resolve: one
+/// Whether `path`, one of this machine's, is absolute and names no `..`: one
 /// stepping up would read as under a folder it leaves. (A `.` is no step:
 /// [`Path::components`] drops it, or keeps it as [`Component::CurDir`]
 /// after a Windows verbatim `\\?\` prefix, under which `/` separates
-/// nothing either.) It is read with this machine's path rules, as session
-/// control checks it.
+/// nothing either.) For another machine's, see [`may_be_plain_absolute`].
 pub(crate) fn is_plain_absolute(path: &Path) -> bool {
     path.is_absolute()
         && !path
             .components()
             .any(|component| matches!(component, Component::ParentDir))
+}
+
+/// Whether `path` can be absolute with no `..` on another machine, whose
+/// system this one need not share: it starts at `/`, at a Windows drive's
+/// root, or as a Windows share does. It goes by how `path` is written, the
+/// same on every platform; only that machine can say whether it is a folder
+/// there.
+pub(crate) fn may_be_plain_absolute(path: &Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    (matches!(bytes, [b'/', ..] | [b'\\', b'\\', ..]) || starts_at_a_drive(path))
+        && bytes
+            .split(|byte| matches!(byte, b'/' | b'\\'))
+            .all(|name| name != b"..")
+}
+
+/// Whether `path` is written from a Windows drive's root, as `C:\dir` is.
+fn starts_at_a_drive(path: &Path) -> bool {
+    matches!(
+        path.as_os_str().as_encoded_bytes(),
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()
+    )
 }
 
 /// Whether `path` is `root` or a path beneath it, whichever way each is
@@ -158,17 +177,28 @@ pub(crate) fn is_within(path: &Path, root: &Path) -> bool {
 /// Windows writes `C:\dir` three ways in this crate: as a person does,
 /// `\\?\C:\dir` as [`fs::canonicalize`] answers, and `//?/C:/dir`, that
 /// answer through [`display`]. [`Path`] compares the three as different
-/// drives. Other platforms write a path one way.
+/// drives. Other platforms write a path one way, and compare a linked
+/// Windows machine's `C:\dir` as `C:/dir`.
 pub(crate) fn same(left: &Path, right: &Path) -> bool {
     comparable(left) == comparable(right)
 }
 
 /// `path` on the plain drive its verbatim prefix names, for comparing and
 /// not for opening: unlike [`without_verbatim_prefix`] this drops the prefix
-/// from a path only the prefix makes valid.
+/// from a path only the prefix makes valid. Where paths have no drives, a
+/// linked Windows machine's is written with `/`, its drive in upper case.
 fn comparable(path: &Path) -> PathBuf {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
+        // Only Windows reads a prefix: elsewhere this is a linked machine's
+        // path, which would read as one name.
+        let written = path.to_string_lossy();
+        let plain = written.strip_prefix(r"\\?\").unwrap_or(&written);
+        if starts_at_a_drive(Path::new(plain)) {
+            let mut slashed = plain.replace('\\', "/");
+            slashed[..1].make_ascii_uppercase();
+            return PathBuf::from(slashed);
+        }
         return path.to_path_buf();
     };
     let drive = match prefix.kind() {
@@ -301,8 +331,7 @@ pub(crate) fn user_agent_dirs(home: &Path) -> [PathBuf; 2] {
 pub(crate) const LEADS: &str = "leads";
 
 /// The rho home's folder where the machine's bot works in its private chat.
-/// It holds one for each of its channels, named by the channel's id, so a
-/// channel added again finds its own.
+/// It holds one for each of its channels, named by the channel's id.
 pub(crate) const BOT: &str = "bot";
 
 /// Where a session of the machine's bot talks.
@@ -314,31 +343,61 @@ pub(crate) enum BotPlace {
     Channel(u64),
 }
 
-/// The place of the bot whose folder in `rho_home` `cwd` is. A session that
-/// works there talks in that place, and nothing else opens one there: the
-/// folder is all that marks it. While the bot is off, the chat's is a folder
-/// like any other; a channel's stays closed, for what others wrote there.
-/// `cwd` is resolved.
-pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
-    bot_folder(cwd, rho_home).filter(|place| *place != BotPlace::Chat || crate::app::bot::is_on())
+/// The original bot stays in place. A new bot's workspace is named by
+/// its permanent id, never by a display name or Discord account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum BotRoot {
+    Legacy,
+    Named(uuid::Uuid),
 }
 
-/// [`bot_place`], whether the bot is on or off, for what outlasts that.
-pub(crate) fn bot_folder(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
-    let (bot, place) = match cwd.file_name()? == BOT {
-        true => (cwd, BotPlace::Chat),
-        false => {
-            let channel = cwd.file_name()?.to_str()?.parse().ok()?;
+impl BotRoot {
+    pub(crate) fn folder(self, home: &Path) -> PathBuf {
+        match self {
+            Self::Legacy => home.join(BOT),
+            Self::Named(id) => home.join("bots").join(id.to_string()),
+        }
+    }
+}
+
+/// `cwd` is resolved. Only the home may have moved and left a link.
+pub(crate) fn bot_address(cwd: &Path, rho_home: &Path) -> Option<(BotRoot, BotPlace)> {
+    let (folder, place) = match cwd.file_name()?.to_str()?.parse::<u64>() {
+        Ok(channel) if cwd.file_name()? == channel.to_string().as_str() => {
             (cwd.parent()?, BotPlace::Channel(channel))
         }
+        _ => (cwd, BotPlace::Chat),
     };
-    if bot.file_name()? != BOT {
-        return None;
-    }
-    // Both as they lead now: a saved session names the home it began in,
-    // which may have moved and left a link.
-    let real = |home: &Path| canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    same(&real(bot.parent()?), &real(rho_home)).then_some(place)
+    let parent = folder.parent()?;
+    let (home, root) = if folder.file_name()? == BOT {
+        (parent, BotRoot::Legacy)
+    } else {
+        if parent.file_name()? != "bots" {
+            return None;
+        }
+        let name = folder.file_name()?.to_str()?;
+        let id = uuid::Uuid::parse_str(name).ok()?;
+        if name != id.to_string() {
+            return None;
+        }
+        (parent.parent()?, BotRoot::Named(id))
+    };
+    same(&home_as_it_leads(home), &home_as_it_leads(rho_home)).then_some((root, place))
+}
+
+pub(crate) fn bot_place(cwd: &Path, rho_home: &Path) -> Option<BotPlace> {
+    bot_address(cwd, rho_home).map(|(_, place)| place)
+}
+
+fn home_as_it_leads(home: &Path) -> PathBuf {
+    canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
+}
+
+/// Whether `cwd` is below the bot's folder in `rho_home`. `cwd` is resolved.
+pub(crate) fn is_in_bot(cwd: &Path, rho_home: &Path) -> bool {
+    let home = home_as_it_leads(rho_home);
+    let bot = home.join(BOT);
+    (is_within(cwd, &bot) && !same(cwd, &bot)) || is_within(cwd, &home.join("bots"))
 }
 
 /// The channel whose folder in `rho_home` `cwd` is (see [`bot_place`]).
@@ -683,6 +742,54 @@ mod tests {
         assert_eq!(
             (inside, outside),
             ([[(true, true, true); 4]; 4], [false; 3])
+        );
+    }
+
+    // Covers: another machine's folder judged by this machine's path rules,
+    // which refused a Windows folder on Linux and a Unix one on Windows; a
+    // relative path, or one with a `..` by either system's separators, is
+    // still refused. And a Windows machine's path read as one name on Linux,
+    // so no folder there held it. Runs on every platform.
+    // Owner: path rules
+    #[test]
+    fn another_machines_path_is_read_as_it_is_written() {
+        let absolute = [
+            r"C:\Users\name",
+            "c:/Users/name",
+            r"\\server\share",
+            "/home/name",
+            "//./C:/Users/name",
+        ];
+        let refused = [
+            "",
+            "Users/name",
+            "C:",
+            r"C:Users\name",
+            r"\Users\name",
+            r"C:\Users\..\name",
+            "C:/Users/..",
+            "/home/../name",
+        ];
+        assert_eq!(
+            (
+                absolute.map(|path| may_be_plain_absolute(Path::new(path))),
+                refused.map(|path| may_be_plain_absolute(Path::new(path))),
+            ),
+            ([true; 5], [false; 8])
+        );
+
+        let within = |path: &str| is_within(Path::new(path), Path::new("c:/src"));
+        assert_eq!(
+            [
+                r"C:\src",
+                r"C:\src\app",
+                r"\\?\C:\src\aux",
+                r"C:\srcs",
+                r"D:\src",
+                "/src",
+            ]
+            .map(within),
+            [true, true, true, false, false, false]
         );
     }
 

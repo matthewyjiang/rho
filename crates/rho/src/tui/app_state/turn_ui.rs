@@ -48,7 +48,7 @@ impl SessionUiPhase {
 #[derive(Default)]
 pub(in crate::tui) struct TurnUi {
     current_turn_start: Option<usize>,
-    /// How many rows there were as the last turn ended.
+    /// How many rows there were as they were last closed.
     closed_rows: Option<usize>,
     provider_attempt: ProviderAttempt,
     reasoning_phase: ReasoningPhase,
@@ -85,7 +85,8 @@ impl TurnUi {
         self.current_turn_start = start;
     }
 
-    /// Closes the `rows` shown so far, as their turn ended.
+    /// Closes the `rows` shown so far, as their turn ended or a row that ended
+    /// the last one went elsewhere.
     pub(in crate::tui) fn close_rows(&mut self, rows: usize) {
         self.closed_rows = Some(rows);
     }
@@ -95,8 +96,8 @@ impl TurnUi {
         self.closed_rows = None;
     }
 
-    /// Whether the last of `rows` belongs to a turn that ended, so that more
-    /// text starts a row of its own.
+    /// Whether the last of `rows` is closed, so that more text starts a row of
+    /// its own.
     pub(in crate::tui) fn last_row_closed(&self, rows: usize) -> bool {
         self.closed_rows == Some(rows)
     }

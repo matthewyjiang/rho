@@ -342,6 +342,7 @@ fn sampled_diff_wash_beats_github_overlay_on_light_and_dark() {
         "dracula",
         "gruvbox-dark",
         "catppuccin-mocha",
+        "rho-blue",
     ];
     for id in schemes {
         Theme::apply_committed(id);

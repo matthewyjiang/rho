@@ -96,6 +96,14 @@ pub struct HostProfile {
 /// such a process before the sandbox in a struct (fields drop in order),
 /// or after it in a function (locals drop in reverse).
 ///
+/// On Windows, dropping it also ends every program that runs from a file
+/// under the root, whoever started it, after it stopped the daemon or failed
+/// to: a bridge that moved onto another executable is no child of the test,
+/// and Task Scheduler starts one for `rho daemon bridge setup`. So a test that
+/// starts such a bridge installs its rho under the root, and needs no handle
+/// on it. On Unix a bridge moves as the same process, which the test's own
+/// handle ends.
+///
 /// A test process that dies without unwinding, killed or timed out, never
 /// drops its sandbox. For it, the sandbox holds `owner.lock` under its root
 /// for as long as it lives and names it to the daemon in
@@ -276,6 +284,8 @@ impl IsolatedHome {
 
 impl Drop for IsolatedHome {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        let _after_the_daemon = crate::daemon::EndProgramsUnder(self.path());
         self.stop_daemon();
     }
 }

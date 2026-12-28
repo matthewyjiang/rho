@@ -41,6 +41,10 @@ impl App {
         &mut self,
         invocation: &CommandInvocation,
     ) -> anyhow::Result<()> {
+        if self.info.runtime.bot.is_some() {
+            self.set_status("rho names the talks with the bot, so /title can't");
+            return Ok(());
+        }
         if self.info.session.no_save {
             self.set_status("session titles unavailable with --no-save");
             return Ok(());

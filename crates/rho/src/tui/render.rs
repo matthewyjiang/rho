@@ -18,7 +18,7 @@ use super::{
     changelog_command::changelog_lines,
     feed_image::{reserve_entry_image_rows, reserve_markdown_image_rows},
     first_run::{HeaderHints, Hint, SetupState},
-    message_render::{render_assistant_content_linked, render_reasoning_content},
+    message_render::{render_assistant_content_linked, render_reasoning_content, render_said},
     path_links::{PathLinkStyle, PathLinker},
     rendered_entry::RenderedEntry,
     text_links::{place_on_row, spans_and_links, RowLink},
@@ -77,21 +77,30 @@ impl LineFill {
     }
 }
 
+/// The rows above a session, or above the talk with the bot titled `bot`.
 pub(super) fn session_header_lines(
+    bot: Option<String>,
     update_notice: Option<&str>,
     setup: SetupState,
     header_hints: HeaderHints,
     width: usize,
 ) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::raw(""),
-        Line::from(vec![
+    let title = match bot {
+        Some(title) => vec![
+            Span::raw(" "),
+            Span::styled(
+                truncate_one_line(&title, width.saturating_sub(1)),
+                Theme::brand(),
+            ),
+        ],
+        None => vec![
             Span::raw(" "),
             Span::styled("rho", Theme::brand()),
             Span::styled("  v", Theme::dim()),
             Span::styled(super::smoke_injection::display_version(), Theme::success()),
-        ]),
-    ];
+        ],
+    };
+    let mut lines = vec![Line::raw(""), Line::from(title)];
     if let Some(notice) = update_notice {
         // Match the brand line's leading space so the notice lines up under "rho".
         lines.push(Line::from(vec![
@@ -492,7 +501,7 @@ fn render_non_assistant_entry(
 ) {
     match entry {
         Entry::User(text) => push_user_message(lines, links, text, width, linker),
-        Entry::Assistant(_) | Entry::Reasoning(_) | Entry::Surface(_) => {
+        Entry::Assistant(_) | Entry::Said(_) | Entry::Reasoning(_) | Entry::Surface(_) => {
             unreachable!("markdown and surfaces are rendered before this")
         }
         Entry::Tool(tool) => super::tool_card_render::push_tool_entry(

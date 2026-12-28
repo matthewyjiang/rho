@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    ApprovalAsk, ApprovalSource, Ask, Choice, DefaultAnswer, DefaultStyle, InputAnswer,
-    InputRequest, InputRequestId, InputTimeout, Operation, PermissionMode, PlanApprovalAsk,
-    Question, QuestionAsk, Replay, Resolution, Selection, SessionEvent,
+    ApprovalAsk, ApprovalSource, Ask, BotAction, BotApproval, BotWork, Choice, DefaultAnswer,
+    DefaultStyle, InputAnswer, InputRequest, InputRequestId, InputTimeout, Operation,
+    PermissionMode, PlanApprovalAsk, Question, QuestionAsk, Replay, Resolution, Selection,
+    SessionEvent,
 };
 
 use super::{Action, Console, Refusal, Typed};
@@ -377,6 +378,67 @@ fn a_reset_shows_a_plan_approval_again_with_its_plan() {
     let asked_again = String::from_utf8(console.err).unwrap();
 
     assert_eq!(asked_again, asked);
+}
+
+// Covers: how a session starts, such as in new worktrees, named only after a
+// prompt its caller wrote at any length.
+// Owner: rho attach console (unit).
+#[test]
+fn how_a_session_starts_comes_before_its_prompt() {
+    let start = Operation::ControlSession {
+        action: rho_protocol::SessionControlAction::New,
+        session: None,
+        workspace: "/work".into(),
+        text: Some("go\non".into()),
+    };
+    let start = approve(1, start, "In a new git worktree");
+    let mut console = Console::new(Vec::new());
+    console.attached(&[start], Replay::Reset, NOW_MS).unwrap();
+    let told = String::from_utf8(console.err).unwrap();
+    let asks = r"an approval to new session in /work (In a new git worktree): go\non";
+    assert!(told.contains(asks), "{told}");
+}
+
+// Covers: a question of the bot, open for days, that keeps the person from the
+// turn's own requests or from steering it
+// Owner: rho attach console (unit).
+#[test]
+fn what_the_bot_asks_comes_after_the_turn() {
+    let work = BotWork::new("~/shop", "Fix it", PermissionMode::Bypass);
+    let of_bot = Operation::Bot(BotApproval::new(BotAction::StartWork(work), None));
+    let of_bot = approve(0, of_bot, "john asks for work");
+    let asks = "rho: the bot waits for a yes\njohn asks for work\n  /allow · /refuse\n";
+    play(vec![
+        (requested(of_bot), vec![], asks.to_owned()),
+        (
+            Step::Line("use the other file"),
+            vec![Action::Steer("use the other file".to_owned())],
+            String::new(),
+        ),
+        (
+            requested(approval(1, "fetch page 1")),
+            vec![],
+            format!("{}{APPROVAL_OPTIONS}", network(1)),
+        ),
+        (
+            Step::Line("3"),
+            vec![Action::Answer(
+                InputRequestId(1),
+                InputAnswer::Deny { reason: None },
+            )],
+            asks.to_owned(),
+        ),
+        (
+            Step::Line("1"),
+            vec![Action::Steer("1".to_owned())],
+            String::new(),
+        ),
+        (
+            Step::Line("/allow"),
+            vec![Action::Answer(InputRequestId(0), InputAnswer::AllowOnce)],
+            String::new(),
+        ),
+    ]);
 }
 
 /// [`question`], queued behind an older request: its clock waits to start.

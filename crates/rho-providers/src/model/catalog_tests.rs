@@ -200,65 +200,105 @@ fn resolves_poolside_references_to_internal_model_id() {
     );
 }
 
-// Covers: ollama-cloud auth preference: a credential-backed mode beats the
-// default, the current auth wins only when it has credentials for this
-// provider, and the descriptor default is the last resort
+// Covers: for every provider that takes both an account someone signs in to
+// and an API key, nobody having chosen one takes the account, unless the
+// provider's list leaves the model out; the auth in use wins while it has
+// credentials; and the default is the last resort. An unlisted model on an
+// account would fail where the key works, and a key taken first bills per
+// request unnoticed.
 // Owner: model catalog
 #[test]
-fn provider_selection_prefers_current_then_credential_backed_auth() {
-    with_cached_provider_models(
-        "ollama-cloud",
-        vec![provider_model("ollama-cloud", "glm-5.2")],
-        || {
-            let device = "ollama-cloud-device";
-            let api_key = "ollama-cloud-api-key";
-            for (case, current, available, expected) in [
-                ("credential over default", None, vec![device], device),
-                (
-                    "current among several",
-                    Some(device),
-                    vec![api_key, device],
-                    device,
-                ),
-                (
-                    "current from another provider",
-                    Some("kimi-api-key"),
-                    vec![device],
-                    device,
-                ),
-                ("no credentials", None, vec![], api_key),
-            ] {
-                let available = available.into_iter().map(String::from).collect::<Vec<_>>();
-                let selection = resolve_model_selection_for_provider(
-                    "ollama-cloud",
-                    "glm-5.2",
-                    SelectionAuthContext {
-                        current,
-                        available: &available,
-                    },
-                )
-                .unwrap();
-                assert_eq!(selection.auth, expected, "{case}");
+fn an_auth_nobody_chose_is_the_signed_in_account_before_a_key() {
+    let kinds = |descriptor: &provider::ProviderDescriptor, standing| {
+        descriptor
+            .auth_modes()
+            .find(|mode| mode.auth_kind.standing() == standing)
+            .map(|mode| mode.id)
+    };
+    let both = provider::builtin_providers()
+        .iter()
+        .filter_map(|descriptor| {
+            Some((
+                descriptor.name,
+                kinds(descriptor, AuthStanding::SignedIn)?,
+                kinds(descriptor, AuthStanding::ApiKey)?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    assert!(!both.is_empty());
+    for (provider, account, key) in both {
+        let default = provider::provider_descriptor(provider)
+            .unwrap()
+            .default_auth()
+            .id;
+        let listed = static_catalog_default_model(provider).unwrap_or("listed".into());
+        let pick = |model: &str, current, available: &[&str]| {
+            let available = available
+                .iter()
+                .map(|auth| auth.to_string())
+                .collect::<Vec<_>>();
+            SelectionAuthContext {
+                current,
+                available: &available,
             }
+            .select_for_model(provider, model)
+        };
+        with_cached_provider_models(provider, vec![provider_model(provider, "listed")], || {
+            for (case, model, current, available, expected) in [
+                ("both", &*listed, None, vec![key, account], account),
+                ("unlisted model", "unlisted", None, vec![key, account], key),
+                ("unlisted, no key", "unlisted", None, vec![account], account),
+                ("on the key", &listed, Some(key), vec![key, account], key),
+                ("key gone", &listed, Some(key), vec![account], account),
+                (
+                    "another provider's",
+                    &listed,
+                    Some("codex"),
+                    vec![key, account],
+                    account,
+                ),
+                ("no credentials", &listed, None, vec![], default),
+            ] {
+                assert_eq!(
+                    pick(model, current, &available),
+                    expected,
+                    "{provider}: {case}"
+                );
+            }
+        });
+        if provider_uses_cached_models(provider) {
+            with_empty_provider_models_cache("no-list", || {
+                assert_eq!(
+                    pick("unlisted", None, &[key, account]),
+                    account,
+                    "{provider}: no list"
+                );
+            });
+        }
+    }
+}
 
-            let bare =
-                resolve_model_selection_for_auths("glm-5.2", "openai", "api-key", &[device.into()])
-                    .unwrap();
-            assert_eq!(
-                (bare.provider.as_str(), bare.auth.as_str()),
-                ("ollama-cloud", device)
-            );
-
-            let qualified = resolve_model_selection_for_auths(
-                "ollama-cloud/glm-5.2",
-                "ollama-cloud",
-                api_key,
-                &[device.into(), api_key.into()],
-            )
-            .unwrap();
-            assert_eq!(qualified.auth, api_key);
-        },
-    );
+// Covers: a login rho can't check, such as the AWS CLI's, counts as there on
+// every machine, so a saved key comes first; a conversation already on the
+// login stays when a key is saved.
+// Owner: model catalog
+#[test]
+fn a_saved_key_comes_before_a_login_rho_cannot_check() {
+    let (login, key) = ("aws-login", "aws-bedrock-api-key");
+    for (case, current, available, expected) in [
+        ("both", None, vec![login, key], key),
+        ("only the login", None, vec![login], login),
+        ("on the login", Some(login), vec![login, key], login),
+        ("on a key that is gone", Some(key), vec![login], login),
+    ] {
+        let available = available.into_iter().map(String::from).collect::<Vec<_>>();
+        let picked = SelectionAuthContext {
+            current,
+            available: &available,
+        }
+        .select_for_model("aws-bedrock", "m");
+        assert_eq!(picked, expected, "{case}");
+    }
 }
 
 // Covers: switching to a keyless-capable host must use a stored key

@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use tokio::{sync::watch, time::timeout};
 
 use super::super::{
-    background::SessionBackground,
+    background::{SessionBackground, Sources},
     idle_wake::try_give_up,
     pull_request_wake::watch_for_tests,
     test_sessions::{load, load_waiting_on, seen, until, Load, Seen, TEST_BUDGET},
@@ -16,13 +16,18 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         daemon_host::jobs::{JobRegistry, JobStore, TurnEnd},
+        lost_processes::{LostEnd, LostKind, LostProcess},
+        lost_work::{LostInbox, LostWork},
         pull_requests::ScriptedForge,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
         subagent_pool::SubagentPool,
     },
     subagent::{RunState, RunStatus},
-    tools::process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
+    tools::{
+        process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
+        workflow_tracker::WorkflowRunTracker,
+    },
 };
 
 /// A command that outlives every wait here, in the shell of either platform.
@@ -51,22 +56,25 @@ fn heard(session: &LoadedSession) -> Vec<Heard> {
         .collect()
 }
 
-/// The activity the session's clients heard last.
+/// The activity the session's clients heard last, which its job shows too.
 fn activity(session: &LoadedSession) -> Option<wire::SessionActivity> {
-    heard(session)
+    let last = heard(session)
         .into_iter()
         .rev()
         .find_map(|heard| match heard {
             Heard::Activity(state) => Some(state),
             Heard::State(_) => None,
-        })
+        });
+    assert_eq!(session.feed.live().activity, last);
+    last
 }
 
 /// Where a fixture session's background work is read from.
-#[derive(Clone, Copy)]
 enum Work {
     /// The fixture's managers, waited for as `wait`.
     Managers(BackgroundWait),
+    /// What an earlier daemon took, which the daemon's turns deliver.
+    Lost(LostInbox),
     /// The session's runtime's tools, as the daemon reads them. Its client
     /// asked the daemon to wake it idle (`idle_wake: turn`), so they hold
     /// its pull request inbox.
@@ -117,6 +125,22 @@ impl Fixture {
                 load_waiting_on(&sessions, &root, |id| {
                     let (processes, subagents) = (Some(processes.clone()), Some(subagents.clone()));
                     SessionBackground::for_tests(id, wait, processes, subagents)
+                })
+                .await
+            }
+            Work::Lost(inbox) => {
+                load_waiting_on(&sessions, &root, |id| {
+                    let sources = Sources {
+                        lost_work: Some(inbox),
+                        ..Sources::default()
+                    };
+                    let wait = BackgroundWait::HostTurns;
+                    SessionBackground::of_sources(
+                        id.into(),
+                        wait,
+                        sources,
+                        WorkflowRunTracker::new(),
+                    )
                 })
                 .await
             }
@@ -482,6 +506,37 @@ async fn a_held_result_starts_no_delivery_turn_until_the_next_turn() {
     assert_eq!(
         (waiting, held, settled, rearmed, released),
         (Some(Active), None, Some(Settled), Some(Active), true)
+    );
+    fixture.shutdown().await;
+}
+
+// Covers: a turn that ends without taking the task a clean restart took, as a
+// prompt cancelled at once, starts no turn for it; the task still waits for
+// the next turn. A miss answers a cancel with a turn nobody asked for.
+// Owner: daemon idle wake.
+#[tokio::test]
+async fn lost_work_a_turn_left_wakes_nobody() {
+    let task = LostWork::Process(LostProcess {
+        id: "p1".into(),
+        command: "build".into(),
+        kind: LostKind::Task,
+        held: false,
+        end: LostEnd::ByDaemon { at: None },
+    });
+    let inbox = LostInbox::new(vec![task], |_| {});
+    let fixture = Fixture::build(Work::Lost(inbox.clone())).await;
+    let work = fixture.session.background.awaited().unwrap();
+    let before = work.has_result();
+
+    let turn = fixture.start_turn();
+    fixture.end_turn(turn, TurnEnd::Cancelled);
+    let delivery = fixture
+        .sessions
+        .deliver_idle_results(&fixture.session, &work);
+
+    assert_eq!(
+        (before, delivery, inbox.has_waking(), inbox.has_any()),
+        (true, None, false, true)
     );
     fixture.shutdown().await;
 }

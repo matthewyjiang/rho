@@ -20,6 +20,7 @@ mod cli_runtime;
 mod client_variables;
 mod clipboard;
 mod commands;
+mod commit_queue;
 mod compaction;
 mod compaction_metrics;
 mod config;
@@ -98,8 +99,12 @@ pub(crate) mod workflow;
 mod workspace;
 mod worktree;
 
+#[doc(hidden)]
+pub use app::runtime;
 pub use app::{run, AutomationExit, AutomationInterrupted};
 pub use cli::Cli;
+#[doc(hidden)]
+pub use credential_store::renewals::shutdown_runtime;
 pub use rho_providers as providers_lib;
 pub use rho_sdk as sdk;
 pub use rho_tools as tools_lib;

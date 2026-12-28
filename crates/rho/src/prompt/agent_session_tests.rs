@@ -4,6 +4,27 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+// Covers: adding the global instruction directory repeats its read error.
+// Owner: external agent prompt
+#[test]
+fn an_added_global_directory_reports_one_unread_file() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let added = home.path().join(".rho");
+    std::fs::create_dir(&added).unwrap();
+    std::fs::write(added.join("AGENTS.md"), [0xff]).unwrap();
+    let (_, unread) = agent_session_instructions(
+        "",
+        cwd.path(),
+        &[added],
+        Some(home.path()),
+        ProjectInstructionFiles::ReadByAgent,
+        /*served*/ None,
+        SkillFiles::LooseReadByAgent,
+    );
+    assert_eq!(unread.len(), 1);
+}
+
 fn skill(name: &str, source: SkillSource, disable_model_invocation: bool) -> Skill {
     Skill {
         name: name.to_owned(),
@@ -43,7 +64,7 @@ fn an_agent_is_listed_the_skills_it_does_not_find_itself() {
         skill("person-only", SkillSource::BuiltIn, true),
     ];
     let names = |files: SkillFiles| -> Vec<String> {
-        listed_skills(&skills, files)
+        listed_skills(&skills, files, Path::new("/home/user/project"))
             .into_iter()
             .map(|skill| skill.name)
             .collect()
@@ -63,4 +84,47 @@ fn an_agent_is_listed_the_skills_it_does_not_find_itself() {
             vec!["built-in".to_owned(), "plugin".to_owned()],
         ]
     );
+}
+
+// Covers: an agent that reads its own folder's AGENTS.md and skills is given
+// those of the folder its folder of worktrees was asked for, which it can't
+// find there itself. Otherwise it works without the workspace's rules.
+// Owner: agent session instructions (what the agent does not read itself).
+#[test]
+fn an_agent_in_a_folder_of_worktrees_is_given_the_original_folders_files() {
+    let home = tempfile::TempDir::new().unwrap();
+    let (folder, origin) = (home.path().join("made"), home.path().join("work"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::write(origin.join("AGENTS.md"), "original rules").unwrap();
+    let worktree = rho_protocol::SessionWorktree {
+        branch: "rho/made".to_owned(),
+        path: folder.clone(),
+        origin: origin.clone(),
+    };
+    let repos = vec!["api".into()];
+    crate::worktree::Made::recorded(worktree, repos)
+        .unwrap()
+        .remember();
+    let source = SkillSource::Filesystem {
+        skill_file: origin.join(".agents/skills/build/SKILL.md"),
+        owner: None,
+    };
+
+    let given = |cwd: &Path| {
+        let (text, _unread) = agent_session_instructions(
+            "",
+            cwd,
+            &[],
+            /*home*/ None,
+            ProjectInstructionFiles::ReadByAgent,
+            /*served*/ None,
+            SkillFiles::LooseReadByAgent,
+        );
+        let skills = [skill("build", source.clone(), false)];
+        let listed = listed_skills(&skills, SkillFiles::LooseReadByAgent, cwd);
+        (text.contains("original rules"), listed.len())
+    };
+
+    assert_eq!([given(&folder), given(&origin)], [(true, 1), (false, 0)]);
 }

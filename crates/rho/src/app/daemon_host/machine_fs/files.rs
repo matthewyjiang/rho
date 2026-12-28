@@ -19,7 +19,9 @@ use tokio::{
 };
 
 use super::{blocking, failed, spawn_stream};
-use crate::git::{did_not_start, git_failure, output_within, NoOutput, Running, UNTRACKED_FILES};
+use crate::git::{
+    did_not_start, git_failure, output_within, NoOutput, Reader, Running, UNTRACKED_FILES,
+};
 
 /// The most entries a walk outside git reads from a folder in one hop to
 /// the blocking pool, so a folder of a million entries is read a batch at a
@@ -55,7 +57,7 @@ pub(super) async fn list_files(
     spawn_stream(caller, move |writer| stream_walk(git.folder, writer, limit))
 }
 
-/// git, as `files` runs it in `folder` ([`crate::git::host_command`]).
+/// git, as `files` reads `folder` with it ([`Reader`]).
 struct Git {
     folder: PathBuf,
     environment: ClientEnvironment,
@@ -63,9 +65,7 @@ struct Git {
 
 impl Git {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = crate::git::host_command(&self.folder, &self.environment);
-        command.args(args);
-        command
+        Reader::of_client(&self.folder, &self.environment).names(args)
     }
 
     /// What git printed, run to its end within [`crate::git::GIT_DEADLINE`]:

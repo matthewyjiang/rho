@@ -61,7 +61,8 @@ const FRAMES_BYTES: usize = 20_000;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Document {
     pub(super) id: DocumentId,
-    /// Root first, as `getFullAXTree` returns it.
+    /// Root first, as `getFullAXTree` returns it. With a `view`, it may lack
+    /// nodes that show nothing in there.
     pub(super) tree: Vec<AxNode>,
     /// What the viewport shows of it; [`Filter::All`] needs none.
     pub(super) view: Option<View>,
@@ -170,6 +171,18 @@ impl View {
                 ..shown
             },
         }
+    }
+
+    /// Whether the viewport shows a part of `node` itself.
+    fn shows(&self, node: BackendNodeId) -> bool {
+        let rect = self.boxes.get(&node);
+        rect.is_some_and(|rect| rect.overlaps(&self.viewport))
+    }
+
+    /// The nodes that the viewport shows a part of.
+    pub(super) fn shown(&self) -> impl Iterator<Item = BackendNodeId> + '_ {
+        let nodes = self.boxes.keys().copied();
+        nodes.filter(|node| self.shows(*node))
     }
 }
 
@@ -677,11 +690,7 @@ impl<'a> Page<'a> {
         let mut in_view: Vec<bool> = self
             .tree
             .iter()
-            .map(|node| {
-                node.backend_dom_node_id
-                    .and_then(|dom| view.boxes.get(&dom))
-                    .is_some_and(|rect| rect.overlaps(&view.viewport))
-            })
+            .map(|node| node.backend_dom_node_id.is_some_and(|dom| view.shows(dom)))
             .collect();
         for &index in self.document_order().iter().rev() {
             if self.children[index].iter().any(|&child| in_view[child]) {

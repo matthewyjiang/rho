@@ -21,10 +21,9 @@ impl ProcessTree {
             .map(Self)
             .ok_or_else(|| "spawned process has no pid".into())
     }
-    fn signal(&self, signal: i32) {
-        unsafe {
-            libc::kill(-self.0, signal);
-        }
+    /// The tree of a shell command that a call hands over while it runs.
+    pub(crate) fn of_long_command(child: &Child) -> Self {
+        Self::attach(child).expect("a command that runs has a pid")
     }
     /// Ends the tree, giving `child` `grace` to exit on its own first.
     /// Returns how `child` ended.
@@ -33,18 +32,19 @@ impl ProcessTree {
         child: &mut Child,
         grace: Duration,
     ) -> io::Result<ExitStatus> {
-        self.signal(libc::SIGTERM);
+        let asked = rho_tools::process_tree::terminate(self.0);
         let exited = tokio::time::timeout(grace, child.wait()).await;
         // Also after an exit: the group leader can exit while descendants
         // still own output pipes.
-        self.signal(libc::SIGKILL);
+        self.kill();
+        rho_tools::process_tree::signal(&asked, libc::SIGKILL);
         match exited {
             Ok(status) => status,
             Err(_) => child.wait().await,
         }
     }
     pub(crate) fn kill(&self) {
-        self.signal(libc::SIGKILL);
+        rho_tools::process_tree::kill(self.0);
     }
 }
 
@@ -56,6 +56,13 @@ impl ProcessTree {
         rho_tools::process_supervision::WindowsJob::attach(child)
             .map(Self)
             .map_err(|error| error.to_string())
+    }
+    /// The tree of a shell command that a call hands over while it runs.
+    pub(crate) fn of_long_command(
+        _child: &Child,
+        job: rho_tools::process_supervision::WindowsJob,
+    ) -> Self {
+        Self(job)
     }
     // Windows terminates the job immediately; unlike Unix, there is no SIGTERM
     // grace period for these console-independent child processes.

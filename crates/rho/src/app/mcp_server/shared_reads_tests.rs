@@ -109,3 +109,22 @@ async fn a_read_that_hangs_holds_up_the_next_only_for_a_while() {
     hanging_goes.send(()).unwrap();
     assert_eq!(hanging.await.unwrap(), Read(0));
 }
+
+// Covers: a read that hangs, as at a keychain's dialog, is a problem while it
+// does, though it neither fails nor returns, and none once it returns.
+// Owner: the shared token reads, which the daemon's status asks.
+#[tokio::test(start_paused = true)]
+async fn a_store_that_does_not_answer_is_a_problem_until_it_does() {
+    let (reads, mut begun, _locks) = slow_reads();
+    let mut problem = reads.problem();
+    let watching = tokio::spawn(Arc::new(reads).watch("tests", READ_PATIENCE));
+
+    let goes = begun.recv().await.unwrap();
+    assert_eq!(*problem.borrow(), None);
+    tokio::time::advance(READ_PATIENCE).await;
+    problem.wait_for(Option::is_some).await.unwrap();
+
+    goes.send(()).unwrap();
+    problem.wait_for(Option::is_none).await.unwrap();
+    watching.abort();
+}

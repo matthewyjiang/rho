@@ -21,7 +21,7 @@ use crate::{
     config::{
         agent_schema, agent_values, apply_agent_changes,
         entries::{to_item, to_json},
-        parse_search_endpoint_url, resolve_document, settled_inferred_auth, AuthOrigin, Config,
+        parse_search_endpoint_url, resolve_document, unchosen_auth, AuthOrigin, Config,
         ConfigDocument, InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
     permission::PermissionMode,
@@ -466,7 +466,8 @@ impl Snapshot {
 
         // Unlike the login picker, available modes include keyless access.
         // An inferred auth is settled as a session or run settles it; a
-        // configured one is used as it is.
+        // configured one is used as it is, but for a custom host's `none`,
+        // which is always available and gives way to a stored key at each run.
         let available = self
             .auths
             .get_or_try_init(|| async {
@@ -494,7 +495,14 @@ impl Snapshot {
             let auth = match model.auth_source.origin() {
                 AuthOrigin::Configured => model.auth.clone(),
                 AuthOrigin::Inferred => {
-                    settled_inferred_auth(&model.provider, &model.auth, available)
+                    unchosen_auth(
+                        &model.provider,
+                        &model.model,
+                        /*ran_on*/ None,
+                        available,
+                    )
+                    .unwrap_or(&model.auth)
+                    .to_owned()
                 }
             };
             require(&model.provider, &auth)?;

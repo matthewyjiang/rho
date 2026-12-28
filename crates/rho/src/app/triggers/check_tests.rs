@@ -26,3 +26,26 @@ async fn a_failed_check_gives_its_last_error_line() {
     let failed = output("echo first >&2; echo 'no such repo' >&2; exit 1").await;
     assert_eq!(failed, Err("exit status: 1: no such repo".into()));
 }
+
+// Covers: a check forks the daemon to start, which stops all its threads
+// Owner: adapter
+#[cfg(unix)]
+#[tokio::test]
+async fn a_check_starts_without_a_fork() {
+    thread_local!(static FORKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+    extern "C" fn count_fork() {
+        FORKS.with(|forks| forks.set(forks.get() + 1));
+    }
+    // SAFETY: the handler only counts, on the thread that forks.
+    let counts = unsafe { libc::pthread_atfork(Some(count_fork), None, None) };
+    assert_eq!(counts, 0);
+    let folder = tempfile::tempdir().unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let environment = ProcessEnvironment::Explicit {
+        variables: [("PATH".to_owned(), path)].into_iter().collect(),
+    };
+
+    let printed = run(&execution("echo one", folder.path(), environment)).await;
+
+    assert_eq!((printed, FORKS.get()), (Ok("one\n".into()), 0));
+}

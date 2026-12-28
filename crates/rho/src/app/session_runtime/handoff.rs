@@ -42,7 +42,7 @@ use crate::{
         session_options::{available_auths, resolve_model, AuthPick},
     },
     compaction::CompactionScope,
-    config::Config,
+    config::{AuthOrigin, Config},
 };
 
 /// A handoff the session needs, planned by
@@ -322,8 +322,11 @@ impl SessionRuntime {
         process_config: &Config,
     ) -> PlannedHandoff {
         let auths = available_auths(self.credentials()).await;
-        let outgoing = match self.writer_selection(&writer, &auths) {
-            Some(selection) => match self.build_selection(&selection, process_config).await {
+        let outgoing = match self.writer_selection(&writer, process_config, &auths) {
+            Some((selection, origin)) => match self
+                .build_selection(&selection, origin, process_config)
+                .await
+            {
                 Ok(BuiltSelection {
                     provider, config, ..
                 }) => OutgoingWriter::Writer {
@@ -371,23 +374,29 @@ impl SessionRuntime {
             .map(|block| block.identity.clone())
     }
 
-    /// The selection the session would switch to `writer` with: one of
-    /// `auths`, which have credentials.
+    /// The selection the session would switch to `writer` with, on one of
+    /// `auths`, which have credentials, the one `config` names first; and
+    /// whether someone chose that auth.
     pub(super) fn writer_selection(
         &self,
         writer: &ModelIdentity,
+        config: &Config,
         auths: &[String],
-    ) -> Option<ModelSelection> {
-        resolve_model(
+    ) -> Option<(ModelSelection, AuthOrigin)> {
+        let current = self.current_model();
+        let pick = AuthPick::for_switch(
+            /*asked*/ None,
             &writer.provider,
-            &writer.model,
-            Some(&self.current_model()),
-            AuthPick::AnyOf(auths),
-        )
-        .ok()
-        // The resolver falls back to the provider's default auth, which has
-        // no credentials unless `auths` lists it.
-        .filter(|selection| auths.contains(&selection.auth))
+            Some(&current),
+            config,
+            auths,
+        );
+        resolve_model(&writer.provider, &writer.model, Some(&current), pick)
+            .ok()
+            // The resolver falls back to the provider's default auth, which has
+            // no credentials unless `auths` lists it.
+            .filter(|selection| auths.contains(&selection.auth))
+            .map(|selection| (selection, pick.origin()))
     }
 
     /// Whether a model reply follows what a handoff keeps.

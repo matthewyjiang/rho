@@ -24,38 +24,15 @@ Grok Bot runs in the cloud, so the hub needs an HTTPS URL the Bot can reach, unl
 
 Pick the machine the Bot connects to. It can run sessions of its own too.
 
-### 1. Run the MCP server as a service {#hub-service}
+### 1. Have Rho serve MCP {#hub-service}
 
-On Linux, save this user unit as `~/.config/systemd/user/rho-mcp.service`. It names the hub and allows the public hostname of your tunnel. Change `ExecStart` to where `rho` is installed and `PATH` to the directories your sessions' tools live in:
-
-```ini
-[Unit]
-Description=rho MCP server
-After=network.target
-
-[Service]
-ExecStart=%h/.local/bin/rho mcp serve --http 127.0.0.1:8765 --name hub --allow-host hub.tail1234.ts.net
-# The sessions this server starts look up executables on this PATH,
-# including mise's shims and bun's global bin.
-Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
-# Stop only the server. The daemon keeps running its turns.
-KillMode=process
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=default.target
-```
-
-Start it, and keep it running while you are logged out, which a machine you reach over SSH needs:
+Name the hub and allow the public hostname of your tunnel:
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now rho-mcp
-loginctl enable-linger "$USER"
+rho mcp setup --http 127.0.0.1:8765 --name hub --allow-host hub.tail1234.ts.net
 ```
 
-On macOS, use the [launchd agent](/daemon#launchd) with the same arguments.
+The daemon serves MCP from then on, after reboots too. Run it from a shell whose `PATH` has the tools your sessions need. If an MCP service you saved earlier still runs, [remove it first](/daemon#from-separate-services).
 
 ### 2. Give it an HTTPS URL
 
@@ -85,30 +62,11 @@ Step 4 adds the machine to the hub as a remote, which is deprecated and goes awa
 
 ### 4. Serve it to the hub
 
-Run the MCP server as a service on the machine's private network address, the one the hub reaches it at, such as its NetBird address. The unit is the hub's with another `ExecStart`, saved as `~/.config/systemd/user/rho-mcp.service` on that machine:
+Set the MCP server up on the machine's private network address, the one the hub reaches it at, such as its NetBird address. Give it the same `--name` you give the remote below:
 
-```ini
-[Unit]
-Description=rho MCP server
-After=network.target
-
-[Service]
-ExecStart=%h/.local/bin/rho mcp serve --http 100.92.10.4:8765 --name lab-box
-# The sessions this server starts look up executables on this PATH,
-# including mise's shims and bun's global bin.
-Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
-# Stop only the server. The daemon keeps running its turns.
-KillMode=process
-# The private address can come up after network.target, and listening on it
-# fails until then. Try again every 10 seconds rather than give up.
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=default.target
+```bash
+rho mcp setup --http 100.92.10.4:8765 --name lab-box
 ```
-
-Enable it and the linger as on the hub (step 1). Give it the same `--name` you give the remote below.
 
 #### Let the hub reach it {#let-the-hub-reach-it}
 
@@ -147,7 +105,7 @@ The token's secret goes from one machine to the other without reaching your term
 
 - A firewall or network policy blocks the hub from the port ([Let the hub reach it](#let-the-hub-reach-it)). A timeout often means this.
 - The address, port, or path is wrong. The URL ends in `/mcp`.
-- The server isn't running on that machine, or listens on another address. `systemctl --user status rho-mcp` and `journalctl --user -u rho-mcp` there say which.
+- The server isn't running on that machine, or listens on another address. `rho daemon status` there says which.
 
 The `curl` above tells you when it's fixed; with the SSH forward, run it against `http://127.0.0.1:18765/mcp` instead. Then run the same line again. That is safe: the secret the failed line rotated was not saved on the hub, and the new rotate replaces it. If the hub already had this remote, it is refused until the line succeeds, since the rotate replaced its secret. A webhook watch of that remote's sessions stops after an hour of refusals; once the line succeeds, look for stopped watches in `rho mcp webhook list` and restart the hub or watch those sessions again.
 
@@ -235,7 +193,7 @@ Picking up a session I started
   sent again: tell me now. If it returns `watch_error`, the watch was not
   saved and the webhook may never fire: tell me, and follow the session
   with `wait` until it is done. Otherwise the webhook brings the news.
-- Call `steer`, `prompt`, `cancel`, or `answer` on it only when I asked for
+- Call `prompt`, `cancel`, or `answer` on it only when I asked for
   that.
 
 When "Rho session updates" runs, the JSON body has `server` (the machine),
@@ -284,7 +242,7 @@ The Bot can take over a session you opened yourself, on any machine, as long as 
 
 - `list` with `opened_by: "person"` shows your sessions, each with its `workspace`, `state`, and `title`. `hide_idle: true` leaves out the ones in state `idle`, which also hides an older session you reopened and have not prompted since.
 - `read` shows what a session did. `watch` with `webhook: "grok"` has the hub tell the routine when it settles or needs you; `wait` follows it without a webhook.
-- `steer` adds to its running turn, `cancel` stops it, and `prompt` starts its next turn.
+- `prompt` starts its next turn or joins the running one, and `cancel` stops it.
 - `answer` answers a question it waits on with the choice you told the Bot ([Questions and approvals](#approvals-stay-with-you)).
 
 A session you opened and a session the Bot started look the same to these tools. `opened_by` is how the Bot tells them apart. It sorts sessions by how they opened, not by who was at the keyboard: `person` is every session that was not opened through an MCP server or an agent's `sessions` tool, so one that an agent in your own session starts from its shell with `rho run --detach` is listed as `person` too. See [Sessions you opened yourself](/mcp-server#sessions-you-opened-yourself).

@@ -4,9 +4,13 @@
 
 use super::events::{self, EventStream, Subscriber};
 use super::{Answered, Event, Scope};
-use crate::cdp::target::{AttachedToTarget, DetachedFromTarget};
-use crate::cdp::{EventKind, SessionId};
-use crate::CloseReason;
+use crate::cdp::emulation::SetDeviceMetricsOverride;
+use crate::cdp::target::{
+    AttachedToTarget, DetachedFromTarget, InspectorTargetCrashed,
+    InspectorTargetReloadedAfterCrash, SetAutoAttach, TargetCrashed,
+};
+use crate::cdp::{network, page, Command, EventKind, SessionId, TargetId};
+use crate::{CloseReason, Crash};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::collections::HashMap;
@@ -24,6 +28,47 @@ pub(super) enum Reply {
     Closed(CloseReason),
     /// The call's session detached before the browser answered.
     Detached,
+    /// The process of the call's target died before it answered.
+    Crashed,
+}
+
+/// The commands Chrome answers for a target whose process died: they give it a
+/// new one, or set what the new one takes over (chrome-headless-shell 158).
+const WITHOUT_PROCESS: [&str; 10] = [
+    page::Navigate::METHOD,
+    page::Reload::METHOD,
+    page::StopLoading::METHOD,
+    page::GetNavigationHistory::METHOD,
+    page::NavigateToHistoryEntry::METHOD,
+    page::HandleJavaScriptDialog::METHOD,
+    page::StartScreencast::METHOD,
+    page::ScreencastFrameAck::METHOD,
+    SetDeviceMetricsOverride::METHOD,
+    SetAutoAttach::METHOD,
+];
+
+/// Whether a call is still sent to a target whose process died. Chrome answers
+/// any other only once the target has a new process, and then with an error.
+fn needs_no_process(method: &str) -> bool {
+    // Capture turns `Network` on again once this fails, which has to be after
+    // the target got its new process.
+    method == network::Enable::METHOD || WITHOUT_PROCESS.contains(&method)
+}
+
+/// Whether a call is left waiting when the process of its target dies.
+fn outlives_process(method: &str) -> bool {
+    // Chrome answers this one for a dead page, but not once it waits for a
+    // busy one.
+    needs_no_process(method) && method != SetDeviceMetricsOverride::METHOD
+}
+
+/// A target whose process died, until it shows a page again.
+#[derive(Default)]
+struct Dead {
+    crash: Crash,
+    /// Whether it has a new process, which answers calls. That shows an empty
+    /// page until one loads, and none does if the load was a download.
+    has_process: bool,
 }
 
 /// Where the answer to a call goes.
@@ -39,7 +84,23 @@ pub(super) enum Answer {
 struct Pending {
     scope: Scope,
     answer: Answer,
+    outlives_process: bool,
     reply: oneshot::Sender<Reply>,
+}
+
+/// A live scope.
+#[derive(Default)]
+struct Route {
+    /// What a session is attached to.
+    target: Option<TargetId>,
+    subscribers: Vec<Subscriber>,
+}
+
+impl Route {
+    fn deliver(&mut self, event: &Arc<Event>) {
+        self.subscribers
+            .retain(|subscriber| subscriber.deliver(event));
+    }
 }
 
 /// One message from the browser, parsed.
@@ -62,11 +123,21 @@ struct State {
     /// `Target.attachedToTarget` until `Target.detachedFromTarget`. Both
     /// arrive on the reader thread in order, so a session's events never
     /// race its route.
-    routes: HashMap<Scope, Vec<Subscriber>>,
+    routes: HashMap<Scope, Route>,
+    /// The attached targets whose process died. By target, as a session attached
+    /// later is not told.
+    dead: HashMap<TargetId, Dead>,
     /// Told of each target the browser pauses as it opens, and each frame.
     attached: Option<mpsc::UnboundedSender<Event>>,
     /// The process watcher that owns the browser, if rho launched it.
     watcher: Watcher,
+}
+
+impl State {
+    /// What the session `scope` is attached to.
+    fn target(&self, scope: &Scope) -> Option<TargetId> {
+        self.routes.get(scope)?.target.clone()
+    }
 }
 
 /// Whether a process watcher closes the connection once the pipe ends.
@@ -89,7 +160,7 @@ impl Shared {
             watcher: pipe_end.map_or(Watcher::None, Watcher::Waiting),
             ..State::default()
         };
-        state.routes.insert(Scope::Browser, Vec::new());
+        state.routes.insert(Scope::Browser, Route::default());
         Self {
             state: Mutex::new(state),
             ended: tokio::sync::watch::Sender::new(None),
@@ -105,19 +176,25 @@ impl Shared {
     }
 
     /// Registers a call to `scope` before its request is written, or answers
-    /// at once when the connection is closed or the session has detached.
+    /// at once when the connection is closed, the session has detached or the
+    /// process that would answer `method` died.
     pub(super) fn register(
         &self,
         id: u64,
         scope: &Scope,
+        method: &str,
         answer: Answer,
     ) -> Result<oneshot::Receiver<Reply>, Reply> {
         let mut state = self.lock();
         if let Some(reason) = &state.closed {
             return Err(Reply::Closed(reason.clone()));
         }
-        if !state.routes.contains_key(scope) {
+        let Some(route) = state.routes.get(scope) else {
             return Err(Reply::Detached);
+        };
+        let dead = route.target.as_ref().and_then(|it| state.dead.get(it));
+        if dead.is_some_and(|dead| !dead.has_process) && !needs_no_process(method) {
+            return Err(Reply::Crashed);
         }
         let (reply, receiver) = oneshot::channel();
         let scope = scope.clone();
@@ -126,6 +203,7 @@ impl Shared {
             Pending {
                 scope,
                 answer,
+                outlives_process: outlives_process(method),
                 reply,
             },
         );
@@ -145,8 +223,8 @@ impl Shared {
         if let Some(route) = self.lock().routes.get_mut(scope) {
             // Delivery drops subscribers whose streams are gone, but a quiet
             // browser delivers nothing, so drop them here too.
-            route.retain(|subscriber| !subscriber.is_gone());
-            route.push(subscriber);
+            route.subscribers.retain(|subscriber| !subscriber.is_gone());
+            route.subscribers.push(subscriber);
         }
         stream
     }
@@ -163,7 +241,14 @@ impl Shared {
     /// How many subscribers `scope`'s route holds.
     #[cfg(test)]
     pub(super) fn subscribers(&self, scope: &Scope) -> usize {
-        self.lock().routes.get(scope).map_or(0, Vec::len)
+        let state = self.lock();
+        let route = state.routes.get(scope);
+        route.map_or(0, |route| route.subscribers.len())
+    }
+
+    /// How the process of `target` died, until it shows a page again.
+    pub(super) fn crash(&self, target: &TargetId) -> Option<Crash> {
+        self.lock().dead.get(target).map(|dead| dead.crash.clone())
     }
 
     pub(super) fn closed(&self) -> Option<CloseReason> {
@@ -192,6 +277,7 @@ impl Shared {
             let _ = pending.reply.send(Reply::Closed(reason.clone()));
         }
         state.routes.clear();
+        state.dead.clear();
         state.attached = None;
         state.closed = Some(reason.clone());
         drop(state);
@@ -239,7 +325,7 @@ impl Shared {
                     if pending.answer == Answer::AmongEvents {
                         let event = Arc::new(Answered::event(&pending.scope));
                         if let Some(route) = state.routes.get_mut(&pending.scope) {
-                            route.retain(|subscriber| subscriber.deliver(&event));
+                            route.deliver(&event);
                         }
                     }
                     let _ = pending.reply.send(reply);
@@ -263,10 +349,12 @@ impl Shared {
                     }
                 }
                 let scope = event.session.clone().map_or(Scope::Browser, Scope::Session);
+                let event = Arc::new(event);
                 if let Some(route) = state.routes.get_mut(&scope) {
-                    let event = Arc::new(event);
-                    route.retain(|subscriber| subscriber.deliver(&event));
+                    route.deliver(&event);
                 }
+                // Last, so whoever sees a call fail finds the event queued.
+                track_crash(&mut state, &event);
             }
         }
     }
@@ -290,24 +378,75 @@ fn track_session(state: &mut State, event: &Event) {
     match event.method.as_str() {
         AttachedToTarget::METHOD => {
             if let Some(scope) = session() {
-                state.routes.entry(scope).or_default();
+                let target = event.params["targetInfo"]["targetId"].as_str();
+                state.routes.entry(scope).or_default().target = target.map(TargetId::from);
             }
         }
         DetachedFromTarget::METHOD => {
             if let Some(scope) = session() {
-                state.routes.remove(&scope);
-                let detached: Vec<u64> = state
-                    .pending
-                    .iter()
-                    .filter_map(|(id, pending)| (pending.scope == scope).then_some(*id))
-                    .collect();
-                for id in detached {
-                    if let Some(pending) = state.pending.remove(&id) {
-                        let _ = pending.reply.send(Reply::Detached);
+                let target = state.routes.remove(&scope).and_then(|route| route.target);
+                fail(state, |call| call.scope == scope, || Reply::Detached);
+                // No session is left to hear of its new process.
+                if let Some(target) = target {
+                    let is_same = |route: &Route| route.target.as_ref() == Some(&target);
+                    if !state.routes.values().any(is_same) {
+                        state.dead.remove(&target);
                     }
                 }
             }
         }
         _ => {}
+    }
+}
+
+/// Notes that the process of a session's target died, and fails the calls it
+/// leaves unanswered, or that the target has a new one, or shows a page.
+fn track_crash(state: &mut State, event: &Event) {
+    let scope = || event.session.clone().map(Scope::Session);
+    match event.method.as_str() {
+        InspectorTargetCrashed::METHOD => {
+            let Some(scope) = scope() else { return };
+            if let Some(target) = state.target(&scope) {
+                // Each of its sessions tells of the same death.
+                let dead = state.dead.entry(target).or_default();
+                if dead.has_process {
+                    *dead = Dead::default();
+                }
+            }
+            let is_left = |call: &Pending| call.scope == scope && !call.outlives_process;
+            fail(state, is_left, || Reply::Crashed);
+        }
+        TargetCrashed::METHOD => {
+            let Some(Ok(told)) = event.parse::<TargetCrashed>() else {
+                return;
+            };
+            if let Some(dead) = state.dead.get_mut(&told.target_id) {
+                dead.crash.status = Some(told.status);
+                dead.crash.code = told.error_code;
+            }
+        }
+        InspectorTargetReloadedAfterCrash::METHOD => {
+            let target = scope().and_then(|scope| state.target(&scope));
+            if let Some(dead) = target.and_then(|target| state.dead.get_mut(&target)) {
+                dead.has_process = true;
+            }
+        }
+        // A target's own frame has its id.
+        page::FrameNavigated::METHOD if !state.dead.is_empty() => {
+            if let Some(target) = scope().and_then(|scope| state.target(&scope)) {
+                if event.params["frame"]["id"] == target.as_str() {
+                    state.dead.remove(&target);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Answers the waiting calls that `are` picks.
+fn fail(state: &mut State, are: impl Fn(&Pending) -> bool, reply: impl Fn() -> Reply) {
+    let picked = state.pending.extract_if(|_, call| are(call));
+    for (_, call) in picked {
+        let _ = call.reply.send(reply());
     }
 }

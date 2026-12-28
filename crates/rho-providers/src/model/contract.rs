@@ -86,6 +86,8 @@ pub enum ModelError {
     UnsupportedProvider(String),
 }
 
+const EMPTY_ASSISTANT: &str = "empty_assistant";
+
 impl ModelError {
     pub fn credentials(error: impl std::fmt::Display) -> Self {
         Self::Credentials(error.to_string())
@@ -102,6 +104,9 @@ impl ModelError {
     /// Empty assistant turns are transient: a later attempt often produces
     /// text or tool calls. Permanent classification kills the run on the
     /// first thinking-only or blank completion.
+    ///
+    /// Every protocol reports one with this, so that the SDK can tell it from
+    /// other temporary failures ([`Self::is_empty_assistant`]).
     pub(crate) fn empty_assistant() -> Self {
         Self::empty_assistant_because("assistant message had no content or tool calls".into())
     }
@@ -110,8 +115,12 @@ impl ModelError {
     /// as a structural stream summary, for the user-facing diagnostic.
     pub(crate) fn empty_assistant_because(message: String) -> Self {
         Self::RetryableInvalidResponse {
-            error_type: "empty_assistant".into(),
+            error_type: EMPTY_ASSISTANT.into(),
             message,
         }
+    }
+
+    pub(crate) fn is_empty_assistant(&self) -> bool {
+        matches!(self, Self::RetryableInvalidResponse { error_type, .. } if error_type == EMPTY_ASSISTANT)
     }
 }

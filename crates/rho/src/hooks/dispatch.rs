@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use rho_protocol::{TriggerHold, TriggerTarget};
 use rho_sdk::{
     hooks::{
         HookDecision, HookEnvelope, HookEventKind, HookGateFuture, HookObserver, HookPayloadBounds,
@@ -70,10 +71,9 @@ pub struct HookEngine {
 }
 
 impl HookEngine {
-    /// The session's project trust, which a reload reads the hooks files
-    /// under, as the start did.
-    pub(crate) fn project_trust(&self) -> crate::workspace::ProjectTrusts {
-        self.environment.project_trust()
+    /// The session's environment.
+    pub(crate) fn environment(&self) -> &SessionEnvironment {
+        &self.environment
     }
 
     pub fn new(
@@ -290,8 +290,26 @@ impl HookEngine {
             return;
         }
         match AppHookEnvelope::new(event, payload, self.bounds) {
-            Ok(envelope) => self.enqueue(ObservationalEvent::Workflow(envelope)),
-            Err(reason) => self.record_app_event_failure(event, reason, true),
+            Ok(envelope) => self.enqueue(ObservationalEvent::App(envelope)),
+            Err(reason) => {
+                self.record_app_event_failure(ConfiguredHookEvent::Workflow(event), reason, true);
+            }
+        }
+    }
+
+    /// Notifies hooks that `held` keeps the trigger named `trigger`, which
+    /// sends to `target`, from running.
+    pub(super) fn observe_trigger_held(
+        &self,
+        trigger: &str,
+        target: &TriggerTarget,
+        held: &TriggerHold,
+    ) {
+        match AppHookEnvelope::trigger_held(trigger, target, held, self.bounds) {
+            Ok(envelope) => self.enqueue(ObservationalEvent::App(envelope)),
+            Err(reason) => {
+                self.record_app_event_failure(ConfiguredHookEvent::TriggerHeld, reason, true);
+            }
         }
     }
 
@@ -307,7 +325,7 @@ impl HookEngine {
             return Some((*outcome).to_owned());
         }
         self.record_app_event_failure(
-            event,
+            ConfiguredHookEvent::Workflow(event),
             "workflow hook outcome was not a supported typed outcome".into(),
             false,
         );
@@ -316,13 +334,13 @@ impl HookEngine {
 
     fn record_app_event_failure(
         &self,
-        event: WorkflowHookEventKind,
+        event: ConfiguredHookEvent,
         reason: String,
         truncated: bool,
     ) {
         self.record(HookActivity {
             hook_id: None,
-            event: ConfiguredHookEvent::Workflow(event),
+            event,
             outcome: HookOutcome::Failed { reason },
             duration: None,
             truncated,
@@ -357,21 +375,21 @@ fn duration_millis(duration: Duration) -> u64 {
 
 enum ObservationalEvent {
     Sdk(HookEnvelope),
-    Workflow(AppHookEnvelope),
+    App(AppHookEnvelope),
 }
 
 impl ObservationalEvent {
     fn configured_event(&self) -> ConfiguredHookEvent {
         match self {
             Self::Sdk(envelope) => ConfiguredHookEvent::Sdk(envelope.event()),
-            Self::Workflow(envelope) => ConfiguredHookEvent::Workflow(envelope.event()),
+            Self::App(envelope) => envelope.event(),
         }
     }
 
     fn tool_name(&self) -> Option<&str> {
         match self {
             Self::Sdk(envelope) => envelope.payload().tool_name(),
-            Self::Workflow(_) => None,
+            Self::App(_) => None,
         }
     }
 
@@ -380,7 +398,7 @@ impl ObservationalEvent {
             Self::Sdk(envelope) => envelope
                 .to_bounded_json(bounds)
                 .map_err(|error| error.to_string()),
-            Self::Workflow(envelope) => envelope.to_bounded_json(),
+            Self::App(envelope) => envelope.to_bounded_json(),
         }
     }
 }
@@ -408,23 +426,31 @@ impl PreToolUseGate for CommandHookGate {
     fn evaluate(&self, request: PreToolUseRequest) -> HookGateFuture<'_> {
         Box::pin(async move {
             let catalog = self.engine.catalog();
-            let tool = request.envelope().payload().tool_name();
-            let hooks = catalog.matching(HookEventKind::BeforeToolUse, tool);
-            if hooks.is_empty() {
-                return HookDecision::Continue;
-            }
+            let hooks = catalog.matching(HookEventKind::BeforeToolUse, /*tool*/ None);
             let deadline = tokio::time::Instant::now() + MAX_BLOCKING_DISPATCH;
-            let Ok(encoded) = request.envelope().to_bounded_json(self.engine.bounds) else {
-                // A payload we cannot bound is an infrastructure failure, and
-                // blocking infrastructure failures deny.
-                return deny_all(
-                    &self.engine,
-                    &hooks,
-                    "event payload exceeded its size bound",
-                );
-            };
+            let mut primary = None;
+            let mut legacy = None;
             for hook in hooks {
-                match evaluate_one(&self.engine, hook, &encoded, deadline).await {
+                let matches = |event: &HookEnvelope| {
+                    event
+                        .payload()
+                        .tool_name()
+                        .is_none_or(|name| hook.tools().matches(name))
+                };
+                let (event, cache) =
+                    if let Some(old) = request.legacy_envelope().filter(|e| matches(e)) {
+                        (old, &mut legacy)
+                    } else if matches(request.envelope()) {
+                        (request.envelope(), &mut primary)
+                    } else {
+                        continue;
+                    };
+                let Ok(encoded) =
+                    cache.get_or_insert_with(|| event.to_bounded_json(self.engine.bounds))
+                else {
+                    return deny_oversize(&self.engine, hook);
+                };
+                match evaluate_one(&self.engine, hook, encoded, deadline).await {
                     HookDecision::Continue => {}
                     denial => return denial,
                 }
@@ -453,7 +479,7 @@ async fn evaluate_one(
             format!("hook `{id}` was not run: the blocking hook budget was exhausted"),
         );
     }
-    let environment = engine.environment.current();
+    let environment = engine.environment.for_hook();
     let run = run_hook(hook, event, &environment, CancellationToken::new());
     let result = match tokio::time::timeout_at(deadline, run).await {
         Ok(result) => result,
@@ -585,18 +611,17 @@ fn record_denial(
     HookDecision::Deny { reason }
 }
 
-fn deny_all(engine: &HookEngine, hooks: &[&HookDefinition], detail: &str) -> HookDecision {
-    let id = hooks
-        .first()
-        .map(|hook| hook.qualified_id())
-        .unwrap_or_else(|| "<unknown>".into());
+fn deny_oversize(engine: &HookEngine, hook: &HookDefinition) -> HookDecision {
+    let id = hook.qualified_id();
     record_denial(
         engine,
         &id,
         HookEventKind::BeforeToolUse,
         None,
         true,
-        format!("denied: hook `{id}` was not run because the {detail}"),
+        format!(
+            "denied: hook `{id}` was not run because the event payload exceeded its size bound"
+        ),
     )
 }
 
@@ -765,7 +790,7 @@ async fn run_observational_hook(
 ) {
     let id = hook.qualified_id();
     // An observational failure is visible but never fails the run.
-    let environment = engine.environment.current();
+    let environment = engine.environment.for_hook();
     let outcome = match run_hook(&hook, &encoded, &environment, cancellation).await {
         Ok(output) if output.succeeded() => (HookOutcome::Observed, Some(output)),
         Ok(output) => (

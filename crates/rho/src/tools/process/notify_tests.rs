@@ -19,6 +19,7 @@ fn failed_process_card_shows_outcome_command_and_verbatim_output() {
         exit_code: Some(101),
         output: "```rust\npanic!()\n```\n".into(),
         terminal_detail: None,
+        note: None,
         elapsed: Duration::from_secs(65),
     }
     .row();

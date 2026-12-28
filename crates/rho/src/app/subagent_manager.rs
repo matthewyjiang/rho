@@ -3,7 +3,8 @@
 //! Spawn, observe, stop, follow-up, cost accounting, host-input bind, notices,
 //! and rail summaries live here so tools call a manager API instead of
 //! executor internals. A parent's messages to its runs, which steer a
-//! running run and follow up a finished one, are in `message`.
+//! running run and follow up a finished one, are in `message`; what of its
+//! runs' results a parent has is in `delivery`.
 
 use std::{
     collections::HashMap,
@@ -26,11 +27,16 @@ use {
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
+    crate::workspace::ProjectTrust,
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
 
+mod delivery;
 mod message;
+
+use super::lost_work::Got;
+use delivery::KeptChild;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -87,7 +93,13 @@ struct AgentEntry {
     /// Whether the run saves its own session.
     persistence: SessionPersistence,
     observed: bool,
-    explicitly_observed: bool,
+    got: Got,
+    /// The saved conversation has the result: a daemon that ends now owes
+    /// the agent nothing of it.
+    told: bool,
+    /// The agent, a person or a host asked for the run's stop, not the
+    /// shutdown of its session.
+    stop_asked: bool,
     /// The tool call that started the run, when one did.
     started_by: Option<Starter>,
     /// What the run launched with, which a follow-up launches with again;
@@ -239,6 +251,8 @@ pub struct SubagentManager {
     ended: Arc<tokio::sync::Notify>,
     /// Notified each time a run of this manager is registered.
     started: Arc<tokio::sync::Notify>,
+    /// Notified each time the saved conversation has more results.
+    told: Arc<tokio::sync::Notify>,
     parent: Arc<Mutex<ParentBinding>>,
     /// Hears of each run this manager starts, when the host shares its
     /// pool (see `subagent_pool`).
@@ -285,6 +299,7 @@ impl SubagentManager {
             ),
             ended: Arc::new(tokio::sync::Notify::new()),
             started: Arc::new(tokio::sync::Notify::new()),
+            told: Arc::default(),
             parent: Arc::new(Mutex::new(ParentBinding {
                 placement: subagent::RunPlacement::parentless(),
                 workspace: None,
@@ -357,13 +372,10 @@ impl SubagentManager {
 
     pub fn update_selection(
         &self,
-        provider: &str,
-        model: &str,
+        running_on: crate::config::ConversationModel,
         reasoning: rho_sdk::ReasoningLevel,
-        auth: &str,
     ) {
-        self.executor
-            .update_selection(provider, model, reasoning, auth);
+        self.executor.update_selection(running_on, reasoning);
     }
 
     /// Updates the policy snapshot used by future launches. Already-spawned
@@ -395,17 +407,20 @@ impl SubagentManager {
 
     /// Starts adding a git worktree for one delegated run, at the place in
     /// the repository its runs would otherwise work at, starting where the
-    /// config says.
-    pub(crate) fn add_worktree(&self) -> AddingWorktree {
+    /// config says. `trust` is the session's in its project's hooks.
+    pub(crate) fn add_worktree(&self, trust: ProjectTrust) -> AddingWorktree {
         let executor = self.executor.clone();
         let root = self.worktree_root.clone();
+        let mode = executor.launch_permission_mode();
+        let allowed = crate::worktree::Allowed::to_session(trust, Some(mode));
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,
                 None => crate::worktree::root(&crate::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
-            Ok(crate::worktree::add(&root, &workspace, executor.worktree_start()).await?)
+            let start = executor.worktree_start();
+            Ok(crate::worktree::add(&root, &workspace, start, allowed).await?)
         })))
     }
 
@@ -522,7 +537,9 @@ impl SubagentManager {
                 session_id,
                 persistence,
                 observed: false,
-                explicitly_observed: false,
+                got: Got::NotYet,
+                told: false,
+                stop_asked: false,
                 started_by: None,
                 launch: Some(launch),
             },
@@ -594,7 +611,9 @@ impl SubagentManager {
                 session_id: session_id.into(),
                 persistence: SessionPersistence::Saved,
                 observed: false,
-                explicitly_observed: false,
+                got: Got::NotYet,
+                told: false,
+                stop_asked: false,
                 started_by: None,
                 launch: None,
             },
@@ -767,24 +786,12 @@ impl SubagentManager {
     /// given: running, or finished and undelivered, oldest first.
     pub(crate) fn background(&self, session_id: &str) -> Vec<BackgroundChild> {
         let children = self.children(session_id, |entry| !entry.observed);
-        children.into_iter().map(|(_, child)| child).collect()
-    }
-
-    /// Every child of session `session_id` the registry keeps, delivered or
-    /// not, oldest first, each with when its latest run started: a follow-up
-    /// runs a child again under its id. The daemon reads it to record each
-    /// run's end.
-    pub(crate) fn kept_children(&self, session_id: &str) -> Vec<(Instant, BackgroundChild)> {
-        self.children(session_id, |_| true)
+        children.into_iter().map(|kept| kept.child).collect()
     }
 
     /// The children of session `session_id` that `wanted` keeps, oldest
-    /// first, each with when its latest run started.
-    fn children(
-        &self,
-        session_id: &str,
-        wanted: impl Fn(&AgentEntry) -> bool,
-    ) -> Vec<(Instant, BackgroundChild)> {
+    /// first.
+    fn children(&self, session_id: &str, wanted: impl Fn(&AgentEntry) -> bool) -> Vec<KeptChild> {
         let entries = self.inner.lock().expect("delegated registry lock");
         let mut children: Vec<_> = entries
             .iter()
@@ -797,32 +804,35 @@ impl SubagentManager {
                 } else {
                     subagent::RunState::Running
                 };
-                (
-                    entry.started,
-                    BackgroundChild {
+                KeptChild {
+                    started: entry.started,
+                    told: entry.told,
+                    stop_asked: entry.stop_asked,
+                    child: BackgroundChild {
                         run: id.clone(),
                         title,
                         session: entry.handle.session().map(|session| session.id().clone()),
                         state,
                     },
-                )
+                }
             })
             .collect();
-        children.sort_by(|(left, a), (right, b)| left.cmp(right).then_with(|| a.run.cmp(&b.run)));
+        children.sort_by(|a, b| (a.started, &a.child.run).cmp(&(b.started, &b.child.run)));
         children
     }
 
     /// Asks running child `id` of session `session_id` to stop, without
     /// waiting: its result, cancelled, is delivered like any other.
     pub(crate) fn cancel(&self, session_id: &str, id: &str) -> anyhow::Result<()> {
-        let entries = self.inner.lock().expect("delegated registry lock");
+        let mut entries = self.inner.lock().expect("delegated registry lock");
         let entry = entries
-            .get(id)
+            .get_mut(id)
             .filter(|entry| entry.session_id == session_id)
             .ok_or_else(|| anyhow::anyhow!("unknown delegated run '{id}'"))?;
         if entry.handle.is_complete() {
             anyhow::bail!("delegated run '{id}' already ended");
         }
+        entry.stop_asked = true;
         entry.handle.cancel();
         Ok(())
     }
@@ -849,53 +859,6 @@ impl SubagentManager {
         }
     }
 
-    /// Atomically drains every unobserved terminal background run for the
-    /// session and marks the whole batch observed, in launch order so batched
-    /// delivery is deterministic.
-    pub fn take_notifications(&self, session_id: &str) -> Vec<SubagentNotification> {
-        let mut entries = self.inner.lock().expect("delegated registry lock");
-        let mut notifications = entries
-            .iter_mut()
-            .filter_map(|(id, entry)| {
-                if entry.observed || entry.session_id != session_id {
-                    return None;
-                }
-                let snapshot = entry.snapshot(id);
-                snapshot.done.then(|| {
-                    entry.observed = true;
-                    (entry.started, SubagentNotification { snapshot })
-                })
-            })
-            .collect::<Vec<_>>();
-        notifications.sort_by(|(a_started, a), (b_started, b)| {
-            a_started
-                .cmp(b_started)
-                .then_with(|| a.snapshot.id.cmp(&b.snapshot.id))
-        });
-        notifications
-            .into_iter()
-            .map(|(_, notification)| notification)
-            .collect()
-    }
-
-    /// Returns drained notifications so a failed turn setup can deliver them
-    /// again. Only terminal background entries still present are reopened.
-    pub fn restore_notifications(&self, notifications: &[SubagentNotification]) {
-        if notifications.is_empty() {
-            return;
-        }
-        let mut entries = self.inner.lock().expect("delegated registry lock");
-        for notification in notifications {
-            let Some(entry) = entries.get_mut(&notification.snapshot.id) else {
-                continue;
-            };
-            let snapshot = entry.snapshot(&notification.snapshot.id);
-            if snapshot.done && entry.observed && !entry.explicitly_observed {
-                entry.observed = false;
-            }
-        }
-    }
-
     /// Returns the run snapshot; a terminal snapshot counts as delivered, so
     /// automatic notification will not repeat a result the parent already
     /// read through `status` or `stop`.
@@ -917,7 +880,7 @@ impl SubagentManager {
                 })
                 .collect();
             entry.observed = true;
-            entry.explicitly_observed = true;
+            entry.got = entry.got.max(Got::AsAnswer);
         }
         Some(snapshot)
     }
@@ -938,14 +901,14 @@ impl SubagentManager {
 
     pub async fn stop(&self, id: &str) -> anyhow::Result<SubagentSnapshot> {
         let id = crate::subagent::normalize_id(id)?;
-        let mut handle = self
-            .inner
-            .lock()
-            .expect("delegated registry lock")
-            .get(&id)
-            .ok_or_else(|| anyhow::anyhow!("unknown delegated run '{id}'"))?
-            .handle
-            .clone();
+        let mut handle = {
+            let mut entries = self.inner.lock().expect("delegated registry lock");
+            let entry = entries
+                .get_mut(&id)
+                .ok_or_else(|| anyhow::anyhow!("unknown delegated run '{id}'"))?;
+            entry.stop_asked = true;
+            entry.handle.clone()
+        };
         handle.cancel();
         tokio::time::timeout(SHUTDOWN_TIMEOUT, handle.wait())
             .await
@@ -956,21 +919,27 @@ impl SubagentManager {
             .ok_or_else(|| anyhow::anyhow!("delegated run '{id}' disappeared"))
     }
 
+    /// Stops every run. What the session's owner does next, such as deleting
+    /// it, doesn't wait longer than [`SHUTDOWN_TIMEOUT`] for one that goes on
+    /// all the same; the log says which.
     pub async fn shutdown(&self) {
         let handles = self
             .inner
             .lock()
             .expect("delegated registry lock")
-            .values()
-            .map(|entry| entry.handle.clone())
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.handle.clone()))
             .collect::<Vec<_>>();
-        for handle in &handles {
+        for (_, handle) in &handles {
             handle.cancel();
         }
-        let waits = handles.into_iter().map(|mut handle| async move {
-            handle.wait().await;
+        let waits = handles.into_iter().map(|(run, mut handle)| async move {
+            let ended = tokio::time::timeout(SHUTDOWN_TIMEOUT, handle.wait()).await;
+            if ended.is_err() {
+                tracing::warn!(%run, "a subagent still runs after it was stopped");
+            }
         });
-        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, futures_util::future::join_all(waits)).await;
+        futures_util::future::join_all(waits).await;
     }
 }
 

@@ -9,19 +9,21 @@ use std::{
     time::Duration,
 };
 
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget};
+use rho_protocol::{
+    JobState, SessionId, Trigger, TriggerList, TriggerRunAnswer, TriggerTarget, TriggerTime, TurnId,
+};
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
-use crate::subagent::unix_now_secs;
+use crate::{caller_context::ModeCap, permission::PermissionMode, subagent::unix_now_secs};
 
 use super::{
     book::{Book, Checked, Placed, Step, Undelivered},
     check,
     delivery::TriggerInbox,
-    record::{By, Check, Refused},
+    record::{By, Check, HeldTrigger, Refused, Saved},
     rights::{Act, Rights},
-    run::{Opened, Run},
+    run::{Opened, Opening, Run, RunTurn},
     store::Store,
 };
 
@@ -56,18 +58,37 @@ pub(crate) trait TriggerHost: Send + Sync {
     /// Why no trigger can: it is not there, or takes no turns Rho starts.
     fn folder(&self, session: &SessionId) -> Result<PathBuf, String>;
 
+    /// The mode `session` waits in for a person to approve something its turn
+    /// does; `None` while it doesn't, as when it only asks a question.
+    fn asks_in(&self, session: &SessionId) -> Option<ModeCap>;
+
     /// `output.max_output_bytes`, as the settings have it now.
     fn max_output_bytes(&self) -> usize;
 
-    /// `session`'s rights over others; `None` for one it does not know.
+    /// `session`'s last turn, if Rho stopped during it.
+    fn cut_off_turn(&self, session: &SessionId) -> Option<TurnId>;
+
+    /// Finds `agent` as a new session of a trigger in `folder` would.
+    ///
+    /// # Errors
+    ///
+    /// Why it can't: `folder` has no such agent, or its agents can't be read.
+    fn find_agent<'a>(
+        &'a self,
+        folder: &'a Path,
+        agent: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+
+    /// What `session`'s agent may do; `None` for one it does not know.
     fn rights(&self, session: &SessionId) -> Option<Rights>;
 
     /// The environment a check runs with: that of the user's login shell,
-    /// as the commands of `session`, whose agent added its trigger, would get
-    /// it, or for a person's trigger those of no session.
+    /// as the commands of the session whose agent added its trigger, with the
+    /// rights `adder`, would get it, or for a person's trigger those of no
+    /// session.
     fn check_environment<'a>(
         &'a self,
-        session: Option<&'a SessionId>,
+        adder: Option<&'a Rights>,
     ) -> std::pin::Pin<Box<dyn Future<Output = ProcessEnvironment> + Send + 'a>>;
 }
 
@@ -217,19 +238,68 @@ impl Triggers {
                 *path = crate::paths::canonicalize(&*path).unwrap_or_else(|_| path.clone());
             }
         }
-        self.permit(by, Act::Run, &trigger.target)?;
-        let check_is_new = self.book().admit(&trigger, by)?;
+        // Once, before the check, so that all of it goes by the same.
+        let (adder, check_is_new) = self.admit(&trigger, by).await?;
+        let adder = adder.as_ref();
+        let check_is_new = match trigger.when {
+            Some(TriggerTime::Once { at, .. }) => at.is_none() && !trigger.paused,
+            _ => check_is_new,
+        };
         let folder = self.folder(&trigger.target)?;
         let printed = match &trigger.check {
             Some(command) if check_is_new => Some(
-                self.output_of(command, &folder, by.agent())
+                self.output_of(command, &folder, adder)
                     .await
                     .map_err(Refused::Check)?,
             ),
             _ => None,
         };
-        self.change(|book| book.save(trigger, folder, by, printed.as_deref(), unix_now_secs()))?;
+        let printed = if matches!(trigger.when, Some(TriggerTime::Once { .. })) {
+            printed.map(|text| super::seen::fitted(&text, self.0.host.max_output_bytes()))
+        } else {
+            printed
+        };
+        self.change(|book| book.save(trigger, folder, adder, printed.as_deref(), unix_now_secs()))?;
         Ok(printed)
+    }
+
+    /// Refuses a `trigger` that `by` can't save, before its check runs or a
+    /// person is asked to allow it. Else the rights of the agent that adds
+    /// it, and whether its check, if it has one, is new and runs first.
+    pub(crate) async fn admit(
+        &self,
+        trigger: &Trigger,
+        by: By<'_>,
+    ) -> Result<(Option<Rights>, bool), Refused> {
+        let adder = self.rights(by.agent())?;
+        if let Some(adder) = &adder {
+            adder.permit(Act::Run, &trigger.target)?;
+        }
+        let check_is_new = self.book().admit(trigger, by)?;
+        self.permit_opening(trigger, adder.as_ref()).await?;
+        Ok((adder, check_is_new))
+    }
+
+    /// Whether the agent with the rights `adder`, or a person, may have
+    /// `trigger` open sessions in the mode and as the agent it names.
+    async fn permit_opening(
+        &self,
+        trigger: &Trigger,
+        adder: Option<&Rights>,
+    ) -> Result<(), Refused> {
+        if let (Some(adder), Some(mode)) = (adder, trigger.permission_mode) {
+            adder.permit_mode(mode)?;
+        }
+        let Some(agent) = &trigger.agent else {
+            return Ok(());
+        };
+        self.find_agent(&self.folder(&trigger.target)?, agent).await
+    }
+
+    /// Refuses an `agent` that a new session in `folder` would not find.
+    pub(crate) async fn find_agent(&self, folder: &Path, agent: &str) -> Result<(), Refused> {
+        let found = self.0.host.find_agent(folder, agent).await;
+        found.map_err(Refused::Agent)
     }
 
     /// Whether `by` may `act` on a trigger that sends to `target`.
@@ -239,29 +309,48 @@ impl Triggers {
         act: Act,
         target: &TriggerTarget,
     ) -> Result<(), Refused> {
-        match by {
-            By::Person => Ok(()),
-            By::Agent(session) => self.rights(session)?.permit(session, act, target),
+        match self.rights(by.agent())? {
+            Some(rights) => rights.permit(act, target),
+            None => Ok(()),
         }
     }
 
-    /// `session`'s rights. One the daemon doesn't know is refused, never
-    /// taken for a person.
-    fn rights(&self, session: &SessionId) -> Result<Rights, Refused> {
-        let rights = self.0.host.rights(session);
-        rights.ok_or_else(|| Refused::UnknownSession(session.clone()))
+    /// The rights of the agent of `session`; `None` without one, for a
+    /// person. A session the daemon doesn't know is refused, never taken for
+    /// a person.
+    fn rights(&self, session: Option<&SessionId>) -> Result<Option<Rights>, Refused> {
+        let Some(session) = session else {
+            return Ok(None);
+        };
+        match self.0.host.rights(session) {
+            Some(rights) => Ok(Some(rights)),
+            None => Err(Refused::UnknownSession(session.clone())),
+        }
+    }
+
+    /// The most permissive mode of the new sessions of a trigger that
+    /// `added_by`'s agent added, with `max_mode` kept: without one, from
+    /// before Rho kept it, the mode that session was last in, or the
+    /// strictest when no one knows. `None` for no limit, as for a person's
+    /// or in Bypass.
+    pub(crate) fn mode_limit(
+        &self,
+        added_by: Option<&SessionId>,
+        max_mode: Option<ModeCap>,
+    ) -> Option<ModeCap> {
+        let session = added_by?;
+        let last_mode = || {
+            let rights = self.0.host.rights(session);
+            rights.map_or(ModeCap::STRICTEST, |rights| rights.mode)
+        };
+        let limit = max_mode.unwrap_or_else(last_mode);
+        (!limit.allows(PermissionMode::Bypass)).then_some(limit)
     }
 
     /// The trigger `name`, as it was set.
-    pub(crate) fn get(&self, name: &str) -> Result<Trigger, Refused> {
+    pub(crate) fn get(&self, name: &str) -> Result<Saved, Refused> {
         self.readable()?;
-        self.book().trigger(name)
-    }
-
-    /// The session whose agent added the trigger `name`; `None` for a
-    /// person's.
-    pub(crate) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
-        self.book().added_by(name)
+        self.book().saved(name)
     }
 
     /// The folder a trigger that sends to `target` runs its check in.
@@ -288,18 +377,21 @@ impl Triggers {
         trigger: &Trigger,
         folder: &Path,
         added_by: Option<&SessionId>,
-    ) -> Option<ProcessExecution> {
-        let command = trigger.check.as_ref()?;
-        Some(self.execution(command, folder, added_by).await)
+    ) -> Result<Option<ProcessExecution>, Refused> {
+        let Some(command) = &trigger.check else {
+            return Ok(None);
+        };
+        let adder = self.rights(added_by)?;
+        Ok(Some(self.execution(command, folder, adder.as_ref()).await))
     }
 
     async fn execution(
         &self,
         command: &str,
         folder: &Path,
-        added_by: Option<&SessionId>,
+        adder: Option<&Rights>,
     ) -> ProcessExecution {
-        let environment = self.0.host.check_environment(added_by).await;
+        let environment = self.0.host.check_environment(adder).await;
         check::execution(command, folder, environment)
     }
 
@@ -310,32 +402,75 @@ impl Triggers {
     pub(crate) fn pause(&self, name: &str, paused: bool, by: By<'_>) -> Result<(), Refused> {
         match by {
             By::Agent(session) if paused && self.book().belongs_to(name, session) => {
-                self.rights(session)?;
+                self.rights(Some(session))?;
             }
             By::Person | By::Agent(_) => {
                 let act = if paused { Act::End } else { Act::Run };
-                self.permit(by, act, &self.get(name)?.target)?;
+                self.permit(by, act, &self.get(name)?.trigger.target)?;
             }
         }
         self.change(|book| book.pause(name, paused, by, unix_now_secs()))
     }
 
-    /// Runs the trigger `name` now, with `text` in place of its check, and
-    /// says which session has the run once there is one.
+    /// Resumes the trigger a person `allowed` the agent of `session` to,
+    /// unless it changed since.
+    pub(crate) fn resume_allowed(
+        &self,
+        allowed: &Saved,
+        session: &SessionId,
+    ) -> Result<(), Refused> {
+        let by = By::Agent(session);
+        self.permit(by, Act::Run, &allowed.trigger.target)?;
+        self.change(|book| {
+            book.is_still(allowed)?;
+            let name = &allowed.trigger.name;
+            book.pause(name, /*paused*/ false, by, unix_now_secs())
+        })
+    }
+
+    /// Runs the trigger `name` now for a person, with `text` in place of its
+    /// check, and says which session has the run once there is one. They are
+    /// not held up by a session that could not be opened before.
     pub(crate) async fn run(
         &self,
         name: &str,
         text: Option<&str>,
     ) -> Result<TriggerRunAnswer, Refused> {
+        let target = self.get(name)?.trigger.target;
+        self.run_with(name, &target, |book, max_bytes, now| {
+            book.end_wait(name);
+            book.run(name, text, max_bytes, now)
+        })
+        .await
+    }
+
+    /// Runs the trigger a person `allowed` a run of, unless it changed since.
+    pub(crate) async fn run_allowed(&self, allowed: &Saved) -> Result<TriggerRunAnswer, Refused> {
+        let Trigger { name, target, .. } = &allowed.trigger;
+        self.run_with(name, target, |book, max_bytes, now| {
+            book.is_still(allowed)?;
+            book.run(name, /*text*/ None, max_bytes, now)
+        })
+        .await
+    }
+
+    /// Has `start` start a run of the trigger `name`, which sends to
+    /// `target`, given the most bytes it may bring and the time.
+    async fn run_with(
+        &self,
+        name: &str,
+        target: &TriggerTarget,
+        start: impl FnOnce(&mut Book, usize, u64) -> Result<Step, Refused>,
+    ) -> Result<TriggerRunAnswer, Refused> {
         let started = unix_now_secs();
         let max_bytes = self.0.host.max_output_bytes();
         // Asked before a session may hear of the run, whose own turn would
         // make it busy.
-        let busy = match self.get(name)?.target {
-            TriggerTarget::Session { session } => self.is_busy(&session),
+        let busy = match target {
+            TriggerTarget::Session { session } => self.is_busy(session),
             _ => false,
         };
-        match self.change(|book| book.run(name, text, max_bytes, started))? {
+        match self.change(|book| start(book, max_bytes, started))? {
             Step::Waits(name) => self.tell_arrived(&name),
             Step::Check(check) => match self.check(check).await? {
                 Checked::Waits => {}
@@ -388,27 +523,27 @@ impl Triggers {
         }
     }
 
-    /// What `command` prints in `folder`, for a trigger `added_by` a
-    /// session's agent or a person.
+    /// What `command` prints in `folder`, for a trigger of the agent with the
+    /// rights `adder`, or of a person.
     async fn output_of(
         &self,
         command: &str,
         folder: &Path,
-        added_by: Option<&SessionId>,
+        adder: Option<&Rights>,
     ) -> Result<String, String> {
-        if let Some(session) = added_by {
-            // Never without the limits of a session that had some.
-            self.rights(session)
-                .map_err(|unknown| unknown.to_string())?;
-        }
-        check::run(&self.execution(command, folder, added_by).await).await
+        check::run(&self.execution(command, folder, adder).await).await
     }
 
     /// Runs `check`; what it finds new waits for a session.
     pub(crate) async fn check(&self, check: Check) -> Result<Checked, Refused> {
-        let printed = self
-            .output_of(&check.command, &check.folder, check.added_by.as_ref())
-            .await;
+        let printed = match self.rights(check.added_by.as_ref()) {
+            Ok(adder) => {
+                self.output_of(&check.command, &check.folder, adder.as_ref())
+                    .await
+            }
+            // Never without the limits of a session that had some.
+            Err(unknown) => Err(unknown.to_string()),
+        };
         let max_bytes = self.0.host.max_output_bytes();
         self.book().check_ended(&check);
         self.tell_changed();
@@ -425,7 +560,7 @@ impl Triggers {
         let now = unix_now_secs();
         let mut book = self.book();
         let (step, next) = book.look(now, &chrono::Local);
-        if let Some(Step::Waits(_)) = step {
+        if matches!(step, Some(Step::Waits(_))) || book.has_held() {
             self.save_or_warn(&book);
         }
         drop(book);
@@ -442,6 +577,12 @@ impl Triggers {
         (check, wait)
     }
 
+    /// What keeps triggers from running and is to be told now, each once.
+    /// Call after [`Self::look`], which saves that it was told.
+    pub(crate) fn take_held(&self) -> Vec<HeldTrigger> {
+        self.book().take_held()
+    }
+
     /// Saves where each trigger's clock stands as the daemon stops, which a
     /// check that found nothing leaves unsaved.
     pub(crate) fn save_clocks(&self) {
@@ -456,23 +597,24 @@ impl Triggers {
         self.book().undelivered()
     }
 
-    /// The session of the run of `name` is about to be opened.
-    pub(crate) fn opening(&self, name: &str) {
-        self.record(|book| book.opening(name));
+    /// The session of `run` is about to be opened; `None` if it isn't to be
+    /// any more.
+    pub(crate) fn opening(&self, run: &Undelivered) -> Option<Opening> {
+        self.record(|book| book.opening(run, unix_now_secs()))
     }
 
-    /// What came of opening the session of the run of `name`.
-    pub(crate) fn opened(&self, name: &str, opened: Opened) {
+    /// What came of `opening`, for the run of `name`.
+    pub(crate) fn opened(&self, name: &str, opening: Opening, opened: Opened) {
         let is_there = matches!(opened, Opened::Session(_));
-        self.record(|book| book.opened(name, opened));
-        if is_there {
+        let heard = self.record(|book| book.opened(name, opening, opened, unix_now_secs()));
+        if is_there && heard {
             self.tell_arrived(name);
         }
     }
 
     /// The session of the run of `name`, busy before, is to be opened again.
-    pub(crate) fn retry(&self, name: &str) {
-        self.record(|book| book.retry(name));
+    pub(crate) fn retry(&self, name: &str, opening: Opening) {
+        self.record(|book| book.retry(name, opening));
     }
 
     /// The runs that wait for `session`, for its turn to read.
@@ -481,7 +623,12 @@ impl Triggers {
         if !self.book().waits_for(session) {
             return Vec::new();
         }
-        self.record(|book| book.take(session, unix_now_secs()))
+        // No turn may read a run before it is saved that its session did.
+        self.change(|book| Ok(book.take(session, unix_now_secs())))
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not take trigger runs");
+                Vec::new()
+            })
     }
 
     /// No turn read `runs`.
@@ -493,6 +640,30 @@ impl Triggers {
         self.record(|book| book.taken(session, runs));
     }
 
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&self, session: &SessionId, turn: &RunTurn) {
+        // Asked at the end of each turn.
+        if self.book().is_read_in(session) {
+            self.record(|book| book.turn_ended(session, turn));
+        }
+    }
+
+    /// Finds the runs whose turn was cut off as Rho last stopped, which their
+    /// sessions' jobs say. Call once, as Rho starts, before any is continued.
+    pub(crate) fn find_cut_off(&self) {
+        for session in self.sessions() {
+            if let Some(turn) = self.0.host.cut_off_turn(&session) {
+                self.turn_ended(&session, &RunTurn::CutOff(turn));
+            }
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off: how that ends is how the
+    /// turn ended for the runs it read.
+    pub(crate) fn continued(&self, turn: &TurnId) {
+        self.record(|book| book.continued(turn));
+    }
+
     /// `by` sent `session` a message: after a person's, its agent may add
     /// triggers again, and after one of an agent that may not, it may not
     /// either.
@@ -500,9 +671,27 @@ impl Triggers {
         self.record(|book| book.spoke(by, session));
     }
 
+    /// Whether what `session` does goes back to a trigger's run, which no
+    /// person's message ended since.
+    pub(crate) fn is_triggered(&self, session: &SessionId) -> bool {
+        self.book().is_triggered(session)
+    }
+
+    /// `session` reads a message that [went back](Self::is_triggered) to a
+    /// trigger's run as it was sent, whatever its sender did since.
+    pub(crate) fn reads_triggered(&self, session: &SessionId) {
+        self.record(|book| book.reads_triggered(session));
+    }
+
+    /// The triggers the agent of `session` added end; those a person added
+    /// stay.
+    pub(crate) fn end_added_by(&self, session: &SessionId) {
+        self.record(|book| book.end_added_by(session));
+    }
+
     /// `session` was deleted, and its triggers go with it.
     pub(crate) fn forget(&self, session: &SessionId) {
-        self.record(|book| book.forget(session));
+        self.record(|book| book.forget(session, unix_now_secs()));
     }
 
     /// Every session a trigger names.
@@ -512,8 +701,26 @@ impl Triggers {
 
     /// The triggers as they stand.
     pub(crate) fn list(&self) -> TriggerList {
+        // Off the lock: some that hold what the host reads look here.
+        let book = self.book().clone();
         let state = |session: &SessionId| self.0.host.state(session);
-        self.book().listed(unix_now_secs(), &chrono::Local, state)
+        let mut list = book.listed(unix_now_secs(), &chrono::Local, state);
+        for listed in &mut list.triggers {
+            let TriggerTarget::Workspace { .. } = listed.trigger.target else {
+                continue;
+            };
+            let Some(run) = &mut listed.last_run else {
+                continue;
+            };
+            let max_mode = book.max_mode(&listed.trigger.name);
+            let limit = self.mode_limit(listed.added_by.as_ref(), max_mode);
+            run.mode_limit = limit
+                // A mode the trigger names is within its limit, and is why.
+                .filter(|_| listed.trigger.permission_mode.is_none())
+                .filter(|limit| self.0.host.asks_in(&run.session) == Some(*limit))
+                .map(|limit| limit.0.into());
+        }
+        list
     }
 
     /// The triggers as they stand, and each later change while someone

@@ -6,7 +6,12 @@
 //! listing first journals transcripts the catalog only now found, so the
 //! refresh reads them.
 
-use std::{cmp::Ordering, collections::HashMap, num::NonZeroUsize, path::Path};
+use std::{
+    cmp::Ordering,
+    collections::HashMap,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+};
 
 use rho_protocol::{ExcerptRole, MessageId, SearchExcerpt, SearchLocation, ToolCallId};
 use rusqlite::{params, Connection};
@@ -115,8 +120,12 @@ pub(crate) fn check(request: SearchRequest<'_>) -> Result<CheckedSearch, SearchE
 /// The sessions the catalog of session root `root` lists in workspace
 /// `cwd`, an absolute path, or in every workspace without one. Blocking:
 /// reads SQLite and walks session directories.
-pub(crate) fn listed(root: &Path, cwd: Option<&Path>) -> Result<Listed, SearchError> {
-    let summaries = catalog::listable_in_root(root, cwd).map_err(|error| match error {
+pub(crate) fn listed(
+    root: &Path,
+    cwd: Option<&Path>,
+    pruned: &HashMap<String, PathBuf>,
+) -> Result<Listed, SearchError> {
+    let summaries = catalog::listable_in_root(root, cwd, pruned).map_err(|error| match error {
         CatalogError::RelativeCwd => SearchError::RelativeCwd,
         CatalogError::UnknownCursor(_) | CatalogError::Store(_) => SearchError::Store(error.into()),
     })?;

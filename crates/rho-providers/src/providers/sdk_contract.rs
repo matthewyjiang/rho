@@ -82,6 +82,12 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
         )
         .with_diagnostic(sanitize_diagnostic(&details)),
         ModelError::RetryableInvalidResponse {
+            ref error_type,
+            ref message,
+        } if error.is_empty_assistant() => {
+            ProviderError::empty_response(sanitize_diagnostic(&format!("{error_type}: {message}")))
+        }
+        ModelError::RetryableInvalidResponse {
             error_type,
             message,
         } => ProviderError::new(
@@ -122,7 +128,11 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             let (provider_kind, public_message, retryability) = match kind {
                 crate::model::ProviderReportedErrorKind::Timeout => (
                     ProviderErrorKind::Timeout,
-                    "provider reported a timeout".to_string(),
+                    if error_type == crate::auth::renewal::WAIT_TIMEOUT {
+                        crate::auth::renewal::wait_timeout_message()
+                    } else {
+                        "provider reported a timeout".to_string()
+                    },
                     Retryability::Retryable,
                 ),
                 crate::model::ProviderReportedErrorKind::RateLimit => (
@@ -192,11 +202,22 @@ pub fn provider_error_from_model_error(error: ModelError) -> ProviderError {
             }
         }
         ModelError::Request(error) => provider_error_from_transport_request(error),
-        ModelError::Io(_) => ProviderError::new(
-            ProviderErrorKind::Other,
-            "provider I/O failed",
-            Retryability::Retryable,
-        ),
+        ModelError::Io(error) => {
+            use crate::credentials::process_lock::LockError;
+            let source = error.get_ref();
+            if let Some(lock) = source.and_then(|source| source.downcast_ref::<LockError>()) {
+                let kind = match lock {
+                    LockError::Timeout { .. } => ProviderErrorKind::Timeout,
+                    LockError::Unavailable => ProviderErrorKind::Other,
+                };
+                return ProviderError::new(kind, lock.to_string(), Retryability::Retryable);
+            }
+            ProviderError::new(
+                ProviderErrorKind::Other,
+                "provider I/O failed",
+                Retryability::Retryable,
+            )
+        }
     }
 }
 

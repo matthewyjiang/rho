@@ -146,10 +146,10 @@ impl FeedState {
             .map(|shown| StreamEvent::new(self.last, shown));
         let said = browser.is_none()
             && suggestion.is_none()
-            && self.buffer.back().is_some_and(|newest| {
-                newest.event.seq == self.last
-                    && newest.event.seq > buffered
-                    && matches!(newest.event.event, wire::SessionEvent::Activity { .. })
+            && self.buffer.events().next_back().is_some_and(|newest| {
+                newest.seq == self.last
+                    && newest.seq > buffered
+                    && matches!(newest.event, wire::SessionEvent::Activity { .. })
             });
         let activity = self
             .activity
@@ -178,8 +178,9 @@ impl FeedState {
     fn resumes(&self, cursor: &Cursor) -> bool {
         let oldest = self
             .buffer
-            .front()
-            .map_or(Seq(self.last.0 + 1), |buffered| buffered.event.seq);
+            .events()
+            .next()
+            .map_or(Seq(self.last.0 + 1), |event| event.seq);
         cursor.stream == self.stream
             && cursor.seq > Seq(0)
             && cursor.seq <= self.last
@@ -188,9 +189,9 @@ impl FeedState {
 
     fn buffered_after(&self, seq: Seq) -> Vec<StreamEvent> {
         self.buffer
-            .iter()
-            .filter(|buffered| buffered.event.seq > seq)
-            .map(|buffered| buffered.event.clone())
+            .events()
+            .filter(|event| event.seq > seq)
+            .cloned()
             .collect()
     }
 

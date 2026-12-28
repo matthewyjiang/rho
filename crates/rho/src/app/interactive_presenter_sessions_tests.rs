@@ -178,19 +178,33 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
     let titled = pretty(json!({"session": ID, "title": "Fix fold jump"}));
     let steered = pretty(json!({"id": "steer-1", "session": ID}));
     let told = format!("{titled}\nrho tells you when this turn ends or asks a question.");
-    let list = pretty(json!({
-        "sessions": [
-            {"session": ID, "workspace": "/src/rho", "state": "running", "opened_by": "agent",
-             "title": "Fix fold jump", "updated_at": 1},
-            {"session": "9f8e7d6c-1", "workspace": "/src/rho", "state": "waiting_for_input",
-             "opened_by": "agent", "updated_at": 1,
-             "worktree": {"branch": "rho/fold", "path": "/t/fold", "origin": "/src/rho"}},
-            {"session": "laptop:5a5a5a5a-2", "workspace": "/src/ui", "state": "queued",
-             "queue": {"budget": "agent_concurrency", "limit": 1, "position": 2},
-             "opened_by": "person", "title": "Theme pass", "updated_at": 1},
-        ],
-        "more": true,
-    }));
+    // A list saved before it left out a worktree's repeated `path` has it.
+    let list = |worktree: Value| {
+        pretty(json!({
+            "sessions": [
+                {"session": ID, "workspace": "/src/rho", "state": "running", "opened_by": "agent",
+                 "title": "Fix fold jump", "updated_at": 1},
+                {"session": "9f8e7d6c-1", "workspace": "/t/fold", "state": "waiting_for_input",
+                 "opened_by": "agent", "updated_at": 1, "worktree": worktree},
+                {"session": "laptop:5a5a5a5a-2", "workspace": "/src/ui", "state": "queued",
+                 "queue": {"budget": "agent_concurrency", "limit": 1, "position": 2},
+                 "opened_by": "person", "title": "Theme pass", "updated_at": 1},
+            ],
+            "more": true,
+        }))
+    };
+    let old_list = list(json!({"branch": "rho/fold", "path": "/t/fold", "origin": "/src/rho"}));
+    let list = list(json!({"branch": "rho/fold", "origin": "/src/rho"}));
+    let listed = done("listed", "3 sessions")
+        .with_facts(vec![
+            meta("1 running · 1 needs input · 1 queued · more not listed"),
+            meta("in rho · idle hidden"),
+        ])
+        .with_body(lines(&[
+            "running      1a2b3c4d         Fix fold jump                             rho",
+            "needs input  9f8e7d6c         untitled                                  worktree rho/fold",
+            "queued #2    laptop:5a5a5a5a  Theme pass                                ui",
+        ]));
     let new = pretty(json!({
         "session": ID, "workspace": "/src/rho",
         "worktree": {"branch": "rho/fold", "path": "/t/fold", "origin": "/src/rho"},
@@ -232,16 +246,14 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             json!({"action": "list", "workspace": "/src/rho", "hide_idle": true}),
             list.as_str(),
             true,
-            done("listed", "3 sessions")
-                .with_facts(vec![
-                    meta("1 running · 1 needs input · 1 queued · more not listed"),
-                    meta("in rho · idle hidden"),
-                ])
-                .with_body(lines(&[
-                    "running      1a2b3c4d         Fix fold jump                             rho",
-                    "needs input  9f8e7d6c         untitled                                  worktree rho/fold",
-                    "queued #2    laptop:5a5a5a5a  Theme pass                                ui",
-                ])),
+            listed.clone(),
+        ),
+        (
+            "list saved with every worktree's path",
+            json!({"action": "list", "workspace": "/src/rho", "hide_idle": true}),
+            old_list.as_str(),
+            true,
+            listed,
         ),
         (
             "empty list",
@@ -409,6 +421,15 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
     ];
     for (case, arguments, content, ok, want) in cases {
         assert_eq!(finished_card(&arguments, content, ok), want, "{case}");
+        // The cases' results are indented, as saved ones are; new ones are not.
+        if let Ok(compact) = serde_json::from_str::<Value>(content) {
+            let compact = compact.to_string();
+            assert_eq!(
+                finished_card(&arguments, &compact, ok),
+                want,
+                "{case}, compact"
+            );
+        }
     }
 }
 
@@ -469,4 +490,20 @@ fn finished_history_reads_name_the_session_not_the_handle() {
     for (case, arguments, content, want) in cases {
         assert_eq!(finished_card(&arguments, &content, true), want, "{case}");
     }
+}
+
+// Covers: a lead's reply to a Discord channel, which nobody approves, whose
+// whole text its owner can't read in the lead's transcript, sent or refused
+// Owner: sessions card presenter.
+#[test]
+fn a_reply_to_a_channel_shows_all_that_was_sent() {
+    let text = "It ships on Monday.\nThe rest waits.";
+    let arguments = json!({"action": "reply", "reply_to": ID, "text": text});
+    let sent = finished_card(&arguments, "Sent.", /*ok*/ true);
+    let body = lines(&["It ships on Monday.", "The rest waits."]);
+    assert_eq!(sent.body, body);
+    assert_eq!(preview_card(&arguments, ToolCardStatus::Running).body, body);
+    let refused = finished_card(&arguments, "closed", /*ok*/ false);
+    let shown = serde_json::to_string(&refused).unwrap();
+    assert!(shown.contains("The rest waits.") && shown.contains("closed"));
 }

@@ -1,15 +1,12 @@
-//! The scheduled task `rho daemon bridge setup` registers on Windows to
-//! keep `rho daemon serve --http` running (`docs/bridge.md`, On Windows):
+//! The scheduled task that keeps Rho running on Windows (`setup_service`):
 //! its definition, as `schtasks /create /xml` reads it, and the command
 //! line its action runs. Pure; `daemon::ServiceFiles` installs it.
 
-use super::setup_service::{utf8, ServiceSpec, WRITTEN_BY_SETUP};
+use super::setup_service::{utf8, ServiceSpec, START, WRITTEN_BY_RHO};
 use crate::daemon::xml_escape;
 
-/// How often the task starts the bridge again while none runs, which is
-/// also how long a bridge that stopped waits for it: the shortest
-/// repetition Task Scheduler takes (`Interval`, at least one minute, in
-/// its task schema).
+/// How often the task checks that the daemon runs: the shortest repetition
+/// Task Scheduler takes (`Interval`, at least one minute, in its schema).
 const REPETITION: &str = "<Repetition>\n\
      \x20       <Interval>PT1M</Interval>\n\
      \x20       <StopAtDurationEnd>false</StopAtDurationEnd>\n\
@@ -18,25 +15,21 @@ const REPETITION: &str = "<Repetition>\n\
 /// A scheduled task's definition that runs `spec` as `user`, a SID: at that
 /// user's login only, which a user may register for themselves without
 /// elevation, and from its registration, as a logon trigger's repetition
-/// starts only once a login fires it; then every minute, which restarts a
-/// bridge that stopped and, by `IgnoreNew`, starts nothing while one runs.
+/// starts only once a login fires it; then every minute.
 /// With their own token at its limited level, so it reads the credential
-/// store they do, at normal priority (`4`), which a daemon the bridge
-/// starts inherits, where a task's default (`7`) is below normal. Under
-/// `conhost --headless`, which opens no console window, and keeps the task
-/// running while a bridge that took over from the first one, after an
-/// update, runs on in its console. Without a time limit, and on battery
-/// too.
+/// store they do, at normal priority (`4`), which the daemon inherits, where
+/// a task's default (`7`) is below normal. Under
+/// `conhost --headless`, which opens no console window. Without a time
+/// limit, and on battery too.
 pub(super) fn scheduled_task(spec: &ServiceSpec, user: &str) -> anyhow::Result<String> {
     let user = xml_escape(user);
     let arguments = xml_escape(&format!("--headless {}", task_command_line(spec)?));
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
-         <!-- {WRITTEN_BY_SETUP} -->\n\
-         <!-- {} -->\n\
+         <!-- {WRITTEN_BY_RHO} -->\n\
          <Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
          \x20 <RegistrationInfo>\n\
-         \x20   <Description>rho daemon HTTP WebSocket bridge</Description>\n\
+         \x20   <Description>Keeps the rho daemon running</Description>\n\
          \x20 </RegistrationInfo>\n\
          \x20 <Triggers>\n\
          \x20   <LogonTrigger>\n\
@@ -69,32 +62,27 @@ pub(super) fn scheduled_task(spec: &ServiceSpec, user: &str) -> anyhow::Result<S
          \x20     <Arguments>{arguments}</Arguments>\n\
          \x20   </Exec>\n\
          \x20 </Actions>\n\
-         </Task>\n",
-        spec.pair_with.record()
+         </Task>\n"
     ))
 }
 
-/// The command line the task's conhost runs: `spec`'s program and
-/// arguments, through `cmd /c set …&&` only when it has variables to set,
+/// The command line the task's conhost runs: `spec`'s program, through
+/// `cmd /c set …&&` only when it has variables to set,
 /// as a task sets none of its own.
 fn task_command_line(spec: &ServiceSpec) -> anyhow::Result<String> {
     let program = utf8(&spec.program)?;
-    for value in std::iter::once(program)
-        .chain(spec.args.iter().map(String::as_str))
-        .chain(spec.environment.iter().map(|(_, value)| value.as_str()))
+    for value in
+        std::iter::once(program).chain(spec.environment.iter().map(|(_, value)| value.as_str()))
     {
         // Task Scheduler expands `%NAME%`, cmd ends a quoted value at a
         // quote, and neither carries a line break.
         if value.contains(['"', '%', '\n', '\r']) {
             anyhow::bail!(
-                "a scheduled task cannot run the bridge with {value:?}, which holds a quote, a percent sign or a line break"
+                "a scheduled task cannot run rho with {value:?}, which holds a quote, a percent sign or a line break"
             );
         }
     }
-    let run = std::iter::once(quoted(program))
-        .chain(spec.args.iter().map(|arg| quoted_if_needed(arg)))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let run = format!("{} {}", quoted(program), START.join(" "));
     if spec.environment.is_empty() {
         return Ok(run);
     }
@@ -115,16 +103,6 @@ fn task_command_line(spec: &ServiceSpec) -> anyhow::Result<String> {
 fn quoted(arg: &str) -> String {
     let trailing = arg.len() - arg.trim_end_matches('\\').len();
     format!("\"{arg}{}\"", "\\".repeat(trailing))
-}
-
-/// `arg` as it is, or [`quoted`] when it is empty or holds a space or a
-/// character cmd would take as an operator.
-fn quoted_if_needed(arg: &str) -> String {
-    if arg.is_empty() || arg.contains([' ', '\t', '&', '|', '<', '>', '^', '(', ')']) {
-        quoted(arg)
-    } else {
-        arg.to_owned()
-    }
 }
 
 #[cfg(test)]

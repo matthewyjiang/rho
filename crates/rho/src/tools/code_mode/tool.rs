@@ -104,12 +104,11 @@ impl Tool for CodeModeTool {
                 error,
             };
             let failed = output.error.is_some();
-            let failures = bridge.failures().await;
-            let failures = failures.as_deref();
+            let unsaid = bridge.unsaid().await;
             let limit = rho_tools::DEFAULT_MAX_OUTPUT_BYTES;
             let asked = rho_tools::json_len(&output)
                 .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?;
-            let text = format_engine_output(&output, failures, limit);
+            let text = format_engine_output(&output, &unsaid, limit);
             // Only the model calls codemode, and it reads no data, so the
             // text doesn't say when the data is dropped.
             let rendered = if asked > limit {

@@ -10,7 +10,7 @@ impl super::DaemonHost {
         let push = std::sync::Arc::clone(&self.push);
         match tokio::task::spawn_blocking(move || reload_push(&push)).await {
             Ok(Ok(true)) => tracing::info!("push notifications are set up"),
-            Ok(Ok(false)) => {}
+            Ok(Ok(false)) => tracing::info!("push notifications are off"),
             Ok(Err(error)) => tracing::warn!("push stays off: {error:#}"),
             Err(error) => tracing::warn!("push stays off: {error}"),
         }

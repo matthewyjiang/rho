@@ -17,7 +17,7 @@ use super::{
     dispatch::parse_arguments,
     lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
-    router::{starts_nothing_there, MachineError, Routed, Target},
+    router::{elsewhere, starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, SessionControl, SteerParams, WaitParams,
 };
@@ -81,6 +81,10 @@ pub(crate) struct ActedOn {
     /// What it sends: the first prompt, the prompt's or steer's text, or
     /// the answer with the request it answers.
     pub(crate) text: Option<String>,
+    /// How a session it starts runs, where the call says so
+    /// ([`NewParams::setup`]). Kept out of `text`, which the caller writes,
+    /// so no prompt can pass for it.
+    pub(crate) setup: Option<String>,
 }
 
 impl Checked {
@@ -137,6 +141,7 @@ impl SessionControl {
                 session: Some(at.shown()),
                 workspace,
                 text,
+                setup: None,
             })
         };
         let (call, acted_on) = match action {
@@ -161,7 +166,7 @@ impl SessionControl {
                 (CheckedCall::Wait { params, at }, None)
             }
             Action::New => {
-                let params: NewParams = parse_arguments(action.name(), arguments)?;
+                let mut params: NewParams = parse_arguments(action.name(), arguments)?;
                 let target = self.machine(caller, params.machine.as_deref())?;
                 // Refused for good before the link or the cap is asked, so
                 // a caller never reads it as one that may pass.
@@ -187,16 +192,15 @@ impl SessionControl {
                     // folders it lets this machine use and those the
                     // caller reaches there, which it is held to here first.
                     (Asked::Named(workspace), Target::Peer(_)) => {
-                        if !crate::paths::is_plain_absolute(workspace) {
-                            return Err(ControlError::Invalid(format!(
-                                "workspace {} is not a plain absolute path; name the folder on that machine from its root, with no `..`",
-                                workspace.display()
-                            )));
-                        }
+                        let workspace = elsewhere(workspace)?;
                         caller.on(&target).grant.reach(workspace)?;
                         NewWorkspace::Named(workspace.to_path_buf())
                     }
                 };
+                for project in &mut params.projects {
+                    *project = canonical(caller, project)?;
+                    caller.grant.reach(project)?;
+                }
                 prompt_content(&params.prompt)?;
                 caller.check_depth()?;
                 // A machine out of reach fails now, before anyone approves.
@@ -207,6 +211,7 @@ impl SessionControl {
                     session: None,
                     workspace: workspace.path().to_path_buf(),
                     text: Some(params.prompt.clone()),
+                    setup: params.setup(),
                 });
                 let call = CheckedCall::New {
                     params,

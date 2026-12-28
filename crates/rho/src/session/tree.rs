@@ -723,6 +723,7 @@ impl SessionTree {
         path: &Path,
         fallback_cwd: &Path,
     ) -> anyhow::Result<SessionIndexRecord> {
+        let stats = super::persistence::session_file_stats(path);
         let header = BufReader::new(fs::File::open(path)?)
             .lines()
             .next()
@@ -755,18 +756,30 @@ impl SessionTree {
             version: Some(version),
             ..Self::default()
         };
-        tree.summary_record(path, fallback_cwd)
+        tree.summary_record_at(path, fallback_cwd, stats)
     }
 
+    /// The index record of this tree, whose session just saved it to `path`.
     pub(crate) fn summary_record(
         &self,
         path: &Path,
         fallback_cwd: &Path,
     ) -> anyhow::Result<SessionIndexRecord> {
+        let stats = super::persistence::session_file_stats(path);
+        self.summary_record_at(path, fallback_cwd, stats)
+    }
+
+    /// The index record of this tree, read from `path` when the file's size
+    /// and modification time were `stats`.
+    pub(super) fn summary_record_at(
+        &self,
+        path: &Path,
+        fallback_cwd: &Path,
+        (file_size, file_mtime): (Option<i64>, Option<i64>),
+    ) -> anyhow::Result<SessionIndexRecord> {
         let id = session_id_from_path(path)
             .or_else(|| self.session_id.clone())
             .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))?;
-        let (file_size, file_mtime) = super::persistence::session_file_stats(path);
         let (created_at, updated_at) = self.export_times(
             || super::persistence::timestamp_from_filename(path),
             file_mtime.map(|mtime| mtime as u64),
@@ -774,13 +787,8 @@ impl SessionTree {
 
         let (message_count, first_user_message, last_user_message) =
             if let Some(display) = self.active_display() {
-                let first = display
-                    .iter()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
-                let last = display
-                    .iter()
-                    .rev()
-                    .find_map(|entry| super::persistence::user_message_text(&entry.message));
+                let first = display.iter().find_map(|entry| entry.user_text());
+                let last = display.iter().rev().find_map(|entry| entry.user_text());
                 (display.len() as u64, first, last)
             } else {
                 (0, None, None)

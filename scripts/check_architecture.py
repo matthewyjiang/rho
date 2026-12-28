@@ -238,7 +238,7 @@ def _forbidden_source_patterns(raw: object) -> tuple[ForbiddenSourcePattern, ...
                     f"{sequence_label} entries must be non-empty strings",
                 )
                 _require(
-                    rust_tokens(token) == [token],
+                    rust_tokens(token, strings=True) == [token],
                     f"{sequence_label} {sequence} can never match: "
                     f"{token!r} is not a token that rust_tokens returns",
                 )
@@ -383,8 +383,11 @@ def check_file_size_budgets(
     )
 
 
-def rust_tokens(source: str) -> list[str]:
-    """Return identifiers and structural punctuation, excluding comments/literals."""
+def rust_tokens(source: str, *, strings: bool = False) -> list[str]:
+    """Return identifiers and structural punctuation, excluding comments/literals.
+
+    With `strings`, a plain string literal is a token too, quotes included.
+    """
     tokens: list[str] = []
     index = 0
     length = len(source)
@@ -436,6 +439,7 @@ def rust_tokens(source: str) -> list[str]:
 
         string_prefix_length = 1 if char in {"b", "c"} and next_char == '"' else 0
         if char == '"' or string_prefix_length:
+            start = index
             index += string_prefix_length + 1
             while index < length:
                 if source[index] == "\\":
@@ -445,6 +449,8 @@ def rust_tokens(source: str) -> list[str]:
                     break
                 else:
                     index += 1
+            if strings and not string_prefix_length:
+                tokens.append(source[start:index])
             continue
 
         if char == "'":
@@ -612,6 +618,7 @@ def check_forbidden_source_patterns(
     errors: list[str] = []
     for pattern in patterns:
         allow = set(pattern.allow)
+        strings = any(token.startswith('"') for sequence in pattern.sequences for token in sequence)
         sources: list[Path] = []
         for relative_root in pattern.roots:
             paths = sorted(root.glob(relative_root))
@@ -630,7 +637,7 @@ def check_forbidden_source_patterns(
                 relative, names=test_file_names, suffixes=test_file_suffixes
             ):
                 continue
-            tokens = rust_tokens(source_path.read_text(encoding="utf-8"))
+            tokens = rust_tokens(source_path.read_text(encoding="utf-8"), strings=strings)
             for sequence in pattern.sequences:
                 if contains_token_sequence(tokens, sequence):
                     message = f"{relative}: must not use {format_token_sequence(sequence)}"
@@ -955,6 +962,11 @@ class ArchitectureCheckTests(unittest.TestCase):
         live = parse_config(pattern(["parse", "::", "toml"])).forbidden_source_patterns[0]
         tokens = rust_tokens("text.parse::<toml::Table>()")
         self.assertTrue(contains_token_sequence(tokens, live.sequences[0]))
+
+        named = parse_config(pattern(["Command", "::", "new", '"git"'])).forbidden_source_patterns[0]
+        for source, found in (('Command::new("git")', True), ('Command::new("gh")', False), ("Command::new(git)", False)):
+            tokens = rust_tokens(source, strings=True)
+            self.assertEqual(contains_token_sequence(tokens, named.sequences[0]), found, source)
 
         with self.assertRaisesRegex(ConfigError, r"\['parse', '::', '<', 'toml'\].*'<'"):
             parse_config(pattern(["parse", "::", "<", "toml"]))

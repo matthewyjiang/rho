@@ -211,6 +211,7 @@ pub(super) async fn intercept(
             ))
         }
         "fixture steering" => Some(stream_steering(request, events).await),
+        "fixture long steering" => Some(stream_long_steering(request, events).await),
         "fixture delay" => Some(stream_delay(request, events).await),
         "fixture gated reply" => Some(stream_gated_reply(request, events).await),
         "fixture input flood" => Some(stream_input_flood(request, events).await),
@@ -565,6 +566,31 @@ async fn stream_steering(
         .await?;
     super::release::wait_for_release_or_cancel(RELEASE_MARKER, &request.cancellation).await?;
     completed("initial turn waiting for steering")
+}
+
+/// Streams more than the daemon keeps for a client that stopped reading: past
+/// the 4,096 events it may fall behind and what its socket holds, then past
+/// the 16 MiB replay buffer. Live reasoning is not saved, so the turn's saved
+/// conversation stays small.
+async fn stream_long_steering(
+    request: &ModelRequest<'_>,
+    events: &ProviderEventSender,
+) -> Result<ModelResponse, ProviderError> {
+    // Released by rho-tui-pty/src/scenarios/steer_after_reset.rs once the
+    // steer is accepted and the TUI is stopped.
+    const RELEASE_MARKER: &str = ".rho-fixture-release-long-steering";
+    super::release::consume_release(RELEASE_MARKER)?;
+    let reply = "long turn waiting for steering";
+    events.send(ModelEvent::OutputDelta(reply.into())).await?;
+    super::release::wait_for_release_or_cancel(RELEASE_MARKER, &request.cancellation).await?;
+    for _ in 0..20_000 {
+        events.send(ModelEvent::ReasoningDelta("x".into())).await?;
+    }
+    for _ in 0..20 {
+        let large = "x".repeat(1024 * 1024);
+        events.send(ModelEvent::ReasoningDelta(large)).await?;
+    }
+    completed(reply)
 }
 
 async fn stream_gated_reply(

@@ -9,13 +9,18 @@ use crate::{
         daemon_host::{
             jobs::{JobRegistry, JobStore},
             sessions::{
-                test_sessions::{load, Load},
+                background::SessionBackground,
+                background_history::BackgroundHistory,
+                test_sessions::{load, load_waiting_on, Load},
                 Sessions,
             },
         },
+        lost_work::ReadEnds,
         pull_requests::ScriptedForge,
+        session_runtime::BackgroundWait,
     },
     daemon::Ending,
+    tools::process::{ProcessLimits, ProcessManager},
 };
 
 /// Whether a daemon with one session drained in time as it ended, when the
@@ -67,4 +72,74 @@ async fn a_restart_drains_on_a_budget_of_its_own() {
     }
 
     assert_eq!(outcomes, cases);
+}
+
+// Covers: a restart or an update that ran out of time to close a session
+// hands over the background task it took all the same, one the session had
+// not recorded yet included, so the next daemon wakes the session for it,
+// once. After a plain stop it waits for the next turn.
+// Owner: daemon session teardown.
+#[tokio::test]
+async fn a_stop_out_of_time_hands_over_the_background_work() {
+    // (how the daemon ends, whether the next one wakes the session)
+    let cases = [
+        (Ending::Replace, true),
+        (Ending::Restart, true),
+        (Ending::Stop, false),
+    ];
+    for (ending, wakes) in cases {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+        let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+        let processes = ProcessManager::new(ProcessLimits::default());
+        let session = load_waiting_on(&sessions, &root, |id| {
+            SessionBackground::for_tests(
+                id,
+                BackgroundWait::HostTurns,
+                Some(processes.clone()),
+                /*subagents*/ None,
+            )
+        })
+        .await;
+        let history = sessions.background_history.load(&session.id);
+        session.background.follow_in(history);
+        processes
+            .start("sleep 600".into(), root.path(), /*timeout*/ None)
+            .await
+            .unwrap();
+        // A turn that never ends.
+        let _turn = session.engine.lock().await;
+
+        tokio::time::pause();
+        // Moved by hand: the paused clock stands still while a blocking read
+        // of the command's output is under way, as on Windows.
+        let (drained, ()) = tokio::join!(
+            sessions.stop(ending, Instant::now()),
+            advance(Duration::from_secs(60)),
+        );
+        tokio::time::resume();
+
+        let next = BackgroundHistory::open(home.path());
+        let woken = next.sessions_with_lost_tasks();
+        let inbox = next.lost(&session.id);
+        let has_waking = inbox.has_waking();
+        let mut batch = inbox.take();
+        let told = batch.processes().len();
+        inbox.commit(&mut batch);
+        ReadEnds {
+            processes: None,
+            subagents: None,
+            lost: Some(inbox),
+        }
+        .conversation_saved();
+        let later = BackgroundHistory::open(home.path());
+        let told_later = later.lost(&session.id).take().processes().len();
+
+        assert_eq!(
+            (drained, woken.len(), has_waking, told, told_later),
+            (false, usize::from(wakes), wakes, 1, 0),
+            "{ending:?}"
+        );
+        processes.shutdown().await;
+    }
 }

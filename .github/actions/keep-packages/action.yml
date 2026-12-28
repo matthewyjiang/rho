@@ -1,0 +1,18 @@
+name: Keep the cached packages
+description: Date the packages rust-cache restored anew, so that it doesn't delete them as old
+
+# Used right after rust-cache in jobs that cache target.
+# When rust-cache restores a cache of another Cargo.lock, it
+# deletes what is dated over a week ago in target/<profile>/build. Cargo keeps
+# a folder per package there and leaves its date when it rebuilds inside, so
+# packages in use go too, with all that depends on them: in rho-ui, one new
+# crate version built 199 crates, not 6 (rho-ui#851). Dated here, they are at
+# most a job old when they are saved, and kept for a week from then.
+
+runs:
+  using: composite
+  steps:
+    - name: Date the cached packages anew
+      shell: bash
+      # No cache restored, no target.
+      run: if [ -d target ]; then find target -type d -path '*/build/*' -prune -exec touch {} +; fi

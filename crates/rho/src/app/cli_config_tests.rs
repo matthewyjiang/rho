@@ -2,7 +2,7 @@ use clap::Parser;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use {
-    crate::cli::{Cli, Command},
+    crate::cli::{Cli, Command, TriggersCommand},
     crate::config::{AuthOrigin, Config},
     rho_providers::credentials::{
         save_github_copilot_tokens, GitHubCopilotTokens, MemoryCredentialStore,
@@ -768,7 +768,7 @@ fn cli_custom_host_selection_without_auth_prefers_stored_key() {
             "keyedhost".into(),
             "vendor/model-a".into(),
             "keyedhost-api-key".into(),
-            AuthOrigin::Inferred,
+            AuthOrigin::Configured,
         );
         for args in [
             &["--model", "keyedhost/vendor/model-a"][..],
@@ -967,6 +967,57 @@ fn validate_cli_refuses_session_flags_with_a_detached_run() {
         })
         .collect();
     assert_eq!(found, expected);
+}
+
+// Covers: a trigger whose runs get another permission mode or agent than the
+// flags beside `rho triggers` say, or `add` refusing its own `--agent`
+// Owner: cli config validation
+#[test]
+fn validate_cli_refuses_session_flags_with_triggers() {
+    let refused = |args: &str| {
+        let cli = Cli::try_parse_from(args.split(' ')).unwrap();
+        validate(&cli).err().map(|error| error.to_string())
+    };
+    let refusal = |flags: &str| {
+        Some(format!(
+            "rho triggers does not take {flags}: the sessions triggers open use the workspace's config"
+        ))
+    };
+    for (args, expected) in [
+        ("rho triggers", None),
+        ("rho triggers add x hi --session ab", None),
+        (
+            "rho --permission-mode plan triggers add x hi",
+            refusal("--permission-mode"),
+        ),
+        ("rho triggers list --agent a", refusal("--agent")),
+        (
+            "rho --no-tools --minimal triggers",
+            refusal("--no-tools, --minimal"),
+        ),
+    ] {
+        pretty_assertions::assert_eq!(refused(args), expected, "{args}");
+    }
+    for args in [
+        "rho triggers add --agent a --permission-mode plan x hi",
+        "rho --agent a triggers add --permission-mode plan x hi",
+    ] {
+        assert_eq!(refused(args), None, "{args}");
+        let cli = Cli::try_parse_from(args.split(' ')).unwrap();
+        let Some(Command::Triggers { command, .. }) = cli.command else {
+            panic!("{args}");
+        };
+        let Some(TriggersCommand::Add {
+            agent,
+            permission_mode,
+            ..
+        }) = command
+        else {
+            panic!("{args}");
+        };
+        assert_eq!(agent.as_deref(), Some("a"), "{args}");
+        assert_eq!(permission_mode, Some(rho_protocol::PermissionMode::Plan));
+    }
 }
 
 // Covers: `rho login --config` and `rho acp --login --config` are

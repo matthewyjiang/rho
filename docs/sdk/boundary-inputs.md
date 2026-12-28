@@ -38,6 +38,14 @@ results or pending steering. An ambiguous request falls back to the normal
 provider step. Success checkpoints the tool result and emits `Completed`
 with `EndTurn` and an empty reply. Earlier text and calls stay in history.
 
+Some models end a turn whose work a tool already did with no text at all. The
+runtime retries such an answer as a temporary failure. Where the run has done
+what it was for, call `request.respond_or_end()` in place of `respond(None)`: an
+empty answer to that one request then completes the run with `EndTurn` and an
+empty reply, after the usual completion checkpoint. An answer the provider cut
+short or refused still fails. This needs a provider that reports empty answers
+with `ProviderError::empty_response`, as the ones in `rho-providers` do.
+
 ## Collection and finalization
 
 The host owns pending queues, ordering, deduplication, and notification policy.
@@ -58,11 +66,12 @@ remains running and the provider still needs to incorporate the input. Empty
 checkpoints do not copy or commit history. Hosts should batch pending inputs rather
 than reply once per notification.
 
-An empty `BeforeCompletion` reply is the finalization handoff, unless the run took
-steering while the host held the checkpoint open: that steer still applies, at one
-more provider step, which asks for input at its boundaries as any step does. Keep
-serving requests until the run ends. The CLI holds one publication gate across all
-source snapshots and the synchronous reply send. Child notices, delegated
+An empty `BeforeCompletion` reply is the finalization handoff. A steer makes the run
+leave that checkpoint without the reply, for one more provider step, which asks for
+input at its boundaries as any step does (see `InputBoundary::BeforeCompletion`).
+Keep serving requests until the run ends, also after a reply returned false. The CLI
+holds one publication gate across all source snapshots and the synchronous reply
+send. Child notices, delegated
 completion visibility, workflow terminals, and process terminals use the same
 gate, so a child's earlier notice cannot fall behind its completion because the
 collector sampled the queues separately. Keep arrivals after the collection

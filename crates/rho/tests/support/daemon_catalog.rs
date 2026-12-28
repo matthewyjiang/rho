@@ -144,6 +144,24 @@ async fn follow(sandbox: &Sandbox, session: &SessionId) -> (Client, Notification
     (client, notifications)
 }
 
+/// A client that follows only the jobs.
+async fn follow_jobs(sandbox: &Sandbox) -> (Client, Notifications) {
+    let (client, heard) = sandbox.connect_following().await;
+    let query = rho_protocol::JobListQuery::following(rho_protocol::FinishedJobs::Include);
+    call::<rho_protocol::methods::JobListQueried>(&client, &query)
+        .await
+        .unwrap();
+    (client, heard)
+}
+
+/// Waits until such a client hears that the list changed.
+async fn list_changed(heard: &mut Notifications) {
+    next_notification(heard, |notification| {
+        matches!(notification, DaemonNotification::RemoteSessionsChanged(_)).then_some(())
+    })
+    .await;
+}
+
 /// Reads notifications until one satisfies `done`, and returns what it
 /// found.
 async fn next_notification<T>(
@@ -343,7 +361,8 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
 }
 
 // Covers: a rename saves the trimmed title, which an attached client
-// receives as `title_changed` and the list reports; a blank title, one
+// receives as `title_changed`, the list reports and a client that follows
+// only the jobs is told to read; a blank title, one
 // with a control character, and one over the store's budget are refused,
 // naming why (#1667).
 // Owner: daemon session catalog.
@@ -353,6 +372,7 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
     let client = sandbox.start_daemon("fixed").await;
     let session = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
     let (_watcher, mut notifications) = follow(&sandbox, &session).await;
+    let (_viewer, mut heard) = follow_jobs(&sandbox).await;
     let rename = |title: String| {
         let params = SessionRenameParams {
             session: session.clone(),
@@ -368,6 +388,7 @@ async fn a_rename_reaches_attached_clients_and_the_list() {
         rename("t".repeat(501)).await,
     ];
     rename("  Release notes \n".into()).await.unwrap();
+    list_changed(&mut heard).await;
 
     let told = next_notification(&mut notifications, |notification| match notification {
         DaemonNotification::SessionEvent(params) => match params.event {
@@ -416,8 +437,10 @@ async fn marks(client: &Client) -> Vec<(SessionSummary, Option<SessionMark>)> {
 // daemon stamps its time and answers with it, an attached client hears it
 // as `mark_changed`, and the detailed list reports it beside an
 // `updated_at` the mark did not move; a daemon started later still lists
-// it, and clears it on a session it has not loaded; a deleted session has
-// no mark to set. Owner: daemon session catalog.
+// it, and clears it on a session it has not loaded, which a client that
+// follows only the jobs hears, as it does a rename and a delete; a deleted
+// session has no mark to set.
+// Owner: daemon session catalog.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mark_reaches_attached_clients_and_the_list_and_outlives_the_daemon() {
     let sandbox = Sandbox::new();
@@ -469,8 +492,22 @@ async fn a_mark_reaches_attached_clients_and_the_list_and_outlives_the_daemon() 
     daemon.wait().unwrap();
     let client = sandbox.start_daemon("fixed").await;
     let after_restart = marks(&client).await;
+    let (_viewer, mut heard) = follow_jobs(&sandbox).await;
     let cleared = mark(&client, &session, None).await;
+    list_changed(&mut heard).await;
     let after_clear = marks(&client).await;
+    let rename = SessionRenameParams {
+        session: session.clone(),
+        title: "Release notes".into(),
+    };
+    call::<SessionRename>(&client, &rename).await.unwrap();
+    list_changed(&mut heard).await;
+    let delete = SessionDeleteParams {
+        session: session.clone(),
+        ..delete
+    };
+    call::<SessionDelete>(&client, &delete).await.unwrap();
+    list_changed(&mut heard).await;
 
     let Some(SessionMark::Pinned { at }) = pinned.mark else {
         panic!("the session is pinned, not {:?}", pinned.mark);
@@ -738,4 +775,103 @@ async fn a_session_removed_on_the_command_line_leaves_no_job() {
             (left == HashSet::from([kept.clone()])).then_some(())
         })
         .await;
+}
+
+// Covers: a session whose row could not be written is listed once the next list
+// had the look at every session's file start again, before it is due.
+// Owner: the daemon's session list over the socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_row_is_made_up_for_behind_the_next_list() {
+    // Under the least rest between two looks.
+    const BEFORE_IT_IS_DUE: Duration = Duration::from_secs(30);
+    let sandbox = Sandbox::new();
+    let client = sandbox.start_daemon("fixed").await;
+    let ids = async || -> HashSet<SessionId> {
+        let page = list(&client, SessionListParams::default()).await;
+        page.sessions.into_iter().map(|row| row.session).collect()
+    };
+    let first = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    assert_eq!(ids().await, HashSet::from([first.clone()]));
+
+    let sessions = sandbox.isolated.rho_home().join("sessions");
+    let index = rusqlite::Connection::open(sessions.join("index.sqlite3")).unwrap();
+    let refuse = "create trigger refuse before insert on sessions
+                      begin select raise(abort, 'refused'); end";
+    index.execute_batch(refuse).unwrap();
+    let lost = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    index.execute_batch("drop trigger refuse").unwrap();
+    let both = HashSet::from([first, lost]);
+    let made_up = sandbox.poll_until("the lost row to be written", async || {
+        (ids().await == both).then_some(())
+    });
+    tokio::time::timeout(BEFORE_IT_IS_DUE, made_up)
+        .await
+        .unwrap_or_else(|_| panic!("log:\n{}", sandbox.isolated.daemon_log()));
+}
+
+// Covers: the pages Rho UI opens with, one, the rest and the first again, must
+// not wait for the look at every session's file a daemon starts with, which goes
+// on for minutes on a slow disk: here one session's transcript does not open. A
+// page that waited would list that session too.
+// Owner: the daemon's session list over the socket.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pages_answer_while_the_look_at_a_start_hangs() {
+    use std::os::fd::AsRawFd;
+
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho("fixed"), &[]).await;
+    let first = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    let second = saved_session(&sandbox, &client, sandbox.workspace.clone()).await;
+    // Fills the index.
+    list(&client, SessionListParams::default()).await;
+    drop(client);
+    let mut stop = sandbox.rho("fixed");
+    assert!(stop.args(["daemon", "stop"]).status().unwrap().success());
+    daemon.wait().unwrap();
+
+    let copy = "0199aaaa-0000-7000-8000-000000000001";
+    let folder = sandbox.session_dir(&first).unwrap();
+    let text = std::fs::read_to_string(folder.join("session.jsonl")).unwrap();
+    let folder = folder.with_file_name(format!("1_{copy}"));
+    std::fs::create_dir(&folder).unwrap();
+    let transcript = folder.join("session.jsonl");
+    std::fs::write(&transcript, text.replace(first.as_str(), copy)).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&transcript)
+        .unwrap();
+    // Every open of it now waits, for the kernel's `lease-break-time` at most.
+    // SAFETY: neither call touches memory. The kernel tells a lease's holder of
+    // an open with SIGIO, which would end this process.
+    let leased = unsafe {
+        libc::signal(libc::SIGIO, libc::SIG_IGN);
+        libc::fcntl(held.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK)
+    };
+    assert_eq!(leased, 0, "{}", std::io::Error::last_os_error());
+    let client = sandbox.start_daemon("fixed").await;
+    sandbox
+        .poll_until("the look at the start to hang", async || {
+            // SAFETY: as above. Names another kind once an open waits.
+            let kind = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_GETLEASE) };
+            (kind != libc::F_WRLCK).then_some(())
+        })
+        .await;
+
+    let mut listed = Vec::new();
+    let mut cursor = None;
+    for _ in 0..3 {
+        let params = SessionListParams {
+            cursor: cursor.take(),
+            limit: NonZeroU32::new(1),
+            ..Default::default()
+        };
+        let page = list(&client, params).await;
+        listed.extend(page.sessions.into_iter().map(|row| row.session));
+        cursor = page.next_cursor;
+    }
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed[0], listed[2]);
+    assert_eq!(HashSet::from_iter(listed), HashSet::from([first, second]));
 }

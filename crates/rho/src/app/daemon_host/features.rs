@@ -19,8 +19,12 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::EndedBackground,
         DaemonFeature::DevicesInBridgeStore,
         DaemonFeature::EntryCursors,
+        DaemonFeature::ForgeDiff,
+        DaemonFeature::ForgeShow,
         DaemonFeature::Forges,
         DaemonFeature::GrantUpdates,
+        DaemonFeature::Bot,
+        DaemonFeature::MultipleBots,
         DaemonFeature::GuestHost,
         DaemonFeature::GuestPackInstall,
         DaemonFeature::Host,
@@ -32,13 +36,16 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostStreamQueuedReads,
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
+        DaemonFeature::LinkedJobChanges,
         DaemonFeature::JoinOnce,
+        DaemonFeature::LinkedBot,
         DaemonFeature::MachineStarter,
         DaemonFeature::McpStatus,
         DaemonFeature::Mesh,
         DaemonFeature::MessageOrigins,
         DaemonFeature::NewSessionPermissionMode,
         DaemonFeature::PersonRuntimeOptions,
+        DaemonFeature::PromptQueue,
         DaemonFeature::PromptRetries,
         DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
@@ -53,13 +60,16 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::StartedSessionRuntimes,
         DaemonFeature::StartedSessionsInherit,
         DaemonFeature::SteerAttachments,
+        DaemonFeature::SteerModeCaps,
         DaemonFeature::SteerRetries,
         DaemonFeature::StoppingNotice,
         DaemonFeature::SessionExport,
         DaemonFeature::StoredMcpSecrets,
         DaemonFeature::SystemPrompts,
         DaemonFeature::ToldStarter,
+        DaemonFeature::TriggerAgentAndMode,
         DaemonFeature::TriggerDailyLimit,
+        DaemonFeature::TriggerOnce,
         DaemonFeature::Triggers,
         DaemonFeature::HeldQuestions,
         DaemonFeature::UniqueInputIds,
@@ -77,9 +87,6 @@ impl super::DaemonHost {
         let mut features = always();
         if self.machine.uploads.available() {
             features.insert(DaemonFeature::SessionUploads);
-        }
-        if self.sessions.has_bot() {
-            features.insert(DaemonFeature::Bot);
         }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);

@@ -10,25 +10,32 @@ use rho_sdk::SessionId;
 
 use super::{
     adapter::run::{AdapterFailed, FailedAs},
-    checkout::{self, Checkout, Unanswered, Worktree},
+    checkout::{Checkout, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
     news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
-    service::{Entry, Shared},
+    service::{Detailed, Entry, Shared},
+    shared_read::{shared, NotShared},
     state::{CheckTally, End, Gate, News, WatchState},
     target::{self, Named},
     watch,
 };
+use crate::app::bot::ChannelSession;
 
 /// One session's handle on the PR service. Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct PullRequestInbox {
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
     session: SessionId,
     /// The session's workspace, whose `origin` resolves `#N`.
     cwd: PathBuf,
+    /// Of a session that answers in a channel of the bot, which holds it to
+    /// the projects shared there.
+    channel: Option<ChannelSession>,
+    /// Whether the daemon wakes the session with a watch's news.
+    wakes: bool,
 }
 
 /// News a turn took: [`Self::prompt`] for the model, and each item's
@@ -46,9 +53,9 @@ impl NewsBatch {
         self.news.is_empty()
     }
 
-    /// The wake's text for the model; see [`news::prompt`].
-    pub(crate) fn prompt(&self) -> String {
-        news::prompt(&self.news, self.dropped)
+    /// Its text for the model of `inbox`'s session; see [`news::prompt`].
+    pub(crate) fn prompt(&self, inbox: &PullRequestInbox) -> String {
+        news::prompt(&self.news, self.dropped, inbox.may_watch())
     }
 
     /// The seqs of its news.
@@ -129,6 +136,7 @@ pub(crate) struct ListedPullRequest {
     pub(crate) url: String,
     pub(crate) origin: LinkOrigin,
     pub(crate) watched: bool,
+    pub(crate) comments_paused: bool,
     /// rho's last read of it; `None` before the first.
     pub(crate) last_read: Option<LastRead>,
     /// Why the last read of it failed, if it did.
@@ -154,7 +162,7 @@ pub(crate) enum PullRequestError {
     NotInstalled(String),
     #[error("gh on the daemon's machine is not signed in to {host}; run `gh auth login --hostname {host}` there, then try again")]
     SignedOut { host: String },
-    #[error("GitHub allows this account {remaining} more points until {}, at or below rho's floor of {floor}; try again then", reset_time(.resets_at))]
+    #[error("GitHub allows this account {remaining} more points until {}, at or below rho's floor of {floor}; try again then", utc(*.resets_at))]
     Budget {
         remaining: u32,
         floor: u32,
@@ -175,6 +183,8 @@ pub(crate) enum PullRequestError {
     Read(String),
     #[error("{0}")]
     Store(String),
+    #[error(transparent)]
+    NotShared(#[from] NotShared),
 }
 
 impl PullRequestInbox {
@@ -183,7 +193,37 @@ impl PullRequestInbox {
             shared,
             session,
             cwd,
+            channel: None,
+            wakes: true,
         }
+    }
+
+    /// It for a session nothing wakes, which may link pull requests but not
+    /// watch them.
+    pub(crate) fn without_wakes(self) -> Self {
+        Self {
+            wakes: false,
+            ..self
+        }
+    }
+
+    /// Whether its session may watch pull requests: the daemon wakes it.
+    pub(crate) fn may_watch(&self) -> bool {
+        self.wakes
+    }
+
+    /// It for `channel`, whose people it only tells of pull requests of the
+    /// projects shared there.
+    pub(crate) fn in_channel(self, channel: ChannelSession) -> Self {
+        Self {
+            channel: Some(channel),
+            ..self
+        }
+    }
+
+    /// The channel its session answers in, if it does in one.
+    pub(crate) fn channel(&self) -> Option<&ChannelSession> {
+        self.channel.as_ref()
     }
 
     /// Whether the session watches any pull request, whose news may still
@@ -314,38 +354,48 @@ impl PullRequestInbox {
             .is_none_or(|entry| entry.record.none_unmerged())
     }
 
-    /// Looks the branch the session's workspace has checked out up at
-    /// `now` (unix milliseconds), when `worktree` says that workspace is
-    /// the session's own, and links the pull request it finds as a tick's
-    /// lookup would (see `poller::link_branch_pull_requests`). Nothing for
-    /// a shared checkout, or one on no branch to look up.
-    ///
-    /// # Errors
-    ///
-    /// [`Unanswered`] when git did not say what the session's own worktree
-    /// has checked out, so there may be a pull request nothing links.
-    pub(crate) async fn look_up_own_branch(
-        &self,
-        worktree: Worktree,
-        now: u64,
-    ) -> Result<(), Unanswered> {
-        let Worktree::Own { added_at } = worktree else {
-            return Ok(());
+    /// Looks up at `now` (unix milliseconds) the branch that `checkout`,
+    /// what the session's workspace has checked out, is on in a worktree of
+    /// the session's own, or in each it holds, and links the pull request it
+    /// finds as a tick's lookup would (see
+    /// `poller::link_branch_pull_requests`). Nothing for a shared checkout,
+    /// or one on no branch to look up. Whether the forge answered for each: a
+    /// branch it didn't answer for may have a pull request nothing links.
+    #[must_use]
+    pub(crate) async fn look_up_own_branches(&self, checkout: Checkout, now: u64) -> bool {
+        let each = match checkout {
+            Checkout::Repos { repos, .. } => repos.into_iter().map(|repo| repo.checkout).collect(),
+            branch @ Checkout::Branch { .. } => vec![branch],
+            Checkout::NotGit
+            | Checkout::Detached { .. }
+            | Checkout::NoForge { .. }
+            | Checkout::DefaultBranch { .. } => Vec::new(),
         };
-        let checkout = checkout::resolve(&self.shared.forges, &self.cwd, worktree).await?;
-        if !matches!(checkout, Checkout::Branch { .. }) {
-            return Ok(());
+        let mut answered = true;
+        for checkout in each {
+            if let Checkout::Branch {
+                worktree: Worktree::Own { added_at },
+                ..
+            } = checkout
+            {
+                let looked =
+                    (self.shared).look_up_own_branch(&self.session, checkout, added_at, now);
+                answered &= looked.await.is_ok();
+            }
         }
-        self.shared
-            .look_up_own_branch(&self.session, checkout, added_at, now)
-            .await;
-        Ok(())
+        answered
     }
 
     /// The PR `target` names in the session's workspace, as
     /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
     /// minute for each of two calls.
     pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
+        if let Some(channel) = &self.channel {
+            let projects = channel.projects().await;
+            let pr = shared(&self.shared.forges, target, &projects).await?;
+            let url = pr.to_string();
+            return Ok(Named { pr, url });
+        }
         let (mut links, elsewhere) = {
             let state = self.shared.state();
             let own = state.sessions.get(&self.session);
@@ -374,6 +424,19 @@ impl PullRequestInbox {
         target::resolve(&self.shared.forges, target, &self.cwd, &links).await
     }
 
+    /// `pr` read at `now`, or why it couldn't be, as the session may be told.
+    pub(super) async fn read_detail(
+        &self,
+        pr: &PrId,
+        now: u64,
+    ) -> Result<Detailed, PullRequestError> {
+        let read = self.shared.read_detail(pr, now).await;
+        read.map_err(|error| match self.channel {
+            Some(_) => NotShared::of(&error, pr.clone()).into(),
+            None => refusal(error, &pr.repo.host),
+        })
+    }
+
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
@@ -389,11 +452,7 @@ impl PullRequestInbox {
         if let Some(Some(detail)) = known {
             return Ok(Watched::of(&detail, /*started*/ false));
         }
-        let detail = self
-            .shared
-            .read_detail(&pr, now)
-            .await
-            .map_err(|error| refusal(error, &pr.repo.host))?;
+        let detail = self.read_detail(&pr, now).await?.detail;
         let ended = matches!(detail.summary.state, PrState::Merged | PrState::Closed);
         let started = self.shared.update(|state| {
             let watching = self.watching(&state.sessions, &pr)?;
@@ -557,6 +616,8 @@ impl PullRequestInbox {
                     origin: link.origin,
                     watched: link.watch.is_some(),
                     last_read,
+                    comments_paused: link.watch.is_some()
+                        && snapshot.is_some_and(|read| read.viewer_unavailable()),
                     trouble: snapshot
                         .and_then(|snapshot| snapshot.trouble.as_ref())
                         .map(ToString::to_string),
@@ -650,9 +711,9 @@ impl Watched {
     }
 }
 
-/// Why a watch of a PR on `host` could not start, from why its baseline
-/// read has no detail.
-fn refusal(error: DetailError, host: &str) -> PullRequestError {
+/// Why a PR on `host` could not be read for a watch's baseline, or for
+/// whoever asked ([`super::PullRequests::read`]).
+pub(super) fn refusal(error: DetailError, host: &str) -> PullRequestError {
     match error {
         DetailError::Paused(budget) => PullRequestError::Budget {
             remaining: budget.remaining,
@@ -675,10 +736,10 @@ fn refusal(error: DetailError, host: &str) -> PullRequestError {
     }
 }
 
-/// `resets_at` (unix seconds) as a UTC time.
-fn reset_time(resets_at: &i64) -> String {
-    chrono::DateTime::from_timestamp(*resets_at, 0).map_or_else(
-        || format!("unix time {resets_at}"),
+/// `at` (unix seconds) as a UTC time.
+pub(super) fn utc(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(
+        || format!("unix time {at}"),
         |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),
     )
 }

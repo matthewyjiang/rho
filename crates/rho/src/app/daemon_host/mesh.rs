@@ -31,6 +31,8 @@
 
 mod join;
 mod linked;
+mod linked_bot;
+pub(super) use linked::limit_now;
 mod remove;
 pub(super) mod revoke;
 mod shared;

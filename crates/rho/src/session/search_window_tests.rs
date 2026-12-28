@@ -19,6 +19,8 @@ fn marked(text: &str, words: &[&str]) -> String {
 fn a_window_shows_the_first_match_with_byte_highlights() {
     let long_lead = format!("{} needle", "a".repeat(100));
     let clipped = format!("needle{}needle tail", "x".repeat(312));
+    let indented = format!("eve: x\n  matt: {} needle", "a".repeat(73));
+    let spaced = format!("a{}{} needle", " ".repeat(300), "b".repeat(79));
     let cases = [
         (
             "no match shows the start",
@@ -53,6 +55,30 @@ fn a_window_shows_the_first_match_with_byte_highlights() {
                 end: 107,
                 total_chars: 107,
                 text: long_lead[21..].into(),
+                highlights: vec![80..86],
+            },
+        ),
+        (
+            "the indent of the line it starts at stays",
+            indented.clone(),
+            marked(&indented, &["needle"]),
+            Window {
+                start: 7,
+                end: 95,
+                total_chars: 95,
+                text: indented[7..].into(),
+                highlights: vec![82..88],
+            },
+        ),
+        (
+            "other spaces before it don't push the match out",
+            spaced.clone(),
+            marked(&spaced, &["needle"]),
+            Window {
+                start: 301,
+                end: 387,
+                total_chars: 387,
+                text: spaced[301..].into(),
                 highlights: vec![80..86],
             },
         ),

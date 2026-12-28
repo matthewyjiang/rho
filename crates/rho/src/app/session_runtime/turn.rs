@@ -170,6 +170,7 @@ impl SessionRuntime {
             &self.built.session,
             BackgroundSources {
                 peer_sessions: self.build.host.peer_sessions.as_ref(),
+                lost_work: self.build.host.lost_work.as_ref(),
                 answers: self
                     .build
                     .host

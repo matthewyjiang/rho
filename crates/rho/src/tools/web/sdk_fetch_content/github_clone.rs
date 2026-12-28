@@ -5,7 +5,6 @@ use rho_sdk::{
     CapabilityRequest, ExecutableSelection, NetworkTarget, ProcessEnvironment, ProcessExecution,
     ProcessInvocation, ProcessOutputLimits,
 };
-use tokio::process::Command;
 
 use super::{authorize, capability_source, map_app_tool_error};
 use crate::tools::web::{fetch::github, storage::WebAccessStore};
@@ -35,13 +34,13 @@ impl GitHubClonePlan {
         requested: String,
         target: github::GitHubTarget,
         config: GitHubCloneConfig,
-    ) -> Self {
+    ) -> Result<Self, ToolError> {
         let network_url = github::clone_url(&target);
         // Keep each force-cloned target under its own directory so multi-URL
         // fetches with a shared response id cannot collide.
-        let local_path = config
-            .store
-            .root()
+        let local_path = std::path::absolute(config.store.root())
+            // Git runs in another folder, where a relative path isn't this one.
+            .map_err(|error| ToolError::new(ToolErrorKind::Execution, error.to_string()))?
             .join(std::process::id().to_string())
             .join("github")
             .join(&config.response_id)
@@ -54,14 +53,14 @@ impl GitHubClonePlan {
             config.max_output_bytes,
             config.process_environment.clone(),
         );
-        Self {
+        Ok(Self {
             requested,
             target,
             network_url,
             local_path,
             processes,
             store: config.store,
-        }
+        })
     }
 
     pub(super) fn requested(&self) -> &str {
@@ -145,7 +144,12 @@ fn process_plan(
     }
     commands
         .into_iter()
-        .map(|arguments| {
+        .map(|mut arguments| {
+            // A cloned repository's links aren't created on Windows, whatever
+            // the user's own Git settings say.
+            if cfg!(windows) {
+                arguments.splice(0..0, ["-c".into(), "core.symlinks=false".into()]);
+            }
             ProcessExecution::new(
                 working_directory,
                 ProcessInvocation::executable_from_path("git", arguments),
@@ -171,7 +175,7 @@ async fn run_process(
             "fetch_content received an unsupported process plan",
         ));
     };
-    let mut command = Command::new(executable);
+    let mut command = rho_tools::program_command(executable, execution);
     command
         .args(arguments)
         .current_dir(execution.working_directory())
@@ -198,3 +202,7 @@ async fn run_process(
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "github_clone_tests.rs"]
+mod tests;

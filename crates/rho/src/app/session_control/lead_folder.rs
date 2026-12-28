@@ -39,9 +39,16 @@ pub(super) enum Asked<'a> {
 }
 
 /// Where `params` asks its session to work, on `target`. Only a lead, on
-/// this machine and in no worktree, may leave `workspace` out.
+/// this machine and in no worktree, may leave `workspace` out, and only a
+/// lead on this machine takes `projects`.
 pub(super) fn asked<'a>(params: &'a NewParams, target: &Target) -> Result<Asked<'a>, ControlError> {
     let refused = |why: String| Err(ControlError::Invalid(why));
+    if !params.projects.is_empty() && !is_lead(params) {
+        return refused(format!("`projects` requires agent `{LEAD_AGENT_ID}`"));
+    }
+    if !params.projects.is_empty() && target.machine_name().is_some() {
+        return refused("`projects` can only attach directories on this machine".to_owned());
+    }
     if let Some(workspace) = &params.workspace {
         return Ok(Asked::Named(workspace));
     }
@@ -87,8 +94,8 @@ impl SessionControl {
         // A starter that runs outside the daemon, as a foreground `rho run`
         // does, has no job there to tell its agent, so the folder it names
         // is taken as meant.
-        let here = self
-            .jobs()
+        let here = Reached::Local(&self.daemon)
+            .jobs_of([starter.clone()])
             .await?
             .iter()
             .filter(|job| job.session.as_ref() == Some(starter))

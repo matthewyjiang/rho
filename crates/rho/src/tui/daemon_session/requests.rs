@@ -7,7 +7,10 @@ use anyhow::Context as _;
 
 use crate::{
     app::daemon_client,
-    tui::daemon_requests::{SettingsWords, SyncChange},
+    tui::{
+        daemon_requests::{DaemonRequests, SettingsWords, SyncChange},
+        missing_hooks::MissingHooksOf,
+    },
 };
 
 use super::{DaemonSession, Target, ToolSources, LOST, NOT_OPENED};
@@ -70,6 +73,27 @@ impl DaemonSession {
         tokio::spawn(async move { daemon_client::mark_seen(link.client(), session).await });
     }
 
+    /// Changes which tools of the MCP server `identity` the user says only
+    /// read.
+    pub(in crate::tui) fn mark_mcp_tools(
+        &self,
+        identity: String,
+        mark: crate::tui::mcp_marks::McpMark,
+    ) -> anyhow::Result<()> {
+        self.ensure_followed()?;
+        self.requests
+            .as_ref()
+            .expect("attached session has requests")
+            .mark_mcp_tools(identity, mark)
+    }
+
+    /// How many of those changes the open page shows before they are saved.
+    pub(in crate::tui) fn unsaved_marks(&self) -> usize {
+        self.requests
+            .as_ref()
+            .map_or(0, DaemonRequests::unsaved_marks)
+    }
+
     /// Request live inventory without waiting for the active turn.
     pub(in crate::tui) fn request_mcp(&self) -> anyhow::Result<()> {
         self.ensure_followed()?;
@@ -88,6 +112,14 @@ impl DaemonSession {
             .as_ref()
             .expect("attached session has requests")
             .reload_mcp()
+    }
+
+    /// Ask which hooks the session runs without, or would once it opens;
+    /// they arrive as `DaemonView::MissingHooks`.
+    pub(in crate::tui) fn read_missing_hooks(&self, of: MissingHooksOf) {
+        if let Some(requests) = &self.requests {
+            requests.read_missing_hooks(of);
+        }
     }
 
     /// Ask for a report on the session, which arrives as

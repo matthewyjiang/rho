@@ -145,7 +145,7 @@ impl Opener {
 }
 
 /// Result of `list`.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ListResult {
     pub(crate) sessions: Vec<SessionEntry>,
     /// Whether more sessions matched than `limit` let through.
@@ -156,14 +156,14 @@ pub(crate) struct ListResult {
 }
 
 /// A machine a list of every machine could not list.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ListFailure {
     pub(crate) machine: String,
     pub(crate) error: String,
 }
 
 /// One session, as `list` reports it.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SessionEntry {
     pub(crate) session: SessionId,
     pub(crate) workspace: PathBuf,
@@ -234,6 +234,11 @@ pub(crate) struct ReadParams {
     /// `next_start` to page on.
     #[serde(default)]
     pub(crate) start: usize,
+    /// The message to start at, instead of `start`: its id, or a few
+    /// characters it ends in.
+    /// Page on with `next_start` alone.
+    #[serde(default)]
+    pub(crate) from: Option<String>,
     /// How many characters to return: 4096 when absent, at most 64000.
     #[serde(default)]
     pub(crate) chars: Option<NonZeroUsize>,
@@ -242,7 +247,7 @@ pub(crate) struct ReadParams {
 /// Which characters of a transcript `read` returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
-    start: usize,
+    pub(super) start: usize,
     chars: usize,
 }
 
@@ -254,6 +259,11 @@ impl ReadParams {
                 "read window: limit {MAX_READ_CHARS} characters, asked {chars}"
             )));
         }
+        if self.from.is_some() && self.start > 0 {
+            return Err(ControlError::Invalid(
+                "a read takes `start` or `from`, not both".to_owned(),
+            ));
+        }
         Ok(Window {
             start: self.start,
             chars,
@@ -263,7 +273,7 @@ impl ReadParams {
 
 /// Result of `read`: characters `start..end` of the transcript's
 /// `total_chars`.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ReadResult {
     pub(crate) session: SessionId,
     pub(crate) text: String,
@@ -308,9 +318,11 @@ pub(crate) struct NewParams {
     /// its own.
     #[serde(default)]
     pub(crate) workspace: Option<PathBuf>,
-    /// The first prompt, which starts the session's first turn; for the agent
-    /// `lead`, name in it the repositories the lead may work in, by absolute
-    /// path.
+    /// For `lead` on this machine: the projects it may work in, absolute
+    /// paths to existing directories.
+    #[serde(default)]
+    pub(crate) projects: Vec<PathBuf>,
+    /// The first prompt, which starts the session's first turn.
     pub(crate) prompt: String,
     /// The agent the session runs as, by id, one of the workspace's; the
     /// default agent when absent. Only an agent of rho's runtime, which
@@ -322,8 +334,8 @@ pub(crate) struct NewParams {
     /// own agent, with its own tools, model and conversation, when `agent`
     /// is left out. Devin works on its own Devin Cloud VM. `claude-cli` also
     /// runs an `agent` that adds instructions to rho's, names no model of its
-    /// own, and lists only tools Claude Code or rho can give it there, such
-    /// as `lead`. `model` is then left out.
+    /// own, such as `lead`, without the tools it lists that it can't have
+    /// there. `model` is then left out.
     // A plain string in the schema, so that it holds nobody to the runtimes
     // this text names: text for models leaves Kiro out while it is a
     // preview, so no agent starts it unasked, and one told to use it still
@@ -345,24 +357,86 @@ pub(crate) struct NewParams {
     /// showed them; any the agent offers may be set here.
     #[serde(default)]
     pub(crate) options: BTreeMap<String, String>,
-    /// `true` to work in a new git worktree of the workspace's repository,
-    /// on a new branch, so the session's edits cannot collide with other
-    /// sessions' in that repository. The branch starts from `origin`'s
+    /// Work in a new git worktree on a new branch, so the session's edits
+    /// cannot collide with other sessions': `true` for one of the
+    /// workspace's repository, or, for a workspace in no repository that
+    /// holds several, a list of the ones to add a worktree of, by their
+    /// folders relative to it, such as `["api", "src/web"]`. The branch starts from `origin`'s
     /// default branch, fetched first, or from `HEAD` when there is no
     /// `origin`, the fetch fails or takes over 30 seconds, or
     /// `git.worktree_from_remote` is off. The daemon removes the worktree
     /// once it is clean, merged, not locked, and unused for a day, keeps the
     /// branch, and adds the worktree back if the session reopens; one with
-    /// unmerged work stays. For a `workspace` in no git repository that
-    /// holds some, as `<workspace>/<repo>` or `<workspace>/src/<repo>`: the
-    /// repositories to add a worktree of, by their folders relative to it,
-    /// such as `["api", "src/web"]`, all on one branch, under one folder the
-    /// session works in that holds each at the same place; `true` takes the
-    /// one it holds, and is refused with their names when it holds several.
+    /// unmerged work stays. The worktrees of repositories listed, each at
+    /// `<workspace>/<repo>` or `<workspace>/src/<repo>`, are all on one
+    /// branch, under one folder the session works in that holds each at the
+    /// same place; there `true` takes the one repository the workspace
+    /// holds, and is refused with their names when it holds several.
     /// Two checkouts of one repository are refused too: they would make the
     /// same branch.
     #[serde(default)]
     pub(crate) worktree: WorktreeAsk,
+}
+
+impl NewParams {
+    /// How the session runs, as an approval says it beside the workspace and
+    /// the prompt: `In a new git worktree of each of 2 repositories, as agent
+    /// "lead", with model "m": "api", "src/web"`. `None` when the call leaves
+    /// it all to the defaults. Two calls that differ in any of it read apart.
+    ///
+    /// The caller's words are quoted and escaped, so none passes for rho's.
+    /// The repositories come last and their number first, so a long list
+    /// that is cut hides neither how many there are nor the rest.
+    pub(super) fn setup(&self) -> Option<String> {
+        // Every field, so that a new one is named here too, or left out on
+        // purpose: the approval names these three already.
+        let Self {
+            machine: _,
+            workspace: _,
+            projects,
+            prompt: _,
+            agent,
+            runtime,
+            model,
+            options,
+            worktree,
+        } = self;
+        let worktree_of = match worktree {
+            WorktreeAsk::Wanted(false) => None,
+            WorktreeAsk::Wanted(true) => Some(
+                "in a new git worktree of the folder's repository, or of the one it holds"
+                    .to_owned(),
+            ),
+            WorktreeAsk::Repos(repos) if repos.len() == 1 => {
+                Some("in a new git worktree of one repository".to_owned())
+            }
+            WorktreeAsk::Repos(repos) => Some(format!(
+                "in a new git worktree of each of {} repositories",
+                repos.len()
+            )),
+        };
+        let parts: Vec<String> = [
+            worktree_of,
+            agent.as_ref().map(|agent| format!("as agent {agent:?}")),
+            runtime.map(|runtime| format!("on runtime {runtime}")),
+            model.as_ref().map(|model| format!("with model {model:?}")),
+            (!options.is_empty()).then(|| format!("with options {options:?}")),
+            (!projects.is_empty()).then(|| format!("with projects {projects:?}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let mut setup = parts.join(", ");
+        setup[..1].make_ascii_uppercase();
+        if let named @ [_, ..] = worktree.repos() {
+            let named: Vec<String> = named.iter().map(|repo| format!("{repo:?}")).collect();
+            setup.push_str(&format!(": {}", named.join(", ")));
+        }
+        Some(setup)
+    }
 }
 
 /// What `new`'s `worktree` asks for: a worktree or none, or a worktree of
@@ -399,7 +473,7 @@ impl WorktreeAsk {
 }
 
 /// Result of `new`: the session runs its first turn.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct NewResult {
     /// The session, qualified as `<machine>:<id>` on another machine.
     pub(crate) session: SessionId,
@@ -417,16 +491,37 @@ pub(crate) struct NewResult {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PromptParams {
     pub(crate) session: SessionId,
-    /// The prompt, which starts the session's next turn.
+    /// The prompt, which starts the session's next turn or joins its
+    /// running one.
     // NEXT_MAJOR(rho mcp serve): drop the `text` alias of `prompt` and `steer`'s `prompt`.
     #[serde(alias = "text")]
     pub(crate) prompt: String,
 }
 
-/// Result of `prompt`: the turn began.
-#[derive(Debug, Serialize, Deserialize)]
+/// Result of `prompt`: the session has the message.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct PromptResult {
     pub(crate) session: SessionId,
+    /// What the message did; absent in results of rho before a prompt could
+    /// join a turn, when each started one.
+    #[serde(default)]
+    pub(crate) turn: PromptedTurn,
+    /// Whether the joined turn waits for an answer or an approval, which
+    /// the message is not: the turn reads it after.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) waiting_for_input: bool,
+}
+
+/// What a `prompt` did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PromptedTurn {
+    /// It started the session's next turn.
+    #[default]
+    Started,
+    /// It joined the running turn, which reads it at its next model
+    /// request.
+    Joined,
 }
 
 /// Params of `steer`.
@@ -441,7 +536,7 @@ pub(crate) struct SteerParams {
 }
 
 /// Result of `steer`: the running turn took the input.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct SteerResult {
     pub(crate) id: SteerId,
     pub(crate) session: SessionId,
@@ -455,7 +550,7 @@ pub(crate) struct CancelParams {
 }
 
 /// Result of `cancel`: the turn in progress, if any, was asked to stop.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct CancelResult {
     pub(crate) session: SessionId,
 }
@@ -506,7 +601,7 @@ pub(crate) struct AnswerResult {
 /// is once the action ran, so whoever reads the result, a model or a card,
 /// can name the session without a `list`. Absent before the session's first
 /// title, and when looking it up failed.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct Titled<T> {
     #[serde(flatten)]
     pub(crate) result: T,
@@ -545,7 +640,7 @@ impl WaitParams {
 }
 
 /// Result of `wait`. A hub reads it back from a remote's `wait`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub(crate) struct WaitResult {
     pub(crate) session: SessionId,
     pub(crate) state: JobState,
@@ -584,7 +679,7 @@ pub(super) fn format_cursor(cursor: &Cursor) -> String {
     format!("{}:{}", cursor.stream, cursor.seq.0)
 }
 
-fn parse_cursor(text: &str) -> Result<Cursor, ControlError> {
+pub(super) fn parse_cursor(text: &str) -> Result<Cursor, ControlError> {
     let invalid = || ControlError::Invalid(format!("cursor {text:?} is not one `wait` returned"));
     let (stream, seq) = text.rsplit_once(':').ok_or_else(invalid)?;
     let seq = seq.parse().map_err(|_| invalid())?;

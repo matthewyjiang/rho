@@ -1,5 +1,66 @@
 # Changelog
 
+## [2.36.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.35.0...rho-agent-tools-v2.36.0) (2026-12-27)
+
+
+### Features
+
+* **bot:** let the bot run commands in a channel, in a sandbox ([#3178](https://github.com/matthewyjiang/rho/issues/3178)) ([21930a7](https://github.com/matthewyjiang/rho/commit/21930a719584c9d0bc11efd73e71ae27bddb083a))
+* **bot:** let the owner turn off approval for posts to a channel ([#3166](https://github.com/matthewyjiang/rho/issues/3166)) ([507bf37](https://github.com/matthewyjiang/rho/commit/507bf373b86e1583f282ebfe9dfb89973c2f4e68))
+* **sdk:** add `HostInputRefusal::Unattended`, for a question nobody is there to answer ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+* **tools:** run commands in an offline sandbox ([#3172](https://github.com/matthewyjiang/rho/issues/3172)) ([ec80d55](https://github.com/matthewyjiang/rho/commit/ec80d553194813724871256a95d07c01b534a83d))
+
+
+### Bug Fixes
+
+* **bot:** finish channel work in Auto when nobody is there ([#3175](https://github.com/matthewyjiang/rho/issues/3175)) ([8ed73ad](https://github.com/matthewyjiang/rho/commit/8ed73ad3d2cff66331b9f2352690fb8396b52039))
+* **tools:** keep a command's output when the runtime is too busy to read it ([#3182](https://github.com/matthewyjiang/rho/issues/3182)) ([7683371](https://github.com/matthewyjiang/rho/commit/7683371000a38ea68b38f2a828a2a5e7d5163e7a))
+
+## [2.35.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.34.0...rho-agent-tools-v2.35.0) (2026-12-26)
+
+
+### Features
+
+* **tools:** let a long command go on in the background instead of blocking the agent ([#3054](https://github.com/matthewyjiang/rho/issues/3054)) ([49f6c9a](https://github.com/matthewyjiang/rho/commit/49f6c9ab882755833a1b26df870a907a3f12bffb))
+
+
+### Bug Fixes
+
+* **grep:** report why a named file could not be searched ([#3087](https://github.com/matthewyjiang/rho/issues/3087)) ([71de2fc](https://github.com/matthewyjiang/rho/commit/71de2fcae920efcd44ba366912caa349f78866ab))
+* **sessions:** hold steers and joined prompts to the sender's permission mode ([#3079](https://github.com/matthewyjiang/rho/issues/3079)) ([9fc86a0](https://github.com/matthewyjiang/rho/commit/9fc86a0560d86f3c2d118bfbb0a2ea234249597a))
+
+
+### Performance Improvements
+
+* **daemon:** let a client count the time of running turns itself ([#3073](https://github.com/matthewyjiang/rho/issues/3073)) ([c534fd2](https://github.com/matthewyjiang/rho/commit/c534fd2bc85819d0252c1a2877a1ee0ee060b7d5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * rho-sdk bumped from 6.11.0 to 6.12.0
+
+## [2.34.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.33.0...rho-agent-tools-v2.34.0) (2026-12-25)
+
+
+### Features
+
+* **daemon:** say when something on a session's surfaces waits for the person ([#2828](https://github.com/matthewyjiang/rho/issues/2828)) ([3014cf4](https://github.com/matthewyjiang/rho/commit/3014cf4860d52567919ac9ded64931b1f9a598c3))
+* **providers:** add an opt-in AWS Bedrock provider for Claude models ([#2793](https://github.com/matthewyjiang/rho/issues/2793)) ([feeb242](https://github.com/matthewyjiang/rho/commit/feeb242aa5fd396217f7742de5aaba2d9dcddf5c))
+
+
+### Bug Fixes
+
+* **tools:** keep the end and exit code of long command output ([#2953](https://github.com/matthewyjiang/rho/issues/2953)) ([08edcc1](https://github.com/matthewyjiang/rho/commit/08edcc1d86fb0feb307835bf4fc42d8ef55eb4cf))
+* **tools:** say when rtk shortened a command's output ([#3013](https://github.com/matthewyjiang/rho/issues/3013)) ([0f82d4e](https://github.com/matthewyjiang/rho/commit/0f82d4e28b129764cc606587d44f7bc0f784d362))
+
+
+### Performance Improvements
+
+* **process:** start no fork for a program that is not installed ([#2955](https://github.com/matthewyjiang/rho/issues/2955)) ([869dfb6](https://github.com/matthewyjiang/rho/commit/869dfb6ec8ba02cdf588cbe0f623e3697254eb77))
+* **tools:** show only the changed lines after a file edit ([#2952](https://github.com/matthewyjiang/rho/issues/2952)) ([e08eed5](https://github.com/matthewyjiang/rho/commit/e08eed507d1fa974094dd7f009d7114c4631aed6))
+
 ## [2.33.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.32.0...rho-agent-tools-v2.33.0) (2026-12-25)
 
 

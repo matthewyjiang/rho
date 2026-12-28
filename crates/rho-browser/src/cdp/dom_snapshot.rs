@@ -1,6 +1,6 @@
 //! The `DOMSnapshot` domain.
 
-use super::{BackendNodeId, Command};
+use super::{BackendNodeId, Command, FrameId};
 use serde::{Deserialize, Serialize};
 
 /// `DOMSnapshot.captureSnapshot`: the nodes of every document the session
@@ -17,6 +17,20 @@ pub struct CaptureSnapshot {
 pub struct Snapshot {
     /// The outermost frame's document first, then those of the frames inside.
     pub documents: Vec<DocumentSnapshot>,
+    /// The strings that the documents name by index.
+    #[serde(default)]
+    pub strings: Vec<String>,
+}
+
+impl Snapshot {
+    /// The document that `frame` shows.
+    pub fn document(&self, frame: &FrameId) -> Option<&DocumentSnapshot> {
+        self.documents.iter().find(|document| {
+            let index = usize::try_from(document.frame_id).ok();
+            let id = index.and_then(|index| self.strings.get(index));
+            id.is_some_and(|id| id == frame.as_str())
+        })
+    }
 }
 
 impl Command for CaptureSnapshot {
@@ -27,6 +41,8 @@ impl Command for CaptureSnapshot {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSnapshot {
+    /// The index into [`Snapshot::strings`] of its frame's id; -1 for none.
+    pub frame_id: i64,
     pub nodes: NodeTreeSnapshot,
     pub layout: LayoutTreeSnapshot,
     /// How far the document is scrolled, in CSS pixels.

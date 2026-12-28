@@ -69,6 +69,14 @@ In that shell, `./rho daemon start`, `./rho daemon status`, and `./rho daemon st
 
 The sandbox hides your account's home, `/tmp`, `/run` (so D-Bus and the keyring), your environment variables, other processes, and every network but its own loopback. The rest of the system stays readable but read-only, including any files you keep outside your home. Only `$dir` is writable and kept, so delete it when you're done.
 
+The tests of the sandbox that commands run in (`crates/rho-tools/src/sandbox_tests.rs`) need Git, Perl and Python, and on Linux also bubblewrap and a systemd user session. Without them they print why and pass; with `CI` set they fail. Pull requests run them on Linux, and the macOS run ([macOS checks](#macos-checks)) on macOS.
+
+On Windows they are in `sandbox_windows_tests.rs`, and CI's Windows can't run that sandbox: there it lists them as ignored and checks only that no command runs without it. So a change to the sandbox, or a new version of `mxc-sdk`, needs them run on a Windows 11 PC, from an account that isn't an administrator's elevated shell:
+
+1. `cargo test --locked -p rho-agent-tools --lib sandbox -- --include-ignored --test-threads=1`. All must pass, none ignored. For a test program built elsewhere, set `RHO_HOME` to an empty folder and run it with the arguments from `sandbox` on.
+2. `cargo build --release --locked --bin rho`. Have a channel's bot run a command with that program, and cancel one that sleeps. Then have it run another that sleeps, and end `rho.exe` in Task Manager.
+3. After each, `.rho\sandbox` in your home folder has to be empty, and Task Manager must show no `powershell.exe` of the command.
+
 ## Local validation
 
 Use the fast workflow while editing. It always checks formatting and architecture, then checks one package without compiling every target:
@@ -91,7 +99,7 @@ Run the full workflow before opening or updating a pull request:
 python3 scripts/validate.py full
 ```
 
-The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes cap Cargo at 8 jobs. A lower `CARGO_BUILD_JOBS` value remains in effect. They also set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
+The full mode runs policy and script checks, Clippy for all targets and features, normal workspace tests, the docs TUI proof-plate PTY check against the `rho` binary those tests built, a `rho` check without dev-dependency features, documentation tests, and SDK feature and downstream checks. It stops at the first failure and prints per-step timings. Both modes set `RUST_MIN_STACK` to at least 16 MiB so rustc 1.92 does not overflow its 8 MiB compile-thread stack.
 
 Development and test profiles use reduced debug information to keep artifacts and link times smaller while retaining line-number backtraces. Set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2` when a debugging session needs full symbols.
 
@@ -113,7 +121,7 @@ python3 scripts/check_protocol_compat.py
 
 Pull requests that add methods, fields, or errors to different parts of the protocol merge cleanly in either order, with no regeneration, as long as each follows these rules. Two that add methods to the same part, such as two session methods, still meet at that part's end of the `protocol!` table, `Service`, and `ServiceCall`.
 
-- In `rho-protocol`'s `server*.rs` modules, `declared.rs`, and `crates/rho/src/app/daemon_host/mod.rs`, import `methods` items through the glob (`use crate::methods::*;`, `use rho_protocol::methods::*;`), not in a list: rustfmt rewraps a whole list to fit one new name. The crate root re-exports them one per line, in name order, in `root_methods.rs`.
+- In `rho-protocol`'s `server*.rs` modules, `declared.rs`, and `crates/rho/src/app/daemon_host/mod.rs`, import `methods` items through the glob (`use crate::methods::*;`, `use rho_protocol::methods::*;`), not in a list: rustfmt rewraps a whole list to fit one new name. The crate root re-exports them one per line, in name order, in `root_methods.rs`, except for a module whose public items all belong there, such as `forge`, which it re-exports whole.
 - A new error code takes an unused code from -32000 to -32099 at random, not the next one: pick it with `shuf -i 32000-32099 -n 1`, not by hand, and draw again if it is taken. It goes in at its name in `ErrorCode` and in the [error table](/protocol#errors). A test holds the order and the range and refuses retired codes. Two pull requests that draw the same code still merge cleanly, so the compiler refuses the second code only on the merged `main`; the rest of these rules make conflicts rare, not every clean merge a passing one.
 - Add to a sorted list, such as `NEEDS_ANSWER` in `declared.rs` or the open enums' cases in `schema_tests.rs`, at the item's place, not at the end; tests hold both in order. Write a dispatch test's requests with `numbered`, which numbers them, rather than writing request ids.
 - Leave `schema/protocol.json` as the example prints it. A test holds its layout as well as its content, so a merge of two pull requests that each regenerated it needs no regeneration.
@@ -256,30 +264,6 @@ reuses it. rho-a2ui 0.1.0 went out this way.
 4. Merge the release PR without other changes to the crate in between, so the
    tag and the published crate match.
 
-## Thermo-nuclear review workflow
-
-The repository includes `.rho/workflows/thermo-nuclear-review/` for a deep
-review of the current branch. It collects one bounded Git context pack, runs
-three read-only review lanes in parallel, then sends their structured findings
-to one worker that applies safe fixes. A final shepherd agent validates,
-commits, and pushes the fixes, opens the PR if none exists, and babysits it
-until it is approved with green CI and no unresolved review thread. It never
-merges, and it only acts on review requests from trusted repository members or
-verified review bots. If the selected scope has no changes, the workflow skips
-the review and fix agents and goes straight to babysitting the branch PR.
-
-```bash
-rho workflow validate .rho/workflows/thermo-nuclear-review/workflow.star
-rho workflow plan .rho/workflows/thermo-nuclear-review/workflow.star \
-  --input 'base="main"' \
-  --input 'scope="all"'
-```
-
-`base` must resolve exactly; an invalid explicit ref does not fall back to a
-different branch. `scope` accepts `all`, `committed`, or `uncommitted`. See
-`.rho/workflows/thermo-nuclear-review/README.md` for its graph, inputs, run
-commands, and context collector test.
-
 ## Test selection
 
 Before adding, expanding, reviewing, or deleting tests, follow the project skill
@@ -337,7 +321,7 @@ On Linux, the startup smoke test launches Rho with a 1 MiB main-thread stack, ma
 The native smoke test runs in the Linux and Windows workspace CI jobs on every pull request, and in the [macOS checks](#macos-checks):
 
 ```bash
-cargo test -p rho-coding-agent --test tui_pty_native --jobs 8
+cargo test -p rho-coding-agent --test tui_pty_native
 ```
 
 Windows uses [ConPTY](https://learn.microsoft.com/en-us/windows/console/createpseudoconsole), which requires Windows 10 version 1809 or later. This focused test does not replace the Unix scenario suite or prove every Windows terminal interaction.
@@ -355,7 +339,7 @@ cargo run -p rho-tui-pty --bin rho-pty-scenario -- --bin target/debug/rho --timi
 
 `--timing` records wait latency samples. For first-frame paint, compare the named `wait_for_text:rho` sample rather than mixed p50/p95/p99 across unrelated waits. Do not treat those milliseconds as a CI budget.
 
-Failure artifacts default to a temp directory (or `--artifacts <dir>`). Successful runs do not retain artifacts.
+Failure artifacts default to a temp directory (or `--artifacts <dir>`). Successful runs do not retain artifacts. `--shots <dir>` writes an SVG picture of the screen at the end of each phase, whether the scenario passes or not.
 
 ### Docs site
 
@@ -371,8 +355,8 @@ It needs Node 22.23.4 or newer. Pages are the markdown files under `docs/`, and 
 
 ### Regenerate the docs TUI proof plate
 
-Dark and light proof plates are captured from one matrix-mode PTY session (not
-hand-drawn), then rendered with two SVG palettes:
+Dark and light proof plates are captured from matrix-mode PTY sessions (not
+hand-drawn), the dark one in the `rho-blue` theme:
 
 - dark (README + site): `docs/assets/rho-ui-demo.svg` and `docs/public/assets/rho-ui-demo.svg`
 - light (site only): `docs/public/assets/rho-ui-demo-light.svg`
@@ -489,8 +473,8 @@ workspace's dependency graph (and some individual crates such as `hashbrown`,
 as SIGSEGV plus `RUST_MIN_STACK=16777216`, or as a query ICE (`active query
 job entry` / `DepNodeIndex` pack assert). `.cargo/config.toml` sets
 `RUST_MIN_STACK` to 16 MiB when the variable is unset. `validate.py` raises
-any smaller value to that floor and caps Cargo at 8 jobs. Override the job
-cap with `CARGO_BUILD_JOBS` or `cargo -j`.
+any smaller value to that floor. If the crashes come back, try a lower
+`CARGO_BUILD_JOBS`.
 
 When either MSRV changes, update the matching Cargo manifest, this section, and
 CI together. An MSRV increase must not ship as a patch release. On a stable

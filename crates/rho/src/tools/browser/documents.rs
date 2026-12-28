@@ -6,14 +6,21 @@
 //! viewport, when nothing of it is in there. Its element's line stays.
 //!
 //! Calls go out together, in rounds: the frames, where each is, and what
-//! each shows. A frame that fails or is slow costs only itself.
+//! each shows. A frame that fails or is slow costs only itself, or in a read of
+//! the viewport, also those that its session serves.
+//!
+//! For a read of the viewport, only what shows is asked for, see [`in_view`].
+//! The whole trees are read where that would not save time.
+
+mod in_view;
 
 use super::recipient::Site;
+use super::refs::Element;
 use super::snapshot::{Document, Filter, Inside, Rect, View};
 use super::tabs::{answer, execution, OpenTab};
 use crate::browser::VIEWPORT;
 use futures_util::future::join_all;
-use rho_browser::cdp::accessibility::{AxTree, GetFullAxTree};
+use rho_browser::cdp::accessibility::{AxNode, AxTree, GetFullAxTree};
 use rho_browser::cdp::dom_snapshot::CaptureSnapshot;
 use rho_browser::cdp::{BackendNodeId, FrameId};
 use rho_browser::frames::{DocumentId, Frame};
@@ -23,9 +30,11 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How long a frame has for each round of calls. The trees of 34 frames took 8
-/// ms together and one of 2,000 buttons 107, but one of 20,000 took 2.5 to 4.2
-/// s (chrome-headless-shell 158, Linux).
+/// How long a frame has for each round of calls. Those that read only what shows
+/// are one round, shared by the frames of a session, and reading the whole trees
+/// instead is another. The trees of 34 frames took 8 ms together and one of
+/// 2,000 buttons 107, but one of 20,000 took 2.5 to 4.2 s (chrome-headless-shell
+/// 158, Linux).
 pub(super) const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
 /// How many pixels of a frame must show, each way. Any limit from 2 to 18 told
@@ -229,12 +238,15 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
     // Each frame's place, by the frame around it.
     let inner = listed.frames.iter().filter_map(|frame| {
         let parent = around(frame.parent.as_ref()?)?;
-        Some((parent, &frame.document.frame, Some(frame)))
+        Some((parent, &frame.document.frame, Ok(frame)))
     });
-    let silent = listed
-        .silent
-        .iter()
-        .filter_map(|(id, parent)| Some((around(parent)?, id, None)));
+    let silent = listed.silent.iter().filter_map(|silent| {
+        let why = match &silent.crash {
+            Some(crash) => format!("{crash}; reload the page to bring it back"),
+            None => "it did not answer as it should".to_owned(),
+        };
+        Some((around(&silent.parent)?, &silent.frame, Err(why)))
+    });
     let script = &with_parent(PLACE);
     let page_origin = &answer(page.origin()).await.map_err(failed)?;
     let listed = &listed;
@@ -250,7 +262,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
             serde_json::from_value::<Place>(place).map_err(|error| error.to_string())
         };
         let site = async {
-            let frame = frame.ok_or("it did not answer as it should")?;
+            let frame = frame.clone()?;
             let path = listed.path(&frame.document).ok_or("it is gone")?;
             soon(Site::of(&path, page_origin)).await
         };
@@ -294,7 +306,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
             };
             let read = view.and_then(|view| {
                 let site = site.map_err(Inside::Unread)?;
-                let frame = frame.ok_or(Inside::LeftOut)?;
+                let frame = frame.clone().map_err(Inside::Unread)?;
                 Ok(Shown {
                     frame: frame.clone(),
                     view,
@@ -309,7 +321,7 @@ async fn layout(open: &OpenTab, filter: Filter) -> Result<Layout, ToolError> {
                     Inside::Document(shown.len() - 1)
                 }
                 Err(inside) => {
-                    if let (Some(frame), Inside::Unread(why)) = (frame, &inside) {
+                    if let (Ok(frame), Inside::Unread(why)) = (frame, &inside) {
                         unread.insert(frame.document.clone(), why.clone());
                     }
                     inside
@@ -340,9 +352,13 @@ pub(super) async fn count_frames(open: &OpenTab) -> Result<(usize, Missing), Too
     Ok((count, layout.missing))
 }
 
-/// The documents `open` shows, for a read with `filter`. The tab's refs follow
-/// its page.
-pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documents, ToolError> {
+/// The documents `open` shows, for a read with `filter`, with the element
+/// `start` in it if the page still has it. The tab's refs follow its page.
+pub(super) async fn gather(
+    open: &mut OpenTab,
+    filter: Filter,
+    start: Option<&Element>,
+) -> Result<Documents, ToolError> {
     let Layout {
         shown,
         mut unread,
@@ -350,52 +366,46 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
     } = layout(open, filter).await?;
     open.refs.follow(&shown[0].frame.document);
 
-    // Where processes are shared, a slow frame holds up what is asked after
-    // it, so the page and the boxes come first.
-    let page = &shown[0].frame;
-    let page_read = answer(async {
-        // Sent in this order, so the address is that of the page the tree is of.
-        let (tree, url, now) = tokio::join!(tree_of(page), open.url(), open.tab().page_frame());
-        let now = now.map_err(|error| error.to_string())?;
-        if now.document != page.document {
-            return Err("it navigated meanwhile. Read it again".to_owned());
-        }
-        Ok((tree.map_err(|error| error.to_string())?, url))
-    });
-    let mut sessions: Vec<&Frame> = Vec::new();
-    if filter != Filter::All {
-        for Shown { frame, .. } in &shown {
-            let id = frame.session().session_id();
-            if sessions.iter().all(|it| it.session().session_id() != id) {
-                sessions.push(frame);
-            }
+    // By session, the page's first, which serves the first of `shown`.
+    let mut sessions: Vec<Vec<usize>> = Vec::new();
+    let session = |index: usize| shown[index].frame.session().session_id();
+    for index in 0..shown.len() {
+        let known = |it: &&mut Vec<usize>| session(it[0]) == session(index);
+        match sessions.iter_mut().find(known) {
+            Some(indexes) => indexes.push(index),
+            None => sessions.push(vec![index]),
         }
     }
-    let boxes = join_all(
-        sessions
-            .iter()
-            .enumerate()
-            .map(|(index, frame)| async move {
-                let capture = CaptureSnapshot::default();
-                let snapshot = frame.session().call(&capture);
-                let snapshot = match index {
-                    0 => answer(snapshot).await,
-                    _ => soon(snapshot).await,
-                };
-                (frame.session().session_id().clone(), snapshot)
-            }),
-    );
-    let trees = join_all(shown[1..].iter().map(|shown| soon(tree_of(&shown.frame))));
-    let (page_read, boxes, trees) = tokio::join!(page_read, boxes, trees);
-    let boxes: HashMap<_, _> = boxes.into_iter().collect();
-    let (page_tree, url) = page_read.map_err(failed)?;
-    let trees: Vec<_> = std::iter::once(Ok(page_tree)).chain(trees).collect();
+    let page = &shown[0].frame;
+    // Sent after the page's tree, so the address is that of the page the tree is
+    // of.
+    let now = async { tokio::join!(open.url(), open.tab().page_frame()) };
+    // One limit for all of it, as what is asked after a slow answer waits too.
+    let page_read = answer(async {
+        let read = read_session(&shown, &sessions[0], filter, start, now);
+        let (trees, (url, now)) = read.await;
+        now.map(|now| (trees, url, now))
+    });
+    let others = join_all(sessions[1..].iter().map(|indexes| async {
+        let nothing = std::future::ready(());
+        read_session(&shown, indexes, filter, start, nothing)
+            .await
+            .0
+    }));
+    let (page_read, others) = tokio::join!(page_read, others);
+    let (page_trees, url, now) = page_read.map_err(failed)?;
+    if now.document != page.document {
+        return Err(failed("it navigated meanwhile. Read it again".to_owned()));
+    }
+    let trees = std::iter::once(page_trees).chain(others).flatten();
+    let mut trees: Vec<(usize, Tree)> = sessions.into_iter().flatten().zip(trees).collect();
+    trees.sort_by_key(|(index, _)| *index);
     // A frame that navigated meanwhile may have been read under the name of
     // the site it showed before.
     let still = answer(open.tab().frames(ANSWER_LIMIT)).await;
 
     let mut all: Vec<Document> = Vec::with_capacity(shown.len());
-    for (index, (shown, tree)) in shown.into_iter().zip(trees).enumerate() {
+    for (shown, (index, tree)) in shown.into_iter().zip(trees) {
         let id = shown.frame.document.clone();
         let read = tree.and_then(|tree| {
             if index > 0 {
@@ -404,20 +414,7 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
                     return Err("it changed meanwhile".to_owned());
                 }
             }
-            let view = match boxes.get(shown.frame.session().session_id()) {
-                None => None,
-                Some(Err(error)) => return Err(error.clone()),
-                Some(Ok(snapshot)) => {
-                    let root = tree.nodes.first().and_then(|node| node.backend_dom_node_id);
-                    let document = snapshot
-                        .documents
-                        .iter()
-                        .find(|it| it.nodes.backend_node_id.first().copied() == root)
-                        .ok_or("it changed meanwhile")?;
-                    Some(View::of(document, shown.view))
-                }
-            };
-            Ok((tree.nodes, view))
+            Ok(tree)
         });
         let (tree, view) = match (read, shown.owner) {
             (Ok(read), _) => read,
@@ -444,6 +441,104 @@ pub(super) async fn gather(open: &mut OpenTab, filter: Filter) -> Result<Documen
         unread,
         missing,
     })
+}
+
+/// A document's tree, and what the viewport shows of it, which a read of the
+/// whole document does not need; or why it could not be read.
+type Tree = Result<(Vec<AxNode>, Option<View>), String>;
+
+/// Reads the documents of `shown` at `indexes`, which one session serves, in
+/// that order. Also waits for `then`, which is sent once the parts in view were
+/// read, or for whole trees, after the first and before the others.
+async fn read_session<T>(
+    shown: &[Shown],
+    indexes: &[usize],
+    filter: Filter,
+    start: Option<&Element>,
+    then: impl std::future::Future<Output = T>,
+) -> (Vec<Tree>, T) {
+    let session = shown[indexes[0]].frame.session();
+    match filter {
+        Filter::Visible | Filter::Interactive => {}
+        Filter::All => return whole_trees(shown, indexes, filter, then).await,
+    }
+    let wanted: Vec<_> = indexes
+        .iter()
+        .map(|&index| {
+            let Shown { frame, view, .. } = &shown[index];
+            let start = start.filter(|it| it.document == frame.document);
+            in_view::Wanted {
+                frame: &frame.document.frame,
+                shown: *view,
+                start: start.map(|it| it.node),
+            }
+        })
+        .collect();
+    let trees = match within(indexes[0], in_view::read(session, &wanted)).await {
+        Ok(Some(parts)) => {
+            let parts = parts.into_iter();
+            parts.map(|it| Ok((it.tree, Some(it.view)))).collect()
+        }
+        Ok(None) => return whole_trees(shown, indexes, filter, then).await,
+        Err(why) => indexes.iter().map(|_| Err(why.clone())).collect(),
+    };
+    (trees, then.await)
+}
+
+/// The whole trees of the documents of `shown` at `indexes`, with what the
+/// viewport shows of each for a `filter` that needs it, and the answer to
+/// `then`.
+async fn whole_trees<T>(
+    shown: &[Shown],
+    indexes: &[usize],
+    filter: Filter,
+    then: impl std::future::Future<Output = T>,
+) -> (Vec<Tree>, T) {
+    let snapshot = async {
+        match filter {
+            Filter::Visible | Filter::Interactive => {
+                let session = shown[indexes[0]].frame.session();
+                let capture = CaptureSnapshot::default();
+                within(indexes[0], session.call(&capture)).await.map(Some)
+            }
+            Filter::All => Ok(None),
+        }
+    };
+    let tree = |&index: &usize| within(index, tree_of(&shown[index].frame));
+    // Sent in this order. A slow frame holds up what is asked after it, even
+    // once rho no longer waits for it, so the frames come last.
+    let (snapshot, first, then, others) = tokio::join!(
+        snapshot,
+        tree(&indexes[0]),
+        then,
+        join_all(indexes[1..].iter().map(tree))
+    );
+    let trees = std::iter::once(first).chain(others);
+    let views = indexes.iter().zip(trees).map(|(&index, tree)| {
+        let tree = tree?;
+        let Some(snapshot) = snapshot.as_ref().map_err(String::clone)? else {
+            return Ok((tree.nodes, None));
+        };
+        let root = tree.nodes.first().and_then(|node| node.backend_dom_node_id);
+        let mut documents = snapshot.documents.iter();
+        let document = documents
+            .find(|it| it.nodes.backend_node_id.first().copied() == root)
+            .ok_or("it changed meanwhile")?;
+        Ok((tree.nodes, Some(View::of(document, shown[index].view))))
+    });
+    (views.collect(), then)
+}
+
+/// `call`, about the document at `index`, or why it failed. The page, which is
+/// the first, has longer than a frame.
+async fn within<T, E: std::fmt::Display>(
+    index: usize,
+    call: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, String> {
+    match index {
+        0 => answer(call).await,
+        _ => soon(call).await,
+    }
 }
 
 async fn tree_of(frame: &Frame) -> Result<AxTree, CdpError> {

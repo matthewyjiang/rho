@@ -109,12 +109,9 @@ impl Agents {
     }
 
     fn program(&self, name: &str, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-
         std::fs::create_dir_all(&self.dir).unwrap();
         let path = self.dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        rho_tui_pty::write_program(&path, &format!("#!/bin/sh\n{body}\n"));
     }
 
     /// Waits until none of the processes the agents noted runs, and says how

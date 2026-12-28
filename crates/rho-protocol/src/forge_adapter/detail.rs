@@ -230,6 +230,10 @@ pub struct Thread {
     /// is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    /// Which version of the file `line` counts in. Absent when the forge
+    /// doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<ThreadSide>,
     pub state: ThreadState,
     /// Its comments, oldest first. When there are too many to give, the
     /// ones that start it and the newest.
@@ -238,6 +242,17 @@ pub struct Thread {
     #[serde(default, deserialize_with = "null_as_default")]
     #[schemars(with = "Option<u32>")]
     pub more_comments: u32,
+}
+
+/// A version of a file that a pull request changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ThreadSide {
+    /// The one before the pull request, which has the lines it removes.
+    Old,
+    /// The one the pull request makes.
+    New,
 }
 
 /// Where a thread is.

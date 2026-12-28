@@ -76,6 +76,7 @@ fn tool_storing_in(web_root: &std::path::Path) -> SdkFetchContent {
         rho_sdk::ProcessEnvironment::InheritAll.into(),
         WebAccessStore::with_root(web_root.to_path_buf()),
         Arc::new(crate::credential_store::AppCredentialStore),
+        Audience::Owner,
     )
 }
 
@@ -390,7 +391,11 @@ async fn force_clone_authorizes_exact_network_and_process_plan_before_execution(
         process.invocation().executable_selection(),
         ExecutableSelection::SearchPath
     );
-    let arguments = process.invocation().arguments();
+    let mut arguments = process.invocation().arguments();
+    if cfg!(windows) {
+        assert_eq!(arguments[..2], ["-c", "core.symlinks=false"]);
+        arguments = &arguments[2..];
+    }
     assert_eq!(arguments.len(), 5);
     assert_eq!(
         arguments[..4],
@@ -452,4 +457,23 @@ async fn local_target_is_revalidated_after_authorization() {
         panic!("changed path should fail revalidation");
     };
     assert_eq!(failure.kind(), ToolErrorKind::PolicyDenied);
+}
+
+// Covers: a channel's requests to GitHub signed in as the owner
+// Owner: fetch_content
+#[test]
+fn only_the_owner_reads_github_signed_in() {
+    let variables = [("GITHUB_TOKEN".to_owned(), "secret".to_owned())];
+    let environment = crate::session_environment::SessionEnvironment::new(
+        crate::session_environment::Ambient::Client(Arc::new(variables.into_iter().collect())),
+    );
+    let token = |audience| {
+        let root = tempfile::tempdir().unwrap();
+        let mut tool = tool_storing_in(root.path());
+        tool.credentials = environment.credentials();
+        tool.audience = audience;
+        tool.github_token()
+    };
+    assert_eq!(token(Audience::Owner).as_deref(), Some("secret"));
+    assert_eq!(token(Audience::Channel), None);
 }

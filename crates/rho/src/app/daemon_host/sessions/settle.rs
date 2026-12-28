@@ -109,6 +109,7 @@ impl LoadedSession {
     /// once it lets go.
     pub(super) fn hold_wake_under(&self, _turn: &TurnSlot) {
         self.wake_held.store(true, Ordering::Relaxed);
+        self.background.set_held(true);
     }
 
     /// Whether the session's results wait for its next turn (see
@@ -153,16 +154,18 @@ impl LoadedSession {
         self.wake_gave_up.store(false, Ordering::Relaxed);
         self.wake_held.store(false, Ordering::Relaxed);
         self.wake_held_for_prompt.store(false, Ordering::Relaxed);
+        self.background.set_held(false);
     }
 
     /// Whether the daemon or the session's host will start a turn for work
-    /// the session waits on.
+    /// the session waits on, or the daemon one for a queued message.
     fn wake_due(&self) -> bool {
-        !self.wake_given_up()
-            && self
-                .background
-                .awaited()
-                .is_some_and(|work| work.outstanding())
+        self.queue.runs_on()
+            || (!self.wake_given_up()
+                && self
+                    .background
+                    .awaited()
+                    .is_some_and(|work| work.outstanding()))
     }
 }
 

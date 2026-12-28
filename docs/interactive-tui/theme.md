@@ -39,6 +39,7 @@ These ship with Rho and work offline:
 | `nord` | Nord |
 | `one-half-dark` | One Half Dark |
 | `one-half-light` | One Half Light |
+| `rho-blue` | Rho Blue |
 
 Named themes paint Rho's own surface and RGB accents so light and dark schemes
 stay readable even when the host terminal uses the opposite mode.

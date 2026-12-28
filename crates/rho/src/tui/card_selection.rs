@@ -457,6 +457,27 @@ impl App {
         }
     }
 
+    /// Keeps the selection, and the card find opened, on theirs as a row is
+    /// inserted in the transcript `at`.
+    pub(super) fn row_inserted(&mut self, at: usize) {
+        let row = match self.input_ui.composer_mut() {
+            ComposerMode::Cards(CardSelection {
+                target:
+                    CardTarget::Tool(ToolCardTarget::Transcript(row))
+                    | CardTarget::Block { entry: row, .. },
+                ..
+            })
+            | ComposerMode::TranscriptSearch(TranscriptSearch {
+                opened: Some(ToolCardTarget::Transcript(row)),
+                ..
+            }) => row,
+            _ => return,
+        };
+        if *row >= at {
+            *row += 1;
+        }
+    }
+
     /// Moves the keyboard from the cards, if it is on them, to the message
     /// box.
     pub(super) fn leave_cards(&mut self) {
@@ -613,6 +634,7 @@ impl App {
             }
             Entry::User(_)
             | Entry::Assistant(_)
+            | Entry::Said(_)
             | Entry::Reasoning(_)
             | Entry::Notice(_)
             | Entry::Alert(_)

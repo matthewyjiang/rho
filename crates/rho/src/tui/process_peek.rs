@@ -106,6 +106,7 @@ impl ProcessPeekView {
                 chunks: Vec::new(),
                 exit_code: process.exit_code,
                 terminal_detail: None,
+                note: None,
             },
             elapsed_seconds: process.elapsed_seconds,
             quiet_seconds: process.quiet_seconds,

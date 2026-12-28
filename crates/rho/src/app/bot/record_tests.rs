@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use pretty_assertions::assert_eq;
 
 use super::{
-    Account, AccountId, ApplicationId, Ask, At, Channel, ChannelId, Discord, Level, MessageId,
-    Owner, Server, ServerId,
+    Account, AccountId, ApplicationId, Ask, At, Bot, BotFace, BotPlace, Channel, ChannelId,
+    Discord, Level, MessageId, Owner, Record, SavedTalk, Server, ServerId, Talk,
 };
 
 const CHANNEL: ChannelId = ChannelId(10);
@@ -43,6 +43,7 @@ fn set(bot: &mut Discord, account: AccountId, level: Level) {
 
 fn ask(message: u64, thread: Option<ChannelId>, asker: AccountId, level: Level) -> Ask {
     Ask {
+        live: None,
         message: MessageId(message),
         thread,
         asker,
@@ -73,7 +74,11 @@ fn an_ask_is_taken_with_the_lower_of_its_two_levels() {
     ] {
         let mut bot = bot();
         set(&mut bot, JOHN, then);
-        let waits = bot.notice(CHANNEL, &at(101, Option::None, JOHN));
+        let waits = bot.notice(
+            CHANNEL,
+            &at(101, /*thread*/ Option::None, JOHN),
+            /*live*/ Option::None,
+        );
         assert_eq!(waits, then > None);
         set(&mut bot, JOHN, now);
         let level = bot.next_ask(CHANNEL).map(|ask| ask.level);
@@ -89,14 +94,22 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
     let mut bot = bot();
     set(&mut bot, JOHN, Level::Ask);
     let thread = Some(ChannelId(11));
-    bot.notice(CHANNEL, &at(101, None, JOHN));
-    bot.notice(CHANNEL, &at(102, None, OWNER));
-    bot.notice(CHANNEL, &at(103, thread, JOHN));
+    bot.notice(CHANNEL, &at(101, /*thread*/ None, JOHN), /*live*/ None);
+    bot.notice(
+        CHANNEL,
+        &at(102, /*thread*/ None, OWNER),
+        /*live*/ None,
+    );
+    bot.notice(CHANNEL, &at(103, thread, JOHN), /*live*/ None);
     set(&mut bot, JOHN, Level::Work);
-    bot.notice(CHANNEL, &at(104, None, JOHN));
+    bot.notice(CHANNEL, &at(104, /*thread*/ None, JOHN), /*live*/ None);
     bot.noticed(CHANNEL, MessageId(105));
     // A channel nobody added has no one's asks.
-    assert!(!bot.notice(ChannelId(12), &at(106, None, OWNER)));
+    assert!(!bot.notice(
+        ChannelId(12),
+        &at(106, /*thread*/ None, OWNER),
+        /*live*/ None
+    ));
     let channel = &bot.channels[&CHANNEL];
     assert_eq!(channel.noticed, MessageId(105));
     assert_eq!(
@@ -107,4 +120,38 @@ fn each_asker_waits_once_in_each_place_where_he_first_asked() {
             ask(103, thread, JOHN, Level::Ask),
         ]
     );
+}
+
+// Covers: a subagent's session, which works in the folder of a talk, shown as
+// that talk with its replies hidden
+// Owner: pure unit
+#[test]
+fn only_its_own_session_is_a_talk() {
+    let mut discord = bot();
+    discord.channels.get_mut(&CHANNEL).unwrap().talk = Some(Talk {
+        session: "channel".to_owned(),
+        ..Default::default()
+    });
+    let mut pip = Bot::new("Pip".to_owned(), BotFace::default());
+    pip.chat = Some("chat".to_owned());
+    pip.discord = Some(discord);
+    let record = Record {
+        bot: Some(pip),
+        removal: None,
+    };
+    let talk = |channel: Option<&str>| {
+        let (bot, channel) = ("Pip".to_owned(), channel.map(str::to_owned));
+        Some(SavedTalk { bot, channel })
+    };
+    for (place, own, shown) in [
+        (BotPlace::Chat, "chat", talk(None)),
+        (
+            BotPlace::Channel(CHANNEL.0),
+            "channel",
+            talk(Some("agents")),
+        ),
+    ] {
+        assert_eq!(record.talk(own, place), shown);
+        assert_eq!(record.talk("subagent", place), None);
+    }
 }

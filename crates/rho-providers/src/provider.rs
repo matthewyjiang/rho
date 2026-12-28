@@ -392,6 +392,7 @@ impl std::error::Error for CatalogLookupModeParseError {}
 #[path = "provider_auth_kind.rs"]
 mod provider_auth_kind;
 
+pub(crate) use provider_auth_kind::AuthStanding;
 pub use provider_auth_kind::ProviderAuthKind;
 
 #[path = "provider_openai_compatible_api.rs"]
@@ -631,15 +632,12 @@ impl ProviderDescriptor {
 
     /// Auth mode used for unattended model discovery.
     ///
-    /// Prefers a mode whose credentials are present so a keyed custom host is
-    /// probed with its key instead of anonymously; falls back to the default.
+    /// The mode a new conversation runs on when nobody chose one, so the list
+    /// is that account's (see [`SelectionAuthContext::select`]).
+    ///
+    /// [`SelectionAuthContext::select`]: crate::model::catalog::SelectionAuthContext::select
     pub fn discovery_auth(self, store: &dyn crate::credentials::CredentialStore) -> AuthMode {
-        self.auth_modes()
-            .find(|mode| {
-                !matches!(mode.auth_kind, ProviderAuthKind::None)
-                    && crate::credentials::auth_has_credentials(store, mode.id).unwrap_or(false)
-            })
-            .unwrap_or_else(|| self.default_auth())
+        crate::model::catalog::list_auth(self, store)
     }
 
     /// Wire policy for Standard-dialect hosts when models.dev has no row.

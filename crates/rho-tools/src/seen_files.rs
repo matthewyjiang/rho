@@ -103,6 +103,13 @@ impl SeenFiles {
         memory.keep(path, version);
     }
 
+    /// Records that the agent was told all of `path`, which holds `contents`,
+    /// or nothing if it isn't there: it need not read it before a `write`.
+    /// `path` is as [`std::fs::canonicalize`] writes it.
+    pub fn told(&self, path: &Path, contents: &str) {
+        self.saw(path, FileVersion::of(contents.as_bytes()));
+    }
+
     /// Records the edits an edit tool made. An edit shows the agent only the
     /// text it matched, so a file that held something the agent had not seen
     /// still does afterwards, under its new name too.

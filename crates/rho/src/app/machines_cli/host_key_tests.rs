@@ -7,6 +7,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{HostKeys, KeyLine, Refused, Settings};
+use crate::executable::write_program;
 
 const SHOWN: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEIcKQvIW7kHhQZ3xLwRz8nNh0Q1mJvYk1mXl8q0a5d";
@@ -54,9 +55,7 @@ exit 255
             home = path.display(),
             revoked = SHOWN.replace('+', "\\+"),
         );
-        let program = path.join("ssh");
-        fs::write(&program, ssh).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&path.join("ssh"), &ssh);
         home
     }
 

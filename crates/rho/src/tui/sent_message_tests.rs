@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::{DiscordMessage, MessageOrigin, RhoNotice, SessionId};
+use rho_protocol::{BotAsker, BotChannelName, DiscordMessage, MessageOrigin, RhoNotice, SessionId};
 
 use super::{user_view, DaemonView};
 use crate::app::RESUME_NOTICE;
@@ -21,7 +21,7 @@ fn shown(view: DaemonView) -> Shown {
     match view {
         DaemonView::User(text) => Shown::User(text),
         DaemonView::Notice(text) => Shown::Notice(text),
-        DaemonView::Sent(card) => Shown::Card {
+        DaemonView::LineCard(card) => Shown::Card {
             title: card.title,
             subtitle: card.subtitle,
             body: card.body,
@@ -105,7 +105,47 @@ fn user_messages_show_who_wrote_them() {
             "(older messages left out)\nmatt (bot): it went\n  missing\njohn: @matt-rho which PR?"
                 .to_owned(),
     };
-    let cases = cases.into_iter().chain([(Some(discord), from_discord)]);
+    let place = BotChannelName::new("7", "agents");
+    let asker = BotAsker::new("3", "john", place);
+    let task = DiscordMessage::new("matt-rho", "Fix the reconnect.", /*bot*/ true);
+    let to_lead = MessageOrigin::discord(
+        "3",
+        "john",
+        "agents",
+        vec![task.clone()],
+        /*older_left_out*/ false,
+    );
+    let work = MessageOrigin::approved_work(asker, task);
+    let of_work = Shown::Card {
+        title: "john in #agents · Fix the reconnect.".to_owned(),
+        subtitle: Some("asked for by john on Discord (3), approved by you".to_owned()),
+        body: "matt-rho (bot): Fix the reconnect.".to_owned(),
+    };
+    let of_lead = Shown::Card {
+        title: "john in #agents · Fix the reconnect.".to_owned(),
+        subtitle: Some("asked for by john on Discord".to_owned()),
+        body: "matt-rho (bot): Fix the reconnect.".to_owned(),
+    };
+    let asked = DiscordMessage::new("robot", "@matt-rho is CI green?", /*bot*/ true);
+    let by_bot = MessageOrigin::discord(
+        "8",
+        "robot",
+        "agents",
+        vec![asked],
+        /*older_left_out*/ false,
+    );
+    let from_bot = Shown::Card {
+        title: "robot in #agents · @matt-rho is CI green?".to_owned(),
+        subtitle: Some("from robot on Discord (8)".to_owned()),
+        body: "robot (bot): @matt-rho is CI green?".to_owned(),
+    };
+    let discord = [
+        (Some(discord), from_discord),
+        (Some(by_bot), from_bot),
+        (Some(work), of_work),
+        (Some(to_lead), of_lead),
+    ];
+    let cases = cases.into_iter().chain(discord);
     for (origin, expected) in cases {
         assert_eq!(
             shown(user_view(text.to_owned(), origin.as_ref())),

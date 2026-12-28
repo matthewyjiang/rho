@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fmt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     str::FromStr,
     sync::{Arc, RwLock},
 };
@@ -15,8 +15,25 @@ use rho_sdk::{
     PolicyDecision, Workspace, WorkspacePolicy,
 };
 
+use crate::git::Reader;
+
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";
+
+/// Tells whether a session's person is away just now: what would wait for
+/// them is denied instead, never allowed. By default they never are.
+#[derive(Clone, Default)]
+pub(crate) struct Away(Option<Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl Away {
+    pub(crate) fn when(is_away: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(is_away)))
+    }
+
+    pub(crate) fn is_now(&self) -> bool {
+        self.0.as_ref().is_some_and(|is_away| is_away())
+    }
+}
 
 /// Lightweight permission mode that gates the model's most sensitive actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -697,13 +714,12 @@ fn git_status_check(path: &Path, args: &[&str]) -> bool {
     let Some(file_name) = path.file_name() else {
         return false;
     };
-    Command::new("git")
-        .args(args)
+    Reader::of_this_process(parent)
+        .names(args)
         .arg(file_name)
-        .current_dir(parent)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .as_std_mut()
         .status()
         .is_ok_and(|status| status.success())
 }

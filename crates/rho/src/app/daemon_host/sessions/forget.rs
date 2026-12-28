@@ -1,12 +1,12 @@
 //! What the daemon keeps of a session goes with the session.
 //!
 //! [`Sessions::forget_session`] is the one place that drops it, when the
-//! daemon deletes the session or drops one that saved nothing. A session
-//! deleted without the daemon, as `rho sessions rm` does, looks the same as
-//! one whose files are away for a while, so the check that finds nothing
-//! saved under it ([`Sessions::forget_deleted_sessions`]) drops only what is
-//! watched for it and hides its job, whose limit the session opens under
-//! should its files come back.
+//! daemon deletes the session, drops one that saved nothing, or clears one
+//! that was deleted without it, as by `rho sessions rm` (see [`super::clear`]).
+//! One whose files are away for a while must keep its job, whose limit it
+//! opens under should they come back. So the check that finds nothing saved
+//! under a session ([`Sessions::forget_deleted_sessions`]) drops only what is
+//! watched for it and hides its job.
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,17 +29,28 @@ impl Sessions {
     /// its job and the ended subagent runs under it, which tells the clients
     /// that follow the jobs, and what [`Self::forget_watched`] does.
     pub(super) fn forget_session(&self, id: &SessionId) {
-        self.jobs.forget_session(id);
-        self.forget_watched(id);
+        if let Err(error) = self.try_forget_session(id) {
+            tracing::error!(session = %id, %error, "could not clear what the daemon kept of a deleted session");
+        }
     }
 
-    /// Drops session `id`'s pull requests, triggers and ended background
-    /// work, and a T3 wake watcher's recorded wait.
-    fn forget_watched(&self, id: &SessionId) {
+    /// [`Self::forget_session`], for a caller that tries again when the
+    /// job's or the queue's file could not be cleared.
+    pub(super) fn try_forget_session(&self, id: &SessionId) -> std::io::Result<()> {
+        super::marks::lists_changed();
+        let watched = self.forget_watched(id);
+        self.jobs.forget_session(id).and(watched)
+    }
+
+    /// Drops session `id`'s pull requests, triggers, queued messages and
+    /// ended background work, and a T3 wake watcher's recorded wait.
+    /// Fails when the queue's file could not be deleted.
+    fn forget_watched(&self, id: &SessionId) -> std::io::Result<()> {
         WakeSignal::forget(&self.wakes, id.as_str());
         self.pull_requests.forget(id);
         self.triggers.forget(&session_to_wire(id.clone()));
         self.background_history.forget(id);
+        self.queues.forget(id)
     }
 
     /// Checks for sessions deleted without the daemon at once, which at the
@@ -50,6 +61,7 @@ impl Sessions {
     pub(in crate::app::daemon_host) async fn forget_deleted_sessions(&self) {
         loop {
             self.forget_deleted().await;
+            self.to_clear.notify_one();
             tokio::select! {
                 () = self.stopping.cancelled() => return,
                 () = tokio::time::sleep(WATCH_POLL) => {}
@@ -76,6 +88,7 @@ impl Sessions {
             .into_iter()
             .collect();
         watched.extend(self.sessions_of_triggers());
+        watched.extend(self.queues.sessions());
         let jobs = self.jobs.list().into_iter();
         let presence: HashMap<SessionId, Presence> = jobs
             .filter_map(|job| match job.subject {
@@ -132,7 +145,9 @@ impl Sessions {
                 tracing::info!(session = %id, "found the files of a session again");
             } else {
                 self.jobs.files_away(id);
-                self.forget_watched(id);
+                if let Err(error) = self.forget_watched(id) {
+                    tracing::warn!(session = %id, %error, "could not delete a deleted session's queue");
+                }
                 tracing::info!(session = %id, "nothing is saved under a session any more");
             }
         }

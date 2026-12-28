@@ -24,10 +24,11 @@ use super::{
     device_pair::host_name,
     pairing_codes::{CodeRefused, PairingCodeSet},
     redeem::{json_answer, no_store, Redeemer},
-    server::{refusal, Body},
+    server::refusal,
     tokens::unix_now,
 };
 use crate::app::{
+    http_connection::Body,
     http_guard::bearer_token,
     mesh::{
         identity,

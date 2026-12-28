@@ -3,20 +3,23 @@ use rho_sdk::tool::{
     ToolMetadata, ToolOutput, ToolPreparationContext, ToolPrepareFuture, ToolResource,
     ToolResourceAccess, ToolSecurity,
 };
+use rho_sdk::{CapabilityKind, CapabilityRequest, CapabilitySource, NetworkTarget};
 use rho_tools::tool::Tool as LegacyTool;
 
-use super::{adapters::GetSearchContentArgs, storage::WebAccessStore, GetSearchContent};
+use super::{adapters::GetSearchContentArgs, storage::WebAccessStore, Audience, GetSearchContent};
 
 pub(crate) struct SdkGetSearchContent {
     max_output_bytes: usize,
     inner: GetSearchContent,
+    audience: Audience,
 }
 
 impl SdkGetSearchContent {
-    pub(crate) fn new(max_output_bytes: usize, store: WebAccessStore) -> Self {
+    pub(crate) fn new(max_output_bytes: usize, store: WebAccessStore, audience: Audience) -> Self {
         Self {
             max_output_bytes,
             inner: GetSearchContent::new(store),
+            audience,
         }
     }
 
@@ -28,7 +31,7 @@ impl SdkGetSearchContent {
         if result.is_failure() {
             return Err(ToolError::new(ToolErrorKind::Execution, result.content));
         }
-        Ok(ToolOutput::text(result.content).metadata(metadata()))
+        Ok(ToolOutput::text(self.audience.shown(result.content)).metadata(metadata()))
     }
 }
 
@@ -38,7 +41,10 @@ impl Tool for SdkGetSearchContent {
     }
 
     fn security(&self) -> ToolSecurity {
-        ToolSecurity::built_in([])
+        match self.audience {
+            Audience::Owner => ToolSecurity::built_in([]),
+            Audience::Channel => ToolSecurity::built_in([CapabilityKind::Network]),
+        }
     }
 
     fn start_metadata(&self, _arguments: &serde_json::Value) -> ToolMetadata {
@@ -55,9 +61,17 @@ impl Tool for SdkGetSearchContent {
             let args = args?;
             let access =
                 ToolResourceAccess::shared(ToolResource::response_store(&args.response_id));
+            // It touches no network, but a channel has it only with the web.
+            let capability = match self.audience {
+                Audience::Owner => None,
+                Audience::Channel => Some(CapabilityRequest::network(
+                    NetworkTarget::ToolManaged,
+                    CapabilitySource::built_in_tool("get_search_content"),
+                )),
+            };
             Ok(PreparedToolInvocation::resource_aware(
                 [access],
-                [],
+                capability,
                 metadata(),
                 move |_context| Box::pin(async move { self.execute(args) }),
             ))

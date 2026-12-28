@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     compaction::CompactionConfig,
+    config::ConversationModel,
     model_identity::PromptModel,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
@@ -58,7 +59,8 @@ pub(crate) struct ConversationSwitch<'a> {
     pub(crate) previous_provider: Arc<dyn ModelProvider>,
     pub(crate) new_provider: Arc<dyn ModelProvider>,
     pub(crate) new_reasoning: ReasoningLevel,
-    pub(crate) auth: &'a str,
+    /// The model and auth it switches to, for the agents it starts.
+    pub(crate) running_on: &'a ConversationModel,
     pub(crate) compaction: CompactionConfig,
     pub(crate) context_window: Option<u64>,
     pub(crate) previous_context_window: Option<u64>,
@@ -129,11 +131,12 @@ pub(crate) fn apply_conversation_switch(switch: ConversationSwitch<'_>) -> Resul
 
     if let Some(manager) = switch.tools.subagents() {
         let identity = switch.new_provider.identity();
+        let ConversationModel {
+            auth, auth_origin, ..
+        } = switch.running_on;
         manager.update_selection(
-            &identity.provider,
-            &identity.model,
+            ConversationModel::new(identity.provider, identity.model, auth, *auth_origin),
             switch.new_reasoning,
-            switch.auth,
         );
     }
     Ok(())

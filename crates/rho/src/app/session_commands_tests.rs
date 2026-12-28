@@ -3,8 +3,8 @@ use rho_sdk::{model::ContentBlock, UserInput};
 use serde_json::json;
 
 use super::{
-    resolve, test_support::Fixture, BuiltInCommand, CommandScope, CommandSet, Hosting,
-    PromptCommand,
+    may_be_command, resolve, test_support::Fixture, BuiltInCommand, CommandScope, CommandSet,
+    Hosting, PromptCommand,
 };
 use crate::app::{session_runtime::AgentTask, workflow_cli::discover::WorkflowLaunch};
 
@@ -170,6 +170,16 @@ async fn resolve_routes_prompts_to_commands() {
             "skill picked as a slash command before a pasted body",
             "/$demo\nreview this\nand this",
             turn("/$demo\nreview this\nand this", &["demo"]),
+        ),
+        (
+            "prompt template with its argument on the next line",
+            "/prompt:review\nsrc/lib.rs",
+            turn("Review src/lib.rs carefully", &[]),
+        ),
+        (
+            "multiline text that starts with a path",
+            "/etc/hosts is wrong\nfix it",
+            turn("/etc/hosts is wrong\nfix it", &[]),
         ),
         (
             "other multiline commands stay prose",
@@ -375,4 +385,26 @@ async fn agent_model_override_requires_a_reference_and_explicit_task_delimiter()
             "{args}"
         );
     }
+}
+
+// Covers: what a caller that knows neither a session's files nor its tools
+// takes for a command: built-in ones, and names some session may define. A
+// miss hands `/compact` to a running turn as text, or keeps a message that
+// opens with a path from joining one.
+// Owner: session commands.
+#[test]
+fn a_prompt_may_be_a_command_by_its_first_word() {
+    let cases = [
+        ("/compact keep the notes", true),
+        ("/prompt:review src/lib.rs", true),
+        ("/$demo please", true),
+        ("/server:some/prompt", true),
+        ("/unknown", true),
+        ("/etc/hosts is wrong", false),
+        ("use tabs\n/compact", false),
+        ("use $demo", false),
+    ];
+    let read = cases.map(|(text, _)| (text, may_be_command(text)));
+
+    assert_eq!(read, cases);
 }

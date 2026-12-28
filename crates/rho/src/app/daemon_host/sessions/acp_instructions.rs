@@ -11,7 +11,8 @@
 //! whose instructions differ, because an AGENTS.md file or rho changed,
 //! sends them ahead of its prompt, which clients show as the person wrote
 //! it. One that takes no system prompt (Devin) gets them ahead of its first
-//! run's prompt instead, and later turns as Claude Code's do.
+//! run's prompt instead, and later turns as Claude Code's do. A command of
+//! the agent's carries none, so what it left out goes with the next message.
 //!
 //! An agent that compacts its own conversation keeps a summary of it, which
 //! may drop what a prompt told it. So once a turn sent instructions that
@@ -26,8 +27,8 @@ use std::path::Path;
 
 use crate::{
     app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions},
-    cli_runtime::after_compaction::AfterCompaction,
-    prompt::agent_session::ServedToolGuide,
+    cli_runtime::{after_compaction::AfterCompaction, PromptKind},
+    prompt::{agent_session::ServedToolGuide, UnreadInstructions},
 };
 
 /// The instructions the agent's session last got, kept in the session's
@@ -45,27 +46,32 @@ const COMPACTED_FILE: &str = "compacted";
 
 /// Gives `launch`, whose overrides are set, the session's instructions, for
 /// the session whose folder is `artifacts`, with how to use `served`, the
-/// tools of rho's the launch serves, if any. Returns what to keep once the
-/// turn shows the agent got them.
-#[must_use = "the instructions are kept only once the turn completes"]
+/// tools of rho's the launch serves, if any.
 pub(super) fn instruct(
     launch: &mut ExternalLaunch,
     artifacts: &Path,
     served: Option<&ServedToolGuide>,
-) -> Option<Unkept> {
+) -> Instructed {
     let home = crate::paths::home_dir();
     let SessionInstructions {
         text: instructions,
         resumed,
+        unread,
     } = launch.give_session_instructions(home.as_deref(), served);
+    for file in &unread {
+        tracing::warn!("{file}");
+    }
     let path = artifacts.join(INSTRUCTIONS_FILE);
     let in_prompt = artifacts.join(IN_PROMPT_FILE);
+    // A command leaves changed instructions for the next ordinary message.
+    let carries = launch.overrides_mut().prompt_kind == PromptKind::Message;
     let (sends, again) = match (resumed, launch.resumes()) {
         (ResumedInstructions::Refreshed, _) => (false, false),
         (ResumedInstructions::KeptFromStart, false) => (true, false),
         (ResumedInstructions::KeptFromStart, true) => {
             // A session that predates the file never got them.
-            let sends = !std::fs::read_to_string(&path).is_ok_and(|kept| kept == instructions);
+            let sends =
+                carries && !std::fs::read_to_string(&path).is_ok_and(|kept| kept == instructions);
             if sends {
                 launch.overrides_mut().preamble = Some(updated(&instructions));
                 write(&in_prompt, "");
@@ -79,7 +85,10 @@ pub(super) fn instruct(
         overrides.reread_after_compaction,
     )
     .map(|text| AfterCompaction::new(text, artifacts.join(COMPACTED_FILE)));
-    sends.then_some(Unkept { path, instructions })
+    Instructed {
+        unkept: sends.then_some(Unkept { path, instructions }),
+        unread,
+    }
 }
 
 /// Writes `text` to `path`, in the session's folder.
@@ -91,6 +100,16 @@ fn write(path: &Path, text: &str) {
             "could not note the instructions the agent's session got"
         );
     }
+}
+
+/// What [`instruct`] leaves its caller to do.
+#[must_use]
+pub(super) struct Instructed {
+    /// What to keep once the turn shows the agent got its instructions.
+    pub(super) unkept: Option<Unkept>,
+    /// The AGENTS.md files the instructions lack because they could not be
+    /// read, for the person.
+    pub(super) unread: Vec<UnreadInstructions>,
 }
 
 /// Instructions a run sent that the session's folder does not keep yet.

@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     app::pull_requests::checkout::CutShort,
-    git::{host_command as git_command, output_within, NoOutput},
+    git::{self, output_within, NoOutput},
 };
 
 mod clone;
@@ -143,7 +143,8 @@ async fn git_answer(
     environment: &ClientEnvironment,
     args: &[&str],
 ) -> Result<Option<String>, String> {
-    let output = match output_within(git_command(folder, environment).args(args), folder).await {
+    let mut git = git::Reader::of_client(folder, environment).names(args);
+    let output = match output_within(&mut git, folder).await {
         Ok(output) => output,
         Err(late @ NoOutput::Late) => return Err(late.message(folder)),
         Err(NoOutput::DidNotStart(_)) => return Ok(None),

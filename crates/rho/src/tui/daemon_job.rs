@@ -27,6 +27,17 @@ pub(super) fn child_run(job: &JobSummary) -> Option<SubagentAttachTarget> {
     }
 }
 
+/// Whether `job` runs the turns of a finished subagent's session that a
+/// client opened again: its parent hears nothing of them, and lists the
+/// subagent by its run.
+pub(super) fn is_reopened_subagent(job: &JobSummary) -> bool {
+    job.kind == JobKind::Session
+        && job
+            .child
+            .as_ref()
+            .is_some_and(|child| child.role == ChildRole::Delegated)
+}
+
 /// What `job` shows as: its live title, the newest; else a child's, kept
 /// once it ends; else its kind and the id a person names it by.
 pub(super) fn title(job: &JobSummary) -> String {
@@ -62,7 +73,8 @@ fn untitled(job: &JobSummary) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Waits {
     /// A person: its turn's request, or a question one of its subagents
-    /// asked it ([`JobSummary::waits_on_person`]).
+    /// asked it ([`JobSummary::waits_on_person`]), or something on its
+    /// surfaces.
     Person,
     /// Only sessions, which the daemon gave each of its open questions
     /// (`held_by`): the session that started it, or one a question was
@@ -72,7 +84,7 @@ pub(super) enum Waits {
 
 /// Who `job` waits on, if it waits on anyone to answer.
 pub(super) fn waits_on(job: &JobSummary) -> Option<Waits> {
-    if job.waits_on_person() {
+    if job.waits_on_person() || job.waiting.is_some() {
         Some(Waits::Person)
     } else if job
         .live

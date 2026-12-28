@@ -17,6 +17,7 @@ mod changelog;
 mod child_sessions;
 mod code_wrap;
 mod codemode_stream;
+mod command_during_turn;
 mod command_palette;
 mod compact;
 mod composer_unicode;
@@ -44,11 +45,15 @@ mod daemon_login;
 mod daemon_mcp;
 #[cfg(unix)]
 mod daemon_mcp_login;
+mod daemon_mcp_marks;
 mod daemon_mcp_owner;
 mod daemon_new_session_config;
 mod daemon_openapi_startup;
 mod daemon_options;
 mod daemon_prompt;
+mod daemon_queue;
+#[cfg(unix)]
+mod daemon_queue_stop;
 mod daemon_reports;
 mod daemon_restart;
 mod path_icons;
@@ -147,6 +152,8 @@ mod spend;
 mod startup;
 mod status_clicks;
 mod statusline;
+#[cfg(unix)]
+mod steer_after_reset;
 mod steering;
 mod streaming_controls;
 mod subagent_rail;
@@ -195,8 +202,8 @@ use background_agents::{
 use changelog::CHANGELOG_SCENARIO;
 use command_palette::{
     AGENT_COMMAND_UNSUGGESTED_SCENARIO, CREATE_AGENT_COMMAND_SCENARIO,
-    CREATE_AGENT_MISSING_TOOLS_SCENARIO, PROMPT_TEMPLATE_DURING_TURN_SCENARIO,
-    PROMPT_TEMPLATE_HOT_RELOAD_SCENARIO, TAB_COMPLETE_ENTER_BARE_COMMAND_SCENARIO,
+    CREATE_AGENT_MISSING_TOOLS_SCENARIO, PROMPT_TEMPLATE_HOT_RELOAD_SCENARIO,
+    TAB_COMPLETE_ENTER_BARE_COMMAND_SCENARIO,
 };
 use compact::{SUBMIT_DURING_COMPACT_STEPS, TYPE_DURING_COMPACT_STEPS};
 use config::{setup_auto_without_classifier, AUTO_PERMISSION_MODE_STARTUP_STEPS};
@@ -210,7 +217,7 @@ use first_run::{
 };
 #[cfg(unix)]
 use header_hints::HEADER_HINTS_SCENARIO;
-use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO};
+use hooks::{HOOKS_CONTRACT_SCENARIO, HOOK_FAILURE_SCENARIO, MISSING_HOOK_SCENARIO};
 use init_command::{INIT_COMMAND_SCENARIO, INIT_EXISTING_SCENARIO, INIT_PLAN_SCENARIO};
 use limits::LIMITS_OVERLAY_SCENARIO;
 use login::{
@@ -313,6 +320,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     STARTUP_PROMPT_STREAM_EXIT_SCENARIO,
     NO_SAVE_SESSION_SCENARIO,
     remember::REMEMBER_SCENARIO,
+    remember::REFUSED_SCENARIO,
     #[cfg(unix)]
     REASONING_OUTPUT_RETROACTIVE_SCENARIO,
     ZEN_TOOL_RUN_SUMMARY_SCENARIO,
@@ -422,10 +430,13 @@ const ALL_SCENARIOS: &[Scenario] = &[
     surface::RESET,
     surface::ZEN,
     surface::BOARD,
+    surface::NEXT_WAITING,
     #[cfg(unix)]
     surface_unsent::SCENARIO,
     surface::SENT_CHOICE,
+    surface::SEARCH,
     questionnaire::QUESTIONNAIRE_SCENARIO,
+    questionnaire::PROMPT_SCROLL,
     questionnaire::QUESTIONNAIRE_CLICK_SCENARIO,
     questionnaire::APPROVAL_CLICK_SCENARIO,
     #[cfg(unix)]
@@ -520,6 +531,8 @@ const ALL_SCENARIOS: &[Scenario] = &[
     CANCELLED_STEER_KEEPS_ATTACHMENTS_SCENARIO,
     STEER_DELIVERED_MARKER_SCENARIO,
     CANCEL_KEEPS_DELIVERED_STEER_SCENARIO,
+    #[cfg(unix)]
+    steer_after_reset::SCENARIO,
     RETRACT_STEERING_DURING_TOOL_SCENARIO,
     QUEUE_FOLLOW_UP_DURING_TURN_SCENARIO,
     code_wrap::CODE_WRAP_GRAPHEME_SCENARIO,
@@ -551,7 +564,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     TAB_COMPLETE_ENTER_BARE_COMMAND_SCENARIO,
     AGENT_COMMAND_UNSUGGESTED_SCENARIO,
     PROMPT_TEMPLATE_HOT_RELOAD_SCENARIO,
-    PROMPT_TEMPLATE_DURING_TURN_SCENARIO,
+    command_during_turn::SCENARIO,
     FILE_PATH_AUTOCOMPLETE_SCENARIO,
     SHELL_TAB_COMPLETION_SCENARIO,
     MERMAID_FLOWCHART_RESIZE_SCENARIO,
@@ -575,6 +588,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     copy_output::COPY_OUTPUT_SCENARIO,
     HOOKS_CONTRACT_SCENARIO,
     HOOK_FAILURE_SCENARIO,
+    MISSING_HOOK_SCENARIO,
     MCP_INVENTORY_SCENARIO,
     MCP_RELOAD_SCENARIO,
     mcp_composer::MCP_COMPOSER_SCENARIO,
@@ -616,6 +630,7 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_login::SCENARIO,
     #[cfg(unix)]
     daemon_mcp_login::SCENARIO,
+    daemon_mcp_marks::SCENARIO,
     #[cfg(unix)]
     daemon_reports::SCENARIO,
     #[cfg(unix)]
@@ -632,6 +647,9 @@ const ALL_SCENARIOS: &[Scenario] = &[
     daemon_switch::SCENARIO,
     #[cfg(unix)]
     daemon_leave::SCENARIO,
+    daemon_queue::SCENARIO,
+    #[cfg(unix)]
+    daemon_queue_stop::SCENARIO,
     #[cfg(unix)]
     daemon_lazy_session::SCENARIO,
     daemon_new_session_config::SCENARIO,

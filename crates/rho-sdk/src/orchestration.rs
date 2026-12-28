@@ -55,7 +55,7 @@ use provider_cancellation::{
 use provider_request::{request_valid_response, ProviderRequestScope, RequestFailure};
 use run_hooks::RunHooks;
 pub(in crate::orchestration) use steering_control::{
-    accept_command as accept_non_tool_command, accepting_commands,
+    accept_command as accept_non_tool_command, accept_until_staged, accepting_commands,
     apply_staged as apply_staged_steering, apply_taken as apply_taken_steering, drain_commands,
     handle_outcome as handle_steering_outcome,
 };
@@ -207,11 +207,12 @@ async fn execute_turn_loop(
         let terminal_call = sync_turn
             .take()
             .and_then(|index| boundary_input::terminal_call(&history, index));
-        let request_scope = ProviderRequestScope {
+        let mut request_scope = ProviderRequestScope {
             runtime: &runtime,
             session_id: core.id(),
             run_id: &run_id,
             step_index: step,
+            may_end_empty: false,
         };
         // Completion input and running async calls stay verbatim through
         // automatic compaction and overflow recovery. Everything after the
@@ -292,6 +293,7 @@ async fn execute_turn_loop(
                         Err(error) => return control.terminate(core, history, error).await,
                     }
                 }
+                Ok(Collected::MayEnd) => request_scope.may_end_empty = true,
                 Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
@@ -446,15 +448,20 @@ async fn execute_turn_loop(
             })
             .collect::<Vec<_>>();
         let model_stop_reason = capture.stop_reason();
-        let (reasoning_summary, provider_context) = capture.take_assistant_context();
-        let assistant = AssistantMessage {
-            content,
-            provenance: Some(runtime.provider.identity()),
-            reasoning_summary,
-            provider_context,
-        };
-        history.push(Message::assistant(assistant));
-        core.append_context_estimate(history.last().expect("assistant was appended"));
+        // Only where the host let the run end so. Providers reject a message
+        // without content, so history has none.
+        let ended_empty = content.is_empty();
+        if !ended_empty {
+            let (reasoning_summary, provider_context) = capture.take_assistant_context();
+            let assistant = AssistantMessage {
+                content,
+                provenance: Some(runtime.provider.identity()),
+                reasoning_summary,
+                provider_context,
+            };
+            history.push(Message::assistant(assistant));
+            core.append_context_estimate(history.last().expect("assistant was appended"));
+        }
         if let Err(error) = checkpoints.save(&core, &runtime, &history).await {
             history.extend(
                 tool_calls.iter().map(|call| {
@@ -571,38 +578,30 @@ async fn execute_turn_loop(
         }
 
         // Leave notices with the host if there is no provider step to consume them.
-        // The host may hold this checkpoint open while background work the turn
-        // waits for still runs, so steering is accepted meanwhile, and a steer it
-        // accepted takes one more step rather than being dropped.
         if step < runtime.max_steps.get() {
             let input_start = history.len();
-            let checkpoint = boundary_input::collect(
+            let collected = boundary_input::collect_before_completion(
                 &runtime,
                 &core,
                 &run_id,
-                crate::InputBoundary::BeforeCompletion,
                 &mut history,
-                &cancellation,
-                &events,
+                &mut control,
             );
-            match accepting_commands(control.commands, control.steering, checkpoint).await {
+            match collected.await {
                 Ok(Collected::Applied) => {
                     preserve_from = Some(input_start);
                     continue;
                 }
-                Ok(Collected::Empty | Collected::FinishAfterTool(_)) => {
-                    // A steer that arrived with the reply applies too.
-                    drain_commands(control.commands, control.steering);
-                    if control.steering.has_staged() {
-                        continue;
-                    }
-                }
+                Ok(Collected::Empty | Collected::FinishAfterTool(_) | Collected::MayEnd) => {}
                 Err(error) => {
                     return control.terminate(core, history, error).await;
                 }
             }
         }
-        let content = final_assistant_content(&history);
+        let content = match ended_empty {
+            true => Vec::new(),
+            false => final_assistant_content(&history),
+        };
         return terminal::complete(
             &core,
             history,

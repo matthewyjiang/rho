@@ -24,6 +24,7 @@ fn child(session: &str, parent: &str, parent_workspace: &str, updated_at: u64) -
         title: None,
         state: None,
         updated_at,
+        job: None,
         detached_since: None,
     }
 }
@@ -139,5 +140,40 @@ fn a_holders_remote_child_is_listed_under_its_holder() {
     assert_eq!(
         reloaded.listed(Some(Path::new("/home/matt/rho"))),
         (vec![summary("worker", "lead", 100)], Vec::new())
+    );
+}
+
+// Covers: an approval on another machine must not land in this machine's
+// state file, nor reappear when an old job leaves the other machine's list.
+// Owner: the starting daemon's remote child record.
+#[test]
+fn a_restart_retains_only_the_visible_childs_basic_job() {
+    let state = tempfile::tempdir().unwrap();
+    let children = RemoteChildren::load(state.path());
+    let here = DaemonId::new("6f1c2a9e-4d0b-4b8e-9a51-0c77e3a2b41d").unwrap();
+    children.started(child("worker", "lead", "/project", 1));
+    let job = serde_json::from_value(json!({
+        "id":"job", "kind":"session", "session":"worker", "workspace":"/work",
+        "parent_address":{"machine":here,"session":"lead"},
+        "created_at":1, "updated_at":2, "state":"waiting_for_input",
+        "title":"reviews", "agent":"worker", "engine":"rho",
+        "error":"private command"
+    }))
+    .unwrap();
+    assert!(children.refresh(&mut children.lock(), &here, &mac(), &[job]));
+    children.save();
+    let reloaded = RemoteChildren::load(state.path());
+    let rows = reloaded.listed(/*cwd*/ None).0;
+    let saved = rows[0].job.as_ref().unwrap();
+    assert_eq!(
+        (saved.agent.as_deref(), saved.state, saved.error.as_ref()),
+        (Some("worker"), JobState::WaitingForInput, None)
+    );
+    assert!(children.refresh(&mut children.lock(), &here, &mac(), &[]));
+    children.save();
+    let rows = RemoteChildren::load(state.path()).listed(/*cwd*/ None).0;
+    assert_eq!(
+        (rows[0].title.as_deref(), rows[0].job.as_ref()),
+        (Some("reviews"), None)
     );
 }

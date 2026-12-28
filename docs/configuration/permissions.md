@@ -26,6 +26,8 @@ On Windows, the file tools refuse a network path, such as `\\server\share\notes.
 
 *Session control* is acting on another agent session: starting it, prompting it, steering its turn, or cancelling it. Its approval names the action, the session, the text it would send, and the session's workspace. Allowing it for the session covers only that same request again. Watching another session needs no approval in any mode.
 
+Permission modes hold Rho's own tools. The tools of MCP servers and OpenAPI sources run in every mode: see [What holds these tools](/integrations/mcp#what-holds-these-tools).
+
 The status line shows **Bypass** in warning style. The other modes appear dim.
 
 ## Plan → execute handoff {#plan-execute-handoff}
@@ -42,7 +44,7 @@ Auto uses the Allow edits gate. A classifier model reviews what that gate does n
 
 The classifier has two stages. A fast low-reasoning screen answers `allow` or `escalate` without explaining itself. Only an escalation pays for a second review at the configured classifier reasoning level. The review picks one fixed option: allow, or deny because the action was not requested, expands scope, could destroy or expose data, or has unclear intent. The stages share a transcript cache breakpoint, so raising that reasoning keeps the screen cheap and skips a message-cache hit on the review.
 
-A denial returns a tool error with the chosen option's fixed reason, so the classifier model cannot pass its own text to the agent, and the run continues. After three consecutive denials, or twenty total, Rho opens the human approval prompt in the TUI, or fails closed in a headless run. A human decision clears both counts.
+A denial returns a tool error with the chosen option's fixed reason, so the classifier model cannot pass its own text to the agent, and the run continues. After three consecutive denials, or twenty total, Rho opens the human approval prompt in the TUI, or fails closed in a headless run. [Work the bot started](/bot#work) is denied the step instead, and ends if it keeps asking. A human decision clears both counts.
 
 Auto needs a classifier model. Rho does not pick one. Interactive startup opens the picker when none is set; in `/config`, set **Permission classifier model** first. Headless `rho run` fails at startup without one. Escaping the startup picker falls back to Supervised.
 

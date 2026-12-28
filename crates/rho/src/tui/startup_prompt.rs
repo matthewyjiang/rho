@@ -26,8 +26,7 @@ impl App {
         let Some(prompt) = self.info.session.startup_prompt.take() else {
             return Ok(false);
         };
-        self.drafts.aside = Some(self.message_box());
-        self.clear_message_box();
+        self.set_message_box_aside();
         self.input_ui.set_text(prompt);
         self.input_ui.set_cursor(self.input_ui.char_len());
         self.submit(terminal).await?;

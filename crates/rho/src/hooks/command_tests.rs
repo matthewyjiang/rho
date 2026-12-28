@@ -34,10 +34,7 @@ fn hook_running(script: &str, timeout: &str, env: &[&str], home: &TempDir) -> Ho
         ),
     )
     .unwrap();
-    HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted)
-        .unwrap()
-        .hooks()[0]
-        .clone()
+    HookCatalog::discover(Some(home.path()), None, ProjectTrust::Untrusted).hooks()[0].clone()
 }
 
 async fn run(hook: &HookDefinition, event: &str) -> Result<HookRunOutput, HookRunError> {
@@ -212,6 +209,7 @@ fn a_handler_gets_exactly_its_sessions_base_set_and_allowlist() {
         // As the client spelled it, relative to its own directory.
         ("RHO_HOME", "rho-dev"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_DAEMON_RUNTIME_DIR", "/run/daemon"),
     ]);
 
     let command = build_command(&hook, &session, Some(Path::new("/srv/rho")));
@@ -226,6 +224,7 @@ fn a_handler_gets_exactly_its_sessions_base_set_and_allowlist() {
         ("HOME", "/home/client"),
         ("RHO_HOME", "/srv/rho"),
         ("XDG_RUNTIME_DIR", "/run/user/client"),
+        ("RHO_DAEMON_RUNTIME_DIR", "/run/daemon"),
         ("MY_HOOK_TOKEN", "token"),
         (crate::hooks::IN_HOOK_ENV, "1"),
     ]

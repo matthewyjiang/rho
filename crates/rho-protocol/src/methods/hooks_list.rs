@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ClientEnvironment, HookContract};
+use super::{ClientEnvironment, HookContract, MissingHook};
 
 /// List the hooks files a session would load and the hooks they define,
 /// without loading a session or running a hook: the user's
@@ -86,6 +86,10 @@ pub struct HooksFile {
     /// `untrusted` from `status`, so both say it until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust: Option<HooksProjectTrust>,
+    /// The entries of a `loaded` file that do not run because something in
+    /// them is wrong, in file order; `hooks` lists the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<MissingHook>,
 }
 
 impl HooksFile {
@@ -102,7 +106,13 @@ impl HooksFile {
             status,
             hooks,
             trust: None,
+            missing: Vec::new(),
         }
+    }
+
+    /// This file, with the entries that do not run.
+    pub fn with_missing(self, missing: Vec<MissingHook>) -> Self {
+        Self { missing, ..self }
     }
 
     /// This file, a project's, loaded under `trust`.
@@ -156,23 +166,26 @@ pub enum HooksFileScope {
 pub enum HooksFileStatus {
     /// No file is there.
     Absent,
-    /// A session loads it and runs its hooks.
+    /// A session loads it and runs its hooks, but for those in
+    /// [`HooksFile::missing`].
     Loaded,
     /// It parses and would load, but the file at `by` is `invalid`, so a
-    /// session runs no hooks at all, this file's included.
+    /// session runs no hooks at all, this file's included. Only a daemon of
+    /// an earlier minor sends it.
+    ///
+    /// NEXT_MAJOR(rho-protocol): remove HooksFileStatus::Disabled, which no daemon sends since one wrong hooks file stopped switching off the other.
     Disabled { by: PathBuf },
     /// The project's file, which a session skips because the client does
     /// not trust the project; `error` says why it could not be read or
-    /// parsed, when it could not, without the path [`HooksFile::path`]
-    /// gives.
+    /// parsed, or else what is wrong in its first wrong entry, without the
+    /// path [`HooksFile::path`] gives.
     Untrusted {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
     /// A file a session would load could not be read or parsed; `error`
-    /// says why, without the path [`HooksFile::path`] gives. A session then
-    /// runs no hooks at all: the other file, if it would load, is
-    /// `disabled`.
+    /// says why, without the path [`HooksFile::path`] gives. A session runs
+    /// none of its hooks.
     Invalid { error: String },
     /// A value a newer daemon sends that this crate does not know; daemons
     /// never send it.

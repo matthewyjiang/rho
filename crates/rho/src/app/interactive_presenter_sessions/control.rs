@@ -22,6 +22,7 @@ use crate::app::session_control::{
 use crate::paths::dir_name;
 use crate::presentation::label::plural;
 use crate::presentation::tool_output::strip_escapes;
+use crate::tools::sessions::listed;
 
 fn verb(action: Action) -> Verb {
     match action {
@@ -147,7 +148,7 @@ pub(super) fn finished_card(action: Action, arguments: &Value, content: &str) ->
         Some((name, titled.result))
     }
     Some(match action {
-        Action::List => list_card(card, result(content)?, arguments),
+        Action::List => list_card(card, listed(content)?, arguments),
         Action::New => {
             let started: NewResult = result(content)?;
             let mut card = new_card(arguments, status);
@@ -398,7 +399,14 @@ fn push_input(card: &mut ToolCard, body: &mut Vec<String>, input: &InputRequest)
             )
         }
         Ask::Approval(ask) if ask.reason.is_empty() => "waits for a person to approve".to_owned(),
-        Ask::Approval(ask) => format!("waits for a person to approve: {}", ask.reason),
+        Ask::Approval(ask) => {
+            let reason = strip_escapes(&ask.reason);
+            let first = reason.lines().next().unwrap_or_default();
+            format!(
+                "waits for a person to approve: {}",
+                super::truncate(first, 160)
+            )
+        }
         Ask::PlanApproval(_) => "waits for a person to approve its plan".to_owned(),
         Ask::Secret(ask) => format!(
             "waits for a person to give {} for MCP server {}",

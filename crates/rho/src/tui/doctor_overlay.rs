@@ -147,6 +147,9 @@ impl App {
             clipboard: &clipboard,
             mcp,
             plugins_report: &plugins.report,
+            permission_classifier: config
+                .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+                .and_then(crate::config::InternalAgentModelConfig::rho),
             permission_screen: config
                 .internal_agent_model(crate::permission_classifier::DECISION_SCREEN_ID),
             rtk_enabled: config.rtk,
@@ -219,7 +222,7 @@ impl App {
     /// servers. Returns whether an overlay took them.
     pub(super) fn apply_doctor_mcp(
         &mut self,
-        inventory: Result<&rho_protocol::SessionMcpInventory, &str>,
+        inventory: Result<&rho_protocol::SessionMcpInventoryAnswer, &str>,
     ) -> bool {
         let Some(overlay) = self.doctor_overlay_mut() else {
             return false;

@@ -42,17 +42,17 @@ impl SessionRuntime {
     /// Saves `prompt`, which `origin` wrote when the person did not, under
     /// `key`, for a turn that ends before it could run it. The next turn's
     /// model reads it as one sent before that turn's own, as it was typed: no
-    /// command in it runs, and the context sent with it is dropped.
+    /// command in it runs.
     pub(crate) fn keep_prompt(
         &mut self,
         prompt: &UserInput,
         origin: Option<MessageOrigin>,
         key: Option<MessageKey>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<InsertedMessage> {
         let model = stamp_origin(prompt.clone(), origin.as_ref()).stamped(MessageTime::now());
         let [model, display] = [&model, prompt].map(|input| Message::User(input.blocks().into()));
-        self.append_user(UserRow::Prompt, model, display, origin, key, [])?;
-        Ok(())
+        let (inserted, []) = self.append_user(UserRow::Prompt, model, display, origin, key, [])?;
+        Ok(inserted)
     }
 
     fn append_user<const N: usize>(

@@ -184,7 +184,7 @@ impl Newcomers {
 }
 
 /// How many newcomers fit when the process may have `open_files` files open:
-/// `rho mcp serve` holds two for each, so a quarter leaves it half.
+/// a server holds two for each (`http_connection::with_unread`), so a quarter leaves it half.
 fn limit_within(open_files: Option<u64>) -> usize {
     let room = open_files.map_or(usize::MAX, |files| {
         usize::try_from(files / 4).unwrap_or(usize::MAX)

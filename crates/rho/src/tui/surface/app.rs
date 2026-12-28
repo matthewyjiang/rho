@@ -14,6 +14,7 @@ use super::{
     store::SurfaceStore,
     tree::{Button, Control, FieldKind, Focusable, SurfaceTree, Target, MAX_NODES},
     unsent::TooLarge,
+    waiting::Destination,
     Editing, Keyboard, SurfaceEntry, SurfaceFocus, SurfaceView, Surfaces,
 };
 use crate::drafts::DraftOwner;
@@ -37,12 +38,14 @@ impl App {
             return;
         }
         self.surfaces.session = self.info.session.daemon.id().map(str::to_owned);
+        let live = self.is_live_call(&call);
+        self.surfaces.update_destinations(&surface, live);
         let entry = SurfaceEntry {
             call,
             surface,
             view: None,
         };
-        if self.is_live_call(&entry.call) {
+        if live {
             // A call that shows its surface while still open waits for the
             // user to act on it, so the keyboard goes there unless the user
             // is busy in the composer. A replay shows every call open
@@ -73,6 +76,7 @@ impl App {
         for entry in settled {
             self.insert_entry(&Entry::Surface(entry));
         }
+        self.surfaces.retain_live_calls();
     }
 
     /// Start the processor over, keeping expansion choices only within
@@ -84,6 +88,8 @@ impl App {
         {
             self.surfaces.store.begin_replay();
             self.surfaces.live.clear();
+            self.surfaces.destinations.clear();
+            self.surfaces.latest = None;
             self.surfaces.focus = SurfaceFocus::Idle;
         } else {
             let session = self.info.session.daemon.id().map(str::to_owned);
@@ -151,7 +157,7 @@ impl App {
     /// Takes a new snapshot of each surface for the entry that draws it,
     /// after anything that changes one: messages, an edit, the keyboard
     /// moving. Entries whose snapshot is unchanged keep their lines.
-    fn sync_surfaces(&mut self) {
+    pub(super) fn sync_surfaces(&mut self) {
         self.surfaces.reveal = self.surfaces.has_keyboard();
         let mut trees: HashMap<String, Option<Arc<SurfaceTree>>> = HashMap::new();
         let store = &self.surfaces.store;
@@ -203,6 +209,15 @@ impl App {
                 } else {
                     self.surfaces.focus.follow(previous, next.as_deref());
                 }
+                // An update can change what a row says while someone is on it.
+                let hidden =
+                    next.zip(self.surfaces.focus.place())
+                        .is_some_and(|(tree, (surface, stop))| {
+                            tree.hides(&store.searches(surface, &tree), stop)
+                        });
+                if hidden {
+                    self.surfaces.focus = SurfaceFocus::LOST;
+                }
             } else if next
                 .as_ref()
                 .is_none_or(|tree| index >= tree.focusables.len())
@@ -214,6 +229,7 @@ impl App {
             .latest_first()
             .find(|surface| tree_of(surface).is_some_and(|tree| !tree.focusables.is_empty()))
             .map(str::to_owned);
+        self.surfaces.latest = reachable.clone().map(Destination::first_control);
         let picker = self.image_picker.as_ref();
         if picker.is_some() {
             let cwd = &self.info.runtime.cwd;
@@ -270,6 +286,7 @@ impl App {
                         .unwrap_or_default(),
                 ),
                 pictures: picker.and_then(|picker| pictures.shown(&entry.surface, picker)),
+                searches: store.searches(&entry.surface, &tree),
                 tree,
                 keyboard,
             })
@@ -300,6 +317,34 @@ impl App {
             self.history.invalidate_from(index);
         }
         self.history.lines_mut().resplice_entries(redraw);
+        if let Some((surface, stop)) = self.surfaces.focus.place() {
+            let view = self.surfaces.view(self.history.entries(), surface);
+            if let Some(tree) = view.map(|view| view.tree.clone()) {
+                self.surfaces.store.follow_keyboard(surface, &tree, stop);
+            }
+        }
+    }
+
+    /// Draws the searches of `surface` as they are now. Typing in one changes
+    /// nothing else, so the surface is not read again.
+    fn sync_searches(&mut self, surface: &str) {
+        self.surfaces.reveal = true;
+        let store = &self.surfaces.store;
+        let search = |entry: &mut SurfaceEntry| {
+            let view = entry.view.as_mut().filter(|_| entry.surface == surface)?;
+            view.searches = store.searches(surface, &view.tree);
+            Some(())
+        };
+        self.surfaces.live.iter_mut().for_each(|entry| {
+            search(entry);
+        });
+        let mut redraw = Vec::new();
+        for (index, entry) in self.history.entries_mut().iter_mut().enumerate() {
+            if let Entry::Surface(entry) = entry {
+                redraw.extend(search(entry).map(|()| index));
+            }
+        }
+        self.history.lines_mut().resplice_entries(redraw);
     }
 
     /// Reads the files that open `Image`s name, and draws those that arrived.
@@ -317,11 +362,14 @@ impl App {
         changed
     }
 
-    /// Moves the keyboard from the composer to the latest surface that
-    /// has a control, if `key` is the chord for it.
+    /// Go to the next stop while something waits, or the latest interactive
+    /// surface.
     pub(in crate::tui) fn handle_surface_focus_chord(&mut self, key: KeyEvent) -> bool {
         if !is_focus_chord(key) {
             return false;
+        }
+        if self.focus_next_waiting() {
+            return true;
         }
         let store = &self.surfaces.store;
         let surface = store
@@ -367,12 +415,29 @@ impl App {
             self.surfaces.focus = SurfaceFocus::Idle;
             return false;
         };
-        let kind = self.surfaces.store.tree(surface).and_then(|tree| {
-            match tree.focusables.get(index)?.control {
-                Control::Field { kind, .. } => Some(kind),
-                _ => None,
+        let view = self.surfaces.view(self.history.entries(), surface);
+        let stop = view.and_then(|view| view.tree.focusables.get(index).cloned());
+        let kind = match stop {
+            Some(Focusable {
+                target,
+                control: Control::Search,
+                ..
+            }) => {
+                let surface = surface.to_owned();
+                let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let words = words.replace(char::is_control, "");
+                self.surfaces
+                    .store
+                    .edit_search(&surface, &target, |search| search.insert_text(&words));
+                self.sync_searches(&surface);
+                return true;
             }
-        });
+            Some(Focusable {
+                control: Control::Field { kind, .. },
+                ..
+            }) => Some(kind),
+            _ => None,
+        };
         let (Some(kind), SurfaceFocus::Editing { editor, .. }) = (kind, &mut self.surfaces.focus)
         else {
             return true;
@@ -421,12 +486,43 @@ impl App {
             return false;
         };
         let surface = surface.to_owned();
-        let Some(stop) = self.surfaces.store.stop(&surface, index) else {
+        let view = self.surfaces.view(self.history.entries(), &surface);
+        let stop = view.and_then(|view| view.tree.focusables.get(index).cloned());
+        let no_match = view.is_some_and(|view| {
+            let mut lists = view.tree.lists.iter().zip(&view.searches);
+            lists.any(|(list, shown)| list.focus == index && shown.rows.is_empty())
+        });
+        let Some(stop) = stop else {
             self.surfaces.focus = SurfaceFocus::LOST;
             self.sync_surfaces();
             return true;
         };
-        let handled = if matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }) {
+        // Esc on a search clears it first and leaves it second.
+        let searches = stop.control == Control::Search
+            && (key.code != KeyCode::Esc
+                || self.surfaces.store.is_searched(&surface, &stop.target));
+        let handled = if searches {
+            match self.search_key(key, &surface, &stop.target) {
+                None => false,
+                Some(EditKey::Edited | EditKey::Moved) => {
+                    self.input_ui.clear_paste_burst();
+                    self.ctrl_c_streak = 0;
+                    self.sync_searches(&surface);
+                    return true;
+                }
+                Some(EditKey::Done) => {
+                    // Without a match, the next stop is past the list.
+                    if !no_match {
+                        self.move_focus(&surface, index, /*forward*/ true);
+                    }
+                    true
+                }
+                Some(EditKey::DoneThen(nav)) => {
+                    self.move_focus(&surface, index, nav == NavKey::Next);
+                    true
+                }
+            }
+        } else if matches!(self.surfaces.focus, SurfaceFocus::Editing { .. }) {
             self.edit_field(key, &stop.control)
         } else {
             match NavKey::of(key) {
@@ -468,7 +564,14 @@ impl App {
     /// such as undo or paste image, cannot reach it by being left off.
     fn passes_surface(&self, key: KeyEvent) -> bool {
         let bindings = &self.info.runtime.keybindings;
-        (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
+        // A key the user gave to an action on the draft stays off it here.
+        let edits_draft = bindings.queue_prompt_matches(key)
+            || bindings.paste_image.matches(key)
+            || bindings.insert_newline.matches(key)
+            || bindings.search_prompt_history.matches(key)
+            || bindings.reset_conversation_matches(key);
+        (is_focus_chord(key) && !edits_draft)
+            || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
             || bindings.search_transcript.matches(key)
             || bindings.jump_to_bottom.matches(key)
             || bindings.toggle_tool_output.matches(key)
@@ -477,6 +580,21 @@ impl App {
             || bindings.cycle_pinned_model.matches(key)
             || bindings.cycle_pinned_model_back.matches(key)
             || bindings.open_background_matches(key)
+    }
+
+    /// Edits the search of `target`, a long list, which takes keys as soon as
+    /// the keyboard is on it.
+    fn search_key(&mut self, key: KeyEvent, surface: &str, target: &Target) -> Option<EditKey> {
+        let mut outcome = None;
+        self.surfaces.store.edit_search(surface, target, |search| {
+            outcome = if key.code == KeyCode::Esc {
+                *search = LineEditor::new("");
+                Some(EditKey::Edited)
+            } else {
+                EditKey::apply(key, search, |ch| !ch.is_control())
+            };
+        });
+        outcome
     }
 
     fn edit_field(&mut self, key: KeyEvent, control: &Control) -> bool {
@@ -656,25 +774,19 @@ impl App {
             (NavKey::Type(ch), Control::Field { binding, kind }) if kind.accepts(ch) => {
                 self.start_editing(surface, index, &binding, Some(ch));
             }
-            (NavKey::Activate, Control::Slider { .. } | Control::Tabs { .. })
+            (
+                NavKey::Activate,
+                Control::Slider { .. } | Control::Tabs { .. } | Control::Search | Control::Row,
+            )
             | (NavKey::Type(_), _) => {}
         }
     }
 
     fn move_focus(&mut self, surface: &str, index: usize, forward: bool) {
-        let controls = self
-            .surfaces
-            .store
-            .tree(surface)
-            .map_or(0, |tree| tree.focusables.len());
-        if controls == 0 {
+        let Some(view) = self.surfaces.view(self.history.entries(), surface) else {
             return;
-        }
-        let index = if forward {
-            (index + 1) % controls
-        } else {
-            (index + controls - 1) % controls
         };
+        let index = view.tree.next_stop(&view.searches, index, forward);
         self.surfaces.focus = SurfaceFocus::Navigating {
             surface: surface.to_owned(),
             index,

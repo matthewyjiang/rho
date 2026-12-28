@@ -139,8 +139,8 @@ pub(super) enum RailState {
     Queued,
     Starting,
     Working,
-    /// Waits on a person: a session's turn's request, or a question one of
-    /// its subagents asked.
+    /// Waits on a person: a session's turn's request, a question one of
+    /// its subagents asked, or something on its surfaces.
     NeedsInput,
     /// A session that waits only on sessions it asked, which were given
     /// its questions; a person may still answer them.

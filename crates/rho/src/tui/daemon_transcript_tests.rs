@@ -5,9 +5,10 @@ use crate::tui::{
     activity::{ActivityPhase, ActivityStatus},
     daemon_events::{Rest, TurnState},
     rewind_actions::RewindConfirmation,
+    status_overlay::StatusOverlay,
     tests::test_app,
     turn_end::TurnEnd,
-    ComposerMode, Entry, PickerItem, QueuedPrompt, StreamKind, UiPicker,
+    ComposerMode, Entry, PickerItem, StreamKind, UiPicker,
 };
 
 /// A turn at rest whose receipt says what `rest` alone does.
@@ -103,42 +104,6 @@ async fn a_new_turns_reply_starts_its_own_row() {
     );
 }
 
-// Covers: a daemon `/compact` turn whose compaction failed sends the
-// follow-up that waited for it, as a prompt "Compact, then send" parked; a
-// cancelled compaction does not, and neither does a failed turn that was no
-// compaction.
-// Owner: daemon transcript (follow-ups at a turn's end). The fixture matrix
-// cannot fail a compaction: a failed native compaction falls back to a text
-// summary, and a conversation small enough for a PTY has none to write.
-#[tokio::test]
-async fn a_failed_compaction_sends_the_follow_up_that_waited_for_it() {
-    let failed = || Rest::Failed {
-        error: "compaction failed".into(),
-    };
-    let cases = [
-        ("failed compaction", true, failed(), true),
-        ("cancelled compaction", true, Rest::Interrupted, false),
-        ("failed model turn", false, failed(), false),
-    ];
-    for (name, compaction, rest, sends) in cases {
-        let mut app = test_app();
-        app.show_daemon_turn(TurnState::Running).await;
-        if compaction {
-            app.daemon_compact_turn = Some(DaemonCompactTurn::default());
-        }
-        app.pending.push_follow_up(QueuedPrompt {
-            prompt: "parked".into(),
-            display_prompt: "parked".into(),
-            paste_segments: Vec::new(),
-            media: Vec::new(),
-        });
-
-        app.show_daemon_turn(resting(rest)).await;
-
-        assert_eq!(app.start_follow_ups, sends, "{name}");
-    }
-}
-
 /// Renders the transcript, runs every path check it queues, and returns how
 /// many links its rows then carry.
 fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
@@ -146,6 +111,7 @@ fn linked_paths_after_checks(app: &mut crate::tui::App) -> usize {
         width: 80,
         max_tool_output_lines: 10,
         zen_mode: false,
+        only_messages: false,
         show_reasoning_output: true,
         theme_generation: 0,
         max_image_height: crate::tui::feed_image::DEFAULT_IMAGE_HEIGHT,
@@ -258,4 +224,23 @@ async fn a_turn_back_in_line_is_queued_until_it_runs_on() {
             Some(ActivityPhase::WaitingForProvider)
         ]
     );
+}
+
+// Covers: the word that the TUI reconnected gone before it was drawn, as the
+// restarted daemon starts a turn at once; and a toast left up that the turn
+// made wrong
+// Owner: daemon transcript (status toast as a turn starts). The PTY scenario
+// `keep_warm_daemon_gone` misses the first only when both come in one frame.
+#[tokio::test]
+async fn a_turn_that_starts_leaves_up_only_that_the_tui_reconnected() {
+    let mut app = test_app();
+    app.set_reconnected_status("reconnected");
+    app.show_daemon_turn(TurnState::Running).await;
+    let shown = app.status_overlay.as_ref().map(StatusOverlay::message);
+    assert_eq!((shown, app.status()), (Some("reconnected"), "running"));
+
+    app.show_daemon_turn(resting(Rest::Interrupted)).await;
+    assert!(app.status_overlay.is_some());
+    app.show_daemon_turn(TurnState::Running).await;
+    assert_eq!(app.status_overlay, None);
 }

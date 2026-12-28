@@ -12,7 +12,7 @@ use rho_protocol::{
 
 use super::daemon_events::DaemonView;
 use crate::presentation::label::short_id;
-use crate::{app::RESUME_NOTICE, title::placeholder};
+use crate::{app::RESUME_NOTICE, session::discord_line, title::placeholder};
 
 /// Who wrote a message the person did not, as its card names them.
 struct Sender {
@@ -22,30 +22,76 @@ struct Sender {
     from: String,
 }
 
-/// The view of a message `name`, whose account is `account`, wrote in
-/// `channel`, which ends `messages`: what they say in place of what the
-/// model gets.
+/// What stands for the messages a turn didn't read.
+pub(super) const OLDER_LEFT_OUT: &str = "(older messages left out)";
+
+impl Sender {
+    /// `None` for a kind a newer daemon sends: not the person's, naming no
+    /// sender.
+    fn of(origin: &MessageOrigin) -> Option<Self> {
+        match origin {
+            MessageOrigin::Session {
+                id, title, machine, ..
+            } => Some(Self {
+                name: title
+                    .as_deref()
+                    .and_then(placeholder)
+                    .unwrap_or_else(|| format!("session {}", short_id(id.as_str()))),
+                // Another machine's session by its qualified id, as the
+                // model's copy of the message names it.
+                from: match machine {
+                    Some(machine) => format!("from session {machine}:{id}"),
+                    None => format!("from session {id}"),
+                },
+            }),
+            MessageOrigin::Discord {
+                account,
+                name,
+                channel,
+                messages,
+                approved,
+                ..
+            } => Some(Self {
+                name: format!("{name} in #{channel}"),
+                from: match messages.last() {
+                    _ if *approved => {
+                        format!("asked for by {name} on Discord ({account}), approved by you")
+                    }
+                    // A bot can ask too, but then the message has its own name.
+                    Some(task) if task.bot && task.name != *name => {
+                        format!("asked for by {name} on Discord")
+                    }
+                    _ => format!("from {name} on Discord ({account})"),
+                },
+            }),
+            // A notification, or a notice a newer daemon sends: rho's.
+            MessageOrigin::Rho { .. } => Some(Self {
+                name: "rho".to_owned(),
+                from: "from rho".to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The name of whoever wrote a message as `origin` says, as its card has it.
+pub(super) fn sender_name(origin: &MessageOrigin) -> Option<String> {
+    Sender::of(origin).map(|sender| sender.name)
+}
+
+/// The view of a message `sender` wrote on Discord, which ends `messages`, or
+/// of the task of approved work they asked for: what those say in place of
+/// what the model gets.
 fn discord_view(
-    account: &str,
-    name: &str,
-    channel: &str,
+    sender: Option<Sender>,
     messages: &[DiscordMessage],
     older_left_out: bool,
 ) -> DaemonView {
     let asked = messages.last().map_or("", |asked| &asked.text);
-    let lines = messages.iter().map(|message| {
-        let DiscordMessage { name, text, .. } = message;
-        let bot = if message.bot { " (bot)" } else { "" };
-        // Indented, so no text looks like another's line.
-        format!("{name}{bot}: {}", text.replace('\n', "\n  "))
-    });
-    let left_out = older_left_out.then(|| "(older messages left out)".to_owned());
+    let lines = messages.iter().map(discord_line);
+    let left_out = older_left_out.then(|| OLDER_LEFT_OUT.to_owned());
     let body: Vec<_> = left_out.into_iter().chain(lines).collect();
-    let sender = Sender {
-        name: format!("{name} in #{channel}"),
-        from: format!("from {name} on Discord ({account})"),
-    };
-    card(Some(sender), asked, body.join("\n"))
+    card(sender, asked, body.join("\n"))
 }
 
 /// The view of user message `text`, written by `origin`: the person's row
@@ -61,35 +107,14 @@ pub(super) fn user_view(text: String, origin: Option<&MessageOrigin>) -> DaemonV
             notice: RhoNotice::Restart,
             ..
         }) => return DaemonView::Notice(RESUME_NOTICE.to_owned()),
-        Some(MessageOrigin::Session {
-            id, title, machine, ..
-        }) => Some(Sender {
-            name: title
-                .as_deref()
-                .and_then(placeholder)
-                .unwrap_or_else(|| format!("session {}", short_id(id.as_str()))),
-            // Another machine's session by its qualified id, as the
-            // model's copy of the message names it.
-            from: match machine {
-                Some(machine) => format!("from session {machine}:{id}"),
-                None => format!("from session {id}"),
+        Some(
+            origin @ MessageOrigin::Discord {
+                messages,
+                older_left_out,
+                ..
             },
-        }),
-        Some(MessageOrigin::Discord {
-            account,
-            name,
-            channel,
-            messages,
-            older_left_out,
-            ..
-        }) => return discord_view(account, name, channel, messages, *older_left_out),
-        // A notification, or a notice a newer daemon sends: rho's.
-        Some(MessageOrigin::Rho { .. }) => Some(Sender {
-            name: "rho".to_owned(),
-            from: "from rho".to_owned(),
-        }),
-        // A kind a newer daemon sends: not the person's, naming no sender.
-        Some(_) => None,
+        ) => return discord_view(Sender::of(origin), messages, *older_left_out),
+        Some(origin) => Sender::of(origin),
     };
     card(sender, &text.clone(), text)
 }
@@ -102,7 +127,7 @@ fn card(sender: Option<Sender>, text: &str, body: String) -> DaemonView {
         None => (first, None),
     };
     // The line card shows only the title, subtitle and body.
-    DaemonView::Sent(Box::new(NotificationCard {
+    DaemonView::LineCard(Box::new(NotificationCard {
         title,
         sender: String::new(),
         recipient: String::new(),

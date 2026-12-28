@@ -347,14 +347,12 @@ impl MessageProcessor {
                 ));
             }
         }
-        let mut surface = Surface {
-            id: id.clone(),
-            default_catalog: create.catalog_id,
-            send_data_model: create.send_data_model,
-            metadata: create.metadata,
-            data: DataModel::default(),
-            components: Vec::new(),
-        };
+        let mut surface = Surface::new(
+            id.clone(),
+            create.catalog_id,
+            create.send_data_model,
+            create.metadata,
+        );
         if let Some(model) = create.data_model {
             if let Validation::Check(_) = validation {
                 check_depth(&Value::Object(model.clone()), &id, "/dataModel")?;
@@ -818,20 +816,15 @@ fn commit(surface: &mut Surface, staged: Vec<Component>) -> Vec<Change> {
     for component in staged {
         let id = component.id.clone();
         let event = |make: fn(String, String) -> Change| make(sid.clone(), id.clone());
-        match surface
-            .components
-            .iter_mut()
-            .find(|old| old.id == component.id)
-        {
-            Some(old) if old.kind == component.kind && old.catalog_id == component.catalog_id => {
-                *old = component;
+        let (kind, catalog_id) = (component.kind.clone(), component.catalog_id.clone());
+        match surface.place(component) {
+            Some(old) if old.kind == kind && old.catalog_id == catalog_id => {
                 changes.push(event(|surface, component| Change::ComponentUpdated {
                     surface,
                     component,
                 }));
             }
-            Some(old) => {
-                *old = component;
+            Some(_) => {
                 changes.push(event(|surface, component| Change::ComponentRemoved {
                     surface,
                     component,
@@ -842,7 +835,6 @@ fn commit(surface: &mut Surface, staged: Vec<Component>) -> Vec<Change> {
                 }));
             }
             None => {
-                surface.components.push(component);
                 changes.push(event(|surface, component| Change::ComponentAdded {
                     surface,
                     component,

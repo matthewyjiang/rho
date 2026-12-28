@@ -2,9 +2,12 @@
 //! whole, so a client can copy it from one daemon to another. The revision,
 //! lock, check, and write are the store's (`hooks_store.rs`).
 
+use std::collections::BTreeSet;
+
 use rho_protocol::{HooksFileGetResponse, HooksFileSetParams, HooksFileSetResponse, RpcError};
 
 use super::hooks_store::{HooksStore, Replacement};
+use crate::hooks::EditedHooks;
 
 /// Answers `rho/hooks/file/get`.
 pub(super) fn get(store: &HooksStore) -> Result<HooksFileGetResponse, RpcError> {
@@ -23,7 +26,14 @@ pub(super) async fn set(
     store: &HooksStore,
     params: HooksFileSetParams,
 ) -> Result<HooksFileSetResponse, RpcError> {
-    let replacement = params.text.map_or(Replacement::Delete, Replacement::Text);
+    let replacement = match params.text {
+        // A whole file names no hook it is about, so any wrong one may stay.
+        Some(text) => Replacement::Edited(EditedHooks {
+            text,
+            written: BTreeSet::new(),
+        }),
+        None => Replacement::Delete,
+    };
     let revision = store
         .edit(&store.user(), &params.revision, |_| Ok(replacement))
         .await?;

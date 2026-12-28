@@ -4,13 +4,18 @@
 //! protected resource metadata, dynamic client registration, PKCE S256, a
 //! public client, and the redirect's `iss`.
 
+use std::{
+    os::unix::process::ExitStatusExt,
+    process::{Child, ExitStatus},
+};
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::{AuthLoginCancel, McpLogin, McpLoginComplete, McpProbe, SessionMcp},
-    AuthLoginCancelParams, AuthLoginFinishedParams, ClientEnvironment, DaemonNotification,
+    methods::{AuthLoginCancel, McpLogin, McpLoginComplete, McpProbe, SessionMcp, Stop},
+    AuthLoginCancelParams, AuthLoginFinishedParams, Client, ClientEnvironment, DaemonNotification,
     ErrorCode, LoginId, LoginOutcome, LoginPrompt, McpLoginCompleteParams, McpLoginParams,
     McpProbeOutcome, McpProbeParams, McpProbeServer, Notifications, SessionMcpParams,
-    SessionMcpStatus,
+    SessionMcpStatus, StopParams,
 };
 use rho_tui_pty::fake_oauth_mcp::FakeOAuthMcp;
 
@@ -74,7 +79,7 @@ async fn approve(url: &str) -> String {
 }
 
 /// The saved server's probe outcome.
-async fn probed(client: &rho_protocol::Client) -> McpProbeOutcome {
+async fn probed(client: &Client) -> McpProbeOutcome {
     let params = McpProbeParams::new(
         McpProbeServer::Saved {
             identity: "upsy".to_owned(),
@@ -92,6 +97,16 @@ async fn probed(client: &rho_protocol::Client) -> McpProbeOutcome {
             error: String::new(),
         },
         outcome => outcome,
+    }
+}
+
+/// What [`probed`] finds once the server is signed in.
+fn signed_in() -> McpProbeOutcome {
+    McpProbeOutcome::Connected {
+        server_name: None,
+        server_version: None,
+        tools: vec!["remember".to_owned()],
+        elapsed_ms: 0,
     }
 }
 
@@ -176,12 +191,7 @@ async fn a_client_signs_a_discovered_server_in_through_its_own_listener() {
             true,
             LoginOutcome::Succeeded,
             vec![(SessionMcpStatus::Connected, 1)],
-            McpProbeOutcome::Connected {
-                server_name: None,
-                server_version: None,
-                tools: vec!["remember".to_owned()],
-                elapsed_ms: 0,
-            },
+            signed_in(),
             1,
             None,
         ),
@@ -251,14 +261,140 @@ async fn a_client_signs_a_server_in_through_the_daemons_listener() {
             (cancelled, LoginOutcome::Cancelled),
             true,
             (login, LoginOutcome::Succeeded),
-            McpProbeOutcome::Connected {
-                server_name: None,
-                server_version: None,
-                tools: vec!["remember".to_owned()],
-                elapsed_ms: 0,
-            },
+            signed_in(),
         ),
         "log:\n{}",
         sandbox.isolated.daemon_log()
+    );
+}
+
+/// Starts signing `upsy` in at `sandbox`'s daemon and returns where the
+/// browser goes to finish it, with what keeps the sign-in's client open.
+async fn sign_in(sandbox: &Sandbox) -> (Client, Notifications, String) {
+    let (client, mut notifications) = sandbox.connect_following().await;
+    let login = client
+        .request::<McpLogin>(&McpLoginParams::new("upsy", ClientEnvironment::default()))
+        .await
+        .unwrap()
+        .login;
+    let back = approve(&next_prompt(&mut notifications, &login).await.url).await;
+    (client, notifications, back)
+}
+
+/// A daemon that stopped serving and waits to exit until it saved the
+/// sign-in to `upsy`, which it does once the returned file drops.
+async fn stopped_while_saving(sandbox: &Sandbox) -> (Child, std::fs::File) {
+    let (stopped, client) = sandbox.spawn_daemon(sandbox.rho("tool-call"), &[]).await;
+    let (_client, _notifications, back) = sign_in(sandbox).await;
+    let held = sandbox.hold_credentials().await;
+    // Answered or cut off by the stop: the save is what counts.
+    let landing = tokio::spawn(reqwest::get(back));
+    sandbox.credentials_asked().await;
+    client.request::<Stop>(&StopParams {}).await.unwrap();
+    sandbox
+        .poll_until("the stopped daemon to wait for the save", async || {
+            sandbox
+                .isolated
+                .daemon_log()
+                .contains("until a credential is saved")
+                .then_some(())
+        })
+        .await;
+    landing.abort();
+    (stopped, held)
+}
+
+/// Waits until the stopped daemon's process ended.
+async fn ended(sandbox: &Sandbox, stopped: &mut Child) -> ExitStatus {
+    sandbox
+        .poll_until("the stopped daemon's process to end", async || {
+            stopped.try_wait().unwrap()
+        })
+        .await
+}
+
+// Covers: a daemon stopped while it saves a sign-in, as while a keychain
+// asks the user, waits for that save, however late it ends: the provider
+// already took the sign-in before it back.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_daemon_finishes_the_sign_in_it_is_saving() {
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config("bypass", &table(&fake));
+
+    let (mut stopped, held) = stopped_while_saving(&sandbox).await;
+    drop(held);
+    let exited = ended(&sandbox, &mut stopped).await;
+    let client = sandbox.start_daemon("tool-call").await;
+
+    assert_eq!(
+        (exited.success(), probed(&client).await),
+        (true, signed_in()),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a stopped daemon still saving a sign-in gives that up once
+// another daemon runs, so that a keychain answered hours later cannot
+// replace the sign-in made through that one, which starts and signs in as
+// ever.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_a_stopped_daemon_still_saves_never_replaces_a_newer_one() {
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config("bypass", &table(&fake));
+
+    let (mut stopped, held) = stopped_while_saving(&sandbox).await;
+    let client = sandbox.start_daemon("tool-call").await;
+    let exited = ended(&sandbox, &mut stopped).await;
+    drop(held);
+    let saved_late = probed(&client).await;
+    let (_client, mut notifications, back) = sign_in(&sandbox).await;
+    reqwest::get(&back).await.unwrap();
+    let finished = next_finished(&mut notifications).await.outcome;
+
+    assert_eq!(
+        (
+            exited.success(),
+            saved_late,
+            finished,
+            probed(&client).await
+        ),
+        (
+            true,
+            McpProbeOutcome::NeedsLogin {
+                error: String::new()
+            },
+            LoginOutcome::Succeeded,
+            signed_in(),
+        ),
+        "log:\n{}",
+        sandbox.isolated.daemon_log()
+    );
+}
+
+// Covers: a signal ends a stopped daemon that waits to save a sign-in, as
+// when launchd boots its agent out for another start, or a person presses
+// Ctrl+C again.
+// Owner: daemon stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signal_ends_a_stopped_daemon_that_is_still_saving() {
+    let sandbox = Sandbox::new();
+    let fake = start_fake(&sandbox);
+    sandbox.set_config("bypass", &table(&fake));
+
+    let (mut stopped, _held) = stopped_while_saving(&sandbox).await;
+    // SAFETY: the call takes no pointers, and `stopped` is not reaped yet.
+    assert_eq!(
+        unsafe { libc::kill(stopped.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+
+    assert_eq!(
+        ended(&sandbox, &mut stopped).await.signal(),
+        Some(libc::SIGTERM)
     );
 }

@@ -165,10 +165,12 @@ impl Sessions {
         let root = crate::session::session_root_in(&self.rho_home);
         let build = self.index_build.clone();
         let stopping = self.stopping.clone();
+        let jobs = self.jobs.clone();
         let searched = tokio::task::spawn_blocking(move || {
             // Listing reconciles the catalog, which journals transcripts it
             // only now found for the refresh below to read.
-            let listed = search_page::listed(&root, params.cwd.as_deref())?;
+            let listed =
+                search_page::listed(&root, params.cwd.as_deref(), &jobs.pruned_worktrees())?;
             let (connection, refresh) = build
                 .up_to_date(&root, /*reconcile*/ false, &stopping)
                 .map_err(SearchError::Store)?;

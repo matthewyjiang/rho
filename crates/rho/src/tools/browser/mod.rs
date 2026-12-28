@@ -12,6 +12,7 @@
 mod actions;
 mod calls;
 mod captured;
+mod crashed;
 mod cursor;
 mod documents;
 mod downloads;

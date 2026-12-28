@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::{BotConnection, BotLevel};
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use super::super::{
@@ -53,7 +53,21 @@ async fn threads_count_with_their_channel_and_other_channels_not() {
     let asks = [ask(301, Some(ChannelId(300)), OWNER, Level::Work)];
     assert_eq!(take_all(&bots), asks);
     let kept = std::fs::read_to_string(fake.file()).unwrap();
-    assert!(!kept.contains("302") && !kept.contains("look"));
+    assert!(!kept.contains("look"));
+    let record = serde_json::from_str(&kept).unwrap();
+    assert!(!has_ignored_message_id(&record));
+}
+
+fn has_ignored_message_id(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            matches!(key.as_str(), "302" | "303") || has_ignored_message_id(value)
+        }),
+        Value::Array(items) => items.iter().any(has_ignored_message_id),
+        Value::String(id) => matches!(id.as_str(), "302" | "303"),
+        Value::Number(id) => matches!(id.as_u64(), Some(302 | 303)),
+        Value::Null | Value::Bool(_) => false,
+    }
 }
 
 // Covers: the @s of a channel whose history the bot may not read lost, piled

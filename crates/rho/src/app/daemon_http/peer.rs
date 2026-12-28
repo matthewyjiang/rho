@@ -37,10 +37,11 @@ use super::{
     bridge::{relay_frames, websocket_config, ClientSocket, Flow, Relayed},
     device_pair::host_name,
     redeem::json_answer,
-    server::{refusal, Body},
+    server::refusal,
 };
 use crate::{
     app::{
+        http_connection::Body,
         mesh::{
             dial_budget::{DialBudget, DialStop, Stalled},
             identity,

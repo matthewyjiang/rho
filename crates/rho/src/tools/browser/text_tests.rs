@@ -55,6 +55,7 @@ fn page_titles_stay_on_their_line() {
         id: "tab-1".to_owned(),
         title,
         url: "https://example.com/\r\nx".to_owned(),
+        crash: None,
     };
     let cases = [
         (

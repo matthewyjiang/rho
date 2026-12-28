@@ -58,6 +58,14 @@ impl CliDraft {
         self.provider.as_ref().map(|current| current.auth.as_str())
     }
 
+    /// The auth someone chose for that provider, if any.
+    pub(super) fn named_auth(&self) -> Option<&str> {
+        self.provider
+            .as_ref()
+            .filter(|current| current.auth_origin == AuthOrigin::Configured)
+            .map(|current| current.auth.as_str())
+    }
+
     /// Moves onto `provider` and `auth`, which the CLI picked for want of
     /// `--auth` from the provider `reference` named: a retired name such as
     /// `xai-oauth` chose its auth; another provider's auth was only filled

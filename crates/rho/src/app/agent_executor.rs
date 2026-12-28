@@ -4,8 +4,8 @@ use std::{
 };
 
 use {
-    crate::agent::{AgentCapabilities, AgentDefinition, ToolCapability},
-    crate::config::Config,
+    crate::agent::{AgentCapabilities, AgentDefinition},
+    crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
     crate::tools::mcp::config::McpConfig,
@@ -361,22 +361,33 @@ impl AgentExecutor {
     }
 
     /// Atomically updates the parent session's provider selection inherited by
-    /// future **Rho** runtime delegated agents. The parent runs on `auth`,
-    /// so a child starts on it as chosen rather than settling it again.
+    /// future **Rho** runtime delegated agents. A parent that stays on its
+    /// auth keeps whether someone chose it, unless it moves to another model
+    /// with an auth chosen for that one: renewed credentials choose nothing.
     ///
     /// Claude-cli agents never read this snapshot for spawn: binding copies
     /// Claude model/tools/inherit from the definition only, byte-for-byte.
     pub(crate) fn update_selection(
         &self,
-        provider: &str,
-        model: &str,
+        running_on: ConversationModel,
         reasoning: rho_sdk::ReasoningLevel,
-        auth: &str,
     ) {
         let mut config = self.config.write().expect("delegated config lock");
-        config
-            .run_conversation_on(provider.into(), model.into(), auth.into())
-            .choose_auth(auth);
+        let ConversationModel {
+            provider,
+            model,
+            auth,
+            auth_origin,
+            ..
+        } = running_on;
+        let stays = config.conversation_model.as_ref().is_some_and(|current| {
+            (&current.provider, &current.auth) == (&provider, &auth)
+                && (current.model == model || auth_origin == AuthOrigin::Inferred)
+        });
+        let current = config.run_conversation_on(provider, model, auth);
+        if !stays {
+            current.auth_origin = auth_origin;
+        }
         config.reasoning = reasoning;
     }
 
@@ -398,7 +409,7 @@ impl AgentExecutor {
             .permission_mode = mode;
     }
 
-    #[cfg(test)]
+    /// The mode of the session that starts the runs, as it is now.
     pub(crate) fn launch_permission_mode(&self) -> crate::permission::PermissionMode {
         self.config
             .read()
@@ -414,22 +425,13 @@ impl AgentExecutor {
         model_override: Option<&str>,
     ) -> anyhow::Result<DelegatedBinding> {
         let config = self.config.read().expect("delegated config lock").clone();
-        let mut capabilities = AgentCapabilities::all_host_tools();
-        // web_search is gated after bind against the agent provider/model.
-        #[cfg(windows)]
-        capabilities.remove(&ToolCapability::Bash);
-        #[cfg(not(windows))]
-        capabilities.remove(&ToolCapability::Powershell);
-        // Delegated questionnaires require a live parent host-input bridge.
         let parent_answers_questions = self.host_input.is_bound();
-        if !parent_answers_questions {
-            capabilities.remove(&ToolCapability::Questionnaire);
-        }
         let bound = AgentBinder::bind_with_credentials(
             definition,
             AgentInvocation {
                 role: AgentRole::Delegated,
-                available_tools: capabilities,
+                // `web_search` is gated after bind against the agent's model.
+                available_tools: AgentCapabilities::all_host_tools(),
             },
             &config,
             model_override.map(super::agent_binding::ModelOverride::Reference),
@@ -499,12 +501,7 @@ impl AgentExecutor {
         request: FrozenAgentLaunchRequest,
     ) -> anyhow::Result<AgentRunHandle> {
         let config = self.config.read().expect("delegated config lock").clone();
-        let mut current_tools = AgentCapabilities::all_host_tools();
-        #[cfg(windows)]
-        current_tools.remove(&ToolCapability::Bash);
-        #[cfg(not(windows))]
-        current_tools.remove(&ToolCapability::Powershell);
-        current_tools.remove(&ToolCapability::Questionnaire);
+        let current_tools = AgentCapabilities::all_host_tools();
         let bound = AgentBinder::bind_frozen(&request.agent, &config, &current_tools)?;
         let (frozen_cli, session) = match request.agent.runtime {
             crate::workflow::AgentRuntime::Rho => {
@@ -640,7 +637,7 @@ impl AgentExecutor {
             .expect("delegated host MCP lock")
             .clone();
         let config_path = self.config_path.clone();
-        let environment = self.environment.clone();
+        let environment = self.environment.of_started();
         let host_input = self.host_input.clone();
         let notices = self.notices.clone();
         let persisted_output = output_file.clone();
@@ -844,7 +841,7 @@ struct BoundLaunchRequest {
     persistence: SessionPersistence,
     output_file: PathBuf,
     /// Whether a parent session listens for this child's questionnaires.
-    /// `false` removes the capability before bind.
+    /// `false` makes session assembly leave the tool out.
     parent_answers_questions: bool,
     /// Parent session that can receive this child's notices, when one is
     /// listening. `None` withholds both child notice tools.

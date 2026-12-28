@@ -312,9 +312,15 @@ pub struct PullRequestThread {
     pub id: String,
     /// The file it is on.
     pub path: String,
-    /// The line it is on, which an outdated thread no longer has.
+    /// The line it is on. Absent for one on a whole file, or on a line that
+    /// is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    /// Which version of the file [`Self::line`] counts in. Absent when there
+    /// is no line, when the forge doesn't say, and from a daemon of an
+    /// earlier minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<PullRequestThreadSide>,
     pub state: PullRequestThreadState,
     /// The comments that start it and its newest, oldest first and each
     /// once; `more_comments` between those were not read.
@@ -323,7 +329,7 @@ pub struct PullRequestThread {
 }
 
 impl PullRequestThread {
-    /// Builds it from each of its fields.
+    /// Builds it from its fields, with no [`Self::side`].
     pub fn new(
         id: impl Into<String>,
         path: impl Into<String>,
@@ -336,11 +342,35 @@ impl PullRequestThread {
             id: id.into(),
             path: path.into(),
             line,
+            side: None,
             state,
             comments,
             more_comments,
         }
     }
+
+    /// It, its line counted in `side` of the file ([`Self::side`]).
+    #[must_use]
+    pub fn with_side(self, side: Option<PullRequestThreadSide>) -> Self {
+        Self { side, ..self }
+    }
+}
+
+/// A version of a file that a pull request changes. Protocol minors may add
+/// sides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PullRequestThreadSide {
+    /// The one before the pull request, which has the lines it removes.
+    Old,
+    /// The one the pull request makes.
+    New,
+    /// A side a newer daemon sends. This daemon leaves out one it doesn't
+    /// know.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
 }
 
 /// Where a review thread is. Protocol minors may add states.

@@ -22,15 +22,12 @@ use super::{bridge_store, peer::MACHINE_ENDPOINT};
 
 /// How long setup waits for the bridge it started to serve.
 //
-// Tripwire. Measured on Linux under systemd 249, 4 runs with no daemon
-// running: the whole setup, the service start, the daemon's start on the
-// first upgrade and the probe included, took 1.22 to 2.72 s. Setup waits
-// for the daemon no longer: with a stand-in service manager that starts
-// the bridge at once, the whole setup took 0.23 s (3 runs, one Linux
-// machine).
-pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+// Tripwire. Moving an earlier bridge to the daemon, which follows its record
+// each second, took 0.8 to 1.3 s in all (one run each on Linux, macOS and
+// Windows CI machines).
+pub(in crate::app) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(super) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
+pub(in crate::app) const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// How long this machine waits for a bridge that recorded it serves to
 /// answer it ([`ask`]).

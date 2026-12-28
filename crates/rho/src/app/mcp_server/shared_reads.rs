@@ -38,8 +38,9 @@ pub(crate) const READ_PATIENCE: Duration = Duration::from_secs(5);
 /// answer at all, and the next waits for one to return.
 //
 // A tripwire, not a measurement: one read at a time is the rule. Each set has
-// its own, so the bridge, with its tokens and links, has at most 16 threads
-// in reads, of the 512 tokio allows for blocking work.
+// its own, so a daemon that serves both, with the devices' tokens, the links
+// and the MCP tokens, has at most 24 threads in reads, of the 512 tokio
+// allows for blocking work.
 const MAX_READS: usize = 8;
 
 /// A read's result, once it has one.
@@ -59,12 +60,15 @@ impl fmt::Display for SharedError {
 impl std::error::Error for SharedError {}
 
 impl SharedError {
-    /// Why the store itself could not be read, as when it is locked; `None`
-    /// when what it holds does not read.
-    pub(crate) fn unavailable(&self) -> Option<&str> {
-        match self.0.downcast_ref()? {
-            CredentialError::StoreUnavailable(why) => Some(why),
-            CredentialError::InvalidData(_) => None,
+    /// The error for the daemon's status, which any paired device reads:
+    /// what is wrong with the store, as that it is locked, never what it
+    /// holds. The log says where a saved set is damaged.
+    fn public(&self) -> String {
+        match self.0.downcast_ref() {
+            Some(CredentialError::StoreUnavailable(why)) => why.clone(),
+            Some(CredentialError::InvalidData(_)) | None => {
+                "the saved tokens are damaged".to_owned()
+            }
         }
     }
 }
@@ -80,7 +84,14 @@ pub(crate) struct SharedReads<S> {
     under_way: Arc<Semaphore>,
     /// Reads past [`READ_PATIENCE`].
     overdue: Arc<RefusalLog>,
+    /// Why the last read failed, as [`SharedError::public`] says it, or that
+    /// one hangs; none once one did neither.
+    problem: watch::Sender<Option<String>>,
 }
+
+/// The problem while a read hangs, as one that waits for a person at a
+/// keychain's dialog does.
+const UNANSWERED: &str = "the credential store is not answering";
 
 impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
     /// The reads a server that logs to `log` makes from `accounts`.
@@ -91,6 +102,7 @@ impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
             turn: Arc::default(),
             under_way: Arc::new(Semaphore::new(MAX_READS)),
             overdue: Arc::new(RefusalLog::new(log, "slow reads of the credential store")),
+            problem: watch::Sender::new(None),
         }
     }
 
@@ -116,12 +128,13 @@ impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
         }
         let (done, read) = watch::channel(None);
         *next = Some(read.clone());
-        let (accounts, next, turn, under_way, overdue) = (
+        let (accounts, next, turn, under_way, overdue, problem) = (
             self.accounts.clone(),
             Arc::clone(&self.next),
             Arc::clone(&self.turn),
             Arc::clone(&self.under_way),
             Arc::clone(&self.overdue),
+            self.problem.clone(),
         );
         tokio::spawn(async move {
             let turn = turn.lock().await;
@@ -137,15 +150,59 @@ impl<S: StoredSet + Clone + Send + Sync + 'static> SharedReads<S> {
                     S::WHAT,
                     MAX_READS - under_way.available_permits(),
                 ));
+                problem.send_replace(Some(UNANSWERED.to_owned()));
             }
             drop(turn);
             let outcome = match in_time {
                 Ok(outcome) => outcome,
                 Err(_) => reading.await,
             };
-            done.send_replace(Some(outcome.map_err(|error| SharedError(Arc::new(error)))));
+            let outcome = outcome.map_err(|error| SharedError(Arc::new(error)));
+            problem.send_replace(outcome.as_ref().err().map(SharedError::public));
+            done.send_replace(Some(outcome));
         });
         read
+    }
+
+    /// Why nobody whose token is in the set is let in now, once a read of it
+    /// failed or hangs.
+    pub(crate) fn problem(&self) -> watch::Receiver<Option<String>> {
+        self.problem.subscribe()
+    }
+
+    /// Reads the set once, and while it cannot be read again `every` so
+    /// often, so [`Self::problem`] is known before `who` signs in and ends
+    /// without them. A read that hangs is waited for. Logs as a problem
+    /// begins and ends, not each time it reads otherwise: a keyring's error
+    /// can say how long ago it stopped answering. Never returns.
+    ///
+    /// On macOS a read can ask a person at a keychain's dialog, which one
+    /// they denied would bring back each time, so there the next read is a
+    /// sign-in.
+    pub(crate) async fn watch(self: Arc<Self>, who: &'static str, every: Duration) {
+        let rereading = async {
+            let mut problem = self.problem();
+            loop {
+                let _ = self.load_fresh().await;
+                if cfg!(target_os = "macos") {
+                    return std::future::pending::<()>().await;
+                }
+                // The sender is `self`, so it outlives this.
+                let _ = problem.wait_for(Option::is_some).await;
+                tokio::time::sleep(every).await;
+            }
+        };
+        let logging = async {
+            let mut problem = self.problem();
+            loop {
+                let why = problem.wait_for(Option::is_some).await.ok();
+                let why = why.and_then(|why| why.clone()).unwrap_or_default();
+                tracing::warn!("refusing {who}: {why}");
+                let _ = problem.wait_for(Option::is_none).await;
+                tracing::info!("letting {who} in again");
+            }
+        };
+        tokio::join!(rereading, logging);
     }
 }
 

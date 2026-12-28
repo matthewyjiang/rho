@@ -1,28 +1,40 @@
 //! The tripwire on peer conversations: two sessions, neither of which
-//! started the other, prompting each other in reply with no person in
+//! started the other, prompting each other in reply with nobody else in
 //! between. Nothing else stops them: a prompt never deepens the session it
 //! prompts, and each turn's end wakes the session that prompted it (see
 //! `peer_wake`), which may prompt back.
+//!
+//! A message a session sends into a running turn, as a steer is, counts as
+//! the prompt that starts one does.
 //!
 //! A prompt is a hop of the conversation between the session that sends it
 //! and the session it prompts when the sending turn heard from the prompted
 //! session (`PeerWake::heard_from`): that session's prompt started the turn,
 //! or the turn took its notice. Either way it replies. A session and one
 //! it started never count: a report ends a worker's work, and its starter
-//! decides whether to prompt it again. Each session's job keeps the hops it sent (see
-//! `jobs::registry_hops`), and a person's prompt to either session starts
-//! their count over. A hop past the prompting session's
-//! `behavior.max_peer_conversation_hops` is refused before its turn starts,
-//! naming the budget, the limit, the hops asked and the setting.
+//! decides whether to prompt it again.
+//!
+//! Each session's job keeps the hops it sent (see `jobs::registry_hops`).
+//! Every conversation of a session starts over when a person writes to it,
+//! or the very session that started it does: a prompt, a steer, or, from
+//! its starter, an answer to its question. So two workers of one lead go on
+//! for as long as the lead directs them. A notice rho writes, as of a
+//! turn's end, starts nothing over. A starter that writes to one of them by
+//! itself, over and over, keeps the tripwire from ever going off.
+//!
+//! A hop past the prompting session's
+//! `behavior.max_peer_conversation_hops` is refused before it is taken,
+//! naming the budget, the limit, the hops asked, what starts the count over
+//! and the setting.
 //!
 //! A prompt between two of the daemon's own sessions is tallied here. A
 //! prompt one of them sends a linked machine's session is a hop by the same
 //! rule, checked where it is sent ([`Sessions::remote_hop`]): the sending
 //! turn heard from that session when that session's prompt started it, as
 //! a linked machine's prompt is recorded here. Each machine counts the hops
-//! its own sessions sent, as a person's prompt on the other machine cannot
-//! start a count kept here over; so a conversation between two machines
-//! stops once either side sent its own budget of hops.
+//! its own sessions sent, as a message a person or a starter sends on the
+//! other machine cannot start a count kept here over; so a conversation
+//! between two machines stops once either side sent its own budget of hops.
 
 use rho_protocol::{ErrorCode, RpcError, SessionAddress, TurnId};
 use rho_sdk::SessionId;
@@ -30,14 +42,14 @@ use rho_sdk::SessionId;
 use super::{super::jobs::JobId, marks::Sender, LoadedSession, Sessions};
 use crate::app::{daemon_host::jobs::JobRegistry, mesh::addressed::Addressed};
 
-/// What a prompt does to the conversations of the session it prompts, once
-/// its turn started ([`Tally::record`]).
+/// What a message does to the conversations of the session it is sent to,
+/// once its turn started ([`Tally::record`]) or took it ([`Tally::count`]).
 pub(super) enum Tally {
     /// A person sent it: each conversation of the prompted session starts
     /// over.
     Person,
-    /// Session `from` sent it, so the turn it starts heard from `from`; it
-    /// is a hop of their conversation when `hop` says so.
+    /// Session `from` sent it, so the turn that reads it heard from `from`;
+    /// it is a hop of their conversation when `hop` says so.
     Session { from: Addressed, hop: Option<Hop> },
     /// Nothing counts it: no session control session sent it, or it was
     /// sent again and starts nothing.
@@ -63,7 +75,9 @@ impl Sessions {
     /// session control names one, does to `to`'s conversations; a hop past
     /// the budget is refused. A linked machine's session's prompt is
     /// checked where it was sent. Call under `to`'s turn lock, which comes
-    /// before `loaded`, so `to`'s prompts count one at a time.
+    /// before `loaded`, so the prompts that start `to`'s turns count one at
+    /// a time. A steer counts once the turn took it, after the lock was let
+    /// go, so steers sent at the same moment may pass the limit together.
     pub(super) fn tally(
         &self,
         sender: Sender,
@@ -157,9 +171,9 @@ impl Tally {
     /// that very session, which the turn owes already, it asks more of `to`:
     /// `to` owes it a report.
     pub(super) fn record(self, jobs: &JobRegistry, to: &LoadedSession, turn: &TurnId) {
+        self.count(jobs, to);
         match self {
-            Self::Person => jobs.person_prompted(&to.job, &to.address()),
-            Self::Session { from, hop } => {
+            Self::Session { from, .. } => {
                 if let Addressed::There(_) = &from {
                     match to.peer_wake.reports_to() {
                         Some(starter) if *starter == from => jobs.owe_word(&to.job, &from),
@@ -167,7 +181,19 @@ impl Tally {
                         None => jobs.owe_starter(&to.job, turn, &from),
                     }
                 }
-                to.peer_wake.prompted_by_session(from);
+                to.peer_wake.heard_message_from(from);
+            }
+            Self::Person | Self::Untracked => {}
+        }
+    }
+
+    /// Counts the message, once `to` took it: the hop it is, or the
+    /// conversations it starts over.
+    pub(super) fn count(&self, jobs: &JobRegistry, to: &LoadedSession) {
+        match self {
+            Self::Person => jobs.person_wrote(&to.job, &to.address()),
+            Self::Session { from, hop } => {
+                jobs.session_wrote(&to.job, &to.address(), from);
                 if let Some(hop) = hop {
                     jobs.count_hop(&hop.from_job, &hop.to);
                 }
@@ -193,9 +219,9 @@ impl Hop {
             ErrorCode::PeerConversationLimit,
             format!(
                 "peer conversation budget: limit {limit}, asked {asked}; sessions {from} and {to} \
-                 have prompted each other in reply {hops} times since a person last prompted \
-                 either, and a person's prompt to either starts the count over (the limit is \
-                 `behavior.max_peer_conversation_hops` in config.toml)",
+                 have replied to each other {hops} times; the count starts over once a person \
+                 writes to either, or the session that started one of them writes to that one \
+                 (the limit is `behavior.max_peer_conversation_hops` in config.toml)",
                 limit = self.limit,
                 from = named(&self.from),
                 to = named(&self.to),

@@ -47,6 +47,8 @@ use crate::{
         daemon_client::{Daemon, LoginEvent},
         login::{self, drive, relay_wire},
     },
+    config::provider_auths_with_credentials,
+    credential_store::AppCredentialStore,
 };
 
 /// The auth methods `initialize` advertises for `auths` to a host with
@@ -109,7 +111,12 @@ fn session_auth(agent: Option<&str>) -> anyhow::Result<String> {
     // An interactive bind leaves a Rho agent's model to the TUI's setup;
     // a logout needs one.
     match bound.rho_config() {
-        Some(rho) => Ok(rho.require_conversation_model()?.auth.to_owned()),
+        Some(rho) => {
+            let mut chosen = rho.require_conversation_model()?.clone();
+            let available = provider_auths_with_credentials(&chosen.provider, &AppCredentialStore);
+            chosen.settle_inferred_auth(&available);
+            Ok(chosen.auth)
+        }
         // An agent on another runtime logs out of the conversation
         // model's auth, which names none while no model is set up.
         None => Ok(config

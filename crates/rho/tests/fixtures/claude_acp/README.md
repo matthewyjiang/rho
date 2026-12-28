@@ -112,6 +112,11 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   option (`default`, `plan`, `bypassPermissions`) and image prompts. Its one
   turn reports `running`, says `rho-claude-v2-working`, waits for a steering
   `session/prompt`, says `rho-claude-v2-steered`, and goes `idle`.
+- `session_v2_plan.json`: `session_v2_steer.json`'s agent, without images,
+  for a session a person opened in Plan. Its one turn asks to leave plan mode
+  (tool call `toolu_plan`, kind `switch_mode`, plan `Run the command`), then
+  to run `touch go` (tool call `toolu_bash`), says `rho-claude-v2-planned`,
+  and goes `idle`.
 - `session_v2_answers.json`: `session_v2_steer.json`'s agent, without
   images, whose one turn says `rho-claude-v2-reply` and goes `idle`.
 - `session_v2_compacts.json`: `session_v2_answers.json`'s agent, whose one
@@ -126,3 +131,18 @@ shim answers `--cli auth status` and `--cli --version` itself (see
   `child-1`'s session, `child-2` says `ping` and goes `idle`, `child-1` says
   `pong` and goes `idle`, the root gets the reply back, says
   `rho-claude-v2-child-said-pong`, and goes `idle`.
+- `session_commands.json`: `session_replies.json`'s agent, which names its
+  slash commands as claude-agent-acp 0.114.0 does (`available_commands_update`,
+  here before `session/new` is answered, as local Devin sends it), then one
+  more, `context`, in its first turn. A process that resumes the session names
+  none. It replies `rho-claude-commands-first` and
+  `rho-claude-commands-resumed`.
+- `session_commands_held.json`: `session_commands.json`'s agent, which names
+  all four and `code-review`, with a long argument hint, before `session/new`
+  is answered; the first resumed process to take
+  a prompt makes `prompt-held` and hangs in that turn.
+- `session_commands_unsent.json`: `session_commands.json`'s agent, whose first
+  resumed process makes `resume-stalled` and never answers `session/resume`.
+- `session_v2_commands.json`: `session_v2_answers.json`'s agent, whose
+  `session/new` answer names the commands, and whose turn names one more, as
+  claude-agent-acp 0.114.0 does on v2.

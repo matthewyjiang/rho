@@ -1,19 +1,17 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
 use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
-use rho_providers::credentials::CredentialStore as _;
 use serde_json::json;
 use tokio::time::timeout;
 
-use super::{
-    super::{
-        discord::gateway::Event,
-        record::{Level, Record},
-        service::{Live, Refused},
-        shown::NAME_CHARS,
-        test_support::{app, ask, take_all, Fake, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
-    },
-    TOKEN as ACCOUNT,
+use super::super::{
+    discord::gateway::Event,
+    record::{Level, Record},
+    removal::Part,
+    service::{Live, Refused},
+    shown::NAME_CHARS,
+    test_support::{app, ask, take_all, Fake, BOT, CHANNEL, JOHN, OWNER, TOKEN, TRIPWIRE},
+    BotRegistry,
 };
 
 // Covers: a token kept, or the bot this machine has lost, when another
@@ -28,7 +26,8 @@ async fn a_bot_that_is_refused_changes_nothing() {
     assert_eq!(add("two words").await, Err(Refused::NotAToken));
     fake.world().app["team"] = json!({ "id": "4" });
     assert_eq!(add(TOKEN).await, Err(Refused::Team));
-    assert_eq!(fake.credentials.get_secret(ACCOUNT).unwrap(), None);
+    assert!(fake.world().profile_changes.is_empty());
+    assert!(!fake.has_token());
     assert!(!fake.file().exists());
 
     fake.world().app = app("9");
@@ -43,7 +42,7 @@ async fn a_bot_that_is_refused_changes_nothing() {
 }
 
 // Covers: a new token for the same app dropping its channels, and a removed
-// bot leaving its token behind
+// bot that still signs in
 // Owner: runtime contract
 #[tokio::test]
 async fn the_same_app_keeps_its_channels_until_it_is_removed() {
@@ -52,8 +51,7 @@ async fn the_same_app_keeps_its_channels_until_it_is_removed() {
     let before = std::fs::read(fake.file()).unwrap();
     bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert_eq!(std::fs::read(fake.file()).unwrap(), before);
-    bots.remove().await.unwrap();
-    assert_eq!(fake.credentials.get_secret(ACCOUNT).unwrap(), None);
+    fake.remove(&bots, Part::Whole).await;
     assert_eq!(bots.api().await.err(), Some(Refused::NoBot));
 }
 
@@ -67,14 +65,18 @@ async fn a_bot_need_not_be_on_discord() {
     let bots = fake.bots();
     assert_eq!(
         bots.shown(),
-        BotState::new(Some(Bot::new("rho", BotFace::Cat, None, None)))
+        BotState::new(
+            Some(Bot::new("rho", BotFace::Cat, None, None)),
+            /*removal_waits*/ None
+        )
     );
     // Ends once nothing is left to connect.
     timeout(TRIPWIRE, bots.stay_connected()).await.unwrap();
     let refused = Some(Refused::NotOnDiscord);
     assert_eq!(bots.channels().await.err(), refused);
     assert_eq!(bots.add_channel(CHANNEL).await.err(), refused);
-    assert_eq!(bots.remove_channel(CHANNEL).err(), refused);
+    let removed = bots.begin_removal(Part::Channel(CHANNEL)).await;
+    assert_eq!(removed.err(), refused);
     assert_eq!(bots.writers(CHANNEL).await.err(), refused);
     let level = bots.set_level(CHANNEL, JOHN, BotLevel::Ask).await;
     assert_eq!(level.err(), refused);
@@ -83,8 +85,8 @@ async fn a_bot_need_not_be_on_discord() {
 
     let added = bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
     assert!(added.bot.unwrap().discord.is_some());
-    bots.remove().await.unwrap();
-    assert_eq!(bots.shown(), BotState::new(None));
+    fake.remove(&bots, Part::Whole).await;
+    assert_eq!(bots.shown(), BotState::default());
 }
 
 // Covers: a revoked level given back, or a channel no longer heard, by a
@@ -191,4 +193,120 @@ async fn a_bot_is_what_its_person_makes_it() {
     let bot = fake.bots().shown().bot.unwrap();
     assert_eq!((bot.name.as_str(), bot.face), ("Pip", BotFace::Cloud));
     assert!(bot.discord.is_some());
+}
+
+// Covers: a successful Discord setup leaving a bot without a picture
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_fills_an_empty_discord_picture() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    for (face, name) in [
+        (None, "chat"),
+        (Some(BotFace::Cat), "cat"),
+        (Some(BotFace::Bunny), "bunny"),
+        (Some(BotFace::Cloud), "cloud"),
+        (Some(BotFace::Shield), "shield"),
+        (Some(BotFace::Sprout), "sprout"),
+    ] {
+        let fake = Fake::start().await;
+        let registry = BotRegistry::new(fake.bots());
+        let token = SecretValue::new(TOKEN);
+        let bots = if let Some(face) = face {
+            let bot = registry.create("rho", face, /*additional*/ false).unwrap();
+            bot.add_discord(&token).await.unwrap();
+            bot
+        } else {
+            registry.create_discord(&token).await.unwrap()
+        };
+        assert_eq!(fake.world().profile_changes.len(), 1);
+        bots.add_discord(&token).await.unwrap();
+        let world = fake.world();
+        let [change] = world.profile_changes.as_slice() else {
+            panic!("expected one picture for {name}, got {:?}", world.asked);
+        };
+        assert_eq!(change.as_object().unwrap().len(), 1);
+        let url = change["avatar"].as_str().unwrap();
+        let png = STANDARD
+            .decode(url.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        let path = format!("src/app/bot/discord/faces/{name}.png");
+        assert_eq!(png, std::fs::read(path).unwrap());
+    }
+}
+
+// Covers: replacing an existing picture or changing an unconfirmed account
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_needs_a_confirmed_empty_profile() {
+    for profile in [
+        json!([BOT, true, null]),
+        json!({ "id": BOT, "bot": true, "avatar": "custom" }),
+        json!({ "id": BOT, "bot": true }),
+        json!({ "id": BOT, "bot": true, "avatar": false }),
+        json!({ "id": BOT, "bot": false, "avatar": null }),
+        json!({ "id": BOT, "avatar": null }),
+        json!({ "id": JOHN, "bot": true, "avatar": null }),
+    ] {
+        let fake = Fake::start().await;
+        fake.world().profile = profile;
+        fake.bots()
+            .add_discord(&SecretValue::new(TOKEN))
+            .await
+            .unwrap();
+        assert!(fake.world().profile_changes.is_empty());
+    }
+}
+
+// Covers: Discord refusing a picture costing the bot its connection
+// Owner: runtime contract
+#[tokio::test]
+async fn setup_keeps_the_bot_if_discord_refuses_the_picture() {
+    let fake = Fake::start().await;
+    fake.world().refuses = Some(50013);
+    let bots = fake.bots();
+    bots.add_discord(&SecretValue::new(TOKEN)).await.unwrap();
+    assert_eq!(fake.world().profile_changes.len(), 1);
+    assert!(fake.has_token());
+    assert!(bots.api().await.is_ok());
+}
+
+// Covers: updating Discord before the new bot has a registered address
+// Owner: runtime contract
+#[tokio::test]
+async fn an_unregistered_bot_cannot_change_the_profile() {
+    let fake = Fake::start().await;
+    let result = fake
+        .bots()
+        .sign_in(&SecretValue::new(TOKEN), /*creating*/ true, || {
+            Err(Refused::ApplicationInUse)
+        })
+        .await;
+    assert_eq!(result, Err(Refused::ApplicationInUse));
+    assert!(fake.world().profile_changes.is_empty());
+}
+
+// Covers: a stalled Discord profile request blocking setup and removal
+// Owner: runtime contract
+#[tokio::test]
+async fn a_stalled_profile_cannot_hold_the_sign_in_lock() {
+    let fake = Fake::start().await;
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    fake.world().stall_profile = Some(started);
+    let bots = fake.bots();
+    let token = SecretValue::new(TOKEN);
+    let mut setup = std::pin::pin!(bots.add_discord(&token));
+    tokio::select! {
+        result = &mut setup => panic!("no profile check: {result:?}"),
+        ready = waiting => ready.unwrap(),
+    }
+    let mut remove = std::pin::pin!(bots.begin_removal(Part::Discord));
+    assert!(remove.as_mut().now_or_never().is_none());
+    tokio::time::pause();
+    timeout(std::time::Duration::from_secs(6), setup)
+        .await
+        .unwrap()
+        .unwrap();
+    remove.await.unwrap();
+    assert!(fake.world().profile_changes.is_empty());
 }

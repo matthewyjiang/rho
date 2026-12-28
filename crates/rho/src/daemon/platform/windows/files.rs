@@ -127,6 +127,11 @@ impl FileIdentity {
 /// file of a running program.
 pub(crate) const REPLACEABLE_WHILE_RUNNING: bool = false;
 
+/// Whether a daemon can start while the process of one that stopped still
+/// runs. It cannot: the pipes it creates stay taken until that process is
+/// gone (see `restart.rs`).
+pub(crate) const STARTS_BESIDE_A_STOPPED_ONE: bool = false;
+
 /// Nothing names the binary this process runs apart from its path, so the
 /// daemon takes the path's file at startup.
 pub(in crate::daemon) fn running_identity() -> Option<FileIdentity> {

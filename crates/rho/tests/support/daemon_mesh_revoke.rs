@@ -23,16 +23,20 @@ use rho_protocol::{
 
 use super::{
     devices::{connect_over_bridge, serve_bridge_at, serve_restartable_bridge},
+    gate::Gate,
     serve_http::HeldAddress,
     sessions::Sandbox,
 };
 
 /// One machine: a daemon with a frontend connected directly, as over ssh,
-/// and a bridge on loopback, which outlives a stop of the daemon.
+/// and a bridge on loopback, which outlives a stop of the daemon, behind a
+/// [`Gate`], where the other machine dials it.
 struct Machine {
     sandbox: Sandbox,
     client: Client,
     bridge: tokio::process::Child,
+    /// Open while its daemon runs.
+    gate: Gate,
     /// Where its bridge listens; given up last.
     address: HeldAddress,
 }
@@ -42,10 +46,13 @@ impl Machine {
         let sandbox = Sandbox::new();
         let client = Self::start_daemon(&sandbox).await;
         let (bridge, address) = serve_restartable_bridge(&sandbox).await;
+        let gate = Gate::before(&sandbox, &address).await;
+        gate.open();
         Self {
             sandbox,
             client,
             bridge,
+            gate,
             address,
         }
     }
@@ -58,8 +65,11 @@ impl Machine {
         sandbox.spawn_daemon(daemon, &[]).await.1
     }
 
-    /// Stops its daemon, as `rho daemon stop` does; its bridge stays up.
+    /// Stops its daemon, as `rho daemon stop` does, for as long as the test
+    /// wants: its bridge stays up, for the goodbye to go through, but no
+    /// machine's dial reaches it, which would start the daemon again.
     async fn stop(&self) {
+        self.gate.shut();
         let stopped = tokio::process::Command::from(self.sandbox.rho("fixed"))
             .args(["daemon", "stop"])
             .status()
@@ -71,6 +81,7 @@ impl Machine {
     /// Starts its daemon again, once it stopped.
     async fn restart(&mut self) {
         self.client = Self::start_daemon(&self.sandbox).await;
+        self.gate.open();
     }
 
     /// Stops its bridge; its daemon stays up.

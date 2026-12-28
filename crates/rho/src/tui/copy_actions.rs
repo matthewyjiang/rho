@@ -1,6 +1,9 @@
 //! Read-only output selection from the displayed conversation, including unsaved text.
 
-use super::{picker::OverlayChrome, App, ComposerMode, Entry, PickerItem, PickerLayout, UiPicker};
+use super::{
+    bot_talk::Speaker, picker::OverlayChrome, App, ComposerMode, Entry, PickerItem, PickerLayout,
+    UiPicker,
+};
 
 impl App {
     pub(super) fn execute_copy_command(&mut self) -> anyhow::Result<()> {
@@ -8,7 +11,14 @@ impl App {
         let mut prompt = None;
         let mut turn = 0;
         let mut previous_output: Option<usize> = None;
+        let only_messages = self.info.runtime.shows_only_messages();
         for entry in self.history.entries() {
+            let output = match entry {
+                Entry::Assistant(assistant) if !only_messages => &assistant.text,
+                Entry::Said(said) if said.by == Speaker::Bot => &said.text,
+                Entry::Said(said) if said.by == Speaker::Unsent && only_messages => &said.text,
+                _ => "",
+            };
             match entry {
                 Entry::User(text) => {
                     turn += 1;
@@ -18,22 +28,23 @@ impl App {
                     ));
                     previous_output = None;
                 }
-                Entry::Assistant(assistant) if !assistant.text.trim().is_empty() => {
+                _ if !output.trim().is_empty() => {
                     if let Some(index) = previous_output {
                         items[index].label = items[index].label.replacen("└─", "├─", 1);
                     }
-                    let preview = assistant.text.trim().lines().next().unwrap_or_default();
+                    let preview = output.trim().lines().next().unwrap_or_default();
                     previous_output = Some(items.len());
                     items.push(PickerItem {
                         section: prompt.clone(),
-                        detail: Some(assistant.text.clone().into()),
+                        detail: Some(output.to_owned().into()),
                         allow_filter_completion: false,
                         // Snapshot the payload as the value so incoming stream updates cannot
                         // change which text Enter copies while the picker is open.
-                        ..PickerItem::new(format!("└─ {preview}"), assistant.text.clone())
+                        ..PickerItem::new(format!("└─ {preview}"), output.to_owned())
                     });
                 }
                 Entry::Assistant(_)
+                | Entry::Said(_)
                 | Entry::Reasoning(_)
                 | Entry::Tool(_)
                 | Entry::Surface(_)

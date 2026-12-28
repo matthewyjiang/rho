@@ -255,7 +255,7 @@ impl App {
         Box::pin(async move {
             let mut needs_redraw = self.apply_finished_tasks(terminal).await?;
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
-            needs_redraw |= self.start_next_follow_up(terminal).await?;
+            needs_redraw |= self.send_unread_steers(terminal).await?;
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
             }
@@ -264,6 +264,7 @@ impl App {
             // The composer decides what to ask about and changes on key events.
             needs_redraw |= self.poll_daemon_mcp_offers().await;
             needs_redraw |= self.poll_command_refresh(terminal).await?;
+            needs_redraw |= self.poll_taken().await;
             needs_redraw |= self.poll_mcp_argument_completion().await;
             needs_redraw |= self.poll_markdown_images();
             needs_redraw |= self.poll_surface_pictures();
@@ -284,6 +285,7 @@ impl App {
         self.observe_questionnaire_input(&event);
         self.notifier.observe_focus(&event);
         self.give_up_wanted(&event);
+        self.end_key_notice(&event);
         self.pull_requests.observe(&event, Instant::now());
         match self.take_exclusive_event(event) {
             Ok(resize) => {
@@ -436,7 +438,7 @@ impl App {
 
     /// Notifies of the open session, unless the daemon says which sessions
     /// call, this one among them (`session_calls.rs`).
-    fn send_notification(&self, notification: Notification) {
+    pub(super) fn send_notification(&self, notification: Notification) {
         if !self.session_calls.followed() && self.notifies() {
             self.write_notification(notification, &self.session_name());
         }
@@ -545,8 +547,7 @@ impl App {
     }
 
     /// Reports the resting state to Herdr. The terminal's program status
-    /// follows once the event loop waits for input, so queued follow-ups do
-    /// not flash `done` between turns.
+    /// follows once the event loop waits for input ([`Self::resting_program_status`]).
     pub(super) async fn report_resting_herdr_state(&mut self) {
         let (state, message) = self.resting_herdr_state();
         let message = message.map(str::to_string);
@@ -565,6 +566,8 @@ impl App {
     fn resting_program_status(&self) -> ProgramStatus {
         match self.resting_wait() {
             Some(wait) => wait.program_status(),
+            // The next message's turn follows at once.
+            None if self.pending.queue_runs_on() => ProgramStatus::Working,
             None => self.settled_program_status.clone(),
         }
     }
@@ -621,19 +624,21 @@ impl App {
         // Keep the activity rail in zen mode. Zen only strips transcript chrome
         // (tools, reasoning, Thinking...); live status still belongs on screen so
         // agent rows are not an orphaned full-width strip.
-        let phase = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_) => ActivityPhase::WaitingForApproval,
-            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
-                ActivityPhase::WaitingForInput
+        let (phase, retry) = match self.input_ui.request_or_composer() {
+            // The turn goes on beside one that waits there.
+            ComposerMode::Approval(approval) if !approval.waits_beside() => {
+                (ActivityPhase::WaitingForApproval, None)
             }
-            _ if self.turn.is_queued() => ActivityPhase::Queued,
-            _ => self.turn.activity_phase(),
-        };
-        let retry = match self.input_ui.request_or_composer() {
-            ComposerMode::Approval(_)
-            | ComposerMode::Questionnaire(_)
-            | ComposerMode::SecretAsk(_) => None,
-            _ => self.turn.provider_retry_at(Instant::now()),
+            ComposerMode::Questionnaire(_) | ComposerMode::SecretAsk(_) => {
+                (ActivityPhase::WaitingForInput, None)
+            }
+            _ => {
+                let phase = match self.turn.is_queued() {
+                    true => ActivityPhase::Queued,
+                    false => self.turn.activity_phase(),
+                };
+                (phase, self.turn.provider_retry_at(Instant::now()))
+            }
         };
         ActivityStatus::from_parent_and_background(
             self.loading_active()

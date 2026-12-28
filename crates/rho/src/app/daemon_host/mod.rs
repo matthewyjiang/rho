@@ -40,7 +40,7 @@ use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
     app::{
-        daemon_listen::NetworkState,
+        daemon_listen::NetworkNow,
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
     },
@@ -105,7 +105,7 @@ mod wire;
 mod work;
 
 use job_feed::JobFeed;
-pub(super) use job_records::{JobRecords, Startup};
+pub(super) use job_records::JobRecords;
 use jobs::JobRegistry;
 use logins::Logins;
 use machine_update::Daemon;
@@ -164,7 +164,7 @@ pub(super) struct DaemonHost {
     /// Which daemon this is, as every hello and status names it.
     this_machine: ThisMachine,
     /// Where it listens on the network itself, if it was set to.
-    network: Option<Arc<NetworkState>>,
+    network: Option<NetworkNow>,
 }
 
 impl DaemonHost {
@@ -199,6 +199,8 @@ impl DaemonHost {
         let uploads = sessions::uploads::Service::start(&sessions);
         machine_fs::lead_folders::serve(rho_home, sessions.made_folders());
         sessions.resume_after_restart(interrupted_by_restart);
+        // Before a client can attach, which continues them.
+        sessions.triggers().find_cut_off();
         sessions.note_restart_notices();
         let push = Arc::clone(sessions.push());
         let logins = Arc::new(Logins::new(shutdown.clone()));
@@ -261,8 +263,9 @@ impl DaemonHost {
     }
 
     /// The host, whose status says how listening on `network` goes.
-    pub(super) fn with_network(mut self, network: Option<Arc<NetworkState>>) -> Self {
-        self.network = network;
+    pub(super) fn with_network(mut self, network: NetworkNow) -> Self {
+        self.machine.mcp_status.network = Some(network.clone());
+        self.network = Some(network);
         self
     }
 
@@ -295,12 +298,14 @@ impl DaemonHost {
     }
 
     /// Unloads each session once it sat idle for `grace`, or discards it
-    /// when it saved nothing, and forgets the sessions deleted without the
-    /// daemon, until the daemon starts stopping (#1661).
+    /// when it saved nothing, forgets the sessions deleted without the
+    /// daemon, and clears what deleted ones left, until the daemon starts
+    /// stopping (#1661).
     pub(super) async fn unload_idle_sessions(&self, grace: Duration) {
         tokio::join!(
             self.sessions.unload_idle(grace),
             self.sessions.forget_deleted_sessions(),
+            self.sessions.clear_deleted_sessions(),
         );
     }
 
@@ -382,7 +387,10 @@ impl Service for DaemonHost {
         // The asking connection is one of them.
         let others = self.clients.load(Ordering::Relaxed).saturating_sub(1);
         let mut answer = DaemonStatusAnswer::new(self.status().await, Some(others));
-        answer.network = self.network.as_ref().map(|network| network.report());
+        let now = self.network.as_ref();
+        let network = now.and_then(|now| now.borrow().clone());
+        answer.network = network.map(|network| network.report());
+        answer.service = crate::app::daemon_http::setup::service_state().await;
         answer
     }
 
@@ -534,7 +542,7 @@ impl Service for DaemonHost {
         &self,
         params: SessionCancelParams,
     ) -> Result<SessionCancelResponse, RpcError> {
-        self.sessions.cancel(params).await
+        self.sessions.cancel(params.into()).await
     }
 
     async fn steer_session_query(
@@ -844,7 +852,11 @@ impl Service for DaemonHost {
     }
 
     async fn watch_jobs(&self) -> Option<JobWatch> {
-        Some(self.job_feed.follow())
+        let jobs = self.job_feed.follow();
+        Some(match crate::app::mesh::reach::MeshReach::get() {
+            Some(reach) => jobs.with_remote_sessions(reach.children.changes()),
+            None => jobs,
+        })
     }
 
     async fn prune_worktrees(

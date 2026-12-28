@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    approval::Page,
     approval_frame,
     composer_chrome::ComposerDividerSlot,
     composer_layout::{content_width, prompt_width, PROMPT_PREFIX},
@@ -51,6 +52,9 @@ pub(super) struct ComposerFrame {
     /// Proposed window of a single-line field. Retained only when this frame
     /// is painted, never by history measurements or pointer hit testing.
     pub(super) editor_window: Option<EditorWindow>,
+    /// The part of an approval's text it has, which counts as seen by the same
+    /// rule.
+    pub(super) approval_page: Option<Page>,
 }
 
 impl ComposerFrame {
@@ -61,6 +65,7 @@ impl ComposerFrame {
             copy_hit: None,
             choice_hits: Vec::new(),
             editor_window: None,
+            approval_page: None,
         }
     }
 }
@@ -90,7 +95,8 @@ pub(super) fn editor_frame(prompt: &str, viewport: EditorViewport, width: usize)
 
 impl App {
     /// Called only by the session/setup paint paths, after resolving the real
-    /// field width. Other frame consumers must not retain the proposed window.
+    /// field width. Other frame consumers must not retain the proposed window,
+    /// or count an approval's text as seen.
     pub(super) fn retain_composer_window(
         &mut self,
         frame: &mut ComposerFrame,
@@ -101,6 +107,12 @@ impl App {
             return;
         }
         if visible.is_empty() {
+            return;
+        }
+        if let (Some(page), ComposerMode::Approval(approval)) =
+            (frame.approval_page, self.input_ui.request_or_composer_mut())
+        {
+            approval.painted(page, visible);
             return;
         }
         let Some(window) = frame.editor_window else {
@@ -173,6 +185,10 @@ impl App {
                     },
                 )
             });
+        let missing_hooks = (slot == ComposerDividerSlot::Top)
+            .then(|| self.missing_hooks_caption())
+            .flatten();
+        let right = DividerCaption::joined(missing_hooks, right);
         labeled_divider_line(left, right, style, width)
     }
 
@@ -314,7 +330,9 @@ impl App {
             } else if let Some(suggestion) = self.offered_suggestion() {
                 row.extend(suggestion_spans(suggestion, content_width(width)));
             } else {
-                row.push(Span::styled("Type a message", Theme::dim()));
+                let hint = self.info.runtime.input_hint();
+                let hint = truncate_one_line(&hint, content_width(width));
+                row.push(Span::styled(hint, Theme::dim()));
             }
         }
         lines.extend(text_lines);
@@ -357,6 +375,7 @@ impl App {
                         .into_iter()
                         .map(|hit| hit.map_target(ComposerChoice::Approval))
                         .collect(),
+                    approval_page: Some(frame.page),
                     ..ComposerFrame::new(frame.lines, Position { x: 0, y: 0 })
                 })
             }
@@ -398,18 +417,17 @@ impl App {
                 );
                 self.input_ui.set_palette_window_start(start);
 
-                let usage_width = matches
+                let widest = width
+                    .saturating_sub(MIN_COMMAND_DESCRIPTION_WIDTH + 3)
+                    .max(1);
+                let column = matches
                     .iter()
                     .skip(start)
                     .take(MAX_COMMAND_SUGGESTIONS)
                     .map(|command| display_width(&command.usage))
                     .max()
                     .unwrap_or(1)
-                    .min(
-                        width
-                            .saturating_sub(MIN_COMMAND_DESCRIPTION_WIDTH + 3)
-                            .max(1),
-                    );
+                    .min(usage_column_limit(width));
 
                 for (index, command) in matches
                     .into_iter()
@@ -419,6 +437,8 @@ impl App {
                 {
                     let selected = index == selected_index;
                     let marker = if selected { ">" } else { " " };
+                    // A long name takes the room from its own row alone.
+                    let usage_width = column.max(command.name_width()).min(widest);
                     let description_width = width.saturating_sub(usage_width + 3).max(1);
                     let usage = truncate_one_line(&command.usage, usage_width);
                     let description = truncate_one_line(&command.description, description_width);
@@ -485,6 +505,13 @@ impl App {
         }
         frame
     }
+}
+
+/// The most the palette's first column takes of `width`, so that one command's
+/// long argument hint leaves every description room. At 80 columns it holds
+/// each of rho's own commands whole but `/permissions`.
+fn usage_column_limit(width: usize) -> usize {
+    (width * 2 / 5).max(1)
 }
 
 /// Palette row ink: the highlighted row stands out and the rest recede.

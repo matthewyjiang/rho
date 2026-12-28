@@ -2,9 +2,9 @@
 //! another runtime (Claude Code, Antigravity, Devin, Kiro): its session
 //! definition's own text, then, for an agent of rho's, which tools stand in
 //! for those it names, then how to write for rho's clients, then how to use
-//! the tools rho serves it, if any, then the directories the session added,
-//! then the AGENTS.md files the agent does not read itself, then the skills
-//! it does not find itself.
+//! the tools rho serves it, if any, then the worktree of rho's it works in,
+//! then the directories the session added, then the AGENTS.md files the agent
+//! does not read itself, then the skills it does not find itself.
 //!
 //! The agent keeps its own system prompt and tools, so rho's base prompt,
 //! per-model prompt files and the guidance for tools rho does not serve it
@@ -16,10 +16,12 @@ use std::{
 };
 
 use super::{
-    agent_instruction_paths,
-    project_instructions::{agents_md_header, push_added_dirs},
-    push_context_file, push_delegation_guidance, read_existing_files, skill_listing,
-    AGENT_OR_SESSION_GUIDANCE, RENDERING_GUIDANCE,
+    project_instructions::{
+        agent_instruction_paths, agents_md_header, push_added_dirs, InstructionFiles,
+        UnreadInstructions,
+    },
+    push_context_file, push_delegation_guidance, skill_listing, AGENT_OR_SESSION_GUIDANCE,
+    RENDERING_GUIDANCE,
 };
 use crate::{
     acp_runtime::agent_tools::McpToolNaming,
@@ -81,6 +83,8 @@ pub(crate) struct ServedToolGuide {
     /// Claude's own tool in place of each of rho's that has one, for an
     /// agent whose definition names rho's tools.
     pub(crate) claude_names: Option<ClaudeNames>,
+    /// The tools the definition lists that the session can't have.
+    pub(crate) left_out: Vec<String>,
 }
 
 impl ServedToolGuide {
@@ -126,13 +130,24 @@ fn tool_names(claude: &ClaudeNames, served: &ServedToolGuide) -> String {
         let name = format!("`{}`", served.naming.name_of(tool));
         names.entry(tool).or_default().push(name);
     }
-    let mut text = "
-# Tool names in this session
-
-The instructions above use rho's names for tools. Use these for them:
-
-"
-    .to_owned();
+    let mut text =
+        "\n# Tool names in this session\n\nThe instructions above use rho's names for tools."
+            .to_owned();
+    if !served.left_out.is_empty() {
+        text.push_str(&format!(
+            " This session doesn't have these: `{}`.",
+            served.left_out.join("`, `")
+        ));
+    }
+    if !names.is_empty() {
+        let named = if served.left_out.is_empty() {
+            "them"
+        } else {
+            "the others"
+        };
+        text.push_str(&format!(" Use these for {named}:\n"));
+    }
+    text.push('\n');
     for (rho, here) in names {
         text.push_str(&format!("- `{rho}`: {}\n", here.join(" or ")));
     }
@@ -165,7 +180,8 @@ fn ui_tool(naming: McpToolNaming) -> String {
 /// The instructions for an agent whose session `definition` text describes,
 /// working in `cwd` with `added_dirs` beside it, with `home`'s
 /// `~/.rho/AGENTS.md`, served `served` of rho's tools, if any, on a runtime
-/// that reads `project` and `skills` as they say.
+/// that reads `project` and `skills` as they say; and the AGENTS.md files
+/// they lack because they could not be read.
 pub(crate) fn agent_session_instructions(
     definition: &str,
     cwd: &Path,
@@ -174,7 +190,7 @@ pub(crate) fn agent_session_instructions(
     project: ProjectInstructionFiles,
     served: Option<&ServedToolGuide>,
     skills: SkillFiles,
-) -> String {
+) -> (String, Vec<UnreadInstructions>) {
     let mut text = definition.trim_end().to_owned();
     text.push('\n');
     if let Some((claude, served)) =
@@ -200,31 +216,39 @@ pub(crate) fn agent_session_instructions(
     let paths = match project {
         ProjectInstructionFiles::FromRho => agent_instruction_paths(cwd, added_dirs, home),
         ProjectInstructionFiles::ReadByAgent => {
-            // It reads its own directory's files, not the added ones'.
-            let read = agent_instruction_paths(cwd, &[], /*home*/ None);
-            let added = agent_instruction_paths(cwd, added_dirs, /*home*/ None);
-            home.map(crate::paths::user_agents_md)
+            // It reads its own directory's files, not the added ones', nor
+            // those of the folder a folder of worktrees stands for.
+            let read: Vec<_> = crate::workspace::own_ancestor_dirs(cwd)
                 .into_iter()
-                .chain(added.into_iter().filter(|path| !read.contains(path)))
+                .map(|dir| dir.join("AGENTS.md"))
+                .collect();
+            let global = home.map(crate::paths::user_agents_md);
+            agent_instruction_paths(cwd, added_dirs, home)
+                .into_iter()
+                .filter(|path| Some(path) == global.as_ref() || !read.contains(path))
                 .collect()
         }
     };
+    if let Some(worktree) = crate::worktree::prompt_lines(cwd) {
+        text.push('\n');
+        text.push_str(&worktree);
+    }
     push_added_dirs(&mut text, added_dirs);
-    let files = read_existing_files(paths);
-    if !files.is_empty() {
+    let files = InstructionFiles::load(paths);
+    if !files.read.is_empty() {
         text.push_str(agents_md_header(added_dirs));
-        for (path, contents) in &files {
+        for (path, contents) in &files.read {
             push_context_file(&mut text, "agents_instructions", path, contents);
         }
     }
     let listed: Vec<Skill> = served
         .filter(|served| served.serves("skill"))
-        .map(|served| listed_skills(&served.skills, skills))
+        .map(|served| listed_skills(&served.skills, skills, cwd))
         .unwrap_or_default();
     if !listed.is_empty() {
         text.push_str(&skill_listing(&listed));
     }
-    text
+    (text, files.unread)
 }
 
 /// `instructions` tagged as rho's, for a runtime that gets them in a prompt
@@ -236,17 +260,24 @@ pub(crate) fn in_prompt(instructions: &str) -> String {
     )
 }
 
-/// Those of `skills` the agent may load that rho lists for a runtime that
-/// reads `files` as it says.
-fn listed_skills(skills: &[Skill], files: SkillFiles) -> Vec<Skill> {
+/// Those of `skills` the agent in `cwd` may load that rho lists for a
+/// runtime that reads `files` as it says.
+fn listed_skills(skills: &[Skill], files: SkillFiles, cwd: &Path) -> Vec<Skill> {
+    let own = crate::workspace::own_ancestor_dirs(cwd);
+    // Of the folder a folder of worktrees stands for.
+    let unread: Vec<PathBuf> = crate::workspace::project_ancestor_dirs(cwd)
+        .into_iter()
+        .filter(|dir| !own.contains(dir))
+        .map(|dir| dir.join(".agents/skills"))
+        .collect();
     skills
         .iter()
         .filter(|skill| !skill.disable_model_invocation)
         .filter(|skill| match (files, &skill.source) {
             (SkillFiles::FromRho, _) => true,
             (SkillFiles::LooseReadByAgent, SkillSource::BuiltIn) => true,
-            (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, .. }) => {
-                owner.is_some()
+            (SkillFiles::LooseReadByAgent, SkillSource::Filesystem { owner, skill_file }) => {
+                owner.is_some() || unread.iter().any(|folder| skill_file.starts_with(folder))
             }
         })
         .cloned()

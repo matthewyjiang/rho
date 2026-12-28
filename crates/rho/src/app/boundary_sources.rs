@@ -16,6 +16,7 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     app::{
+        lost_work::{LostBatch, LostInbox},
         peer_sessions::{PeerBatch, PeerInbox},
         pull_requests::{NewsBatch, PullRequestInbox},
         self_questions::{AnswerBatch, AnswerInbox},
@@ -48,6 +49,8 @@ pub(crate) enum BoundarySource {
         session: String,
     },
     Processes(ProcessManager),
+    /// Work an earlier daemon's end took from the session.
+    LostWork(LostInbox),
     Surfaces(SurfaceHost),
     PullRequests(PullRequestInbox),
     Triggers(TriggerInbox),
@@ -67,6 +70,8 @@ impl BoundarySource {
             Self::Subagents { manager, .. } => Box::pin(manager.parent_wake()),
             Self::Workflows { tracker, .. } => Box::pin(tracker.notified_owned()),
             Self::Processes(processes) => Box::pin(processes.notified_owned()),
+            // They waited before the session loaded; none arrives after.
+            Self::LostWork(_) => Box::pin(std::future::pending()),
             Self::Surfaces(surfaces) => Box::pin(surfaces.acted_owned()),
             Self::PullRequests(inbox) => Box::pin(inbox.news_owned()),
             Self::Triggers(inbox) => Box::pin(inbox.arrived_owned()),
@@ -88,6 +93,7 @@ impl BoundarySource {
             Self::Processes(processes) => {
                 Reserved::Processes(processes.clone(), processes.take_notifications())
             }
+            Self::LostWork(inbox) => Reserved::LostWork(inbox.clone(), inbox.take()),
             Self::Surfaces(surfaces) => {
                 Reserved::Surfaces(surfaces.clone(), surfaces.take_actions())
             }
@@ -116,6 +122,7 @@ pub(crate) enum Reserved {
     Subagents(Box<SubagentManager>, Vec<SubagentNotification>),
     Workflows(WorkflowRunTracker, Vec<WorkflowNotification>),
     Processes(ProcessManager, Vec<ProcessNotification>),
+    LostWork(LostInbox, LostBatch),
     Surfaces(SurfaceHost, Vec<SurfaceAction>),
     PullRequests(PullRequestInbox, NewsBatch),
     Triggers(TriggerInbox, RunBatch),
@@ -130,6 +137,7 @@ impl Reserved {
             Self::Subagents(_, results) => results.is_empty(),
             Self::Workflows(_, results) => results.is_empty(),
             Self::Processes(_, results) => results.is_empty(),
+            Self::LostWork(_, lost) => lost.is_empty(),
             Self::Surfaces(_, actions) => actions.is_empty(),
             Self::PullRequests(_, news) => news.is_empty(),
             Self::Triggers(_, runs) => runs.is_empty(),
@@ -149,6 +157,7 @@ impl Reserved {
             Self::Subagents(..)
             | Self::Workflows(..)
             | Self::Processes(..)
+            | Self::LostWork(..)
             | Self::Surfaces(..)
             | Self::PullRequests(..)
             | Self::Triggers(..)
@@ -157,14 +166,23 @@ impl Reserved {
     }
 
     /// The run applied the input that offered the results: they are
-    /// delivered. Pull request news and triggers' runs are also removed from
-    /// disk now, and only now, so a crash before this delivers them again
-    /// rather than never.
+    /// delivered. Pull request news and triggers' runs are also
+    /// removed from disk now, and only now, so a crash before this delivers
+    /// them again rather than never; subagents' results and
+    /// processes' ends once the conversation is saved with them (see
+    /// `app::lost_work`).
     pub(crate) fn commit(&mut self) {
         match self {
-            Self::Subagents(_, results) => results.clear(),
+            Self::Subagents(manager, results) => {
+                manager.delivered(results);
+                results.clear();
+            }
             Self::Workflows(_, results) => results.clear(),
-            Self::Processes(_, results) => results.clear(),
+            Self::Processes(processes, results) => {
+                processes.delivered(results);
+                results.clear();
+            }
+            Self::LostWork(inbox, lost) => inbox.commit(lost),
             Self::Surfaces(_, actions) => actions.clear(),
             Self::PullRequests(inbox, news) => {
                 inbox.acknowledge(news);
@@ -183,6 +201,7 @@ impl Drop for Reserved {
             Self::Subagents(manager, results) => manager.restore_notifications(results),
             Self::Workflows(tracker, results) => tracker.restore_notifications(results),
             Self::Processes(processes, results) => processes.restore_notifications(results),
+            Self::LostWork(inbox, lost) => inbox.restore(lost),
             Self::Surfaces(surfaces, actions) => surfaces.restore_actions(actions),
             Self::PullRequests(inbox, news) => inbox.restore_news(news),
             Self::Triggers(inbox, runs) => inbox.restore(runs),

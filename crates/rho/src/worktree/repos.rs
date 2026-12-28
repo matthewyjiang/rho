@@ -12,7 +12,6 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsStr,
     future::{ready, Future},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -23,9 +22,9 @@ use rho_protocol::SessionWorktree;
 use rho_sdk::CancellationToken;
 
 use super::{
-    branch_safe, canonical, folder::Linked, git_dir_of, opening, present, remove_tree,
-    repository::toplevel, start_by, succeeded, tip_of, Opening, Start, Started, WorktreeError,
-    FETCH_TIMEOUT,
+    canonical, check_out, folder::Linked, git_dir_of, new_name, opening, present, remove_tree,
+    repository::toplevel, start_by, succeeded, tip_of, Allowed, Kind, Made, Opening, Programs,
+    Start, Started, WorktreeError, FETCH_TIMEOUT,
 };
 
 /// The most repositories that check out at once.
@@ -77,25 +76,30 @@ fn in_folder(of: &SessionWorktree, folder: &Path) -> SessionWorktree {
 /// Once one can't be added or the daemon is `stopping`, fetches end and no
 /// checkout starts; those that run finish. Then the folder goes with all in
 /// it, and so do git's records of the worktrees and their branches: nothing
-/// is left, or the error says what is.
+/// is left, or the error says what is. Two checkouts of one repository are
+/// refused before anything is made.
 pub(crate) async fn add_repos(
     root: &Path,
     workspace: &Path,
     repos: &[PathBuf],
     start: Start,
+    allowed: Allowed,
     stopping: &CancellationToken,
 ) -> Result<AddedRepos, WorktreeError> {
-    let workspace_name = workspace.file_name().map(|name| name.to_string_lossy());
-    let name = format!(
-        "{}-{}",
-        branch_safe(&workspace_name.unwrap_or_default()),
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    );
+    let name = new_name(workspace);
+    if let Some((one, other)) = same_repository(workspace, repos).await? {
+        return Err(WorktreeError::SameRepository {
+            workspace: workspace.to_owned(),
+            one,
+            other,
+        });
+    }
+    let programs = allowed.below_project();
     // Before anything is made, so there is nothing to undo.
     let deadline = tokio::time::Instant::now() + FETCH_TIMEOUT;
     let fetches = repos
         .iter()
-        .map(|folder| start_at(workspace.join(folder), start, deadline));
+        .map(|folder| start_at(workspace.join(folder), start, deadline, programs));
     let starts = tokio::select! {
         biased;
         () = stopping.cancelled() => return Err(WorktreeError::Stopping),
@@ -120,7 +124,13 @@ pub(crate) async fn add_repos(
         .map(|repo| in_folder(&worktree, repo))
         .collect();
     let tried = until_one_fails(each.len(), stopping, |ix| {
-        check_out(&each[ix], &starts[ix].1)
+        let SessionWorktree {
+            branch,
+            path,
+            origin,
+        } = &each[ix];
+        let added = check_out(origin, branch, path, &starts[ix].1, programs);
+        async move { added.await.map(drop) }
     })
     .await;
     let each_tried = tried.iter().map(|(ix, _)| *ix).collect::<Vec<_>>();
@@ -128,6 +138,11 @@ pub(crate) async fn add_repos(
         Some(error) => error,
         None if each_tried.len() < repos.len() => WorktreeError::Stopping,
         None => {
+            let made = Made {
+                worktree: worktree.clone(),
+                kind: Kind::Folder(repos.to_vec()),
+            };
+            made.remember();
             let repos = repos.iter().zip(starts);
             return Ok(AddedRepos {
                 repos: repos
@@ -147,13 +162,18 @@ pub(crate) async fn add_repos(
         each_tried.into_iter().map(|ix| &each[ix]),
     )
     .await;
+    Err(and_left(error, &left))
+}
+
+/// `error`, of adding what is gone again but for what `left` names.
+pub(super) fn and_left(error: WorktreeError, left: &[String]) -> WorktreeError {
     if left.is_empty() {
-        return Err(error);
+        return error;
     }
-    Err(WorktreeError::KeptRepos {
+    WorktreeError::Kept {
         left: left.join("; "),
         error: Box::new(error),
-    })
+    }
 }
 
 /// Runs `run` for each number below `count`, at most [`CHECKOUTS_AT_ONCE`]
@@ -188,6 +208,7 @@ async fn start_at(
     repository: PathBuf,
     start: Start,
     deadline: tokio::time::Instant,
+    programs: Programs,
 ) -> Result<(Started, String), WorktreeError> {
     let toplevel = toplevel(&repository).await?;
     if toplevel != repository {
@@ -197,36 +218,36 @@ async fn start_at(
             detail: format!("git has its repository at {}", toplevel.display()),
         });
     }
-    Ok(start_by(&repository, start, deadline).await)
+    Ok(start_by(&repository, start, deadline, programs).await)
 }
 
-/// Adds `repo`, the worktree of one repository of a folder of them, on its
-/// new branch at `commit`.
-async fn check_out(repo: &SessionWorktree, commit: &str) -> Result<(), WorktreeError> {
-    let args: [&OsStr; 6] = [
-        "worktree".as_ref(),
-        "add".as_ref(),
-        "-b".as_ref(),
-        repo.branch.as_ref(),
-        repo.path.as_os_str(),
-        commit.as_ref(),
-    ];
-    succeeded(&repo.origin, "worktree add", args)
-        .await
-        .map(drop)
+/// Removes the folder of worktrees `worktree` that [`add_repos`] just made of
+/// `repos`, with all in it, and their branches, as when adding one fails. The
+/// error says what is left.
+pub(super) async fn discard_repos(
+    worktree: &SessionWorktree,
+    repos: &[PathBuf],
+) -> Result<(), WorktreeError> {
+    let folder = &worktree.path;
+    let each: Vec<_> = repos.iter().map(|repo| in_folder(worktree, repo)).collect();
+    let left = discard_new(folder.parent().unwrap_or(folder), folder, each.iter()).await;
+    match left.is_empty() {
+        true => Ok(()),
+        false => Err(WorktreeError::Left(left.join("; "))),
+    }
 }
 
 /// Undoes the adding of the worktrees `tried` in `folder`, the new one
-/// in `root` that holds nothing else: everything in it, also what a hook left there, then
-/// git's record of each, then its branch, which git keeps when a checkout
-/// fails. Returns what is left and why. Nothing else in a repository is
-/// touched.
+/// in `root` that holds nothing else: everything in it, also what a hook left
+/// there, then git's record of each, then its branch, which git keeps when a
+/// checkout fails. Returns what is left and why. Nothing else in a repository
+/// is touched.
 //
 // Never `git worktree prune`: it forgets every worktree whose folder is
 // missing now, as on a disk not mounted. And only the folder is deleted, not
 // each worktree by its path, which a hook can have made lead elsewhere:
 // `remove_tree` follows no link, in the folder or in its place.
-async fn discard_new(
+pub(super) async fn discard_new(
     root: &Path,
     folder: &Path,
     tried: impl Iterator<Item = &SessionWorktree>,
@@ -273,7 +294,7 @@ async fn forget_new(root: &Path, repo: &SessionWorktree) -> Result<(), WorktreeE
 /// repositories it holds, that are checkouts of one repository, as a clone
 /// and a worktree of it are, by the Git directory they share; `None` when
 /// each is of its own. A worktree of each would make the same branch in it.
-pub(crate) async fn same_repository(
+async fn same_repository(
     workspace: &Path,
     repos: &[PathBuf],
 ) -> Result<Option<(PathBuf, PathBuf)>, WorktreeError> {

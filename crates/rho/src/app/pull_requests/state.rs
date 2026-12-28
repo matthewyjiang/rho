@@ -145,6 +145,9 @@ pub(crate) struct Remark {
     pub(crate) url: String,
     /// The forge's unix seconds.
     pub(crate) at: i64,
+    /// As [`super::model::Post::restricted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) restricted: bool,
 }
 
 /// What a review decided; [`Verdict`] as it is kept.
@@ -259,5 +262,25 @@ impl News {
     /// Whether the watch ended with this news.
     pub(crate) fn is_end(&self) -> bool {
         self.end.is_some()
+    }
+
+    /// It for people who aren't the user: less what not everyone who can read
+    /// the page sees, and what the forge said of a failed read. `None` if
+    /// nothing is left.
+    pub(crate) fn for_others(mut self) -> Option<Self> {
+        self.changes.retain_mut(|change| match change {
+            Change::Remarks { remarks } => {
+                remarks.retain(|remark| !remark.restricted);
+                !remarks.is_empty()
+            }
+            Change::ChecksFailed { .. }
+            | Change::ChecksPassed { .. }
+            | Change::ChecksFinished { .. }
+            | Change::Conflicting => true,
+        });
+        if let Some(End::Unreadable(why)) = &mut self.end {
+            *why = "the forge gave no answer".to_owned();
+        }
+        (self.is_end() || !self.changes.is_empty()).then_some(self)
     }
 }

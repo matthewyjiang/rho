@@ -94,10 +94,12 @@ fn rows(root: Node, focusables: Vec<Focusable>, width: usize) -> Vec<String> {
     let view = SurfaceView {
         stands_for: Box::default(),
         pictures: None,
+        searches: Vec::new(),
         tree: Arc::new(SurfaceTree {
             root,
             field_checks: Default::default(),
             focusables,
+            lists: Vec::new(),
         }),
         keyboard: Keyboard::Away { reachable: false },
     };
@@ -672,10 +674,12 @@ fn a_picture_has_free_cells_of_its_own_before_it_is_read() {
                     cell: (10, 20),
                     pictures: vec![("shot.png".into(), picture)],
                 })),
+                searches: Vec::new(),
                 tree: Arc::new(SurfaceTree {
                     root: root.clone(),
                     field_checks: Default::default(),
                     focusables: Vec::new(),
+                    lists: Vec::new(),
                 }),
                 keyboard: Keyboard::Away { reachable: false },
             };

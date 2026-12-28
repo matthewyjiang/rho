@@ -698,8 +698,6 @@ async fn a_rebound_session_keeps_its_root_agents_tools_after_a_reopen() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_setups_mcp_server_replaces_the_config_server_of_its_name() {
-    use std::os::unix::fs::PermissionsExt;
-
     use rho_protocol::McpServer;
 
     let sandbox = Sandbox::new();
@@ -709,15 +707,13 @@ async fn a_setups_mcp_server_replaces_the_config_server_of_its_name() {
     // goes on without its tools.
     let install = |name: &str| {
         let path = root.join(name);
-        std::fs::write(
+        rho_tui_pty::write_program(
             &path,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s|%s\\n' {name} \"${{TOKEN-unset}}\" >> {}\n",
                 record.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         path
     };
     let configured = install("config-probe").display().to_string();
@@ -806,17 +802,16 @@ async fn child_threads_follow_the_client_that_opened_the_session() {
     );
 }
 
-// Covers: only a session the daemon starts idle turns on offers pull
-// request tools, since news could wake no other: one whose client takes
-// daemon turns offers the model the two watch tools directly (the other
-// three are called through `codemode`); one whose client takes none
-// (`idle_wake: never`, as `rho run --detach` and ACP ask) offers none, so
-// its agent waits as a headless run does; and one whose host runs its
-// children, as T3 Code does, offers none, since T3 has its own. No tool
-// runs, so no `gh` does.
+// Covers: only a session the daemon starts idle turns on offers the two
+// watch tools, directly, since news could wake no other; one whose client
+// takes no daemon turns (`idle_wake: never`, as `rho run --detach` and ACP
+// ask) still links and reads pull requests and ends an earlier watch,
+// through `codemode`, whose tools the system prompt names; and one whose
+// host runs its children, as T3 Code does, has none, since T3 has its own.
+// No tool runs, so no `gh` does.
 // Owner: daemon session setup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_a_session_the_daemon_wakes_offers_pull_request_tools() {
+async fn a_session_the_daemon_does_not_wake_only_lacks_the_pull_request_watch() {
     let sandbox = Sandbox::new();
     // The fixture answers with the request it got.
     let client = sandbox.start_daemon("inspect").await;
@@ -838,24 +833,33 @@ async fn only_a_session_the_daemon_wakes_offers_pull_request_tools() {
     let mut offered = Vec::new();
     for setup in setups {
         let session = new_session(&sandbox, &client, None, setup).await.unwrap();
-        let tools = offered_tools(&inspected_request(&sandbox, &client, &session).await);
-        offered.push(
-            tools
-                .into_iter()
-                .filter(|tool| tool.contains("pull_request"))
-                .collect::<Vec<_>>(),
-        );
+        let request = inspected_request(&sandbox, &client, &session).await;
+        let system = request["messages"][0]["System"].to_string();
+        let named = [
+            "`link_pull_request`",
+            "`read_pull_request`",
+            "`unwatch_pull_request`",
+        ]
+        .map(|tool| system.contains(tool));
+        let direct: Vec<_> = offered_tools(&request)
+            .into_iter()
+            .filter(|tool| tool.contains("pull_request"))
+            .collect();
+        offered.push((direct, named));
     }
 
     assert_eq!(
         offered,
         [
-            vec![
-                "unwatch_pull_request".to_owned(),
-                "watch_pull_request".to_owned()
-            ],
-            Vec::new(),
-            Vec::new(),
+            (
+                vec![
+                    "unwatch_pull_request".to_owned(),
+                    "watch_pull_request".to_owned()
+                ],
+                [true, true, false]
+            ),
+            (Vec::new(), [true, true, true]),
+            (Vec::new(), [false, false, false]),
         ],
         "log:\n{}",
         sandbox.isolated.daemon_log()

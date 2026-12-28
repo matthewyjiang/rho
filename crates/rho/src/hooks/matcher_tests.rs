@@ -55,7 +55,21 @@ fn an_unsupported_glob_or_unknown_name_fails_at_load() {
     let unknown = |pattern: &str| ToolMatcherError::UnknownTool {
         pattern: pattern.into(),
     };
+    let server = |pattern: &str, kind| ToolMatcherError::ServerTool {
+        pattern: pattern.into(),
+        kind,
+    };
     for (case, patterns, expected) in [
+        (
+            "an MCP server's tools",
+            vec!["mcp__files__*".into()],
+            server("mcp__files__*", ServerTools::Mcp),
+        ),
+        (
+            "an OpenAPI source's tool",
+            vec!["openapi__docs__get".into()],
+            server("openapi__docs__get", ServerTools::OpenApi),
+        ),
         (
             "empty list is not all tools",
             vec![],

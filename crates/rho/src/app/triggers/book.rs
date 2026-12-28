@@ -5,15 +5,19 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
 use chrono::TimeZone;
-use rho_protocol::{JobState, SessionId, Trigger, TriggerList, TriggerTarget};
-use serde::{Deserialize, Serialize};
+use rho_protocol::{
+    JobState, PermissionMode, SessionId, Trigger, TriggerList, TriggerTarget, TriggerTime, TurnId,
+};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::caller_context::ModeCap;
 
 use super::{
     due::{Look, Since},
-    limits::{admit_trigger, SHORTEST_EVERY, TRIGGERS},
-    record::{parse, runs_at, By, Check, Record, Refused},
-    rights::permit_limit,
-    run::{LastRun, Opened, Pending, Run, LATE},
+    limits::{admit_trigger, LimitReached, SHORTEST_EVERY, TRIGGERS},
+    record::{parse, runs_at, By, Check, HeldTrigger, Record, Refused, Saved},
+    rights::{permit_limit, Rights},
+    run::{LastRun, Opened, Opening, Pending, Run, RunTurn},
     seen::{fitted, Seen},
 };
 
@@ -26,6 +30,7 @@ pub(crate) const START_GAP: u64 = SHORTEST_EVERY / TRIGGERS as u64;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Book {
     /// By name.
+    #[serde(deserialize_with = "not_yet_taken")]
     triggers: Vec<Record>,
     /// The sessions a turn of which took a trigger's run since a person last
     /// spoke there, and those one of them sent a message since. What the run
@@ -36,6 +41,29 @@ pub(super) struct Book {
     /// When the clock last started a trigger.
     #[serde(skip)]
     started: Option<u64>,
+    /// The last session opened for a run.
+    #[serde(skip)]
+    last_opening: Opening,
+    /// The last run of a one-time trigger a turn read, and that trigger's
+    /// name, for who ran it by hand and has yet to hear which session has it.
+    #[serde(skip)]
+    last_once: Option<(String, LastRun)>,
+}
+
+/// The saved triggers, without the one-time ones a turn took: Rho 3.36 kept
+/// those, marked `claimed`, and they must not run again.
+fn not_yet_taken<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Record>, D::Error> {
+    #[derive(Deserialize)]
+    struct Kept {
+        claimed: Option<SessionId>,
+        #[serde(flatten)]
+        record: Record,
+    }
+    let kept = Vec::<Kept>::deserialize(deserializer)?.into_iter();
+    Ok(kept
+        .filter(|kept| kept.claimed.is_none())
+        .map(|kept| kept.record)
+        .collect())
 }
 
 /// What running a trigger takes next.
@@ -66,13 +94,25 @@ pub(crate) struct Undelivered {
 pub(crate) enum Destination {
     /// This one, which exists.
     Session(SessionId),
-    /// A new one in `folder`, started by `parent`'s agent if it has one.
     New {
-        folder: PathBuf,
-        parent: Option<SessionId>,
+        session: NewSession,
         /// The session of the run before.
         last: Option<SessionId>,
     },
+}
+
+/// The session to open for a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NewSession {
+    pub(crate) folder: PathBuf,
+    /// The agent its trigger names, if not the default one.
+    pub(crate) agent: Option<String>,
+    /// The mode its trigger names, if any.
+    pub(crate) permission_mode: Option<PermissionMode>,
+    /// The session whose agent added its trigger, which starts it.
+    pub(crate) parent: Option<SessionId>,
+    /// The most permissive mode it may open in, if its trigger has one.
+    pub(crate) max_mode: Option<ModeCap>,
 }
 
 /// Where a run started by hand is.
@@ -89,6 +129,32 @@ pub(super) enum Placed {
 }
 
 impl Book {
+    /// Older daemons ignore explicit choices and the ceiling on new sessions,
+    /// including the one inferred for triggers saved before `max_mode`.
+    pub(super) fn requires_trigger_limits(&self) -> bool {
+        self.triggers.iter().any(|record| {
+            record.trigger.agent.is_some()
+                || record.trigger.permission_mode.is_some()
+                || (matches!(record.trigger.target, TriggerTarget::Workspace { .. })
+                    && (record.added_by.is_some() || record.max_mode.is_some()))
+        })
+    }
+
+    pub(super) fn has_unknown_kind(&self) -> bool {
+        self.triggers.iter().any(|record| {
+            matches!(
+                record.trigger.when,
+                Some(rho_protocol::TriggerTime::Unknown)
+            ) || matches!(record.trigger.target, TriggerTarget::Unknown)
+                || matches!(record.trigger.when, Some(TriggerTime::Once { .. }))
+                    != record.once.is_some()
+        })
+    }
+
+    pub(super) fn has_once(&self) -> bool {
+        self.triggers.iter().any(|record| record.once.is_some())
+    }
+
     /// The book as a daemon that just started has it.
     pub(super) fn after_restart(mut self) -> Self {
         self.triggers = self
@@ -118,14 +184,26 @@ impl Book {
     }
 
     /// The trigger `name`, as it was set.
-    pub(super) fn trigger(&self, name: &str) -> Result<Trigger, Refused> {
-        self.get(name).map(|record| record.trigger.clone())
+    pub(super) fn saved(&self, name: &str) -> Result<Saved, Refused> {
+        self.get(name).map(|record| Saved {
+            trigger: record.trigger.clone(),
+            added_by: record.added_by.clone(),
+            max_mode: record.max_mode,
+        })
     }
 
-    /// The session whose agent added the trigger `name`; `None` for a
-    /// person's.
-    pub(super) fn added_by(&self, name: &str) -> Result<Option<SessionId>, Refused> {
-        self.get(name).map(|record| record.added_by.clone())
+    /// The mode kept with the trigger `name` ([`Record::max_mode`]).
+    pub(super) fn max_mode(&self, name: &str) -> Option<ModeCap> {
+        self.get(name).ok()?.max_mode
+    }
+
+    /// Refuses once the trigger of `allowed`'s name is another than that.
+    pub(super) fn is_still(&self, allowed: &Saved) -> Result<(), Refused> {
+        let name = &allowed.trigger.name;
+        match self.get(name)?.is_still(allowed) {
+            true => Ok(()),
+            false => Err(Refused::Changed(name.clone())),
+        }
     }
 
     /// Refuses an agent a trigger woke, until a person speaks.
@@ -156,26 +234,37 @@ impl Book {
     }
 
     /// Adds `trigger`, or replaces the one of its name, whose check runs in
-    /// `folder` and `printed` that when it ran just now.
+    /// `folder` and `printed` that when it ran just now, for the agent with
+    /// the rights `adder`, or for a person.
     pub(super) fn save(
         &mut self,
         trigger: Trigger,
         folder: PathBuf,
-        by: By<'_>,
+        adder: Option<&Rights>,
         printed: Option<&str>,
         now: u64,
     ) -> Result<(), Refused> {
+        let by = adder.map_or(By::Person, |adder| By::Agent(&adder.session));
         self.admit(&trigger, by)?;
-        let added_by = by.agent().cloned();
+        if let Some(TriggerTime::Once { at: Some(at), .. }) = trigger.when {
+            let seconds = i64::try_from(at).map_err(|_| Refused::Once)?;
+            if at <= now || chrono::DateTime::from_timestamp(seconds, 0).is_none() {
+                return Err(Refused::Once);
+            }
+        }
         let same = |record: &Record| record.trigger.name == trigger.name;
         let old = self.triggers.iter().position(same);
         let old = old.map(|at| self.triggers.remove(at));
-        let mut record = Record::new(trigger, folder, added_by, now);
+        let mut record = Record::new(trigger, folder, adder, now);
         if let Some(old) = old {
-            record.replace(old);
+            record.replace(old, now);
         }
         if let Some(printed) = printed {
-            record.seen = Seen::all(printed);
+            if record.once.is_none() {
+                record.seen = Seen::all(printed);
+            } else if !printed.trim().is_empty() {
+                record.wait_with(printed.to_owned(), /*due*/ None, now);
+            }
         }
         self.triggers.push(record);
         self.triggers
@@ -201,7 +290,7 @@ impl Book {
         }
         let record = self.get_mut(name)?;
         // Time that passed while it was paused is not missed.
-        if record.trigger.paused && !paused {
+        if record.trigger.paused && !paused && record.once.is_none() {
             record.since = Since::new(now);
             record.checking = record.checking.map(|_| record.since);
         }
@@ -223,14 +312,22 @@ impl Book {
             if record.checking.is_some() {
                 continue;
             }
+            // Tried again after that, though its next time is far off.
+            if let Some(until) = record.waits_until(now) {
+                sooner(until);
+                continue;
+            }
             let mut since = record.since;
             let due = match since.look(schedule, now, zone) {
                 Look::At(at) => {
                     record.since = since;
                     sooner(at);
-                    continue;
+                    if !record.may_retry(now) {
+                        continue;
+                    }
+                    None
                 }
-                Look::Due(due) => due,
+                Look::Due(due) => Some(due),
             };
             // Of a clock set back meanwhile, nothing but the gap counts.
             let gone = self.started.map_or(START_GAP, |at| at.abs_diff(now));
@@ -238,26 +335,48 @@ impl Book {
                 sooner(now + START_GAP - gone);
                 continue;
             }
-            // Looked at again at once, for when it is due next.
-            sooner(now);
-            if record.admit(now).is_err() {
+            if let Err(refused) = record.admit(now) {
+                sooner(match refused {
+                    // Its one time stays due.
+                    Refused::Limit(LimitReached::Runs { until, .. }) if record.once.is_some() => {
+                        until
+                    }
+                    _ => now,
+                });
+                record.held_back(&refused, now);
                 record.since = since;
                 continue;
             }
+            // Looked at again at once, for when it is due next.
+            sooner(now);
             self.started = Some(now);
-            step = Some(match record.check(Some(due)) {
+            // One tried again has its lines already.
+            let due = due.filter(|_| !record.has_once_result());
+            let check = due.and_then(|due| record.check(Some(due)));
+            step = Some(match check {
                 Some(check) => {
                     record.checking = Some(since);
                     Step::Check(check)
                 }
                 None => {
                     record.since = since;
-                    record.wait_with(String::new(), Some(due), now);
+                    match due {
+                        Some(_) => record.wait_with(String::new(), due, now),
+                        None => record.try_again(now),
+                    }
                     Step::Waits(record.trigger.name.clone())
                 }
             });
         }
         (step, next)
+    }
+
+    /// A person wants the trigger `name` to run: a session that could not be
+    /// opened is tried again at once.
+    pub(super) fn end_wait(&mut self, name: &str) {
+        if let Some(pending) = self.pending_mut(name) {
+            pending.end_wait();
+        }
     }
 
     /// Runs the trigger `name` by hand, with `text` in place of its check.
@@ -270,7 +389,13 @@ impl Book {
     ) -> Result<Step, Refused> {
         let record = self.get_mut(name)?;
         record.admit(now)?;
-        let text = match (text, record.check(/*due*/ None)) {
+        let has_result = record.has_once_result();
+        if has_result && !record.pending.as_ref().is_some_and(Pending::is_held) {
+            return Err(Refused::AlreadyWaiting);
+        }
+        // One that is held starts again with the result it has.
+        let check = record.check(/*due*/ None).filter(|_| !has_result);
+        let text = match (text, check) {
             (None, Some(check)) => return Ok(Step::Check(check)),
             (None, None) => String::new(),
             (Some(text), _) => {
@@ -289,7 +414,9 @@ impl Book {
             return;
         }
         if let Ok(record) = self.get_mut(&check.name) {
-            record.since = record.checking.take().unwrap_or(record.since);
+            if record.once == check.once {
+                record.since = record.checking.take().unwrap_or(record.since);
+            }
         }
     }
 
@@ -306,20 +433,44 @@ impl Book {
         max_bytes: usize,
         now: u64,
     ) -> Result<Checked, Refused> {
-        let record = self.get_mut(&check.name)?;
+        let Ok(record) = self.get_mut(&check.name) else {
+            return Ok(Checked::Nothing);
+        };
         // Changed or moved meanwhile: this is the output of another check.
-        if record.check(check.due).as_ref() != Some(check) {
+        if record.check(check.due).as_ref() != Some(check) || record.has_once_result() {
             return Ok(Checked::Nothing);
         }
         let printed = printed.map_err(|message| {
-            record.check_failed = Some(message.clone());
+            record.check_went(Some(message.clone()));
             Refused::Check(message)
         })?;
-        record.check_failed = None;
+        record.check_went(/*failed*/ None);
         // Before the lines count as seen, which a run refused must not do.
-        record.admit(now)?;
+        let waits_for_next_try = record.waits_until(now).is_some();
+        if !waits_for_next_try {
+            if let Err(refused) = record.admit(now) {
+                // Who runs it by hand reads that in the answer.
+                if check.due.is_some() {
+                    record.held_back(&refused, now);
+                }
+                return Err(refused);
+            }
+        }
+        if record.once.is_some() {
+            if printed.trim().is_empty() {
+                return Ok(Checked::Nothing);
+            }
+            record.wait_with(fitted(&printed, max_bytes), check.due, now);
+            return Ok(Checked::Waits);
+        }
         let waiting = record.pending.as_ref().map_or("", |run| run.text.as_str());
         let new = record.seen.take_new(&printed, waiting, max_bytes);
+        // Its session failed to open while the check ran. The next try brings
+        // these lines too, and comes no sooner for them.
+        if let Some(pending) = record.pending.as_mut().filter(|_| waits_for_next_try) {
+            pending.add(&new, check.due);
+            return Ok(Checked::Waits);
+        }
         // With nothing new, a run no session has read yet is tried again, but
         // not one given up, whose text is gone.
         let still_waits = record.pending.as_ref().is_some_and(Pending::waits);
@@ -339,8 +490,13 @@ impl Book {
                 let to = match (&record.trigger.target, record.destination()) {
                     (_, Some(session)) => Destination::Session(session.clone()),
                     (TriggerTarget::Workspace { path }, None) => Destination::New {
-                        folder: path.clone(),
-                        parent: record.added_by.clone(),
+                        session: NewSession {
+                            folder: path.clone(),
+                            agent: record.trigger.agent.clone(),
+                            permission_mode: record.trigger.permission_mode,
+                            parent: record.added_by.clone(),
+                            max_mode: record.max_mode,
+                        },
                         last: record.last_run.as_ref().map(|run| run.session.clone()),
                     },
                     _ => return None,
@@ -357,25 +513,43 @@ impl Book {
         self.get_mut(name).ok()?.pending.as_mut()
     }
 
-    /// The session of the run of `name` is about to be opened. Save the book
-    /// first.
-    pub(super) fn opening(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opening();
+    /// The session of `run` is about to be opened, unless the run is another
+    /// by now, as its trigger was replaced. Save the book first.
+    pub(super) fn opening(&mut self, run: &Undelivered, now: u64) -> Option<Opening> {
+        if !self.undelivered().contains(run) {
+            return None;
         }
+        self.last_opening = Opening(self.last_opening.0 + 1);
+        let opening = self.last_opening;
+        self.get_mut(&run.name).ok()?.opening(opening, now);
+        Some(opening)
     }
 
-    /// What came of opening the session of `name`'s run, which waits on when
-    /// that failed: for the next run, or until someone opens the session.
-    pub(super) fn opened(&mut self, name: &str, opened: Opened) {
-        if let Some(pending) = self.pending_mut(name) {
-            pending.opened(opened);
-        }
+    /// The trigger `name`, while its run waits for what comes of `opening`.
+    fn waits_on(&mut self, name: &str, opening: Opening) -> Option<&mut Record> {
+        let record = self.get_mut(name).ok()?;
+        let of_run = record.pending.as_ref()?.opening;
+        (of_run == Some(opening)).then_some(record)
     }
 
-    /// The session of `name`'s run, busy before, is to be opened again.
-    pub(super) fn retry(&mut self, name: &str) {
-        if let Some(pending) = self.pending_mut(name) {
+    /// What came of `opening`, for the run of `name`, which waits on when
+    /// that failed: for its next try, or until someone opens the session.
+    /// Whether that run still waited to hear.
+    pub(super) fn opened(
+        &mut self,
+        name: &str,
+        opening: Opening,
+        opened: Opened,
+        now: u64,
+    ) -> bool {
+        let record = self.waits_on(name, opening);
+        record.map(|record| record.opened(opened, now)).is_some()
+    }
+
+    /// The session of the run of `name`, busy before, is to be opened again.
+    pub(super) fn retry(&mut self, name: &str, opening: Opening) {
+        let record = self.waits_on(name, opening);
+        if let Some(pending) = record.and_then(|record| record.pending.as_mut()) {
             pending.retry();
         }
     }
@@ -387,7 +561,12 @@ impl Book {
 
     /// Where the run of `name` started at `since` is.
     pub(super) fn placed(&self, name: &str, since: u64) -> Result<Placed, Refused> {
-        let record = self.get(name)?;
+        let record = match (self.get(name), &self.last_once) {
+            (Err(_), Some((once, run))) if once == name && run.at >= since => {
+                return Ok(Placed::In(run.session.clone()))
+            }
+            (record, _) => record?,
+        };
         let last = record.last_run.as_ref();
         if let Some(message) = record.pending.as_ref().and_then(Pending::not_opened) {
             return Ok(Placed::NotOpened(message));
@@ -451,16 +630,7 @@ impl Book {
             .triggers
             .iter_mut()
             .filter(|record| record.destination() == Some(session))
-            .filter_map(|record| {
-                let pending = record.pending.as_mut().filter(|run| run.waits())?;
-                Some(Run {
-                    name: record.trigger.name.clone(),
-                    prompt: record.trigger.prompt.clone(),
-                    text: pending.take(),
-                    at: now,
-                    due: pending.due.filter(|due| now.saturating_sub(*due) > LATE),
-                })
-            })
+            .filter_map(|record| record.take(now))
             .collect();
         if !runs.is_empty() {
             self.triggered.insert(session.clone());
@@ -468,25 +638,64 @@ impl Book {
         runs
     }
 
-    /// A turn of `session` read `runs`.
+    /// A turn of `session` read `runs`. A one-time trigger ends with its run.
     pub(super) fn taken(&mut self, session: &SessionId, runs: &[Run]) {
         for run in runs {
             let Ok(record) = self.get_mut(&run.name) else {
                 continue;
             };
-            record.pending = record.pending.take().and_then(Pending::read);
-            record.last_run = Some(LastRun {
+            // Another trigger by now, if either is a one-time one.
+            if record.once != run.once {
+                continue;
+            }
+            let last = LastRun {
                 at: run.at,
                 due: run.due,
                 session: session.clone(),
-            });
+                turn: RunTurn::UnderWay,
+            };
+            if run.once.is_some() {
+                self.triggers.retain(|record| record.once != run.once);
+                self.last_once = Some((run.name.clone(), last));
+                continue;
+            }
+            record.pending = record.pending.take().and_then(Pending::read);
+            record.taken(last);
+        }
+    }
+
+    /// Whether the turn of `session` under way read a run.
+    pub(super) fn is_read_in(&self, session: &SessionId) -> bool {
+        self.triggers
+            .iter()
+            .flat_map(Record::read_runs)
+            .any(|run| run.is_under_way_in(session))
+    }
+
+    /// The turn of `session` under way ended so.
+    pub(super) fn turn_ended(&mut self, session: &SessionId, turn: &RunTurn) {
+        for record in &mut self.triggers {
+            record.turn_ended(session, turn);
+        }
+    }
+
+    /// Rho continues `turn`, which its stop cut off.
+    pub(super) fn continued(&mut self, turn: &TurnId) {
+        for record in &mut self.triggers {
+            record.continued(turn);
         }
     }
 
     /// No turn read `runs`: they wait again.
     pub(super) fn give_back(&mut self, runs: &[Run]) {
         for run in runs {
-            if let Some(pending) = self.pending_mut(&run.name) {
+            let Ok(record) = self.get_mut(&run.name) else {
+                continue;
+            };
+            if record.once != run.once {
+                continue;
+            }
+            if let Some(pending) = &mut record.pending {
                 pending.give_back();
             }
         }
@@ -506,18 +715,49 @@ impl Book {
         }
     }
 
+    /// Whether what `session` does goes back to a trigger's run.
+    pub(super) fn is_triggered(&self, session: &SessionId) -> bool {
+        self.triggered.contains(session)
+    }
+
+    /// `session` reads what goes back to a trigger's run.
+    pub(super) fn reads_triggered(&mut self, session: &SessionId) {
+        self.triggered.insert(session.clone());
+    }
+
+    /// The triggers the agent of `session` added end. Unlike in
+    /// [`Self::forget`], the session is still there, and so is what a person
+    /// has run in it.
+    pub(super) fn end_added_by(&mut self, session: &SessionId) {
+        self.triggers
+            .retain(|record| record.added_by.as_ref() != Some(session));
+    }
+
     /// `session` was deleted: the triggers that run in it, and those its
     /// agent added, go with it.
-    pub(super) fn forget(&mut self, session: &SessionId) {
+    pub(super) fn forget(&mut self, session: &SessionId, now: u64) {
         self.triggers
             .retain(|record| !record.targets(session) && record.added_by.as_ref() != Some(session));
         for record in &mut self.triggers {
-            if let Some(pending) = &mut record.pending {
-                pending.forget(session);
-            }
-            record.last_run.take_if(|run| &run.session == session);
+            record.forget(session, now);
         }
         self.triggered.remove(session);
+    }
+
+    /// Whether something is to be told of a trigger. Save the book before
+    /// [`Self::take_held`].
+    pub(super) fn has_held(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|record| !record.to_tell.is_empty())
+    }
+
+    /// What keeps triggers from running and was not told yet.
+    pub(super) fn take_held(&mut self) -> Vec<HeldTrigger> {
+        self.triggers
+            .iter_mut()
+            .flat_map(Record::take_held)
+            .collect()
     }
 
     /// Every session a trigger names.
@@ -530,7 +770,8 @@ impl Book {
                     _ => None,
                 };
                 let last = record.last_run.as_ref().map(|run| &run.session);
-                [runs_in, record.added_by.as_ref(), last]
+                let failed = record.last_failure.as_ref().map(|run| &run.session);
+                [runs_in, record.added_by.as_ref(), last, failed]
             })
             .flatten()
             .chain(&self.triggered)

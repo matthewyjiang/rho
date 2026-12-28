@@ -13,8 +13,8 @@ use std::{
 use super::{
     retention::{self, ENDED_RUNS_KEPT},
     state::TransitionRefused,
-    unix_now, Admission, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject,
-    Keeping, Removed, SentSteer, TurnEnd, TurnRecord,
+    unix_now, JobAgent, JobEvent, JobId, JobRecord, JobState, JobStore, JobSubject, Keeping,
+    Removed, TurnEnd, TurnRecord,
 };
 use crate::{
     app::mesh::addressed::Addressed,
@@ -194,6 +194,11 @@ impl JobRegistry {
         };
         {
             let mut jobs = registry.lock();
+            for record in jobs.values() {
+                if let Some(made) = record.made_worktree() {
+                    made.remember();
+                }
+            }
             registry.interrupt_unfinished(&mut jobs);
             registry.forget_ended_runs(&mut jobs);
             for record in jobs.values_mut() {
@@ -319,6 +324,16 @@ impl JobRegistry {
         let mut jobs: Vec<_> = self.lock().values().cloned().collect();
         jobs.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         jobs
+    }
+
+    /// Jobs working in `path` or a subdirectory, in no particular order.
+    /// Prune checks each folder afresh without copying and sorting unrelated jobs.
+    pub(in crate::app::daemon_host) fn list_in(&self, path: &Path) -> Vec<JobRecord> {
+        self.lock()
+            .values()
+            .filter(|job| job.workspace.starts_with(path))
+            .cloned()
+            .collect()
     }
 
     /// What the registry knows of `session`: the job writing it, if one is
@@ -591,84 +606,6 @@ impl JobRegistry {
         self.lock().get(id).map(|record| record.grant.clone())
     }
 
-    /// Starts a new turn, `turn`, on session job `id`, asking for `grant`,
-    /// unless a turn is already under way. The job's record keeps the grant
-    /// from then on, held to the job's own depth and limit (#1796, see
-    /// [`JobRecord::held`]). Returns the state the
-    /// turn starts in, `queued` for a session another job started, whose
-    /// turns wait for capacity in the daemon-wide budget (#1714), `running`
-    /// otherwise, and the grant the turn got. Checked and
-    /// applied under one lock, so of two prompts that race only one starts
-    /// a turn.
-    pub(in crate::app::daemon_host) fn start_turn(
-        &self,
-        id: &JobId,
-        turn: TurnRecord,
-        grant: CallerContext,
-    ) -> Result<(Moved, CallerContext), StartTurnError> {
-        let mut jobs = self.lock();
-        if self.closed.load(Ordering::Relaxed) {
-            return Err(StartTurnError::Closed);
-        }
-        let event = match jobs.get(id).map(|record| record.admission) {
-            Some(Admission::SharedBudget) => JobEvent::TurnQueued,
-            Some(Admission::Immediate) | None => JobEvent::TurnStarted,
-        };
-        let record = jobs.get_mut(id).ok_or(UnknownJob)?;
-        let was_in_progress = record.state.in_progress();
-        // A turn starts from every state but those of a turn under way.
-        self.transition(record, event)
-            .map_err(|_| StartTurnError::Busy)?;
-        // The outcome kept was the last turn's.
-        record.outcome = None;
-        record.turn = Some(turn);
-        prompted::turn_started(record);
-        // A session that owes its starter word is at work on it again: a
-        // stop it was about to be told of no longer holds (see
-        // `stop_unreported`, which this lock orders against).
-        if let Some(owed) = &mut record.word {
-            owed.word = Word::Working;
-        }
-        record.grant = record.held(grant);
-        let grant = record.grant.clone();
-        Ok((self.wrote(record, was_in_progress), grant))
-    }
-
-    /// Records that job `id`'s turn `turn` began, inserting `message` if
-    /// it is known, so a later daemon still answers a prompt sent again
-    /// with the turn's key instead of running it. Does nothing once it is
-    /// recorded, or once another turn started.
-    pub(in crate::app::daemon_host) fn turn_began(
-        &self,
-        id: &JobId,
-        turn: &rho_protocol::TurnId,
-        message: Option<rho_protocol::MessageId>,
-    ) {
-        let mut jobs = self.lock();
-        if let Some(record) = jobs.get_mut(id) {
-            let current = record.turn.as_mut();
-            if let Some(turn) = current.filter(|current| current.id == *turn && !current.began) {
-                turn.began = true;
-                turn.message = message;
-                persist(&self.store, record);
-            }
-        }
-    }
-
-    /// Records that job `id`'s turn under way took `steer` under its
-    /// idempotency key, and writes the record before the steer is answered,
-    /// so a later load knows the key. Does nothing for a job with no turn.
-    pub(in crate::app::daemon_host) fn note_steer(&self, id: &JobId, steer: SentSteer) {
-        let mut jobs = self.lock();
-        let Some(record) = jobs.get_mut(id) else {
-            return;
-        };
-        if let Some(turn) = record.turn.as_mut() {
-            turn.steer_keys.push(steer);
-            persist(&self.store, record);
-        }
-    }
-
     /// Applies `event` to job `id`, rewrites its record, and returns where
     /// it left the job.
     pub(in crate::app::daemon_host) fn record(
@@ -811,15 +748,17 @@ impl JobRegistry {
     /// record says it [`TurnRecord::continues_after_restart`]; subagent and workflow
     /// jobs are not, since the turn that started them, or the workflow's
     /// own recovery, decides what becomes of them. A stop asked for after a
-    /// restart marks no more; the marks a restart already made are cleared
-    /// by the next start, which is not a restart's.
+    /// restart marks no more, and clears the marks the restart already made.
     pub(in crate::app::daemon_host) fn stopping_for(&self, ending: Ending) {
-        let _jobs = self.lock();
+        let mut jobs = self.lock();
         let restarting = match ending {
             Ending::Stop | Ending::Replace => false,
             Ending::Restart => true,
         };
         self.restarting.store(restarting, Ordering::Relaxed);
+        if !restarting {
+            self.take_marks(&mut jobs);
+        }
     }
 
     /// The sessions whose turn the last daemon's restart in place
@@ -828,7 +767,10 @@ impl JobRegistry {
     /// continuing them never continues them again. Call once, as the daemon
     /// starts: every start clears the marks, a restart's or not.
     pub(in crate::app::daemon_host) fn take_restart_interrupted(&self) -> Vec<rho_sdk::SessionId> {
-        let mut jobs = self.lock();
+        self.take_marks(&mut self.lock())
+    }
+
+    fn take_marks(&self, jobs: &mut BTreeMap<JobId, JobRecord>) -> Vec<rho_sdk::SessionId> {
         let mut sessions = Vec::new();
         for record in jobs.values_mut() {
             if !record.resume_after_restart {
@@ -963,6 +905,9 @@ pub(in crate::app::daemon_host) use reports::{KeptReport, UntoldReport};
 #[path = "registry_seen.rs"]
 mod seen;
 pub(in crate::app::daemon_host) use seen::JobListing;
+
+#[path = "registry_turn.rs"]
+mod turn;
 
 #[path = "registry_waiting.rs"]
 mod waiting;

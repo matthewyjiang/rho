@@ -12,9 +12,9 @@ use std::{
 use futures_util::{stream::FuturesUnordered, StreamExt as _};
 use rho_protocol::{
     forge_adapter::{
-        read_acted, read_branch, read_description, read_detail, read_resolved, read_status,
-        read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest, MergeMethod,
-        PullRequestRequest, Repo, ResolveRequest, Status, Summary,
+        read_acted, read_branch, read_description, read_detail, read_diff, read_resolved,
+        read_status, read_summary, ActRequest, Action, BranchRequest, CommitId, HostRequest,
+        MergeMethod, PullRequestRequest, Repo, ResolveRequest, Status, Summary,
     },
     methods::{ForgePullRequestAction, PullRequestActionKind, PullRequestMergeMethod},
 };
@@ -27,11 +27,14 @@ use super::{
 };
 use crate::{
     app::pull_requests::{
-        gh::{Forge, ReadError},
+        forge::Forge,
+        gh::ReadError,
+        gh_query,
         interest::SHOWN_POLL,
         model::{
             Batch, BranchId, FetchPlan, Found, Head, PrDetail, PrId, PrState, PrSummary, RepoId,
         },
+        patch::Changes,
     },
     config::{AdapterConfig, ForgeProgram},
     daemon::user_login::UserLogin,
@@ -53,7 +56,7 @@ pub(super) const CALLS_AT_ONCE: usize = 8;
 /// Receipt (2026-12-22): on a Gitea on this machine the slowest of
 /// [`CALLS_AT_ONCE`] calls took 0.4 s. The documented adapter gives an
 /// unreachable forge 30 s.
-pub(super) const SLOW_FAILURE: Duration = Duration::from_secs(5);
+pub(crate) const SLOW_FAILURE: Duration = Duration::from_secs(5);
 
 /// How long rho believes what an adapter's `describe` said. Listing the
 /// forges asks it anew, and so does an edit of its entry.
@@ -288,6 +291,25 @@ impl ExternalForge {
             .ask(Verb::Act, &about, &request, read_acted)
             .await
             .map(|_| ())
+    }
+
+    /// What `pr` changes, its patch cut to `limit` bytes, or `None` when it
+    /// has no `diff`.
+    pub(crate) async fn diff(
+        &self,
+        pr: &PrId,
+        limit: u64,
+    ) -> Result<Option<Changes>, AdapterFailed> {
+        let ready = self.adapter.ready().await?;
+        if !self.offers(&ready).await?.diff {
+            return Ok(None);
+        }
+        let answer = ready
+            .ask(Verb::Diff, &pr.to_string(), &self.request(pr), read_diff)
+            .await?;
+        answer::diff(answer, limit)
+            .map(Some)
+            .map_err(|why| AdapterFailed::bad_answer(Verb::Diff, why))
     }
 
     /// Whether `reference` is one of its forge's links or ids, which only
@@ -689,6 +711,26 @@ impl Answered {
 }
 
 impl Forge for ExternalForge {
+    fn reference(
+        &self,
+        text: &str,
+        origin: Option<&RepoId>,
+    ) -> Result<super::super::target::Named, &'static str> {
+        super::super::target::adapter_reference(text, origin)
+    }
+
+    fn repository(&self, url: &str) -> Option<RepoId> {
+        RepoId::from_url_nested(url)
+    }
+
+    fn adapter(self: Arc<Self>) -> Option<Arc<Self>> {
+        Some(self)
+    }
+
+    fn split(&self, plan: FetchPlan) -> Vec<FetchPlan> {
+        gh_query::split(plan)
+    }
+
     fn read<'a>(
         &'a self,
         _host: &'a str,

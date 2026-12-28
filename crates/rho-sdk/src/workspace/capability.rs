@@ -471,8 +471,9 @@ pub struct SessionControlTarget {
     /// matches another machine's.
     pub workspace: PathBuf,
     /// The text the operation sends: a new session's first prompt, a
-    /// prompt's or steer's text, or an answer's answers. `None` for a
-    /// cancel.
+    /// prompt's or steer's text, or an answer's answers. `None` for an
+    /// operation that sends nothing: a cancel, or one whose purpose says what
+    /// it does, such as pausing the trigger that sends there.
     pub text: Option<String>,
 }
 
@@ -511,15 +512,50 @@ impl SessionControlTarget {
 }
 
 /// Security-sensitive authority requested by a tool or prompt adapter.
+///
+/// Every part is the request's identity, so an approval remembered for the
+/// session covers only the same operation, from the same source, for the same
+/// [`Self::purpose`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapabilityRequest {
     operation: CapabilityOperation,
     source: CapabilitySource,
+    legacy_hook_source: Option<Box<CapabilitySource>>,
+    purpose: Option<String>,
 }
 
 impl CapabilityRequest {
     pub fn new(operation: CapabilityOperation, source: CapabilitySource) -> Self {
-        Self { operation, source }
+        Self {
+            operation,
+            source,
+            legacy_hook_source: None,
+            purpose: None,
+        }
+    }
+
+    /// Also match `before_tool_use` handlers for a previous source. This
+    /// never substitutes that source for policy or remembered approvals.
+    pub fn with_legacy_hook_source(self, source: CapabilitySource) -> Self {
+        Self {
+            legacy_hook_source: Some(Box::new(source)),
+            ..self
+        }
+    }
+
+    /// The previous source for blocking hooks, if one was configured.
+    pub fn legacy_hook_source(&self) -> Option<&CapabilitySource> {
+        self.legacy_hook_source.as_deref()
+    }
+
+    /// Says what the operation is for, when it does more than its own facts
+    /// show, such as a command that a schedule will run again and again. An
+    /// approval's [`reason`](super::ApprovalRequest::reason) says it.
+    pub fn with_purpose(self, purpose: impl Into<String>) -> Self {
+        Self {
+            purpose: Some(purpose.into()),
+            ..self
+        }
     }
 
     pub fn read_path(path: impl Into<PathBuf>, scope: PathScope, source: CapabilitySource) -> Self {
@@ -588,6 +624,11 @@ impl CapabilityRequest {
 
     pub fn source(&self) -> &CapabilitySource {
         &self.source
+    }
+
+    /// What the operation is for, if the source says.
+    pub fn purpose(&self) -> Option<&str> {
+        self.purpose.as_deref()
     }
 
     pub fn kind(&self) -> CapabilityKind {

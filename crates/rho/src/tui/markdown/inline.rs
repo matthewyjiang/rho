@@ -20,9 +20,14 @@ use super::{
 
 const STRIKE: &str = "~~";
 
+/// Starts the target of a link to a session, which its id follows (see
+/// `docs/protocol.md`, "Links to sessions").
+const SESSION_LINK: &str = "rho:session/";
+
 /// `line`'s inline Markdown as styled segments. `linker` links workspace
 /// paths in prose and in code spans that hold nothing but a path; links,
-/// images, emphasis, and math stay as they are.
+/// images, emphasis, and math stay as they are. What is emphasized or struck
+/// out keeps its own markup, such as a link.
 pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) -> Vec<LinkedRun> {
     let mut segments = Vec::new();
     let mut rest = line;
@@ -46,7 +51,8 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                         None => segments.push(LinkedRun::plain(content.to_string(), style)),
                     }
                 } else {
-                    segments.push(LinkedRun::plain(unescape(content), style));
+                    let marks = style.add_modifier;
+                    segments.extend(marked(content, marks, &mut PathLinker::off()));
                 }
                 rest = &rest[marked_end..];
             }
@@ -54,14 +60,8 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                 if start > 0 {
                     push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
-                // What it strikes out keeps its own markup, such as a link.
                 let struck = &rest[start + STRIKE.len()..end - STRIKE.len()];
-                segments.extend(markdown_inline_segments(struck, linker).into_iter().map(
-                    |mut run| {
-                        run.style = run.style.add_modifier(Modifier::CROSSED_OUT);
-                        run
-                    },
-                ));
+                segments.extend(marked(struck, Modifier::CROSSED_OUT, linker));
                 rest = &rest[end..];
             }
             Some(MarkdownSpan::Image { start, end, alt }) => {
@@ -84,9 +84,14 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                 if start > 0 {
                     push_prose(&mut segments, &unescape(&rest[..start]), linker);
                 }
-                segments.push(LinkedRun::plain(label, Theme::text()));
-                segments.push(LinkedRun::plain(": ".to_string(), Theme::text()));
-                segments.push(LinkedRun::plain(target, Theme::markdown_link()));
+                if target.starts_with(SESSION_LINK) {
+                    // Its id says nothing to a person.
+                    segments.push(LinkedRun::plain(label, Theme::markdown_link()));
+                } else {
+                    segments.push(LinkedRun::plain(label, Theme::text()));
+                    segments.push(LinkedRun::plain(": ".to_string(), Theme::text()));
+                    segments.push(LinkedRun::plain(target, Theme::markdown_link()));
+                }
                 rest = &rest[end..];
             }
             Some(MarkdownSpan::RawUrl { start, end }) => {
@@ -124,6 +129,15 @@ pub(super) fn markdown_inline_segments(line: &str, linker: &mut PathLinker<'_>) 
                 break;
             }
         }
+    }
+    segments
+}
+
+/// The segments of `content`, which stood between markers that mean `marks`.
+fn marked(content: &str, marks: Modifier, linker: &mut PathLinker<'_>) -> Vec<LinkedRun> {
+    let mut segments = markdown_inline_segments(content, linker);
+    for run in &mut segments {
+        run.style = run.style.add_modifier(marks);
     }
     segments
 }
@@ -214,22 +228,53 @@ fn next_markdown_image_span(line: &str) -> Option<MarkdownSpan> {
 }
 
 fn next_markdown_link(line: &str) -> Option<MarkdownSpan> {
-    let start = find_unescaped(line, "[", 0)?;
-    let after_label = start + 1;
-    let close_label = find_unescaped(line, "]", after_label)?;
-    let target_start = close_label + 2;
-    if !line[close_label + 1..].starts_with('(') || target_start >= line.len() {
-        return None;
+    let mut search_from = 0;
+    // Brackets that make no link, such as a checkbox, may stand before one.
+    while let Some(start) = find_unescaped(line, "[", search_from) {
+        search_from = start + 1;
+        let Some(close_label) = label_end(line, start, &[]) else {
+            continue;
+        };
+        let target_start = close_label + "](".len();
+        if !line[close_label + 1..].starts_with('(') {
+            continue;
+        }
+        let Some(target_end) = find_unescaped(line, ")", target_start) else {
+            continue;
+        };
+        let label = &line[start + 1..close_label];
+        let target = &line[target_start..target_end];
+        if !label.is_empty() && !target.is_empty() {
+            return Some(MarkdownSpan::Link {
+                start,
+                end: target_end + 1,
+                label: unescape(label),
+                target: unescape(target),
+            });
+        }
     }
-    let target_end = find_unescaped(line, ")", target_start)?;
-    let label = &line[after_label..close_label];
-    let target = &line[target_start..target_end];
-    (!label.is_empty() && !target.is_empty()).then(|| MarkdownSpan::Link {
-        start,
-        end: target_end + 1,
-        label: unescape(label),
-        target: unescape(target),
-    })
+    None
+}
+
+/// Where the `]` is that closes the `[` at `start`, past any pairs between
+/// them, such as in the title `[WIP] Menu`.
+fn label_end(line: &str, start: usize, ignored_ranges: &[std::ops::Range<usize>]) -> Option<usize> {
+    let mut open = 0_usize;
+    for (offset, bracket) in line[start..].match_indices(['[', ']']) {
+        let at = start + offset;
+        if is_escaped(line, at) || is_inside_ranges(at, ignored_ranges) {
+            continue;
+        }
+        if bracket == "[" {
+            open += 1;
+        } else {
+            open -= 1;
+            if open == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
 }
 
 fn next_raw_url(line: &str) -> Option<MarkdownSpan> {
@@ -378,9 +423,7 @@ fn complete_link_ranges(line: &str, ignored_ranges: &[std::ops::Range<usize>]) -
     let mut ranges = Vec::new();
     let mut search_from = 0;
     while let Some(start) = find_char_outside_ranges(line, '[', search_from, ignored_ranges) {
-        let Some(close_label) =
-            find_char_outside_ranges(line, ']', start + '['.len_utf8(), ignored_ranges)
-        else {
+        let Some(close_label) = label_end(line, start, ignored_ranges) else {
             return InlineDelimScan {
                 ranges,
                 open_at: Some(start),
@@ -396,7 +439,7 @@ fn complete_link_ranges(line: &str, ignored_ranges: &[std::ops::Range<usize>]) -
             };
         }
         if !line[after_label..].starts_with('(') {
-            search_from = after_label;
+            search_from = start + '['.len_utf8();
             continue;
         }
         let target_start = close_label + "](".len();

@@ -14,6 +14,10 @@ const DAY: u64 = 24 * 60 * 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Schedule {
     Every(Duration),
+    Once {
+        at: u64,
+        every: Option<Duration>,
+    },
     /// Once a day at this local time.
     Daily(NaiveTime),
 }
@@ -47,6 +51,16 @@ impl Since {
     /// daily run.
     pub(super) fn look<Z: TimeZone>(&mut self, schedule: Schedule, now: u64, zone: &Z) -> Look {
         match schedule {
+            Schedule::Once { at, every } => {
+                if let Some(every) = every.filter(|_| self.0 >= at) {
+                    return self.look(Schedule::Every(every), now, zone);
+                }
+                if at > now {
+                    return Look::At(at);
+                }
+                self.0 = now;
+                Look::Due(at)
+            }
             Schedule::Every(every) => {
                 self.0 = self.0.min(now);
                 let next = self.0.saturating_add(every.as_secs());
@@ -114,7 +128,14 @@ fn first_instant<Z: TimeZone>(local: NaiveDateTime, zone: &Z) -> Option<i64> {
     const LONGEST_GAP_MINUTES: i64 = 24 * 60;
     (0..=LONGEST_GAP_MINUTES).find_map(|minutes| {
         let local = local.checked_add_signed(TimeDelta::minutes(minutes))?;
-        Some(zone.from_local_datetime(&local).earliest()?.timestamp())
+        let found = zone.from_local_datetime(&local);
+        // `chrono::Local` names the later of two first, and at the end of the
+        // hour that comes twice also one that shows another time.
+        [found.clone().earliest()?, found.latest()?]
+            .into_iter()
+            .filter(|at| zone.from_utc_datetime(&at.naive_utc()).naive_local() == local)
+            .map(|at| at.timestamp())
+            .min()
     })
 }
 

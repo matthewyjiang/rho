@@ -55,5 +55,5 @@ pub mod screencast;
 pub mod tab;
 
 pub use connection::{Connection, Event, EventStream, PageSession, StreamEnd, EVENT_BUFFER};
-pub use error::{CdpError, CloseReason, LaunchError};
+pub use error::{CdpError, CloseReason, Crash, LaunchError};
 pub use launch::{Browser, LaunchOptions, Sandbox};

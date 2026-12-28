@@ -14,7 +14,7 @@ use schemars::{
 use serde_json::{json, Map, Value};
 
 use super::{
-    ActRequest, Acted, BranchRequest, Description, Detail, Failure, HostRequest,
+    ActRequest, Acted, BranchRequest, Description, Detail, Diff, Failure, HostRequest,
     PullRequestRequest, ResolveRequest, Resolved, Status, Summary,
 };
 use crate::schema::sorted_text;
@@ -36,6 +36,8 @@ pub fn document() -> Value {
     call("summary_output", of::<Summary>(&mut generator));
     call("detail_input", of::<PullRequestRequest>(&mut generator));
     call("detail_output", of::<Detail>(&mut generator));
+    call("diff_input", of::<PullRequestRequest>(&mut generator));
+    call("diff_output", of::<Diff>(&mut generator));
     call("status_input", of::<HostRequest>(&mut generator));
     call("status_output", of::<Status>(&mut generator));
     call("resolve_input", of::<ResolveRequest>(&mut generator));

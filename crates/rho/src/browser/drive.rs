@@ -13,11 +13,14 @@ use rho_protocol::{BrowserCursor, BrowserDestination, BrowserInput, BrowserTabAc
 /// [`super::view::BrowserView`] showing its tabs as they are after it.
 pub(crate) trait PersonTabs: Send + Sync {
     /// Sends `input` to tab `tab`, answering the page's cursor under the
-    /// pointer after mouse input, if the page could say.
+    /// pointer after mouse input, if the page could say. Refused once the
+    /// turn of takeover `takeover` ([`super::SessionBrowser::takeovers`]),
+    /// which it came in, is over.
     fn input(
         &self,
         tab: String,
         input: BrowserInput,
+        takeover: u64,
     ) -> BoxFuture<'_, Result<Option<BrowserCursor>, Refused>>;
 
     /// Starts tab `tab` loading `to`, answering once it has started.
@@ -31,9 +34,10 @@ pub(crate) trait PersonTabs: Send + Sync {
     fn close(&self) -> BoxFuture<'_, ()>;
 
     /// Renders every tab at the viewport the session's browser is sized
-    /// for now ([`super::SessionBrowser::viewport`]), once no agent call
-    /// holds the tabs. Starts no browser: the tabs of one that closed went
-    /// with it.
+    /// for now ([`super::SessionBrowser::viewport`]), and lets go of the keys
+    /// and the mouse buttons a person whose turn ended still held down, once
+    /// no agent call holds the tabs. Starts no browser: the tabs of one that
+    /// closed went with it.
     fn fit(&self) -> BoxFuture<'_, ()>;
 
     /// Keeps the session's view up to date with what the person's driving

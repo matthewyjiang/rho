@@ -75,6 +75,7 @@ pub(crate) enum DoctorCheckId {
     ModelCache { provider: String },
     ProviderEndpoint { provider: String },
     SelectedModel,
+    PermissionClassifier,
     PermissionScreen,
     ClaudeAuth,
     ClaudeBinary,
@@ -105,6 +106,7 @@ impl DoctorCheckId {
             Self::ModelCache { .. }
             | Self::ProviderEndpoint { .. }
             | Self::SelectedModel
+            | Self::PermissionClassifier
             | Self::PermissionScreen => DoctorSectionId::Providers,
             Self::ClaudeAuth
             | Self::ClaudeBinary

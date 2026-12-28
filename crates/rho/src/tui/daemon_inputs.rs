@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use rho_protocol::{Ask, InputRequest, InputRequestId, Resolution, SessionId};
 
 use super::daemon_events::DaemonView;
+use crate::app::bot::asked_by_bot;
 
 /// Why the daemon took no answer the TUI sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,7 +165,9 @@ impl OpenInputs {
 
 /// How a request the TUI did not answer closed, as a notice.
 fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
+    let of_bot = asked_by_bot(&request.ask).is_some();
     let asked = match &request.ask {
+        Ask::Approval(_) if of_bot => "the bot's question",
         Ask::Approval(_) => "the approval",
         Ask::PlanApproval(_) => "the plan approval",
         Ask::Question(_) => "the questions",
@@ -174,6 +177,7 @@ fn closed_notice(request: &InputRequest, resolution: Resolution) -> String {
     };
     match resolution {
         Resolution::Answered => format!("another client answered {asked}"),
+        Resolution::Withdrawn if of_bot => format!("{asked} closed"),
         Resolution::Withdrawn => format!("the turn withdrew {asked}"),
         Resolution::AnsweredBySession => {
             format!("the session that started this one answered {asked}")

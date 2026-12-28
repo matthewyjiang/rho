@@ -59,6 +59,7 @@ use crate::app::{
     },
     http_guard::{AllowedHost, AllowedOrigin},
     http_newcomers::Newcomers,
+    http_upgrade::Drain,
     mcp_server::token_store::Accounts,
 };
 use crate::daemon::Opener;
@@ -348,6 +349,7 @@ impl TestHarness {
                 loader,
                 accounts.clone(),
                 locks.path().to_owned(),
+                Arc::new(Drain::new()),
             ),
         );
         let server = tokio::spawn({
@@ -844,6 +846,7 @@ async fn the_first_token_check_closes_a_revoked_or_unreadable_tokens_websocket()
                 },
                 accounts.clone(),
                 std::path::PathBuf::new(),
+                Arc::new(Drain::new()),
             ),
         );
         let (stop, stopped) = oneshot::channel::<()>();
@@ -971,6 +974,7 @@ async fn upgrade_delivers_answers_under_way_then_closes_with_away() {
             SharedTokenLoader::new(accounts.clone()),
             accounts,
             std::path::PathBuf::new(),
+            Arc::new(Drain::new()),
         ),
     );
     let (upgrade_tx, replaced) = oneshot::channel::<String>();

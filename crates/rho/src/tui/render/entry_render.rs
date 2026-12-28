@@ -104,6 +104,7 @@ pub(in crate::tui) fn render_entry_with_options(
                 }
             })
             .unwrap_or_default(),
+        Entry::Said(said) => render_said(said, width, linker),
         _ => {
             let mut lines = Vec::new();
             let mut links = Vec::new();
@@ -133,6 +134,7 @@ pub(in crate::tui) fn render_entry_with_options(
         crate::tui::Entry::Tool(_) => Theme::tool_card_padding(),
         crate::tui::Entry::User(_) => Style::default(),
         crate::tui::Entry::Assistant(_)
+        | crate::tui::Entry::Said(_)
         | crate::tui::Entry::Reasoning(_)
         | crate::tui::Entry::Surface(_)
         | crate::tui::Entry::Notice(_)
@@ -149,6 +151,7 @@ pub(in crate::tui) fn render_entry_with_options(
         Entry::Surface(_) => crate::tui::surface::leading_gutter(inner_width),
         Entry::User(_)
         | Entry::Assistant(_)
+        | Entry::Said(_)
         | Entry::Reasoning(_)
         | Entry::Tool(_)
         | Entry::Notice(_)

@@ -29,7 +29,6 @@ use crate::{
         },
     },
     caller_context::CallerContext,
-    credential_store::UntrackedCredentialStore,
 };
 
 /// Unix time, in seconds.
@@ -117,6 +116,7 @@ impl Ports for ServerPorts {
     async fn follow(&self, connect: Reconnect) -> Result<ServerFollow, Unfollowed> {
         if let Some(server) = &self.server {
             let waits = ServerWaits {
+                accounts: self.watches.accounts.clone(),
                 server: server.clone(),
                 session: self.key.1.clone(),
             };
@@ -143,7 +143,7 @@ impl Ports for ServerPorts {
             // while the machine was down, such as a turn `interrupted` by a
             // reboot, still reaches the webhook. Every reconnect after, and
             // every check before a POST, reaches only a daemon running.
-            Reconnect::First => Connect::Reach(Reach::StartIfNeeded),
+            Reconnect::First => Connect::Reach(self.watches.control.reach()),
             Reconnect::Running => Connect::Reach(Reach::Running),
             Reconnect::Restarted => Connect::Restarted,
         };
@@ -155,11 +155,12 @@ impl Ports for ServerPorts {
     }
 
     async fn authorize(&self) -> Result<WebhookTarget, Denied> {
-        let sets = tokio::task::spawn_blocking(|| {
+        let accounts = self.watches.accounts.clone();
+        let sets = tokio::task::spawn_blocking(move || {
             anyhow::Ok((
-                TokenSet::load(&UntrackedCredentialStore)?,
-                WebhookSet::load(&UntrackedCredentialStore)?,
-                RemoteSet::load(&UntrackedCredentialStore)?,
+                accounts.load::<TokenSet>()?,
+                accounts.load::<WebhookSet>()?,
+                accounts.load::<RemoteSet>()?,
             ))
         })
         .await;

@@ -10,6 +10,7 @@ use super::{
     composer_history::{history_step, HistoryStep},
     composer_layout::{content_width, prompt_width},
     composer_vim::{TextChange, VimMode, VimOutcome},
+    daemon_gate::{command_route, CommandRoute},
     login::SecretInput,
     paste_burst::{collapsed_paste_for, normalize_paste},
     App, CommandInvocation, ComposerMode, HistoryDirection, InputDraft, InputSubmissionMode,
@@ -192,7 +193,9 @@ impl App {
             return false;
         };
         match step {
-            HistoryStep::Recall { index, .. } => self.recall_history_entry(index),
+            HistoryStep::Recall { index, .. } => {
+                self.recall_history_entry(index);
+            }
             HistoryStep::RestoreDraft => {
                 let draft = self.input_ui.take_history_draft().unwrap_or(InputDraft {
                     input: String::new(),
@@ -212,7 +215,14 @@ impl App {
 
     /// Shows history entry `index` in the composer, as Up/Down would. Leaving
     /// the live draft saves it so stepping past the newest entry restores it.
-    pub(super) fn recall_history_entry(&mut self, index: usize) {
+    /// Not over a message the daemon may have too: the entry would go out
+    /// without asking about it, and may be the same text. Returns whether it
+    /// shows.
+    pub(super) fn recall_history_entry(&mut self, index: usize) -> bool {
+        if self.message_box_has_copies() {
+            self.notify_until_next_key("Send or clear this message first");
+            return false;
+        }
         if self.input_ui.history_cursor().is_none() {
             self.input_ui.set_history_draft(Some(InputDraft {
                 input: self.input_ui.text().to_string(),
@@ -231,6 +241,7 @@ impl App {
         // palettes closed until the next typed edit.
         self.input_ui.set_command_palette_dismissed(true);
         self.input_ui.set_file_palette_dismissed(true);
+        true
     }
 
     /// Apply a shared edit key to the main composer, with its history,
@@ -449,23 +460,42 @@ impl App {
     }
 
     pub(super) fn input_changed(&mut self) {
+        self.unsent_command = None;
         self.input_ui.set_command_palette_dismissed(false);
         self.input_ui.set_file_palette_dismissed(false);
         self.clamp_command_selection();
         self.clamp_file_selection();
     }
 
+    /// The command the composer's text is. One the daemon runs may span
+    /// lines, follow white space or be pasted whole; any other that does is
+    /// a message.
     pub(super) fn parse_input_command(
         &mut self,
     ) -> Result<Option<CommandInvocation>, commands::CommandParseError> {
         match self.input_ui.take_submission_mode() {
             InputSubmissionMode::ParseCommands => {
-                let result = commands::parse_command(self.input_ui.text());
-                if matches!(result, Ok(Some(_))) {
-                    let command = self.input_ui.text().trim_end().to_string();
-                    self.push_input_history(&command);
+                let result = self.parse_command(self.input_ui.text());
+                match result {
+                    Ok(Some(_)) => {
+                        let command = self.input_ui.text().trim_end().to_string();
+                        self.push_input_history(&command);
+                        result
+                    }
+                    Err(_) if self.input_ui.paste_segments().is_empty() => result,
+                    // The marker of a paste right after the name reads as
+                    // part of it.
+                    Ok(None) | Err(_) => {
+                        let text = self.expanded_input();
+                        let first_line = text.trim_start().lines().next().unwrap_or_default();
+                        match self.parse_command(first_line)? {
+                            Some(command) if command_route(command.id) == CommandRoute::Prompt => {
+                                Ok(Some(command))
+                            }
+                            _ => result,
+                        }
+                    }
                 }
-                result
             }
         }
     }
@@ -570,7 +600,7 @@ impl App {
     }
 
     pub(super) fn insert_external_paste(&mut self, text: &str) {
-        let is_command = matches!(commands::parse_command(text), Ok(Some(_)));
+        let is_command = matches!(self.parse_command(text), Ok(Some(_)));
         if is_command || !self.start_pasted_media_path(text) {
             self.insert_paste(text);
         }

@@ -31,11 +31,24 @@ mod platform;
 #[cfg(windows)]
 #[path = "daemon/windows.rs"]
 mod platform;
+#[cfg(unix)]
+#[path = "daemon/relay.rs"]
+pub(crate) mod relay;
 #[path = "daemon/threads.rs"]
 mod threads;
+#[cfg(windows)]
+#[path = "daemon/windows_programs.rs"]
+mod windows_programs;
+
+#[cfg(windows)]
+pub use windows_programs::end_process;
+#[cfg(windows)]
+pub(crate) use windows_programs::EndProgramsUnder;
 
 /// How long [`stop`] waits for the daemon to release its lock after it was
-/// asked to stop, and again after it was killed.
+/// asked to stop, and again after it was killed. On Windows also how long
+/// it waits for each other program of a sandbox to end, and after how long it
+/// looks for them no more.
 //
 // Same budget as `rho daemon stop` (`DAEMON_STOP_TIMEOUT` in
 // `crates/rho/src/daemon/stop.rs`), which waits for the same release: it
@@ -80,6 +93,19 @@ impl IsolatedHome {
     /// is gone.
     pub fn daemon_pid(&self) -> Option<u32> {
         self.daemon_record()?.get("pid")?.as_u64()?.try_into().ok()
+    }
+
+    /// Kills the daemon, as a crash would, and waits until it is gone.
+    #[cfg(unix)]
+    pub(crate) fn kill_daemon(&self) -> anyhow::Result<()> {
+        let pid = self.daemon_pid().filter(|&pid| pid > 0);
+        platform::kill(pid.ok_or_else(|| anyhow::anyhow!("no daemon runs"))?);
+        let lock = self.rho_home().join("daemon/daemon.lock");
+        anyhow::ensure!(
+            poll_until(DAEMON_TEARDOWN_TIMEOUT, || !lock_held(&lock)),
+            "the killed daemon still holds its lock"
+        );
+        Ok(())
     }
 
     /// The daemon's record, `daemon/daemon.json` in the rho home.

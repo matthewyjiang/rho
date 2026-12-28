@@ -7,7 +7,8 @@ use rho_sdk::tool::ToolTextFilter;
 use tokio::sync::{mpsc, Notify};
 
 use super::{
-    manager::{ended, snapshot, SharedRecord},
+    manager::{ended, snapshot},
+    record::SharedRecord,
     types::{terminal, Chunk, Snapshot, Stream},
     ProcessManager,
 };
@@ -68,9 +69,10 @@ impl ProcessManager {
         // The answer is read from the record, also when the end and the
         // limit come together.
         let _ = tokio::time::timeout(wait, ended(&claim.record)).await;
-        Ok(claim
-            .answer(self.text_filter.as_ref(), max_output_bytes)
-            .map_or(Stopped::StillRunning(wait), Stopped::Ended))
+        let Some(end) = claim.answer(self.text_filter.as_ref(), max_output_bytes) else {
+            return Ok(Stopped::StillRunning(wait));
+        };
+        Ok(Stopped::Ended(end))
     }
 }
 
@@ -90,7 +92,7 @@ impl ExitClaim {
     ) -> Result<(Self, mpsc::UnboundedSender<Duration>), String> {
         let stop = {
             let mut record = record.lock().unwrap();
-            let stop = record.stop_channel()?;
+            let stop = record.ask_stop()?;
             record.exit_claims += 1;
             stop
         };
@@ -105,7 +107,7 @@ impl ExitClaim {
             if !terminal(record.state) {
                 return None;
             }
-            record.mark_told();
+            record.mark_answered();
             (record.signal, record.read_to)
         };
         // The record of an ended process no longer changes.
@@ -133,7 +135,7 @@ impl Drop for ExitClaim {
             let _delivery = crate::app::notification_delivery::lock();
             let mut record = self.record.lock().unwrap();
             record.exit_claims -= 1;
-            record.result_pending()
+            record.news_pending()
         };
         if untold {
             self.exited.notify_waiters();

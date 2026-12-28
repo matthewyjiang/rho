@@ -16,6 +16,7 @@ fn caller<'a>(cwd: &'a Path, id: &'a str) -> Caller<'a> {
         id,
         cwd,
         added_dirs: &[],
+        bot_chat: None,
     }
 }
 
@@ -503,17 +504,18 @@ fn scope_and_current_exclusion_apply_to_search_and_read() {
         .find(|s| s["id"] == sessions[2].id())
         .unwrap();
     let args = json!({"action":"read","session":foreign["session"],"anchor":foreign["excerpts"][0]["anchor"]});
+    let mut narrow = args.clone();
+    narrow["scope"] = json!("repo");
     assert!(execute(
         root.path(),
         caller(project.path(), current.id()),
-        serde_json::from_value(args.clone()).unwrap(),
+        serde_json::from_value(narrow).unwrap(),
         rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
         row_locations,
         &CancellationToken::new()
     )
     .is_err());
-    let mut args = args;
-    args["scope"] = json!("all");
+    // A hit reads as it is, whichever repository it is from.
     assert_eq!(
         run(root.path(), project.path(), current.id(), args)["text"],
         "scopeword"
@@ -907,7 +909,7 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
                 cursor: None,
                 limit: std::num::NonZeroUsize::MIN,
             };
-            let listed = search_page::listed(root, None).unwrap();
+            let listed = search_page::listed(root, None, &Default::default()).unwrap();
             let index = search_index::open(root).unwrap();
             search_page::search(&index, listed, search_page::check(request).unwrap())
                 .unwrap()
@@ -988,15 +990,90 @@ fn a_busy_index_answers_and_says_it_may_be_behind() {
     assert!(or_behind(Err(anyhow::anyhow!("sessions indexing cancelled"))).is_err());
 }
 
+// Covers: bots sharing a Discord channel finding or reading each other's
+// histories, including by replaying a valid local anchor over a link.
+// Owner: session storage/search integration.
+#[test]
+fn private_chat_only_reads_its_own_copy_of_a_shared_channel() {
+    use crate::paths::BotRoot;
+
+    let home = TempDir::new().unwrap();
+    let root = home.path().join("sessions");
+    fs::create_dir_all(&root).unwrap();
+    let bots = [
+        BotRoot::Legacy,
+        BotRoot::Named(uuid::Uuid::new_v4()),
+        BotRoot::Named(uuid::Uuid::new_v4()),
+    ]
+    .map(|bot| {
+        let chat = bot.folder(home.path());
+        let channel = chat.join("100");
+        fs::create_dir_all(&channel).unwrap();
+        let [current, history] = [&chat, &channel].map(|cwd| {
+            let session = Session::create_in_root(&root, cwd).unwrap();
+            session
+                .append_message(&Message::user_text("sharedneedle"))
+                .unwrap();
+            session.id().to_owned()
+        });
+        (chat, current, history)
+    });
+    let search = json!({"action":"search", "query":"sharedneedle", "scope":"all"});
+    let linked = |args: &Value| {
+        for_linked(
+            &mut search_index::open(&root).unwrap(),
+            &root,
+            serde_json::from_value(args.clone()).unwrap(),
+            Refresh::default(),
+            &CancellationToken::new(),
+        )
+    };
+    for (chat, current, history) in &bots {
+        let found = run(&root, chat, current, search.clone());
+        assert_eq!(ids(&found), [history.as_str()]);
+        let group = &found["sessions"][0];
+        let read = json!({
+            "action":"read", "scope":"all", "session":group["session"],
+            "anchor":group["excerpts"][0]["anchor"],
+        });
+        assert!(run(&root, chat, current, read.clone())["note"].is_string());
+        for (other, id, _) in &bots {
+            if id != current {
+                let result = execute(
+                    &root,
+                    caller(other, id),
+                    serde_json::from_value(read.clone()).unwrap(),
+                    rho_tools::DEFAULT_MAX_OUTPUT_BYTES,
+                    row_locations,
+                    &CancellationToken::new(),
+                );
+                assert!(result.is_err());
+            }
+        }
+        assert!(linked(&read).is_err());
+    }
+    assert!(ids(&linked(&search).unwrap()).is_empty());
+
+    // A v8 cache would classify named workspaces as ordinary sessions. Even
+    // a linked request before the first local refresh must not see them.
+    let (chat, current, history) = &bots[1];
+    {
+        let connection = search_index::open(&root).unwrap();
+        connection
+            .execute("update files set bot=null where id=?1", [history])
+            .unwrap();
+        connection.pragma_update(None, "user_version", 8).unwrap();
+    }
+    assert!(ids(&linked(&search).unwrap()).is_empty());
+    assert_eq!(ids(&run(&root, chat, current, search)), [history.as_str()]);
+}
+
 // Covers: the bot's chat that can't find what was said in its channels, or
 // takes it for its person's words; the chat or a channel found by any other
 // session's search
 // Owner: session storage/search integration.
 #[test]
 fn only_the_bots_chat_finds_its_channels() {
-    if !crate::app::bot::test_support::has_bot() {
-        return;
-    }
     let home = TempDir::new().unwrap();
     let root = home.path().join("sessions");
     let chat = home.path().join(crate::paths::BOT);

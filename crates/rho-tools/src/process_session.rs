@@ -15,7 +15,7 @@ use std::{
 ///
 /// Use for every child that must not interact with the host terminal. The
 /// child's process group id is its pid, so `kill(-pid, ..)` still reaches its
-/// descendants.
+/// descendants, but for those [`process_tree`](crate::process_tree) finds.
 ///
 /// A child that shares the host's controlling terminal can take the terminal's
 /// foreground group (an interactive shell does), which stops the TUI with
@@ -44,6 +44,12 @@ pub fn start_new_session(command: &mut std::process::Command) {
         command.process_group(0);
         return;
     }
+    start_in_own_session(command);
+}
+
+/// Start the child in a session of its own, so that it outlives a tool that
+/// started this process. Always forks, unlike [`start_new_session`].
+pub fn start_in_own_session(command: &mut std::process::Command) {
     // SAFETY: the hook only calls `setsid`, which is async-signal-safe and does
     // not allocate, as required between fork and exec.
     unsafe {
