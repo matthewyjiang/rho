@@ -68,6 +68,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     ] {
         bots.set_chat(&id("chat")).unwrap();
         BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
+        chat.owner_joined();
         let mut owner = Some(chat.owner_turn(|| true));
         let mut run = host.start(proposal()).unwrap();
         while let Some(event) = run.next_event().await {
@@ -234,13 +235,14 @@ async fn a_silent_turn_is_reminded_once() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let chat = bots.chat_session(&id("chat"));
-    let session = bots.session_in(BotPlace::Chat, &id("chat"));
+    let session = BotSession::Chat(chat.clone());
     let count = || {
         let tally = &bots.0.reminded.chat;
         let count = |count: &std::sync::atomic::AtomicU64| count.load(Ordering::Relaxed);
         (count(&tally.needed), count(&tally.failed))
     };
 
+    chat.owner_joined();
     assert!(chat.say(" \n").is_err());
     assert!(chat.reminder().is_some());
     chat.reminded();
@@ -249,6 +251,7 @@ async fn a_silent_turn_is_reminded_once() {
     assert_eq!(count(), (1, 0));
 
     session.turn_began(Asker::Owner);
+    chat.owner_joined();
     assert!(session.reminder().is_some());
     session.reminded();
     assert_eq!(count(), (2, 0));

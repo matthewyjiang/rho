@@ -43,6 +43,7 @@ use super::{
 use crate::{
     agent::AgentRuntime,
     app::{
+        bot::BotSession,
         mesh::addressed::Addressed,
         prompt_content::steer_input,
         session_events::steer_to_wire,
@@ -352,7 +353,7 @@ impl Staging<'_> {
         }
         // A steer can reach the model before its receipt gets here. Retire
         // the original private prompt's proposal before handing it over.
-        if let Some(crate::app::bot::BotSession::Chat(chat)) = &session.bot {
+        if let Some(BotSession::Chat(chat)) = &session.bot {
             chat.steered();
         }
         let staged = enqueue()?;
@@ -360,6 +361,9 @@ impl Staging<'_> {
             session
                 .jobs
                 .person_joined(&session.job, PersonWaits::NextTurn);
+            if let Some(BotSession::Chat(chat)) = &session.bot {
+                chat.owner_joined();
+            }
         }
         Ok((staged, turn.active.clone()))
     }

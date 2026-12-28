@@ -29,13 +29,14 @@ impl Sessions {
         surfaces
             .act(&params.surface, &params.action, params.data_model)
             .map_err(invalid)?;
-        if let Some(BotSession::Chat(chat)) = &session.bot {
-            chat.acted_on();
-        }
         // A person's, as an answer is.
         session
             .jobs
             .person_joined(&session.job, PersonWaits::NextTurn);
+        // After the job knows, which a turn that begins just now asks.
+        if let Some(BotSession::Chat(chat)) = &session.bot {
+            chat.acted_on();
+        }
         Ok(SessionSurfaceActionResponse {})
     }
 }

@@ -108,6 +108,13 @@ impl LoadedSession {
         self.check_channel_model(&runtime.current_model().provider)
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
+        // The job knows of a prompt that waited too, and of what they did
+        // between turns, which `asker` doesn't say.
+        if let (BotSession::Chat(chat), Some(wire::PromptedBy::Person)) =
+            (bot, self.jobs.prompted_by(&self.job))
+        {
+            chat.owner_joined();
+        }
         let prompt = bot.host_prompt(runtime.seen_files());
         runtime.set_host_prompt(prompt)
     }
