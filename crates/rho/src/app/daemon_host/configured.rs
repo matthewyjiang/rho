@@ -55,7 +55,7 @@ pub(super) async fn hooks(
         .agent_config()
         .await
         .map_or(ProjectTrust::Untrusted, |config| {
-            ProjectTrust::of_hooks_setting(&config)
+            ProjectTrust::of_hooks_setting(config.trust_project_hooks)
         });
     trust.hooks = HooksSaid::of(&params.environment).decide(setting);
     Ok(HooksListResponse::new(crate::hooks::configured_for_cwd(

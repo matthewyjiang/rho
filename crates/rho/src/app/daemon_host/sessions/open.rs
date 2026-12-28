@@ -406,7 +406,10 @@ pub(super) async fn open_session(
     };
     let mut setup = Setup::resolve(&requested, opening.cwd(), base)?;
     let mut environment = SessionEnvironment::new(with.environment.clone())
-        .with_hooks(with.hooks, ProjectTrust::of_hooks_setting(&global))
+        .with_hooks(
+            with.hooks,
+            ProjectTrust::of_hooks_setting(global.trust_project_hooks),
+        )
         .watched(with.watch.clone());
     if matches!(place, Some((_, BotPlace::Channel(_)))) {
         // Whoever opens it, the channel is answered next, and its people see
