@@ -34,7 +34,7 @@ use super::{
     executable,
     fence::{self, ClaudeFence, ClaudeFenceError},
     rate_limit::ClaudeRateLimitRecorder,
-    session::CLAUDE_LABEL,
+    session::{SessionPersistence, CLAUDE_LABEL},
 };
 
 /// How Claude Code names an MCP server's tools: `mcp__rho__<tool>`.
@@ -68,15 +68,6 @@ pub(crate) struct ClaudeSessionShape {
     pub(crate) max_turns: u64,
     /// Whether the conversation stays resumable in Claude's session store.
     pub(crate) persistence: SessionPersistence,
-}
-
-/// Whether a run leaves a resumable Claude session behind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SessionPersistence {
-    /// Delegated runs publish the session id so the user can resume it.
-    Keep,
-    /// Rho's own one-shot calls would otherwise fill the user's session list.
-    Discard,
 }
 
 pub(crate) struct ClaudeAcpPolicy {

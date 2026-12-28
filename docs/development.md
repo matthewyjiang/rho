@@ -448,6 +448,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - Git, workspace and worktree code (`git*`, `workspace*` and `worktree*` in `crates/rho/src`), tests included, must not import `config`. Callers pass it the setting values it needs (`forbidden_source_patterns`).
 - `forbidden_source_patterns` match sequences of tokens. The scanner returns only identifiers, `::`, `{`, `}`, `;` and `,`, so a sequence that names anything else, such as `<`, `.` or `(`, could never match and is an error.
 - Package dependency boundaries are also declared in `forbidden_package_dependencies` so lower-level crates cannot depend on the application or reverse the intended layering. `crates/rho-protocol` depends on no other rho crate, so an SDK or application major release cannot break frontends that only speak the daemon protocol. `crates/rho-a2ui` depends on no other rho crate either, so clients such as Rho UI can use the A2UI core without the rest of rho. `crates/rho-browser` depends on no other rho crate, so the browser driver stays generic: tools, permissions and sessions build on it.
+- External agent adapters take launch choices from `app`: `claude_runtime` must not import `crate::session`, and `devin_runtime` and `kiro_runtime` must not import `crate::prompt` (`forbidden_dependencies`).
 
 Current legacy file budgets are: none.
 

@@ -15,7 +15,8 @@ use crate::{
     permission::PermissionMode,
     prompt::{
         agent_session::{
-            agent_session_instructions, ProjectInstructionFiles, ServedToolGuide, SkillFiles,
+            agent_session_instructions, in_prompt, ProjectInstructionFiles, ServedToolGuide,
+            SkillFiles,
         },
         UnreadInstructions,
     },
@@ -99,7 +100,7 @@ impl BoundAgent {
                     rate_limit_state_path: None,
                     overrides: overrides(options),
                     // A saved parent's; the executor sets the parent's own.
-                    persistence: crate::session::SessionPersistence::Saved,
+                    persistence: crate::claude_runtime::session::SessionPersistence::Keep,
                     environment,
                 },
             ))),
@@ -131,9 +132,9 @@ impl BoundAgent {
                 // Already in `identity`.
                 model: _,
                 options,
-            } => Launch::External(Box::new(ExternalLaunch::Devin(
-                crate::devin_runtime::session::DevinSessionRequest {
-                    system_prompt: self.definition.prompt.clone(),
+            } => Launch::External(Box::new(ExternalLaunch::Devin {
+                system_prompt: self.definition.prompt.clone(),
+                request: crate::devin_runtime::session::DevinSessionRequest {
                     identity,
                     prompt,
                     output_file,
@@ -146,7 +147,7 @@ impl BoundAgent {
                     overrides: overrides(options),
                     environment,
                 },
-            ))),
+            })),
             BoundRuntime::Kiro {
                 permission_mode,
                 // Already in `identity`.
@@ -189,7 +190,12 @@ pub(crate) struct ExternalAgent {
 pub(in crate::app) enum ExternalLaunch {
     ClaudeCli(crate::claude_runtime::session::ClaudeSessionRequest),
     Antigravity(crate::antigravity_runtime::session::AntigravitySessionRequest),
-    Devin(crate::devin_runtime::session::DevinSessionRequest),
+    Devin {
+        /// The agent's instructions, which [`ExternalLaunch::run`] puts in
+        /// the prompt: Devin takes no system prompt.
+        system_prompt: PromptPolicy,
+        request: crate::devin_runtime::session::DevinSessionRequest,
+    },
     Kiro(crate::kiro_runtime::session::KiroSessionRequest),
 }
 
@@ -450,8 +456,11 @@ impl ExternalLaunch {
             ),
             // Devin works on its own cloud VM, which has none of the
             // person's files.
-            Self::Devin(request) => (
-                &mut request.system_prompt,
+            Self::Devin {
+                system_prompt,
+                request,
+            } => (
+                system_prompt,
                 &request.cwd,
                 ProjectInstructionFiles::FromRho,
                 SkillFiles::FromRho,
@@ -460,7 +469,16 @@ impl ExternalLaunch {
             Self::Kiro(request) => (
                 &mut request.system_prompt,
                 &request.cwd,
-                crate::kiro_runtime::fence::project_instructions(request.permission_mode),
+                // Kiro reads the project's AGENTS.md files itself, but not
+                // in an untrusted workspace.
+                match request.permission_mode {
+                    PermissionMode::Bypass => ProjectInstructionFiles::ReadByAgent,
+                    PermissionMode::Plan
+                    | PermissionMode::Supervised
+                    // Refused before a run ([`KiroFence::new`]).
+                    | PermissionMode::Auto
+                    | PermissionMode::AllowEdits => ProjectInstructionFiles::FromRho,
+                },
                 // Its `.kiro` skills aside, which rho does not list.
                 SkillFiles::FromRho,
                 ResumedInstructions::Refreshed,
@@ -501,7 +519,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &mut request.system_prompt,
             Self::Antigravity(request) => &mut request.system_prompt,
-            Self::Devin(request) => &mut request.system_prompt,
+            Self::Devin { system_prompt, .. } => system_prompt,
             Self::Kiro(request) => &mut request.system_prompt,
         }
     }
@@ -511,7 +529,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &request.identity,
             Self::Antigravity(request) => &request.identity,
-            Self::Devin(request) => &request.identity,
+            Self::Devin { request, .. } => &request.identity,
             Self::Kiro(request) => &request.identity,
         }
     }
@@ -521,7 +539,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => request.permission_mode,
             Self::Antigravity(request) => request.permission_mode,
-            Self::Devin(request) => request.permission_mode,
+            Self::Devin { request, .. } => request.permission_mode,
             Self::Kiro(request) => request.permission_mode,
         }
     }
@@ -531,7 +549,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &request.environment,
             Self::Antigravity(request) => &request.environment,
-            Self::Devin(request) => &request.environment,
+            Self::Devin { request, .. } => &request.environment,
             Self::Kiro(request) => &request.environment,
         }
     }
@@ -541,7 +559,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &mut request.overrides,
             Self::Antigravity(request) => &mut request.overrides,
-            Self::Devin(request) => &mut request.overrides,
+            Self::Devin { request, .. } => &mut request.overrides,
             Self::Kiro(request) => &mut request.overrides,
         }
     }
@@ -555,7 +573,7 @@ impl ExternalLaunch {
         match self {
             Self::ClaudeCli(request) => &mut request.parent_messages,
             Self::Antigravity(request) => &mut request.parent_messages,
-            Self::Devin(request) => &mut request.parent_messages,
+            Self::Devin { request, .. } => &mut request.parent_messages,
             Self::Kiro(request) => &mut request.parent_messages,
         }
     }
@@ -567,8 +585,33 @@ impl ExternalLaunch {
             Self::Antigravity(request) => {
                 crate::antigravity_runtime::session::run_session(request).await
             }
-            Self::Devin(request) => crate::devin_runtime::session::run_session(request).await,
+            Self::Devin {
+                system_prompt,
+                mut request,
+            } => {
+                instruct_new_devin_session(&system_prompt, &mut request.overrides);
+                crate::devin_runtime::session::run_session(request).await
+            }
             Self::Kiro(request) => crate::kiro_runtime::session::run_session(request).await,
         }
     }
+}
+
+/// Puts `instructions` ahead of the preamble a Devin run's first prompt
+/// carries, either way the definition puts them, for a run that starts the
+/// agent's session: a resumed session already got them, and a daemon session
+/// sends them again itself when they change (`acp_instructions`).
+pub(super) fn instruct_new_devin_session(
+    instructions: &PromptPolicy,
+    overrides: &mut crate::cli_runtime::CliSessionOverrides,
+) {
+    if overrides.resume.is_some() {
+        return;
+    }
+    let (PromptPolicy::Extend(text) | PromptPolicy::Replace(text)) = instructions;
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    overrides.prepend_preamble(in_prompt(text));
 }
