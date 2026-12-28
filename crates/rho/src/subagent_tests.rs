@@ -111,7 +111,7 @@ fn stale_running_write_does_not_land_after_a_racing_terminal_write() {
         // wait on it forever. Lock not held: the terminal write lands first,
         // and the stale one would overwrite it.
         if matches!(
-            status_write_lock().try_lock(),
+            status_write_lock(&path).try_lock(),
             Err(TryLockError::WouldBlock)
         ) {
             release.send(()).unwrap();
@@ -122,6 +122,24 @@ fn stale_running_write_does_not_land_after_a_racing_terminal_write() {
     });
 
     assert_eq!(read_status(&path).unwrap().state, RunState::Error);
+}
+
+// Covers: one run's status write, waiting for the disk, must not hold up
+// another run's.
+// Owner: run status persistence
+#[test]
+fn a_status_write_does_not_wait_for_another_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let held = status_write_lock(&directory.path().join(RESULT_FILE_NAME));
+    // Two files may share a lock; nearly all don't.
+    let other = (0..100)
+        .map(|run| directory.path().join(format!("{run}.json")))
+        .find(|path| !std::ptr::eq(status_write_lock(path), held))
+        .expect("runs have locks of their own");
+
+    let _writing = held.lock().unwrap();
+    write_status(&other, &RunStatus::default()).unwrap();
+    assert_eq!(read_status(&other), Some(RunStatus::default()));
 }
 
 #[test]
