@@ -269,8 +269,9 @@ fn a_refused_save_gives_only_places_the_file_has() {
 // Covers: `aws-bedrock` maps to `[providers.aws-bedrock]`, as `ollama` maps
 // to its own table, so a frontend can set Bedrock's profile and region: a
 // put writes and lists it, one the loader would refuse (a profile that reads
-// as a flag, a field it does not know) is refused by entry, and a remove
-// turns Bedrock off.
+// as a flag, a region that is not one, a field it does not know) is refused
+// by entry, naming no key of the file to someone who filled in a form, and a
+// remove turns Bedrock off.
 // Owner: config tables.
 #[test]
 fn aws_bedrock_has_a_profile_of_its_own() {
@@ -297,6 +298,7 @@ fn aws_bedrock_has_a_profile_of_its_own() {
     );
     for refused in [
         json!({"profile": "--debug"}),
+        json!({"region": "US East"}),
         json!({"region": "us-west-2", "access_key": "x"}),
     ] {
         let mut doc = ConfigDocument::parse(&written).unwrap();
@@ -305,10 +307,13 @@ fn aws_bedrock_has_a_profile_of_its_own() {
             EditableTable::Providers,
             &[put("aws-bedrock", refused.clone())],
         );
-        assert!(
-            format!("{:?}", result.err()).contains("aws-bedrock"),
-            "{refused}"
-        );
+        let Err(ChangeError::Refused(errors)) = result else {
+            panic!("{refused} was not refused: {result:?}");
+        };
+        let said = errors[0].to_string();
+        // The entry is named, but no key of the file below it.
+        assert!(said.contains("providers.aws-bedrock"), "{said}");
+        assert!(!said.contains("providers.aws-bedrock."), "{said}");
         assert_eq!(doc.text(), written, "{refused}");
     }
     assert_eq!(
