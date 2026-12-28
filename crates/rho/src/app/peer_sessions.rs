@@ -858,7 +858,7 @@ impl PeerBatch {
         let needs_answer =
             |notice: &PeerNotice| notice.report().is_some_and(ReportKind::needs_answer);
         let turn_end = if self.notices.iter().any(needs_answer) {
-            "A session that reported needs_decision or blocked hears your answer only through `sessions` `prompt`, not through text you write here. Any other turn's end"
+            "A session that reported needs_decision or blocked hears your answer only if you send it with `sessions`, as by `prompt`, never through text you write here. Any other turn's end"
         } else {
             "A turn's end"
         };
