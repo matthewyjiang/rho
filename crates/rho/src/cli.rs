@@ -832,6 +832,19 @@ impl Cli {
         self.command.is_none() || self.opens_bot_chat()
     }
 
+    /// Whether it can draw on the whole terminal: the interactive terminal,
+    /// or the view of a workflow run.
+    pub(crate) fn draws_screen(&self) -> bool {
+        self.opens_terminal()
+            || matches!(
+                self.command,
+                Some(Command::Workflow {
+                    command: WorkflowCommand::Run { output: None, .. }
+                        | WorkflowCommand::Resume { output: None, .. },
+                })
+            )
+    }
+
     pub(crate) fn opens_bot_chat(&self) -> bool {
         matches!(
             self.command,
