@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.13.1](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.13.0...rho-sdk-v6.13.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **bot:** remind again after a steer kept the reminder from the model ([#3221](https://github.com/matthewyjiang/rho/issues/3221)) ([11a7933](https://github.com/matthewyjiang/rho/commit/11a79338857b2964db047b05096ce72fed0f32cf))
+
 ## [6.13.0](https://github.com/matthewyjiang/rho/compare/rho-sdk-v6.12.0...rho-sdk-v6.13.0) (2026-12-27)
 
 
