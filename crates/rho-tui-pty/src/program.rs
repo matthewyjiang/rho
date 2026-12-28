@@ -17,11 +17,18 @@ pub fn process_is_running(pid: libc::pid_t) -> bool {
         return false;
     }
     // Linux still reports a zombie's process group.
-    !cfg!(target_os = "linux")
-        || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(") ")
-                .is_none_or(|(_, fields)| !fields.starts_with("Z "))
-        })
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .is_none_or(|(_, fields)| !fields.starts_with("Z ")),
+        Err(error) => {
+            error.kind() != std::io::ErrorKind::NotFound
+                && error.raw_os_error() != Some(libc::ESRCH)
+        }
+    }
 }
 
 /// Writes `script` to `path` and makes it executable.
