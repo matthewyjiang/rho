@@ -176,6 +176,9 @@ pub struct DispatchKeyEvent {
     pub windows_virtual_key_code: Option<u32>,
     #[serde(skip_serializing_if = "Modifiers::is_empty")]
     pub modifiers: Modifiers,
+    /// Editing commands to run with the key, such as `selectAll`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

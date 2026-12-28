@@ -6,7 +6,6 @@
 //! (`Return`, `BackSpace`, `Page_Down`). Codes follow a US keyboard.
 
 use rho_browser::cdp::input::{DispatchKeyEvent, KeyEventKind, Modifiers};
-use rho_browser::cdp::Command;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
@@ -15,38 +14,24 @@ pub(super) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
     "ctrl+a"
 };
 
-// NEXT_MAJOR(rho-browser): move commands into DispatchKeyEvent and drop KeyPress.
-#[derive(serde::Serialize)]
-pub(super) struct KeyPress {
-    #[serde(flatten)]
-    event: DispatchKeyEvent,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    commands: Option<[&'static str; 1]>,
-}
-
-impl Command for KeyPress {
-    const METHOD: &'static str = DispatchKeyEvent::METHOD;
-    type Response = <DispatchKeyEvent as Command>::Response;
-}
-
 // CDP bypasses AppKit, which normally supplies the editing command on macOS.
-pub(super) fn dispatch(event: DispatchKeyEvent) -> KeyPress {
+pub(super) fn dispatch(event: DispatchKeyEvent) -> DispatchKeyEvent {
     let commands = if cfg!(target_os = "macos")
         && event.kind == KeyEventKind::RawKeyDown
         && event.modifiers == Modifiers::META
     {
         match event.key.as_str() {
-            "a" | "A" => Some(["selectAll"]),
-            "c" | "C" => Some(["copy"]),
-            "x" | "X" => Some(["cut"]),
-            "v" | "V" => Some(["paste"]),
-            "z" | "Z" => Some(["undo"]),
-            _ => None,
+            "a" | "A" => vec!["selectAll"],
+            "c" | "C" => vec!["copy"],
+            "x" | "X" => vec!["cut"],
+            "v" | "V" => vec!["paste"],
+            "z" | "Z" => vec!["undo"],
+            _ => Vec::new(),
         }
     } else {
-        None
+        Vec::new()
     };
-    KeyPress { event, commands }
+    DispatchKeyEvent { commands, ..event }
 }
 
 /// One key, pressed with `modifiers` held.
@@ -105,6 +90,7 @@ impl Key {
             text,
             windows_virtual_key_code: self.key_code,
             modifiers,
+            commands: Vec::new(),
         }
     }
 }

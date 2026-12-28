@@ -9,6 +9,7 @@ fn key(kind: KeyEventKind, key: &str, code: &str) -> DispatchKeyEvent {
         text: None,
         windows_virtual_key_code: None,
         modifiers: Modifiers::NONE,
+        commands: Vec::new(),
     }
 }
 
