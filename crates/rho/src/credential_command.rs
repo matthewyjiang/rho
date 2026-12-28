@@ -13,6 +13,7 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -33,7 +34,6 @@ use crate::{
     daemon::user_login::{Origin, UserLogin},
     executable::{find_on, is_executable_file},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
-    session_environment::Ambient,
 };
 
 /// A credential command's limits: a credential is far smaller than 64 KiB.
@@ -156,10 +156,14 @@ impl ProgramRunner {
     /// Runs it once and hands back its standard output. Errors name the
     /// program and how it ended, never what it printed on either stream.
     pub(crate) async fn run_once(&self) -> Result<Vec<u8>, String> {
-        let (environment, home, program) = self.find().await?;
+        let (variables, home, program) = self.find().await?;
         let mut command = Command::new(&program);
         // First: it clears the environment.
-        environment.apply_base(&mut command, crate::child_env::rho_home().as_deref());
+        crate::child_env::apply_base(
+            &mut command,
+            crate::child_env::rho_home().as_deref(),
+            |name| variables.get(name).map(OsString::from),
+        );
         command.args(&self.command[1..]).current_dir(&home);
         let shown = program.display();
         match run_within(command, self.limits, /*stderr_tail*/ 0, |_| ()).await {
@@ -181,10 +185,10 @@ impl ProgramRunner {
         }
     }
 
-    /// The login environment, the home in it and the program found there.
+    /// The login's variables, the home in them and the program found there.
     /// When the environment kept from an earlier run lacks the program, the
     /// login shell is asked anew, as the user may have just installed it.
-    async fn find(&self) -> Result<(Ambient, PathBuf, PathBuf), String> {
+    async fn find(&self) -> Result<(ClientVariables, PathBuf, PathBuf), String> {
         let (environment, origin) = self.login.environment_and_origin().await;
         let found = self.find_in(&environment);
         if found.is_ok() || origin != Origin::LoginShell {
@@ -198,33 +202,32 @@ impl ProgramRunner {
     fn find_in(
         &self,
         environment: &ClientEnvironment,
-    ) -> Result<(Ambient, PathBuf, PathBuf), String> {
+    ) -> Result<(ClientVariables, PathBuf, PathBuf), String> {
         let variables: ClientVariables = environment
             .iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
-        let environment = Ambient::Client(Arc::new(variables));
-        let home = crate::paths::home_dir_from_env(|name| environment.read_os(name))
+        let home = crate::paths::home_dir_from_env(|name| variables.get(name).map(OsString::from))
             .filter(|home| home.is_absolute())
             .ok_or("your login environment names no home folder (HOME)")?;
         let program = self
-            .program_in(&environment, &home)
+            .program_in(&variables, &home)
             .ok_or_else(|| match &self.program {
                 ForgeProgram::Named(name) => {
                     format!("{name} isn't on the PATH your login shell sets")
                 }
                 named => format!("there's no program {named} that rho may run"),
             })?;
-        Ok((environment, home, program))
+        Ok((variables, home, program))
     }
 
-    fn program_in(&self, environment: &Ambient, home: &Path) -> Option<PathBuf> {
+    fn program_in(&self, variables: &ClientVariables, home: &Path) -> Option<PathBuf> {
         match &self.program {
             ForgeProgram::At(path) => Some(path.clone()).filter(|path| is_executable_file(path)),
             ForgeProgram::InHome(rest) => {
                 Some(home.join(rest)).filter(|path| is_executable_file(path))
             }
-            ForgeProgram::Named(name) => find_on(name, environment.path().as_deref()),
+            ForgeProgram::Named(name) => find_on(name, variables.get("PATH").map(OsStr::new)),
         }
     }
 }
