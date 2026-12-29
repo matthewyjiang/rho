@@ -4,6 +4,7 @@ mod canonical;
 mod condition;
 mod durable;
 mod error;
+mod freeze;
 mod ids;
 mod instances;
 mod layout;
@@ -71,7 +72,8 @@ pub(crate) use secure_fs_spawn::{
     configure_handle_inheritance, verified_handle_path, HandleLaunch,
 };
 
-pub(crate) use service::WorkflowService;
+pub(crate) use freeze::{freeze_planned_workflow, planning_limits, EvaluatedPlan, PreparedPlan};
+pub(crate) use service::{workspace_identity, WorkflowService};
 pub(crate) use starlark::StarlarkPlanner;
 pub(crate) use starlark_diagnostics::Diagnostic;
 pub(crate) use starlark_loader::{CollectedSources, SourceBytes, SourceCollector};

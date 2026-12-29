@@ -1,8 +1,9 @@
 use super::{
-    PlanConsent, RunStateRecord, StoredPlan, StoredRun, WorkflowResult, WorkflowState,
-    WorkflowStore, RUN_STATE_VERSION,
+    Inventory, PlanConsent, PlanId, PlanInventory, PreparedPlan, RunId, RunInventory,
+    RunStateRecord, StoredPlan, StoredRun, WorkflowResult, WorkflowState, WorkflowStore,
+    RUN_STATE_VERSION,
 };
-use std::collections::BTreeMap;
+use std::path::Path;
 
 pub(crate) struct WorkflowService {
     store: WorkflowStore,
@@ -13,18 +14,70 @@ impl WorkflowService {
         Self { store }
     }
 
-    /// Persist an already-normalized and validated frozen workflow.
-    ///
-    /// Callers must run the freeze pipeline exactly once before this method.
-    /// The store still validates durable integrity on write.
-    pub(crate) fn store_frozen(
+    pub(crate) fn store_plan(
         &self,
-        workflow: &super::FrozenWorkflow,
-        workspace_identity: String,
-        source_bytes: &BTreeMap<String, String>,
-    ) -> WorkflowResult<StoredPlan> {
-        self.store
-            .create_plan(workflow, workspace_identity, source_bytes)
+        workspace: &Path,
+        prepared: &PreparedPlan,
+    ) -> anyhow::Result<StoredPlan> {
+        Ok(self.store.create_plan(
+            &prepared.workflow,
+            workspace_identity(workspace)?,
+            &prepared.sources.sources,
+        )?)
+    }
+
+    pub(crate) fn load_plan_prefix(&self, prefix: &str) -> anyhow::Result<StoredPlan> {
+        let plan_id = self.store.resolve_plan(prefix)?;
+        Ok(self.store.load_plan(plan_id)?)
+    }
+
+    pub(crate) fn load_run_prefix(&self, prefix: &str) -> anyhow::Result<StoredRun> {
+        let run_id = self.store.resolve_run(prefix)?;
+        Ok(self.store.load_run(run_id)?)
+    }
+
+    pub(crate) fn list_workspace_plans(&self, workspace: &Path) -> anyhow::Result<PlanInventory> {
+        let identity = workspace_identity(workspace)?;
+        let mut inventory = self.store.list_plan_inventory()?;
+        retain_workspace(&mut inventory, &identity, |plan| {
+            plan.workspace_identity.as_str()
+        });
+        Ok(inventory)
+    }
+
+    pub(crate) fn list_workspace_runs(&self, workspace: &Path) -> anyhow::Result<RunInventory> {
+        let identity = workspace_identity(workspace)?;
+        let mut inventory = self.store.list_run_inventory()?;
+        retain_workspace(&mut inventory, &identity, |run| {
+            run.workspace_identity.as_str()
+        });
+        Ok(inventory)
+    }
+
+    /// Deletes a plan of either generation owned by this workspace.
+    pub(crate) fn delete_workspace_plan(
+        &self,
+        workspace: &Path,
+        plan_id: PlanId,
+    ) -> anyhow::Result<()> {
+        let owner = self.store.plan_workspace_identity(plan_id)?;
+        if owner != workspace_identity(workspace)? {
+            anyhow::bail!("plan belongs to another workspace");
+        }
+        Ok(self.store.delete_plan(plan_id)?)
+    }
+
+    /// Deletes a run of either generation owned by this workspace.
+    pub(crate) fn delete_workspace_run(
+        &self,
+        workspace: &Path,
+        run_id: RunId,
+    ) -> anyhow::Result<()> {
+        let owner = self.store.run_workspace_identity(run_id)?;
+        if owner != workspace_identity(workspace)? {
+            anyhow::bail!("run belongs to another workspace");
+        }
+        Ok(self.store.delete_run(run_id)?)
     }
 
     pub(crate) fn create_run(
@@ -47,4 +100,20 @@ impl WorkflowService {
     pub(crate) fn store(&self) -> &WorkflowStore {
         &self.store
     }
+}
+
+/// Keeps only inventory rows, current or unsupported, owned by `identity`.
+fn retain_workspace<T, Id>(
+    inventory: &mut Inventory<T, Id>,
+    identity: &str,
+    owner: impl Fn(&T) -> &str,
+) {
+    inventory.items.retain(|item| owner(item) == identity);
+    inventory
+        .unsupported
+        .retain(|record| record.workspace_identity == identity);
+}
+
+pub(crate) fn workspace_identity(path: &Path) -> anyhow::Result<String> {
+    Ok(super::frozen_path(&path.canonicalize()?))
 }

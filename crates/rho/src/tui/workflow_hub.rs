@@ -275,8 +275,8 @@ impl App {
     pub(super) fn open_workflow_hub(&mut self) -> anyhow::Result<()> {
         let ops = self.workflow_ops()?;
         let sources = discover::discover_workflow_sources(&self.info.runtime.cwd);
-        let plans = ops.list_workspace_plans()?;
-        let runs = ops.list_workspace_runs()?;
+        let plans = ops.service.list_workspace_plans(&ops.workspace)?;
+        let runs = ops.service.list_workspace_runs(&ops.workspace)?;
         let picker = hub_picker(&sources, &plans, &runs);
         self.input_ui.set_composer(ComposerMode::Picker(picker));
         self.set_status("workflows");
@@ -374,7 +374,8 @@ impl App {
         }
         let short = short_id(plan_id);
         let parsed = PlanId::from_str(plan_id)?;
-        let status = match self.workflow_ops()?.delete_workspace_plan(parsed) {
+        let ops = self.workflow_ops()?;
+        let status = match ops.service.delete_workspace_plan(&ops.workspace, parsed) {
             Ok(()) => format!("deleted plan {short}"),
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not delete plan: {error:#}")));
@@ -396,7 +397,8 @@ impl App {
         }
         let short = short_id(run_id);
         let parsed = RunId::from_str(run_id)?;
-        let status = match self.workflow_ops()?.delete_workspace_run(parsed) {
+        let ops = self.workflow_ops()?;
+        let status = match ops.service.delete_workspace_run(&ops.workspace, parsed) {
             Ok(()) => format!("deleted run {short}"),
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not delete run: {error:#}")));
@@ -543,7 +545,7 @@ impl App {
         &mut self,
         run_id: RunId,
     ) -> anyhow::Result<Option<StoredRun>> {
-        match self.workflow_ops()?.load_run_id(run_id) {
+        match self.workflow_ops()?.service.store().load_run(run_id) {
             Ok(run) => Ok(Some(run)),
             Err(error) => {
                 self.insert_entry(&Entry::Error(format!("could not load run: {error:#}")));
