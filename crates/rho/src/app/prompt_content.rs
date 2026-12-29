@@ -16,6 +16,8 @@ use rho_sdk::{
 };
 use rho_tools::MAX_IMAGE_FILE_BYTES;
 
+use crate::context_fence::fence_context;
+
 /// Why a prompt's content cannot start a turn, or a steer's attachments
 /// cannot join it. The client sent it, so callers answer it as invalid
 /// params. `index` is the block's position in the prompt, or in the steer's
@@ -190,31 +192,6 @@ fn image(index: usize, mime_type: &str, data: &str) -> Result<ImageContent, Inva
         data: data.to_owned(),
         mime_type: actual.to_owned(),
     })
-}
-
-/// `body` in a code fence whose info string is `kind header`. The fence
-/// grows past the longest backtick run in either, so a body or URI that
-/// holds its own fence cannot close it early.
-pub(crate) fn fence_context(kind: &str, header: &str, body: &str) -> String {
-    let fence = "`".repeat(
-        longest_backtick_run(header)
-            .max(longest_backtick_run(body))
-            .max(2)
-            + 1,
-    );
-    format!("{fence}{kind} {header}\n{body}\n{fence}")
-}
-
-/// The most backticks in a row in `text`, which a fence around it must
-/// outgrow.
-pub(crate) fn longest_backtick_run(text: &str) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for character in text.chars() {
-        run = if character == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 /// The text of a message of `blocks`, as its model reads it: its text

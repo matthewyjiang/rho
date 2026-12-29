@@ -20,6 +20,7 @@ mod commit_queue;
 mod compaction;
 mod compaction_metrics;
 mod config;
+mod context_fence;
 mod control_chars;
 mod credential_command;
 mod credential_store;

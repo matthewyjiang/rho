@@ -16,7 +16,7 @@ use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::Serialize;
 
 use super::{files::Files, owed::Sentence, shown::cleaned};
-use crate::app::prompt_content::fence_context;
+use crate::context_fence::fence_context;
 
 /// The most one turn reads of what people wrote and attached, in bytes, the
 /// newest first. The same as an outside event's to a trigger.
