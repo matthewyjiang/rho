@@ -66,10 +66,11 @@ fn a_file_open_twice_reads_as_last_saved_from_the_first() {
         with_tree_at(&path, |_| Ok(session.write_lock.try_lock().is_err())).unwrap()
     };
 
-    let from_first = is_read_from(&first);
+    // Else the saves below would wait for the lock that the read holds.
+    assert!(is_read_from(&first));
     // The first's tree is cached at one save, then loaded at the next.
     let seen = [2, 3].map(|revision| nodes(&|| save(&second, revision, "more")));
-    assert_eq!((from_first, seen, nodes(&|| ())), (true, [1, 2], 3));
+    assert_eq!((seen, nodes(&|| ())), ([1, 2], 3));
 
     drop(first);
     assert!(is_read_from(&second));

@@ -37,8 +37,15 @@ impl Sessions {
         let root = crate::session::session_root_in(&self.rho_home);
         let stopping = self.stopping.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let (mut connection, refresh) =
-                search_refresh::up_to_date(&root, request.reconciles(), row_locations, &stopping)?;
+            // Also for a reconcile: the machine that asks gives up after 10 s
+            // (`session_control::router::PEER_TIMEOUT`).
+            let (mut connection, refresh) = search_refresh::up_to_date_within(
+                search_refresh::PATIENCE,
+                &root,
+                request.reconciles(),
+                row_locations,
+                &stopping,
+            )?;
             for_linked(&mut connection, &root, request, refresh, &stopping)
                 .map_err(search_refresh::why_ended)
         })
