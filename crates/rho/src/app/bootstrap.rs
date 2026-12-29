@@ -37,6 +37,9 @@ use super::{
 /// 64 MiB of address space for its memory arena, so on a machine with many
 /// cores they alone would exceed the worker's address-space limit.
 pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
+    if daemon_cli::runs_daemon(cli.command.as_ref()) {
+        crate::daemon::limit_memory_arenas();
+    }
     let mut builder = if workflow_cli::planner_worker_requested(cli) {
         tokio::runtime::Builder::new_current_thread()
     } else {
