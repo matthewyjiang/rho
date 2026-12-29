@@ -20,7 +20,7 @@ use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walk
 #[cfg(unix)]
 use crate::{
     app::pull_requests::{checkout::resolve, PullRequests},
-    daemon::user_login::UserLogin,
+    user_login::UserLogin,
 };
 use crate::{
     app::pull_requests::{

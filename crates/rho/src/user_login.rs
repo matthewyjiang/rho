@@ -3,6 +3,9 @@
 //! daemon's own may lack what the user's shell finds, as one started from a
 //! desktop launcher does.
 
+#[cfg(unix)]
+pub(crate) mod unix;
+
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use rho_protocol::ClientEnvironment;
@@ -108,14 +111,17 @@ impl UserLogin {
     /// The login of the account this process runs as.
     pub(crate) fn of_this_account() -> Self {
         #[cfg(unix)]
-        let login = match super::login_account() {
+        let login = match unix::login_account() {
             Ok(account) => Some(Login {
                 home: account.home,
                 shell: account.shell,
                 path: standard_path(),
             }),
             Err(error) => {
-                tracing::warn!("found no login shell: {error:#}");
+                tracing::warn!(
+                    target: "rho_coding_agent::daemon::user_login",
+                    "found no login shell: {error:#}"
+                );
                 None
             }
         };
@@ -227,6 +233,7 @@ async fn read_login(login: &Login) -> (ClientEnvironment, Origin) {
         Err(ShellFailed::Failed(why)) => (why, Origin::Fallback),
     };
     tracing::warn!(
+        target: "rho_coding_agent::daemon::user_login",
         shell = %login.shell.display(),
         ?origin,
         "the login shell printed no environment, so calls get the one it starts from: {why}"

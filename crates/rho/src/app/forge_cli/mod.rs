@@ -36,7 +36,7 @@ use crate::{
     cli::ForgeCommand,
     config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
-    daemon::user_login::UserLogin,
+    user_login::UserLogin,
 };
 
 /// A branch no repository has, whose lookup must answer `null`.

@@ -20,7 +20,7 @@ use crate::app::pull_requests::{
 #[cfg(unix)]
 use crate::{
     app::pull_requests::service::{PullRequests, ShowRead, ShowTarget},
-    daemon::user_login::UserLogin,
+    user_login::UserLogin,
 };
 use crate::{config::ForgesConfig, git::test_git::git};
 #[cfg(unix)]
@@ -147,9 +147,8 @@ async fn gitcafe_shorthand_stays_on_the_origin_host() {
             origin: Some("git@git.cafe:team/app.git"),
         },
     );
-    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(
-        crate::daemon::user_login::UserLogin::new(None),
-    ));
+    let forges =
+        ForgeRegistry::for_daemon(std::sync::Arc::new(crate::user_login::UserLogin::new(None)));
     let named = super::super::target::resolve(&forges, "other/lib#12", dir.path(), &[])
         .await
         .unwrap();
@@ -169,9 +168,8 @@ async fn gitlab_checkout_and_links_keep_the_subgroup() {
             origin: Some("git@gitlab.com:team/sub/app.git"),
         },
     );
-    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(
-        crate::daemon::user_login::UserLogin::new(None),
-    ));
+    let forges =
+        ForgeRegistry::for_daemon(std::sync::Arc::new(crate::user_login::UserLogin::new(None)));
     let checkout = resolve(&forges, dir.path(), Worktree::Shared)
         .await
         .unwrap();

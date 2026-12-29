@@ -37,8 +37,8 @@ use crate::{
         target,
     },
     config::{AdapterConfig, ForgeConfig, ForgesConfig},
-    daemon::user_login::{Login, UserLogin},
     git::test_git::git,
+    user_login::{Login, UserLogin},
 };
 use rho_tui_pty::{process_is_running, write_program};
 

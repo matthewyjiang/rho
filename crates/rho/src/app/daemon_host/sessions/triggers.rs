@@ -39,9 +39,9 @@ use crate::{
         Triggers, Undelivered, CLOCK_LOOK, START_GAP,
     },
     caller_context::{CallerContext, ModeCap, Scope},
-    daemon::user_login::UserLogin,
     hooks::run_for_held_trigger,
     session_environment::SessionEnvironment,
+    user_login::UserLogin,
 };
 use rho_other_agents::ambient::Ambient;
 
