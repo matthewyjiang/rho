@@ -1,5 +1,6 @@
 //! Waits that block a thread in the middle of async code.
 
+use rho_protocol::{ErrorCode, RpcError};
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 /// Runs `work`, which blocks, on this thread, letting a runtime worker's
@@ -10,4 +11,16 @@ pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
         // It panics on a current-thread runtime, which has no other thread.
         _ => work(),
     }
+}
+
+/// Runs blocking file work off the runtime's threads.
+pub(crate) async fn host_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, RpcError> {
+    tokio::task::spawn_blocking(work).await.map_err(|error| {
+        RpcError::new(
+            ErrorCode::InternalError,
+            format!("the work on the daemon's machine stopped: {error}"),
+        )
+    })
 }

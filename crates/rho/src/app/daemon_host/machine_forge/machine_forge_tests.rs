@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     methods::{
@@ -111,7 +113,11 @@ async fn status_finds_gh_as_the_login_would() {
         ),
         (
             old.to_str(),
-            found(GhFoundBy::Setting, &old, broken(status::TOO_OLD)),
+            found(
+                GhFoundBy::Setting,
+                &old,
+                broken(crate::app::pull_requests::provider::status::TOO_OLD),
+            ),
         ),
     ];
     for (setting, expected) in cases {

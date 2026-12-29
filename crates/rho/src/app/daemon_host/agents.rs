@@ -146,7 +146,7 @@ pub(super) fn place(
 pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, RpcError> + Send + 'static,
 ) -> Result<T, RpcError> {
-    super::machine::blocking(work).await?
+    crate::blocking::host_work(work).await?
 }
 
 /// What an agent request finds where it acts.

@@ -28,9 +28,8 @@ use rho_protocol::{
     Caller, ErrorCode, FsService, RpcError,
 };
 
-use super::machine::{
-    blocking, failed, host_path, log_call, log_call_counted, spawn_stream, Machine,
-};
+use super::machine::{failed, host_path, log_call, log_call_counted, spawn_stream, Machine};
+use crate::blocking::host_work as blocking;
 use crate::{paths::without_verbatim_unc, session::Workspace};
 use rho_other_agents::{paths::is_plain_windows_name, paths::without_verbatim_prefix};
 

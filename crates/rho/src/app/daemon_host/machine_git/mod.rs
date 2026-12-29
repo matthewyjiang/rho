@@ -29,11 +29,10 @@ use rho_protocol::{
 #[cfg(unix)]
 use super::machine::kill_group;
 use super::{
-    machine::{
-        absolute, blocking, failed, host_path, log_call, log_call_counted, spawn_stream, Machine,
-    },
+    machine::{absolute, failed, host_path, log_call, log_call_counted, spawn_stream, Machine},
     machine_fs::{canonical, check_name, make_root, modified_ns, project_root},
 };
+use crate::blocking::host_work as blocking;
 use crate::{
     app::pull_requests::checkout::CutShort,
     git::{self, output_within, NoOutput},

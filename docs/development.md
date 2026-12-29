@@ -450,6 +450,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `rho-workflow` is an unpublished dependency of the application. It owns planning, saved records and execution. The application supplies resolved nodes and executors and delivers hook observations.
 - `rho-git` is an unpublished dependency of the application alone. It owns Git commands, repository discovery, remote URLs and publication checks. The application decides which programs a checkout may run and manages the lifetime of worktrees.
 - Git (`crates/rho/internal/rho-git`), workspace and worktree code (`workspace*` and `worktree*` in `crates/rho/src`), tests included, must not import `config`. Callers pass it the setting values it needs (`forbidden_source_patterns`).
+- Pull request code must not depend on `daemon_host`. Providers own forge selection and execution; the host supplies the machine login and handles RPC deadlines and streams.
 - The pull request tools ask the channel which projects it shares on each call. The inbox checks the target against those projects without depending on the bot.
 - Pull request news supplies the card and ordered events. The turn boundary builds the transcript row and uses the shared notification policy for urgency and IDs.
 - Pull request code must not depend on `daemon`. Forge commands also run standalone, so both callers use `user_login` for account and shell discovery. The daemon still owns account locks.

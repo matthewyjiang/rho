@@ -3,15 +3,12 @@
 //! or a browser. All of it is read before the call answers, as the answer
 //! names what the patch leaves out; the patch then goes out as a stream.
 
-pub(super) mod github;
-mod listed;
-
 use rho_protocol::{
     methods::{ForgeDiff, ForgeDiffParams, PullRequestId, FORGE_DIFF, FORGE_DIFF_MAX_BYTES},
     Caller, ErrorCode, HostStreamWriter, RpcError,
 };
 
-use super::{failed, log_call, serving::Login, spawn_stream, within_deadline, Machine};
+use super::{failed, log_call, login, spawn_stream, within_deadline, Machine};
 use crate::app::pull_requests::{Changes, Cut};
 
 /// Answers `rho/forge/diff`. A client that leaves before the answer ends
@@ -75,8 +72,8 @@ async fn read(
     limit: u64,
 ) -> Result<Option<Changes>, RpcError> {
     let host = pull_request.host.as_str();
-    let login = Login::of(machine).await;
-    let forge = login.serving(machine, host).await?;
+    let login = login(machine).await;
+    let forge = login.serving(machine.forges(), host).await?;
     forge.diff(&login, pull_request, limit).await
 }
 

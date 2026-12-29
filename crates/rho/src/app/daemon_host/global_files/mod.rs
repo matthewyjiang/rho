@@ -29,10 +29,8 @@ use rho_protocol::{
     RpcError,
 };
 
-use super::{
-    agents, configured, machine::blocking, sessions::Workspace, settings::ConfigStore,
-    text_file::fitting,
-};
+use super::{agents, configured, sessions::Workspace, settings::ConfigStore, text_file::fitting};
+use crate::blocking::host_work as blocking;
 
 mod instructions;
 mod model_prompts;

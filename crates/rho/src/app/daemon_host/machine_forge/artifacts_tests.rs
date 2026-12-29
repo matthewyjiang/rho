@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_protocol::methods::{PullRequestArtifact, PullRequestId};
 use serde_json::json;
 
 use super::*;

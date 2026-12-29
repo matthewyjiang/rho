@@ -8,13 +8,13 @@
 //! with the pull request it names, or the scheme, host and path of a URL:
 //! never a URL's query, a comment's text, a patch or a token.
 //!
-//! This module answers the calls and keeps how `gh` runs; `list`, `status`,
-//! `act`, `diff`, `artifacts` and `fetch` do the work, and `serving` finds
-//! what serves a pull request's host for `act`, `diff` and `artifacts`.
+//! The daemon owns the call deadline, response and streams. Pull request
+//! providers select and run the forge using the machine login.
+//! `fetch` retrieves pictures on the machine.
 //! `show` asks the pull request service, whose reads share a host's queue
 //! and rate limit, and run `gh` with the daemon's own environment.
 
-use std::{future::Future, path::Path, time::Duration};
+use std::{future::Future, time::Duration};
 
 use rho_protocol::{
     methods::{
@@ -23,24 +23,21 @@ use rho_protocol::{
         ForgePullRequestActParams, ForgePullRequestActResponse, ForgeShowParams, ForgeStatusParams,
         GhStatus, PullRequestDetail, FORGE_DEADLINE_SECS,
     },
-    Caller, ClientEnvironment, ForgeService, RpcError,
+    Caller, ForgeService, RpcError,
 };
-use tokio::process::Command;
 
-use super::machine::{
-    absolute, blocking, failed, host_path, log_call, spawn_stream, Machine, Origin,
-    LOGIN_SHELL_DEADLINE,
+use super::machine::{absolute, failed, host_path, log_call, spawn_stream, Machine, Origin};
+use crate::app::pull_requests::{
+    provider::{gh_command, out_of_time, var},
+    ForgeLogin,
 };
-use crate::app::pull_requests::quiet_gh;
-use crate::supervised_command::{supervised_output, supervised_output_with_input};
-use rho_other_agents::client_variables;
+use crate::supervised_command::supervised_output;
 
 mod act;
 mod artifacts;
 mod diff;
 mod fetch;
 mod list;
-mod serving;
 mod show;
 mod status;
 
@@ -119,22 +116,12 @@ impl ForgeService for Machine {
     }
 }
 
-/// The value of `name` in `environment`, if set, its name matched as the
-/// OS matches it ([`client_variables::find`]).
-fn var<'a>(environment: &'a ClientEnvironment, name: &str) -> Option<&'a str> {
-    client_variables::find(environment.iter(), name)
-}
-
-/// `gh` at `program`, to run with only the login's `environment`, quiet,
-/// with no input, and killed when dropped ([`quiet_gh`]), by
-/// [`supervised_output`], in a process tree of its own that is killed with
-/// all in it once it ends or the call stops waiting, as at its deadline.
-fn gh_command(program: &Path, environment: &ClientEnvironment) -> Command {
-    let mut command = Command::new(program);
-    // Before `quiet_gh`, whose variables `env_clear` would forget.
-    command.env_clear().envs(environment.iter());
-    quiet_gh(&mut command);
-    command
+async fn login(machine: &Machine) -> ForgeLogin {
+    let (environment, origin) = machine.login_environment_and_origin().await;
+    ForgeLogin {
+        environment,
+        origin,
+    }
 }
 
 /// Runs `call`, all of a forge call, within [`FORGE_DEADLINE`]: past it, the
@@ -153,13 +140,6 @@ async fn within_deadline<T>(
             Err(out_of_time())
         }
     }
-}
-
-/// What a call, or a forge of `rho/forge/list`, past [`FORGE_DEADLINE`] says.
-fn out_of_time() -> RpcError {
-    failed(format!(
-        "The forge didn't answer within {FORGE_DEADLINE_SECS} s (FORGE_DEADLINE_SECS)."
-    ))
 }
 
 #[cfg(all(test, unix))]

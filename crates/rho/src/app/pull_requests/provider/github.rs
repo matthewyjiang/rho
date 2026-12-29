@@ -16,15 +16,15 @@
 use std::path::Path;
 
 use futures_util::{stream, StreamExt as _, TryStreamExt as _};
-use rho_protocol::{methods::PullRequestId, ClientEnvironment, RpcError};
+use rho_protocol::{methods::PullRequestId, ClientEnvironment, ErrorCode, RpcError};
 use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{
-    super::{failed, gh_command, supervised_output},
+    gh_command,
     listed::{self, ListedFile},
 };
 use crate::app::pull_requests::{gh_failure, is_http_refusal, Changes, Cutter};
-use crate::supervised_command::supervised_feed;
+use crate::supervised_command::{supervised_feed, supervised_output};
 
 /// The most files GitHub gives on one page of a list.
 const PER_PAGE: usize = 100;
@@ -52,7 +52,7 @@ struct Commit {
 }
 
 /// What `pull_request` changes, its patch cut to `limit` bytes.
-pub(in crate::app::daemon_host::machine_forge) async fn read(
+pub(super) async fn read(
     gh: &Path,
     environment: &ClientEnvironment,
     pull_request: &PullRequestId,
@@ -71,10 +71,10 @@ pub(in crate::app::daemon_host::machine_forge) async fn read(
 }
 
 /// `gh api` on one pull request's repository.
-pub(in crate::app::daemon_host::machine_forge) struct Api<'a> {
-    pub(in crate::app::daemon_host::machine_forge) gh: &'a Path,
-    pub(in crate::app::daemon_host::machine_forge) environment: &'a ClientEnvironment,
-    pub(in crate::app::daemon_host::machine_forge) pull_request: &'a PullRequestId,
+pub(super) struct Api<'a> {
+    pub(super) gh: &'a Path,
+    pub(super) environment: &'a ClientEnvironment,
+    pub(super) pull_request: &'a PullRequestId,
 }
 
 impl Api<'_> {
@@ -92,21 +92,28 @@ impl Api<'_> {
     }
 
     /// What `gh api` of `path` in the repository answers.
-    pub(in crate::app::daemon_host::machine_forge) async fn json<T: DeserializeOwned>(
-        &self,
-        path: &str,
-    ) -> Result<T, RpcError> {
+    pub(super) async fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, RpcError> {
         let output = supervised_output(&mut self.command(path)).await;
         let output = output.map_err(|error| self.unstarted(&error))?;
         if !output.status.success() {
-            return Err(failed(gh_failure(&output.stderr, output.status)));
+            return Err(RpcError::new(
+                ErrorCode::HostCallFailed,
+                gh_failure(&output.stderr, output.status),
+            ));
         }
-        serde_json::from_slice(&output.stdout)
-            .map_err(|error| failed(format!("Couldn't read what GitHub answered: {error}")))
+        serde_json::from_slice(&output.stdout).map_err(|error| {
+            RpcError::new(
+                ErrorCode::HostCallFailed,
+                format!("Couldn't read what GitHub answered: {error}"),
+            )
+        })
     }
 
     fn unstarted(&self, error: &std::io::Error) -> RpcError {
-        failed(format!("Couldn't run {}: {error}", self.gh.display()))
+        RpcError::new(
+            ErrorCode::HostCallFailed,
+            format!("Couldn't run {}: {error}", self.gh.display()),
+        )
     }
 
     async fn pull_request(&self) -> Result<PullRequest, RpcError> {
@@ -157,7 +164,7 @@ impl Api<'_> {
                 tracing::debug!(why, "GitHub gave no diff, so its list of files is read");
                 return Ok(None);
             }
-            return Err(failed(why));
+            return Err(RpcError::new(ErrorCode::HostCallFailed, why));
         }
         let cut = cutter.end();
         if cut.seen != now.changed_files {
@@ -195,7 +202,8 @@ impl Api<'_> {
             }
             before = after;
         }
-        Err(failed(
+        Err(RpcError::new(
+            ErrorCode::HostCallFailed,
             "The pull request's head or base moved twice while its files were read. Try again.",
         ))
     }

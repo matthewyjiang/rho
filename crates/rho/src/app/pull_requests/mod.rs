@@ -3,6 +3,7 @@
 //! - [`model`]: what a PR is, and what one batched read asks and answers.
 //! - [`gh_query`]: the GraphQL query for a read, and its parser.
 //! - [`forge`]: the provider interface for reads and machine operations.
+//! - [`provider`]: machine operations using the login captured by the host.
 //! - [`gh`]: `GhCli`, which runs `gh` for GitHub.
 //! - [`adapter`]: programs that connect other forges, run as another one.
 //! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
@@ -43,6 +44,7 @@ mod model;
 mod news;
 mod patch;
 mod poller;
+pub(crate) mod provider;
 mod reader;
 mod reads;
 mod record;

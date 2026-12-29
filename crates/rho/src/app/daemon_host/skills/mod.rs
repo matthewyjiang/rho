@@ -23,9 +23,9 @@ use rho_protocol::{
 
 use super::{
     configured::{self, Place},
-    machine::blocking,
     text_file::{fitting, invalid, shown, unreadable},
 };
+use crate::blocking::host_work as blocking;
 use crate::{
     plugins::PluginScope,
     skills::{Candidate, Found, Origin, Standing, Unusable, UserFolder, SKILL_FILE},

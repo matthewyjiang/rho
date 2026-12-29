@@ -49,7 +49,7 @@ use rho_other_agents::claude_runtime::install::has_npm;
 
 #[cfg(unix)]
 pub(super) use crate::supervised_command::{kill_group, signal_group};
-pub(super) use crate::user_login::{Origin, LOGIN_SHELL_DEADLINE};
+pub(super) use crate::user_login::Origin;
 
 /// The daemon's machine.
 pub(super) struct Machine {
@@ -713,18 +713,6 @@ pub(super) fn log_call_counted(caller: &Caller, method: &str, paths: &[HostPath]
         paths = ?paths.iter().map(HostPath::as_str).collect::<Vec<_>>(),
         "host call paths"
     );
-}
-
-/// Runs blocking file work off the runtime's threads.
-pub(super) async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, RpcError> {
-    tokio::task::spawn_blocking(work).await.map_err(|error| {
-        RpcError::new(
-            ErrorCode::InternalError,
-            format!("the work on the daemon's machine stopped: {error}"),
-        )
-    })
 }
 
 /// Work on the machine that failed, for the reason `message` gives people.

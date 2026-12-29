@@ -277,8 +277,11 @@
     },
     {
       "roots": ["crates/rho/src/app/pull_requests"],
-      "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
-      "reason": "forge commands also run without the daemon; use crate::user_login for login discovery"
+      "sequences": [
+        ["daemon", "::"], ["::", "daemon"], ["daemon", "as"],
+        ["daemon_host"]
+      ],
+      "reason": "forge providers take login facts from callers; keep machine and RPC handling outside pull requests"
     },
     {
       "roots": ["crates/rho/src/app/pull_requests"],

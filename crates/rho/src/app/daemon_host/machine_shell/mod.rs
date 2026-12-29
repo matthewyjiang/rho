@@ -25,7 +25,8 @@ use rho_protocol::{
     Caller, ClientEnvironment, ConnectionId, ErrorCode, RpcError, ShellService, StreamPacing,
 };
 
-use super::machine::{absolute, blocking, failed, log_call, Machine};
+use super::machine::{absolute, failed, log_call, Machine};
+use crate::blocking::host_work as blocking;
 use rho_other_agents::client_variables;
 
 mod kept;
