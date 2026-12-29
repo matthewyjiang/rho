@@ -11,10 +11,13 @@ use super::super::id_match::prefer_exact;
 use super::{
     decode_origin, open_spelled,
     reconcile::{fill, is_filled},
-    reconcile_all_workspaces, still_saved, summary_from_row, sync_workspace, workspace_key,
-    RootSpelling, SessionOrigin, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
+    reconcile_all_workspaces,
+    schema::LISTED,
+    still_saved, summary_from_row, sync_workspace, workspace_key, RootSpelling, SessionMark,
+    SessionOrigin, SessionSummary, SessionTarget, StampedAgentStarter, StampedDirs,
     ID_PREFIX_MATCH, SUMMARY_COLUMNS,
 };
+use crate::{agent::LEAD_AGENT_ID, session::layout::unix_timestamp_secs};
 
 /// Where a saved session works, and which session it works for.
 pub(in crate::session) struct Workplace {
@@ -177,6 +180,68 @@ pub(in crate::session) fn newest_rows(
     })?;
     let shown = rows.filter_map(Result::transpose).take(limit);
     Ok(shown.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Where a session stands in a list that puts each under the one that started
+/// it.
+pub(in crate::session) struct SessionPlace {
+    pub id: String,
+    pub started_by: Option<String>,
+    /// Whether it runs as a lead, which heads a row whoever started it.
+    pub is_lead: bool,
+    /// Whether its mark keeps it out of the person's way.
+    pub is_away: bool,
+}
+
+/// The place of each row [`newest_rows`] reads, in no order.
+pub(in crate::session) fn places(
+    session_root: &Path,
+    cwd: Option<&Path>,
+) -> anyhow::Result<Vec<SessionPlace>> {
+    let index = open_spelled(session_root)?;
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let mut statement = connection.prepare_cached(&format!(
+        "select id, agent_starter, mark, updated_at from sessions indexed by sessions_places_idx
+         where {LISTED} and (?1 is null or cwd = ?1)"
+    ))?;
+    let now = unix_timestamp_secs();
+    let places = statement.query_map([cwd.map(Path::to_string_lossy)], |row| {
+        let stamped = StampedAgentStarter::decode(row.get(1)?);
+        let is_lead = |it: &StampedAgentStarter| it.agent.as_deref() == Some(LEAD_AGENT_ID);
+        let mark = SessionMark::decode(row.get(2)?);
+        let updated_at = row.get(3)?;
+        Ok(SessionPlace {
+            id: row.get(0)?,
+            is_away: mark.is_some_and(|mark| mark.puts_away(updated_at, now)),
+            is_lead: stamped.as_ref().is_some_and(is_lead),
+            started_by: stamped.and_then(|stamped| stamped.started_by),
+        })
+    })?;
+    Ok(places.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The rows of the sessions `ids`, in no order.
+pub(in crate::session) fn rows_of<'a>(
+    session_root: &Path,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> anyhow::Result<Vec<SessionSummary>> {
+    let index = open_spelled(session_root)?;
+    let connection = index
+        .reader
+        .lock()
+        .expect("session index connection poisoned");
+    let mut statement = connection.prepare_cached(&format!(
+        "select {SUMMARY_COLUMNS} from sessions where id = ?1"
+    ))?;
+    let mut found = Vec::new();
+    for id in ids {
+        let rows = statement.query_map([id], |row| summary_from_row(&index.spelling, row))?;
+        found.extend(rows.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    Ok(found)
 }
 
 /// The saved sessions `parent` owns, oldest first: those whose header names

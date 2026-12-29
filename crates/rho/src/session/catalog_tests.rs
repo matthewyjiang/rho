@@ -1,5 +1,6 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -12,8 +13,8 @@ use pretty_assertions::assert_eq;
 use rho_sdk::model::Message;
 
 use super::{
-    find_in_root, list_in_root, owned_in_root, reconcile_when_due, retain_listable, CatalogError,
-    CatalogPage, Cursor, DEFAULT_PAGE_SIZE,
+    find_in_root, list_in_root, owned_in_root, reconcile_when_due, retain_listable,
+    top_after_in_root, CatalogError, CatalogPage, Cursor, DEFAULT_PAGE_SIZE,
 };
 use crate::session::{
     index, layout::session_dir_in_root, Session as StoredSession, SessionOrigin, SessionProvenance,
@@ -151,6 +152,90 @@ fn following_cursors_lists_each_resumable_session_once() {
         .map(|summary| (summary.id.clone(), summary.cwd.clone()))
         .collect::<Vec<_>>();
     assert_eq!((pages, listed), (3, expected));
+}
+
+// Covers: a client that puts workers under the session that started them needs
+// the rows a person sees at once with the first page, even below more workers
+// than a page holds: the later main rows that are not put away, and the starters
+// of that page and of sessions at work, each as its own page has it; and none
+// when a page can't hold them all.
+// Owner: session catalog paging
+#[test]
+fn the_first_page_brings_the_top_sessions_of_later_ones() {
+    let home = tempfile::tempdir().unwrap();
+    let (root, cwd) = (home.path().join("sessions"), home.path().join("a"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    // Fills the index, before the rows below stand in for saved sessions.
+    list(&root, None).unwrap();
+    let index = index::open_index(&root).unwrap();
+    for (age, (id, agent, starter, mark, origin)) in [
+        ("solo", "default", "", "", "daemon"),
+        ("worker-1", "default", "middle", "", "daemon"),
+        ("worker-2", "default", "solo", "", "daemon"),
+        ("worker-3", "default", "solo", "", "daemon"),
+        ("worker-4", "default", "script", "", "daemon"),
+        ("worker-5", "default", "solo", "", "daemon"),
+        ("script", "default", "", "", "run"),
+        ("resting", "default", "of-resting", "", "daemon"),
+        ("started-lead", "lead", "solo", "", "daemon"),
+        ("pinned-worker", "default", "solo", "pinned", "daemon"),
+        ("orphan", "default", "script", "", "daemon"),
+        ("put-away", "default", "", "done", "daemon"),
+        ("middle", "default", "bottom", "", "daemon"),
+        ("at-work", "default", "of-working", "", "daemon"),
+        ("of-working", "default", "solo", "", "daemon"),
+        ("of-resting", "default", "solo", "", "daemon"),
+        ("bottom", "default", "solo", "", "daemon"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = home.path().join(id);
+        std::fs::write(&path, "").unwrap();
+        let starter = Some(starter).filter(|id| !id.is_empty());
+        let agent = serde_json::json!({"read_at": [0, 0], "agent": agent, "started_by": starter});
+        let row = (
+            id,
+            cwd.to_str().unwrap(),
+            path.to_str().unwrap(),
+            1000 - age as i64,
+            agent.to_string(),
+            (!mark.is_empty()).then(|| format!(r#"{{"kind":"{mark}","at":5000}}"#)),
+            format!("\"{origin}\""),
+        );
+        let insert = "insert into sessions (workspace_key, id, cwd, path, created_at, updated_at,
+                          message_count, agent_starter, mark, origin)
+                      values (?2, ?1, ?2, ?3, 0, ?4, 2, ?5, ?6, ?7)";
+        index.lock().unwrap().execute(insert, row).unwrap();
+    }
+
+    let limit = NonZeroUsize::new(6).unwrap();
+    let mut pages: Vec<CatalogPage> = Vec::new();
+    loop {
+        let cursor = pages
+            .last()
+            .map(|page| page.next_cursor.as_deref().unwrap());
+        let page = list_in_root(&root, None, cursor, limit, &HashMap::new()).unwrap();
+        let is_last = page.next_cursor.is_none();
+        pages.push(page);
+        if is_last {
+            break;
+        }
+    }
+
+    let at_work = HashSet::from([rho_sdk::SessionId::from_string("at-work").unwrap()]);
+    let top = |page, limit| {
+        top_after_in_root(&root, page, &at_work, None, limit, &HashMap::new()).unwrap()
+    };
+    let short = NonZeroUsize::new(4).unwrap();
+    let page = list_in_root(&root, None, None, short, &HashMap::new()).unwrap();
+    assert_eq!(top(&page, short), []);
+    let (first, last) = (top(&pages[0], limit), top(&pages[2], limit));
+    let listed: Vec<_> = pages.into_iter().flat_map(|page| page.sessions).collect();
+    let row = |id: &str| listed.iter().find(|row| row.id == id).unwrap().clone();
+    let expected = ["started-lead", "orphan", "middle", "of-working", "bottom"];
+    let expected = expected.map(row).to_vec();
+    assert_eq!((listed.len(), first, last), (16, expected, vec![]));
 }
 
 // Covers: a list must not wait for a look at every session's file, which took
