@@ -9,43 +9,14 @@ use super::{
     discord::{
         addressed::by_person,
         api::{Api, ApiError, PAGE},
-        wire::{Channel, Message},
+        history::{newer, PAGES},
+        wire::Message,
     },
     ids::{ChannelId, MessageId, ServerId},
     service::{Bots, Refused, State},
 };
 
-/// The most pages read back in one go of one channel's or thread's messages, or of a
-/// channel's archived threads: 1,000 of each.
-//
-// 2 s for one at the 5 reads a second Discord allowed in the try, and far
-// more than the 64,000 bytes a turn reads.
-pub(super) const PAGES: usize = 10;
-
 impl Bots {
-    /// The newest message in `channel` of `server` and its threads.
-    pub(super) async fn newest(
-        &self,
-        api: &Api,
-        server: ServerId,
-        channel: &Channel,
-    ) -> Result<MessageId, ApiError> {
-        let threads = api.open_threads(server).await?;
-        // A thread anyone writes in is open for an hour at least after.
-        let archived = api
-            .archived_threads(channel.id, /*before*/ None)
-            .await?
-            .threads;
-        Ok(threads
-            .iter()
-            .chain(&archived)
-            .filter(|thread| thread.thread_of() == Some(channel.id))
-            .chain([channel])
-            .filter_map(|place| place.last_message_id)
-            .max()
-            .unwrap_or(MessageId(0)))
-    }
-
     /// Reads every message of `channel` since the last one noticed, and
     /// keeps the @s among them. An edited one counts as it stands: nothing
     /// says whether the @ was there before, and silence would be worse.
@@ -181,23 +152,6 @@ impl Bots {
         places.extend(new.map(|thread| (thread.id, Some(thread.id))));
         Ok(places)
     }
-}
-
-/// The messages in `place` after `after`, the newest [`PAGES`] pages of them.
-async fn newer(api: &Api, place: ChannelId, after: MessageId) -> Result<Vec<Message>, ApiError> {
-    let mut new: Vec<Message> = Vec::new();
-    for _ in 0..PAGES {
-        let page = api
-            .messages(place, new.last().map(|message| message.id))
-            .await?;
-        let had = new.len();
-        new.extend(page.into_iter().take_while(|message| message.id > after));
-        if new.len() - had < PAGE {
-            return Ok(new);
-        }
-    }
-    tracing::warn!(channel = %place, messages = new.len(), "more was written while the bot was away than it reads back; an @ in older messages is skipped");
-    Ok(new)
 }
 
 #[cfg(test)]

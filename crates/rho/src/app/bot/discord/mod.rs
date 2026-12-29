@@ -4,6 +4,7 @@
 pub(super) mod addressed;
 pub(super) mod api;
 pub(super) mod gateway;
+pub(super) mod history;
 pub(super) mod post;
 pub(super) mod wire;
 

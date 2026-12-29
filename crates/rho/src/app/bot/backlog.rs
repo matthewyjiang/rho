@@ -10,12 +10,12 @@ use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::Serialize;
 
 use super::{
+    discord::history::PAGES,
     discord::{
         api::{ApiError, PAGE},
         wire::{Attachment, Message},
     },
     files::Files,
-    history::PAGES,
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
     owed::Sentence,
     shown::cleaned,
