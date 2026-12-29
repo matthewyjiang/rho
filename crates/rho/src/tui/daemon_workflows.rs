@@ -24,8 +24,8 @@ use crate::{
         WorkflowOps,
     },
     tools::workflow_tracker::WorkflowRailSummary,
-    workflow::RunId,
 };
+use rho_workflow::RunId;
 
 impl App {
     /// Sends `command`, a `/workflow:` prompt, for the daemon to start its

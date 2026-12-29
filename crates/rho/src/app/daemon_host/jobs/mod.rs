@@ -24,8 +24,8 @@ use super::sessions::{KeyDigest, SavedOpening};
 use crate::{
     app::{mesh::addressed::Addressed, subagent_pool::RunStarter},
     caller_context::CallerContext,
-    workflow::RunId,
 };
+use rho_workflow::RunId;
 
 mod registry;
 mod retention;

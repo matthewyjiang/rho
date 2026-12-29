@@ -28,8 +28,8 @@ use crate::{
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
     session::{SessionPersistence, SessionProvenance},
     subagent::RunStatus,
-    workflow::RunId,
 };
+use rho_workflow::RunId;
 
 /// Where a session's in-process agent runs take capacity, its subagents and
 /// its workflow runs' agent nodes, and who else hears of them.

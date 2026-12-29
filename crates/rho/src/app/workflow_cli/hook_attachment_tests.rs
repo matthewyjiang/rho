@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    app::workflow_runtime::test_support::{
-        create_run_with_workflow, test_workflow, SuccessfulExecutor,
-    },
-    hooks::HookEngine,
-    workflow::{WorkflowEvent, WorkflowStore},
-};
+use crate::hooks::HookEngine;
 use pretty_assertions::assert_eq;
+use rho_workflow::driver::test_support::{
+    create_run_with_workflow, test_workflow, SuccessfulExecutor,
+};
+use rho_workflow::WorkflowEvent;
 
 // Covers: filtering unmatched hooks before commit, or recording without an engine.
 // Owner: workflow CLI hook attachment.
@@ -36,10 +34,7 @@ async fn only_an_absent_engine_suppresses_observation_markers() {
             .drive(id, RecoveryDecision::NormalResume, None)
             .await
             .unwrap();
-        let events = WorkflowStore::new(home.path())
-            .unwrap()
-            .read_events(id)
-            .unwrap();
+        let events = rho_workflow::test_support::run_events(home.path(), id);
         assert_eq!(
             events
                 .iter()

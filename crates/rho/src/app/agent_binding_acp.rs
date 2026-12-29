@@ -17,8 +17,8 @@ use crate::{
     config::Config,
     kiro_runtime::fence::KiroFence,
     permission::PermissionMode,
-    workflow::ResolvedAgent,
 };
+use rho_workflow::ResolvedAgent;
 
 use super::{AgentInvocation, AgentRole, BoundRuntime};
 

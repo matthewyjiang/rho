@@ -12,7 +12,7 @@ use super::{
     event_adapter::{ArtifactReference, WorkflowNodeSnapshot},
     json_outline,
 };
-use crate::workflow::{ArtifactKind, Digest};
+use rho_workflow::{ArtifactKind, Digest};
 
 /// Preferred artifact kinds for the details body, most useful first.
 const PREFERRED_KINDS: [ArtifactKind; 4] = [
@@ -27,7 +27,7 @@ const MAX_DISPLAY_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NodeOutputBody {
-    pub(super) node_id: crate::workflow::TaskInstanceId,
+    pub(super) node_id: rho_workflow::TaskInstanceId,
     pub(super) digest: Digest,
     pub(super) kind: ArtifactKind,
     pub(super) relative_path: String,
@@ -166,7 +166,7 @@ fn read_artifact_text(
 ) -> Result<(String, Vec<String>), String> {
     let relative_path = validated_relative(relative)
         .ok_or_else(|| "output path is not safe to read from the run directory".to_owned())?;
-    let file = crate::workflow::open_private_file_beneath(
+    let file = rho_workflow::open_private_file_beneath(
         run_directory,
         &relative_path,
         /*writable*/ false,

@@ -11,11 +11,8 @@ use super::{
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
-use crate::{
-    subagent::format_elapsed_secs,
-    tools::workflow_tracker::WorkflowRailSummary,
-    workflow::{RunLifecycle, WorkflowOutcome},
-};
+use crate::{subagent::format_elapsed_secs, tools::workflow_tracker::WorkflowRailSummary};
+use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 #[derive(Clone)]
 pub(super) struct WorkflowPanel {

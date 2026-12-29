@@ -57,8 +57,7 @@ impl PluginAgentFiles {
             .iter()
             .map(|path| crate::agent::AgentSource {
                 path: path.clone(),
-                contents: crate::workflow::read_resolved_utf8(path)
-                    .map_err(|error| error.to_string()),
+                contents: rho_workflow::read_resolved_utf8(path).map_err(|error| error.to_string()),
             })
             .collect()
     }

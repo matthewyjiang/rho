@@ -6,14 +6,15 @@
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
-use crate::{
-    app::workflow_runtime::{RecoveryDecision, RuntimeError, RuntimeEvent, WorkflowRunner},
-    tui::workflow::{
-        self, snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter,
-        WorkflowProgress, WorkflowSession, WorkflowSnapshot,
-    },
-    workflow::{RunId, StoredRun, WorkflowStore},
+use crate::tui::workflow::{
+    self, snapshot, WorkflowAction, WorkflowEvent as TuiEvent, WorkflowEventAdapter,
+    WorkflowProgress, WorkflowSession, WorkflowSnapshot,
 };
+use rho_workflow::driver::RecoveryDecision;
+use rho_workflow::driver::RuntimeError;
+use rho_workflow::driver::RuntimeEvent;
+use rho_workflow::driver::WorkflowRunner;
+use rho_workflow::{RunId, StoredRun, WorkflowStore};
 
 /// Poll interval for read-only watch of a durable run snapshot.
 const WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(250);
@@ -126,7 +127,7 @@ impl WorkflowEventAdapter for RunnerTuiAdapter {
     }
 
     fn run_directory(&self) -> Option<std::path::PathBuf> {
-        Some(crate::workflow::WorkflowLayout::new(&self.rho_home).run(self.run_id))
+        Some(rho_workflow::WorkflowLayout::new(&self.rho_home).run(self.run_id))
     }
 
     fn next_event(
@@ -239,7 +240,7 @@ impl WorkflowEventAdapter for WatchAdapter {
     }
 
     fn run_directory(&self) -> Option<std::path::PathBuf> {
-        Some(crate::workflow::WorkflowLayout::new(&self.rho_home).run(self.run_id))
+        Some(rho_workflow::WorkflowLayout::new(&self.rho_home).run(self.run_id))
     }
 
     fn next_event(

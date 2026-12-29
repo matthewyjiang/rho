@@ -9,7 +9,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use crate::workflow::TaskInstanceId;
+use rho_workflow::TaskInstanceId;
 
 use super::super::{
     drag_selection::{DragSelection, SelectionBody},

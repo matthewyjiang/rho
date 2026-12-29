@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::{
-    app::workflow_runtime::{RecoveryDecision, RuntimeEvent, WorkflowRunner},
-    workflow::{RunId, StoredRun},
-};
+use rho_workflow::driver::RecoveryDecision;
+use rho_workflow::driver::RuntimeEvent;
+use rho_workflow::driver::WorkflowRunner;
+use rho_workflow::{RunId, StoredRun};
 
 use super::{write_json_document, WORKFLOW_WIRE_VERSION};
 

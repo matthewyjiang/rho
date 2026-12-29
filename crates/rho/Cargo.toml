@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 rho-git = { path = "internal/rho-git" }
+rho-workflow = { path = "internal/rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
 rho-providers = { version = "3.23.1", path = "../rho-providers", default-features = false }
 rho-tools = { version = "2.38.1", path = "../rho-tools", package = "rho-agent-tools" }
@@ -167,6 +168,7 @@ browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-prox
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }
 pretty_assertions = "1"
 # The fake APNs server push tests send to over HTTP/2 (`app/push`).

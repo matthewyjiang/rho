@@ -5199,6 +5199,7 @@ dependencies = [
  "rho-providers",
  "rho-sdk",
  "rho-tui-pty",
+ "rho-workflow",
  "ring",
  "rmcp",
  "rusqlite",
@@ -5354,6 +5355,30 @@ dependencies = [
  "tempfile",
  "unicode-width 0.2.3",
  "vt100",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rho-workflow"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "digest-io",
+ "fs2",
+ "hex",
+ "libc",
+ "pretty_assertions",
+ "rho-agent-tools",
+ "rho-sdk",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "starlark",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

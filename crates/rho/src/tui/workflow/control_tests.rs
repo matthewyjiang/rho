@@ -1,13 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::{control_policy, ConfirmKind, ControlPolicy};
-use crate::{
-    tui::workflow::event_adapter::{
-        CancellationState, PlanApprovalState, SourceDigestSummary, WorkflowSession,
-        WorkflowSnapshot,
-    },
-    workflow::{Digest, PlanId, RunId, RunLifecycle},
+use crate::tui::workflow::event_adapter::{
+    CancellationState, PlanApprovalState, SourceDigestSummary, WorkflowSession, WorkflowSnapshot,
 };
+use rho_workflow::{Digest, PlanId, RunId, RunLifecycle};
 
 fn snapshot(
     approval: PlanApprovalState,
@@ -16,8 +13,8 @@ fn snapshot(
 ) -> WorkflowSnapshot {
     WorkflowSnapshot {
         workflow_name: "demo".into(),
-        plan_id: PlanId::new(),
-        run_id: Some(RunId::new()),
+        plan_id: PlanId::fresh(),
+        run_id: Some(RunId::fresh()),
         program_digest: Digest("sha256:aa".into()),
         sources: SourceDigestSummary {
             source_count: 1,

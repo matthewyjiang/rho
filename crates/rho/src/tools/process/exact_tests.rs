@@ -14,16 +14,15 @@ fn shell_execution(script: &str, max_output_bytes: usize) -> ProcessExecution {
 fn identities(
     execution: &ProcessExecution,
 ) -> (
-    crate::workflow::ExecutableIdentity,
-    crate::workflow::FrozenPathIdentity,
+    rho_workflow::ExecutableIdentity,
+    rho_workflow::FrozenPathIdentity,
 ) {
     (
-        crate::workflow::freeze_executable_identity(
-            execution.invocation().executable_path(),
-            |_| None,
-        )
+        rho_workflow::freeze_executable_identity(execution.invocation().executable_path(), |_| {
+            None
+        })
         .unwrap(),
-        crate::workflow::freeze_directory_identity(execution.working_directory()).unwrap(),
+        rho_workflow::freeze_directory_identity(execution.working_directory()).unwrap(),
     )
 }
 
@@ -208,11 +207,11 @@ async fn launches_all_identity_paths_from_verified_handles() {
         rho_sdk::ProcessEnvironment::Empty,
         rho_sdk::ProcessOutputLimits::new(64, None),
     );
-    let identity = crate::workflow::freeze_executable_identity(&executable, |_| None).unwrap();
-    let cwd_identity = crate::workflow::freeze_directory_identity(&cwd).unwrap();
+    let identity = rho_workflow::freeze_executable_identity(&executable, |_| None).unwrap();
+    let cwd_identity = rho_workflow::freeze_directory_identity(&cwd).unwrap();
     let verified_executable =
-        crate::workflow::verify_executable_identity(&identity, |_| None).unwrap();
-    let verified_cwd = crate::workflow::verify_directory_identity(&cwd_identity).unwrap();
+        rho_workflow::verify_executable_identity(&identity, |_| None).unwrap();
+    let verified_cwd = rho_workflow::verify_directory_identity(&cwd_identity).unwrap();
 
     std::fs::rename(&executable, directory.path().join("old-command")).unwrap();
     std::fs::write(&executable, "#!/bin/sh\nprintf replacement").unwrap();
@@ -224,12 +223,12 @@ async fn launches_all_identity_paths_from_verified_handles() {
 
     let mut command = command_from_execution(&execution, &verified_executable).unwrap();
     command
-        .current_dir(crate::workflow::verified_handle_path(&verified_cwd.file, &cwd).unwrap())
+        .current_dir(rho_workflow::verified_handle_path(&verified_cwd.file, &cwd).unwrap())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     rho_tools::apply_process_environment(&mut command, execution.environment()).unwrap();
-    crate::workflow::configure_handle_inheritance(
+    rho_workflow::configure_handle_inheritance(
         &mut command,
         &[
             &verified_executable.executable.file,
@@ -254,9 +253,8 @@ async fn accepts_a_stable_symlinked_shebang_interpreter() {
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("script");
     crate::executable::write_program(&script, "#!/bin/sh\nprintf stable");
-    let executable_identity =
-        crate::workflow::freeze_executable_identity(&script, |_| None).unwrap();
-    let cwd_identity = crate::workflow::freeze_directory_identity(directory.path()).unwrap();
+    let executable_identity = rho_workflow::freeze_executable_identity(&script, |_| None).unwrap();
+    let cwd_identity = rho_workflow::freeze_directory_identity(directory.path()).unwrap();
     let execution = ProcessExecution::new(
         directory.path(),
         rho_sdk::ProcessInvocation::executable(&script, Vec::new()),

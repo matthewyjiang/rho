@@ -174,11 +174,11 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
 #[test]
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     let source = definition(ToolPolicy::All);
-    let frozen = crate::workflow::ResolvedAgent {
+    let frozen = rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
-        runtime: crate::workflow::AgentRuntime::Rho,
+        runtime: rho_workflow::AgentRuntime::Rho,
         source_origin: "project".into(),
         trust_required: true,
         plugin_trust_required: false,
@@ -239,11 +239,11 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 #[test]
 fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
     let source = claude_definition(ModelPolicy::Inherit);
-    let frozen = crate::workflow::ResolvedAgent {
+    let frozen = rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
-        runtime: crate::workflow::AgentRuntime::ClaudeCli,
+        runtime: rho_workflow::AgentRuntime::ClaudeCli,
         source_origin: "project".into(),
         trust_required: true,
         plugin_trust_required: false,
@@ -299,11 +299,11 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
 // Owner: frozen workflow agent binding
 #[test]
 fn frozen_antigravity_requires_an_agy_acp_plan() {
-    let frozen = |arguments: &[&str]| crate::workflow::ResolvedAgent {
+    let frozen = |arguments: &[&str]| rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: "agy".into(),
         fingerprint: "0".repeat(64),
-        runtime: crate::workflow::AgentRuntime::Antigravity,
+        runtime: rho_workflow::AgentRuntime::Antigravity,
         source_origin: "project".into(),
         trust_required: false,
         plugin_trust_required: false,
@@ -362,8 +362,8 @@ fn frozen_cursor_plan_loads_and_asks_to_plan_again() {
         "executable_identity": null,
         "arguments": [],
     });
-    let frozen: crate::workflow::ResolvedAgent = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(frozen.runtime, crate::workflow::AgentRuntime::RetiredCursor);
+    let frozen: rho_workflow::ResolvedAgent = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(frozen.runtime, rho_workflow::AgentRuntime::RetiredCursor);
     assert_eq!(serde_json::to_value(&frozen).unwrap(), saved);
     let error = AgentBinder::bind_frozen(&frozen, &Config::default(), &capabilities()).unwrap_err();
     assert_eq!(

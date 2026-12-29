@@ -1,22 +1,20 @@
 use pretty_assertions::assert_eq;
 
 use super::WorkflowUiState;
-use crate::{
-    tui::workflow::event_adapter::{
-        CancellationState, ExecutionMetadata, PlanApprovalState, SourceDigestSummary,
-        WorkflowEvent, WorkflowNodeSnapshot, WorkflowProgress, WorkflowSession, WorkflowSnapshot,
-    },
-    workflow::{
-        AgentRuntime, AttemptNumber, Digest, NodeId, NodeState, PlanId, RunId, RunLifecycle,
-        WorkspaceAccess,
-    },
+use crate::tui::workflow::event_adapter::{
+    CancellationState, ExecutionMetadata, PlanApprovalState, SourceDigestSummary, WorkflowEvent,
+    WorkflowNodeSnapshot, WorkflowProgress, WorkflowSession, WorkflowSnapshot,
+};
+use rho_workflow::{
+    AgentRuntime, AttemptNumber, Digest, NodeId, NodeState, PlanId, RunId, RunLifecycle,
+    WorkspaceAccess,
 };
 
 fn snapshot(nodes: Vec<WorkflowNodeSnapshot>) -> WorkflowSnapshot {
     WorkflowSnapshot {
         workflow_name: "demo".into(),
-        plan_id: PlanId::new(),
-        run_id: Some(RunId::new()),
+        plan_id: PlanId::fresh(),
+        run_id: Some(RunId::fresh()),
         program_digest: Digest("sha256:aa".into()),
         sources: SourceDigestSummary {
             source_count: 1,
@@ -34,7 +32,7 @@ fn snapshot(nodes: Vec<WorkflowNodeSnapshot>) -> WorkflowSnapshot {
 fn running_node(id: &str, name: &str, work: &str) -> WorkflowNodeSnapshot {
     let attempt = AttemptNumber::new(1).unwrap();
     WorkflowNodeSnapshot {
-        id: crate::workflow::TaskInstanceId::root(NodeId::new(id).unwrap()),
+        id: rho_workflow::TaskInstanceId::root(NodeId::new(id).unwrap()),
         display_name: name.into(),
         dependencies: Vec::new(),
         access: WorkspaceAccess::ReadOnly,
@@ -62,8 +60,8 @@ fn running_node(id: &str, name: &str, work: &str) -> WorkflowNodeSnapshot {
 fn progress_is_visible_for_current_attempt() {
     let root_node = running_node("review", "Review", "audit the change");
     let mut node = root_node.clone();
-    node.id = crate::workflow::TaskInstanceId::new(
-        crate::workflow::ScopeInstanceId::new(1),
+    node.id = rho_workflow::TaskInstanceId::new(
+        rho_workflow::ScopeInstanceId::new(1),
         node.id.definition().clone(),
     );
     let instance = node.id.clone();

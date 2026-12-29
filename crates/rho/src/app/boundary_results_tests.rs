@@ -23,8 +23,8 @@ use crate::{
         agent::{SubagentManager, SubagentNotification},
         workflow_tracker::{WorkflowFinishedSnapshot, WorkflowNotification, WorkflowRunTracker},
     },
-    workflow::WorkflowOutcome,
 };
+use rho_workflow::WorkflowOutcome;
 
 /// The cards `reserved` renders as, for the transcript.
 fn cards(reserved: Reserved) -> Vec<NotificationRow> {

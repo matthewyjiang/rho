@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WAIT_SOURCE = ROOT / "crates/rho/src/workflow/fixtures/cancellation_wait.rs"
+WAIT_SOURCE = ROOT / "crates/rho/internal/rho-workflow/src/fixtures/cancellation_wait.rs"
 # Hang tripwires, not latency checks: rho promises no cancellation latency, so
 # each sits far above a healthy run and fails loud instead of hanging CI.
 ACKNOWLEDGEMENT_MILLIS = 10_000

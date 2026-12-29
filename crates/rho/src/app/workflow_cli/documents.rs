@@ -8,11 +8,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{
-    cli::WorkflowDocumentFormat,
-    workflow::{
-        NodeId, ScopeState, StoredPlan, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowState,
-    },
+use crate::cli::WorkflowDocumentFormat;
+use rho_workflow::{
+    NodeId, ScopeState, StoredPlan, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowState,
 };
 
 use super::WorkflowOps;

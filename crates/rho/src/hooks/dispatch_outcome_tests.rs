@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use serde::Serialize;
 
 use super::{NODE_OUTCOMES, WORKFLOW_FAILURE_OUTCOMES};
-use crate::workflow::{NodeTerminalState, WorkflowOutcome};
+use rho_workflow::{NodeTerminalState, WorkflowOutcome};
 
 /// The string token serde writes for a unit-like outcome enum.
 fn serialized_token(value: &impl Serialize) -> String {

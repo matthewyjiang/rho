@@ -2,16 +2,14 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pretty_assertions::assert_eq;
 
 use super::{handle_key, InputResult};
-use crate::{
-    tui::workflow::{
-        event_adapter::{
-            CancellationState, PlanApprovalState, SourceDigestSummary, WorkflowAction,
-            WorkflowSession, WorkflowSnapshot,
-        },
-        state::WorkflowUiState,
+use crate::tui::workflow::{
+    event_adapter::{
+        CancellationState, PlanApprovalState, SourceDigestSummary, WorkflowAction, WorkflowSession,
+        WorkflowSnapshot,
     },
-    workflow::{Digest, PlanId, RunId, RunLifecycle},
+    state::WorkflowUiState,
 };
+use rho_workflow::{Digest, PlanId, RunId, RunLifecycle};
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -26,8 +24,8 @@ fn live_state(session: WorkflowSession) -> WorkflowUiState {
         session,
         WorkflowSnapshot {
             workflow_name: "demo".into(),
-            plan_id: PlanId::new(),
-            run_id: Some(RunId::new()),
+            plan_id: PlanId::fresh(),
+            run_id: Some(RunId::fresh()),
             program_digest: Digest("sha256:aa".into()),
             sources: SourceDigestSummary {
                 source_count: 1,

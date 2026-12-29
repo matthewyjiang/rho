@@ -17,13 +17,11 @@ use rho_sdk::{model::Message, CancellationToken, UserInput};
 use super::{prompt_gate::ActiveWork, InsertedMessage, PromptScope, SessionRuntime};
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::{
-        workflow_cli::{self, discover::WorkflowLaunch, WorkflowOps},
-        workflow_runtime::RecoveryDecision,
-    },
+    app::workflow_cli::{self, discover::WorkflowLaunch, WorkflowOps},
     config::Config,
     tools::workflow_tracker::{start_context_prompts, starting_notice, BackgroundStart},
 };
+use rho_workflow::driver::RecoveryDecision;
 
 /// How a `/workflow:` prompt ended.
 #[derive(Debug, PartialEq, Eq)]
