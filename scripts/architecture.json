@@ -229,11 +229,11 @@
       "roots": ["crates/rho/src/app/bot"],
       "sequences": [
         ["tools", "::"], ["::", "tools"], ["tools", "as"],
-        ["HostPrompt"], ["HostPromptMode"], ["display_transcript"], ["NotificationRow"]
+        ["HostPrompt"], ["HostPromptMode"], ["display_transcript"], ["NotificationRow"], ["PromptContext"]
       ],
       "allow": ["crates/rho/src/app/bot/test_support.rs"],
       "production_only": true,
-      "reason": "the session host supplies tool names, appends bot turn text and builds reminder transcript rows"
+      "reason": "the session host supplies tool names, appends bot turn text, turns chat news into prompt context and builds reminder transcript rows"
     },
     {
       "roots": ["crates/rho/src/app/pull_requests"],

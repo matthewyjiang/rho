@@ -22,7 +22,7 @@ use super::{
     service::{Bots, Refused},
     session::{Asker, ChannelSession},
 };
-use crate::{app::prompt_content::PromptContext, paths::BotPlace};
+use crate::paths::BotPlace;
 use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A session of the bot, by where it talks.
@@ -234,7 +234,7 @@ impl Bots {
 
 impl ChatSession {
     /// What a prompt of its owner is told first (see [`super::news`]).
-    pub(crate) fn news(&self) -> PromptContext {
+    pub(crate) fn news(&self) -> Vec<String> {
         self.0.bots.chat_news(&self.0.session)
     }
 
