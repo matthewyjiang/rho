@@ -1,7 +1,7 @@
 //! Opening a daemon's named pipe on Windows for [`crate::LocalDaemon`], the
 //! way the `rho` CLI does: wait while every instance is taken, and send
 //! nothing to a pipe that is not the current user's. The owner check and the
-//! busy wait mirror the CLI's `daemon/platform/windows/{pipe,security}.rs`,
+//! busy wait mirror the CLI's `crates/rho/internal/rho-local-ipc/src/{pipe,security}.rs`,
 //! which this crate cannot depend on; change both.
 //!
 //! A pipe's name is visible to every account on the machine, so another
@@ -34,7 +34,7 @@ use crate::CloseOnShutdown;
 /// How long a client waits for a pipe whose every instance is taken.
 //
 // Tripwire, the `rho` CLI's own (`PIPE_BUSY_TIMEOUT` in its
-// `daemon/platform/windows/pipe.rs`). The daemon makes the next instance as
+// `crates/rho/internal/rho-local-ipc/src/pipe.rs`). The daemon makes the next instance as
 // soon as a client takes the last, so the wait is one task wake-up and one
 // `CreateNamedPipe`. Measured there with 256 `rho daemon status` started at
 // once: the longest any client waited was 71 ms idle and 324 ms with all 16

@@ -103,17 +103,20 @@ pub fn current_uid() -> u32 {
 /// already enforces this; the peer check keeps it true if the mode is ever
 /// loosened.
 pub fn peer_is_owner(stream: &UnixStream, uid: u32) -> bool {
+    // Keep existing RHO_LOG filters for rejected connections working.
+    const TARGET: &str = "rho_coding_agent::daemon::platform::unix::endpoint";
     match stream.peer_cred() {
         Ok(credentials) if credentials.uid() == uid => true,
         Ok(credentials) => {
             tracing::warn!(
+                target: TARGET,
                 peer_uid = credentials.uid(),
                 "rejected connection from another user"
             );
             false
         }
         Err(error) => {
-            tracing::warn!(%error, "rejected connection without peer credentials");
+            tracing::warn!(target: TARGET, %error, "rejected connection without peer credentials");
             false
         }
     }
