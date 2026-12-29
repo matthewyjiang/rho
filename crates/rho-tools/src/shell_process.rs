@@ -240,8 +240,7 @@ pub(crate) async fn run_command<S: ProcessSupervisor>(
     hand_over: Option<HandOver>,
 ) -> Result<crate::Rendered<ShellOutcome>, ToolError> {
     S::prepare(&mut command);
-    let mut child = command.spawn()?;
-    crate::niceness::give_way(&child);
+    let mut child = crate::niceness::spawn(&mut command)?;
     let mut supervisor = match S::attach(&child) {
         Ok(supervisor) => supervisor,
         Err(error) => {

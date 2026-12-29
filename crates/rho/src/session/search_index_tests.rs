@@ -5,7 +5,7 @@ use std::{
 };
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{MessageId, ToolCallId};
+use rho_protocol::MessageId;
 use rho_providers::model::Message;
 use tempfile::TempDir;
 
@@ -748,9 +748,9 @@ fn stored_rows(connection: &Connection) -> Vec<Columns> {
         .unwrap()
 }
 
-// Covers: the rows an update keeps must equal the new evidence in every
-// column, and rowids must stay in transcript order, which a read's next and
-// previous anchors follow. Owner: search index evidence rows.
+// Covers: an update must keep the rows whose anchors match and no other, and
+// rowids must stay in transcript order, which a read's next and previous
+// anchors follow. Owner: search index evidence rows.
 #[test]
 fn an_update_rewrites_evidence_from_the_first_difference() {
     let root = TempDir::new().unwrap();
@@ -765,12 +765,6 @@ fn an_update_rewrites_evidence_from_the_first_difference() {
         saved_at: Some(1),
     };
     let before = [row("a"), row("b"), row("c")];
-    let with_b = |change: fn(&mut Evidence)| {
-        let mut after = before.clone();
-        change(&mut after[1]);
-        after.to_vec()
-    };
-    let tail = &["-b", "-c", "+b", "+c"][..];
     let cases = [
         ("unchanged", before.to_vec(), &[][..]),
         ("shorter", before[..2].to_vec(), &["-c"][..]),
@@ -779,35 +773,18 @@ fn an_update_rewrites_evidence_from_the_first_difference() {
             vec![row("a"), row("x"), row("b"), row("c")],
             &["-b", "-c", "+x", "+b", "+c"][..],
         ),
-        ("anchor", with_b(|b| b.anchor = "other".into()), tail),
-        ("role", with_b(|b| b.role = "assistant"), tail),
         (
-            "text",
-            with_b(|b| b.text = "y".into()),
+            "changed",
+            vec![row("a"), row("y"), row("c")],
             &["-b", "-c", "+y", "+c"][..],
-        ),
-        ("omitted", with_b(|b| b.omitted_blocks = 1), tail),
-        ("saved_at", with_b(|b| b.saved_at = None), tail),
-        (
-            "at_id",
-            with_b(|b| {
-                b.at = Some(SearchLocation::Message {
-                    id: MessageId::new("other"),
-                });
-            }),
-            tail,
-        ),
-        (
-            "at_kind",
-            with_b(|b| {
-                b.at = Some(SearchLocation::ToolCall {
-                    id: ToolCallId::new("m"),
-                });
-            }),
-            tail,
         ),
     ];
     let mut connection = open(root.path()).unwrap();
+    let plan = format!("explain query plan {}", search_evidence::STORED_SQL);
+    let step: String = connection
+        .query_row(&plan, ["key"], |row| row.get("detail"))
+        .unwrap();
+    assert!(step.contains("COVERING INDEX"), "it reads the text: {step}");
     log_writes(&connection);
     for (name, after, expected) in cases {
         let transaction = begin(&mut connection).unwrap();

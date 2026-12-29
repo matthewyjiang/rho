@@ -52,7 +52,9 @@ jobs:
     steps:
       - name: Install build tools
         run: |
-          pacman -Sy --noconfirm base-devel git pacman-contrib rust sqlite
+          # Includes the PKGBUILD's dependencies: makepkg runs as a user without
+          # sudo, so it can't install what is missing.
+          pacman -Sy --noconfirm base-devel gcc-libs git pacman-contrib rust sqlite
 
       - name: Validate app tag
         id: artifact

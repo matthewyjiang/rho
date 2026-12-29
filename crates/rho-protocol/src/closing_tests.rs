@@ -10,7 +10,7 @@ use tokio::{
 
 use crate::SlowClose;
 
-/// Takes `read` for each session list and `change` for a prune, and says when
+/// Takes `read` for each list and `change` for a prune, and says when
 /// each call began and when the client left.
 struct SlowService {
     read: Duration,
@@ -96,11 +96,22 @@ impl Service for SlowService {
     }
 }
 
+impl crate::WorktreeService for SlowService {
+    async fn list(&self, _: WorktreeListParams) -> Result<WorktreeListResponse, RpcError> {
+        self.take(self.read).await;
+        Ok(WorktreeListResponse::new(Vec::new()))
+    }
+}
+
 impl SettingsService for SlowService {}
 
 impl HostService for SlowService {
     fn closing_slowly(&self, slow: SlowClose) {
         self.slow.lock().unwrap().push(slow);
+    }
+
+    fn worktrees(&self) -> &impl crate::WorktreeService {
+        self
     }
 }
 
@@ -209,6 +220,45 @@ async fn a_closing_connection_gives_up_on_slow_reads_and_never_on_a_change() {
             (case.answers, case.closed, case.slow),
             "{}",
             case.name
+        );
+    }
+}
+
+// Covers: a worktree list ends once its client is gone, so it doesn't hold up
+// the next one, while a change runs to its end. A client that only stopped
+// sending still gets the list.
+// Owner: protocol server connection.
+#[tokio::test(start_paused = true)]
+async fn a_list_ends_once_its_client_is_gone_and_a_change_does_not() {
+    let takes = Duration::from_secs(600);
+    let second = Duration::from_secs(1);
+    for (method, gone, answer, closed) in [
+        (WORKTREE_LIST, true, None, second),
+        (WORKTREE_PRUNE, true, None, takes),
+        (WORKTREE_LIST, false, Some(answered(2)), takes),
+    ] {
+        let service = SlowService::new(takes, takes);
+        let mut peer = Peer::connect(Arc::clone(&service));
+        peer.send(hello_line(1, PROTOCOL_VERSION)).await;
+        assert_eq!(peer.read().await, Some(answered(1)));
+        peer.send(request_with_params(2, method, serde_json::json!({})))
+            .await;
+        service.began(1).await;
+        let asked = Instant::now();
+        let heard = if gone {
+            drop((peer.reader, peer.writer));
+            None
+        } else {
+            peer.close_input().await;
+            peer.next_message().await
+        };
+        // Fails when the client is gone.
+        let _ = peer.server.await.unwrap();
+
+        assert_eq!(
+            (heard, asked.elapsed()),
+            (answer, closed),
+            "{method}, gone: {gone}"
         );
     }
 }
