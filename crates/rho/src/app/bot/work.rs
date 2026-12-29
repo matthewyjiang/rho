@@ -26,7 +26,8 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::{prompt_content::fence_context, pull_requests::unix_ms, self_questions::QuestionId},
+    app::{pull_requests::unix_ms, self_questions::QuestionId},
+    context_fence::fence_context,
     control_chars::{escape_controls, LineBreaks},
     notification_format::MODEL_NOTIFICATION_BYTES,
     paths::{is_within, shown_folder},

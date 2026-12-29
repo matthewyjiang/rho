@@ -52,9 +52,9 @@ use crate::{
     app::{
         bot::BotRegistry,
         mesh::{addressed::Addressed, store::Unlinker},
-        prompt_content::longest_backtick_run,
         starter_report::{Report, ReportId, ReportKind},
     },
+    context_fence::longest_backtick_run,
     display_transcript::NotificationRow,
     notification_format::{bounded_notification, Excerpt},
 };

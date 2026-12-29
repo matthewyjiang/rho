@@ -16,9 +16,9 @@ use serde_json::json;
 use super::sdk_registry::StaticToolBundle;
 use crate::app::{
     bot::ChannelSession,
-    prompt_content::fence_context,
     pull_requests::{unix_ms, PullRequestInbox},
 };
+use crate::context_fence::fence_context;
 
 struct ReadPullRequest {
     inbox: PullRequestInbox,
