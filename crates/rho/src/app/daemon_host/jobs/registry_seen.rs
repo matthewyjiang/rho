@@ -9,9 +9,15 @@
 //! new turn clears both times, so a session at work is never Done and
 //! seeing it changes nothing: its turn's end, once it comes, is Done until
 //! a person sees it after.
+//! A turn of the bot's private chat that completed and told its person
+//! nothing ([`JobRegistry::told_nothing`]) is no news: its end counts as
+//! seen, and an earlier end that nobody saw stays unseen, with its own time,
+//! so that no client takes it for a new one.
+//!
 //! Seeing a session that is not Done writes nothing, so a client may say
 //! so each time it shows the session, but for the first time after a push
-//! about its surfaces, which lets the next one go (`registry_waiting.rs`).
+//! about its surfaces, which lets the next one go (`registry_waiting.rs`), and
+//! while a turn runs after an end that nobody saw.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -46,8 +52,24 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => return,
     }
     match event {
-        JobEvent::TurnEnded(_) => record.seen.turn_ended_at_ms = Some(now_ms),
-        JobEvent::TurnStarted | JobEvent::TurnQueued => record.seen = SessionSeen::default(),
+        JobEvent::TurnEnded(end) => {
+            let unseen = record.unseen_before_turn.take();
+            let told_nothing = std::mem::take(&mut record.told_nothing);
+            record.seen = match unseen {
+                _ if !told_nothing || *end != TurnEnd::Completed => {
+                    SessionSeen::new(Some(now_ms), None)
+                }
+                Some(earlier) => SessionSeen::new(Some(earlier), None),
+                None => SessionSeen::new(Some(now_ms), Some(now_ms)),
+            };
+        }
+        JobEvent::TurnStarted | JobEvent::TurnQueued => {
+            // A queued turn starts later, with nothing left to keep.
+            if record.seen.ended_unseen() {
+                record.unseen_before_turn = record.seen.turn_ended_at_ms;
+            }
+            record.seen = SessionSeen::default();
+        }
         JobEvent::Admitted
         | JobEvent::SlotWanted
         | JobEvent::InputOpened
@@ -65,6 +87,14 @@ fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
 }
 
 impl JobRegistry {
+    /// The turn under way of job `id`, which is about to end, told its person
+    /// nothing.
+    pub(in crate::app::daemon_host) fn told_nothing(&self, id: &JobId) {
+        if let Some(record) = self.lock().get_mut(id) {
+            record.told_nothing = true;
+        }
+    }
+
     /// Records that a person saw `session` now, on the latest job of its
     /// turns, when its last turn ended since they last did, and wakes the
     /// job list's followers. Answers what that job says after; `None` when
@@ -94,7 +124,8 @@ impl JobRegistry {
             // back since.
             record.seen.seen_at_ms = Some(now.max(ended));
         }
-        if ended.is_some() || came_back {
+        let saw_earlier = record.unseen_before_turn.take().is_some();
+        if ended.is_some() || came_back || saw_earlier {
             persist(&self.store, record);
             self.changed.notify_waiters();
         }

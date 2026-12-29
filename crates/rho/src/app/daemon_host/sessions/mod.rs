@@ -675,6 +675,11 @@ impl LoadedSession {
             });
         let tells_a_session =
             self.peer_wake.reports_to().is_some() || !self.jobs.owed_of(&self.job).is_empty();
+        if let Some(crate::app::bot::BotSession::Chat(chat)) = &self.bot {
+            if !chat.take_told() {
+                self.jobs.told_nothing(&self.job);
+            }
+        }
         let record = || {
             let moved = self
                 .jobs

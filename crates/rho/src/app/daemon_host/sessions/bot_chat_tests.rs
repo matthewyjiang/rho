@@ -253,29 +253,18 @@ async fn act(sessions: &Sessions, session: &LoadedSession) {
     acted.await.unwrap();
 }
 
-// Covers: the bot told at each end of a turn its owner had no part in that it
-// owes an answer, so that it writes to them all night; or not told so once the
-// owner started, joined or acted before the turn; and its silence after that
-// asked for again, or taken for a failure
-// Owner: daemon bot chat
-#[tokio::test]
-async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
-    use {Starts::*, Then::*};
-    let owner: fn() -> Owner = || Owner::Person;
-    let agent: fn() -> Owner = || Owner::Agent;
-    // The requests made: one more for each steer or action, and one for a
-    // reminder, which waits for what they did.
-    for (starts, then, requests) in [
-        (Notice, Nothing, 1),
-        (Prompt(agent), Nothing, 1),
-        (Notice, AgentSteers, 2),
-        (Prompt(owner), Nothing, 2),
-        (OwnerActed, Nothing, 2),
-        (OwnerActedAsTurnEnded, Nothing, 2),
-        (Notice, OwnerSteers, 3),
-        (Prompt(owner), AnsweredThenOwnerSteers, 3),
-        (Prompt(owner), OwnerActs, 3),
-    ] {
+/// A private chat whose model is [`Silent`].
+struct Chatting {
+    sessions: Arc<Sessions>,
+    session: Arc<LoadedSession>,
+    jobs: Arc<JobRegistry>,
+    bot: BotSession,
+    model: Arc<Silent>,
+    _kept: (Fake, [TempDir; 2]),
+}
+
+impl Chatting {
+    async fn on() -> Self {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;
@@ -303,12 +292,57 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         }
         session.bot = Some(bot.clone());
         let session = insert(&sessions, session);
+        Self {
+            sessions,
+            session,
+            jobs,
+            bot,
+            model,
+            _kept: (fake, [root, home]),
+        }
+    }
+}
+
+/// Tells `session` that another session's turn ended, which starts a turn.
+fn notify(session: &LoadedSession) {
+    let inbox = session.peer_wake.inbox().unwrap();
+    let child = inbox.expect_for_tests("child");
+    child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
+}
+
+// Covers: the bot told at each end of a turn its owner had no part in that it
+// owes an answer, so that it writes to them all night; or not told so once the
+// owner started, joined or acted before the turn; and its silence after that
+// asked for again, or taken for a failure
+// Owner: daemon bot chat
+#[tokio::test]
+async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
+    use {Starts::*, Then::*};
+    let owner: fn() -> Owner = || Owner::Person;
+    let agent: fn() -> Owner = || Owner::Agent;
+    // The requests made: one more for each steer or action, and one for a
+    // reminder, which waits for what they did.
+    for (starts, then, requests) in [
+        (Notice, Nothing, 1),
+        (Prompt(agent), Nothing, 1),
+        (Notice, AgentSteers, 2),
+        (Prompt(owner), Nothing, 2),
+        (OwnerActed, Nothing, 2),
+        (OwnerActedAsTurnEnded, Nothing, 2),
+        (Notice, OwnerSteers, 3),
+        (Prompt(owner), AnsweredThenOwnerSteers, 3),
+        (Prompt(owner), OwnerActs, 3),
+    ] {
+        let Chatting {
+            sessions,
+            session,
+            jobs,
+            bot,
+            model,
+            ..
+        } = Chatting::on().await;
         match starts {
-            Notice => {
-                let inbox = session.peer_wake.inbox().unwrap();
-                let child = inbox.expect_for_tests("child");
-                child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
-            }
+            Notice => notify(&session),
             OwnerActed => act(&sessions, &session).await,
             OwnerActedAsTurnEnded => {
                 let turn = TurnRecord::starting(/*key_digest*/ None);
@@ -353,4 +387,47 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
             "{starts:?}, {then:?}"
         );
     }
+}
+
+// Covers: a turn that told the owner nothing marked as news to them, a message
+// they have yet to see lost or told again as such a turn follows it, and a
+// turn that failed kept from them
+// Owner: daemon bot chat
+#[tokio::test]
+async fn a_silent_turn_leaves_the_unread_mark_as_it_was() {
+    let chatting = Chatting::on().await;
+    let (session, jobs) = (&chatting.session, &chatting.jobs);
+    let BotSession::Chat(chat) = &chatting.bot else {
+        unreachable!("the chat's place")
+    };
+    chatting.sessions.watch_idle_results(session);
+    let asked = || chatting.model.requests.load(Ordering::SeqCst);
+    let seen = || jobs.get(&session.job).unwrap().seen;
+    let at_rest = || session.turn().active.is_none();
+
+    notify(session);
+    until(|| asked() == 1, "no turn started").await;
+    chat.say("The build is done.").unwrap();
+    chatting.model.may.add_permits(1);
+    until(at_rest, "the turn didn't end").await;
+    let told = seen();
+    assert!(told.ended_unseen());
+
+    notify(session);
+    until(|| asked() == 2 && at_rest(), "no silent turn ran").await;
+    assert_eq!(seen(), told);
+
+    jobs.see(&session.id).unwrap();
+    notify(session);
+    until(|| asked() == 3 && at_rest(), "no silent turn ran").await;
+    assert!(seen().turn_ended_at_ms.is_some() && !seen().ended_unseen());
+
+    let turn = TurnRecord::starting(/*key_digest*/ None);
+    assert!(jobs
+        .start_turn(&session.job, turn, CallerContext::ROOT)
+        .is_ok());
+    jobs.told_nothing(&session.job);
+    let failed = JobEvent::TurnEnded(TurnEnd::Failed("no network".into()));
+    jobs.record(&session.job, failed).unwrap();
+    assert!(seen().ended_unseen());
 }
