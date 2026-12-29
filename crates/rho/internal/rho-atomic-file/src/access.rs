@@ -155,6 +155,77 @@ impl AccessList {
         Ok(Self(descriptor))
     }
 
+    /// Compare DACL policy, not descriptor offsets, unused ACL space or padding.
+    /// Keep each complete entry (type, flags, rights, identity and any conditions)
+    /// in order. Never format these values in test failures.
+    #[cfg(test)]
+    fn policy(&self) -> (u16, Vec<&[u8]>) {
+        use windows_sys::Win32::Security::{
+            GetAce, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, ACE_HEADER,
+        };
+
+        let descriptor = self.0.as_ptr().cast_mut().cast();
+        let (mut control, mut revision) = (0, 0);
+        let (mut present, mut defaulted) = (0, 0);
+        let mut acl = std::ptr::null_mut();
+        // SAFETY: `of` obtained this complete descriptor from Windows. The
+        // ACL and its entries borrow it and no pointer outlives `self`.
+        unsafe {
+            done(GetSecurityDescriptorControl(
+                descriptor,
+                &mut control,
+                &mut revision,
+            ))
+            .unwrap();
+            done(GetSecurityDescriptorDacl(
+                descriptor,
+                &mut present,
+                &mut acl,
+                &mut defaulted,
+            ))
+            .unwrap();
+            assert!(present != 0 && !acl.is_null());
+            let mut entries = Vec::new();
+            for index in 0..(*acl).AceCount {
+                let mut ace = std::ptr::null_mut();
+                done(GetAce(acl, index.into(), &mut ace)).unwrap();
+                let size = (*ace.cast::<ACE_HEADER>()).AceSize;
+                entries.push(std::slice::from_raw_parts(ace.cast(), size.into()));
+            }
+            (control, entries)
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn same_access(&self, other: &Self) -> bool {
+        self.policy() == other.policy()
+    }
+
+    /// ReplaceFileW can append the folder's grants on an unprotected file.
+    /// Only accept an exact second copy of plain allows, now marked inherited.
+    #[cfg(test)]
+    pub(super) fn only_inherits_duplicates(&self, other: &Self) -> bool {
+        use windows_sys::Win32::Security::{
+            INHERITED_ACE, SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PRESENT,
+            SE_SELF_RELATIVE,
+        };
+        let (before, original) = self.policy();
+        let (after, current) = other.policy();
+        before == SE_SELF_RELATIVE | SE_DACL_PRESENT
+            && after == before | SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ
+            && current.len() == 2 * original.len()
+            && !original.is_empty()
+            && current.starts_with(&original)
+            && original
+                .iter()
+                .zip(&current[original.len()..])
+                .all(|(a, b)| {
+                    a.starts_with(&[0, 0])
+                        && b.starts_with(&[0, INHERITED_ACE as u8])
+                        && a[2..] == b[2..]
+                })
+    }
+
     /// Makes it the list of `file`, which is open to change it
     /// (`WRITE_DAC`), exactly: nothing is taken anew from the folder.
     pub(super) fn give_to(&self, file: &File) -> io::Result<()> {
