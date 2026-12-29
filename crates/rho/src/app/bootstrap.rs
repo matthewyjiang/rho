@@ -32,6 +32,11 @@ use super::{
     sessions_cli, triggers_cli, workflow_cli, worktrees_cli,
 };
 
+/// The most threads the daemon blocks at once. Each running codemode script
+/// takes one until it ends, and so does a turn that waits for the disk. Once
+/// all are taken, no session goes on.
+const DAEMON_BLOCKING_THREADS: usize = 4096;
+
 /// The runtime [`run`] runs `cli` on: a thread per core, but only the calling
 /// thread for the workflow planner worker. Each further thread takes about
 /// 64 MiB of address space for its memory arena, so on a machine with many
@@ -45,6 +50,9 @@ pub fn runtime(cli: &Cli) -> io::Result<tokio::runtime::Runtime> {
     } else {
         tokio::runtime::Builder::new_multi_thread()
     };
+    if daemon_cli::runs_daemon(cli.command.as_ref()) {
+        builder.max_blocking_threads(DAEMON_BLOCKING_THREADS);
+    }
     builder.enable_all().build()
 }
 
