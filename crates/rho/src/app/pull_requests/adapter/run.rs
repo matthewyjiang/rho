@@ -20,7 +20,7 @@ use tokio::process::Command;
 use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use crate::{
     config::{AdapterConfig, ForgeProgram},
-    daemon::user_login::{Origin, UserLogin},
+    user_login::{Origin, UserLogin},
 };
 use rho_other_agents::{
     ambient::Ambient,

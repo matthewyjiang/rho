@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     config::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig},
-    daemon::user_login::UserLogin,
+    user_login::UserLogin,
 };
 
 /// Reads `[forges]` as `config.toml` has it now, or as it last had it while

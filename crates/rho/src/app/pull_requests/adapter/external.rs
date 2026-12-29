@@ -37,7 +37,7 @@ use crate::{
         patch::Changes,
     },
     config::{AdapterConfig, ForgeProgram},
-    daemon::user_login::UserLogin,
+    user_login::UserLogin,
 };
 
 /// How many calls of one adapter a read runs at once.

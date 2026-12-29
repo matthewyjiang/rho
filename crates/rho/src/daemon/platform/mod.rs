@@ -117,7 +117,7 @@ pub(crate) use imp::process_image;
 pub(crate) use imp::wait_for_exit;
 // Re-executing in place hands descriptors on only on Unix.
 #[cfg(unix)]
-pub(crate) use imp::{adopt, login_account, reap_exited_children, set_close_on_exec};
+pub(crate) use imp::{adopt, reap_exited_children, set_close_on_exec};
 
 /// The Windows component rules apply to suggested names on every machine.
 pub(crate) fn upload_component(name: &str) -> std::io::Result<()> {

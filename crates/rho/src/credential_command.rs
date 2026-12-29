@@ -30,8 +30,8 @@ use tokio::process::Command;
 
 use crate::{
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
-    daemon::user_login::{Origin, UserLogin},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
+    user_login::{Origin, UserLogin},
 };
 use rho_other_agents::{
     client_variables::ClientVariables,

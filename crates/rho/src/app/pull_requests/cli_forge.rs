@@ -34,7 +34,7 @@ use super::{
     },
     Changes,
 };
-use crate::daemon::user_login::UserLogin;
+use crate::user_login::UserLogin;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Site {

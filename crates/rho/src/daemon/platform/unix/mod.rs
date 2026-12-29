@@ -15,7 +15,7 @@ mod service;
 pub(crate) mod uploads;
 mod user_scope;
 
-pub(crate) use account::{account_lock_path, lock_account_file, login_account};
+pub(crate) use account::{account_lock_path, lock_account_file};
 pub(in crate::daemon) use endpoint::{
     connect, connect_restarting, inspect_endpoint, remove_endpoint, Listener,
 };

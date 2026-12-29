@@ -27,7 +27,7 @@ use super::{
     target::{number_of, page, split_url, Named},
     Changes,
 };
-use crate::daemon::user_login::UserLogin;
+use crate::user_login::UserLogin;
 
 use client::{program, GitLab};
 

@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientInfo, ConnectionId};
 
 use super::*;
-use crate::daemon::user_login::starting_environment;
+use crate::user_login::starting_environment;
 use rho_other_agents::claude_runtime::install::test_support::{Login as Install, RUNS};
 
 fn caller() -> Caller {

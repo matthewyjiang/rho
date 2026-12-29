@@ -259,7 +259,7 @@ impl GhCli {
         let cli = if cli.shell.is_some() {
             cli
         } else {
-            match crate::daemon::login_account() {
+            match crate::user_login::unix::login_account() {
                 Ok(account) => cli.or_login_shell(account.shell.into()),
                 Err(error) => {
                     tracing::warn!(

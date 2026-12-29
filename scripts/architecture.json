@@ -231,6 +231,11 @@
       "reason": "the pull request tools supply the projects shared for each call; the inbox does not know the bot"
     },
     {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
+      "reason": "forge commands also run without the daemon; use crate::user_login for login discovery"
+    },
+    {
       "roots": ["crates/rho/src/terminal_input*"],
       "sequences": [
         ["tui", "::"],

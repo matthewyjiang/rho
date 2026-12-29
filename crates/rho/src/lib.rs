@@ -83,6 +83,7 @@ mod update;
 mod usage;
 mod usage_limits;
 mod usage_limits_cache;
+mod user_login;
 mod web_client;
 mod workspace;
 mod worktree;
