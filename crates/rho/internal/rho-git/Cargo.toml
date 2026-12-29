@@ -1,0 +1,26 @@
+[package]
+name = "rho-git"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+futures-util = "0.3"
+rho-protocol = { path = "../../../rho-protocol" }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rho-tools = { path = "../../../rho-tools", package = "rho-agent-tools", default-features = false }
+
+[dev-dependencies]
+pretty_assertions = "1"
+rho-tui-pty = { path = "../../../rho-tui-pty" }
+tempfile = "3"
+tokio = { version = "1", features = ["sync"] }

@@ -5194,6 +5194,7 @@ dependencies = [
  "rho-a2ui",
  "rho-agent-tools",
  "rho-browser",
+ "rho-git",
  "rho-protocol",
  "rho-providers",
  "rho-sdk",
@@ -5236,6 +5237,21 @@ dependencies = [
  "zbus",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "rho-git"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "libc",
+ "pretty_assertions",
+ "rho-agent-tools",
+ "rho-protocol",
+ "rho-tui-pty",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

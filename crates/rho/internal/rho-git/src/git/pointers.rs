@@ -19,7 +19,7 @@ const SMALL_FILE: u64 = 4096 + 64;
 /// The git dir of `dir` when it is a work tree's top: its `.git` folder,
 /// or the one its `.git` file names (`gitdir: <path>`, relative to `dir`),
 /// as in a linked worktree or a submodule. That one need not be there.
-pub(crate) fn git_dir_at(dir: &Path) -> Option<PathBuf> {
+pub fn git_dir_at(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
     if dot_git.is_dir() {
         return Some(dot_git);
@@ -37,7 +37,7 @@ pub(crate) fn git_dir_at(dir: &Path) -> Option<PathBuf> {
 /// The start of the regular file at `path`, up to [`SMALL_FILE`], as git's
 /// pointer files are read. Nothing for anything else, such as a FIFO,
 /// which would block, or `/dev/zero`, which never ends.
-pub(crate) fn read_small(path: &Path) -> Option<String> {
+pub fn read_small(path: &Path) -> Option<String> {
     let (file, _) = open_regular(path).ok()??;
     let mut text = String::new();
     file.take(SMALL_FILE).read_to_string(&mut text).ok()?;
@@ -51,7 +51,7 @@ pub(crate) fn read_small(path: &Path) -> Option<String> {
 /// between is read. On Unix the open neither waits, as a FIFO swapped in
 /// would for a writer, nor takes a terminal as the daemon's own; the file
 /// is then read blocking, as a regular file is.
-pub(crate) fn open_regular(path: &Path) -> io::Result<Option<(File, Metadata)>> {
+pub fn open_regular(path: &Path) -> io::Result<Option<(File, Metadata)>> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.is_file() => {}
         Ok(_) => return Ok(None),
@@ -83,7 +83,7 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<Option<(File, Metadata)>> 
 /// Whether `folder` or one above it has a `.git`, or is a bare repository or
 /// a git dir itself, or may be: one that can't be looked at counts, so a
 /// repository is never taken for a folder in none.
-pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
+pub fn may_be_in_repository(folder: &Path) -> bool {
     folder
         .ancestors()
         .any(|dir| may_have(dir, ".git") || may_be_git_dir(dir))
@@ -95,7 +95,7 @@ pub(crate) fn may_be_in_repository(folder: &Path) -> bool {
 /// mount or a folder `GIT_CEILING_DIRECTORIES` names, or the `.git` it finds
 /// names a git dir that is gone. One on a drive that is not mounted now reads
 /// as gone, as git reads it.
-pub(crate) fn git_may_find_repository(folder: &Path) -> bool {
+pub fn git_may_find_repository(folder: &Path) -> bool {
     // Git inherits both. It searches on past a mount unless this says no.
     let past_mounts = std::env::var_os("GIT_DISCOVERY_ACROSS_FILESYSTEM").is_some();
     let ceilings = std::env::var_os("GIT_CEILING_DIRECTORIES").unwrap_or_default();
@@ -153,14 +153,14 @@ fn may_find(folder: &Path, past_mounts: bool, ceilings: &[PathBuf]) -> bool {
 /// Whether two folders are on one filesystem, past which git doesn't search
 /// for a repository.
 #[cfg(unix)]
-pub(crate) fn same_device(one: &Metadata, other: &Metadata) -> bool {
+pub fn same_device(one: &Metadata, other: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     one.dev() == other.dev()
 }
 
 /// Git searches on across drives there.
 #[cfg(not(unix))]
-pub(crate) fn same_device(_: &Metadata, _: &Metadata) -> bool {
+pub fn same_device(_: &Metadata, _: &Metadata) -> bool {
     true
 }
 
@@ -175,7 +175,7 @@ fn may_be_git_dir(dir: &Path) -> bool {
 
 /// Whether `dir` has an entry `name`, or may: one that can't be looked at
 /// counts.
-pub(crate) fn may_have(dir: &Path, name: &str) -> bool {
+pub fn may_have(dir: &Path, name: &str) -> bool {
     match std::fs::symlink_metadata(dir.join(name)) {
         Ok(_) => true,
         Err(error) => !is_missing(&error),
@@ -184,7 +184,7 @@ pub(crate) fn may_have(dir: &Path, name: &str) -> bool {
 
 /// Whether `error` says nothing is at the path, as when a part of it is a
 /// file.
-pub(crate) fn is_missing(error: &io::Error) -> bool {
+pub fn is_missing(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 

@@ -282,7 +282,7 @@ impl Sessions {
         let allowed = match opening {
             // Bypass lets no other machine start a repository's programs.
             Some(opening) if !record.is_from_another_machine() => opening.allowed(trust),
-            Some(_) | None => Allowed::to_session(trust, /*mode*/ None),
+            Some(_) | None => crate::permission::worktree_programs(trust, /*mode*/ None),
         };
         let removed = match removed {
             Removed::Worktree(removed) => removed,

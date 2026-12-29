@@ -527,7 +527,7 @@ impl Sessions {
                                 parent.as_ref().and_then(|id| self.loaded_mode(id))
                             }
                         };
-                        Allowed::to_session(with.hooks.decide(trust), mode)
+                        crate::permission::worktree_programs(with.hooks.decide(trust), mode)
                     }
                 };
                 let found = self

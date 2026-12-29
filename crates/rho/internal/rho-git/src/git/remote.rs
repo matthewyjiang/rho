@@ -5,11 +5,11 @@
 
 /// A remote's host and path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Location {
+pub struct Location {
     /// Such as `github.com`, in lowercase.
-    pub(crate) host: String,
+    pub host: String,
     /// Such as `owner/name`, less a `.git` suffix and the slashes around.
-    pub(crate) path: String,
+    pub path: String,
 }
 
 /// Where remote `url` points: `https://host/owner/name`,
@@ -17,7 +17,7 @@ pub(crate) struct Location {
 /// `None` for a local path, a Windows one (`C:/repo`) included, or a URL
 /// that names no host. A query or fragment, which may hold a token, is
 /// left out.
-pub(crate) fn location(url: &str) -> Option<Location> {
+pub fn location(url: &str) -> Option<Location> {
     let url = url.trim();
     let url = url.split(['?', '#']).next().unwrap_or(url);
     let url = url.trim_end_matches('/');
@@ -49,7 +49,7 @@ pub(crate) fn location(url: &str) -> Option<Location> {
 }
 
 /// `host` from a URL's `[user@]host`.
-pub(crate) fn without_user(authority: &str) -> &str {
+pub fn without_user(authority: &str) -> &str {
     authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host)

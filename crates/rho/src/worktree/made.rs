@@ -66,7 +66,7 @@ impl Made {
         } else if is_linked_from_outside(path) {
             true
         } else if origin.is_dir() {
-            !path.is_dir() && crate::workspace::git_root(origin).is_some()
+            !path.is_dir() && rho_git::git_root(origin).is_some()
         } else {
             return None;
         };
@@ -167,7 +167,7 @@ fn unrecorded(cwd: &Path) -> Option<ProjectFiles> {
 /// Whether `cwd`, in `folder`, is in a repository of its own there, below the
 /// folder itself.
 fn in_repository_below(folder: &Path, cwd: &Path) -> bool {
-    crate::workspace::git_root(cwd).is_some_and(|root| root != folder && root.starts_with(folder))
+    rho_git::git_root(cwd).is_some_and(|root| root != folder && root.starts_with(folder))
 }
 
 /// Whether `dir`, canonical, is a worktree git keeps in a repository outside
