@@ -19,7 +19,8 @@
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolKind};
 
 use crate::{
-    acp_runtime::permission::PermissionDecision, agent::AntigravityTool, permission::PermissionMode,
+    acp_runtime::permission::PermissionDecision, antigravity_runtime::tools::AntigravityTool,
+    permission::PermissionMode,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

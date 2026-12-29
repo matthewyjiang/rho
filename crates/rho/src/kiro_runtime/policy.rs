@@ -26,9 +26,9 @@ use crate::{
         steering, AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
         SessionConfigChoice,
     },
-    agent::PromptPolicy,
     cli_runtime::{status_sink::RuntimeLabel, stream_effect::StreamEffect, CliExecutable},
     permission::PermissionMode,
+    prompt_policy::PromptPolicy,
     runtime_sign_in::SignIn,
     session_environment::Ambient,
 };

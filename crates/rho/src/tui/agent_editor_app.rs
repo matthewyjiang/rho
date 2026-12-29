@@ -5,8 +5,9 @@ use std::fs;
 use crate::tui::DefaultTerminal;
 
 use super::*;
-use crate::agent::{save_definition, PromptPolicy, SaveDefinitionError};
+use crate::agent::{save_definition, SaveDefinitionError};
 use crate::agent_runtime::AgentRuntime;
+use crate::prompt_policy::PromptPolicy;
 use crate::tui::text_input::{AgentField, TextInput};
 
 impl App {

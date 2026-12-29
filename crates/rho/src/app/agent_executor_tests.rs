@@ -178,8 +178,9 @@ fn a_parent_that_stays_on_its_auth_keeps_who_chose_it() {
 
 #[test]
 fn update_selection_does_not_alter_bound_claude_runtime() {
-    use crate::agent::{AgentDefinition, AgentId, AgentRuntimeSpec, PromptPolicy};
+    use crate::agent::{AgentDefinition, AgentId, AgentRuntimeSpec};
     use crate::app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime};
+    use crate::prompt_policy::PromptPolicy;
 
     let executor = AgentExecutor::new(
         Config {

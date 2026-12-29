@@ -18,12 +18,13 @@ use super::{
 };
 
 use crate::agent::{
-    AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ReasoningLevel,
-    ToolCapabilitySet, ToolsAllToggle,
+    AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ReasoningLevel, ToolCapabilitySet,
+    ToolsAllToggle,
 };
 use crate::agent_runtime::AgentRuntime;
 use crate::claude_runtime::models as claude_models;
 use crate::model_aliases::ModelAliases;
+use crate::prompt_policy::PromptPolicy;
 use rho_providers::model::{models_dev, ReasoningCapabilities};
 
 /// Stable field-picker values (choice/model phases dispatch by session phase).

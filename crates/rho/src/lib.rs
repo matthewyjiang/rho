@@ -67,6 +67,7 @@ mod process_tree;
 mod program_run;
 mod prompt;
 mod prompt_history;
+mod prompt_policy;
 mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;

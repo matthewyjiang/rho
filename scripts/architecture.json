@@ -21,6 +21,8 @@
     { "path": "crates/rho/src/agent_runtime.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
     { "path": "crates/rho/src/runtime_options.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
     { "path": "crates/rho/src/runtime_sign_in.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
+    { "path": "crates/rho/src/antigravity_runtime", "modules": ["agent"], "reason": "Antigravity consumes launch inputs without agent catalog policy" },
+    { "path": "crates/rho/src/kiro_runtime", "modules": ["agent"], "reason": "Kiro consumes launch inputs without agent catalog policy" },
     { "path": "crates/rho/src/subagent.rs", "modules": ["subagent_storage", "session"], "reason": "adapters report run status without choosing run directories or loading sessions" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["config"], "reason": "settings use the Claude adapter's runtime key and effort mapping, not the other way around" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },

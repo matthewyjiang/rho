@@ -4,10 +4,11 @@ use pretty_assertions::assert_eq;
 use rho_sdk::{model::Message, UserInput};
 
 use super::{bind_delegated_agent, loaded_agent, loaded_agent_with, AgentTask};
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentCatalog, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy,
-        PromptPolicy, ToolCapability, ToolPolicy,
+        ToolCapability, ToolPolicy,
     },
     app::session_runtime::{
         test_support::{idle_built, idle_runtime, root_agent},

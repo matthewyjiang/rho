@@ -14,11 +14,11 @@ use crate::config_writer::{
 use super::{
     parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition,
     AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
-    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel,
-    SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
-    BUILTIN_TOOL_CAPABILITIES,
+    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, ReasoningLevel, SessionModel,
+    StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
 use crate::agent_runtime::AgentRuntime;
+use crate::prompt_policy::PromptPolicy;
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
 #[derive(Debug, PartialEq, Eq)]

@@ -5,8 +5,9 @@ use pretty_assertions::assert_eq;
 use super::serialize_definition;
 use crate::agent::{
     parse_definition, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection,
-    PromptPolicy, ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
 };
+use crate::prompt_policy::PromptPolicy;
 
 fn parse(contents: &str) -> AgentDefinition {
     parse_definition(Path::new("agent.md"), "agent", contents).expect("fixture parses")

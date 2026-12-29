@@ -20,13 +20,13 @@ use crate::{
         agent_tools::McpToolNaming, permission::PermissionDecision, person::Attendance,
         AcpAgentPolicy, AcpProtocol, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
     },
-    agent::PromptPolicy,
     cli_runtime::{
         status_sink::{RateLimitRecorder, RuntimeLabel},
         stream_effect::{RateLimitInfo, StatusPatch, StreamEffect},
         CliExecutable,
     },
     permission::PermissionMode,
+    prompt_policy::PromptPolicy,
     runtime_sign_in::SignIn,
 };
 
@@ -62,7 +62,7 @@ pub(crate) struct ClaudeSessionShape {
     pub(crate) system_prompt: PromptPolicy,
     /// Pass-through Claude model name or alias; `None` inherits Claude's.
     pub(crate) model: Option<String>,
-    pub(crate) reasoning: Option<crate::agent::ReasoningLevel>,
+    pub(crate) reasoning: Option<rho_providers::reasoning::ReasoningLevel>,
     /// Declared `tools:` entries, including specifiers.
     pub(crate) tools: Vec<String>,
     pub(crate) max_turns: u64,

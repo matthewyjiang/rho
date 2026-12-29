@@ -26,9 +26,10 @@ use crate::{
         AcpAgentPolicy, AcpSpawnPlan, AgentToolCallRef, ExtensionAnswer, NestedAgents,
         SessionConfigChoice,
     },
-    agent::{AntigravityTool, PromptPolicy},
+    antigravity_runtime::tools::AntigravityTool,
     cli_runtime::{status_sink::RuntimeLabel, CliExecutable},
     permission::PermissionMode,
+    prompt_policy::PromptPolicy,
     runtime_sign_in::SignIn,
 };
 

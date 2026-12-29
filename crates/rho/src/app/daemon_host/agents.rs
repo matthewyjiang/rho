@@ -23,12 +23,12 @@ use rho_protocol::{
 };
 
 use super::{configured::Place, settings::ConfigStore};
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
         internal_agent_accepts_claude_runtime, internal_agent_requires_model, session_runtimes,
         AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin, AgentRuntimeSpec, ModelPolicy,
-        PromptPolicy,
     },
     app::session_options::{reasoning_from_wire, reasoning_to_wire},
     config::Config,

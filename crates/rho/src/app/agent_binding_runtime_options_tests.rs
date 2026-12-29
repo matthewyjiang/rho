@@ -3,10 +3,11 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{AgentBinder, AgentInvocation, AgentRole};
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, DevinAgentConfig,
-        PromptPolicy, SessionModel, StarterHears,
+        SessionModel, StarterHears,
     },
     config::Config,
     permission::PermissionMode,

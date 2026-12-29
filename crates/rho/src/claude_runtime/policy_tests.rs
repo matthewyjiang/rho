@@ -8,7 +8,7 @@ fn shape(system_prompt: PromptPolicy, persistence: SessionPersistence) -> Claude
     ClaudeSessionShape {
         system_prompt,
         model: Some("opus".into()),
-        reasoning: Some(crate::agent::ReasoningLevel::High),
+        reasoning: Some(rho_providers::reasoning::ReasoningLevel::High),
         tools: vec!["Read".into(), "Bash(git *)".into(), "Task".into()],
         max_turns: 40,
         persistence,

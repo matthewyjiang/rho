@@ -8,11 +8,10 @@
 //! session may keep another.
 
 use crate::agent_runtime::AgentRuntime;
+use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::{
     acp_runtime::person::Attendance,
-    agent::{
-        AgentDefinition, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig, KiroAgentConfig,
-    },
+    agent::{AgentDefinition, AntigravityAgentConfig, DevinAgentConfig, KiroAgentConfig},
     antigravity_runtime::fence::AntigravityFence,
     config::Config,
     kiro_runtime::fence::KiroFence,

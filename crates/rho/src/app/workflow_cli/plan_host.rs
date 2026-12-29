@@ -7,8 +7,9 @@ use std::{
     sync::Arc,
 };
 
+use crate::prompt_policy::PromptPolicy;
 use crate::{
-    agent::{AgentOrigin, PromptPolicy, BUILTIN_TOOL_CAPABILITIES},
+    agent::{AgentOrigin, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
     config::{provider_auths_with_credentials, AuthOrigin},
     sdk_config,

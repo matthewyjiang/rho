@@ -6,10 +6,11 @@ use super::{
     acp::{frozen_antigravity_runtime, frozen_devin_runtime, frozen_kiro_runtime},
     remove_tools_beyond, AgentBinder, AgentRole, BoundAgent, BoundRuntime,
 };
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
-        AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec,
-        PromptPolicy, RhoTools, SessionModel, StarterHears, ToolCapability,
+        AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec, RhoTools,
+        SessionModel, StarterHears, ToolCapability,
     },
     config::Config,
 };

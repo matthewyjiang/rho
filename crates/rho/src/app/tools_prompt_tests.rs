@@ -3,10 +3,11 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rho_sdk::SystemPrompt;
 
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
-        AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ToolCapability,
-        ToolPolicy, ADVISOR_AGENT_ID,
+        AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy,
+        ADVISOR_AGENT_ID,
     },
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole},
     config::Config,

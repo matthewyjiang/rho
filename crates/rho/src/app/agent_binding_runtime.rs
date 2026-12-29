@@ -1,8 +1,9 @@
 //! What binding an agent yields for the runtime it runs on.
 
 use crate::agent_runtime::AgentRuntime;
+use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::{
-    agent::{AgentCapabilities, AntigravityTool, ReasoningLevel, RhoTools},
+    agent::{AgentCapabilities, ReasoningLevel, RhoTools},
     config::Config,
     permission::PermissionMode,
     runtime_options::RuntimeOptions,

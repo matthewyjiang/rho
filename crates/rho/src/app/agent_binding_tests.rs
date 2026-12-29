@@ -1,7 +1,6 @@
 use super::*;
-use crate::agent::{
-    AgentRuntimeSpec, ModelPolicy, ModelSelection, PromptPolicy, ToolCapability, ToolPolicy,
-};
+use crate::agent::{AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolCapability, ToolPolicy};
+use crate::prompt_policy::PromptPolicy;
 use rho_providers::credentials::{
     save_codex_tokens, save_provider_api_key, save_xai_tokens, CodexTokens, MemoryCredentialStore,
     XaiTokens,
@@ -334,7 +333,7 @@ fn frozen_antigravity_requires_an_agy_acp_plan() {
     assert!(matches!(
         bound.runtime(),
         BoundRuntime::Antigravity { tools, .. }
-            if tools == &[crate::agent::AntigravityTool::RunCommand]
+            if tools == &[crate::antigravity_runtime::tools::AntigravityTool::RunCommand]
     ));
 }
 

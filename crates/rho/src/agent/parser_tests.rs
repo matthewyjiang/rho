@@ -4,9 +4,10 @@ use pretty_assertions::assert_eq;
 
 use super::parse_definition;
 use crate::agent::{
-    AgentRuntimeSpec, AntigravityAgentConfig, AntigravityTool, ModelPolicy, ModelSelection,
-    SessionModel, StarterHears, ToolPolicy,
+    AgentRuntimeSpec, AntigravityAgentConfig, ModelPolicy, ModelSelection, SessionModel,
+    StarterHears, ToolPolicy,
 };
+use crate::antigravity_runtime::tools::AntigravityTool;
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
     parse_definition(Path::new("agent.md"), "agent", contents)
