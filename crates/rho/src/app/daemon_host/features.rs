@@ -91,6 +91,7 @@ impl super::DaemonHost {
         let mut features = always();
         if self.machine.uploads.available() {
             features.insert(DaemonFeature::SessionUploads);
+            features.insert(DaemonFeature::UploadNames);
         }
         if self.push.is_on() {
             features.insert(DaemonFeature::Push);

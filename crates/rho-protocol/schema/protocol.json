@@ -6444,6 +6444,11 @@
           "type": "string"
         },
         {
+          "const": "upload_names",
+          "description": "It accepts a suggested basename per uploaded file.\nNEXT_MAJOR(rho-protocol): drop the UploadNames gate once every upload receiver accepts names.",
+          "type": "string"
+        },
+        {
           "const": "session_export",
           "description": "Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].",
           "type": "string"
@@ -17257,6 +17262,53 @@
         }
       ],
       "description": "Counts refer to advertised plugin coverage, not successful quota reads."
+    },
+    "NamedUploadBeginParams": {
+      "additionalProperties": false,
+      "description": "The same begin request with optional names for capable daemons.",
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/NamedUploadFile"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "session",
+        "files"
+      ],
+      "type": "object"
+    },
+    "NamedUploadFile": {
+      "additionalProperties": false,
+      "description": "A suggested basename, never a destination path.\nNEXT_MAJOR(rho-protocol): move name onto UploadFile and remove the separate named manifest and marker.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "extension": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "type": "object"
     },
     "NetworkAddress": {
       "description": "One address a daemon was set to listen on.",
@@ -32993,25 +33045,6 @@
     "UploadAbortResponse": {
       "type": "object"
     },
-    "UploadBeginParams": {
-      "additionalProperties": false,
-      "properties": {
-        "files": {
-          "items": {
-            "$ref": "#/$defs/UploadFile"
-          },
-          "type": "array"
-        },
-        "session": {
-          "$ref": "#/$defs/SessionId"
-        }
-      },
-      "required": [
-        "session",
-        "files"
-      ],
-      "type": "object"
-    },
     "UploadBeginResponse": {
       "properties": {
         "max_chunk_bytes": {
@@ -33032,27 +33065,6 @@
     "UploadDigest": {
       "description": "SHA-256 in lowercase hex, one per file, including empty files.",
       "type": "string"
-    },
-    "UploadFile": {
-      "additionalProperties": false,
-      "description": "An optional suffix, not a source or destination name.",
-      "properties": {
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "extension": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "bytes"
-      ],
-      "type": "object"
     },
     "UploadFinishParams": {
       "additionalProperties": false,
@@ -36040,7 +36052,7 @@
     },
     "rho/host/upload/begin": {
       "params": {
-        "$ref": "#/$defs/UploadBeginParams"
+        "$ref": "#/$defs/NamedUploadBeginParams"
       },
       "result": {
         "$ref": "#/$defs/UploadBeginResponse"

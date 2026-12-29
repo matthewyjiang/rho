@@ -37,6 +37,28 @@ pub trait UploadService: Send + Sync {
         unsupported(HOST_UPLOAD_BEGIN)
     }
 
+    /// Receivers supporting names override this instead of `begin`.
+    fn begin_named(
+        &self,
+        caller: Caller,
+        params: NamedUploadBeginParams,
+    ) -> impl Future<Output = Result<UploadBeginResponse, RpcError>> + Send {
+        self.begin(
+            caller,
+            UploadBeginParams {
+                session: params.session,
+                files: params
+                    .files
+                    .into_iter()
+                    .map(|f| UploadFile {
+                        bytes: f.bytes,
+                        extension: f.extension,
+                    })
+                    .collect(),
+            },
+        )
+    }
+
     /// Enforce the granted quantum, file order, offset and remaining bytes.
     fn write(
         &self,
@@ -185,9 +207,9 @@ impl UploadCall {
     ) -> Result<Value, RpcError> {
         match self {
             Self::Begin => {
-                let params = decode::<UploadBegin>(params)?;
+                let params = decode::<NamedUploadBegin>(params)?;
                 params.total_bytes()?;
-                encode_result::<UploadBegin>(&host.begin(caller, params).await?)
+                encode_result::<UploadBegin>(&host.begin_named(caller, params).await?)
             }
             Self::Write => {
                 if let Some(data) = params.get("data").and_then(Value::as_str) {

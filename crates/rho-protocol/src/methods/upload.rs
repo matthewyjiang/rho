@@ -81,22 +81,98 @@ pub struct UploadBeginParams {
 impl UploadBeginParams {
     /// Validate the manifest before reserving space or opening a source.
     pub fn total_bytes(&self) -> Result<u64, UploadLimit> {
-        check_limit(UploadBudget::Files, self.files.len(), UPLOAD_MAX_FILES)?;
-        if self.session.as_str().is_empty() || self.files.is_empty() {
+        validate_manifest(
+            &self.session,
+            self.files.iter().map(|f| (f.bytes, f.extension.as_deref())),
+            self,
+        )
+    }
+}
+
+/// A suggested basename, never a destination path.
+/// NEXT_MAJOR(rho-protocol): move name onto UploadFile and remove the separate named manifest and marker.
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct NamedUploadFile {
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl NamedUploadFile {
+    /// Describe a file without suggesting a name or extension.
+    pub fn new(bytes: u64) -> Self {
+        Self {
+            bytes,
+            extension: None,
+            name: None,
+        }
+    }
+}
+
+/// The same begin request with optional names for capable daemons.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct NamedUploadBeginParams {
+    pub session: SessionId,
+    pub files: Vec<NamedUploadFile>,
+}
+
+impl NamedUploadBeginParams {
+    /// Begin an upload in the order the files were selected.
+    pub fn new(session: SessionId, files: Vec<NamedUploadFile>) -> Self {
+        Self { session, files }
+    }
+
+    pub fn total_bytes(&self) -> Result<u64, UploadLimit> {
+        validate_manifest(
+            &self.session,
+            self.files.iter().map(|f| (f.bytes, f.extension.as_deref())),
+            self,
+        )
+    }
+}
+
+/// Use this marker instead of [`super::UploadBegin`] when supplying names.
+#[non_exhaustive]
+pub struct NamedUploadBegin;
+impl super::Method for NamedUploadBegin {
+    const NAME: &'static str = HOST_UPLOAD_BEGIN;
+    type Params = NamedUploadBeginParams;
+    type Result = UploadBeginResponse;
+    fn required_feature(params: &Self::Params) -> Option<super::DaemonFeature> {
+        params
+            .files
+            .iter()
+            .any(|file| file.name.is_some())
+            .then_some(super::DaemonFeature::UploadNames)
+    }
+}
+
+fn validate_manifest<'a>(
+    session: &SessionId,
+    files: impl ExactSizeIterator<Item = (u64, Option<&'a str>)>,
+    body: &impl Serialize,
+) -> Result<u64, UploadLimit> {
+    check_limit(UploadBudget::Files, files.len(), UPLOAD_MAX_FILES)?;
+    if session.as_str().is_empty() || files.len() == 0 {
+        return Err(UploadLimit::Invalid);
+    }
+    let mut total = 0u64;
+    for (bytes, extension) in files {
+        if extension
+            .is_some_and(|ext| ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
             return Err(UploadLimit::Invalid);
         }
-        let mut total = 0u64;
-        for file in &self.files {
-            if file.extension.as_ref().is_some_and(|ext| {
-                ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
-            }) {
-                return Err(UploadLimit::Invalid);
-            }
-            total = total.checked_add(file.bytes).ok_or(UploadLimit::Overflow)?;
-        }
-        check_upload_body(self)?;
-        Ok(total)
+        total = total.checked_add(bytes).ok_or(UploadLimit::Overflow)?;
     }
+    check_upload_body(body)?;
+    Ok(total)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
