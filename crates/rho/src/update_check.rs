@@ -30,9 +30,10 @@ pub(crate) struct UpdateCheck {
     pub(crate) latest: String,
     pub(crate) update_available: bool,
     pub(crate) method: InstallMethod,
-    /// The command `rho update` runs for `method`. On Windows, where
-    /// `rho update` replaces an install script's rho itself and prints the
-    /// command for the other methods, the command that updates by hand.
+    /// The command `rho update` runs for `method`, or prints for a person
+    /// to run, as for most Cargo installs. On Windows, where `rho update`
+    /// replaces an install script's rho itself and prints the command for
+    /// the other methods, the command that updates by hand.
     /// `null` with no update, as `rho update` then resolves none either.
     pub(crate) command: Option<String>,
     /// The update cannot finish unattended, so a client should run it in a
@@ -107,7 +108,10 @@ fn print_summary(check: &UpdateCheck) {
     );
     println!("update command: {command}");
     match check.method.updater(By::RhoUpdate) {
-        Updater::PrintsCommand(_) => println!("run the update command to install it."),
+        Updater::PrintsCommand(why) => {
+            println!("{}", why.why());
+            println!("run the update command to install it.");
+        }
         Updater::Command if check.needs_terminal => {
             println!("run `rho update` in a terminal to install it.")
         }

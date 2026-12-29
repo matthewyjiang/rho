@@ -25,7 +25,7 @@ use rho_protocol::ClientEnvironment;
 use super::{
     announce, cargo_update_root_in, detect_install_method_in, latest_release, mise_tool_in,
     prepare, scoop, update_in_place, version_is_newer, By, InstallMethod, Lookups, Plan, Report,
-    ScoopFolder, UpdateCheck,
+    ScoopFolder, UpdateCheck, Updater,
 };
 use crate::{
     client_variables,
@@ -142,6 +142,8 @@ pub(crate) async fn update_unattended(
         if let Some(why) = &blocked {
             tracing::info!(%why, "the update of a Scoop install needs a terminal");
             report.say(why);
+        } else if let Updater::PrintsCommand(why) = method.updater(by) {
+            report.say(why.why());
         }
         // As `rho/daemon/update/check` reports it, so both name one command.
         let update = latest_release(current_version)

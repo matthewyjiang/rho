@@ -2,7 +2,7 @@
 # Stands in for the tools `rho update` and `rho uninstall` run, through a
 # symlink named after each; the file itself stays immutable in tests.
 #
-# `cargo install` puts a new rho at $RHO_TEST_INSTALL_PATH by a rename, as an
+# `sudo pacman` puts a new rho at $RHO_TEST_INSTALL_PATH by a rename, as an
 # installer does. That rho runs the binary under test, $RHO_TEST_RHO, and
 # leaves `<install path>.daemon` behind once it ran as the daemon. With
 # $RHO_TEST_INSTALL_OUTLASTS_RESTART set, the install returns only then.
@@ -15,8 +15,8 @@
 set -eu
 tool=${0##*/}
 case "$tool" in
-    cargo)
-        [ "$1 $2" = "install rho-coding-agent" ] || exit 1
+    sudo)
+        [ "$1 $2" = "pacman -Sy" ] || exit 1
         staged="$RHO_TEST_INSTALL_PATH.new"
         cat > "$staged" <<SCRIPT
 #!/bin/sh

@@ -2,7 +2,7 @@ name: publish-fedora-package
 
 # Build is safe as soon as the app tag exists. Public push to mjiang-extras is a
 # separate job gated by the publish input so release-please can start rpmbuild
-# beside binaries and only open the dnf channel after crates.io succeeds.
+# beside binaries and only open the dnf channel after release evidence succeeds.
 # mjiang-extras signs the RPMs and repodata after the push; this repo never signs.
 on:
   workflow_call:

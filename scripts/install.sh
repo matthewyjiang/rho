@@ -50,7 +50,10 @@ platform() {
       ;;
     *)
       echo "error: no prebuilt binary is available for $target" >&2
-      echo "       install with Cargo instead: cargo install rho-coding-agent" >&2
+      # Any complete release has the Linux build.
+      tag="$(release_tag rho-x86_64-unknown-linux-gnu.tar.gz)" || exit 1
+      echo "       build it from source with Cargo instead:" >&2
+      echo "       cargo install --git https://github.com/$REPO --tag $tag --locked rho-coding-agent" >&2
       exit 1
       ;;
   esac
@@ -209,7 +212,6 @@ release_tag() {
       tag="$(printf '%s' "$releases" | first_complete_release "$asset" "$asset.sha256")"
       if [ -z "$tag" ]; then
         echo "error: GitHub lists no rho-coding-agent release with the files this machine needs, $asset and $asset.sha256" >&2
-        echo "       install from source instead: cargo install rho-coding-agent" >&2
         return 1
       fi
       printf '%s' "$tag"
@@ -298,7 +300,7 @@ archive="$tmp/rho.tar.gz"
 echo "downloading $url..."
 download_archive "$url" "$archive" || {
   echo "error: failed to download $url" >&2
-  echo "       check that the release exists and has a file for $target, or install from source: cargo install rho-coding-agent" >&2
+  echo "       check that the release exists and has a file for $target" >&2
   exit 1
 }
 

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use pretty_assertions::assert_eq;
 
 use super::{
@@ -35,7 +37,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
     let mut recorded = Recorded::default();
 
     let plan = Plan::new(
-        InstallMethod::Cargo,
+        InstallMethod::Mise,
         By::RhoUpdate,
         Err(anyhow::anyhow!("offline")),
         &mut recorded,
@@ -56,7 +58,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
         recorded.0,
         [
             Said::Stderr("warning: could not check latest release: offline".to_owned()),
-            Said::Stdout("continuing with Cargo update command.".to_owned()),
+            Said::Stdout("continuing with mise update command.".to_owned()),
         ]
     );
 }
@@ -67,7 +69,7 @@ fn a_failed_lookup_warns_and_goes_on_pinned_to_main() {
 // once something does, as `rho update`, itself a process in that folder,
 // always does; a global Scoop install, which needs an administrator, needs
 // a terminal for both. Elsewhere only pacman and dnf, which ask for sudo's
-// password, do.
+// password, do. A person always runs a Cargo install's switch to the installer.
 // Owner: update planning
 #[test]
 fn who_can_update_each_method_unattended() {
@@ -77,11 +79,12 @@ fn who_can_update_each_method_unattended() {
     // and the daemon with it blocked update, and whether each needs a
     // terminal.
     let no_shell = (Updater::PrintsCommand(Printed::NoShellOnWindows), true);
+    let leaves = (Updater::PrintsCommand(Printed::LeavesCargo), true);
     let skips = (Updater::PrintsCommand(Printed::ScoopSkipsRunningRho), true);
     let admin = (Updater::PrintsCommand(Printed::ScoopGlobalNeedsAdmin), true);
     let in_place = (Updater::InPlace, false);
     let windows = [
-        (Cargo, no_shell, no_shell, no_shell),
+        (Cargo, leaves, leaves, leaves),
         (Mise, no_shell, no_shell, no_shell),
         (Pacman, no_shell, no_shell, no_shell),
         (Dnf, no_shell, no_shell, no_shell),
@@ -89,7 +92,10 @@ fn who_can_update_each_method_unattended() {
         (ScoopGlobal, admin, admin, admin),
         (Script, in_place, in_place, in_place),
     ];
-    let runs = |method| (Updater::Command, matches!(method, Pacman | Dnf));
+    let runs = |method| match method {
+        Cargo if super::lookup::ARCHIVE.is_some() => leaves,
+        method => (Updater::Command, matches!(method, Pacman | Dnf)),
+    };
     let elsewhere = windows.map(|(method, ..)| (method, runs(method), runs(method), runs(method)));
     let expected = if cfg!(windows) { windows } else { elsewhere };
 
@@ -104,6 +110,39 @@ fn who_can_update_each_method_unattended() {
     });
 
     assert_eq!(found, expected);
+}
+
+// Covers: the switch from Cargo to the installer removes Cargo's rho only once
+// the new one runs, and before the install where both share a directory, as
+// `cargo uninstall` would then remove the new one.
+// Owner: update planning
+#[cfg(not(windows))]
+#[test]
+fn leaving_cargo_never_removes_the_new_rho() {
+    const DOWNLOAD: &str = "script=$(curl -fsSL https://matthewyjiang.github.io/rho/install.sh)";
+    const INSTALL: &str = "RHO_INSTALL_DIR=~/.local/bin sh -c \"$script\"";
+    assert_eq!(
+        super::leave_cargo_command_display(
+            Some(Path::new("/opt/my cargo")),
+            /*same_directory*/ false
+        ),
+        format!("{DOWNLOAD} && {INSTALL} && ~/.local/bin/rho --version && cargo uninstall --root '/opt/my cargo' rho-coding-agent")
+    );
+    assert_eq!(
+        super::leave_cargo_command_display(None, /*same_directory*/ true),
+        format!("{DOWNLOAD} && cargo uninstall rho-coding-agent && {INSTALL}")
+    );
+}
+
+// Covers: a build with Cargo names the release's tag and the root rho is in.
+// No CI machine lacks a prebuilt rho, so nothing else runs this command.
+// Owner: update planning
+#[test]
+fn a_build_with_cargo_names_the_tag_and_root() {
+    assert_eq!(
+        super::cargo_build_command_display("rho-coding-agent-v3.39.0", Some(Path::new("/opt/cargo"))),
+        "cargo install --git https://github.com/matthewyjiang/rho --tag rho-coding-agent-v3.39.0 --locked --root /opt/cargo rho-coding-agent"
+    );
 }
 
 #[test]

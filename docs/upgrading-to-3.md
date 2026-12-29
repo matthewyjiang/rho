@@ -126,7 +126,7 @@ When you update Rho, with `rho update`, the install script, Cargo, or pacman, th
    curl -fsSL https://matthewyjiang.github.io/rho/install.sh | RHO_VERSION=2.34.0 sh
    ```
 
-   With Cargo, run `cargo install rho-coding-agent --version 2.34.0`.
+   Where the script has no build for your machine, run `cargo install rho-coding-agent --version 2.34.0`.
 
 3. Restore your Rho 2 config:
 

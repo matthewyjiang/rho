@@ -2,7 +2,7 @@ name: publish-arch-package
 
 # Build is safe as soon as the app tag exists. Public push to mjiang-extras is a
 # separate job gated by the publish input so release-please can start makepkg
-# beside binaries and only open the pacman channel after crates.io succeeds.
+# beside binaries and only open the pacman channel after release evidence succeeds.
 on:
   workflow_call:
     inputs:

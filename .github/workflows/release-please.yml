@@ -238,9 +238,10 @@ jobs:
     with:
       candidate-sha: ${{ needs.release.outputs.candidate_sha }}
 
-  # crates.io versions cannot be overwritten. Keep GitHub releases as drafts
-  # until the exact validated SHA has published every selected crate. Public
-  # release publication happens only after crates succeed.
+  # Only the library crates go to crates.io. Versions there cannot be
+  # overwritten, so a library's GitHub release stays a draft until the exact
+  # validated SHA has published every selected crate. The app is built from the
+  # repository and does not wait for this job.
   #
   # crates.io Trusted Publishing reads the OIDC workflow_ref claim, which is
   # this top-level file. A called reusable workflow only appears in
@@ -248,7 +249,15 @@ jobs:
   # this job. Register release-please.yml (no environment) on each crate.
   publish-crates:
     needs: [release, sdk-release-evidence]
-    if: ${{ needs.release.outputs.releases_created == 'true' && needs.sdk-release-evidence.result == 'success' }}
+    # Skipped when only the app is released.
+    if: >-
+      needs.sdk-release-evidence.result == 'success' && (
+      needs.release.outputs.sdk_release_created == 'true' ||
+      needs.release.outputs.tools_release_created == 'true' ||
+      needs.release.outputs.providers_release_created == 'true' ||
+      needs.release.outputs.protocol_release_created == 'true' ||
+      needs.release.outputs.a2ui_release_created == 'true' ||
+      needs.release.outputs.browser_release_created == 'true')
     runs-on: ubuntu-latest
     # Job permissions replace the workflow permissions. contents: write stays
     # so this job can undraft GitHub releases after crates.io succeeds.
@@ -279,7 +288,6 @@ jobs:
           PUBLISH_PROTOCOL: ${{ needs.release.outputs.protocol_release_created }}
           PUBLISH_A2UI: ${{ needs.release.outputs.a2ui_release_created }}
           PUBLISH_BROWSER: ${{ needs.release.outputs.browser_release_created }}
-          PUBLISH_APP: ${{ needs.release.outputs.release_created }}
         run: |
           set -euo pipefail
           args=(--sha "$CANDIDATE_SHA")
@@ -300,9 +308,6 @@ jobs:
           fi
           if [[ "$PUBLISH_BROWSER" == "true" ]]; then
             args+=(--browser)
-          fi
-          if [[ "$PUBLISH_APP" == "true" ]]; then
-            args+=(--app)
           fi
           ./scripts/publish_workspace_crates.sh "${args[@]}"
       # A published release becomes Latest unless told otherwise. rho and its
@@ -345,8 +350,8 @@ jobs:
           BROWSER_TAG: ${{ needs.release.outputs.browser_tag_name }}
         run: gh release edit "$BROWSER_TAG" --draft=false --latest=false
 
-  # Binary assets upload to the draft app release. They do not need crates.io.
-  # Start beside publish-crates; publish-app-release still waits on both.
+  # Binary assets upload to the draft app release. They start beside the release
+  # evidence; publish-app-release waits on both.
   release-binaries:
     needs: release
     if: ${{ needs.release.outputs.release_created == 'true' }}
@@ -714,7 +719,7 @@ jobs:
           fi
 
   # Arch builds from the release tag tarball. Start makepkg beside binaries; keep
-  # the public mjiang-extras push gated on crates.io success (no draft channel).
+  # the public mjiang-extras push gated on release evidence (no draft channel).
   build-arch-package:
     needs: release
     if: ${{ needs.release.outputs.release_created == 'true' }}
@@ -724,8 +729,8 @@ jobs:
       publish: false
 
   publish-arch-package:
-    needs: [release, publish-crates, build-arch-package]
-    if: ${{ needs.release.outputs.release_created == 'true' && needs.publish-crates.result == 'success' && needs.build-arch-package.result == 'success' }}
+    needs: [release, sdk-release-evidence, build-arch-package]
+    if: ${{ needs.release.outputs.release_created == 'true' && needs.sdk-release-evidence.result == 'success' && needs.build-arch-package.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -752,7 +757,7 @@ jobs:
         run: bash scripts/publish_to_extras.sh packages/*.pkg.tar.zst
 
   # Fedora mirrors Arch: start rpmbuild beside binaries; keep the public
-  # mjiang-extras push gated on crates.io success (no draft channel).
+  # mjiang-extras push gated on release evidence (no draft channel).
   build-fedora-package:
     needs: release
     if: ${{ needs.release.outputs.release_created == 'true' }}
@@ -762,8 +767,8 @@ jobs:
       publish: false
 
   publish-fedora-package:
-    needs: [release, publish-crates, build-fedora-package]
-    if: ${{ needs.release.outputs.release_created == 'true' && needs.publish-crates.result == 'success' && needs.build-fedora-package.result == 'success' }}
+    needs: [release, sdk-release-evidence, build-fedora-package]
+    if: ${{ needs.release.outputs.release_created == 'true' && needs.sdk-release-evidence.result == 'success' && needs.build-fedora-package.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -790,8 +795,8 @@ jobs:
         run: bash scripts/publish_to_extras.sh packages/*.rpm
 
   publish-app-release:
-    needs: [release, publish-crates, release-binaries]
-    if: ${{ needs.release.outputs.release_created == 'true' && needs.publish-crates.result == 'success' && needs.release-binaries.result == 'success' }}
+    needs: [release, sdk-release-evidence, release-binaries]
+    if: ${{ needs.release.outputs.release_created == 'true' && needs.sdk-release-evidence.result == 'success' && needs.release-binaries.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish app release after all platform assets upload

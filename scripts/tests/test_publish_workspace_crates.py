@@ -15,7 +15,7 @@ from pathlib import Path
 from scripts import crate_publish_prep as prep
 
 ROOT = Path(__file__).resolve().parents[2]
-ALL = ("--sdk", "--protocol", "--a2ui", "--browser", "--app")
+ALL = ("--sdk", "--protocol", "--a2ui", "--browser", "--tools", "--providers")
 ORDER = (
     "rho-sdk",
     "rho-protocol",
@@ -23,7 +23,6 @@ ORDER = (
     "rho-browser",
     "rho-agent-tools",
     "rho-providers",
-    "rho-coding-agent",
 )
 
 # Stands in for cargo: the fake crates.io decides what it prints and returns.

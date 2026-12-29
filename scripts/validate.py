@@ -133,8 +133,8 @@ def full_plan() -> tuple[Step, ...]:
             ("bash", "scripts/check_docs_ui_demo.sh", "--check", "--reuse-build"),
         ),
         # Every other cargo step enables workspace dev-dependency features, so
-        # this is the only local check that rho compiles as `cargo install`
-        # and release builds see it.
+        # this is the only local check that rho compiles as release builds
+        # see it.
         Step(
             "Check rho without dev-dependency features",
             ("cargo", "check", "-p", "rho-coding-agent", "--bin", "rho", "--locked"),

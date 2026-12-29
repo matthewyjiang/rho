@@ -90,13 +90,18 @@ sudo dnf install rho-coding-agent
 
 The RPM is built on Fedora 44 and runs on Fedora 44 and newer. dnf checks the signatures on the package and the repository metadata. `rho update` recognizes the RPM and runs `sudo dnf upgrade --refresh rho-coding-agent` instead of overwriting `/usr/bin/rho` with the standalone installer, and `rho uninstall` prints `sudo dnf remove rho-coding-agent`.
 
-If your platform has no prebuilt binary, such as Intel macOS, install from crates.io with Cargo:
+### Build from source
+
+If your platform has no prebuilt binary, such as Intel macOS, build the latest release from source with Cargo:
 
 ```bash
-cargo install rho-coding-agent
+tag=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/matthewyjiang/rho/releases/latest)
+cargo install --git https://github.com/matthewyjiang/rho --tag "${tag##*/}" --locked rho-coding-agent
 ```
 
-On Linux, that needs `pkg-config` and OpenSSL's development files, such as `pkg-config libssl-dev` on Debian and Ubuntu or `openssl-devel` on Fedora. The prebuilt Rho doesn't need them.
+`rho update` then builds each new release the same way.
+
+That needs [Rust](https://rustup.rs) 1.92 or newer, and on Linux `pkg-config` and OpenSSL's development files, such as `pkg-config libssl-dev` on Debian and Ubuntu or `openssl-devel` on Fedora. The prebuilt Rho doesn't need them.
 
 Run Rho directly:
 
@@ -116,6 +121,24 @@ To switch an Intel Mac from an earlier standalone install to Cargo, delete the o
 rm ~/.local/bin/rho
 ```
 
+### Switch from Cargo
+
+Rho 3.38 is the last version on crates.io, so a Rho from `cargo install rho-coding-agent` gets no newer one there. `rho update` in Rho 3.38 and earlier doesn't know that: it installs 3.38 at most, and then changes nothing. Switch to the installer once, on Apple Silicon macOS and x86_64 Linux:
+
+```bash
+script=$(curl -fsSL https://matthewyjiang.github.io/rho/install.sh) && RHO_INSTALL_DIR=~/.local/bin sh -c "$script" && ~/.local/bin/rho --version && cargo uninstall rho-coding-agent
+```
+
+On Windows, run `rho daemon stop` once its work is done, then in PowerShell:
+
+```powershell
+irm https://matthewyjiang.github.io/rho/install.ps1 | iex; if ($?) { cargo uninstall rho-coding-agent }
+```
+
+Your settings, logins and sessions stay. A running daemon stays on the old Rho until you run `rho daemon restart`, which interrupts work in progress. If you turned on the [service](/daemon#service), run `rho daemon service on` first, because it still names Cargo's `rho`.
+
+On other platforms, [build the latest release](#build-from-source) over the old one. If mise installed `cargo:rho-coding-agent`, run `mise use -g 'github:matthewyjiang/rho[version_prefix=rho-coding-agent-v]'` and then `mise unuse -g cargo:rho-coding-agent`.
+
 ## The daemon and services
 
 Rho runs your sessions in a per-user [daemon](/daemon) that the first `rho` command starts. No install method adds a service or login item for it. The one optional service [keeps Rho running](/daemon#service). `rho daemon service on` installs it, as do setting up the bridge and pairing a device.
@@ -124,7 +147,7 @@ What an update does to a running daemon depends on how you installed Rho:
 
 | Install method | After `rho update` |
 | --- | --- |
-| `install.sh`, a release archive on macOS or Linux, `cargo install`, the Arch `PKGBUILD`, or the Fedora RPM | The daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. `rho update` reports the restart or what the daemon waits for. |
+| `install.sh`, a release archive on macOS or Linux, a build with Cargo, the Arch `PKGBUILD`, or the Fedora RPM | The daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. `rho update` reports the restart or what the daemon waits for. |
 | mise | `rho update` stops an idle daemon, and the next `rho` command starts the new one. If work is in progress, run `rho daemon restart` when it finishes. With the [service](/daemon#service) on, run `rho daemon service on` and then `rho daemon restart` from the new version. |
 | Scoop | `rho update` stops an idle daemon and prints the update command to run. An update through the daemon runs that command itself (see below). The daemon runs from a copy under `~/.rho/daemon/bin`, so `scoop update` works while it runs, and the next `rho` command replaces the old daemon once it is idle. Scoop still skips Rho while a `rho` session or other `rho` command runs, so close those first. Updating from 3.3.0 or earlier also needs `rho daemon stop` first, because those daemons run from Scoop's app directory. |
 | `install.ps1` or a release archive on Windows | `rho update` replaces `rho.exe` itself ([`rho update`](/automation-cli#rho-update)), and the daemon [restarts on the new binary](/daemon#upgrading-in-place) once no work would be cut short. Installing with `install.ps1` again still needs `rho daemon stop` first. |
