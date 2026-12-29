@@ -122,3 +122,29 @@ pub(crate) use imp::wait_for_exit;
 // Re-executing in place hands descriptors on only on Unix.
 #[cfg(unix)]
 pub(crate) use imp::{adopt, login_account, reap_exited_children, set_close_on_exec};
+
+/// The Windows component rules apply to suggested names on every machine.
+pub(crate) fn upload_component(name: &str) -> std::io::Result<()> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(*prefix)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    });
+    if name.is_empty()
+        || name.ends_with(['.', ' '])
+        || device
+        || name.chars().any(|c| c < ' ' || r#"\/:*?"<>|"#.contains(c))
+        || name.encode_utf16().count() > 255
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
