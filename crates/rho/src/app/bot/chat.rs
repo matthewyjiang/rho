@@ -133,6 +133,8 @@ struct Turn {
     /// them a message, nor shown a surface, nor been reminded that it didn't:
     /// silence after that is its answer.
     owed: bool,
+    /// Whether it sent its owner a message or showed them a surface.
+    told: bool,
     /// Whether its owner did nothing since the reminder on its way was due.
     reminding: bool,
     proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
@@ -254,13 +256,25 @@ impl ChatSession {
         if text.trim().is_empty() {
             return Err("There is no text to send.".to_owned());
         }
-        self.turn().owed = false;
+        self.tell();
         Ok(())
     }
 
     /// The `ui` tool showed a surface, which clients show as they do a message.
     pub(crate) fn showed_surface(&self) {
-        self.turn().owed = false;
+        self.tell();
+    }
+
+    fn tell(&self) {
+        let mut turn = self.turn();
+        turn.owed = false;
+        turn.told = true;
+    }
+
+    /// Whether the turn that ends told its owner anything. The next to end may
+    /// never have begun here, as one cancelled while it waited.
+    pub(crate) fn take_told(&self) -> bool {
+        std::mem::take(&mut self.turn().told)
     }
 
     /// Only the daemon running a direct prompt holds the turn open. Neither

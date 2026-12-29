@@ -9,9 +9,16 @@
 //! new turn clears both times, so a session at work is never Done and
 //! seeing it changes nothing: its turn's end, once it comes, is Done until
 //! a person sees it after.
+//! A turn of the bot's private chat that completed and told its person
+//! nothing ([`JobRegistry::told_nothing`]) is no news: its end counts as
+//! seen, and an earlier end that nobody saw stays unseen, with its own time,
+//! by which a client knows that it is no new one. One cancelled or cut short by
+//! the daemon's end counts as any other, until the next turn starts.
+//!
 //! Seeing a session that is not Done writes nothing, so a client may say
 //! so each time it shows the session, but for the first time after a push
-//! about its surfaces, which lets the next one go (`registry_waiting.rs`).
+//! about its surfaces, which lets the next one go (`registry_waiting.rs`), and
+//! while a turn runs after an end that nobody saw.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -34,7 +41,8 @@ fn removed_from(record: &JobRecord) -> Option<&Path> {
 }
 
 /// Moves a session job's seen state on by `event`, at `now_ms` (unix
-/// milliseconds): a turn that ends, however it ends, stamps its end, and
+/// milliseconds): a turn that ends, however it ends, stamps its end, unless
+/// it completed and told its person nothing (see the module docs), and
 /// one that starts or queues clears both times, since any seeing so far
 /// came before the end to come. Clearing the seeing too keeps a clock that
 /// steps back before that end from hiding its Done. A subagent's or
@@ -46,8 +54,27 @@ pub(super) fn turn_moved(record: &mut JobRecord, event: &JobEvent, now_ms: u64) 
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => return,
     }
     match event {
-        JobEvent::TurnEnded(_) => record.seen.turn_ended_at_ms = Some(now_ms),
-        JobEvent::TurnStarted | JobEvent::TurnQueued => record.seen = SessionSeen::default(),
+        // Nothing to come back to: what came before it is kept.
+        JobEvent::TurnEnded(TurnEnd::Interrupted | TurnEnd::Cancelled) if record.told_nothing => {
+            record.seen = SessionSeen::new(Some(now_ms), /*seen_at_ms*/ None);
+        }
+        JobEvent::TurnEnded(_) => {
+            let unseen = record.unseen_before_turn.take();
+            let (ended, seen) = match (std::mem::take(&mut record.told_nothing), unseen) {
+                (true, Some(earlier)) => (earlier, None),
+                (true, None) => (now_ms, Some(now_ms)),
+                (false, _) => (now_ms, None),
+            };
+            record.seen = SessionSeen::new(Some(ended), seen);
+        }
+        JobEvent::TurnStarted | JobEvent::TurnQueued => {
+            let told_nothing = std::mem::take(&mut record.told_nothing);
+            // A queued turn starts later, with nothing left to keep.
+            if record.seen.ended_unseen() && !told_nothing {
+                record.unseen_before_turn = record.seen.turn_ended_at_ms;
+            }
+            record.seen = SessionSeen::default();
+        }
         JobEvent::Admitted
         | JobEvent::SlotWanted
         | JobEvent::InputOpened
@@ -65,6 +92,14 @@ fn turns_of(record: &JobRecord) -> Option<&rho_sdk::SessionId> {
 }
 
 impl JobRegistry {
+    /// The turn under way of job `id`, which is about to end, told its person
+    /// nothing, and how it ends is no news to them either.
+    pub(in crate::app::daemon_host) fn told_nothing(&self, id: &JobId) {
+        if let Some(record) = self.lock().get_mut(id) {
+            record.told_nothing = true;
+        }
+    }
+
     /// Records that a person saw `session` now, on the latest job of its
     /// turns, when its last turn ended since they last did, and wakes the
     /// job list's followers. Answers what that job says after; `None` when
@@ -94,7 +129,8 @@ impl JobRegistry {
             // back since.
             record.seen.seen_at_ms = Some(now.max(ended));
         }
-        if ended.is_some() || came_back {
+        let saw_earlier = record.unseen_before_turn.take().is_some();
+        if ended.is_some() || came_back || saw_earlier {
             persist(&self.store, record);
             self.changed.notify_waiters();
         }

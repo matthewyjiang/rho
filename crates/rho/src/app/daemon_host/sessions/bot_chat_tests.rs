@@ -3,7 +3,7 @@ use rho_protocol::methods::SessionSteerQueried;
 use rho_sdk::{
     model::{ContentBlock, Message as ModelMessage, ModelIdentity, ModelRequest, ModelResponse},
     provider::{ModelProvider, ProviderFuture},
-    ProviderError, UserInput,
+    ProviderError, ProviderErrorKind, Retryability, UserInput,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -181,6 +181,8 @@ async fn an_unwritten_chat_is_saved_but_not_listed() {
 struct Silent {
     requests: AtomicUsize,
     may: Semaphore,
+    /// Whether its requests fail.
+    fails: AtomicBool,
 }
 
 impl ModelProvider for Silent {
@@ -193,6 +195,13 @@ impl ModelProvider for Silent {
             self.requests.fetch_add(1, Ordering::SeqCst);
             // Open from then on.
             drop(self.may.acquire().await.unwrap());
+            if self.fails.load(Ordering::SeqCst) {
+                return Err(ProviderError::new(
+                    ProviderErrorKind::Authentication,
+                    "no",
+                    Retryability::Permanent,
+                ));
+            }
             if let Some(ModelMessage::BoundaryInput(input)) = request.messages.last() {
                 if format!("{input:?}").contains(&format!("{REMINDER:?}")) {
                     return Err(ProviderError::empty_response("nothing"));
@@ -253,6 +262,65 @@ async fn act(sessions: &Sessions, session: &LoadedSession) {
     acted.await.unwrap();
 }
 
+/// A private chat whose model is [`Silent`].
+struct Chatting {
+    sessions: Arc<Sessions>,
+    session: Arc<LoadedSession>,
+    jobs: Arc<JobRegistry>,
+    bot: BotSession,
+    model: Arc<Silent>,
+    /// The server and the folders, which go as this is dropped.
+    _kept: (Fake, [TempDir; 2]),
+}
+
+impl Chatting {
+    async fn on() -> Self {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let fake = Fake::start().await;
+        let bots = fake.in_channel().await;
+        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+        let sessions = Sessions::with_bot(
+            jobs.clone(),
+            home.path(),
+            ScriptedForge::new(),
+            bots.clone(),
+        );
+        let model = Arc::new(Silent {
+            requests: AtomicUsize::new(0),
+            may: Semaphore::new(0),
+            fails: AtomicBool::new(false),
+        });
+        let parent = None;
+        let mut session = opened(&sessions, &root, Load::Waking, model.clone(), parent).await;
+        bots.set_chat(&session.id).unwrap();
+        let bot = bots.session_in(BotPlace::Chat, &session.id);
+        {
+            let mut engine = session.engine.lock().await;
+            let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
+            runtime.enable_host_prompt_for_tests(root.path());
+            runtime.answer_as_for_tests(bot.clone());
+            session.background.refresh(runtime);
+        }
+        session.bot = Some(bot.clone());
+        let session = insert(&sessions, session);
+        Self {
+            sessions,
+            session,
+            jobs,
+            bot,
+            model,
+            _kept: (fake, [root, home]),
+        }
+    }
+}
+
+/// Tells `session` that another session's turn ended, which starts a turn.
+fn notify(session: &LoadedSession) {
+    let inbox = session.peer_wake.inbox().unwrap();
+    let child = inbox.expect_for_tests("child");
+    child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
+}
+
 // Covers: the bot told at each end of a turn its owner had no part in that it
 // owes an answer, so that it writes to them all night; or not told so once the
 // owner started, joined or acted before the turn; and its silence after that
@@ -276,39 +344,16 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         (Prompt(owner), AnsweredThenOwnerSteers, 3),
         (Prompt(owner), OwnerActs, 3),
     ] {
-        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-        let fake = Fake::start().await;
-        let bots = fake.in_channel().await;
-        let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
-        let sessions = Sessions::with_bot(
-            jobs.clone(),
-            home.path(),
-            ScriptedForge::new(),
-            bots.clone(),
-        );
-        let model = Arc::new(Silent {
-            requests: AtomicUsize::new(0),
-            may: Semaphore::new(0),
-        });
-        let parent = None;
-        let mut session = opened(&sessions, &root, Load::Waking, model.clone(), parent).await;
-        bots.set_chat(&session.id).unwrap();
-        let bot = bots.session_in(BotPlace::Chat, &session.id);
-        {
-            let mut engine = session.engine.lock().await;
-            let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
-            runtime.enable_host_prompt_for_tests(root.path());
-            runtime.answer_as_for_tests(bot.clone());
-            session.background.refresh(runtime);
-        }
-        session.bot = Some(bot.clone());
-        let session = insert(&sessions, session);
+        let Chatting {
+            sessions,
+            session,
+            jobs,
+            bot,
+            model,
+            _kept,
+        } = Chatting::on().await;
         match starts {
-            Notice => {
-                let inbox = session.peer_wake.inbox().unwrap();
-                let child = inbox.expect_for_tests("child");
-                child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
-            }
+            Notice => notify(&session),
             OwnerActed => act(&sessions, &session).await,
             OwnerActedAsTurnEnded => {
                 let turn = TurnRecord::starting(/*key_digest*/ None);
@@ -353,4 +398,53 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
             "{starts:?}, {then:?}"
         );
     }
+}
+
+// Covers: a turn that told the owner nothing marked as news to them, a message
+// they have yet to see lost or told again as such a turn follows it, and a
+// turn that failed kept from them
+// Owner: daemon bot chat
+#[tokio::test]
+async fn a_silent_turn_leaves_the_unread_mark_as_it_was() {
+    let chatting = Chatting::on().await;
+    let (session, jobs) = (&chatting.session, &chatting.jobs);
+    let BotSession::Chat(chat) = &chatting.bot else {
+        unreachable!("the chat's place")
+    };
+    chatting.sessions.watch_idle_results(session);
+    let asked = || chatting.model.requests.load(Ordering::SeqCst);
+    let seen = || jobs.get(&session.job).unwrap().seen;
+    let at_rest = || session.turn().active.is_none();
+
+    notify(session);
+    until(|| asked() == 1, "no turn started").await;
+    chat.say("The build is done.").unwrap();
+    chatting.model.may.add_permits(1);
+    until(at_rest, "the turn didn't end").await;
+    let told = seen();
+    assert!(told.ended_unseen());
+
+    notify(session);
+    until(|| asked() == 2 && at_rest(), "no silent turn ran").await;
+    assert_eq!(seen(), told);
+
+    jobs.see(&session.id).unwrap();
+    notify(session);
+    until(|| asked() == 3 && at_rest(), "no silent turn ran").await;
+    assert!(seen().turn_ended_at_ms.is_some() && !seen().ended_unseen());
+
+    // One that a restart cuts short, and the one that goes on from it.
+    for end in [TurnEnd::Interrupted, TurnEnd::Completed] {
+        let turn = TurnRecord::starting(/*key_digest*/ None);
+        let started = jobs.start_turn(&session.job, turn, CallerContext::ROOT);
+        assert!(started.is_ok());
+        jobs.told_nothing(&session.job);
+        jobs.record(&session.job, JobEvent::TurnEnded(end)).unwrap();
+    }
+    assert!(!seen().ended_unseen());
+
+    chatting.model.fails.store(true, Ordering::SeqCst);
+    notify(session);
+    until(|| asked() == 4 && at_rest(), "no turn failed").await;
+    assert!(seen().ended_unseen());
 }

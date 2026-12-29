@@ -39,7 +39,7 @@ use std::{
     sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use rho_protocol::{RpcError, TurnOutcome};
+use rho_protocol::{AnswerStop, RpcError, TurnOutcome};
 use rho_sdk::{CancellationToken, SessionId};
 
 use super::{
@@ -675,6 +675,21 @@ impl LoadedSession {
             });
         let tells_a_session =
             self.peer_wake.reports_to().is_some() || !self.jobs.owed_of(&self.job).is_empty();
+        if let Some(crate::app::bot::BotSession::Chat(chat)) = &self.bot {
+            let told = chat.take_told();
+            // A failure, a refusal or a limit is news of its own.
+            let as_meant = match &outcome {
+                Some(TurnOutcome::Answered { stop, .. }) => {
+                    matches!(stop, AnswerStop::EndTurn | AnswerStop::Command)
+                }
+                Some(TurnOutcome::Cancelled) => true,
+                None => end == TurnEnd::Interrupted,
+                Some(_) => false,
+            };
+            if as_meant && !told {
+                self.jobs.told_nothing(&self.job);
+            }
+        }
         let record = || {
             let moved = self
                 .jobs

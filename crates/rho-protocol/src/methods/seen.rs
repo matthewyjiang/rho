@@ -39,14 +39,17 @@ pub struct SessionSeen {
     /// When the session's last turn ended, however it ended, the daemon's
     /// stop or death included. Absent while a turn is under way or queued,
     /// before the first turn ends, and when the turn ended under a daemon
-    /// that predates this.
+    /// that predates this. A turn of the bot's Rho chat that completed and
+    /// told its person nothing leaves the time of an earlier end they have yet
+    /// to see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_ended_at_ms: Option<u64>,
     /// When a person last saw the session after its last turn ended
     /// ([`SESSION_SEEN`]). Absent until one did, and again once the next
     /// turn starts or queues. Seeing a session that is not Done leaves
     /// this as it was: a turn under way when the person looks away is Done
-    /// once it ends.
+    /// once it ends. The end of a turn of the bot's Rho chat that completed
+    /// and told its person nothing counts as seen at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_at_ms: Option<u64>,
 }
