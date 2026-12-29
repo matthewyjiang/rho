@@ -239,7 +239,7 @@ impl App {
             }
         }
         self.prompt_history.flush();
-        let kept_as_draft = self.finish_drafts(terminal).await;
+        let kept_as_draft = self.finish_drafts().await;
         self.tasks.cancel_all().await;
         self.mcp_argument_completions.cancel();
         Ok(self.exit_report(kept_as_draft))
@@ -255,7 +255,6 @@ impl App {
         Box::pin(async move {
             let mut needs_redraw = self.apply_finished_tasks(terminal).await?;
             needs_redraw |= self.release_pending_held_turn(terminal).await?;
-            needs_redraw |= self.send_unread_steers(terminal).await?;
             if !first_frame {
                 needs_redraw |= self.start_startup_prompt(terminal).await?;
             }

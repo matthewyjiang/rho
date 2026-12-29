@@ -140,12 +140,9 @@ impl SdkEventAdapter {
                 self.bound_stream_call_ids.clear();
                 vec![ViewEvent::Update(ViewModelEvent::StepStarted(step))]
             }
-            RunEvent::SteeringApplied { ids } => {
-                vec![ViewEvent::Update(ViewModelEvent::SteeringApplied(ids))]
-            }
-            RunEvent::SteeringDelivered { id } => {
-                vec![ViewEvent::Update(ViewModelEvent::SteeringDelivered(id))]
-            }
+            // The delegated reporter tells of parent messages from the SDK's
+            // own events. What this makes has no message receipts.
+            RunEvent::SteeringApplied { .. } | RunEvent::SteeringDelivered { .. } => Vec::new(),
             RunEvent::AssistantTextDelta { text } => {
                 vec![ViewEvent::Update(ViewModelEvent::OutputDelta(text))]
             }

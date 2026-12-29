@@ -14,22 +14,18 @@ fn paste(start: usize, content: &str) -> DraftPaste {
     }
 }
 
-// Covers: steers come back above the message box as one text: each
+// Covers: messages come back above the message box as one text: each
 // paste marker and the cursor still sit where they did in their message, and
 // a `!` command below messages stays text instead of making them its command.
 // Owner: composer drafts
 #[test]
-fn unread_steers_join_the_draft_above_the_message_box() {
-    let steer = QueuedPrompt {
-        prompt: "é body".into(),
-        display_prompt: "é [1]".into(),
-        paste_segments: vec![PasteSegment {
-            start: 2,
-            marker_len: 3,
-            content: "body".into(),
-        }],
-        media: Vec::new(),
-    };
+fn messages_join_the_draft_above_the_message_box() {
+    let pastes = [PasteSegment {
+        start: 2,
+        marker_len: 3,
+        content: "body".into(),
+    }];
+    let sent = unsent("é [1]", &pastes, &[]);
     let message = Draft {
         message: DraftMessage {
             text: "ls [2]".into(),
@@ -41,9 +37,8 @@ fn unread_steers_join_the_draft_above_the_message_box() {
         attachments: Arc::default(),
     };
 
-    assert_eq!(with_unsent([], [], &message, &message), message);
     assert_eq!(
-        with_unsent([], [&steer], &message, &message).message,
+        stacked(sent, message).message,
         DraftMessage {
             text: "é [1]\n\n!ls [2]".into(),
             cursor: 10,
@@ -171,7 +166,8 @@ fn text_sent_after_the_file_failed_stays_gone() {
 }
 
 // Covers: a prompt that could not be sent, held while its session's MCP
-// servers connected, replaces the draft that came back meanwhile.
+// servers connected, replaces the draft that came back meanwhile, or the
+// attachments of the two come in another order than their texts.
 // Owner: composer drafts
 #[test]
 fn a_prompt_that_comes_back_joins_what_the_message_box_holds() {
@@ -193,7 +189,7 @@ fn a_prompt_that_comes_back_joins_what_the_message_box_holds() {
     assert_eq!(app.input_ui.text(), "sent\n\ntyped");
     assert_eq!(
         app.input_ui.attachments(),
-        ["a.txt", "b.txt"].map(|name| ComposerAttachment::Ready(document(name)))
+        ["b.txt", "a.txt"].map(|name| ComposerAttachment::Ready(document(name)))
     );
 }
 

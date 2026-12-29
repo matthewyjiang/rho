@@ -8,16 +8,15 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 
-use super::{assert_helpers::wait_for_composer, release_fixture, DEFAULT_SIZE, STARTUP, STREAM};
+use super::{release_fixture, DEFAULT_SIZE, STARTUP, STREAM};
 use crate::{
     harness::PtyHarness,
-    keys::Key,
     scenario::{Scenario, Step},
 };
 
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "steer_after_reset",
-    "A steer that applied while the TUI was stopped comes back in the message box, unsent",
+    "A steer the turn read while the TUI was stopped shows as read, once",
     DEFAULT_SIZE,
     &[
         Step::Phase("startup"),
@@ -39,14 +38,21 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
         Step::Phase("stopped"),
         Step::Custom(finish_the_turn_while_stopped),
         Step::Phase("back"),
-        Step::Custom(|harness| wait_for_composer(harness, STEER)),
-        Step::Phase("not_sent"),
-        Step::Key(Key::Ctrl('c')),
         Step::WaitText {
-            text: "input cleared",
+            text: STEER_REPLY,
             timeout: STREAM,
         },
-        // Had the steer been sent, its turn would come before this one.
+        Step::WaitTextGone {
+            text: "current run",
+            timeout: STREAM,
+        },
+        // Only an empty message box shows its hint.
+        Step::WaitText {
+            text: "Type a message",
+            timeout: STREAM,
+        },
+        Step::Phase("not_sent"),
+        // Had the steer been sent again, its turn would come before this one.
         Step::SubmitText("after the steer"),
         Step::WaitText {
             text: "fixture response: after the steer",

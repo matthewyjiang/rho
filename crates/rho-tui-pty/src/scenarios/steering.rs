@@ -9,7 +9,10 @@ use crate::{
     scenario::{Scenario, Step},
 };
 
-use super::{status_clicks::PNG_4X4, DEFAULT_SIZE, SETTLE, STARTUP, STREAM};
+use super::{
+    assert_helpers::wait_for_composer, status_clicks::PNG_4X4, DEFAULT_SIZE, SETTLE, STARTUP,
+    STREAM,
+};
 
 const STEER_IMAGE: &str = "steer-image.png";
 const STEER_NOTES: &str = "steer notes.txt";
@@ -324,10 +327,11 @@ const RETRACT_STEERING_DURING_TOOL_STEPS: &[Step] = &[
     },
     Step::Phase("retract"),
     Step::Key(Key::AltUp),
-    Step::WaitText {
-        text: "editing retracted steer",
+    Step::WaitTextGone {
+        text: "STEER",
         timeout: STREAM,
     },
+    Step::Custom(|harness| wait_for_composer(harness, "keep the public API unchanged")),
     Step::Key(Key::Ctrl('c')),
     Step::WaitText {
         text: "input cleared",

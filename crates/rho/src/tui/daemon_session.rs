@@ -19,8 +19,7 @@
 //! live events. Once the replay is over, the job state the attach answered
 //! with says whether a turn runs, and the input requests still open show.
 //!
-//! The TUI prompts, cancels, steers, and withdraws steers through it
-//! (`daemon_turn`), and answers and holds input requests (`daemon_answers`);
+//! The TUI prompts and cancels through it (`daemon_turn`), and answers and holds input requests (`daemon_answers`);
 //! configures options through a background request queue. Once connected,
 //! it registers the `tui` client's settings and reads the daemon's
 //! (`daemon_settings`), whose changes then arrive with the session's views;
@@ -609,7 +608,6 @@ impl DaemonSession {
                     return;
                 }
                 Some(Routed::Detached(DetachReason::Restarting)) => {
-                    views.push(DaemonView::DeliveredSteersSaved);
                     views.push(DaemonView::Status(RECONNECTING.into()));
                     // Its connection closes next, and a read that fails
                     // counts as loaded: the reattach reads them again.
@@ -642,9 +640,6 @@ impl DaemonSession {
                 Some(Routed::Detached(reason)) => {
                     // Nothing of a deleted session is left to resume.
                     attachment.keeps_file &= reason != DetachReason::Deleted;
-                    if reason == DetachReason::DaemonStopping {
-                        views.push(DaemonView::DeliveredSteersSaved);
-                    }
                     views.extend(self.unfollow(EndedLink::detached(reason)));
                     return;
                 }
@@ -665,8 +660,7 @@ impl DaemonSession {
 
     /// The connection this session is attached on. A new connection
     /// would not carry the attachment, so what is sent on it would run
-    /// unseen: a turn, or a steer the TUI then also puts back
-    /// in the message box once it reads the connection's loss.
+    /// unseen.
     fn live_link(&self) -> anyhow::Result<Arc<Link>> {
         if let Some(why) = self.why_ended() {
             anyhow::bail!(why);

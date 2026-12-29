@@ -79,9 +79,10 @@ fn a_session_on_another_runtime_says_what_it_cannot_do() {
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
 }
 
-// Covers: the list of sessions answers a message a running Claude Code turn
-// can't take with the daemon's reason, without the protocol's method or code,
-// and keeps the text; a rename, which any session takes, still works.
+// Covers: the list of sessions answers a command of the agent's, which can't
+// wait behind its running turn, with the daemon's reason, without the
+// protocol's method or code, and keeps the text; a rename, which any session
+// takes, still works.
 // Owner: the list of sessions, for a session on another runtime.
 #[test]
 fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
@@ -90,7 +91,7 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     let fake = FAKE_CLAUDE.install_script(
         &home.path().join("fake-claude"),
         &binary,
-        "session_restart_sent.json",
+        "session_commands_held.json",
     );
     let path = acp_e2e::path_with_fake(&fake.bin_dir);
     let session = start_claude_session(&home, &binary, &path, "hello claude");
@@ -103,7 +104,8 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
         .with_arg("--resume")
         .with_arg(session);
     let mut tui = PtyHarness::spawn_named(&plan, "session_engine_list").unwrap();
-    tui.wait_for_text("rho-claude-restart-first", WAIT).unwrap();
+    tui.wait_for_text("rho-claude-commands-first", WAIT)
+        .unwrap();
     // The turn hangs until it is stopped.
     tui.submit_text("hold on").unwrap();
     tui.inject_key(&Key::Ctrl('t')).unwrap();
@@ -112,15 +114,15 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.wait_for_text("s stop", WAIT).unwrap();
     tui.type_text("m").unwrap();
     tui.wait_for_text("Enter send", WAIT).unwrap();
-    tui.submit_text("one more thing").unwrap();
-    tui.wait_for_text("Claude Code takes a message mid-turn only", WAIT)
+    tui.submit_text("/compact please").unwrap();
+    tui.wait_for_text("already has a turn in progress", WAIT)
         .unwrap();
     let screen = tui.screen().contents();
     for protocol in ["rho/session", "(code"] {
         assert!(!screen.contains(protocol), "{protocol} shows:\n{screen}");
     }
     tui.type_text("m").unwrap();
-    tui.wait_for_text("one more thing", WAIT).unwrap();
+    tui.wait_for_text("/compact please", WAIT).unwrap();
     tui.inject_key(&Key::Esc).unwrap();
     tui.wait_for_text("r rename", WAIT).unwrap();
     tui.type_text("r").unwrap();
@@ -141,8 +143,8 @@ fn the_list_says_what_a_session_on_another_runtime_cannot_do() {
     tui.wait_for_text("Esc close", WAIT).unwrap();
     tui.inject_key(&Key::Esc).unwrap();
     // The closed list leaves what was not sent in the message box.
-    tui.wait_for_text("> one more thing", WAIT).unwrap();
-    clear_composer(&mut tui, "one more thing");
+    tui.wait_for_text("> /compact please", WAIT).unwrap();
+    clear_composer(&mut tui, "/compact please");
     assert_eq!(tui.quit_with_exit_command().unwrap(), 0);
 }
 

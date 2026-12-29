@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 use super::{follow::Follow, DaemonSession, Following, LOST, NOT_OPENED};
 use crate::{
     app::daemon_client::Link,
-    tui::{daemon_failure::DaemonFailure, persistent_command::PromptMode},
+    tui::{daemon_failure::DaemonFailure, during_turn::Delivery, persistent_command::PromptMode},
 };
 
 /// Why a prompt was not sent, as far as this terminal knows.
@@ -48,7 +48,8 @@ impl DaemonSession {
         persistent: PromptMode,
     ) -> Result<(), PromptNotSent> {
         let pinned = self.ready_for_prompt(persistent).await?;
-        self.send_prompt(content, author, pinned).await
+        self.send_prompt(content, author, Delivery::AfterTurn, pinned)
+            .await
     }
 
     /// Waits until a prompt may be sent; returns the connection it has to go
@@ -91,17 +92,24 @@ impl DaemonSession {
         Ok(pinned)
     }
 
-    /// Sends `content` for the session's next turn: it waits in the daemon
-    /// while one is under way, and starts one at once if that just ended.
+    /// Sends `content` for the turn under way or the one after it, as
+    /// `delivery` says: it waits in the daemon until then, and starts a turn
+    /// at once if that just ended.
     /// Otherwise as [`Self::prompt`], but the session's persistent reasoning
     /// is whatever it is once the message runs.
     pub(in crate::tui) async fn queue_message(
         &mut self,
         content: Vec<ContentBlock>,
+        delivery: Delivery,
     ) -> Result<(), PromptNotSent> {
         self.catch_up().await;
-        self.send_prompt(content, PromptAuthor::Person, /*pinned*/ None)
-            .await
+        self.send_prompt(
+            content,
+            PromptAuthor::Person,
+            delivery,
+            /*pinned*/ None,
+        )
+        .await
     }
 
     /// Attaches again first after a restart the TUI has not caught up with
@@ -118,6 +126,7 @@ impl DaemonSession {
         &mut self,
         content: Vec<ContentBlock>,
         author: PromptAuthor,
+        delivery: Delivery,
         pinned: Option<Arc<Link>>,
     ) -> Result<(), PromptNotSent> {
         self.live_link()?;
@@ -130,7 +139,7 @@ impl DaemonSession {
             .requests
             .as_ref()
             .expect("attached session has requests")
-            .prompt(content, author, key.clone(), pinned)?;
+            .prompt(content, author, delivery, key.clone(), pinned)?;
         if let Err(error) = self.await_answer(answer).await {
             let may_have_it = author == PromptAuthor::Person && may_have_saved(&error);
             return Err(PromptNotSent {

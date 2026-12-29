@@ -1,23 +1,15 @@
 //! Requests about the turn the followed session runs: cancelling it,
-//! steering it, and answering and holding its input requests. Only an
+//! and answering and holding its input requests. Only an
 //! opened session has a turn, so before the first prompt they ask nothing.
 
 use rho_protocol::{
-    methods::{
-        SessionAnswer, SessionCancelQueried, SessionHold, SessionSteerQueried,
-        SessionSurfaceAction, SessionUnsteer,
-    },
+    methods::{SessionAnswer, SessionCancelQueried, SessionHold, SessionSurfaceAction},
     ErrorCode, InputAnswer, InputRequestId, SessionAnswerParams, SessionCancelParams,
-    SessionCancelQuery, SessionHoldParams, SessionSteerParams, SessionSteerQuery,
-    SessionSurfaceActionParams, SessionUnsteerParams, SteerId, TurnId, UnsteerOutcome,
+    SessionCancelQuery, SessionHoldParams, SessionSurfaceActionParams, TurnId,
 };
-use rho_sdk::SteeringId;
 
 use super::{DaemonSession, Following, LOST};
-use crate::tui::{
-    daemon_events::DaemonView, daemon_failure::DaemonFailure, daemon_inputs::AnswerRefusal,
-    daemon_prompt::steer_parts, ChatMedia,
-};
+use crate::tui::{daemon_events::DaemonView, daemon_inputs::AnswerRefusal};
 
 impl DaemonSession {
     /// Asks the turn under way, as last shown, to stop: never the next one,
@@ -51,50 +43,6 @@ impl DaemonSession {
     pub(in crate::tui) fn forget_stop(&mut self) {
         if let Following::Attached(attachment) = &mut self.following {
             attachment.events.shown_turn.forget_stop();
-        }
-    }
-
-    /// Hands `text` and `media` to the running turn's next model request;
-    /// returns the steer's id, which its user message carries once it
-    /// applies. A daemon that would drop images refuses it here instead.
-    pub(in crate::tui) async fn steer(
-        &self,
-        text: String,
-        media: &[ChatMedia],
-    ) -> anyhow::Result<SteeringId> {
-        let session = self.opened_id()?;
-        let link = self.live_link()?;
-        let (text, attachments) = steer_parts(text, media);
-        if !attachments.is_empty() && !link.steers_attachments() {
-            anyhow::bail!("this rho daemon steers with text alone");
-        }
-        let mut query = SessionSteerQuery::new(SessionSteerParams { session, text }, attachments);
-        // Not the next turn, which a queued message may have started already.
-        if let Some(turn) = self.shown_turn().filter(|_| link.guards_steers()) {
-            query = query.with_expected_turn(turn);
-        }
-        let steered = link.ask::<SessionSteerQueried>(&query).await;
-        let id = match steered {
-            Ok(response) => response.id,
-            Err(error) => return Err(steer_refused(error)),
-        };
-        SteeringId::from_string(id.as_str())
-            .map_err(|_| anyhow::anyhow!("the rho daemon answered with an empty steer id"))
-    }
-
-    /// Withdraws steer `id` unless the turn already took it.
-    pub(in crate::tui) async fn unsteer(&self, id: &SteeringId) -> anyhow::Result<UnsteerOutcome> {
-        let session = self.opened_id()?;
-        let withdrawn = self
-            .live_link()?
-            .ask::<SessionUnsteer>(&SessionUnsteerParams {
-                session,
-                id: SteerId::new(id.as_str()),
-            })
-            .await;
-        match withdrawn {
-            Ok(response) => Ok(response.outcome),
-            Err(error) => Err(steer_refused(error)),
         }
     }
 
@@ -191,14 +139,5 @@ impl DaemonSession {
             return false;
         }
         true
-    }
-}
-
-/// Why a steer, or its withdrawal, was refused, as the TUI says it.
-fn steer_refused(error: DaemonFailure) -> anyhow::Error {
-    if error.error_code() == Some(ErrorCode::NotSteerable) {
-        anyhow::anyhow!("no model request is taking input")
-    } else {
-        error.into()
     }
 }

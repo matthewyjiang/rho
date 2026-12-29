@@ -16,7 +16,7 @@ use super::{
     composer_buffer::ComposerEditKey,
     daemon_gate::SentText,
     keybindings::RunningKey,
-    App, ComposerMode, InputSubmissionMode, QueuedPrompt, StreamControl,
+    App, ComposerMode, InputSubmissionMode, StreamControl, TurnPrompt,
 };
 
 /// What Esc does in the live TUI.
@@ -278,19 +278,9 @@ impl App {
         // Now rather than once the turn reads it: a crash may come first, and
         // Up should still bring the text back.
         self.push_input_history(&prompt);
-        let prompt = QueuedPrompt {
-            prompt,
-            display_prompt,
-            paste_segments,
-            media,
-        };
-        match delivery {
-            Delivery::Steer => {
-                self.queue_steering_prompt(prompt);
-                Ok(())
-            }
-            Delivery::AfterTurn => self.queue_prompt(prompt, terminal).await,
-        }
+        let prompt = TurnPrompt::standard(prompt, display_prompt);
+        self.queue_prompt(prompt, media, paste_segments, delivery, terminal)
+            .await
     }
 
     /// Says that the daemon's command `/name` in the composer is not sent
@@ -313,16 +303,6 @@ impl App {
             .as_ref()
             .filter(|unsent| self.daemon_turn_runs() && unsent.text == self.expanded_input())
             .map(|unsent| unsent.notice.as_str())
-    }
-
-    fn queue_steering_prompt(&mut self, prompt: QueuedPrompt) {
-        self.clear_submitted_input();
-        self.pending.steering_prompts_mut().push_back(prompt);
-        self.select_pending_recall_target();
-        self.set_status(format!(
-            "queued steer {} for after the current assistant turn",
-            self.pending.steering_prompts().len()
-        ));
     }
 
     /// Says why `invocation` cannot run while a turn does; false when it can.

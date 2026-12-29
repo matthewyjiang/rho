@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 use anyhow::{ensure, Result};
 
 use super::{
-    config, daemon_queue::queue, daemon_resume::write_daemon_config,
-    fixture_release::release_fixture, DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
+    config,
+    daemon_queue::{ensure_answers, queue},
+    daemon_resume::write_daemon_config,
+    fixture_release::release_fixture,
+    DEFAULT_SIZE, SETTLE, STARTUP, STREAM,
 };
 use crate::{
     artifacts::ArtifactWriter,
@@ -84,8 +87,8 @@ pub(super) fn kill_once_saved(
 
 // Covers: `/new`, its key, `/resume` and the list of sessions leave a session
 // whose turn runs; a message queued there runs meanwhile, also after a quit;
-// one the turn has not read comes back in the message box and is not sent as
-// well, while one the model took is sent and does not come back; a draft comes
+// so does one the turn has not read, and one the model took does not run
+// again, and neither comes back in the message box as well; a draft comes
 // back after the TUI is killed, a new session's in its folder and a saved
 // one's in that session alone; and leaving with a message unsent in the list
 // says so.
@@ -125,7 +128,6 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         harness.wait_for_text("pending input", SETTLE)?;
         queue(&mut harness, 1, "hello queued")?;
         harness.submit_text("/new")?;
-        harness.wait_for_text("1 unsent message kept as draft", SETTLE)?;
         harness.wait_for_text_gone("reply waiting for release", SETTLE)?;
         harness.wait_for_text_gone("hello queued", SETTLE)?;
         harness.submit_text("hello elsewhere")?;
@@ -136,9 +138,8 @@ pub(super) fn run(runner: &ScenarioRunner) -> Result<ScenarioOutcome> {
         release_fixture(&mut harness, RELEASE_REPLY)?;
         harness.submit_text(&format!("/resume {first}"))?;
         harness.wait_for_text("fixture response: hello queued", STREAM)?;
-        harness.wait_for_text("hello unread", SETTLE)?;
-        harness.inject_key(&Key::Ctrl('c'))?;
-        harness.wait_for_text_gone("hello unread", SETTLE)?;
+        harness.wait_for_text("Type a message", SETTLE)?;
+        ensure_answers(&harness, &["hello unread", "hello queued"])?;
 
         harness.set_phase("leave_with_a_message_the_model_took");
         harness.submit_text("fixture mid-turn steer")?;

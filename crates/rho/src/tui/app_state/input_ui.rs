@@ -382,6 +382,12 @@ impl InputUi {
         self.bump_attachments();
     }
 
+    /// Moves the first `count` attachments behind the others.
+    pub(in crate::tui) fn move_first_attachments_last(&mut self, count: usize) {
+        self.attachments.rotate_left(count);
+        self.bump_attachments();
+    }
+
     /// Remove the attachment at `index`. Callers go through
     /// `App::remove_composer_attachment`, which also cancels pending work.
     pub(in crate::tui) fn remove_attachment(&mut self, index: usize) -> Option<ComposerAttachment> {

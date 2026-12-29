@@ -17,8 +17,6 @@ use super::compaction::{compaction_call_id, running_card, CompactionUiOutcome};
 pub(crate) enum ViewModelEvent {
     RunStarted,
     StepStarted(usize),
-    SteeringApplied(Vec<rho_sdk::SteeringId>),
-    SteeringDelivered(rho_sdk::SteeringId),
     ToolStarted {
         call_id: rho_sdk::ToolCallId,
         card: ToolCard,

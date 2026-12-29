@@ -22,9 +22,8 @@ use super::{
     drafts,
     during_turn::RunningTerminalError,
     message_queue::RESTART_TO_QUEUE,
-    pending_input::AcceptedSteering,
-    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, QueuedPrompt,
-    StreamControl, TurnPrompt,
+    App, ChatMedia, DefaultTerminal, Entry, FrameScheduler, PasteSegment, StreamControl,
+    TurnPrompt,
 };
 
 impl App {
@@ -247,8 +246,6 @@ impl App {
         &mut self,
         terminal: &mut DefaultTerminal,
     ) -> anyhow::Result<()> {
-        // A message that waited for the command list may be a steer by now.
-        self.send_daemon_pending_input(terminal).await?;
         let mut frame_scheduler = FrameScheduler::new(Instant::now());
         self.draw_running_frame(terminal, &mut frame_scheduler)?;
         while self.daemon_turn_runs() && !self.should_quit {
@@ -257,11 +254,7 @@ impl App {
             needs_redraw |= self.reconcile_overlays().await?;
             needs_redraw |= self.poll_surface_pictures();
             needs_redraw |= self.finish_completed_inline_shells().await?;
-            if self.poll_command_refresh(terminal).await? {
-                // It may have submitted what waited for it.
-                self.send_daemon_pending_input(terminal).await?;
-                needs_redraw = true;
-            }
+            needs_redraw |= self.poll_command_refresh(terminal).await?;
             if needs_redraw {
                 self.draw_running_frame(terminal, &mut frame_scheduler)?;
             }
@@ -294,14 +287,12 @@ impl App {
                         }
                         Err(RunningTerminalError::Terminal(error)) => return Err(error),
                     }
-                    self.send_daemon_pending_input(terminal).await?;
+                    self.carry_out_pending_input_action().await;
                     self.pending_input_changed();
                     self.draw_running_frame(terminal, &mut frame_scheduler)?;
                 }
                 views = self.info.session.daemon.next_views() => {
                     self.show_daemon_views(views, terminal).await?;
-                    // The next message's turn may follow at once.
-                    self.send_unread_steers(terminal).await?;
                     if frame_scheduler.request_background_frame(Instant::now()) {
                         self.draw_running_frame(terminal, &mut frame_scheduler)?;
                     }
@@ -341,67 +332,5 @@ impl App {
                 "could not cancel the turn: {error:#}"
             )));
         }
-    }
-
-    /// Sends what the pending panel asked for since, then the steers. One the
-    /// daemon refuses, as once its turn ended, goes as a message instead, with
-    /// every one after it.
-    async fn send_daemon_pending_input(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-    ) -> anyhow::Result<()> {
-        self.carry_out_pending_input_action().await;
-        while let Some(prompt) = self.pending.steering_prompts_mut().pop_front() {
-            let daemon = &self.info.session.daemon;
-            match daemon.steer(prompt.prompt.clone(), &prompt.media).await {
-                Ok(id) => {
-                    let steer = AcceptedSteering {
-                        id,
-                        prompt,
-                        delivered: false,
-                        in_doubt: false,
-                    };
-                    self.pending.accepted_steering_mut().push_back(steer);
-                    self.select_pending_recall_target();
-                }
-                Err(error) => {
-                    let unsent: Vec<_> = std::iter::once(prompt)
-                        .chain(self.pending.steering_prompts_mut().drain(..))
-                        .collect();
-                    self.select_pending_recall_target();
-                    self.notify_status(format!("sent as a message instead: {error:#}"));
-                    self.send_messages(unsent, terminal).await?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Withdraws the steer `id`, for `edit_prompt` to go back in the message
-    /// box if there is one.
-    pub(super) async fn withdraw_steer(
-        &mut self,
-        id: rho_sdk::SteeringId,
-        edit_prompt: Option<QueuedPrompt>,
-    ) {
-        let retraction = match self.info.session.daemon.unsteer(&id).await {
-            Ok(outcome) => steering_retraction(outcome),
-            Err(error) => Err(format!("{error:#}")),
-        };
-        self.finish_steering_retraction(id, edit_prompt, retraction);
-    }
-}
-
-/// What withdrawing a steer did, as the pending panel shows it.
-fn steering_retraction(
-    outcome: rho_protocol::UnsteerOutcome,
-) -> Result<rho_sdk::SteeringRetraction, String> {
-    match outcome {
-        rho_protocol::UnsteerOutcome::Withdrawn => Ok(rho_sdk::SteeringRetraction::Retracted),
-        rho_protocol::UnsteerOutcome::Delivered => Ok(rho_sdk::SteeringRetraction::Delivered),
-        rho_protocol::UnsteerOutcome::Applied => Ok(rho_sdk::SteeringRetraction::AlreadyApplied),
-        rho_protocol::UnsteerOutcome::NotFound => Ok(rho_sdk::SteeringRetraction::NotFound),
-        // `Unknown`, or an outcome a newer daemon sends.
-        _ => Err("the rho daemon answered with an outcome this client does not know".into()),
     }
 }

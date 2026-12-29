@@ -1,5 +1,6 @@
 //! Taking a message out of the session's queue and into the message box: the
-//! one the person picks, and the first once they stopped a turn.
+//! one the person picks, and, once they stopped a turn, those it did not read,
+//! else the first.
 //!
 //! No crash on either side may lose the text or run it twice. So it goes into
 //! the message box and its saved draft first, with the turn that names it in
@@ -10,7 +11,7 @@
 //!
 //! [`DaemonCopies::taken`]: crate::drafts::DaemonCopies::taken
 
-use rho_protocol::{ContentBlock, QueueRemoval, TurnId};
+use rho_protocol::{ContentBlock, QueueRemoval, QueuedMessage, TurnId};
 use rho_providers::model::ImageContent;
 
 use super::{
@@ -82,30 +83,46 @@ impl App {
         }
     }
 
-    /// Once this terminal stopped the turn, moves the first message that waits
-    /// into the message box, if that is empty and the person wrote it. One
-    /// that stays in the list, or that another client took, says enough there.
+    /// Once this terminal stopped the turn, moves what the person sent for it
+    /// and it did not read into the message box, above what that holds. With
+    /// none of those, the first message that waits goes there, if the box is
+    /// empty and the person wrote it. One that stays in the list, or that
+    /// another client took, says enough there.
     pub(super) async fn take_back_after_stop(&mut self) {
         let queue = self.pending.queue();
-        let first = queue.messages.first().filter(|_| queue.held);
-        let Some(first) = first.filter(|message| message.from.is_none()) else {
-            return;
-        };
-        let turn = first.turn.clone();
-        let box_is_free = matches!(self.input_ui.composer(), ComposerMode::Input)
-            && !self.input_ui.has_pending_draft()
-            && self.held_turns.is_empty()
-            && self.drafts.aside.is_none();
-        if !box_is_free {
+        let has_room = matches!(self.input_ui.composer(), ComposerMode::Input)
+            && !self.input_ui.has_pending_attachments();
+        if !queue.held || !has_room {
             return;
         }
-        let content = self.info.session.daemon.read_queued(&turn).await;
-        if let Some(draft) = content.ok().and_then(draft_of) {
-            let taken = self.take_back(&turn, draft).await;
-            if let Err(why @ (NotTaken::NotSaved | NotTaken::Started)) = taken {
-                self.notify_status(why.notice());
+        let written = |message: &&QueuedMessage| message.from.is_none();
+        let steers = queue.messages.iter().filter(|message| message.steer);
+        let mut turns: Vec<_> = steers
+            .filter(written)
+            .map(|message| message.turn.clone())
+            .collect();
+        if turns.is_empty() && self.message_box_is_free() {
+            let first = queue.messages.first().filter(written);
+            turns.extend(first.map(|message| message.turn.clone()));
+        }
+        // Each goes above those taken back before it.
+        for turn in turns.iter().rev() {
+            let Ok(content) = self.info.session.daemon.read_queued(turn).await else {
+                continue;
+            };
+            if let Some(draft) = draft_of(content) {
+                let taken = self.take_back(turn, draft).await;
+                if let Err(why @ (NotTaken::NotSaved | NotTaken::Started)) = taken {
+                    self.notify_status(why.notice());
+                }
             }
         }
+    }
+
+    fn message_box_is_free(&self) -> bool {
+        !self.input_ui.has_pending_draft()
+            && self.held_turns.is_empty()
+            && self.drafts.aside.is_none()
     }
 
     /// Puts `draft`, the message that waits as `turn`, in the message box, and
@@ -114,6 +131,7 @@ impl App {
     /// box is what went in.
     async fn take_back(&mut self, turn: &TurnId, mut draft: Draft) -> Result<(), NotTaken> {
         let before = self.message_box();
+        let was_empty = before.is_empty();
         draft.message.copies.taken = vec![turn.clone()];
         self.show_draft(draft);
         if !self.save_draft_now() {
@@ -129,7 +147,8 @@ impl App {
             Err(why) => why,
         };
         self.replace_message_box(before);
-        if matches!(why, NotTaken::NotQueued) {
+        // What the box still holds is for this TUI to save.
+        if was_empty && matches!(why, NotTaken::NotQueued) {
             self.leave_draft_file_alone();
         }
         Err(why)

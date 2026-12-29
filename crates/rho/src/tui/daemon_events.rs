@@ -34,7 +34,7 @@ use rho_protocol::{
     MessageOrigin, Replay, SessionEvent, SessionId, SessionQueue, SteerId, ToolCallUpdate,
     ToolContent, ToolKind, TurnId, TurnOutcome,
 };
-use rho_sdk::{SteeringId, ToolCallId};
+use rho_sdk::ToolCallId;
 
 mod open_cards;
 mod shown_turn;
@@ -270,17 +270,12 @@ pub(super) enum DaemonView {
     },
     /// Whether a turn runs, as the job's state says.
     Turn(TurnState),
-    /// The steer the TUI sent with this id applied: the user row that
-    /// follows shows it.
-    SteerApplied(SteeringId),
-    /// The provider took the steer mid-request; it can no longer be
-    /// withdrawn.
-    SteerDelivered(SteeringId),
-    /// The daemon stops or restarts: it saves the steers the model took as
-    /// their turn ends, and tells nobody by then.
-    DeliveredSteersSaved,
-    /// The TUI fell so far behind that a reset skips events it never saw.
-    EventsSkipped,
+    /// The turn read the message the queue lists as this turn: the user row
+    /// that follows shows it.
+    SteerApplied(TurnId),
+    /// The provider took that message mid-request; it can no longer be taken
+    /// back.
+    SteerDelivered(TurnId),
     /// An input request to put to the person: opened live, or still open
     /// when the replay ended.
     InputOpened(Box<InputRequest>),
@@ -587,12 +582,7 @@ impl DaemonEvents {
                 self.end_messages();
                 // A replay cut short of the turn's end still ends it here.
                 let mut views: Vec<_> = self.compact_turn_over().into_iter().collect();
-                views.extend(
-                    steer
-                        .as_ref()
-                        .and_then(steering_id)
-                        .map(DaemonView::SteerApplied),
-                );
+                views.extend(steer.as_ref().map(kept_as).map(DaemonView::SteerApplied));
                 let text = user_text(&content);
                 if steer.is_none() {
                     self.compactions.prompted(&text);
@@ -605,10 +595,9 @@ impl DaemonEvents {
                 }
                 views
             }
-            SessionEvent::SteeringDelivered { id } => steering_id(&id)
-                .map(DaemonView::SteerDelivered)
-                .into_iter()
-                .collect(),
+            SessionEvent::SteeringDelivered { id } => {
+                vec![DaemonView::SteerDelivered(kept_as(&id))]
+            }
             SessionEvent::AgentMessageChunk { message, text } => {
                 vec![self.text(StreamKind::Assistant, message, text)]
             }
@@ -978,13 +967,9 @@ impl DaemonEvents {
     }
 }
 
-/// A steer's id as the TUI's pending panel keys it.
-fn steering_id(id: &SteerId) -> Option<SteeringId> {
-    let id = SteeringId::from_string(id.as_str());
-    if id.is_err() {
-        tracing::debug!("skipping a daemon steer without an id");
-    }
-    id.ok()
+/// The turn the queue lists steer `id` as, if it is one the queue kept.
+fn kept_as(id: &SteerId) -> TurnId {
+    TurnId::new(id.as_str())
 }
 
 /// Says the session's live title changed.

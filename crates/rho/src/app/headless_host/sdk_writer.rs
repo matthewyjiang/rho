@@ -151,9 +151,6 @@ fn attachment_update(
         ViewModelEvent::ToolDetached { .. } => None,
         ViewModelEvent::RunStarted => None,
         ViewModelEvent::StepStarted(_) => Some(AttachmentEvent::StepStarted),
-        // The delegated reporter correlates parent bodies with SteeringApplied
-        // before projecting SDK events. This adapter has no message receipts.
-        ViewModelEvent::SteeringApplied(_) | ViewModelEvent::SteeringDelivered(_) => None,
         ViewModelEvent::ProviderStreamReset(_) => {
             adapter.clear_attachment_preview_keys();
             Some(AttachmentEvent::ProviderStreamReset)

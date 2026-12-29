@@ -300,7 +300,6 @@ mod tool_search;
 mod tree_actions;
 mod triggers_view;
 mod turn_prompt;
-mod unread_steers;
 mod usage_cost;
 mod view;
 mod view_composer;

@@ -9,7 +9,7 @@ use rho_protocol::{
     RetryReason, Selection, SessionEvent, SessionId, SteerId, ToolCallId as WireCallId,
     ToolCallUpdate, ToolKind, ToolStatus, TurnError, TurnErrorKind, TurnId, TurnOutcome,
 };
-use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, SteeringId, ToolCallId};
+use rho_sdk::{ProviderErrorKind, ProviderStreamResetReason, ToolCallId};
 
 use super::{DaemonEvents, DaemonView, Rest, TurnState};
 use crate::tui::{
@@ -528,8 +528,8 @@ fn rested(rest: Rest, end: Option<TurnEnd>) -> DaemonView {
     DaemonView::Turn(TurnState::Resting(rest, end))
 }
 
-fn steer() -> SteeringId {
-    SteeringId::from_string("s1").unwrap()
+fn steer() -> TurnId {
+    TurnId::new("s1")
 }
 
 fn read_card(status: ToolCardStatus) -> ToolCard {

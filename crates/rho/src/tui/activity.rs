@@ -235,8 +235,6 @@ impl ActivityPhase {
             ViewModelEvent::OutputDelta(_) => Some(Self::Responding),
             ViewModelEvent::ReasoningDelta(_) => Some(Self::Thinking),
             ViewModelEvent::LiveOutputText(_)
-            | ViewModelEvent::SteeringApplied(_)
-            | ViewModelEvent::SteeringDelivered(_)
             | ViewModelEvent::ContextUsage(_)
             | ViewModelEvent::Usage(_)
             | ViewModelEvent::ModelCallCompleted(_) => None,
