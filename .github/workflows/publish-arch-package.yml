@@ -83,6 +83,8 @@ jobs:
           sed -i "s/^pkgver=.*/pkgver=$version # x-release-please-version/" PKGBUILD
 
           useradd --create-home builder
+          # `makepkg -s` installs the PKGBUILD's missing dependencies through sudo.
+          echo "builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           # makepkg's default zstd level left 2.19.0 at 26.8 MB; --ultra -20
           # packs the same tarball to 20.1 MB.
