@@ -15,7 +15,7 @@ use rho_sdk::{
     PolicyDecision, Workspace, WorkspacePolicy,
 };
 
-use crate::git::Reader;
+use crate::{git::Reader, workspace::ProjectTrust, worktree::Allowed};
 
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";
@@ -65,6 +65,17 @@ pub(crate) enum PermissionMode {
     /// process execution, other reads outside configured workspace roots, and
     /// unrecognized capability classes require interactive approval.
     Supervised,
+}
+
+/// For a worktree an agent asks for, or a session's that rho adds back:
+/// the session trusts projects' hooks as `trust` says, and runs in `mode`,
+/// `None` when that isn't known.
+pub(crate) fn worktree_programs(trust: ProjectTrust, mode: Option<PermissionMode>) -> Allowed {
+    match (mode, trust) {
+        (Some(PermissionMode::Bypass), _) => Allowed::All,
+        (_, ProjectTrust::Trusted) => Allowed::Project,
+        (_, ProjectTrust::Untrusted) => Allowed::Nothing,
+    }
 }
 
 /// A wire permission mode this rho does not know, such as one a newer

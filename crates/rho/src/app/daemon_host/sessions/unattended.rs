@@ -281,7 +281,7 @@ impl SavedOpening {
     /// Who lets git start what its repository names, for a worktree of the
     /// session that rho adds back while it trusts hooks as `trust` says.
     pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
-        Allowed::to_session(trust, Some(self.permission_mode.0))
+        crate::permission::worktree_programs(trust, Some(self.permission_mode.0))
     }
 
     /// The mode the session was last in.

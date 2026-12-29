@@ -244,7 +244,7 @@ fn project_place(cwd: &Path) -> Place {
 /// [`project_ancestor_dirs`] as a program that knows nothing of rho's
 /// worktrees, such as another agent's, finds them from `cwd`.
 pub(crate) fn own_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
-    let root = git_root(cwd).unwrap_or(cwd);
+    let root = rho_git::git_root(cwd).unwrap_or(cwd);
     let mut dirs: Vec<_> = cwd
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
@@ -252,11 +252,6 @@ pub(crate) fn own_ancestor_dirs(cwd: &Path) -> Vec<PathBuf> {
         .collect();
     dirs.reverse();
     dirs
-}
-
-/// The closest folder at or above `cwd` with a `.git`.
-pub(crate) fn git_root(cwd: &Path) -> Option<&Path> {
-    cwd.ancestors().find(|dir| dir.join(".git").exists())
 }
 
 #[cfg(test)]

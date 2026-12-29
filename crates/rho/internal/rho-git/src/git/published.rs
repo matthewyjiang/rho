@@ -13,7 +13,7 @@ use super::{output_within, Reader};
 
 /// What a folder's checkout has published.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Checkout {
+pub enum Checkout {
     /// No git repository holds the folder.
     NotARepository,
     Published(Published),
@@ -22,23 +22,23 @@ pub(crate) enum Checkout {
 
 /// A clean checkout on a branch whose commit a remote has.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Published {
-    pub(crate) branch: String,
+pub struct Published {
+    pub branch: String,
     /// The branch of `repository` that has the commit, as the remote names
     /// it (`main`, not `origin/main`): the one `branch` tracks when that
     /// has it, as after a push, else any, as for a branch just made from
     /// it.
-    pub(crate) remote_branch: String,
+    pub remote_branch: String,
     /// The commit checked out, in full.
-    pub(crate) commit: String,
+    pub commit: String,
     /// Where that remote branch's repository is, as `github.com/owner/name`,
     /// with no scheme, user or password.
-    pub(crate) repository: String,
+    pub repository: String,
 }
 
 /// Why a checkout's work is not all published.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Unpublished {
+pub enum Unpublished {
     /// No branch is checked out.
     Detached,
     /// Changes nobody committed, untracked files included.
@@ -60,7 +60,7 @@ pub(crate) enum Unpublished {
 
 /// What the checkout holding `dir` has published, read by git as
 /// `environment` runs it; why git could not say, for people.
-pub(crate) async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<Checkout, String> {
+pub async fn read(dir: &Path, environment: &ClientEnvironment) -> Result<Checkout, String> {
     // Read from the folders, so a failing git is never taken for no
     // repository.
     if !dir

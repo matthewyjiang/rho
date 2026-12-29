@@ -226,8 +226,10 @@ impl SessionControl {
         // conversation hops count as one it started.
         self.record_child(&at, &workspace, started_by.as_ref())
             .await;
-        self.start_turn(caller, &at, &reached, content, admitted)
-            .await?;
+        self.send_prompt(
+            caller, &at, &reached, content, admitted, /*queue*/ None,
+        )
+        .await?;
         Ok(NewResult {
             session: at.shown(),
             workspace,

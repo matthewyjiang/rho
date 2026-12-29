@@ -50,6 +50,7 @@ impl PeerNotice {
                 passed_up: None, ..
             }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::QueueHeld { .. }
             | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => None,
@@ -70,6 +71,7 @@ impl PeerNotice {
             }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::QueueHeld { .. }
             | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => self.shown(),
@@ -91,6 +93,7 @@ impl PeerNotice {
             | PeerEvent::WaitingForInput { .. }
             | PeerEvent::Unreported { .. }
             | PeerEvent::StoppedAsking { .. }
+            | PeerEvent::QueueHeld { .. }
             | PeerEvent::Held
             | PeerEvent::Restarted { .. }
             | PeerEvent::Detached { .. } => None,
@@ -102,7 +105,8 @@ impl PeerNotice {
         use NotificationOutcome as Outcome;
         use NotificationTone::{Accent, Error, Success, Warning};
         use PeerEvent::{
-            Detached, Held, Restarted, StoppedAsking, TurnEnded, Unreported, WaitingForInput,
+            Detached, Held, QueueHeld, Restarted, StoppedAsking, TurnEnded, Unreported,
+            WaitingForInput,
         };
         match &self.event {
             WaitingForInput {
@@ -257,6 +261,22 @@ impl PeerNotice {
                 label: "Stopped waiting for an answer",
                 tone: Warning,
                 outcome: Outcome::Unreported,
+            },
+            QueueHeld { problem } => Reading {
+                state: "held",
+                said: match problem {
+                    Some(reason) => {
+                        format!(
+                            ", your message is saved but still queued: {}",
+                            detail_line(reason)
+                        )
+                    }
+                    None => ", your message is saved; it waits until the person writes there again"
+                        .into(),
+                },
+                label: "Message held",
+                tone: Warning,
+                outcome: Outcome::Interrupted,
             },
             Held => Reading {
                 state: "interrupted",

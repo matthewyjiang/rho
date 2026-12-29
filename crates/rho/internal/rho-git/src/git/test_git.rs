@@ -9,7 +9,7 @@ use std::{
 /// Runs `git args` in `dir` with an identity and no signing, with none of
 /// the machine's config, outside any repository the caller's environment
 /// names, and returns its trimmed stdout; a failure fails the test.
-pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
+pub fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
     for name in super::LOCATION_ENV {
         command.env_remove(name);
@@ -47,7 +47,7 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
 /// `--assume-unchanged`, that everything the index records of the file still
 /// fits: its size, and its times, which git takes as whole seconds, as when
 /// both happen within one and the index is written again after it.
-pub(crate) fn hide_edit_git_records_as_none(worktree: &Path, name: &str, mark: &str) {
+pub fn hide_edit_git_records_as_none(worktree: &Path, name: &str, mark: &str) {
     let file = worktree.join(name);
     let recorded = SystemTime::now() - Duration::from_secs(60 * 60);
     let set_time = || {

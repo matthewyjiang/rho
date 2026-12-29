@@ -16,7 +16,6 @@ use std::{
 };
 
 use super::{settings::Without, succeeded, WorktreeError};
-use crate::{permission::PermissionMode, workspace::ProjectTrust};
 
 /// The commands that only read names, refs or settings: they start nothing
 /// but, in a partial clone, a fetch of what is missing, which is off.
@@ -47,17 +46,6 @@ pub(crate) enum Allowed {
 }
 
 impl Allowed {
-    /// For a worktree an agent asks for, or a session's that rho adds back:
-    /// the session trusts projects' hooks as `trust` says, and runs in `mode`,
-    /// `None` when that isn't known.
-    pub(crate) fn to_session(trust: ProjectTrust, mode: Option<PermissionMode>) -> Self {
-        match (mode, trust) {
-            (Some(PermissionMode::Bypass), _) => Self::All,
-            (_, ProjectTrust::Trusted) => Self::Project,
-            (_, ProjectTrust::Untrusted) => Self::Nothing,
-        }
-    }
-
     /// Whose programs git starts in the checkout `path` is in.
     pub(super) async fn in_checkout(self, path: &Path) -> Programs {
         match self {

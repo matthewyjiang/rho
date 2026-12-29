@@ -20,11 +20,11 @@ use super::GIT_DEADLINE;
 
 /// The `git` arguments that list, each ended by a NUL, the untracked files
 /// git doesn't ignore: what `rho/fs/files` lists and `rho/git/diff` diffs.
-pub(crate) const UNTRACKED_FILES: [&str; 4] = ["ls-files", "-z", "--others", "--exclude-standard"];
+pub const UNTRACKED_FILES: [&str; 4] = ["ls-files", "-z", "--others", "--exclude-standard"];
 
 /// Why [`output_within`] has no output for a command.
 #[derive(Debug)]
-pub(crate) enum NoOutput {
+pub enum NoOutput {
     /// git didn't start, as when it is missing or its folder is gone.
     DidNotStart(io::Error),
     /// git ran past [`GIT_DEADLINE`] and was killed.
@@ -33,7 +33,7 @@ pub(crate) enum NoOutput {
 
 impl NoOutput {
     /// Why, for people, of git run in `folder`.
-    pub(crate) fn message(&self, folder: &Path) -> String {
+    pub fn message(&self, folder: &Path) -> String {
         match self {
             Self::DidNotStart(error) => did_not_start(folder, error),
             Self::Late => format!(
@@ -49,10 +49,7 @@ impl NoOutput {
 /// end within [`GIT_DEADLINE`]. Past it git is killed, as `command` must
 /// ask with `kill_on_drop`, and a warning names `folder`, git's arguments
 /// and the deadline, whatever the caller makes of no answer.
-pub(crate) async fn output_within(
-    command: &mut Command,
-    folder: &Path,
-) -> Result<Output, NoOutput> {
+pub async fn output_within(command: &mut Command, folder: &Path) -> Result<Output, NoOutput> {
     let output = command.output();
     by_deadline(output, command, folder).await
 }
@@ -61,7 +58,7 @@ pub(crate) async fn output_within(
 /// them, as git waits at each full pipe for a busy runtime to come back to
 /// it. Only for a git that starts no program, which could outlive it and
 /// keep that thread.
-pub(crate) async fn long_output_within(
+pub(super) async fn long_output_within(
     command: &mut Command,
     folder: &Path,
 ) -> Result<Output, NoOutput> {
@@ -113,10 +110,10 @@ async fn by_deadline(
 /// [`Running::stdout`], while a task of its own reads stderr so git never
 /// waits on a full pipe. Dropping it kills git when its command asked
 /// `kill_on_drop`, as [`super::host_command`] does.
-pub(crate) struct Running {
+pub struct Running {
     child: Child,
     /// What git prints.
-    pub(crate) stdout: ChildStdout,
+    pub stdout: ChildStdout,
     /// What git said on stderr, up to the bytes kept.
     said: JoinHandle<Vec<u8>>,
 }
@@ -124,7 +121,7 @@ pub(crate) struct Running {
 impl Running {
     /// Starts `command` with its stdout and stderr piped, keeping up to
     /// `keep` bytes of what it says for [`Running::finish`].
-    pub(crate) fn start(command: &mut Command, keep: usize) -> io::Result<Self> {
+    pub fn start(command: &mut Command, keep: usize) -> io::Result<Self> {
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -141,10 +138,7 @@ impl Running {
 
     /// Waits for git to end, once what it printed is read: `Ok` when `ok`
     /// takes how it exited, else why not, for people.
-    pub(crate) async fn finish(
-        mut self,
-        ok: impl FnOnce(&ExitStatus) -> bool,
-    ) -> Result<(), String> {
+    pub async fn finish(mut self, ok: impl FnOnce(&ExitStatus) -> bool) -> Result<(), String> {
         let status = self
             .child
             .wait()
@@ -159,13 +153,13 @@ impl Running {
 }
 
 /// Says, for people, that git couldn't start in `folder`.
-pub(crate) fn did_not_start(folder: &Path, error: &io::Error) -> String {
+pub fn did_not_start(folder: &Path, error: &io::Error) -> String {
     format!("Couldn't run git in {}: {error}", folder.display())
 }
 
 /// What git said when it failed: what it printed on stderr, or how it
 /// exited when it printed nothing.
-pub(crate) fn git_failure(stderr: &[u8], status: ExitStatus) -> String {
+pub fn git_failure(stderr: &[u8], status: ExitStatus) -> String {
     let said = String::from_utf8_lossy(stderr);
     match said.trim() {
         "" => format!("git exited with {status}"),

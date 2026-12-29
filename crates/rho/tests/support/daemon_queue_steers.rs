@@ -268,8 +268,9 @@ async fn a_killed_daemon_neither_loses_nor_repeats_a_message_for_its_turn() {
     let mut read_and_unread = saved();
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     sandbox
-        .poll_until("the turn to read the message", async || {
-            queue_of(&sandbox, &session).await.is_none().then_some(())
+        // Once the conversation has it, not as soon as the turn shows it.
+        .poll_until("the message to leave the queue's file", async || {
+            (!file.exists()).then_some(())
         })
         .await;
     steer(&sandbox, &client, &session, "unread").await;

@@ -11,7 +11,7 @@ use crate::app::daemon_host::{
         queue::{
             next::tests::answered,
             tests::{message, queue, queues, texts},
-            Owner, Place,
+            Owner,
         },
         test_sessions::{prompts_shown, until, TEST_BUDGET},
     },
@@ -50,7 +50,7 @@ async fn a_message_runs_only_once_the_settings_before_it_applied() {
         });
         tokio::pin!(configure);
         let waits = message("waits", Owner::Person);
-        session.queue.add(&waits, Place::Last).unwrap();
+        session.queue.add(&waits).unwrap();
         let mut configured = futures_util::poll!(configure.as_mut());
         sessions.run_queue(&session).await;
         assert!(session.queue.holds_any(), "{change:?}");
@@ -165,7 +165,7 @@ fn settings_outlive_the_daemon_with_the_messages() {
     queue.setting_waits(&mode).unwrap();
     let without_a_message = left();
     let waits = message("waits", Owner::Person);
-    queue.add(&waits, Place::Last).unwrap();
+    queue.add(&waits).unwrap();
     let before_it = left();
     queue.setting_waits(&fast_mode).unwrap();
     let after_it = left();

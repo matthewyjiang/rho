@@ -553,49 +553,48 @@ impl Sessions {
         *session.peer_wake.prompter() = prompter;
     }
 
-    /// Makes `session`'s running turn `turn`, which a message of `sender`
-    /// naming `key` just joined, tell `sender` of its end, once, if `sender`
-    /// registered the message and is loaded to hear. A turn tells two
-    /// sessions at most: it leaves the registration of a third in place,
-    /// which so knows that it hears nothing. When `session` reports to
-    /// `sender`, `sender` just asked more of it: it owes a report. Call
-    /// under `session`'s turn lock.
+    /// A direct steer must still have its registration `key`. A queued
+    /// message already established the debt, even if the sender unloaded.
+    /// Either can claim one of two places. Call under the turn lock.
     pub(super) fn owe_for_joined(
         &self,
         session: &LoadedSession,
         turn: &wire::TurnId,
         sender: &Addressed,
-        key: &IdempotencyKey,
+        key: Option<&IdempotencyKey>,
     ) {
-        let loaded = sender
-            .local()
-            .filter(|sender| **sender != session.id)
-            .and_then(|sender| self.loaded().get(sender).cloned());
-        let address = session.address();
-        let Some((loaded, inbox)) = loaded.as_ref().and_then(|loaded| {
-            let inbox = loaded.peer_wake.inbox()?;
-            inbox.registered(&address, key).then_some((loaded, inbox))
-        }) else {
+        if sender.local() == Some(&session.id) {
             return;
-        };
+        }
+        let loaded = self.loaded_at(sender);
+        let inbox = loaded.as_ref().and_then(|loaded| loaded.peer_wake.inbox());
+        let address = session.address();
+        if let Some(key) = key {
+            if !inbox.is_some_and(|it| it.registered(&address, key)) {
+                return;
+            }
+        }
         let peer_wake = &session.peer_wake;
         let reports = peer_wake.reports_to().is_some();
         let Some(owed_as) = self.jobs.owe_joined(&session.job, turn, sender, reports) else {
             return;
         };
         self.asked_more(session, sender);
+        // Consume a direct registration even if this sender is owed already.
+        let claim = |key| {
+            Some(Owed {
+                notice: inbox?.claim(&address, key)?,
+                starter: sender.clone(),
+                session: Arc::downgrade(loaded.as_ref()?),
+            })
+        };
+        let claimed = key.map_or_else(|| self.owed_to(session, sender), claim);
         let mut owed = match owed_as {
             OwedAs::Starter => peer_wake.owed(),
             OwedAs::Prompter => peer_wake.prompter(),
         };
-        // One it owes already stands: the claim's own is dropped.
-        let claimed = inbox.claim(&address, key);
-        if let (None, Some(notice)) = (owed.as_ref(), claimed) {
-            *owed = Some(Owed {
-                notice,
-                starter: sender.clone(),
-                session: Arc::downgrade(loaded),
-            });
+        if owed.is_none() {
+            *owed = claimed;
         }
     }
 

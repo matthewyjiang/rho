@@ -177,6 +177,7 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
     let session = |action: &str| json!({"action": action, "session": ID});
     let titled = pretty(json!({"session": ID, "title": "Fix fold jump"}));
     let steered = pretty(json!({"id": "steer-1", "session": ID}));
+    let accepted = pretty(json!({"session": ID, "title": "Fix fold jump", "turn": "queued"}));
     let told = format!("{titled}\nrho tells you when this turn ends or asks a question.");
     // A list saved before it left out a worktree's repeated `path` has it.
     let list = |worktree: Value| {
@@ -299,6 +300,14 @@ fn finished_control_calls_name_the_session_and_the_outcome() {
             told.as_str(),
             true,
             done("prompted", "Fix fold jump").with_facts(vec![meta("\"Rebase please\"")]),
+        ),
+        (
+            "prompt accepted before the turn starts",
+            json!({"action": "prompt", "session": ID, "prompt": "Rebase"}),
+            accepted.as_str(),
+            true,
+            done("prompted", "Fix fold jump")
+                .with_facts(vec![meta("queued"), meta("\"Rebase\"")]),
         ),
         (
             "steer, untitled, through the text alias",

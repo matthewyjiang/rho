@@ -21,7 +21,7 @@ use futures_util::FutureExt as _;
 use rho_protocol::ClientEnvironment;
 use tokio::process::Command;
 
-use super::{did_not_start, git_failure, host_command, long_output_within, LOCATION_ENV};
+use super::{did_not_start, git_failure, host_command, process::long_output_within, LOCATION_ENV};
 
 /// The settings [`Contents`] looks up: content filters, text converters,
 /// what Git LFS runs beside its own filter, and hooks set up by name.
@@ -36,7 +36,7 @@ const USAGE_ERROR: i32 = 129;
 
 /// git, to read the folder `dir`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Reader<'a> {
+pub struct Reader<'a> {
     dir: &'a Path,
     environment: Environment<'a>,
     starts: Starts,
@@ -58,7 +58,7 @@ enum Starts {
 
 impl<'a> Reader<'a> {
     /// git as a host call runs it ([`host_command`]).
-    pub(crate) fn of_client(dir: &'a Path, environment: &'a ClientEnvironment) -> Self {
+    pub fn of_client(dir: &'a Path, environment: &'a ClientEnvironment) -> Self {
         Self {
             dir,
             environment: Environment::Client(environment),
@@ -69,7 +69,7 @@ impl<'a> Reader<'a> {
 
     /// git with this process's environment, less what names another
     /// repository ([`LOCATION_ENV`]).
-    pub(crate) fn of_this_process(dir: &'a Path) -> Self {
+    pub fn of_this_process(dir: &'a Path) -> Self {
         Self {
             dir,
             environment: Environment::ThisProcess,
@@ -80,7 +80,7 @@ impl<'a> Reader<'a> {
 
     /// Has git go to the folder itself (`-C`) rather than start there: it
     /// then runs, and fails, also where the folder is gone.
-    pub(crate) fn started_elsewhere(self) -> Self {
+    pub fn started_elsewhere(self) -> Self {
         Self {
             starts: Starts::Elsewhere,
             ..self
@@ -88,7 +88,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Tells git that `git_dir` is the folder's Git directory.
-    pub(crate) fn told_git_dir(self, git_dir: &'a Path) -> Self {
+    pub fn told_git_dir(self, git_dir: &'a Path) -> Self {
         Self {
             git_dir: Some(git_dir),
             ..self
@@ -97,7 +97,7 @@ impl<'a> Reader<'a> {
 
     /// `git args`, for a read of names, refs or settings. `status` and `diff`
     /// read files' contents too, so [`Contents`] makes those.
-    pub(crate) fn names(&self, args: &[&str]) -> Command {
+    pub fn names(&self, args: &[&str]) -> Command {
         debug_assert!(
             !matches!(args.first(), Some(&("status" | "diff"))),
             "git {args:?} reads contents"
@@ -109,7 +109,7 @@ impl<'a> Reader<'a> {
 
     /// Looks up what `git status` and `git diff` need to read this folder,
     /// each git it takes within [`super::GIT_DEADLINE`]; why not, for people.
-    pub(crate) async fn contents(&self) -> Result<Contents, String> {
+    pub async fn contents(&self) -> Result<Contents, String> {
         self.look_up(|mut command, folder| async move {
             // The index of a large repository is megabytes.
             long_output_within(&mut command, &folder)
@@ -120,7 +120,7 @@ impl<'a> Reader<'a> {
     }
 
     /// [`Self::contents`] for a caller that may block, with no deadline.
-    pub(crate) fn contents_blocking(&self) -> Result<Contents, String> {
+    pub fn contents_blocking(&self) -> Result<Contents, String> {
         self.look_up(|command, folder| {
             let output = command.into_std().output();
             ready(output.map_err(|error| did_not_start(&folder, &error)))
@@ -303,7 +303,7 @@ fn checked_out(top: &Path, path: &Path) -> Result<Option<PathBuf>, String> {
 //
 // Settings changed between that look-up and the command are not seen.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Contents {
+pub struct Contents {
     /// `<key>=<value>` for `-c`.
     settings: Vec<OsString>,
     /// Whether text converters run: not when the folder names one.
@@ -313,7 +313,7 @@ pub(crate) struct Contents {
 impl Contents {
     /// `git status` as `reader` runs it, taking no optional lock, so it
     /// never races the person's own git.
-    pub(crate) fn status(&self, reader: Reader<'_>) -> Command {
+    pub fn status(&self, reader: Reader<'_>) -> Command {
         let mut command = self.git(reader);
         command.arg("status");
         command
@@ -323,7 +323,7 @@ impl Contents {
     /// names that are not ASCII unquoted. A submodule's change is a patch of
     /// its commit whatever `diff.submodule` says: git would read the
     /// submodule with none of these options.
-    pub(crate) fn diff(&self, reader: Reader<'_>) -> Command {
+    pub fn diff(&self, reader: Reader<'_>) -> Command {
         let mut command = self.git(reader);
         command.args(["diff", "--no-ext-diff", "--submodule=short"]);
         if !self.textconv {
@@ -333,7 +333,7 @@ impl Contents {
     }
 
     /// `<key>=<value>` for the `-c` of a `git status` made elsewhere.
-    pub(crate) fn settings(&self) -> &[OsString] {
+    pub fn settings(&self) -> &[OsString] {
         &self.settings
     }
 
@@ -349,7 +349,7 @@ impl Contents {
 
 /// Whose a setting is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Whose {
+pub enum Whose {
     /// The person's own: system, global, command line.
     Persons,
     Folders,
@@ -358,7 +358,7 @@ pub(crate) enum Whose {
 /// Each setting `git config --show-scope -z --get-regexp` printed, as
 /// `<scope>`, then `<key>\n<value>`, or the key alone for one that is only
 /// switched on.
-pub(crate) fn entries(printed: &[u8]) -> impl Iterator<Item = (Whose, &[u8], &[u8])> {
+pub fn entries(printed: &[u8]) -> impl Iterator<Item = (Whose, &[u8], &[u8])> {
     let mut printed = printed.split(|&byte| byte == 0);
     std::iter::from_fn(move || {
         let (scope, entry) = (printed.next()?, printed.next()?);
@@ -472,7 +472,7 @@ impl Settings {
 
 /// The `<section>.<name>` of the setting `key`, less its last part; none for
 /// one with no name, which git ignores.
-pub(crate) fn named(key: &[u8]) -> Option<Vec<u8>> {
+pub fn named(key: &[u8]) -> Option<Vec<u8>> {
     let first = key.iter().position(|&byte| byte == b'.')?;
     let last = key.iter().rposition(|&byte| byte == b'.')?;
     (last > first).then(|| key[..last].to_owned())
@@ -480,14 +480,14 @@ pub(crate) fn named(key: &[u8]) -> Option<Vec<u8>> {
 
 /// What git printed, as an argument or a path: its bytes on Unix.
 #[cfg(unix)]
-pub(crate) fn os_string(bytes: &[u8]) -> Option<OsString> {
+pub fn os_string(bytes: &[u8]) -> Option<OsString> {
     use std::os::unix::ffi::OsStrExt as _;
     Some(std::ffi::OsStr::from_bytes(bytes).to_owned())
 }
 
 /// What git printed, as an argument or a path: git prints UTF-8 here.
 #[cfg(not(unix))]
-pub(crate) fn os_string(bytes: &[u8]) -> Option<OsString> {
+pub fn os_string(bytes: &[u8]) -> Option<OsString> {
     String::from_utf8(bytes.to_vec()).ok().map(OsString::from)
 }
 

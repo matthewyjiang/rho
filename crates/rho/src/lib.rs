@@ -1,6 +1,8 @@
 // Nested startup futures have exceeded rustc's default 128-query layout limit.
 #![recursion_limit = "256"]
 
+use rho_git::git;
+
 mod accept;
 mod acp_runtime;
 mod added_dirs;
@@ -41,7 +43,6 @@ mod executable;
 mod export;
 mod external_editor;
 mod frontmatter;
-mod git;
 mod herdr;
 mod history_message;
 mod hooks;
