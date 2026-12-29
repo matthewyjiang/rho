@@ -6,6 +6,7 @@ use rho_providers::model::{Message, ModelIdentity};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::super::{
+    append_cursor::CacheStamp,
     persistence::SessionEntry,
     tree::{SessionNodeKind, SessionTree},
     RunArtifacts, Session, SessionEngine,
@@ -92,7 +93,8 @@ fn a_handoff_to_another_runtime_raises_the_header() {
             format!("{}\n", serde_json::to_string(&created).unwrap()),
         )
         .unwrap();
-        session.cache_loaded_tree(SessionTree::load(session.path()).unwrap());
+        let stamp = CacheStamp::of(session.path());
+        session.cache_loaded_tree(SessionTree::load(session.path()).unwrap(), stamp);
 
         let answered = [shown[0].clone(), shown[1].clone()];
         session

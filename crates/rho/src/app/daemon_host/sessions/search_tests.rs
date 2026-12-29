@@ -86,13 +86,6 @@ impl Daemon {
         self.sessions.search(params).await
     }
 
-    /// Builds the index as a daemon's first search does, waiting for it.
-    async fn built(&self) {
-        let first = self.search(query("anything")).await.unwrap();
-        assert!(first.indexing, "a cold index answers while it builds");
-        self.sessions.index_build.finish();
-    }
-
     /// The ids of the sessions `params` finds, in order.
     async fn found(&self, params: SessionSearchParams) -> Vec<String> {
         let page = self.search(params).await.unwrap();
@@ -114,28 +107,10 @@ fn ids(page: &SessionSearchResponse) -> Vec<String> {
         .collect()
 }
 
-// Covers: a daemon's first search must not wait for the transcripts to be
-// read: it answers at once saying the index is building, and the build it
-// starts makes the session findable, with no later search waiting either.
-// Owner: daemon session search bootstrap.
-#[tokio::test]
-async fn a_cold_index_answers_at_once_and_its_build_finds_sessions() {
-    let daemon = Daemon::new();
-    let session = daemon.saved(&daemon.workspace("one"), "coldneedle");
-
-    daemon.built().await;
-
-    assert_eq!(
-        daemon.found(query("coldneedle")).await,
-        [session.id().to_owned()]
-    );
-}
-
 // Covers: a transcript no read can open, as one the daemon may not read,
-// must neither send searches back to the background build, which would
-// answer a step behind the sessions saved since, nor say `indexing` for
-// good: each search still reads new transcripts itself, and stops saying
-// it may miss matches once the read failed MAX_COUNTED_ATTEMPTS times.
+// must not make searches say `indexing` for good: each still finds what was
+// saved since, and stops saying it may miss matches once the read failed
+// MAX_COUNTED_ATTEMPTS times.
 // Owner: daemon session search refresh.
 #[cfg(unix)]
 #[tokio::test]
@@ -154,7 +129,6 @@ async fn an_unreadable_transcript_neither_stalls_nor_pins_indexing() {
         readable(0o600);
         return;
     }
-    daemon.built().await;
     let fresh = daemon.saved(&cwd, "freshword");
 
     let attempts = search_index::MAX_COUNTED_ATTEMPTS;
@@ -165,9 +139,8 @@ async fn an_unreadable_transcript_neither_stalls_nor_pins_indexing() {
     }
     readable(0o600);
 
-    // The build failed the first read; search `n` fails read `n + 1`.
     let expected: Vec<_> = (1..=attempts)
-        .map(|search| (vec![fresh.id().to_owned()], search + 1 < attempts))
+        .map(|search| (vec![fresh.id().to_owned()], search < attempts))
         .collect();
     assert_eq!(actual, expected);
 }
@@ -180,7 +153,6 @@ async fn an_unreadable_transcript_neither_stalls_nor_pins_indexing() {
 async fn search_matches_the_listed_sessions_current_branch() {
     let daemon = Daemon::new();
     let (one, two) = (daemon.workspace("one"), daemon.workspace("two"));
-    daemon.built().await;
     let deploy = daemon.saved(&one, "Alpha deployment notes");
     let other = daemon.saved(&two, "alpha elsewhere");
     daemon.saved_from(
@@ -257,7 +229,6 @@ async fn search_matches_the_listed_sessions_current_branch() {
 async fn following_cursors_pages_through_every_match_once() {
     let daemon = Daemon::new();
     let cwd = daemon.workspace("one");
-    daemon.built().await;
     for n in 0..5 {
         daemon.saved(&cwd, &format!("PageWord number {n}"));
     }
@@ -402,7 +373,6 @@ fn location(at: &SearchLocation) -> String {
 async fn every_excerpt_names_an_event_the_replay_sends() {
     let daemon = Daemon::new();
     let cwd = daemon.workspace("one");
-    daemon.built().await;
     let call = |id: &str, command: &str| {
         ContentBlock::ToolCall(ToolCall::new(
             id.into(),
@@ -489,7 +459,6 @@ async fn a_streamed_reply_keeps_its_id_in_the_replay_and_search() {
         .tempdir_in(daemon.home.path())
         .unwrap();
     assert_eq!(root.path(), session_root_in(daemon.home.path()));
-    daemon.built().await;
     let reply = ScriptedTurn::streaming(
         vec![
             ModelEvent::OutputDelta("tokstream ".into()),

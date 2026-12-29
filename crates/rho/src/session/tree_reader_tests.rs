@@ -5,7 +5,7 @@ use rho_protocol::{AgentRuntime, ContextHandoff, HandoffSide, PermissionMode};
 use rho_providers::model::{Message, ModelIdentity};
 use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
-use super::{read_saved_tree, KeptByAgent, TreeReader};
+use super::{read_saved_tree, with_tree_at, KeptByAgent, TreeReader};
 use crate::{
     agent::AgentRuntime as Runtime,
     session::{
@@ -41,6 +41,38 @@ fn a_read_under_way_keeps_no_closed_session_from_being_deleted() {
     let after = reader.with_tree(|_| Ok(())).unwrap();
 
     assert_eq!((during, after), (Some(Ok(())), None));
+}
+
+// Covers: a message a search never finds, as one of two sessions open on a file
+// saved it while the other's tree was read; and a side chat, which opens a
+// working session's file a second time, making each search read all of it again.
+// Owner: session store tree reader.
+#[test]
+fn a_file_open_twice_reads_as_last_saved_from_the_first() {
+    let root = tempfile::tempdir().unwrap();
+    let first = Session::create_in_root(root.path(), root.path()).unwrap();
+    save(&first, 1, "one");
+    let open_again = || Session::open_by_id_in_root(root.path(), root.path(), &first.id);
+    let (second, _) = open_again().unwrap();
+    let path = first.path().to_owned();
+    let nodes = |during: &dyn Fn()| {
+        with_tree_at(&path, |tree| {
+            during();
+            Ok(tree.nodes_in_storage_order().count())
+        })
+        .unwrap()
+    };
+    let is_read_from = |session: &Session| {
+        with_tree_at(&path, |_| Ok(session.write_lock.try_lock().is_err())).unwrap()
+    };
+
+    let from_first = is_read_from(&first);
+    // The first's tree is cached at one save, then loaded at the next.
+    let seen = [2, 3].map(|revision| nodes(&|| save(&second, revision, "more")));
+    assert_eq!((from_first, seen, nodes(&|| ())), (true, [1, 2], 3));
+
+    drop(first);
+    assert!(is_read_from(&second));
 }
 
 fn save(session: &Session, revision: u64, prompt: &str) {
