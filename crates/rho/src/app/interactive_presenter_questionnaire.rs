@@ -4,7 +4,7 @@ use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFact, ToolFamily, Tool
 use rho_sdk::HostInputSource;
 use serde_json::Value;
 
-use crate::questionnaire::{parse_request, QuestionnaireResponse};
+use crate::questionnaire::{answer_text, parse_request, QuestionnaireResponse};
 
 /// The card for a call with `arguments`; `answered` is what the model read
 /// of the answers, once it did.
@@ -32,13 +32,20 @@ pub(super) fn card(arguments: &Value, answered: Option<&str>, status: ToolCardSt
             .find(|answer| answer.id == question.id)
             .map(|answer| answer_text(&answer.answer))
             .filter(|answer| !answer.is_empty());
-        let question = format!("{}. {}", index + 1, question.question);
+        let prompt = format!("{}. {}", index + 1, question.question);
         card.push_fact(ToolFact::Text {
             text: match answer {
-                Some(answer) => format!("{question} → {answer}"),
-                None => question,
+                Some(answer) => format!("{prompt} → {answer}"),
+                None => prompt,
             },
         });
+        if response.is_none() {
+            for choice in &question.choices {
+                card.push_fact(ToolFact::Text {
+                    text: format!("  • {}", choice.label),
+                });
+            }
+        }
     }
     // Only the user's own answers go without saying whose they are.
     let given_by = response.and_then(|response| match response.source {
@@ -52,18 +59,6 @@ pub(super) fn card(arguments: &Value, answered: Option<&str>, status: ToolCardSt
         });
     }
     card
-}
-
-fn answer_text(answer: &Value) -> String {
-    match answer {
-        Value::String(answer) => answer.clone(),
-        Value::Array(answers) => answers
-            .iter()
-            .map(answer_text)
-            .collect::<Vec<_>>()
-            .join(", "),
-        answer => answer.to_string(),
-    }
 }
 
 #[cfg(test)]
