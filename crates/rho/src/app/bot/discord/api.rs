@@ -13,10 +13,8 @@ use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    super::{
-        ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
-        post::{Place, Post, FILE},
-    },
+    super::ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
+    post::{Place, Post, FILE},
     wire::{Application, Attachment, Channel, Guild, Message, Threads, User},
     Hosts, ANSWER_WITHIN, MAX_ANSWER_BYTES,
 };

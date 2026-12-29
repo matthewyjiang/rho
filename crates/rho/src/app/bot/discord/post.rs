@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::{
+use super::super::{
     ids::{AccountId, ChannelId, MessageId},
     owed::Sentence,
 };
@@ -13,33 +13,33 @@ use super::{
 pub(crate) const LONGEST: usize = 2_000;
 
 /// The file that holds a longer one whole.
-pub(super) const FILE: &str = "answer.md";
+pub(in crate::app::bot) const FILE: &str = "answer.md";
 
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Place {
+pub(in crate::app::bot) struct Place {
     /// The channel, or a thread of it.
-    pub(super) channel: ChannelId,
+    pub(in crate::app::bot) channel: ChannelId,
     /// The @ it answers.
-    pub(super) reply_to: Option<MessageId>,
+    pub(in crate::app::bot) reply_to: Option<MessageId>,
 }
 
 /// A message to post.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Post {
-    pub(super) text: String,
+pub(in crate::app::bot) struct Post {
+    pub(in crate::app::bot) text: String,
     /// The whole of it, when `text` is only its beginning.
-    pub(super) whole: Option<String>,
+    pub(in crate::app::bot) whole: Option<String>,
     /// The accounts it @s, and no others whatever `text` says.
-    pub(super) mention: Vec<AccountId>,
+    pub(in crate::app::bot) mention: Vec<AccountId>,
     /// Posts it once, however often it is sent within minutes.
-    pub(super) nonce: String,
+    pub(in crate::app::bot) nonce: String,
 }
 
 impl Post {
     /// `text` for the accounts `mention`, which are named in front unless
     /// `text` has them.
-    pub(super) fn new(text: &str, mention: Vec<AccountId>, nonce: String) -> Self {
+    pub(in crate::app::bot) fn new(text: &str, mention: Vec<AccountId>, nonce: String) -> Self {
         let named = with_names(text, &mention);
         if units(&named) <= LONGEST {
             return Self {
@@ -60,7 +60,7 @@ impl Post {
     }
 
     /// One of Rho's own sentences, the only way to post one.
-    pub(super) fn sentence(what: Sentence, nonce: String) -> Self {
+    pub(in crate::app::bot) fn sentence(what: Sentence, nonce: String) -> Self {
         Self {
             text: what.to_string(),
             whole: None,
@@ -70,7 +70,7 @@ impl Post {
     }
 
     /// Discord's form of it.
-    pub(super) fn body(&self, place: Place) -> Value {
+    pub(in crate::app::bot) fn body(&self, place: Place) -> Value {
         let mut body = json!({
             "content": self.text,
             "allowed_mentions": {
@@ -91,11 +91,11 @@ impl Post {
     }
 }
 
-pub(super) fn name(account: AccountId) -> String {
+pub(in crate::app::bot) fn name(account: AccountId) -> String {
     format!("<@{account}> ")
 }
 
-pub(super) fn place_names(text: &str, names: Vec<(&str, AccountId)>) -> String {
+pub(in crate::app::bot) fn place_names(text: &str, names: Vec<(&str, AccountId)>) -> String {
     let mut out = String::new();
     crate::tools::message_channel::inline_parts(text, names, |literal, recipient| {
         out.push_str(literal);

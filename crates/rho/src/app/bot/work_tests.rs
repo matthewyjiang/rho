@@ -7,8 +7,8 @@ use crate::git::test_git::git;
 
 use super::{
     super::{
+        discord::post::{Place, Post},
         ids::MessageId,
-        post::{Place, Post},
         session::tests::{call, obeying},
         test_support::{Fake, CHANNEL, JOHN, OWNER},
         Part, TurnWas,

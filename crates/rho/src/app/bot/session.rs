@@ -16,11 +16,10 @@ use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 use super::{
     chat::BotSession,
     discord::api::{Api, ApiError},
+    discord::post::{Place, Post, LONGEST},
     folders,
     ids::{AccountId, ChannelId},
-    memory,
-    post::{Place, Post, LONGEST},
-    prompts,
+    memory, prompts,
     record::{Ask, Channel, Level},
     reminder::Reminder,
     service::{Bots, Refused},
@@ -700,13 +699,13 @@ impl ChannelSession {
         // They would leave little of a long text.
         if named
             .iter()
-            .map(|id| super::post::name(*id).len())
+            .map(|id| super::discord::post::name(*id).len())
             .sum::<usize>()
             > LONGEST / 2
         {
             return Err("Those are too many accounts for one message.".to_owned());
         }
-        *text = super::post::place_names(text, placements);
+        *text = super::discord::post::place_names(text, placements);
         Ok(known
             .into_iter()
             .filter(|(id, _)| named.contains(id))
