@@ -96,7 +96,7 @@
     },
     { "roots": ["crates/rho/src/config*", "crates/rho/src/credential_*", "crates/rho/src/provider_config*", "crates/rho/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -121,7 +121,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -143,7 +143,7 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
@@ -157,7 +157,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -168,7 +168,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -190,7 +190,7 @@
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],

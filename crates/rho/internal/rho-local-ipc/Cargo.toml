@@ -1,0 +1,33 @@
+[package]
+name = "rho-local-ipc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+tokio = { version = "1", features = ["net"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+tempfile = "3"
+tracing = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1", features = ["time"] }
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+pretty_assertions = "1"
+tokio = { version = "1", features = ["macros", "rt"] }

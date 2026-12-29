@@ -5210,6 +5210,7 @@ dependencies = [
  "rho-atomic-file",
  "rho-browser",
  "rho-git",
+ "rho-local-ipc",
  "rho-protocol",
  "rho-providers",
  "rho-sdk",
@@ -5270,6 +5271,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rho-local-ipc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "pretty_assertions",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
