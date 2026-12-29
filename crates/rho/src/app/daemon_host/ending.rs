@@ -48,4 +48,23 @@ impl DaemonHost {
             });
         });
     }
+
+    /// Stops the turns under way, waits for them to save, and records them
+    /// interrupted; that wait's budget runs from `stop_requested`, or from
+    /// this call for a restart. Waits too for the runtime install the stop
+    /// cut short to kill its npm, a guest pack's to end, and the sign-ins of
+    /// runtimes' agents to end theirs, and kept shells to hang up. Call once the transport stopped
+    /// serving, before releasing the daemon lock.
+    /// Returns whether all of it finished in time: a turn stuck past the
+    /// budget still holds processes only exiting ends.
+    pub(in crate::app) async fn stop_sessions(&self, stop_requested: Instant) -> bool {
+        let (drained, (), (), (), ()) = tokio::join!(
+            self.sessions.stop(self.shutdown.ending(), stop_requested),
+            self.work.installs.stopped(),
+            self.work.guest_installs.stopped(),
+            self.logins.agents_stopped(),
+            self.machine.shells().kept.stop()
+        );
+        drained
+    }
 }

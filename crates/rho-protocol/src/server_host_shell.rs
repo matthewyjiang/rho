@@ -27,7 +27,7 @@ use crate::{
 /// of its own, ending it with [`crate::HostStreamWriter::exited`] or
 /// [`crate::HostStreamWriter::signaled`]. Once the stream closes
 /// ([`crate::HostStreamWriter::closed`]), because the client closed it or
-/// left, the implementor hangs up on the shell and kills what it started.
+/// left, the implementor hangs up unless the client asked to keep the shell.
 ///
 /// The connection answers [`Self::input`], [`Self::resize`] and
 /// [`Self::foreground`] in place,
@@ -46,6 +46,36 @@ pub trait ShellService: Send + Sync {
     ) -> impl Future<Output = Result<HostShellOpenResponse, RpcError>> + Send {
         let _ = (caller, params);
         unsupported(HOST_SHELL_OPEN)
+    }
+
+    /// Answers `rho/host/shell/attach` for a paired frontend.
+    fn attach(
+        &self,
+        caller: Caller,
+        params: HostShellAttachParams,
+    ) -> impl Future<Output = Result<HostShellAttachResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(HOST_SHELL_ATTACH)
+    }
+
+    /// Answers `rho/host/shell/end` for a paired frontend.
+    fn end(
+        &self,
+        caller: Caller,
+        params: HostShellEndParams,
+    ) -> impl Future<Output = Result<HostShellEndResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(HOST_SHELL_END)
+    }
+
+    /// Answers `rho/host/shell/list` for a paired frontend.
+    fn list(
+        &self,
+        caller: Caller,
+        params: HostShellListParams,
+    ) -> impl Future<Output = Result<HostShellListResponse, RpcError>> + Send {
+        let _ = (caller, params);
+        unsupported(HOST_SHELL_LIST)
     }
 
     /// Answers `rho/host/shell/input`, in place.
@@ -83,6 +113,9 @@ pub trait ShellService: Send + Sync {
 /// An `rho/host/shell/*` call whose params decoded.
 pub(crate) enum ShellCall {
     Open(HostShellOpenParams),
+    Attach(HostShellAttachParams),
+    End(HostShellEndParams),
+    List(HostShellListParams),
     Input(HostShellInputParams),
     Resize(HostShellResizeParams),
     Foreground(HostShellForegroundParams),
@@ -97,6 +130,9 @@ impl ShellCall {
     pub(crate) fn decode(method: &str, params: Option<Value>) -> Result<Self, RpcError> {
         match method {
             HOST_SHELL_OPEN => decode_params::<HostShellOpen>(params).map(Self::Open),
+            HOST_SHELL_ATTACH => decode_params::<HostShellAttach>(params).map(Self::Attach),
+            HOST_SHELL_END => decode_params::<HostShellEnd>(params).map(Self::End),
+            HOST_SHELL_LIST => decode_params::<HostShellList>(params).map(Self::List),
             HOST_SHELL_INPUT => decode_params::<HostShellInput>(params).map(Self::Input),
             HOST_SHELL_RESIZE => decode_params::<HostShellResize>(params).map(Self::Resize),
             HOST_SHELL_FOREGROUND => {
@@ -113,7 +149,7 @@ impl ShellCall {
     pub(crate) fn in_place(&self) -> bool {
         match self {
             Self::Input(_) | Self::Resize(_) | Self::Foreground(_) => true,
-            Self::Open(_) => false,
+            Self::Open(_) | Self::List(_) | Self::Attach(_) | Self::End(_) => false,
         }
     }
 
@@ -127,6 +163,18 @@ impl ShellCall {
             Self::Open(params) => {
                 let call = caller.clone();
                 call.answer::<HostShellOpen>(shell.open(caller, params).await)
+            }
+            Self::Attach(params) => {
+                let call = caller.clone();
+                call.answer::<HostShellAttach>(shell.attach(caller, params).await)
+            }
+            Self::End(params) => {
+                let call = caller.clone();
+                call.answer::<HostShellEnd>(shell.end(caller, params).await)
+            }
+            Self::List(params) => {
+                let call = caller.clone();
+                call.answer::<HostShellList>(shell.list(caller, params).await)
             }
             Self::Input(params) => {
                 caller.own_stream(&params.shell)?;

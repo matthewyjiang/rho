@@ -527,3 +527,31 @@ async fn an_ended_stream_whose_last_queued_read_was_refused_closes() {
     assert_eq!(code(&past), Some(ErrorCode::InvalidParams));
     assert!(!streams.is_open(&stream));
 }
+
+// Covers: closing during the final fetch must not consume the ending or
+// let the host throw away bytes the client can still reattach to read.
+// Owner: protocol replay stream completion.
+#[tokio::test]
+async fn closing_during_the_final_fetch_keeps_the_ending_unread() {
+    let streams = HostStreams::default();
+    let caller = crate::Caller::with_streams(
+        crate::ConnectionId::next(),
+        crate::ClientInfo {
+            name: "test".into(),
+            version: "0".into(),
+        },
+        streams.clone(),
+    );
+    let (stream, closed) = caller
+        .open_replay_stream(0, Arc::default(), move |at, _| {
+            streams.leave();
+            Some((at, vec![42], Some(HostStreamEnd::exited(0))))
+        })
+        .unwrap();
+    let response = caller.read_stream(read(&stream, 0, 1)).await.unwrap();
+    assert_eq!(
+        answered(response),
+        (Vec::new(), Some(HostStreamEnd::Closed))
+    );
+    assert!(!closed.await);
+}

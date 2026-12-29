@@ -12,7 +12,7 @@
 //! [`super::HostStreamEnd::Exited`] or [`super::HostStreamEnd::Signaled`]
 //! after the last of what the shell printed. Closing it
 //! ([`super::HOST_STREAM_CLOSE`]), or the connection, hangs up on the
-//! shell, and the daemon kills what it started. Open shells count against
+//! shell, unless kept: then it only detaches. Open shells count against
 //! the connection's [`super::HOST_STREAM_LIMIT`] as any stream does.
 //!
 //! They are host calls ([`super::host`]): they need
@@ -29,6 +29,9 @@ use super::{ClientEnvironment, HostPath, HostStreamId};
 
 /// Start the user's shell under a pseudo-terminal on the daemon's machine.
 pub const HOST_SHELL_OPEN: &str = "rho/host/shell/open";
+pub const HOST_SHELL_ATTACH: &str = "rho/host/shell/attach";
+pub const HOST_SHELL_END: &str = "rho/host/shell/end";
+pub const HOST_SHELL_LIST: &str = "rho/host/shell/list";
 /// Type into a shell.
 pub const HOST_SHELL_INPUT: &str = "rho/host/shell/input";
 /// Tell a shell its terminal's new size.
@@ -54,6 +57,9 @@ pub const HOST_SHELL_INPUT_MAX_BYTES: u32 = super::HOST_STREAM_READ_MAX_BYTES;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HostShellOpenParams {
+    /// With `host_kept_shells`, keep the shell on disconnect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
     /// The folder the shell starts in, absolute.
     pub cwd: HostPath,
     /// The terminal type the shell is told (`TERM`), such as
@@ -81,6 +87,7 @@ impl HostShellOpenParams {
             term: term.into(),
             columns,
             rows,
+            keep: false,
             variables: ClientEnvironment::default(),
         }
     }
@@ -97,6 +104,9 @@ impl HostShellOpenParams {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
 pub struct HostShellOpenResponse {
+    /// The stable identity and replay window of a kept shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptShell>,
     /// The shell, by the stream of what it prints, which
     /// [`HOST_SHELL_INPUT`] and [`HOST_SHELL_RESIZE`] name.
     pub shell: HostStreamId,
@@ -104,7 +114,7 @@ pub struct HostShellOpenResponse {
 
 impl HostShellOpenResponse {
     pub fn new(shell: HostStreamId) -> Self {
-        Self { shell }
+        Self { shell, kept: None }
     }
 }
 
@@ -237,3 +247,53 @@ impl HostShellForegroundResponse {
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+/// Byte positions in a kept shell are absolute, including on a new stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KeptShell {
+    pub id: String,
+    pub first: u64,
+    pub next: u64,
+    pub columns: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ListedShell {
+    #[serde(flatten)]
+    pub shell: KeptShell,
+    pub cwd: HostPath,
+    /// Unix seconds.
+    pub opened_at: u64,
+    pub attached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<super::HostStreamEnd>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostShellListParams {}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostShellListResponse {
+    pub shells: Vec<ListedShell>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostShellAttachParams {
+    pub id: String,
+    pub offset: u64,
+}
+
+pub type HostShellAttachResponse = HostShellOpenResponse;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostShellEndParams {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HostShellEndResponse {}

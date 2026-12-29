@@ -54,6 +54,7 @@ mod bridge_calls;
 mod cliproxyapi;
 mod compression;
 mod configured;
+mod device_credential;
 mod devices;
 mod ending;
 mod features;
@@ -329,24 +330,6 @@ impl DaemonHost {
     /// that, until the daemon starts stopping.
     pub(super) async fn prune_worktrees_daily(&self) {
         self.sessions.prune_worktrees_daily().await;
-    }
-
-    /// Stops the turns under way, waits for them to save, and records them
-    /// interrupted; that wait's budget runs from `stop_requested`, or from
-    /// this call for a restart. Waits too for the runtime install the stop
-    /// cut short to kill its npm, a guest pack's to end, and the sign-ins of
-    /// runtimes' agents to end theirs. Call once the transport stopped
-    /// serving, before releasing the daemon lock.
-    /// Returns whether all of it finished in time: a turn stuck past the
-    /// budget still holds processes only exiting ends.
-    pub(super) async fn stop_sessions(&self, stop_requested: tokio::time::Instant) -> bool {
-        let (drained, (), (), ()) = tokio::join!(
-            self.sessions.stop(self.shutdown.ending(), stop_requested),
-            self.work.installs.stopped(),
-            self.work.guest_installs.stopped(),
-            self.logins.agents_stopped()
-        );
-        drained
     }
 }
 

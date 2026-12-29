@@ -97,6 +97,30 @@ pub(super) struct Spawn {
     pub(super) hangup_grace: Duration,
 }
 
+pub(super) enum Output<'a> {
+    Stream(&'a mut HostStreamWriter),
+    Kept(&'a super::kept::History),
+}
+
+impl Output<'_> {
+    async fn closed(&self) {
+        match self {
+            Self::Stream(writer) => writer.closed().await,
+            Self::Kept(history) => history.stop.cancelled().await,
+        }
+    }
+
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<(), rho_protocol::HostStreamClosed> {
+        match self {
+            Self::Stream(writer) => writer.write(bytes).await,
+            Self::Kept(history) => {
+                history.append(&bytes);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// How a shell's stream ended.
 #[derive(Debug)]
 pub(super) enum Ending {
@@ -113,6 +137,7 @@ pub(super) enum Ending {
 /// and its resizes, go, and what runs in its foreground.
 #[derive(Clone)]
 pub(super) struct Handle {
+    requested: Arc<Mutex<(u16, u16)>>,
     requests: mpsc::Sender<Request>,
     /// The terminal, shared with the shell's task and its writer: where
     /// [`Self::foreground`] finds the foreground job.
@@ -155,6 +180,11 @@ impl Handle {
 
     pub(super) fn resize(&self, columns: u16, rows: u16) {
         self.send(Request::Resize { columns, rows });
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = (columns, rows);
+    }
+
+    pub(super) fn requested(&self) -> (u16, u16) {
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The name of the program in the foreground of the shell's terminal,
@@ -277,6 +307,7 @@ impl Terminal {
             master,
         };
         let handle = Handle {
+            requested: Arc::new(Mutex::new((columns, rows))),
             requests,
             #[cfg(unix)]
             master: Arc::clone(&terminal.master),
@@ -289,17 +320,8 @@ impl Terminal {
     /// stream has room, until the shell ends, or the client closes the
     /// stream or leaves, which hangs up on the shell. Ends the stream as
     /// the shell ended, and answers how.
-    pub(super) async fn run(mut self, mut output: HostStreamWriter) -> Ending {
-        let ending = match self.relay(&mut output).await {
-            Some(status) => {
-                self.drain(&mut output).await;
-                ending_of(status)
-            }
-            None => {
-                self.hang_up().await;
-                Ending::Closed
-            }
-        };
+    pub(super) async fn run(self, mut output: HostStreamWriter) -> Ending {
+        let ending = self.run_to(&mut Output::Stream(&mut output)).await;
         match &ending {
             Ending::Exited(code) => output.exited(*code),
             Ending::Signaled(signal) => output.signaled(signal.clone()),
@@ -310,11 +332,24 @@ impl Terminal {
         ending
     }
 
+    pub(super) async fn run_to(mut self, output: &mut Output<'_>) -> Ending {
+        match self.relay(output).await {
+            Some(status) => {
+                self.drain(output).await;
+                ending_of(status)
+            }
+            None => {
+                self.hang_up().await;
+                Ending::Closed
+            }
+        }
+    }
+
     /// Relays what the shell prints until it exits, answering how, or the
     /// client closes the stream: `None`.
     async fn relay(
         &mut self,
-        output: &mut HostStreamWriter,
+        output: &mut Output<'_>,
     ) -> Option<Result<std::io::Result<portable_pty::ExitStatus>, oneshot::error::RecvError>> {
         loop {
             tokio::select! {
@@ -335,7 +370,7 @@ impl Terminal {
     /// Relays what the exited shell printed last: until its terminal
     /// closes, it went [`EXIT_DRAIN`] waiting for more, or it relayed
     /// [`EXIT_DRAIN_BYTES`].
-    async fn drain(&mut self, output: &mut HostStreamWriter) {
+    async fn drain(&mut self, output: &mut Output<'_>) {
         // ConPTY ends the output only once the console closes, which
         // writes out what it holds.
         #[cfg(windows)]

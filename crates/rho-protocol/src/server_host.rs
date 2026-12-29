@@ -240,6 +240,40 @@ impl Caller {
         Ok(writer)
     }
 
+    /// Opens an interactive stream backed by retained bytes instead of a writer queue.
+    /// `read` returns the actual byte position (which may jump over discarded bytes),
+    /// at most the requested bytes and an optional ending, or `None` until `changed`
+    /// notifies waiters. It must not block. The future resolves to `true` when
+    /// the reader takes the ending, or `false` if the stream closes first.
+    ///
+    /// # Errors
+    /// As [`Self::open_stream`].
+    pub fn open_replay_stream(
+        &self,
+        offset: u64,
+        changed: Arc<tokio::sync::Notify>,
+        read: impl Fn(u64, usize) -> Option<(u64, Vec<u8>, Option<HostStreamEnd>)>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Result<(HostStreamId, impl Future<Output = bool> + Send + 'static), RpcError> {
+        let (consumed, closed) = tokio::sync::oneshot::channel();
+        let writer = self.streams.open_with(
+            StreamPacing::Interactive,
+            offset,
+            Some(crate::host_streams::Replay {
+                changed,
+                read: Box::new(read),
+                consumed: Some(consumed),
+            }),
+        )?;
+        self.opened
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(writer.id().clone());
+        Ok((writer.id().clone(), async move { closed.await.is_ok() }))
+    }
+
     /// Reads a stream of the caller's connection, as `rho/host/stream/read`
     /// does: for a service's own tests of what its streams carry.
     ///

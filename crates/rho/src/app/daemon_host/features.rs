@@ -34,6 +34,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::HostFsWrite,
         DaemonFeature::HostGit,
         DaemonFeature::HostShell,
+        DaemonFeature::HostKeptShells,
         DaemonFeature::HostStreamQueuedReads,
         DaemonFeature::HostShellForeground,
         DaemonFeature::JobChanges,
