@@ -15,6 +15,7 @@ use tokio::sync::{watch, Notify};
 use super::{
     discord::{
         api::{Api, ApiError},
+        gateway::Routes,
         history::Replay,
         Hosts,
     },
@@ -224,7 +225,7 @@ pub(super) struct Live {
     /// The servers the bot is on, as the connection told.
     pub(super) servers: BTreeMap<ServerId, LiveServer>,
     /// The channel each public thread is of.
-    pub(super) threads: HashMap<ChannelId, ChannelId>,
+    pub(super) threads: Routes,
     /// How each added channel is read; the history of one not here is still
     /// to be asked for.
     pub(super) reading: HashMap<ChannelId, Reading>,
@@ -325,7 +326,7 @@ impl Default for Live {
             api: None,
             connection: BotConnection::Connecting,
             servers: BTreeMap::new(),
-            threads: HashMap::new(),
+            threads: Routes::default(),
             reading: HashMap::new(),
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),

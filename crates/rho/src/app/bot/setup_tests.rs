@@ -230,7 +230,7 @@ async fn setup_fills_an_empty_discord_picture() {
         let png = STANDARD
             .decode(url.strip_prefix("data:image/png;base64,").unwrap())
             .unwrap();
-        let path = format!("src/app/bot/discord/faces/{name}.png");
+        let path = format!("src/app/bot/faces/{name}.png");
         assert_eq!(png, std::fs::read(path).unwrap());
     }
 }

@@ -37,7 +37,7 @@ impl Bots {
             (added.server.id, added.noticed)
         };
         let threads = api.public_threads(server, channel, from).await?;
-        self.state().live.learn(&threads);
+        self.state().live.threads.learn(&threads);
         let found = api.since(channel, &threads, from).await?;
         self.take_history(channel, &found)
     }

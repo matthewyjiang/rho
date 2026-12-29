@@ -7,7 +7,7 @@ use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
-use rho_protocol::{BotFace, SecretValue};
+use rho_protocol::SecretValue;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
@@ -128,17 +128,21 @@ struct SlowDown {
 const EVERY_ROUTE: &str = "";
 
 impl Api {
-    pub(in crate::app::bot) fn new(hosts: Hosts, token: SecretValue) -> Result<Self, ApiError> {
+    pub(in crate::app::bot) fn new(
+        hosts: Hosts,
+        token: SecretValue,
+        upgrade: fn() -> reqwest::ClientBuilder,
+        version: &str,
+    ) -> Result<Self, ApiError> {
         let mut signed = HeaderValue::from_str(&format!("Bot {}", token.expose()))
             .map_err(|_| ApiError::BadToken)?;
         // So that no library logs it.
         signed.set_sensitive(true);
         let client = || {
-            crate::web_client::upgrade_builder()
-                .user_agent(concat!(
-                    "DiscordBot (https://github.com/matthewyjiang/rho, ",
-                    env!("CARGO_PKG_VERSION"),
-                    ")"
+            upgrade()
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(format!(
+                    "DiscordBot (https://github.com/matthewyjiang/rho, {version})"
                 ))
                 // Of an answer; a connection that was upgraded has none.
                 .timeout(ANSWER_WITHIN)
@@ -168,7 +172,7 @@ impl Api {
     pub(in crate::app::bot) async fn fill_picture(
         &self,
         account: AccountId,
-        face: BotFace,
+        png: Option<&[u8]>,
         current: Current<'_>,
     ) {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -192,15 +196,7 @@ impl Api {
         if !profile.bot || profile.id != account.to_string() || !profile.avatar.is_null() {
             return;
         }
-        let png: &[u8] = match face {
-            BotFace::Chat => include_bytes!("faces/chat.png"),
-            BotFace::Cat => include_bytes!("faces/cat.png"),
-            BotFace::Bunny => include_bytes!("faces/bunny.png"),
-            BotFace::Cloud => include_bytes!("faces/cloud.png"),
-            BotFace::Shield => include_bytes!("faces/shield.png"),
-            BotFace::Sprout => include_bytes!("faces/sprout.png"),
-            _ => return,
-        };
+        let Some(png) = png else { return };
         let avatar = format!("data:image/png;base64,{}", STANDARD.encode(png));
         let request = self
             .request(Method::PATCH, "/users/@me", "")

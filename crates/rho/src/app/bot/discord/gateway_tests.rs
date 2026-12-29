@@ -15,7 +15,13 @@ use super::{super::Hosts, greet, next, Api, Ended, Next, Session, WsMessage};
 /// What stays to be resumed after `frames`, as `session` and `seq`, and why
 /// the connection ended, if it did.
 fn after(frames: &[WsMessage]) -> (Option<(String, u64)>, Option<Ended>) {
-    let api = Api::new(Hosts::discord(), SecretValue::new("fake")).unwrap();
+    let api = Api::new(
+        Hosts::discord(),
+        SecretValue::new("fake"),
+        crate::web_client::upgrade_builder,
+        "test",
+    )
+    .unwrap();
     let mut session: Option<Session> = None;
     let mut ended = None;
     for frame in frames {
@@ -86,7 +92,13 @@ fn only_a_session_discord_still_has_is_resumed() {
 // Owner: transport contract
 #[tokio::test]
 async fn the_live_connection_is_a_websocket_opened_over_http() {
-    let api = Api::new(Hosts::discord(), SecretValue::new("fake")).unwrap();
+    let api = Api::new(
+        Hosts::discord(),
+        SecretValue::new("fake"),
+        crate::web_client::upgrade_builder,
+        "test",
+    )
+    .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
 

@@ -86,6 +86,7 @@ async fn channel_writers_keep_their_avatars() {
         let Event::Message { message, .. } = &mut event else {
             unreachable!()
         };
+        let message = message.body_mut();
         message["member"] = json!({"avatar": format!("a_{hash}")});
         messages[0]["author"]["avatar"] = json!(hash);
     }

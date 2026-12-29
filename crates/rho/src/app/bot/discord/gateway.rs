@@ -1,5 +1,5 @@
 //! The live connection: signing in or resuming, its heartbeat, and what it
-//! brings. It ends with why, and [`super::super::connection`] opens the
+//! brings. It ends with why, and the bot opens the
 //! next.
 
 use std::time::Duration;
@@ -21,7 +21,7 @@ use tokio_tungstenite::{
 use super::{
     super::ids::{ChannelId, ServerId},
     api::{why, Api, ApiError},
-    wire::{Channel, Guild, Threads},
+    wire::{Channel, Guild, Message, Threads},
     ANSWER_WITHIN, MAX_ANSWER_BYTES,
 };
 
@@ -53,8 +53,52 @@ pub(in crate::app::bot) enum Event {
     /// A message in `channel`, unread, as nobody may have added that.
     Message {
         channel: ChannelId,
-        message: Value,
+        message: Incoming,
     },
+}
+
+/// The public threads known to this connection and their parent channels.
+#[derive(Default)]
+pub(in crate::app::bot) struct Routes(std::collections::HashMap<ChannelId, ChannelId>);
+
+impl Routes {
+    pub(in crate::app::bot) fn route(&self, at: ChannelId) -> (ChannelId, Option<ChannelId>) {
+        match self.0.get(&at) {
+            Some(of) => (*of, Some(at)),
+            None => (at, None),
+        }
+    }
+
+    pub(in crate::app::bot) fn forget(&mut self, thread: ChannelId) {
+        self.0.remove(&thread);
+    }
+
+    /// Keeps which channel each public thread in `threads` is of.
+    pub(in crate::app::bot) fn learn(&mut self, threads: &[Channel]) {
+        let public = threads
+            .iter()
+            .filter_map(|thread| Some((thread.id, thread.thread_of()?)));
+        self.0.extend(public);
+    }
+}
+
+/// Only decode the body once the bot knows it follows the channel.
+pub(in crate::app::bot) struct Incoming(Value);
+
+impl Incoming {
+    pub(in crate::app::bot) fn decode(self) -> Option<Message> {
+        parse(self.0)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app::bot) fn fake(body: Value) -> Self {
+        Self(body)
+    }
+
+    #[cfg(test)]
+    pub(in crate::app::bot) fn body_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
 }
 
 /// Why a connection ended.
@@ -330,7 +374,7 @@ fn event(kind: &str, data: Value) -> Option<Event> {
         "RESUMED" => Some(Event::Resumed),
         "MESSAGE_CREATE" => Some(Event::Message {
             channel: ChannelId(id("channel_id")?),
-            message: data,
+            message: Incoming(data),
         }),
         "GUILD_CREATE" => parse(data).map(Event::Server),
         // One in an outage comes back by itself.

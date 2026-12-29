@@ -19,7 +19,11 @@ use tokio::{
 
 use super::{
     approvals::{There, Work},
-    discord::{gateway::Event, wire::Guild, Hosts},
+    discord::{
+        gateway::{Event, Incoming},
+        wire::Guild,
+        Hosts,
+    },
     ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
     removal::Part,
@@ -418,7 +422,7 @@ impl Fake {
         messages.insert(0, message.clone());
         Event::Message {
             channel: place,
-            message,
+            message: Incoming::fake(message),
         }
     }
 
@@ -428,6 +432,7 @@ impl Fake {
         let Event::Message { channel, message } = &mut event else {
             panic!("no message")
         };
+        let message = message.body_mut();
         message["attachments"] = json!([attachment(path)]);
         let mut world = self.world();
         let messages = world.messages.get_mut(channel).unwrap();
@@ -524,6 +529,13 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         }
         head.push(line.trim().to_ascii_lowercase());
     }
+    assert!(head.contains(
+        &format!(
+            "user-agent: discordbot (https://github.com/matthewyjiang/rho, {})",
+            env!("CARGO_PKG_VERSION")
+        )
+        .to_ascii_lowercase()
+    ));
     let length = head
         .iter()
         .find_map(|line| line.strip_prefix("content-length: "));
