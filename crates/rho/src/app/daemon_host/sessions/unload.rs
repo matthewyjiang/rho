@@ -168,7 +168,11 @@ impl Sessions {
         // reopen waits for the second, since the old runtime holds the
         // session's file until it is torn down.
         let _unloading = self.unloading.read().await;
-        let _reopening = self.reopening.lock(id).await;
+        // Never waited for: a slow delete would hold up every other session's
+        // unload. The next sweep looks at this one again.
+        let Some(_reopening) = self.reopening.try_lock(id) else {
+            return false;
+        };
         let mut staged = None;
         let (idle_since, runtime) = loop {
             {

@@ -270,7 +270,7 @@ impl WorkflowRunTracker {
                     .insert(node.to_string(), NodeState::Terminal { outcome: *outcome });
             }
             RuntimeEvent::NeedsRecovery { .. } => entry.lifecycle = RunLifecycle::NeedsRecovery,
-            RuntimeEvent::Completed => entry.lifecycle = RunLifecycle::Completed,
+            RuntimeEvent::Completed { .. } => entry.lifecycle = RunLifecycle::Completed,
         }
     }
 

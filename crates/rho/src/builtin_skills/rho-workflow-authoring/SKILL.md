@@ -358,6 +358,10 @@ rho workflow cancel <RUN_ID>
 rho workflow resume <RUN_ID> --yes --output jsonl
 ```
 
+Foreground `run` and `resume` exit with 0 only when the run's outcome is
+`success` or `cancellation`. A run that ends in `failure`, `denial`, or
+`blocked` exits with 1. The last JSONL event, `completed`, carries `outcome`.
+
 The tool forms are:
 
 ```json

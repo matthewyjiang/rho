@@ -98,7 +98,10 @@ fn reconciles_at_once_share_one_and_none_waits_without_end() {
     let live = CancellationToken::new();
     let idle = Arc::strong_count(&turns);
     let wait_for_waiting = |threads| {
+        let started = Instant::now();
         while Arc::strong_count(&turns) != idle + threads {
+            // timing-ok: only ends a wait that would never end
+            assert!(started.elapsed() < PATIENCE, "not {threads} waiting");
             std::thread::yield_now();
         }
     };

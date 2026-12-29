@@ -1,4 +1,5 @@
-//! Crash recovery of a workflow agent node through the real `rho` binary.
+//! Crash recovery and exit status of workflow runs through the real `rho`
+//! binary.
 //!
 //! The fixture provider (`RHO_AUTOMATION_TEST_MODE`) stands in for the model so
 //! the process can be killed at a known step and resumed in another process.
@@ -194,6 +195,51 @@ fn killed_agent_node_with_its_reply_saved_finishes_without_the_model() {
     );
 }
 
+// Covers: `rho workflow run` tells the shell that a run failed, and only
+// then: a failure its node was allowed still ends in success. The last event
+// names the same outcome.
+// Owner: workflow CLI (the foreground run's exit status).
+#[test]
+fn foreground_run_exits_by_the_runs_outcome() {
+    let allowed = WORKFLOW.replace(
+        "            access = ",
+        "            allow_failure = True,\n            access = ",
+    );
+    for (source, mode, node, outcome, code) in [
+        (WORKFLOW, "inspect", "success", "success", 0),
+        (WORKFLOW, "fail", "failure", "failure", 1),
+        (allowed.as_str(), "fail", "failure", "success", 0),
+    ] {
+        let root = workspace();
+        std::fs::write(root.path().join("wf/main.star"), source).unwrap();
+        let plan_id = plan(&root);
+
+        let run = rho(
+            &root,
+            mode,
+            &["workflow", "run", &plan_id, "--yes", "--output", "jsonl"],
+        );
+
+        let events = events(&run);
+        let finished = events
+            .iter()
+            .find(|event| event["type"] == "node_finished")
+            .unwrap();
+        let last = events.last().unwrap();
+        assert_eq!(
+            json!([
+                finished["outcome"],
+                last["type"],
+                last["outcome"],
+                run.status.code()
+            ]),
+            json!([node, "completed", outcome, code]),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
 /// A command that runs until `root` is removed. A killed run leaves its
 /// process behind, so it ends with the workspace instead of outliving the
 /// test.
@@ -246,7 +292,8 @@ fn kill_after_save(
 }
 
 /// Resumes `run_id` with the `mode` fixture, confirming no prior process
-/// remains, and returns the outcome its one node finished with.
+/// remains, and returns the outcome its one node finished with, which the
+/// exit status must match.
 fn resume(root: &TempDir, run_id: &str, mode: &str) -> Value {
     let resumed = rho(
         root,
@@ -261,10 +308,8 @@ fn resume(root: &TempDir, run_id: &str, mode: &str) -> Value {
             "jsonl",
         ],
     );
-    let node_events = String::from_utf8(success(&resumed).stdout.clone())
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+    let node_events = events(&resumed)
+        .into_iter()
         .filter(|event| {
             matches!(
                 event["type"].as_str(),
@@ -278,7 +323,22 @@ fn resume(root: &TempDir, run_id: &str, mode: &str) -> Value {
     };
     assert_eq!(started, &json!(["node_started", 1, null]), "{mode}");
     assert_eq!(finished[0], "node_finished", "{mode}");
+    assert_eq!(
+        resumed.status.success(),
+        finished[2] == "success",
+        "{mode}: {}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
     finished[2].clone()
+}
+
+/// The events a run or resume with `--output jsonl` printed.
+fn events(output: &Output) -> Vec<Value> {
+    String::from_utf8(output.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }
 
 /// A provider request message's kind, which tags it.

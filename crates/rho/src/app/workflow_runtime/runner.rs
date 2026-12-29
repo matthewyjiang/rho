@@ -156,7 +156,7 @@ fn validate_agent_access(
     if let Some(capability) = agent
         .capabilities
         .iter()
-        .find(|capability| crate::tools::canonical_tool_is_mutating(capability) != Some(false))
+        .find(|capability| crate::workflow::canonical_tool_is_mutating(capability) != Some(false))
     {
         return Err(RuntimeError::ReadOnlyCapability {
             node: node.clone(),

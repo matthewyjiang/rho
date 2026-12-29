@@ -193,6 +193,13 @@ where
         // After a failed write, calls may still be running; their answers go
         // nowhere, but they finish, or are abandoned.
         while calls.tasks.join_next().await.is_some() {}
+        if let Some(waited) = calls.in_flight.take_waited() {
+            // By method alone, never a request's params.
+            tracing::warn!(
+                calls = ?waited.calls,
+                "answered the requests a stop waited for: how many, and when the last was"
+            );
+        }
         read.and(write)
     };
     tokio::select! {

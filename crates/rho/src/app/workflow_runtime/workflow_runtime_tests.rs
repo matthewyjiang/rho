@@ -6,6 +6,33 @@ use std::sync::{
     Arc,
 };
 
+// Covers: an unknown capability added after planning must not reach execution.
+// Owner: the runner's security check on the stored run.
+#[test]
+fn read_only_runner_rejects_unknown_capability() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let mut run = create_run(home.path(), workspace.path());
+    let inspect = node_id("inspect");
+    run.graph
+        .program
+        .root
+        .nodes
+        .get_mut(&inspect)
+        .unwrap()
+        .access = WorkspaceAccess::ReadOnly;
+    let ResolvedNode::Agent(agent) = run.graph.resolved_nodes.get_mut(&inspect).unwrap() else {
+        unreachable!()
+    };
+    agent.capabilities.insert("unknown_tool".into());
+    let runner = runner(home.path(), workspace.path(), Arc::new(SuccessfulExecutor));
+    assert!(matches!(
+        runner.validate_security(&run),
+        Err(RuntimeError::ReadOnlyCapability { node, capability })
+            if node == inspect && capability == "unknown_tool"
+    ));
+}
+
 // Covers: a result must become a durable terminal state and attempt record.
 // Owner: durable workflow runner.
 #[tokio::test]
