@@ -572,6 +572,10 @@ impl Sessions {
             Some(_) => Some(self.choices.opening.read().await),
             None => None,
         };
+        // Once opened it would be refused all the same, and hold the stop.
+        if let Err(stopping) = self.refuse_when_stopping() {
+            return Err(worktree_repos::undo(stopping, made.as_ref()).await.into());
+        }
         let opened = open_session(
             Opening::New {
                 workspace,

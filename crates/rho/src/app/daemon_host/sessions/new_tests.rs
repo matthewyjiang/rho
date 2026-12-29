@@ -497,3 +497,50 @@ fn every_session_nobody_here_waits_at_shares_the_agent_budget() {
         ]
     );
 }
+
+// Covers: a session whose opening waits for something else as the daemon
+// begins to stop is refused before it opens, which can take many seconds and
+// holds the stop. Its folder that is not there tells: opening finds it.
+// Owner: daemon session new.
+#[tokio::test]
+async fn a_session_that_waits_as_the_daemon_stops_is_not_opened() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let sessions = new_sessions(&home);
+    let starter = load(&sessions, &root, Load::Saved).await;
+    let query = || {
+        let setup = wire::SessionSetup {
+            additional_directories: vec![root.path().join("missing")],
+            ..Default::default()
+        };
+        let params = wire::SessionNewParams {
+            cwd: root.path().to_path_buf(),
+            environment: Default::default(),
+            agent: None,
+            setup,
+            parent: Some(session_to_wire(starter.id.clone())),
+            grant: None,
+            worktree: false,
+        };
+        wire::SessionNewQuery::new(params, /*runtime*/ None)
+    };
+    let code = |opened: Result<wire::SessionNewResponse, wire::RpcError>| {
+        opened.err().and_then(|error| error.error_code())
+    };
+    let opened = code(sessions.open_new(query()).await);
+
+    let choosing = sessions.choices.opening.write().await;
+    let (waited, ()) = tokio::join!(sessions.open_new(query()), async {
+        // It counts itself in the same step as it finds no stop.
+        assert_eq!(sessions.being_opened(), 1);
+        sessions.begin_stop(wire::DetachReason::DaemonStopping);
+        drop(choosing);
+    });
+
+    assert_eq!(
+        (opened, code(waited)),
+        (
+            Some(wire::ErrorCode::InvalidParams),
+            Some(wire::ErrorCode::DaemonStopping)
+        )
+    );
+}
