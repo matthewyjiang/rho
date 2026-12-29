@@ -28,16 +28,16 @@ impl Action {
             Self::New => {
                 "Start a rho session in a workspace, or a `lead` in a folder of its own, and \
                  send it its first prompt. Returns the \
-                 session id at once; call `wait` to follow the turn."
+                 session id once the turn starts; call `wait` to follow the turn."
             }
             Self::Prompt => {
-                "Send a rho session a message: it starts the next turn, or joins the running \
-                 one, which reads it at its next model request unless it is cancelled, fails or is \
-                 interrupted first. The result's `turn` says which."
+                "Send a rho session a message. `turn: queued` means accepted, not read. \
+                 Don't resend it. A linked prompt waits for a start or joins a running turn. Older daemons return `started` or `joined`. At the session \
+                 limit a message can still join a running turn."
             }
             Self::Steer => {
                 "Send input to a rho session's running turn, which it reads at its next model \
-                 request, or fail when no turn takes it. `prompt` does both."
+                 request, or fail when no turn takes it."
             }
             Self::Cancel => "Cancel a rho session's turn in progress.",
             Self::Wait => {

@@ -327,8 +327,8 @@ into the current turn, use [subagents](/subagents) instead.
 | Action | What it does |
 | --- | --- |
 | `list` | Lists the daemon's sessions with their workspace, state, title, who opened them (`opened_by`: `person` or `agent`), the `parent` session that started them, and how many things on their [surfaces](/tools-workspace#surfaces) wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. `machine` lists a [linked machine's](#sessions-on-another-machine) instead, and `"*"` every machine's. |
-| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` and takes `projects` ([below](#starting-a-lead)). Returns the session id right away. |
-| `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one: `turn` in the result says `started` or `joined`. See [Prompting a busy session](#prompting-a-busy-session). |
+| `new` | Starts a session in `workspace`, an absolute path, with a first `prompt`. `agent` and `model` are optional, and `machine` starts it on a [linked machine](#sessions-on-another-machine). A `lead` needs no `workspace` and takes `projects` ([below](#starting-a-lead)). Returns the session id once the first turn starts, without waiting for it to finish. |
+| `prompt` | Sends the session a message. The result says `queued` once the daemon accepts it. See [Prompting a busy session](#prompting-a-busy-session). |
 | `cancel` | Cancels the turn in progress. |
 | `wait` | Waits for the session to settle, with no turn running and none rho will start for its background work, or to need a person, for up to `timeout_secs`, at most 50. A subagent's question asked while the session is at rest ends the wait; one asked while a turn runs is listed in `inputs` but does not end it. Returns the state, the last turn's final answer once it ended (final once `done` is true), and a `cursor` for the next `wait`. |
 | `read` | Without an `anchor`, pages through a session's transcript, including the turn in progress. |
@@ -350,32 +350,34 @@ result = [entry["session"] for entry in listed if entry["state"] == "failed"]
 ```
 
 In a daemon session whose client takes daemon turns, the agent need not
-`wait`: rho tells it when a turn it started with `new` or `prompt` ends or
-asks a question, in a turn of its own if it is idle (see
-[the daemon](/daemon#sessions-other-sessions-start)).
+`wait` after `new`: rho tells it when the first turn ends or asks a question,
+in a turn of its own if it is idle (see [the daemon](/daemon#sessions-other-sessions-start)).
 
 ### Prompting a busy session
 
-A `prompt` never sends its message twice. What becomes of it depends on what the
-session is doing:
+On this machine, `turn: queued` means the daemon accepted the
+message. Don't send it again. It doesn't mean a turn has started or read it.
+Rho tries to notify the sending session while it is loaded, but a notice isn't
+guaranteed. Use `read` or `wait` to check what happened.
 
 | The session | What `prompt` does |
 | --- | --- |
-| Has no turn running | Starts its next turn. |
-| Runs a turn, or a tool in one | Joins that turn, which reads the message at its next model request. |
-| Waits for an answer or an approval | Joins the turn too, and says so with `waiting_for_input`. The message answers nothing: use `answer`, or leave it to the person. |
-| Has a turn that is queued, starting or ending, or runs `/compact` | Tries again for about 30 seconds, then fails with why. The message was not sent. |
-| Runs a turn, and the message is a command such as `/compact` | The same: a command starts a turn of its own and joins none. |
-| Runs a turn on a runtime that takes no message mid-turn | Fails at once with the runtime's reason. Send it once the turn ended. |
+| Is idle | Sends the message for its next turn. |
+| Runs a turn, or a tool in one | The turn can read the message at its next model request, with the permissions of whoever started it. |
+| Waits for an answer or approval | Returns `waiting_for_input: true`. The message doesn't answer the question or grant approval. Use `answer` for a question or leave it to the person. |
+| Is busy and the message is a command such as `/compact` | Refuses the command. Wait for the session to settle before sending it again. |
 
-A joined turn keeps the permissions of whoever started it. If it is cancelled,
-fails or is interrupted before its next model request, it never reads the
-message. Rho tells the agent once when a turn it joined ends, however many
-messages it sent, as for one it started, but a turn tells at most two sessions,
-and one on a [linked machine](#sessions-on-another-machine) tells only the
-session that started it. The result's last line says whether to call `wait`
-instead. A session that reports to its starter tells that starter only its
-reports, also of a turn the starter joined.
+If a turn finishes normally without reading the message, it stays queued for
+a later turn. After a failure, stop or crash, Rho holds saved, unread messages
+instead of running them automatically. If any held message is from a person,
+agent prompts wait until the person writes there again. Otherwise the next
+agent prompt resumes the queue, and the older messages run first.
+
+A prompt to a linked machine still waits for the turn to start or joins its running turn.
+An older local daemon also returns `started` or `joined`. At the running-session limit,
+Rho can only try to join a turn if starting one would exceed the limit. A
+`joined` message isn't saved for another turn if the current one ends before
+reading it.
 
 If the connection breaks or the daemon stops before the answer comes, Rho can't
 know whether the message arrived. The error then says that it may have, so look with `read` or
@@ -497,7 +499,7 @@ What the other machine lets this one do there decides what the agent may do, as 
 - The session counts against the agent's limit on running sessions, and its depth carries over. A conversation between sessions on two machines counts toward `behavior.max_peer_conversation_hops` on the machine that sends each message, whether it starts a turn or joins one. A message from a person, or from the session that started one of the two, starts over only the count kept on the machine it is written to.
 - `answer` answers the questions of a session the agent started there, which the agent is told of as they open.
 - This machine's session list keeps each session an agent started elsewhere under the session that started it, as last heard of, even while that machine is asleep.
-- The agent is told how a turn it started or prompted there ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
+- The agent is told how a turn it started there with `new` ended, what such a session reports, and the questions it asks, as for a session on this machine, once each, even across dropped links and restarts ([Hearing from the other machine](/mesh#hearing-from-the-other-machine)). One call at a time reads such a session: a `read`, `wait` or `answer` behind another call's `wait` on it fails after 10 seconds, saying the session is busy.
 - Only a session of the rho daemon starts sessions on other machines. [`rho mcp serve`](/mcp-server) over stdio reaches the sessions there as well, and its HTTP tokens reach this machine's sessions only.
 
 ## Resuming a session

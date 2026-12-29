@@ -13,7 +13,7 @@ The server speaks stdio by default. For hosts that connect by URL, use [`--http`
 | `list` | Lists sessions with their id, workspace, state, who opened them, title, parent session, and how many things on their surfaces wait for the person (`waiting`). Filter by `workspace`, `state`, or `opened_by`; `hide_idle` leaves out sessions in state `idle`. See [Sessions you opened yourself](#sessions-you-opened-yourself). | read |
 | `read` | Returns a session's transcript as text, a page at a time, from character `start` or from the message whose id is, or ends in, `from`. For a [bot's](/bot) session it has what the bot sent, but not over HTTP. | read |
 | `new` | Starts a session in `workspace` (an absolute path) with a first `prompt`. Optional `agent` and `model`, or `runtime` (`claude-cli`, `antigravity`, `devin`, or `kiro`) to run it on that runtime's own agent and model, with `options` setting that agent's own [session options](/protocol#runtime-options), such as `{"platform": "macos"}` for Devin. `claude-cli` also runs an `agent` of rho's that can run there, such as `lead` ([which can](/protocol#session-runtimes)). `worktree: true` runs it in a new [git worktree](/daemon#sessions-in-worktrees). In a folder that is no repository but holds several, `worktree` lists the ones to add a worktree of, such as `["api", "src/web"]`. The agent `lead` needs no `workspace`: Rho makes it [a folder of its own](/sessions#starting-a-lead), which a token must reach. It also takes `projects`, the folders it may work in. | write |
-| `prompt` | Sends the session `prompt`, which starts its next turn or joins the running one; `turn` in the result says `started` or `joined`. See [Prompting a busy session](/sessions#prompting-a-busy-session). | write |
+| `prompt` | Returns `turn: queued` when the daemon accepts the message, not when a turn reads it. A prompt to a linked machine still waits for the turn to start or joins a running turn. Older daemons return `started` or `joined`. At the session limit, a message can still join a running turn. See [Prompting a busy session](/sessions#prompting-a-busy-session). | write |
 | `steer` | Sends `prompt` to the running turn only, and fails when none takes it. | write |
 | `cancel` | Stops the turn in progress. | write |
 | `wait` | Waits for the turn to end or ask for input. See [Following a turn](#following-a-turn). | read |
@@ -33,7 +33,7 @@ Over stdio the host has write access unless you start the server [read-only](#re
 
 ## Following a turn
 
-`new` and `prompt` return as soon as the turn starts. `wait` follows the session, and returns when it settles, with no turn running and none rho will start for its background work, when it needs a person, or after `timeout_secs` (30 by default, at most 50). A session the TUI opened ends its turn while a subagent runs and starts a turn of its own to deliver the result; `wait` returns that turn's outcome:
+`new` returns once the first turn starts. A local `prompt` returns once the daemon saves the message. `wait` follows the session, and returns when it settles, with no turn running and none rho will start for its background work, when it needs a person, or after `timeout_secs` (30 by default, at most 50). A session the TUI opened ends its turn while a subagent runs and starts a turn of its own to deliver the result; `wait` returns that turn's outcome:
 
 ```json
 {
@@ -75,7 +75,7 @@ Each `list` entry says who opened the session:
 
 A turn the caller starts on your session runs with the caller's [scope](#scope-follows-the-sessions-a-token-starts). Your next prompt from the TUI runs with your own again. A frontend that follows the session gets the caller's turns as they happen.
 
-- A `prompt` while a turn runs joins that turn. On a turn you started, the caller's text is read by an agent that runs with your scope, not the caller's.
+- A running turn can read a queued `prompt` with your scope if you started the turn. If the turn finishes without reading it, it waits for another turn. After a failure, stop or crash, Rho holds saved, unread messages instead of running them automatically. A busy session refuses commands such as `/compact`.
 - A turn the caller starts runs its commands with the environment of the `rho mcp serve` process, its `PATH` included, not your shell's.
 - If you opened the session with `RHO_TRUST_PROJECT_*` variables the server was started without, or the other way round, `prompt` is refused and the error names the variables. `RHO_TRUST_PROJECT_HOOKS` counts only when the server was started with it.
 
@@ -337,7 +337,7 @@ What fires:
 - Once when the session settles, with no turn running and none rho will start for its background work. That ends the watch. To hear about the next turn, pass `notify` to the `prompt` that starts it.
 - If the session already settled when you call `watch`, the answer is the news: it returns `watching: false` and nothing is POSTed. If it is waiting for a person, the answer is that news, and it is not POSTed again.
 
-Once `new` or `prompt` with `notify` has started the turn, the call succeeds even if the watch could not be set up, so a retry never starts the turn twice. Such a result has `watch_error` saying what went wrong; `watch` and `unwatch` report a watch they could not save the same way.
+Once the daemon has accepted `new` or `prompt` with `notify`, the call succeeds even if the watch could not be set up, so a retry never starts the turn twice. Such a result has `watch_error` saying what went wrong; `watch` and `unwatch` report a watch they could not save the same way.
 
 Only watched sessions fire. A turn a person starts from the TUI on a session nobody watches, or whose watch already delivered, sends nothing.
 

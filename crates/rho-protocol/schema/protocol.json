@@ -6674,6 +6674,11 @@
           "type": "string"
         },
         {
+          "const": "agent_prompt_steers",
+          "description": "Accepts a session's prompt with both [`super::SessionPromptQuery::queue`]\nand [`super::SessionPromptQuery::steer`] on the local connection.\nAn earlier daemon supports this combination only for a person's prompt.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -26696,7 +26701,7 @@
           "$ref": "#/$defs/SessionId"
         },
         "steer": {
-          "description": "Have the turn under way read the prompt at its next model request, as\na [`super::SESSION_STEER`] is, instead of leaving it for a turn of its\nown. Only with [`Self::queue`], and only a person's: the message is in\nthe session's queue ([`super::QueuedMessage::steer`]) until the turn\nread it, which shows as a user message with a steer id. A turn that\nends without reading it leaves it in the queue, before the messages\nsent without this. So does a session that takes no steers, or a prompt\nwith a [`super::ContentBlock::Context`] block. A daemon that does not\nname [`super::DaemonFeature::PromptSteers`] ignores it.\n\nNEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.",
+          "description": "Have the turn under way read the prompt at its next model request, as\na [`super::SESSION_STEER`] is, instead of leaving it for a turn of its\nown. Only with [`Self::queue`]. For agents this requires\n[`super::DaemonFeature::AgentPromptSteers`] and saves the prompt\nbefore opening even an idle session. The message is in\nthe session's queue ([`super::QueuedMessage::steer`]) until the turn\nread it, which shows as a user message with a steer id. A turn that\nends without reading it leaves it in the queue, before the messages\nsent without this. So does a session that takes no steers, or a prompt\nwith a [`super::ContentBlock::Context`] block. A daemon that does not\nname [`super::DaemonFeature::PromptSteers`] ignores it.\n\nNEXT_MAJOR(rho-protocol): replace SessionPromptQuery::queue and SessionPromptQuery::steer with one enum in SessionPromptParams that says what a busy session does with the prompt.",
           "type": "boolean"
         },
         "timeout_ms": {

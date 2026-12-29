@@ -5,8 +5,9 @@
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionAttach, Client, ContentBlock, DaemonNotification, MessageOrigin, Notifications,
-    SessionAttachParams, SessionEvent, SessionId,
+    methods::{SessionAttach, SessionRename},
+    Client, ContentBlock, DaemonNotification, MessageOrigin, Notifications, SessionAttachParams,
+    SessionEvent, SessionId, SessionRenameParams,
 };
 use serde_json::{json, Value};
 
@@ -139,6 +140,22 @@ async fn messages_a_session_sends_show_as_the_senders() {
         .prompt_tool_call(&client, &sender, &send("steer", &receiver, "use tabs"))
         .await;
     settled_job(&sandbox, &client, &sender).await;
+    let rename = async |title: &str| {
+        client
+            .request::<SessionRename>(&SessionRenameParams {
+                session: sender.clone(),
+                title: title.to_owned(),
+            })
+            .await
+            .unwrap();
+    };
+    rename("Reviewer").await;
+    sandbox
+        .prompt_tool_call(&client, &sender, &send("prompt", &receiver, "check CI"))
+        .await;
+    settled_job(&sandbox, &client, &sender).await;
+    // A rename before delivery must not rewrite who sent the queued message.
+    rename("Editor").await;
     std::fs::write(sandbox.workspace.join("go"), "").unwrap();
     settled_job(&sandbox, &client, &receiver).await;
     sandbox
@@ -155,11 +172,17 @@ async fn messages_a_session_sends_show_as_the_senders() {
     );
     let (_reader, _, replayed) = replayed_user_messages(&sandbox, &receiver).await;
 
-    let from_sender = Some(MessageOrigin::session(sender.clone(), None));
+    let origin = |title: Option<&str>| {
+        Some(MessageOrigin::session(
+            sender.clone(),
+            title.map(str::to_owned),
+        ))
+    };
     let expected = vec![
         (blocked.to_string(), None),
-        ("use tabs".to_owned(), from_sender.clone()),
-        ("ship it".to_owned(), from_sender),
+        ("use tabs".to_owned(), origin(None)),
+        ("check CI".to_owned(), origin(Some("Reviewer"))),
+        ("ship it".to_owned(), origin(Some("Editor"))),
     ];
     let stamp = format!("[from session {sender}]");
     let read_by_model: Vec<Vec<String>> = model_copies(&sandbox, &receiver)
@@ -173,8 +196,15 @@ async fn messages_a_session_sends_show_as_the_senders() {
             expected,
             vec![
                 vec![blocked.to_string()],
-                vec![stamp.clone(), "use tabs".to_owned()],
-                vec![stamp, "ship it".to_owned()],
+                vec![stamp, "use tabs".to_owned()],
+                vec![
+                    format!("[from session {sender} (Reviewer)]"),
+                    "check CI".to_owned()
+                ],
+                vec![
+                    format!("[from session {sender} (Editor)]"),
+                    "ship it".to_owned()
+                ],
             ]
         ),
         "daemon log:\n{}",

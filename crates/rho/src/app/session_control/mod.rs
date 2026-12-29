@@ -382,7 +382,7 @@ impl SessionControl {
                 let prompted = PromptResult {
                     session: at.shown(),
                     turn,
-                    waiting_for_input: turn == PromptedTurn::Joined
+                    waiting_for_input: turn != PromptedTurn::Started
                         && state == Some(JobState::WaitingForInput),
                 };
                 json(Titled {
@@ -506,13 +506,14 @@ impl SessionControl {
     /// start the turn (see `mesh::expected`), and this machine keeps that
     /// the calling session asked it, so that notice is taken when it comes
     /// (see `mesh::received`).
-    async fn start_turn(
+    async fn send_prompt(
         &self,
         caller: &Caller,
         at: &Routed,
         reached: &Reached<'_>,
         content: Vec<ContentBlock>,
         mut admitted: driven::Admitted<'_>,
+        queue: Option<&crate::app::daemon_client::Link>,
     ) -> Result<(), ControlError> {
         let addressed = at.addressed();
         // An id no session has, as an empty one, starts no turn that would
@@ -558,10 +559,21 @@ impl SessionControl {
         // Unbounded but by the link: a prompt may reopen its session first,
         // which may wait on its MCP servers, and a turn the far machine
         // starts after a timeout here would go uncounted.
-        reached
-            .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
-            .await
-            .map_err(|error| at.message_error(error))?;
+        match queue {
+            Some(link) => {
+                query.queue = true;
+                query.steer = true;
+                link.request::<SessionPromptQueried>(&query)
+                    .await
+                    .map_err(ControlError::from)
+            }
+            None => {
+                reached
+                    .request_unbounded::<SessionPromptQueried>(&query, "started the turn")
+                    .await
+            }
+        }
+        .map_err(|error| at.message_error(error))?;
         drop(registration);
         if let Some(expecting) = expecting {
             expecting.started();

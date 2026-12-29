@@ -48,6 +48,7 @@ pub(super) fn loaded(saved: Saved, last: Option<&TurnRecord>) -> State {
         held: !saved.run_on && !messages.is_empty(),
         messages,
         starting: None,
+        unread: HashMap::new(),
         joins: HashMap::new(),
         taken_early: Vec::new(),
         problem: None,
