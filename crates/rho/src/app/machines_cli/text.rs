@@ -15,6 +15,7 @@ use rho_protocol::{
 use serde::Serialize;
 
 use super::sync_text::SyncState;
+use crate::paths::shown_folder;
 
 /// What `rho machines` lists, and `--json` prints: this machine and where
 /// it listens, whether it takes vouches, the machines linked with it, its
@@ -340,15 +341,6 @@ pub(super) fn grant_sentence(
 pub(super) fn mode(mode: PermissionMode) -> &'static str {
     rho_other_agents::permission::PermissionMode::try_from(mode)
         .map_or("a mode this rho does not know", |mode| mode.as_str())
-}
-
-/// `folder`, from `~` when it is under `home`.
-pub(crate) fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| folder.strip_prefix(home).ok()) {
-        Some(under) if under.as_os_str().is_empty() => "~".to_owned(),
-        Some(under) => format!("~/{}", under.display()),
-        None => folder.display().to_string(),
-    }
 }
 
 /// `a`, `a and b`, `a, b and c`; empty for no items.

@@ -27,6 +27,15 @@ pub(crate) fn dir_name(path: &Path) -> String {
         .into_owned()
 }
 
+/// `folder`, from `~` when it is under `home`.
+pub(crate) fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| folder.strip_prefix(home).ok()) {
+        Some(under) if under.as_os_str().is_empty() => "~".to_owned(),
+        Some(under) => format!("~/{}", under.display()),
+        None => folder.display().to_string(),
+    }
+}
+
 /// `path` as a plain share path, `\\server\share\dir`, when it is the
 /// verbatim one, `\\?\UNC\server\share\dir`, and means the same without the
 /// prefix, by the rules of [`without_verbatim_prefix`]; else `path`.

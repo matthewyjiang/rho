@@ -7,10 +7,7 @@
 use rho_protocol::{ErrorCode, PromptedBy, RpcError};
 
 use super::{LoadedSession, Sessions};
-use crate::{
-    app::{bot::BotSession, machines_cli::shown_folder},
-    hooks::HookConfigError,
-};
+use crate::{app::bot::BotSession, hooks::HookConfigError, paths::shown_folder};
 use rho_other_agents::paths::home_dir;
 
 /// `problem` as part of a sentence.
