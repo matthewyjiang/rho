@@ -8,7 +8,6 @@
 //! | Concern | Items |
 //! |---|---|
 //! | Endpoint | [`Listener`], [`Stream`], [`connect`], [`connect_restarting`], [`remove_endpoint`], [`inspect_endpoint`] |
-//! | Local endpoints | [`LocalListener`], [`LocalConnected`], [`connect_local`] |
 //! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
@@ -22,9 +21,6 @@
 //! - **Endpoint.** Only the user who runs the daemon can connect to what
 //!   [`Listener::bind`] listens on, and [`connect`] only ever reaches a
 //!   daemon of that user. `Ok(None)` from [`connect`] means nothing listens.
-//! - **Local endpoints.** Only the user who runs the daemon can connect to
-//!   what [`LocalListener::bind_private`] listens on, at a fresh address
-//!   nobody else made, and the endpoint is gone once the listener drops.
 //! - **Private files.** A directory [`prepare_private_dir`] accepted and a
 //!   file the `open_*` functions created are closed to other users.
 //! - **Process.** A daemon started through [`spawn_detached`] outlives the
@@ -83,11 +79,11 @@ use windows as imp;
 
 pub(crate) use imp::uploads;
 pub(crate) use imp::{
-    account_lock_path, connect_local, create_private_dir, create_private_file, limit_memory_arenas,
+    account_lock_path, create_private_dir, create_private_file, limit_memory_arenas,
     lock_account_file, login_session, prepare_private_dir, raise_open_file_limit,
     release_freed_memory, session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted,
-    DaemonPathError, FileIdentity, LocalConnected, LocalListener, StopRequests, Stream,
-    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    DaemonPathError, FileIdentity, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
+    STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

@@ -4,12 +4,10 @@
 //! endpoint, the HTTP servers, guest links and the agents' tools bridge share
 //! it.
 
-use std::{fmt, future::Future, io, net::SocketAddr, time::Duration};
+use std::{fmt, io, time::Duration};
 
-use tokio::{
-    net::{TcpListener, TcpStream},
-    time::{sleep_until, Instant},
-};
+use rho_local_ipc::Listen;
+use tokio::time::{sleep_until, Instant};
 
 /// How long an accept loop waits, once the process or the machine ran out of
 /// something accepting needs, before it tries again.
@@ -150,22 +148,6 @@ fn is_one_connections(error: &io::Error) -> bool {
             | io::ErrorKind::Interrupted
             | io::ErrorKind::WouldBlock
     )
-}
-
-/// What an accept loop listens on. `accept` must be cancel safe.
-pub(crate) trait Listen {
-    type Connection;
-
-    /// The next connection.
-    fn accept(&mut self) -> impl Future<Output = io::Result<Self::Connection>> + Send;
-}
-
-impl Listen for &TcpListener {
-    type Connection = (TcpStream, SocketAddr);
-
-    fn accept(&mut self) -> impl Future<Output = io::Result<Self::Connection>> + Send {
-        TcpListener::accept(self)
-    }
 }
 
 /// One accept loop's connections, taken through [`Self::next`]. It tells

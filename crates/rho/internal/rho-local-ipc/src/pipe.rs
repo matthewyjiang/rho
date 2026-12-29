@@ -42,7 +42,7 @@ const PIPE_BUSY_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 /// A pipe only the current user can open, and the instance of it the next
 /// client connects to.
-pub(super) struct PipeServer {
+pub struct PipeServer {
     name: OsString,
     security: OwnerOnly,
     /// `None` only while this is dropped.
@@ -52,7 +52,7 @@ pub(super) struct PipeServer {
 impl PipeServer {
     /// Creates the pipe `name`. Fails if a pipe of that name exists, so the
     /// server never joins a pipe someone else created.
-    pub(super) fn create(name: &OsStr) -> io::Result<Self> {
+    pub fn create(name: &OsStr) -> io::Result<Self> {
         let security = OwnerOnly::new()?;
         let next = instance(name, &security, Instance::First)?;
         Ok(Self {
@@ -64,7 +64,7 @@ impl PipeServer {
 
     /// Waits until a client connected, which [`Self::take_connected`] then
     /// takes. Cancel safe: the client stays connected meanwhile.
-    pub(super) async fn connected(&self) -> io::Result<()> {
+    pub async fn connected(&self) -> io::Result<()> {
         let Some(waiting) = &self.next else {
             return std::future::pending().await;
         };
@@ -80,7 +80,7 @@ impl PipeServer {
     /// The next client's connection. Cancel safe: a client that connected
     /// stays connected to the waiting instance until a later call returns
     /// it.
-    pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+    pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
         self.connected().await?;
         self.take_connected()
     }
@@ -88,7 +88,7 @@ impl PipeServer {
     /// The connection of the client [`Self::connected`] waited for, once
     /// the instance the next one connects to is made. Where that fails, the
     /// client stays connected, and a later call takes it.
-    pub(super) fn take_connected(&mut self) -> io::Result<NamedPipeServer> {
+    pub fn take_connected(&mut self) -> io::Result<NamedPipeServer> {
         let next = instance(&self.name, &self.security, Instance::Another)?;
         Ok(self
             .next
@@ -97,11 +97,11 @@ impl PipeServer {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PipeServer {
     /// [`Self::create`], but no second instance of the pipe can be made, as
     /// when the system has nothing left to make one with.
-    pub(super) fn create_only(name: &OsStr) -> io::Result<Self> {
+    pub fn create_only(name: &OsStr) -> io::Result<Self> {
         let next = ServerOptions::new()
             .first_pipe_instance(true)
             .max_instances(1)
@@ -150,7 +150,7 @@ fn instance(name: &OsStr, security: &OwnerOnly, which: Instance) -> io::Result<N
 }
 
 /// What opening a pipe as a client found.
-pub(super) enum Opened<Client> {
+pub enum Opened<Client> {
     Client(Client),
     /// No pipe of that name: nothing listens.
     Missing,
@@ -176,7 +176,7 @@ fn opened<Client: AsRawHandle>(result: io::Result<Client>) -> io::Result<Opened<
 }
 
 /// Opens the pipe `name` once, without a runtime, to look at it.
-pub(super) fn probe(name: &OsStr) -> io::Result<Opened<File>> {
+pub fn probe(name: &OsStr) -> io::Result<Opened<File>> {
     opened(
         File::options()
             .read(true)
@@ -191,7 +191,7 @@ pub(super) fn probe(name: &OsStr) -> io::Result<Opened<File>> {
 }
 
 /// Tries once to connect to the pipe `name`.
-pub(super) fn try_open(name: &OsStr) -> io::Result<Opened<NamedPipeClient>> {
+pub fn try_open(name: &OsStr) -> io::Result<Opened<NamedPipeClient>> {
     opened(ClientOptions::new().open(name))
 }
 
@@ -199,7 +199,7 @@ pub(super) fn try_open(name: &OsStr) -> io::Result<Opened<NamedPipeClient>> {
 /// server learns who connected and cannot impersonate them: `ClientOptions`
 /// opens with the identification level.
 /// `None` when no pipe of that name exists.
-pub(super) async fn open(name: &OsStr) -> io::Result<Option<NamedPipeClient>> {
+pub async fn open(name: &OsStr) -> io::Result<Option<NamedPipeClient>> {
     let started = Instant::now();
     loop {
         match try_open(name)? {
@@ -223,7 +223,7 @@ pub(super) async fn open(name: &OsStr) -> io::Result<Option<NamedPipeClient>> {
 }
 
 /// Why a pipe another user owns is not connected to.
-pub(super) fn foreign(name: &OsStr) -> io::Error {
+pub fn foreign(name: &OsStr) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
         format!(

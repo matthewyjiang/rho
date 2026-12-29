@@ -10,7 +10,7 @@ use super::{connect_owned_by, current_uid, LocalListener};
 // reaches another user's socket at that address. Kills: the connecting
 // side's owner check dropped (a token handed to whoever listens there), the
 // folder made with the default mode, the folder left behind.
-// Owner: daemon platform (Unix local endpoints).
+// Owner: rho-local-ipc (Unix local endpoints).
 #[tokio::test]
 async fn a_private_endpoint_is_reached_only_as_its_owners() {
     let (listener, address) = LocalListener::bind_private("rho-test").unwrap();

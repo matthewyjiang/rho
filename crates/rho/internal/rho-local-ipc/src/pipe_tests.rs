@@ -7,7 +7,7 @@ use super::{probe, Opened, PipeServer};
 // drop until the runtime sees its accept cancelled, which a current-thread
 // runtime does not before this test's probe: a client of a restarting
 // daemon connected to it and was then closed without an answer.
-// Owner: daemon::platform::windows (pipe server).
+// Owner: rho-local-ipc (pipe server).
 #[tokio::test]
 async fn a_dropped_server_leaves_nothing_to_connect_to() {
     let name = OsString::from(format!(

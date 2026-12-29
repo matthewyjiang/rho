@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rho_local_ipc::OwnerOnly;
 use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
@@ -37,7 +38,7 @@ use windows_sys::{
     },
 };
 
-use super::security::{verify_upload, OwnerOnly};
+use super::security::verify_upload;
 
 /// Keep ancestors open without delete sharing for as long as a descendant
 /// directory is in use. A directory's enumeration cursor belongs to its handle.

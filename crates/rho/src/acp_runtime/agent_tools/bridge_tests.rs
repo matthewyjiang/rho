@@ -11,6 +11,7 @@ use std::{
 use agent_client_protocol::v1::schema::ToolCallId;
 use futures_util::future::BoxFuture;
 use pretty_assertions::assert_eq;
+use rho_local_ipc::Listen;
 use rho_tools::cancellation::RunCancellation;
 use rmcp::{
     model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool},
@@ -25,7 +26,7 @@ use tokio::{
 
 use super::{listen, relay_program, serve, Announced, BridgeCalls, Parked, ToolCalls};
 use crate::{
-    accept::{tests::out_of_files, Listen},
+    accept::tests::out_of_files,
     acp_runtime::agent_tools::{
         parked::{AGENT_CALL_LIMIT, ANSWER_BY, CALL_WAIT},
         AgentRequest, AgentToolCall, AgentTools,
