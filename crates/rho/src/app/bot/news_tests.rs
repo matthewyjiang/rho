@@ -41,7 +41,7 @@ async fn news_waits_for_its_own_bots_chat_over_a_restart() {
     assert_eq!(talks.unwrap().read[&CHANNEL], DiscordId(202));
     assert!(bots.chat_news(&SessionId::new()).is_empty());
     let line = "[Rho] 4 new messages in \"#agents\" since you last talked here, from 0123abcd";
-    assert_eq!(bots.chat_news(&chat), PromptContext::of(line));
+    assert_eq!(bots.chat_news(&chat), [line]);
     assert!(bots.chat_news(&chat).is_empty());
     bots.brought(CHANNEL, &talk, MessageId::new("third"), &brings(203, 1));
     bots.set_session(CHANNEL, SessionId::new().as_str())

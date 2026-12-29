@@ -33,7 +33,7 @@ use super::{
 use crate::{
     app::{
         bot::{Asker, BotSession},
-        prompt_content::Prompt,
+        prompt_content::{Prompt, PromptContext},
         session_commands::{
             self, BuiltInCommand, CommandScope, CommandSet, Hosting, PromptCommand,
         },
@@ -771,7 +771,11 @@ async fn run_turn(
     };
     // After the check above, which refuses a client's context.
     if let (Some(BotSession::Chat(chat)), true) = (&view.session.bot, private) {
-        turn.model = chat.news().before(turn.model);
+        let blocks = chat.news().into_iter().map(PromptContext::of);
+        let news = blocks
+            .reduce(|all, next| next.after(all))
+            .unwrap_or_default();
+        turn.model = news.before(turn.model);
     }
     // The command stays the shown message; the model gets its expansion.
     view.session

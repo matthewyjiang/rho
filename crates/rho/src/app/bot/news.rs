@@ -10,7 +10,6 @@ use rho_protocol::MessageId;
 use rho_sdk::SessionId;
 
 use super::service::Bots;
-use crate::app::prompt_content::PromptContext;
 
 /// What an @ of the owner is told first once he wrote in the Rho chat.
 pub(super) const CHAT_MOVED: &str =
@@ -52,7 +51,7 @@ impl Bots {
 
     /// The owner writes in the Rho chat, which `chat` is: a line for each
     /// channel with something new, told once.
-    pub(super) fn chat_news(&self, chat: &SessionId) -> PromptContext {
+    pub(super) fn chat_news(&self, chat: &SessionId) -> Vec<String> {
         let told = self.change(|record, _| {
             let bot = record.bot.as_mut();
             let bot = bot.filter(|bot| bot.chat.as_deref() == Some(chat.as_str()));
@@ -77,14 +76,10 @@ impl Bots {
             }
             Ok(lines)
         });
-        let lines = told.unwrap_or_else(|error| {
+        told.unwrap_or_else(|error| {
             tracing::warn!(%error, "could not save what the Rho chat is told of the channels");
             Vec::new()
-        });
-        let blocks = lines.into_iter().map(PromptContext::of);
-        blocks
-            .reduce(|all, next| next.after(all))
-            .unwrap_or_default()
+        })
     }
 }
 
