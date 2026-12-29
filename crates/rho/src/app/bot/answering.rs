@@ -6,6 +6,7 @@ use tokio::sync::MutexGuard;
 
 use super::{
     backlog::{Asked, Backlog, MemberAvatars, Span},
+    discord::post::{Place, Post},
     discord::{
         api::{Api, ApiError},
         wire::Message,
@@ -15,7 +16,6 @@ use super::{
     modes::Modes,
     news::{Brings, CHAT_MOVED},
     owed::{Say, Sentence, Talk, TurnWas},
-    post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
     watching::Watch,
@@ -471,7 +471,7 @@ impl Bots {
             (false, None) => format!("{}-{}", ask.message, *what as u8),
             (false, Some(after)) => format!("{after}+{}", *what as u8),
         };
-        let post = Post::sentence(*what, nonce);
+        let post = Post::plain(what.to_string(), nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

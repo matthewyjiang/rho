@@ -33,33 +33,6 @@ pub(super) fn bundle(channel: ChannelSession) -> AloneBundle {
     ])
 }
 
-/// Emit literal text and each whole @name. Consume the longest match first.
-pub(crate) fn inline_parts<T: Copy>(
-    mut text: &str,
-    mut names: Vec<(&str, T)>,
-    mut emit: impl FnMut(&str, Option<T>),
-) {
-    names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    while let Some((before, after)) = text.split_once('@') {
-        let boundary = !before.ends_with(word) && !before.ends_with('<');
-        let matched = names.iter().find_map(|&(name, recipient)| {
-            let (candidate, rest) = after.split_at_checked(name.len())?;
-            let tail = rest.strip_prefix(['.', '-']).unwrap_or(rest);
-            (boundary && candidate.eq_ignore_ascii_case(name) && !tail.starts_with(word))
-                .then_some((recipient, rest))
-        });
-        if let Some((recipient, rest)) = matched {
-            emit(before, Some(recipient));
-            text = rest;
-        } else {
-            emit(&text[..=before.len()], None);
-            text = after;
-        }
-    }
-    emit(text, None);
-}
-
 struct MessageChannel {
     channel: ChannelSession,
 }

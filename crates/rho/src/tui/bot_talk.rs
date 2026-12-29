@@ -19,9 +19,9 @@ use super::{
     daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
 };
 use crate::{
-    app::bot::{saved_talk, SavedTalk},
+    app::bot::{inline_parts, saved_talk, SavedTalk},
     session::discord_writer,
-    tools::message_channel::{inline_parts, REACT, TOOL_NAME},
+    tools::message_channel::{REACT, TOOL_NAME},
 };
 
 /// Something said in a talk by another than the person here.

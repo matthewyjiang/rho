@@ -29,7 +29,7 @@
 //! - [`watching`]: the pull requests watched for people there.
 //! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
-//! - [`post`]: a message to post.
+//! - [`discord::post`]: a message to post.
 //!
 //! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).
 //!
@@ -56,7 +56,6 @@ mod news;
 mod open_work;
 mod outbound;
 mod owed;
-mod post;
 mod prompts;
 mod record;
 mod registry;
@@ -81,11 +80,11 @@ pub(crate) use approvals::{
 #[cfg(test)]
 pub(crate) use chat::REMINDER;
 pub(crate) use chat::{BotSession, ChatSession};
+pub(crate) use discord::post::{inline_parts, LONGEST};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
 pub(crate) use modes::Modes;
 pub(crate) use owed::TurnWas;
-pub(crate) use post::LONGEST;
 pub(crate) use record::{canonical_id, Ask};
 pub(crate) use registry::BotRegistry;
 pub(crate) use reminder::card as reminder_card;
