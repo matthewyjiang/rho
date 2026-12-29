@@ -11,7 +11,7 @@ use image::{
 use rho_protocol::ContentBlock;
 use rho_tools::{supported_image_mime_type, MAX_IMAGE_FILE_BYTES};
 
-use super::discord::{api::Api, wire::Attachment};
+use rho_gateways::discord::{api::Api, wire::Attachment};
 
 /// The most images one turn downloads.
 //

@@ -2,13 +2,13 @@
 //! restart: which session answers and how far it read, whose answer is
 //! owed, what Rho itself has yet to say, and how many turns bots started.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId};
+use rho_gateways::discord::position::{self, Unread};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    discord::position::{self, Unread},
-    ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
     record::{Ask, Channel, Discord, Level},
 };

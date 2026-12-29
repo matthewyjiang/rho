@@ -3,6 +3,7 @@
 //! `message_channel`, as people in a channel do, and the surfaces it shows.
 //! Only a direct turn can ask to post elsewhere.
 
+use rho_gateways::discord::ids::ChannelId;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -15,7 +16,6 @@ use rho_sdk::{
 use rho_tools::SeenFiles;
 
 use super::{
-    ids::ChannelId,
     memory,
     outbound::Outbound,
     prompts,

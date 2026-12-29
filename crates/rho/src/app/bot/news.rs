@@ -4,14 +4,12 @@
 //! message brings such a line, which stays in the conversation with it. What to
 //! make of one is in the prompts.
 
+use rho_gateways::discord::ids::{ChannelId, MessageId as DiscordId};
+use rho_gateways::discord::position::{self, Unread};
 use rho_protocol::MessageId;
 use rho_sdk::SessionId;
 
-use super::{
-    discord::position::{self, Unread},
-    ids::{ChannelId, MessageId as DiscordId},
-    service::Bots,
-};
+use super::service::Bots;
 use crate::app::prompt_content::PromptContext;
 
 /// What an @ of the owner is told first once he wrote in the Rho chat.

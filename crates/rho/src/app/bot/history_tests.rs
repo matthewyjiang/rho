@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::ChannelId;
 
 use super::super::{
-    ids::ChannelId,
     record::Level,
     test_support::{ask, take_all, thread, Fake, CHANNEL, JOHN, OWNER},
 };

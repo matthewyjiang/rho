@@ -1,12 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::Event;
+use rho_gateways::discord::ids::ChannelId;
 use rho_protocol::ContentBlock;
 use serde_json::{json, Value};
 
 use super::{
     super::{
-        discord::gateway::Event,
-        ids::ChannelId,
         owed::TurnWas,
         record::Level,
         service::Bots,

@@ -2,38 +2,38 @@
 
 use serde_json::{json, Value};
 
-use super::super::ids::{AccountId, ChannelId, MessageId};
+use super::ids::{AccountId, ChannelId, MessageId};
 
 /// The longest message Discord takes, in characters.
 //
 // Counted in UTF-16 units here, which are never fewer.
-pub(crate) const LONGEST: usize = 2_000;
+pub const LONGEST: usize = 2_000;
 
 /// The file that holds a longer one whole.
 pub(super) const FILE: &str = "answer.md";
 
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app::bot) struct Place {
+pub struct Place {
     /// The channel, or a thread of it.
-    pub(in crate::app::bot) channel: ChannelId,
+    pub channel: ChannelId,
     /// The @ it answers.
-    pub(in crate::app::bot) reply_to: Option<MessageId>,
+    pub reply_to: Option<MessageId>,
 }
 
 /// A message to post.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app::bot) struct Post {
-    pub(in crate::app::bot) text: String,
+pub struct Post {
+    pub text: String,
     /// The whole of it, when `text` is only its beginning.
-    pub(in crate::app::bot) whole: Option<String>,
+    pub whole: Option<String>,
     /// The accounts it @s, and no others whatever `text` says.
-    pub(in crate::app::bot) mention: Vec<AccountId>,
+    pub mention: Vec<AccountId>,
     /// Posts it once, however often it is sent within minutes.
     pub(super) nonce: String,
 }
 
-pub(in crate::app::bot) fn id(value: &str) -> Result<u64, String> {
+pub fn id(value: &str) -> Result<u64, String> {
     value
         .parse::<u64>()
         .ok()
@@ -49,7 +49,7 @@ fn nonce() -> String {
 
 impl Post {
     /// A one-shot send must fit exactly as approved, without a file.
-    pub(in crate::app::bot) fn once(text: &str, mentions: &[String]) -> Result<Self, String> {
+    pub fn once(text: &str, mentions: &[String]) -> Result<Self, String> {
         if text.trim().is_empty() || text.contains("<@") {
             return Err(
                 "Supply message text and put Discord mentions only in the separate member list."
@@ -85,10 +85,7 @@ impl Post {
         })
     }
 
-    pub(in crate::app::bot) fn reply(
-        text: &str,
-        placements: Vec<(&str, AccountId)>,
-    ) -> Result<Self, String> {
+    pub fn reply(text: &str, placements: Vec<(&str, AccountId)>) -> Result<Self, String> {
         let mut mention: Vec<_> = placements.iter().map(|&(_, id)| id).collect();
         mention.sort_unstable();
         mention.dedup();
@@ -116,7 +113,7 @@ impl Post {
     }
 
     /// Short, fixed text without recipients or attachments.
-    pub(in crate::app::bot) fn plain(text: String, nonce: String) -> Self {
+    pub fn plain(text: String, nonce: String) -> Self {
         Self {
             text,
             whole: None,
@@ -152,7 +149,7 @@ fn name(account: AccountId) -> String {
 }
 
 /// Emit literal text and each whole @name. Consume the longest match first.
-pub(crate) fn inline_parts<T: Copy>(
+pub fn inline_parts<T: Copy>(
     mut text: &str,
     mut names: Vec<(&str, T)>,
     mut emit: impl FnMut(&str, Option<T>),

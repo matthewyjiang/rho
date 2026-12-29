@@ -3,23 +3,19 @@
 //! each is one JSON object on a line, which says who wrote it, in a fence that
 //! outgrows any in it. Only what is outside of the fence is Rho's.
 
+use rho_gateways::discord::ids::{AccountId, MessageId, RoleId, ServerId};
+use rho_gateways::discord::{
+    api::ApiError,
+    history::{Window, HISTORY_LIMIT},
+    wire::{Attachment, Message},
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 use chrono::{DateTime, Local, SecondsFormat};
 use rho_protocol::{DiscordMessage, MessageOrigin};
 use serde::Serialize;
 
-use super::{
-    discord::{
-        api::ApiError,
-        history::{Window, HISTORY_LIMIT},
-        wire::{Attachment, Message},
-    },
-    files::Files,
-    ids::{AccountId, MessageId, RoleId, ServerId},
-    owed::Sentence,
-    shown::cleaned,
-};
+use super::{files::Files, owed::Sentence, shown::cleaned};
 use crate::app::prompt_content::fence_context;
 
 /// The most one turn reads of what people wrote and attached, in bytes, the

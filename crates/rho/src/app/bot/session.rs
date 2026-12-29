@@ -2,6 +2,9 @@
 //! what the channel may, and answer there. Everything is asked of the record
 //! anew each time, so a level or a folder taken away counts at once.
 
+use rho_gateways::discord::api::{Api, ApiError};
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::post::{Place, Post};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -15,11 +18,7 @@ use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 
 use super::{
     chat::BotSession,
-    discord::api::{Api, ApiError},
-    discord::post::{Place, Post},
-    folders,
-    ids::{AccountId, ChannelId},
-    memory, prompts,
+    folders, memory, prompts,
     record::{Ask, Channel, Level},
     reminder::Reminder,
     service::{Bots, Refused},

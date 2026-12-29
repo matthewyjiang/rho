@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::MessageId;
 use rho_protocol::BotLevel;
 use rho_sdk::{
     hooks::{AllowAllGate, HookDecision, HookGateFuture, PreToolUseGate, PreToolUseRequest},
@@ -8,7 +9,6 @@ use serde_json::{json, Value};
 
 use super::{
     super::{
-        ids::MessageId,
         owed::TurnWas,
         test_support::{Fake, CHANNEL, JOHN, OTHER, OWNER, ROBOT},
     },

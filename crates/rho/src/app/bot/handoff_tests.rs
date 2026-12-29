@@ -1,7 +1,6 @@
 use crate::app::bot::{
     approval_ask,
     approvals::Ended,
-    discord::gateway::Event,
     handoff::MOST_HANDED,
     session::tests::{call, obeying},
     test_support::{Fake, BOT, CHANNEL, JOHN, ROBOT},
@@ -9,6 +8,7 @@ use crate::app::bot::{
     AskedTurn, Asker, Bots, Refused, TurnWas,
 };
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::Event;
 use rho_protocol::{BotLevel, DiscordMessage, MessageOrigin, SessionId};
 use serde_json::{json, Value};
 

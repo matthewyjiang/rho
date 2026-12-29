@@ -3,12 +3,13 @@
 //! What comes back of one is only what the lead sends as its reply to it.
 
 use super::{
-    discord::{addressed::addresses, wire::Message},
     record::{Ask, Channel, Discord, Level},
     work::shortened,
-    Bots, ChannelId, Refused,
+    Bots, Refused,
 };
 use crate::app::{pull_requests::unix_ms, self_questions::QuestionId};
+use rho_gateways::discord::ids::ChannelId;
+use rho_gateways::discord::{addressed::addresses, wire::Message};
 use rho_protocol::SessionId;
 use serde::{Deserialize, Serialize};
 

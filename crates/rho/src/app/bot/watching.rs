@@ -2,12 +2,12 @@
 //! service watches each for the channel's session, as for any other; the
 //! record says who asked, and what news a turn there has yet to tell of.
 
+use rho_gateways::discord::ids::ChannelId;
 use rho_protocol::{MessageOrigin, RhoNotice};
 use serde::{Deserialize, Serialize};
 
 use super::{
     answering::AskedTurn,
-    ids::ChannelId,
     owed::{Say, Sentence},
     record::{Ask, Channel},
     service::{Bots, Refused},

@@ -18,7 +18,7 @@ fn after(frames: &[WsMessage]) -> (Option<(String, u64)>, Option<Ended>) {
     let api = Api::new(
         Hosts::discord(),
         SecretValue::new("fake"),
-        crate::web_client::upgrade_builder,
+        crate::test_tls::upgrade_builder,
         "test",
     )
     .unwrap();
@@ -95,7 +95,7 @@ async fn the_live_connection_is_a_websocket_opened_over_http() {
     let api = Api::new(
         Hosts::discord(),
         SecretValue::new("fake"),
-        crate::web_client::upgrade_builder,
+        crate::test_tls::upgrade_builder,
         "test",
     )
     .unwrap();

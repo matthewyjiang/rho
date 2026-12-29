@@ -1,5 +1,12 @@
 //! The daemon's bot: its record, and where its connection stands.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId, RoleId, ServerId};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    gateway::Routes,
+    history::Replay,
+    Hosts,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
@@ -13,13 +20,6 @@ use rho_providers::credentials::CredentialStore;
 use tokio::sync::{watch, Notify};
 
 use super::{
-    discord::{
-        api::{Api, ApiError},
-        gateway::Routes,
-        history::Replay,
-        Hosts,
-    },
-    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
     record::{self, Channel, Discord, Identity, Record},
     registry::Directory,
     reminder::Tallies,

@@ -1,6 +1,12 @@
 //! A Discord on loopback for the bot's tests: its HTTP API. What the live
 //! connection brings is given to the bot by the tests themselves.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId};
+use rho_gateways::discord::{
+    gateway::{Event, Incoming},
+    wire::Guild,
+    Hosts,
+};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -19,12 +25,6 @@ use tokio::{
 
 use super::{
     approvals::{There, Work},
-    discord::{
-        gateway::{Event, Incoming},
-        wire::Guild,
-        Hosts,
-    },
-    ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
     removal::Part,
     service::Bots,

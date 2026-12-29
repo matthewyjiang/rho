@@ -1,6 +1,7 @@
 //! What the daemon keeps of the bot: its channels, what each account may do
 //! in them, and the @s no turn took yet. Only pending work retains a requester’s captured text.
 
+use rho_gateways::discord::ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -12,7 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     approvals::Pending,
-    ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     modes::DefaultMode,
     owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,

@@ -1,6 +1,11 @@
 //! Adding a bot, signing in as one on Discord, and choosing its channels, who may ask in them and
 //! what it may read for them.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    wire::{Application, User},
+};
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
 use rho_protocol::{
@@ -8,12 +13,7 @@ use rho_protocol::{
 };
 
 use super::{
-    discord::{
-        api::{Api, ApiError},
-        wire::{Application, User},
-    },
     folders,
-    ids::{AccountId, ChannelId},
     modes::DefaultMode,
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},

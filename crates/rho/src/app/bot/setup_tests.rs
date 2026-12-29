@@ -1,11 +1,11 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::Event;
 use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
 use serde_json::json;
 use tokio::time::timeout;
 
 use super::super::{
-    discord::gateway::Event,
     record::{Level, Record},
     removal::Part,
     service::{Live, Refused},

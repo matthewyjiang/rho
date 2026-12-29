@@ -1,6 +1,6 @@
 //! Discord history across a channel and its public threads.
 
-use super::super::ids::{ChannelId, MessageId, ServerId};
+use super::ids::{ChannelId, MessageId, ServerId};
 use super::{
     api::{Api, ApiError, PAGE},
     wire::{Channel, Message},
@@ -16,11 +16,7 @@ const PAGES: usize = 10;
 
 impl Api {
     /// The newest message in `channel` of `server` and its threads.
-    pub(in crate::app::bot) async fn newest(
-        &self,
-        server: ServerId,
-        channel: &Channel,
-    ) -> Result<MessageId, ApiError> {
+    pub async fn newest(&self, server: ServerId, channel: &Channel) -> Result<MessageId, ApiError> {
         let threads = self.open_threads(server).await?;
         // A thread anyone writes in is open for an hour at least after.
         let archived = self
@@ -38,7 +34,7 @@ impl Api {
     }
 
     /// Include quiet threads: a live message can arrive before the history does.
-    pub(in crate::app::bot) async fn public_threads(
+    pub async fn public_threads(
         &self,
         server: ServerId,
         channel: ChannelId,
@@ -65,7 +61,7 @@ impl Api {
                 break;
             };
             if page == PAGES {
-                tracing::warn!(%channel, threads = PAGES * PAGE, "more threads were archived while the bot was away than it looks through; an @ in the others is skipped");
+                tracing::warn!(target: "rho_coding_agent::app::bot::discord::history", %channel, threads = PAGES * PAGE, "more threads were archived while the bot was away than it looks through; an @ in the others is skipped");
                 break;
             }
             before = Some(oldest);
@@ -74,7 +70,7 @@ impl Api {
         Ok(threads)
     }
 
-    pub(in crate::app::bot) async fn since(
+    pub async fn since(
         &self,
         channel: ChannelId,
         threads: &[Channel],
@@ -98,10 +94,7 @@ impl Api {
         Ok(found)
     }
 
-    pub(in crate::app::bot) async fn check_history(
-        &self,
-        channel: ChannelId,
-    ) -> Result<(), ApiError> {
+    pub async fn check_history(&self, channel: ChannelId) -> Result<(), ApiError> {
         self.archived_threads(channel, /*before*/ None)
             .await
             .map(drop)
@@ -121,34 +114,31 @@ async fn newer(api: &Api, place: ChannelId, after: MessageId) -> Result<Vec<Mess
             return Ok(new);
         }
     }
-    tracing::warn!(channel = %place, messages = new.len(), "more was written while the bot was away than it reads back; an @ in older messages is skipped");
+    tracing::warn!(target: "rho_coding_agent::app::bot::discord::history", channel = %place, messages = new.len(), "more was written while the bot was away than it reads back; an @ in older messages is skipped");
     Ok(new)
 }
 
 /// All messages already recovered from history, even those whose author
 /// only gained permission after the read but before live delivery.
 #[derive(Default)]
-pub(in crate::app::bot) struct Replay(std::collections::HashSet<MessageId>);
+pub struct Replay(std::collections::HashSet<MessageId>);
 
 impl Replay {
-    pub(in crate::app::bot) fn remember(
-        &mut self,
-        found: &[(Option<ChannelId>, Message)],
-    ) -> Option<MessageId> {
+    pub fn remember(&mut self, found: &[(Option<ChannelId>, Message)]) -> Option<MessageId> {
         self.0.extend(found.iter().map(|(_, message)| message.id));
         found.last().map(|(_, message)| message.id)
     }
 
-    pub(in crate::app::bot) fn includes(&self, id: MessageId) -> bool {
+    pub fn includes(&self, id: MessageId) -> bool {
         self.0.contains(&id)
     }
 }
 
-pub(in crate::app::bot) const HISTORY_LIMIT: usize = PAGES * PAGE;
+pub const HISTORY_LIMIT: usize = PAGES * PAGE;
 
 /// A turn stops as soon as its context is full. Don't request another
 /// page until the caller asks for another message.
-pub(in crate::app::bot) struct Window {
+pub struct Window {
     place: ChannelId,
     after: MessageId,
     before: MessageId,
@@ -158,11 +148,7 @@ pub(in crate::app::bot) struct Window {
 }
 
 impl Window {
-    pub(in crate::app::bot) fn new(
-        place: ChannelId,
-        after: Option<MessageId>,
-        ask: MessageId,
-    ) -> Self {
+    pub fn new(place: ChannelId, after: Option<MessageId>, ask: MessageId) -> Self {
         Self {
             place,
             after: after.unwrap_or(MessageId(0)),
@@ -173,10 +159,7 @@ impl Window {
         }
     }
 
-    pub(in crate::app::bot) async fn next(
-        &mut self,
-        api: &Api,
-    ) -> Result<Option<Message>, ApiError> {
+    pub async fn next(&mut self, api: &Api) -> Result<Option<Message>, ApiError> {
         loop {
             if let Some(message) = self.page.next() {
                 if message.id <= self.after {
@@ -200,13 +183,13 @@ impl Window {
     }
 
     /// A full final page counts as truncated even if it ended with notices.
-    pub(in crate::app::bot) fn truncated(&self) -> bool {
+    pub fn truncated(&self) -> bool {
         self.pages == PAGES && self.more
     }
 }
 
 impl Message {
-    pub(in crate::app::bot) fn is_notice(&self) -> bool {
+    pub fn is_notice(&self) -> bool {
         self.content.is_empty() && self.attachments.is_empty()
     }
 }
@@ -214,7 +197,7 @@ impl Message {
 impl Api {
     /// A thread started from a message shares its ID, but the message
     /// itself is in the parent channel. Other threads have no starter there.
-    pub(in crate::app::bot) async fn thread_starter(
+    pub async fn thread_starter(
         &self,
         channel: ChannelId,
         thread: ChannelId,

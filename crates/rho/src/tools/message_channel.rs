@@ -1,6 +1,7 @@
 //! The `message_channel` and `react` tools: the only ways a bot channel's
 //! session answers there (see `app::bot`).
 
+use rho_gateways::discord::post::LONGEST;
 use std::sync::Arc;
 
 use rho_sdk::tool::{
@@ -10,7 +11,7 @@ use rho_sdk::tool::{
 use serde::{de::DeserializeOwned, Deserialize};
 
 use super::{code_mode::ContextExposure, sdk_registry::ToolBundle};
-use crate::app::bot::{ChannelSession, ChatSession, WorkTarget, LONGEST, LONGEST_TASK, POSTS};
+use crate::app::bot::{ChannelSession, ChatSession, WorkTarget, LONGEST_TASK, POSTS};
 
 pub(crate) const TOOL_NAME: &str = "message_channel";
 pub(crate) const REACT: &str = "react";

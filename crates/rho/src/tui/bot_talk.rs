@@ -3,6 +3,7 @@
 //! sent with `message_channel`, and its surfaces; its work shows only with the
 //! details.
 
+use rho_gateways::discord::post::inline_parts;
 use std::{collections::HashMap, path::Path};
 
 use rho_protocol::{
@@ -19,7 +20,7 @@ use super::{
     daemon_events::DaemonView, sent_message::OLDER_LEFT_OUT, App, Entry, RuntimeModelView,
 };
 use crate::{
-    app::bot::{inline_parts, saved_talk, SavedTalk},
+    app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
     tools::message_channel::{REACT, TOOL_NAME},
 };

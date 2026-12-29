@@ -13,6 +13,7 @@
 //! starts, so one that a stop or a crash cut short is owned up to by the
 //! next daemon.
 
+use rho_gateways::discord::ids::ChannelId;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
@@ -39,7 +40,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, OverWork, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},

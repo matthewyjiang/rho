@@ -1,17 +1,17 @@
 //! Keeping the bot connected, and what the connection brings.
 
+use rho_gateways::discord::ids::{ChannelId, ServerId};
+use rho_gateways::discord::{
+    addressed::{addresses, by_person},
+    api::{Api, ApiError},
+    gateway::{self, Ended, Event, Session},
+    wire::{Guild, Message},
+};
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::BotConnection;
 
 use super::{
-    discord::{
-        addressed::{addresses, by_person},
-        api::{Api, ApiError},
-        gateway::{self, Ended, Event, Session},
-        wire::{Guild, Message},
-    },
-    ids::{ChannelId, ServerId},
     record::{self, Level},
     service::{At, Bots, LiveServer, Refused, State, Why},
     shown::cleaned,

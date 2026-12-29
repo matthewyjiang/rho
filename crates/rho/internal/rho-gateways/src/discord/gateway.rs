@@ -19,8 +19,8 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    super::ids::{ChannelId, ServerId},
     api::{why, Api, ApiError},
+    ids::{ChannelId, ServerId},
     wire::{Channel, Guild, Message, Threads},
     ANSWER_WITHIN, MAX_ANSWER_BYTES,
 };
@@ -30,7 +30,7 @@ use super::{
 const INTENTS: u64 = 1 << 0 | 1 << 9 | 1 << 15;
 
 /// What resuming takes.
-pub(in crate::app::bot) struct Session {
+pub struct Session {
     id: String,
     /// Checked to be one of Discord's.
     url: String,
@@ -38,7 +38,7 @@ pub(in crate::app::bot) struct Session {
 }
 
 /// What the connection brings, as far as the bot follows it.
-pub(in crate::app::bot) enum Event {
+pub enum Event {
     /// A new session: what came before it must be read from the history.
     Ready,
     /// The last session goes on, and nothing was missed.
@@ -59,22 +59,22 @@ pub(in crate::app::bot) enum Event {
 
 /// The public threads known to this connection and their parent channels.
 #[derive(Default)]
-pub(in crate::app::bot) struct Routes(std::collections::HashMap<ChannelId, ChannelId>);
+pub struct Routes(std::collections::HashMap<ChannelId, ChannelId>);
 
 impl Routes {
-    pub(in crate::app::bot) fn route(&self, at: ChannelId) -> (ChannelId, Option<ChannelId>) {
+    pub fn route(&self, at: ChannelId) -> (ChannelId, Option<ChannelId>) {
         match self.0.get(&at) {
             Some(of) => (*of, Some(at)),
             None => (at, None),
         }
     }
 
-    pub(in crate::app::bot) fn forget(&mut self, thread: ChannelId) {
+    pub fn forget(&mut self, thread: ChannelId) {
         self.0.remove(&thread);
     }
 
     /// Keeps which channel each public thread in `threads` is of.
-    pub(in crate::app::bot) fn learn(&mut self, threads: &[Channel]) {
+    pub fn learn(&mut self, threads: &[Channel]) {
         let public = threads
             .iter()
             .filter_map(|thread| Some((thread.id, thread.thread_of()?)));
@@ -83,27 +83,27 @@ impl Routes {
 }
 
 /// Only decode the body once the bot knows it follows the channel.
-pub(in crate::app::bot) struct Incoming(Value);
+pub struct Incoming(Value);
 
 impl Incoming {
-    pub(in crate::app::bot) fn decode(self) -> Option<Message> {
+    pub fn decode(self) -> Option<Message> {
         parse(self.0)
     }
 
-    #[cfg(test)]
-    pub(in crate::app::bot) fn fake(body: Value) -> Self {
+    #[cfg(feature = "test-support")]
+    pub fn fake(body: Value) -> Self {
         Self(body)
     }
 
-    #[cfg(test)]
-    pub(in crate::app::bot) fn body_mut(&mut self) -> &mut Value {
+    #[cfg(feature = "test-support")]
+    pub fn body_mut(&mut self) -> &mut Value {
         &mut self.0
     }
 }
 
 /// Why a connection ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::app::bot) enum Ended {
+pub enum Ended {
     /// Discord won't serve the bot, however often it is asked.
     Refused(String),
     /// Discord asks not to try before then.
@@ -158,11 +158,7 @@ enum Next {
 
 /// Opens a connection, resuming `session` if there is one, and hands `hear`
 /// what it brings until it ends. `session` is then what may be resumed.
-pub(in crate::app::bot) async fn run(
-    api: &Api,
-    session: &mut Option<Session>,
-    mut hear: impl FnMut(Event),
-) -> Ended {
+pub async fn run(api: &Api, session: &mut Option<Session>, mut hear: impl FnMut(Event)) -> Ended {
     let (mut socket, beat_every) = match open(api, session).await {
         Ok(opened) => opened,
         Err(ended) => return ended,

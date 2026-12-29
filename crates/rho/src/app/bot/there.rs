@@ -2,6 +2,7 @@
 //! list here says which; the machine a folder is on says, for each call, what
 //! the link lets this one read (`lent` there).
 
+use rho_gateways::discord::ids::ChannelId;
 use std::{path::Path, time::Duration};
 
 use rho_protocol::{
@@ -14,7 +15,6 @@ use serde_json::{Map, Value};
 
 use super::{
     approvals::{self, There},
-    ids::ChannelId,
     lent::stays_inside,
     service::{Bots, Refused},
     session::ChannelSession,

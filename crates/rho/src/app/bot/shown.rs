@@ -1,5 +1,6 @@
 //! The bot as clients see it.
 
+use rho_gateways::discord::ids::{AccountId, ApplicationId};
 use rho_protocol::{
     Bot, BotAccount, BotChannel, BotDiscord, BotFolder, BotLevel, BotServer, BotState,
     BotWorkApproval, SessionId,
@@ -7,7 +8,6 @@ use rho_protocol::{
 
 use super::{
     folders,
-    ids::{AccountId, ApplicationId},
     record::{self, Account},
     service::{Bots, Live, State, Why, HISTORY},
     there::FolderThere,
