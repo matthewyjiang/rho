@@ -68,6 +68,11 @@
   ],
   "forbidden_source_patterns": [
     {
+      "roots": ["crates/rho/src/app/bot/discord/post.rs"],
+      "sequences": [["tools"], ["owed"], ["Sentence"], ["session"]],
+      "reason": "Discord formats a reply without knowing the tool, turn or bot sentence that produced it"
+    },
+    {
       "roots": ["crates/rho/src/app/bot/ids.rs", "crates/rho/src/app/bot/discord/addressed.rs"],
       "sequences": [["paths"], ["BotPlace"], ["record"], ["Level"], ["service"], ["handoff"]],
       "reason": "Discord identifies messages and mentions; the bot chooses session paths and decides who can start work"

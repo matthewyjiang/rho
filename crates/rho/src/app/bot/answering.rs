@@ -471,7 +471,7 @@ impl Bots {
             (false, None) => format!("{}-{}", ask.message, *what as u8),
             (false, Some(after)) => format!("{after}+{}", *what as u8),
         };
-        let post = Post::sentence(*what, nonce);
+        let post = Post::plain(what.to_string(), nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

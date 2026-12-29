@@ -38,7 +38,7 @@ async fn posts(bots: &Bots, text: &str) {
         channel: CHANNEL,
         reply_to: Some(MessageId(201)),
     };
-    let post = Post::new(text, Vec::new(), text.to_owned());
+    let post = Post::plain(text.to_owned(), text.to_owned());
     bots.api().await.unwrap().post(place, &post).await.unwrap();
 }
 

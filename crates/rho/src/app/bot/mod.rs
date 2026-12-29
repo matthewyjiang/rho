@@ -80,7 +80,7 @@ pub(crate) use approvals::{
 #[cfg(test)]
 pub(crate) use chat::REMINDER;
 pub(crate) use chat::{BotSession, ChatSession};
-pub(crate) use discord::post::LONGEST;
+pub(crate) use discord::post::{inline_parts, LONGEST};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
 pub(crate) use modes::Modes;

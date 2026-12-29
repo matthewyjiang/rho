@@ -26,7 +26,7 @@ async fn what_was_posted_before_a_kill_is_not_said_again() {
                 channel: CHANNEL,
                 reply_to: Some(ask.message),
             };
-            let answer = Post::new("It works.", Vec::new(), "1".to_owned());
+            let answer = Post::plain("It works.".to_owned(), "1".to_owned());
             bots.api()
                 .await
                 .unwrap()
