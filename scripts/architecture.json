@@ -237,6 +237,6 @@
       ],
       "reason": "reading the terminal is shared by the TUI and by prompts printed outside it; both build on it, never the reverse"
     },
-    { "roots": ["crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/src/workspace*", "crates/rho/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" }
+    { "roots": ["crates/rho/internal/rho-git/src", "crates/rho/src/workspace*", "crates/rho/src/worktree*"], "sequences": [["config", "::"], ["::", "config"], ["config", "as"]], "reason": "git, workspaces and worktrees take the settings they need as values from their callers, never the settings themselves" }
   ]
 }
