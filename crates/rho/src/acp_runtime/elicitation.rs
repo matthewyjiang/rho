@@ -17,8 +17,8 @@ use agent_client_protocol::v1::schema::{
 };
 use rho_sdk::{HostInputRefusal, HostInputRequest, HostInputResponse, HostInputSource};
 
+use super::elicitation_form::ElicitationForm;
 use super::person::{PersonAnswer, PersonAsk};
-use crate::tools::mcp::elicitation_form::ElicitationForm;
 
 /// A form an agent asks, ready for the person.
 pub(super) struct AgentForm {

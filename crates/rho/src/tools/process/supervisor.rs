@@ -1,9 +1,9 @@
 use super::{
     handover::{SilenceNotice, SilenceWatch},
-    platform::ProcessTree,
     record::{RetainedChunk, SharedRecord},
     types::{Chunk, ProcessLimits, State, Stream},
 };
+use crate::cli_runtime::process_tree::ProcessTree;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

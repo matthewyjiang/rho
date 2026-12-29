@@ -16,7 +16,6 @@ pub(crate) mod client;
 pub(crate) mod definition;
 pub(crate) mod display;
 pub(crate) mod elicitation;
-pub(crate) mod elicitation_form;
 pub(crate) mod exported_name;
 mod host;
 mod http_client;

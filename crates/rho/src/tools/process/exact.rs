@@ -18,7 +18,7 @@ use rho_sdk::{
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::{prepare_child_command, ProcessTree};
+use crate::cli_runtime::process_tree::{prepare_child_command, ProcessTree};
 
 const FINAL_PROCESS_CLEANUP_MILLIS: u64 = 2_000;
 const HOST_CANCELLATION_COMPLETION_MILLIS: u64 = 2_500;
