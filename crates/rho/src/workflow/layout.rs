@@ -79,3 +79,7 @@ impl WorkflowLayout {
         self.run(id).join("mutation.lock")
     }
 }
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod tests;

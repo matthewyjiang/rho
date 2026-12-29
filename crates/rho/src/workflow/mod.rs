@@ -7,8 +7,6 @@ mod error;
 mod ids;
 mod instances;
 mod layout;
-#[cfg(test)]
-mod layout_tests;
 mod migration;
 mod model;
 mod normalization;
