@@ -56,7 +56,7 @@ use crate::{
         starter_report::{Report, ReportId, ReportKind},
     },
     display_transcript::NotificationRow,
-    tools::notification_format::{bounded_notification, Excerpt},
+    notification_format::{bounded_notification, Excerpt},
 };
 use rho_other_agents::cli_runtime::stream_format::truncate;
 

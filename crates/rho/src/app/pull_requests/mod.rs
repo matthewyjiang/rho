@@ -83,4 +83,5 @@ pub(crate) use self::{
 pub(crate) use self::{
     model::{BranchId, Head, RepoId},
     test_forge::ScriptedForge,
+    watch::READ_FAILURE_LIMIT,
 };

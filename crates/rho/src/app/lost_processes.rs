@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     display_transcript::NotificationRow,
-    tools::notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
+    notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
 };
 
 /// The most of one command a notice quotes.

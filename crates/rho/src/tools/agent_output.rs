@@ -1,11 +1,11 @@
 use rho_tools::tool::truncate;
 
 use {
-    super::{
-        agent::{SubagentNotification, SubagentSnapshot},
+    super::agent::{SubagentNotification, SubagentSnapshot},
+    crate::{
         notification_format::{bounded_notification, Excerpt, RESULT_EXCERPT_BYTES},
+        worktree::Hook,
     },
-    crate::worktree::Hook,
     rho_other_agents::subagent::{self, RunState},
 };
 
