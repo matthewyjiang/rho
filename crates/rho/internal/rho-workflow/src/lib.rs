@@ -73,8 +73,6 @@ pub use secure_fs_shebang::ExecutableInterpreterRequest;
 pub use secure_fs_spawn::{configure_handle_inheritance, verified_handle_path, HandleLaunch};
 
 pub use freeze::{freeze_planned_workflow, planning_limits, EvaluatedPlan, PreparedPlan};
-#[cfg(test)]
-use service::workspace_identity;
 pub use service::WorkflowService;
 pub use starlark::StarlarkPlanner;
 pub use starlark_diagnostics::Diagnostic;
