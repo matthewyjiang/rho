@@ -20,9 +20,9 @@ use super::{
     ExtensionAnswer,
 };
 use crate::{
+    ambient::Ambient,
     cli_runtime::{agent_event::render::usd_cost, StderrTail},
     runtime_options::RuntimeOptions,
-    session_environment::Ambient,
 };
 use agent_client_protocol::{
     util::MatchDispatch,

@@ -3,9 +3,9 @@
 use std::{ffi::OsString, path::Path};
 
 use crate::{
+    ambient::{Ambient, PathOwner},
     cli_runtime::CliExecutable,
     paths::without_verbatim_prefix,
-    session_environment::{Ambient, PathOwner},
 };
 
 use super::agent_file::RunAgent;

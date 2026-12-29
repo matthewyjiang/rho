@@ -57,6 +57,7 @@ use super::{
 use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::DEFAULT_AGENT_ID,
+    ambient::Ambient,
     app::{
         agent_binding::{root_host_tools, LaunchTools},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
@@ -79,7 +80,7 @@ use crate::{
     paths::{BotPlace, BotRoot},
     permission::PermissionMode,
     session::Session as StoredSession,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
     workspace::ProjectTrust,

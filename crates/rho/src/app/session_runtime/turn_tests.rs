@@ -766,8 +766,7 @@ async fn a_turn_its_host_died_in_loads_as_stopped() {
 #[tokio::test]
 async fn a_failed_turn_saves_its_reason_without_the_sessions_secrets() {
     use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
+        ambient::Ambient, session_environment::SessionEnvironment, session_secrets::EnvName,
     };
 
     let provider = ScriptedProvider::new(
@@ -858,8 +857,7 @@ fn row_kind(message: &Message) -> &'static str {
 #[tokio::test]
 async fn only_the_asking_sessions_turn_ends_its_secrets() {
     use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
+        ambient::Ambient, session_environment::SessionEnvironment, session_secrets::EnvName,
         tools::request_secret::SessionSecretAsks,
     };
     let variables = |pairs: &[(&str, &str)]| rho_sdk::ProcessEnvironment::Explicit {

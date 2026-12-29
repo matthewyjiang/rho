@@ -4,13 +4,13 @@ use super::*;
 use rho_sdk::CapabilityOperation;
 
 use crate::{
+    ambient::Ambient,
     app::triggers::{
         test_support::{triggers_in, triggers_under},
         Opened,
     },
     caller_context::{Access, CallerContext, Scope, Workspaces},
     permission::PermissionMode,
-    session_environment::Ambient,
 };
 
 /// What a call asks the session's permissions for, or why it doesn't.

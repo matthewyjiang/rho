@@ -586,8 +586,7 @@ async fn late_allow_after_concurrent_denials_spend_the_budget_escalates() {
 #[tokio::test]
 async fn each_classification_names_the_secrets_commands_have_then() {
     use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
+        ambient::Ambient, session_environment::SessionEnvironment, session_secrets::EnvName,
     };
     let names = Arc::new(Mutex::new(Vec::new()));
     let classify: ClassifyFn = {

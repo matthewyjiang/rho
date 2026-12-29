@@ -3,8 +3,8 @@
 use rho_providers::auth::browser::BrowserAvailability;
 
 use crate::{
+    ambient::{Ambient, PathOwner},
     cli_runtime::CliExecutable,
-    session_environment::{Ambient, PathOwner},
 };
 
 pub(crate) const DEVIN_PROGRAM: &str = "devin";

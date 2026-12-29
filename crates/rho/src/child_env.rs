@@ -51,7 +51,7 @@ pub(crate) fn rho_home() -> Option<PathBuf> {
 }
 
 /// Clears the child environment and installs only the base names that `read`
-/// finds, such as a session's (see [`crate::session_environment::Ambient`]).
+/// finds, such as a session's (see [`crate::ambient::Ambient`]).
 /// A base name `read` does not find is absent from the child, never invented.
 ///
 /// Then sets `RHO_HOME` to `rho_home` (callers pass [`rho_home`]; `None`

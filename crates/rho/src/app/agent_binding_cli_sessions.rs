@@ -37,7 +37,7 @@ pub(crate) struct CliRunInputs {
     pub(crate) started_status: Option<crate::subagent::RunStatus>,
     /// The environment a CLI agent runs in and is found on: its session's
     /// when the run launched (#1659).
-    pub(crate) environment: crate::session_environment::Ambient,
+    pub(crate) environment: crate::ambient::Ambient,
 }
 
 /// Exhaustive launch target after bind. The session task matches this instead
@@ -545,7 +545,7 @@ impl ExternalLaunch {
     }
 
     /// The environment the agent runs in and is found on.
-    pub(in crate::app) fn environment(&self) -> &crate::session_environment::Ambient {
+    pub(in crate::app) fn environment(&self) -> &crate::ambient::Ambient {
         match self {
             Self::ClaudeCli(request) => &request.environment,
             Self::Antigravity(request) => &request.environment,

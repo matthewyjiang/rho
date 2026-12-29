@@ -22,12 +22,9 @@ use super::{
     open_agent::bind_session_agent,
 };
 use crate::{
-    acp_runtime::person::Attendance,
-    agent_runtime::AgentRuntime,
-    app::session_runtime::config_in_mode,
-    config::Config,
-    permission::PermissionMode,
-    session_environment::{Ambient, SessionEnvironment},
+    acp_runtime::person::Attendance, agent_runtime::AgentRuntime, ambient::Ambient,
+    app::session_runtime::config_in_mode, config::Config, permission::PermissionMode,
+    session_environment::SessionEnvironment,
 };
 
 /// Whether a new session on Rho's own loop that asks for Auto opens in it,
@@ -36,7 +33,7 @@ pub(super) async fn opens_in_auto(
     config: &Config,
     environment: &ClientEnvironment,
 ) -> Result<bool, RpcError> {
-    let credentials = session_environment(environment)?.credentials();
+    let credentials = crate::credential_store::credentials(&session_environment(environment)?);
     let config = config.clone();
     crate::credential_store::read_off_workers(move || {
         config_in_mode(&config, PermissionMode::Auto, credentials.as_ref()).is_ok()

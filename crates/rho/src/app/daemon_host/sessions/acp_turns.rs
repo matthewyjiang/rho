@@ -55,6 +55,7 @@ use super::{
 };
 use crate::{
     added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
+    ambient::Ambient,
     app::{
         agent_binding::ExternalAgent,
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
@@ -71,7 +72,6 @@ use crate::{
         tree::{MessageKey, ProjectedMessage},
         DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
-    session_environment::Ambient,
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 

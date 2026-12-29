@@ -5,6 +5,7 @@ use rho_sdk::{model::ModelIdentity, provider::ScriptedProvider};
 
 use super::{CredentialFailure, SessionCredentials};
 use crate::{
+    ambient::Ambient,
     app::session_runtime::{
         test_support::{built_on, test_build},
         SessionRuntime, SessionStorage,
@@ -12,7 +13,7 @@ use crate::{
     config::Config,
     credential_store::AppCredentialStore,
     session::Session as StoredSession,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
 };
 
 // Covers: a renewal that finds nothing to build with, as the first prompt

@@ -184,7 +184,7 @@ impl AcpAgentPolicy for ClaudeAcpPolicy {
 
     fn resolve_executable(
         &self,
-        environment: &crate::session_environment::Ambient,
+        environment: &crate::ambient::Ambient,
     ) -> Result<CliExecutable, String> {
         executable::resolve(environment).map_err(|error| error.to_string())
     }

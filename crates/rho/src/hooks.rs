@@ -50,7 +50,8 @@ mod watch;
 use std::sync::Arc;
 
 use crate::{
-    session_environment::{Ambient, SessionEnvironment},
+    ambient::Ambient,
+    session_environment::SessionEnvironment,
     workspace::{known_project_root, ProjectTrust, ProjectTrusts},
 };
 

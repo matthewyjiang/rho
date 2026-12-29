@@ -45,7 +45,9 @@ use crate::{
 pub(super) fn client_credentials(
     environment: &ClientEnvironment,
 ) -> Result<Arc<dyn CredentialStore>, RpcError> {
-    Ok(session_environment(environment)?.credentials())
+    Ok(crate::credential_store::credentials(&session_environment(
+        environment,
+    )?))
 }
 
 /// The config the daemon reads, found as a session open finds it.

@@ -8,6 +8,7 @@ mod acp_runtime;
 mod added_dirs;
 mod agent;
 mod agent_runtime;
+mod ambient;
 mod antigravity_runtime;
 mod app;
 mod aws_cli;

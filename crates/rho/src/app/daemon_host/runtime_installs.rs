@@ -12,12 +12,12 @@ use rho_sdk::CancellationToken;
 use super::{installs::Installs, machine::failed};
 use crate::{
     agent_runtime::AgentRuntime,
+    ambient::Ambient,
     claude_runtime::{
         executable::INSTALL_COMMAND,
         install::{install, InstallError},
     },
     daemon::Shutdown,
-    session_environment::Ambient,
 };
 
 /// How an install ended: why it failed is for the client only, as it may

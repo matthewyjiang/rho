@@ -7,13 +7,13 @@ use rho_providers::{
 
 use super::*;
 use crate::{
+    ambient::PathOwner,
     antigravity_runtime::{
         auth::{AntigravityProbeError, AntigravityStatus},
         executable::AntigravityExecutableError,
     },
     claude_runtime::auth::ClaudeProbeSnapshot,
     plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
-    session_environment::PathOwner,
     tools::mcp::{
         report::{ConnectedServerReport, McpLiveServerState},
         McpServerReport, McpSessionReport, McpTransportSummary,

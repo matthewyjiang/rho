@@ -120,5 +120,8 @@ pub(super) fn parse(
         })
         .transpose()?;
     let ambient = session_environment(environment)?;
-    Ok((workspace, ambient.project_trusts()))
+    Ok((
+        workspace,
+        crate::workspace::ProjectTrusts::from_ambient(&ambient),
+    ))
 }

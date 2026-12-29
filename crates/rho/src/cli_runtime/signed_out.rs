@@ -13,7 +13,7 @@ use futures_util::{future::BoxFuture, FutureExt};
 use tokio::task::JoinHandle;
 
 use super::CliExecutable;
-use crate::session_environment::Ambient;
+use crate::ambient::Ambient;
 
 /// How long a hint outlives the start of the probe that gave it: the
 /// probes' own budget, so one hung probe cannot keep a hint alive.

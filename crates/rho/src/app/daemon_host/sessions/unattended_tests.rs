@@ -108,7 +108,7 @@ fn a_saved_session_opens_with_the_rights_it_had() {
     assert_eq!(
         (
             with.hooks,
-            environment.project_trusts(),
+            crate::workspace::ProjectTrusts::from_ambient(environment),
             CallerContext::from_env(|name| environment.read_os(name)).unwrap(),
             environment.read("PATH"),
             with.grant,

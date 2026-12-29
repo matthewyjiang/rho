@@ -182,7 +182,7 @@ exec tail -f /dev/null
 // Owner: `spawn_agent` environment composition.
 #[tokio::test]
 async fn an_agent_runs_in_its_sessions_whole_environment_under_the_plans_overrides() {
-    use crate::session_environment::Ambient;
+    use crate::ambient::Ambient;
     use tokio::io::AsyncReadExt;
 
     let this_process = |name: &str| std::env::var(name).unwrap_or_else(|_| "unset".into());

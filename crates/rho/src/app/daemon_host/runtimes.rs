@@ -33,11 +33,11 @@ use crate::{
         seen_options::{SeenOptions, SeenOptionsCache},
     },
     agent_runtime::AgentRuntime,
+    ambient::Ambient,
     app::session_events::runtime_model,
     claude_runtime::{auth::ClaudeAuthError, models::offered_models},
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
-    session_environment::Ambient,
 };
 
 /// Answers `rho/runtime/list` for the client whose environment `params`

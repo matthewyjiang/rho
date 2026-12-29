@@ -5,8 +5,9 @@
 use serde::Serialize;
 
 use crate::{
+    ambient::Ambient,
     cli::{Cli, McpCommand},
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
     tools::mcp::{
         McpAuthorizationMode, McpCatalog, McpConnectOutcome, McpLoadMode, McpRoots,
         McpServerReport, McpServerStatus, McpSessionOptions, McpSessionPlan, McpSessionReport,

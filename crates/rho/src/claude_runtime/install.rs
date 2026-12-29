@@ -21,8 +21,8 @@ use tokio::process::{ChildStderr, Command};
 
 use super::executable::{program_in, ADAPTER_PROGRAM, CLI, PACKAGE};
 use crate::{
+    ambient::Ambient,
     cli_runtime::{CliExecutable, CliExecutableError, OwnedChild, StderrTail},
-    session_environment::Ambient,
 };
 
 const NPM: &str = "npm";
