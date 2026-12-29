@@ -33,7 +33,7 @@ pub(crate) use notation::notation_note;
 #[cfg(test)]
 pub(crate) use notation::{notation, notation_part};
 
-pub(crate) use answer_card::answered_row;
+pub(crate) use answer_card::{answered_row, escaped};
 pub(crate) use answers::SurfaceAnswer;
 pub(crate) use host::{
     children as surface_children, surface_processor, walk_surface_parts, Found, SurfaceAction,
