@@ -531,6 +531,14 @@ just to test for support.
    unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
    letters or digits, without a dot. Omit other extensions. The daemon reserves
    nine bytes of a 255-byte component for the generated name and dot.
+   Only with `upload_names` in this connection’s hello may an entry also carry
+   `name`, the selected basename without directories. Earlier daemons reject
+   unknown fields. Native clients implement `UploadSource::name`; the client
+   omits it for older daemons. Hosts supporting names implement `UploadService::begin_named`.
+   The daemon keeps a portable name that fits the path and receipt. Missing,
+   unsafe or duplicate names fall back to the numbered slot with its extension.
+   Case and canonically equivalent Unicode spellings count as duplicates.
+   Always use the returned links, not the suggestions.
 2. Write nonempty chunks in file order, skipping empty files. Number files
    and offsets from zero. Use standard padded base64, at most the granted
    raw bytes. Wait for each exact next offset before continuing. One data

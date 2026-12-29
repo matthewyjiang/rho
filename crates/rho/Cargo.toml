@@ -78,6 +78,8 @@ percent-encoding = "2"
 # Strips escape sequences from tool output; clap already builds it.
 anstream = { version = "1", default-features = false }
 libc = "0.2"
+unicase = "2"
+unicode-normalization = "0.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 similar = "3"

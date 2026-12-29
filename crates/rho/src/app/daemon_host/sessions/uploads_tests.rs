@@ -5,7 +5,7 @@ use rho_protocol::{
     self as wire,
     methods::{UploadAbort, UploadBegin, UploadFinish, UploadWrite},
     BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HostService, RestartCost,
-    UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
+    UploadBeginParams, UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
 };
 use tempfile::TempDir;
 
@@ -139,6 +139,7 @@ async fn publication_belongs_to_the_session_not_the_connection() {
             .unwrap();
         drop(client);
         assert_eq!(files.len(), 3);
+        assert!(Path::new(files[0].path.as_str()).ends_with("00000000.bin"));
         for (slot, expected) in files.iter().zip([&[][..], &binary, &[]]) {
             let path = Path::new(slot.path.as_str());
             assert!(path.starts_with(
