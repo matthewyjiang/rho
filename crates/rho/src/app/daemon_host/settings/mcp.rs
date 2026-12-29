@@ -127,7 +127,7 @@ impl AppliedMcpEdit<'_> {
             return Ok(());
         }
         open.edit.take_back()?;
-        open.store.refresh_agent_blocking(&mut open.file.seen);
+        open.store.refresh_agent_blocking();
         Ok(())
     }
 }
