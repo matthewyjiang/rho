@@ -315,16 +315,9 @@ def count_lines(path: Path) -> int:
 
 
 def production_rust_files(root: Path) -> list[Path]:
-    source_roots = [root / "src"]
-    crates_directory = root / "crates"
-    if crates_directory.is_dir():
-        source_roots.extend(path / "src" for path in crates_directory.iterdir() if path.is_dir())
-
-    files = [path for source_root in source_roots for path in source_root.rglob("*.rs")]
-    build_scripts = [root / "build.rs"]
-    if crates_directory.is_dir():
-        build_scripts.extend(path / "build.rs" for path in crates_directory.iterdir() if path.is_dir())
-    files.extend(path for path in build_scripts if path.is_file())
+    crates = [root, *root.glob("crates/*/"), *root.glob("crates/rho/internal/*/")]
+    files = [path for crate in crates for path in (crate / "src").rglob("*.rs")]
+    files.extend(crate / "build.rs" for crate in crates if (crate / "build.rs").is_file())
     return sorted(files)
 
 
@@ -1008,10 +1001,19 @@ class ArchitectureCheckTests(unittest.TestCase):
             sdk_source.mkdir(parents=True)
             (root / "src/lib.rs").write_text("", encoding="utf-8")
             (sdk_source / "lib.rs").write_text("", encoding="utf-8")
+            internal = root / "crates/rho/internal/example"
+            (internal / "src").mkdir(parents=True)
+            (internal / "src/lib.rs").touch()
+            (internal / "build.rs").touch()
 
             self.assertEqual(
                 [relative_path(path, root) for path in production_rust_files(root)],
-                ["crates/sdk/src/lib.rs", "src/lib.rs"],
+                [
+                    "crates/rho/internal/example/build.rs",
+                    "crates/rho/internal/example/src/lib.rs",
+                    "crates/sdk/src/lib.rs",
+                    "src/lib.rs",
+                ],
             )
 
 

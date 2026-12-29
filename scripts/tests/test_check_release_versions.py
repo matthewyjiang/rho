@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import check_release_versions
 
 from scripts.check_release_versions import (
     cargo_agrees_with_release_baseline,
@@ -42,6 +47,27 @@ class CargoReleaseBaselineTests(unittest.TestCase):
 
 
 class WorkspaceDependencyGraphTests(unittest.TestCase):
+    # Covers: an implicit workspace member closes a cycle through a dev dependency.
+    # Owner: release packaging scripts
+    def test_cycle_through_an_internal_crate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / "crates/rho"
+            internal = app / "internal/example"
+            internal.mkdir(parents=True)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/rho"]')
+            (app / "Cargo.toml").write_text(
+                '[package]\nname = "app"\n[dependencies]\nexample = { path = "internal/example" }'
+            )
+            (internal / "Cargo.toml").write_text(
+                '[package]\nname = "example"\n[dev-dependencies]\napp = { path = "../.." }'
+            )
+            with (
+                patch.multiple(check_release_versions, ROOT=root, WORKSPACE_MANIFEST=root / "Cargo.toml"),
+                self.assertRaisesRegex(RuntimeError, "app -> example -> app"),
+            ):
+                check_release_versions.check_workspace_dependency_graph()
+
     # Covers: release-please cargo-workspace fails closed on a directed cycle,
     # including through Cargo-legal dev-dependency loops.
     # Owner: release packaging scripts

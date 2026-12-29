@@ -11,16 +11,16 @@ test-support = []
 
 [dependencies]
 futures-util = "0.3"
-rho-protocol = { path = "../rho-protocol" }
+rho-protocol = { path = "../../../rho-protocol" }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }
 tracing = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-rho-tools = { path = "../rho-tools", package = "rho-agent-tools", default-features = false }
+rho-tools = { path = "../../../rho-tools", package = "rho-agent-tools", default-features = false }
 
 [dev-dependencies]
 pretty_assertions = "1"
-rho-tui-pty = { path = "../rho-tui-pty" }
+rho-tui-pty = { path = "../../../rho-tui-pty" }
 tempfile = "3"
 tokio = { version = "1", features = ["sync"] }

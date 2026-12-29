@@ -168,6 +168,8 @@ def workspace_member_manifests() -> list[Path]:
         if not manifest.is_file():
             raise RuntimeError(f"workspace member {member!r} is missing Cargo.toml")
         manifests.append(manifest)
+    # Cargo also includes the app's path dependencies without a members entry.
+    manifests.extend(sorted(ROOT.glob("crates/rho/internal/*/Cargo.toml")))
     return manifests
 
 
