@@ -57,11 +57,12 @@ fn upload_names_are_portable_and_unique() {
 #[test]
 fn an_existing_file_is_never_replaced() {
     let home = TempDir::new().unwrap();
-    let dir = crate::daemon::UploadDir::home(home.path())
+    let root = crate::paths::canonicalize(home.path()).unwrap();
+    let dir = crate::daemon::UploadDir::home(&root)
         .unwrap()
         .create("batch")
         .unwrap();
-    let target = home.path().join("batch");
+    let target = root.join("batch");
     let mut slot = link(&target, "alias.pdf", 0).unwrap();
     let fallback = link(&target, "00000001.pdf", 0).unwrap();
     drop(dir.file("alias.pdf").unwrap());
