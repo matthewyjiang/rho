@@ -197,7 +197,11 @@ fn replace_with(
     };
     // Compared before the swap too, so that a file already seen to have
     // changed never shows rho's text, not even for a moment.
-    let replaced = match holds(path, expected).then(|| displace(&temp, path)) {
+    #[cfg(windows)]
+    let swap = windows::displace_if_unchanged(&displace, &temp, path, expected, access);
+    #[cfg(not(windows))]
+    let swap = holds(path, expected).then(|| displace(&temp, path));
+    let replaced = match swap {
         None => Ok(Replacement::Changed),
         Some(Ok(old)) if holds(&old, expected) => {
             discard(&old);

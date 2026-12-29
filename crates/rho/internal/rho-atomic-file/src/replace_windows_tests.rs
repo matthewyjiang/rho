@@ -38,7 +38,7 @@ fn a_replaced_file_keeps_its_access_control_list() {
         fs::write(&path, "old").unwrap();
         let changed = Command::new("icacls").arg(&path).args(change).output();
         let changed = changed.unwrap();
-        assert!(changed.status.success(), "{name}: {changed:?}");
+        assert!(changed.status.success(), "{name}");
         let before = list(&path);
 
         let staged = super::super::stage(
@@ -57,7 +57,9 @@ fn a_replaced_file_keeps_its_access_control_list() {
             replace_if_unchanged(&path, Some(b"new"), b"newer", ReplacedAccess::Private).unwrap();
 
         assert_eq!(replaced, Replacement::Done, "{name}");
-        assert_eq!([&waiting, &renamed, &list(&path)], [&before; 3], "{name}");
+        for after in [waiting, renamed, list(&path)] {
+            assert!(before.same_access(&after), "{name}: access changed");
+        }
     }
 }
 
@@ -65,16 +67,39 @@ fn a_replaced_file_keeps_its_access_control_list() {
 // Owner: atomic file on Windows
 #[test]
 fn a_save_preserves_named_streams() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("config.toml");
-    let stream = folder.path().join("config.toml:origin");
-    fs::write(&path, "old").unwrap();
-    fs::write(&stream, "source").unwrap();
+    for protected in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        let stream = folder.path().join("config.toml:origin");
+        fs::write(&path, "old").unwrap();
+        fs::write(&stream, "source").unwrap();
 
-    let saved = replace_if_unchanged(&path, Some(b"old"), b"new", ReplacedAccess::Private).unwrap();
+        if protected {
+            // A protected, owner-only file must not acquire grants from its folder.
+            let changed = Command::new("icacls")
+                .arg(&path)
+                .args(["/inheritance:r", "/grant:r", "*S-1-3-4:(F)"])
+                .output()
+                .unwrap();
+            assert!(changed.status.success());
+        }
+        let before = list(&path);
+        let created = fs::metadata(&path).unwrap().created().unwrap();
+        let saved =
+            replace_if_unchanged(&path, Some(b"old"), b"new", ReplacedAccess::KeptOrPrivate)
+                .unwrap();
+        let after = list(&path);
+        assert!(
+            before.same_access(&after) || (!protected && before.only_inherits_duplicates(&after)),
+            "access changed, protected={protected}"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().created().unwrap(), created);
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(files(&path), 1);
 
-    assert_eq!(saved, Replacement::Done);
-    assert_eq!(fs::read_to_string(stream).unwrap(), "source");
+        assert_eq!(saved, Replacement::Done);
+        assert_eq!(fs::read_to_string(stream).unwrap(), "source");
+    }
 }
 
 // Covers: a save fails where the file system makes no second name, as FAT.
@@ -155,9 +180,14 @@ fn a_refused_save_leaves_only_the_old_file() {
         let ReplaceError::Io(error) = refused.unwrap_err() else {
             panic!("{name}: the old file was moved away");
         };
+        let cause = if held.is_some() {
+            error.downcast::<Busy>().expect("sharing conflict").0
+        } else {
+            error
+        };
         assert_eq!(
             (
-                error.raw_os_error(),
+                cause.raw_os_error(),
                 fs::read_to_string(&path).unwrap(),
                 files(&path)
             ),
@@ -166,5 +196,65 @@ fn a_refused_save_leaves_only_the_old_file() {
         );
         drop(held);
         fs::set_permissions(&path, writable).unwrap();
+    }
+}
+
+// Covers: a short-lived reader sends a save through a gap, or the retry
+// overwrites an edit made while the reader had the file open.
+// Owner: atomic file on Windows
+#[test]
+fn a_save_rechecks_the_file_when_a_reader_releases_it() {
+    for (hold_staged, edit, outcome, text) in [
+        (false, false, Replacement::Done, "new"),
+        (true, false, Replacement::Done, "new"),
+        (false, true, Replacement::Changed, "theirs"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config.toml");
+        fs::write(&path, "old").unwrap();
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let attempts = Cell::new(0);
+        let before = list(&path);
+        let replaced = replace_with(
+            |new, path| {
+                attempts.set(attempts.get() + 1);
+                // The original blocks the DELETE probe; the staged file
+                // instead lets us reach a refusal at rename itself.
+                let held = (attempts.get() == 1).then(|| {
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                        .open(if hold_staged { new } else { path })
+                        .unwrap()
+                });
+                let result = displace(new, path);
+                if let Some(reader) = held {
+                    assert!(result.is_err());
+                    assert_eq!(fs::read(path).unwrap(), b"old");
+                    assert_eq!(files(path), 2);
+                    drop(reader);
+                    if edit {
+                        fs::write(path, "theirs").unwrap();
+                        let mut read_only = writable.clone();
+                        read_only.set_readonly(true);
+                        fs::set_permissions(path, read_only).unwrap();
+                    }
+                }
+                result
+            },
+            &path,
+            Some(b"old"),
+            b"new",
+            ReplacedAccess::KeptOrPrivate,
+        )
+        .unwrap();
+        assert_eq!(
+            (replaced, attempts.get()),
+            (outcome, if edit { 1 } else { 2 })
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        fs::set_permissions(&path, writable).unwrap();
+        assert!(before.same_access(&list(&path)), "access changed");
+        assert_eq!(files(&path), 1);
     }
 }
