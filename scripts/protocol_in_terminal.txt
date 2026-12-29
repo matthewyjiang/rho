@@ -155,8 +155,11 @@ rho/host/guest/install gap: sharing a session by a guest link
 rho/host/guest/revoke gap: sharing a session by a guest link
 rho/host/guest/status gap: sharing a session by a guest link
 rho/host/info no: the TUI runs on the machine itself
+rho/host/shell/attach no: the TUI runs on the machine itself
+rho/host/shell/end no: the TUI runs on the machine itself
 rho/host/shell/foreground no: the TUI runs on the machine itself
 rho/host/shell/input no: the TUI runs on the machine itself
+rho/host/shell/list no: the TUI runs on the machine itself
 rho/host/shell/open no: the TUI runs on the machine itself
 rho/host/shell/resize no: the TUI runs on the machine itself
 rho/host/stream/close no: the TUI runs on the machine itself

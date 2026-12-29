@@ -10,7 +10,6 @@ use rho_protocol::{
 };
 use rho_sdk::CancellationToken;
 use std::{
-    path::PathBuf,
     sync::{Arc, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -23,13 +22,7 @@ use super::{
     reopen::parse_session,
     Entered, KeyDigest, LoadedSession, OpenWith, Sessions, TurnTask,
 };
-use crate::app::{
-    bot::Asker,
-    daemon_http::{bridge_store, tokens::DaemonTokenSet},
-    http_guard::sha256_hex,
-    prompt_content::Prompt,
-    pull_requests::unix_ms,
-};
+use crate::app::{bot::Asker, prompt_content::Prompt, pull_requests::unix_ms};
 pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
 
@@ -59,28 +52,7 @@ struct Grant {
     expires: SystemTime,
 }
 
-struct Device {
-    home: PathBuf,
-    name: String,
-    generation: String,
-}
-
-impl Device {
-    async fn valid(self: &Arc<Self>) -> bool {
-        let device = Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
-            let Ok(Some(store)) = bridge_store::open_recorded(&device.home) else {
-                return false;
-            };
-            DaemonTokenSet::load(store.as_ref()).is_ok_and(|set| {
-                set.secret_hash(&device.name)
-                    .is_some_and(|hash| sha256_hex(hash) == device.generation)
-            })
-        })
-        .await
-        .unwrap_or(false)
-    }
-}
+use super::super::device_credential::Device;
 
 /// Where a guest link listens: [`ADDRESS`]. A debug build listens on
 /// `RHO_TUI_TEST_GUEST_ADDRESS` instead when it is set, so test runs at the

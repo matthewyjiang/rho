@@ -6454,6 +6454,11 @@
           "type": "string"
         },
         {
+          "const": "host_kept_shells",
+          "description": "A paired frontend can keep a shell across connections.",
+          "type": "string"
+        },
+        {
           "const": "devices",
           "description": "It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],\nto a connection that declared [`super::ClientCapability::Answer`]. A daemon\nthat does not name it answers them with\n[`crate::ErrorCode::MethodNotFound`].",
           "type": "string"
@@ -11178,6 +11183,38 @@
       "description": "A path on the daemon's machine, spelled as that machine spells it\n([`PathStyle`]): a client joins and splits it by that style, never its\nown, since a Windows machine's paths reach a Unix client and the other\nway round. A path that is not UTF-8 cannot travel as one.",
       "type": "string"
     },
+    "HostShellAttachParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "offset": {
+          "description": "Absolute offset of the next byte wanted. Replay starts at `first` if older.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "HostShellEndParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "HostShellEndResponse": {
+      "type": "object"
+    },
     "HostShellForegroundParams": {
       "description": "Params of [`HOST_SHELL_FOREGROUND`].",
       "properties": {
@@ -11224,6 +11261,23 @@
       "description": "Result of [`HOST_SHELL_INPUT`]: the daemon took the bytes, to write to\nthe shell in order with the other input and resizes of the connection.",
       "type": "object"
     },
+    "HostShellListParams": {
+      "type": "object"
+    },
+    "HostShellListResponse": {
+      "properties": {
+        "shells": {
+          "items": {
+            "$ref": "#/$defs/ListedShell"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "shells"
+      ],
+      "type": "object"
+    },
     "HostShellOpenParams": {
       "description": "Params of [`HOST_SHELL_OPEN`].",
       "properties": {
@@ -11236,6 +11290,10 @@
         "cwd": {
           "$ref": "#/$defs/HostPath",
           "description": "The folder the shell starts in, absolute."
+        },
+        "keep": {
+          "description": "With `host_kept_shells`, keep the shell on disconnect.",
+          "type": "boolean"
         },
         "rows": {
           "format": "uint16",
@@ -11263,6 +11321,17 @@
     "HostShellOpenResponse": {
       "description": "Result of [`HOST_SHELL_OPEN`]: the shell runs. Protocol minors may add\nfields.",
       "properties": {
+        "kept": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KeptShell"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stable identity and replay window of a kept shell."
+        },
         "shell": {
           "$ref": "#/$defs/HostStreamId",
           "description": "The shell, by the stream of what it prints, which\n[`HOST_SHELL_INPUT`] and [`HOST_SHELL_RESIZE`] name."
@@ -12585,6 +12654,59 @@
       ],
       "type": "object"
     },
+    "KeptShell": {
+      "description": "Byte positions in a kept shell are absolute, including on a new stream.",
+      "properties": {
+        "columns": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "description": "Absolute offset of the oldest retained output byte, or `next` if empty.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "modes": {
+          "description": "Enabled private modes at `first` when attachment misses a prefix.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "next": {
+          "description": "Absolute offset just past the output produced so far.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "first",
+        "next",
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
     "LeftOutFile": {
       "description": "A file a pull request changes that is not in [`ForgeDiff::Patch`]'s\nstream.",
       "properties": {
@@ -13453,6 +13575,101 @@
       "required": [
         "session",
         "pull_requests"
+      ],
+      "type": "object"
+    },
+    "ListedShell": {
+      "description": "Byte positions in a kept shell are absolute, including on a new stream.",
+      "properties": {
+        "attached": {
+          "description": "Whether a stream currently owns the shell. Attaching replaces that stream.",
+          "type": "boolean"
+        },
+        "columns": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cwd": {
+          "$ref": "#/$defs/HostPath"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostStreamEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Final stream status if the shell has ended but output remains available."
+        },
+        "expires_at": {
+          "description": "Unix seconds when detached retention ends, absent while attached.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "first": {
+          "description": "Absolute offset of the oldest retained output byte, or `next` if empty.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "modes": {
+          "description": "Enabled private modes at `first` when attachment misses a prefix.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "next": {
+          "description": "Absolute offset just past the output produced so far.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "opened_at": {
+          "description": "Unix seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "program": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "first",
+        "next",
+        "columns",
+        "rows",
+        "cwd",
+        "opened_at",
+        "attached"
       ],
       "type": "object"
     },
@@ -35741,6 +35958,22 @@
         "$ref": "#/$defs/HostInfo"
       }
     },
+    "rho/host/shell/attach": {
+      "params": {
+        "$ref": "#/$defs/HostShellAttachParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellOpenResponse"
+      }
+    },
+    "rho/host/shell/end": {
+      "params": {
+        "$ref": "#/$defs/HostShellEndParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellEndResponse"
+      }
+    },
     "rho/host/shell/foreground": {
       "params": {
         "$ref": "#/$defs/HostShellForegroundParams"
@@ -35755,6 +35988,14 @@
       },
       "result": {
         "$ref": "#/$defs/HostShellInputResponse"
+      }
+    },
+    "rho/host/shell/list": {
+      "params": {
+        "$ref": "#/$defs/HostShellListParams"
+      },
+      "result": {
+        "$ref": "#/$defs/HostShellListResponse"
       }
     },
     "rho/host/shell/open": {

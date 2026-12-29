@@ -226,6 +226,9 @@
 //! | [`HOST_SHELL_OPEN`] | [`HostShellOpenParams`] | [`HostShellOpenResponse`] |
 //! | [`HOST_SHELL_INPUT`] | [`HostShellInputParams`] | [`HostShellInputResponse`] |
 //! | [`HOST_SHELL_RESIZE`] | [`HostShellResizeParams`] | [`HostShellResizeResponse`] |
+//! | [`HOST_SHELL_ATTACH`] | [`HostShellAttachParams`] | [`HostShellAttachResponse`] |
+//! | [`HOST_SHELL_END`] | [`HostShellEndParams`] | [`HostShellEndResponse`] |
+//! | [`HOST_SHELL_LIST`] | [`HostShellListParams`] | [`HostShellListResponse`] |
 //! | [`HOST_SHELL_FOREGROUND`] | [`HostShellForegroundParams`] | [`HostShellForegroundResponse`] |
 //!
 //! The daemon sends these notifications; clients send none.
@@ -837,6 +840,9 @@ protocol! {
         HostShellOpen = HOST_SHELL_OPEN: HostShellOpenParams => HostShellOpenResponse,
         HostShellInput = HOST_SHELL_INPUT: HostShellInputParams => HostShellInputResponse,
         HostShellResize = HOST_SHELL_RESIZE: HostShellResizeParams => HostShellResizeResponse,
+        HostShellAttach = HOST_SHELL_ATTACH: HostShellAttachParams => HostShellAttachResponse,
+        HostShellEnd = HOST_SHELL_END: HostShellEndParams => HostShellEndResponse,
+        HostShellList = HOST_SHELL_LIST: HostShellListParams => HostShellListResponse,
         HostShellForeground = HOST_SHELL_FOREGROUND: HostShellForegroundParams => HostShellForegroundResponse,
     }
     notifications {

@@ -144,6 +144,8 @@ pub enum DaemonFeature {
     /// It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not
     /// name it answers it with [`crate::ErrorCode::MethodNotFound`].
     HostShellForeground,
+    /// A paired frontend can keep a shell across connections.
+    HostKeptShells,
     /// It serves the `rho/device/*` methods, such as [`super::DEVICE_PAIR`],
     /// to a connection that declared [`super::ClientCapability::Answer`]. A daemon
     /// that does not name it answers them with

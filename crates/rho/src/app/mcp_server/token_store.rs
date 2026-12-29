@@ -48,15 +48,22 @@ pub(crate) trait StoredSet: Default + Serialize + DeserializeOwned {
 /// The set saved in `store`, read past the store's per-process cache so a
 /// change another process saved applies; empty when none is.
 pub(crate) fn load<S: StoredSet>(store: &dyn CredentialStore) -> anyhow::Result<S> {
+    Ok(load_if_present::<S>(store)?.unwrap_or_default())
+}
+
+/// Unlike a saved empty set, a missing record does not prove revocation.
+pub(crate) fn load_if_present<S: StoredSet>(
+    store: &dyn CredentialStore,
+) -> anyhow::Result<Option<S>> {
     let Some(saved) = store
         .get_secret_fresh(S::ACCOUNT)
         .with_context(|| format!("could not read the {} from the credential store", S::WHAT))?
     else {
-        return Ok(S::default());
+        return Ok(None);
     };
     // Where it breaks, not serde's own error, which can quote a saved value,
     // and this one goes to logs.
-    serde_json::from_str(&saved).map_err(|error| {
+    serde_json::from_str(&saved).map(Some).map_err(|error| {
         anyhow::anyhow!(
             "the saved {} are damaged: line {}, column {}",
             S::WHAT,

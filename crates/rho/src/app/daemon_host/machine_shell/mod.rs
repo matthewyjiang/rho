@@ -28,6 +28,8 @@ use rho_protocol::{
 use super::machine::{absolute, blocking, failed, log_call, Machine};
 use crate::client_variables;
 
+mod kept;
+mod modes;
 mod terminal;
 
 use terminal::{Ending, Handle, InputFull, Spawn, Terminal};
@@ -39,6 +41,7 @@ impl ShellService for Machine {
         params: HostShellOpenParams,
     ) -> Result<HostShellOpenResponse, RpcError> {
         let HostShellOpenParams {
+            keep,
             cwd,
             term,
             columns,
@@ -55,10 +58,6 @@ impl ShellService for Machine {
             .chain([("TERM".to_owned(), term)])
             .chain(variables)
             .collect();
-        // Opened first, so a connection at its limit starts no shell; the
-        // call closes it if the shell does not start.
-        let output = caller.open_stream_paced(StreamPacing::Interactive)?;
-        let shell = output.id().clone();
         let spawn = Spawn {
             program,
             args,
@@ -69,14 +68,22 @@ impl ShellService for Machine {
             #[cfg(unix)]
             hangup_grace: terminal::HANGUP_GRACE,
         };
-        let (terminal, handle) = blocking(move || {
-            if !spawn.folder.is_dir() {
-                anyhow::bail!("it isn't a folder");
+        if keep {
+            let folder = spawn.folder.clone();
+            if !blocking(move || folder.is_dir()).await? {
+                return Err(failed(format!("{cwd} isn't a folder")));
             }
-            Terminal::start(spawn)
-        })
-        .await?
-        .map_err(|error| failed(format!("the shell did not start in {cwd}: {error:#}")))?;
+            return self
+                .shells()
+                .kept
+                .open(self.device(&caller).await?, caller, cwd, spawn)
+                .await;
+        }
+        // Opened first, so a connection at its limit starts no shell; the
+        // call closes it if the shell does not start.
+        let output = caller.open_stream_paced(StreamPacing::Interactive)?;
+        let shell = output.id().clone();
+        let (terminal, handle) = start(spawn, &cwd).await?;
         let key = (caller.connection, shell.clone());
         self.shells()
             .lock()
@@ -93,6 +100,35 @@ impl ShellService for Machine {
         Ok(HostShellOpenResponse::new(shell))
     }
 
+    async fn list(
+        &self,
+        caller: Caller,
+        _: rho_protocol::HostShellListParams,
+    ) -> Result<rho_protocol::HostShellListResponse, RpcError> {
+        Ok(self.shells().kept.list(&self.device(&caller).await?))
+    }
+
+    async fn attach(
+        &self,
+        caller: Caller,
+        params: rho_protocol::HostShellAttachParams,
+    ) -> Result<HostShellOpenResponse, RpcError> {
+        self.shells()
+            .kept
+            .attach(self.device(&caller).await?, caller, params)
+    }
+
+    async fn end(
+        &self,
+        caller: Caller,
+        params: rho_protocol::HostShellEndParams,
+    ) -> Result<rho_protocol::HostShellEndResponse, RpcError> {
+        self.shells()
+            .kept
+            .end(&self.device(&caller).await?, &params.id);
+        Ok(rho_protocol::HostShellEndResponse::new())
+    }
+
     fn input(
         &self,
         caller: &Caller,
@@ -104,9 +140,11 @@ impl ShellService for Machine {
                 format!("`data` isn't base64: {error}"),
             )
         })?;
-        if let Some(shell) = self.shells().running(caller.connection, &params.shell)? {
-            shell.write(bytes).map_err(input_full)?;
-        }
+        self.shells()
+            .with_handle(caller.connection, &params.shell, |shell| {
+                shell.write(bytes).map_err(input_full)
+            })?
+            .transpose()?;
         Ok(HostShellInputResponse::default())
     }
 
@@ -115,9 +153,10 @@ impl ShellService for Machine {
         caller: &Caller,
         params: HostShellResizeParams,
     ) -> Result<HostShellResizeResponse, RpcError> {
-        if let Some(shell) = self.shells().running(caller.connection, &params.shell)? {
-            shell.resize(params.columns.get(), params.rows.get());
-        }
+        self.shells()
+            .with_handle(caller.connection, &params.shell, |shell| {
+                shell.resize(params.columns.get(), params.rows.get())
+            })?;
         Ok(HostShellResizeResponse::default())
     }
 
@@ -126,11 +165,24 @@ impl ShellService for Machine {
         caller: &Caller,
         params: HostShellForegroundParams,
     ) -> Result<HostShellForegroundResponse, RpcError> {
-        let shell = self.shells().running(caller.connection, &params.shell)?;
+        let shell = self
+            .shells()
+            .with_handle(caller.connection, &params.shell, Handle::clone)?;
         Ok(HostShellForegroundResponse::new(
             shell.and_then(|shell| shell.foreground()),
         ))
     }
+}
+
+async fn start(spawn: Spawn, cwd: &rho_protocol::HostPath) -> Result<(Terminal, Handle), RpcError> {
+    blocking(move || {
+        if !spawn.folder.is_dir() {
+            anyhow::bail!("it isn't a folder");
+        }
+        Terminal::start(spawn)
+    })
+    .await?
+    .map_err(|error| failed(format!("the shell did not start in {cwd}: {error:#}")))
 }
 
 impl Machine {
@@ -176,7 +228,10 @@ fn input_full(InputFull { queued, asked }: InputFull) -> RpcError {
 /// stream ids repeat across connections. Each shell's task keeps its own
 /// entry, from its start to its connection's end.
 #[derive(Clone, Default)]
-pub(super) struct Shells(Arc<Mutex<HashMap<(ConnectionId, HostStreamId), Shell>>>);
+pub(super) struct Shells {
+    ordinary: Arc<Mutex<HashMap<(ConnectionId, HostStreamId), Shell>>>,
+    pub(super) kept: kept::Registry,
+}
 
 enum Shell {
     Running(Handle),
@@ -185,31 +240,40 @@ enum Shell {
 }
 
 impl Shells {
+    pub(super) fn upgrade_blockers(&self) -> usize {
+        self.kept.upgrade_blockers()
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<(ConnectionId, HostStreamId), Shell>> {
-        self.0
+        self.ordinary
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The handle of `connection`'s running `shell`: `None` for one that
-    /// ended.
+    /// Enqueue under the ownership lock, so input cannot cross a takeover.
     ///
     /// # Errors
     ///
     /// [`ErrorCode::InvalidParams`] for a stream of the connection that is
     /// no shell of it, such as a diff's.
-    fn running(
+    fn with_handle<T>(
         &self,
         connection: ConnectionId,
         shell: &HostStreamId,
-    ) -> Result<Option<Handle>, RpcError> {
+        apply: impl FnOnce(&Handle) -> T,
+    ) -> Result<Option<T>, RpcError> {
         match self.lock().get(&(connection, shell.clone())) {
-            Some(Shell::Running(handle)) => Ok(Some(handle.clone())),
+            Some(Shell::Running(handle)) => Ok(Some(apply(handle))),
             Some(Shell::Ended) => Ok(None),
-            None => Err(RpcError::new(
-                ErrorCode::InvalidParams,
-                format!("host stream {shell} isn't a shell of this connection"),
-            )),
+            None => self
+                .kept
+                .with_handle(connection, shell, apply)
+                .ok_or_else(|| {
+                    RpcError::new(
+                        ErrorCode::InvalidParams,
+                        format!("host stream {shell} isn't a shell of this connection"),
+                    )
+                }),
         }
     }
 }

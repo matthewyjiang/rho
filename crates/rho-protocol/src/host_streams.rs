@@ -154,9 +154,18 @@ impl Slot {
     }
 }
 
+type ReplayRead = dyn Fn(u64, usize) -> Option<(u64, Vec<u8>, Option<HostStreamEnd>)> + Send + Sync;
+
+pub(crate) struct Replay {
+    pub changed: Arc<Notify>,
+    pub read: Box<ReplayRead>,
+    pub consumed: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
 /// What reads take from: the writer's pieces, the bytes of those a read
 /// did not take whole, and how the stream ended once a piece said so.
 struct Reader {
+    replay: Option<Replay>,
     pieces: mpsc::UnboundedReceiver<Piece>,
     held: VecDeque<u8>,
     end: Option<HostStreamEnd>,
@@ -189,6 +198,15 @@ impl HostStreams {
     /// Opens a stream paced as `pacing`, unless the connection holds
     /// [`HOST_STREAM_LIMIT`] open or has left.
     pub(crate) fn open(&self, pacing: StreamPacing) -> Result<HostStreamWriter, RpcError> {
+        self.open_with(pacing, 0, None)
+    }
+
+    pub(crate) fn open_with(
+        &self,
+        pacing: StreamPacing,
+        offset: u64,
+        replay: Option<Replay>,
+    ) -> Result<HostStreamWriter, RpcError> {
         let mut table = self.table();
         if *table.left.borrow() {
             return Err(RpcError::new(
@@ -217,7 +235,8 @@ impl HostStreams {
             held: VecDeque::new(),
             end: None,
             room: Arc::clone(&room),
-            offset: 0,
+            offset,
+            replay,
             pacing,
             answered_end: false,
         };
@@ -316,6 +335,39 @@ impl HostStreams {
             ));
         }
         let reader = taken.reader();
+        if let Some(source) = &mut reader.replay {
+            if let Some(end) = reader.end.clone() {
+                return Ok(taken.end(String::new(), end).at(at));
+            }
+            let most = (max_bytes.get() as usize).min(reader.pacing.buffer_bytes());
+            loop {
+                let changed = source.changed.clone().notified_owned();
+                if let Some((start, bytes, end)) = (source.read)(at, most) {
+                    // A takeover can close this stream while the shared source
+                    // wakes its reader. Don't deliver bytes from the new owner.
+                    if !self.is_open(&stream) {
+                        return Ok(taken.end(String::new(), HostStreamEnd::Closed).at(at));
+                    }
+                    reader.offset = start + bytes.len() as u64;
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    return Ok(match end {
+                        Some(end) => {
+                            if let Some(consumed) = source.consumed.take() {
+                                let _ = consumed.send(());
+                            }
+                            taken.end(data, end)
+                        }
+                        None => HostStreamReadResponse::new(data, None),
+                    }
+                    .at(start));
+                }
+                tokio::select! {
+                    biased;
+                    () = closed.notified() => return Ok(taken.end(String::new(), HostStreamEnd::Closed).at(at)),
+                    () = changed => {}
+                }
+            }
+        }
         // A read that waits for its first bytes then lingers for the rest
         // of their burst ([`StreamPacing`]).
         let waited = reader.held.is_empty() && reader.end.is_none();

@@ -53,7 +53,7 @@ pub(super) use crate::process_tree::{kill_group, signal_group};
 
 /// The daemon's machine.
 pub(super) struct Machine {
-    rho_home: PathBuf,
+    pub(super) rho_home: PathBuf,
     /// Gives the environment its calls run programs with.
     login: std::sync::Arc<UserLogin>,
     /// How `rho/forge/fetch` reaches the web, its client made on the first
@@ -86,6 +86,10 @@ pub(super) struct Machine {
 }
 
 impl Machine {
+    pub(super) fn with_shells(self, shells: Shells) -> Self {
+        Self { shells, ..self }
+    }
+
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices.push_with(push);
