@@ -6,7 +6,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{executable::write_program, process_tree::process_is_running};
+use rho_tui_pty::{process_is_running, write_program};
 
 /// `runtime`'s login, whose program, `name`, runs `body`, and the
 /// environment it is found in.

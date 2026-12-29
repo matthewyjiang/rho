@@ -2,7 +2,7 @@
 //! [`crate::settled_file`].
 
 use super::{load::has_valid_entries, ConfigDocument};
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// What a settings file's text says of the permission mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

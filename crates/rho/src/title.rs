@@ -9,7 +9,7 @@ use rho_sdk::{model::ContentBlock, UserInput};
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
 use crate::app::prompt_content::text_of;
 use crate::config::{AuthOrigin, Config, InternalAgentModelConfig, ModelRequired};
-use crate::one_shot_progress::OneShotPhase;
+use rho_other_agents::one_shot_progress::OneShotPhase;
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \

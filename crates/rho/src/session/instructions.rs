@@ -14,7 +14,7 @@ use super::{
     tree::{NodeId, SessionTree},
     Session,
 };
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// The instructions a compaction may move the session to, with the system
 /// prompt that renders them. Clones of a session share it, as a turn's step

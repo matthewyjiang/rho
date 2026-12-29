@@ -8,9 +8,9 @@ use crate::agent::{
     ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, ReasoningLevel,
     ToolCapability, ToolPolicy,
 };
-use crate::agent_runtime::AgentRuntime;
-use crate::antigravity_runtime::tools::AntigravityTool;
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn rho_draft() -> AgentDefinition {
     AgentDefinition {

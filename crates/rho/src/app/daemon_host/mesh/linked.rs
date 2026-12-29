@@ -67,8 +67,8 @@ use crate::{
         mesh::addressed::Addressed,
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What a linked machine may do with the sessions here.
 pub(super) enum Allowed {

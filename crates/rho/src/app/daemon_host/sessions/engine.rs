@@ -17,10 +17,10 @@ use super::{acp_turns::AcpTurns, capabilities};
 use crate::app::daemon_host::jobs::JobAgent;
 use crate::{
     added_dirs::AddedDirs,
-    agent_runtime::AgentRuntime,
     app::{background_delivery::CountedWork, session_runtime::SessionRuntime},
     session::SessionPersistence,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 pub(super) enum Engine {
     Rho(Box<SessionRuntime>),

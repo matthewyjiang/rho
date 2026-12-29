@@ -205,7 +205,7 @@ pub(super) fn own_bundle(
 }
 
 fn root() -> Result<std::path::PathBuf, String> {
-    crate::paths::rho_dir()
+    rho_other_agents::paths::rho_dir()
         .map(|path| path.join("sessions"))
         .map_err(|error| error.to_string())
 }

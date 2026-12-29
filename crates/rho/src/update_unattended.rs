@@ -28,11 +28,12 @@ use super::{
     ScoopFolder, UpdateCheck, Updater,
 };
 use crate::{
-    client_variables,
-    daemon::{probe_version, started_path, DaemonPaths},
+    daemon::probe_version,
+    daemon::DaemonPaths,
     daemon_install::Installed,
     installation::{installed_scoop_scope, scoop_root, Probe, ScoopInstallScope},
 };
+use rho_other_agents::{client_variables, executable::started_path};
 
 /// How long the installer may run.
 //

@@ -376,7 +376,7 @@ fn unwritten(folder: &Path) -> impl Fn(io::Error) -> InstallError + '_ {
 
 /// Makes the folder `guest`, for this user alone, unless it is there.
 fn make_folder(guest: &Path) -> Result<(), InstallError> {
-    match crate::subagent::create_private_directory(guest) {
+    match rho_other_agents::subagent::create_private_directory(guest) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(unwritten(guest)(error)),
         _ => Ok(()),
     }

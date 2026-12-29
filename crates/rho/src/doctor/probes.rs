@@ -17,10 +17,10 @@ use super::{
     checks,
     report::{DoctorCheck, DoctorCheckId, DoctorStatus},
 };
-use crate::{
+use crate::config::Config;
+use rho_other_agents::{
     antigravity_runtime::auth::{AntigravityProbeError, AntigravityStatus},
     claude_runtime::auth::ClaudeProbeSnapshot,
-    config::Config,
     devin_runtime::auth::{DevinProbeError, DevinStatus},
     kiro_runtime::{auth::KiroStatus, executable::KiroExecutableError},
 };
@@ -130,16 +130,18 @@ pub(crate) async fn run_probe(
             let health = probe_provider_models(&provider, &endpoint, store.as_ref()).await;
             DoctorProbeOutcome::ProviderEndpoint { provider, health }
         }
-        DoctorProbeId::Claude => {
-            DoctorProbeOutcome::Claude(crate::claude_runtime::auth::probe_snapshot().await)
-        }
-        DoctorProbeId::Antigravity => {
-            DoctorProbeOutcome::Antigravity(crate::antigravity_runtime::auth::query().await)
-        }
+        DoctorProbeId::Claude => DoctorProbeOutcome::Claude(
+            rho_other_agents::claude_runtime::auth::probe_snapshot().await,
+        ),
+        DoctorProbeId::Antigravity => DoctorProbeOutcome::Antigravity(
+            rho_other_agents::antigravity_runtime::auth::query().await,
+        ),
         DoctorProbeId::Devin => {
-            DoctorProbeOutcome::Devin(crate::devin_runtime::auth::query().await)
+            DoctorProbeOutcome::Devin(rho_other_agents::devin_runtime::auth::query().await)
         }
-        DoctorProbeId::Kiro => DoctorProbeOutcome::Kiro(crate::kiro_runtime::auth::query().await),
+        DoctorProbeId::Kiro => {
+            DoctorProbeOutcome::Kiro(rho_other_agents::kiro_runtime::auth::query().await)
+        }
         DoctorProbeId::Rtk => DoctorProbeOutcome::Rtk {
             available: probe_rtk().await,
         },

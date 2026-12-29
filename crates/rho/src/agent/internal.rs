@@ -8,7 +8,7 @@ use super::{
     read_only_tools, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, SessionModel,
     StarterHears, ToolPolicy,
 };
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 pub(crate) const SESSION_TITLE_AGENT_ID: &str = "session-title";
 pub(crate) const ADVISOR_AGENT_ID: &str = "advisor";

@@ -67,7 +67,7 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
     let client = &connection.client;
     let reader = Reader {
         clock: Clock::local(),
-        home: crate::paths::home_dir(),
+        home: rho_other_agents::paths::home_dir(),
     };
     match command {
         MachinesCommand::List { json } => {

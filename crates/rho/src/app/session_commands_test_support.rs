@@ -6,12 +6,12 @@ use crate::{
     app::session_runtime::SessionTools,
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    permission::PermissionMode,
     tools::{
         mcp::catalog::{McpPrompt, McpPromptArgument},
         sdk_registry::{AppToolSet, ToolSetOptions},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 use super::{CommandFiles, CommandScope};
 

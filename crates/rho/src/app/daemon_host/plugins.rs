@@ -199,7 +199,7 @@ impl Plugins {
             )
             .map_err(rpc_error)?;
             Ok(PluginsRemoveResponse::new(
-                crate::paths::without_verbatim_prefix(package.path),
+                rho_other_agents::paths::without_verbatim_prefix(package.path),
             ))
         })
         .await
@@ -243,7 +243,7 @@ impl Place {
                     format!(
                         "plugin `{}` at {} is not in its plugins root after the change",
                         package.name,
-                        crate::paths::display(&package.path)
+                        rho_other_agents::paths::display(&package.path)
                     ),
                 )
             })
@@ -347,10 +347,10 @@ fn wire_plugin(entry: PluginReportEntry) -> Plugin {
         entry.version,
         entry.description,
         wire_scope(entry.scope),
-        crate::paths::without_verbatim_prefix(entry.path),
+        rho_other_agents::paths::without_verbatim_prefix(entry.path),
         source,
         entry.enabled,
-        crate::paths::without_verbatim_prefix(entry.state_path),
+        rho_other_agents::paths::without_verbatim_prefix(entry.state_path),
         status,
         entry.rejection,
         problems,
@@ -367,13 +367,13 @@ fn rpc_error(error: ManageError) -> RpcError {
         ManageError::Exists { name, path } => {
             let data = PluginConflict::new(
                 name.clone(),
-                crate::paths::without_verbatim_prefix(path.clone()),
+                rho_other_agents::paths::without_verbatim_prefix(path.clone()),
             );
             return RpcError::new(
                 ErrorCode::PluginExists,
                 format!(
                     "plugin `{name}` already exists at {}; install again with `force` to replace it",
-                    crate::paths::display(path)
+                    rho_other_agents::paths::display(path)
                 ),
             )
             .with_data(serde_json::to_value(data).unwrap_or_default());

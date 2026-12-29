@@ -11,7 +11,7 @@ use super::{
     },
     RawTools,
 };
-use crate::agent_runtime::AgentRuntime;
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 const RHO_TOOLS_EXAMPLE: &str = "tools: [read_file, shell]";
 pub(super) const CLAUDE_TOOLS_EXAMPLE: &str = "tools: [Read, Edit, \"Bash(git *)\"]";

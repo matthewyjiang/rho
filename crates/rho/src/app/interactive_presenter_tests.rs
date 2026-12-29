@@ -1,5 +1,5 @@
 use super::*;
-use crate::one_shot_progress::OneShotPhase;
+use rho_other_agents::one_shot_progress::OneShotPhase;
 
 // Covers: split items/statuses must not erase preceding checklist items;
 // completion and resume preserve accepted lists but show rejected calls as errors.

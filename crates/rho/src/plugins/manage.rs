@@ -91,7 +91,7 @@ pub(crate) fn inspect_source(path: &Path) -> Result<SourcePackage, ManageError> 
     if !manifest_path.is_file() {
         return Err(invalid(format!(
             "{} has no plugin.json",
-            crate::paths::display(&canonical)
+            rho_other_agents::paths::display(&canonical)
         )));
     }
     let contained = contain::contained_path(&canonical, &manifest_path).map_err(invalid)?;
@@ -119,7 +119,7 @@ pub(crate) fn install(
     let record = match mode {
         InstallMode::Copy => InstallRecord::Copy,
         InstallMode::Link => InstallRecord::Link {
-            target: crate::paths::display(&source.path),
+            target: rho_other_agents::paths::display(&source.path),
         },
     };
     install_validated(source, &record, scope, &root, force, &mut state)
@@ -172,7 +172,7 @@ fn place(
     {
         return Err(ManageError::Refused(format!(
             "refusing to link {} onto itself",
-            crate::paths::display(&destination)
+            rho_other_agents::paths::display(&destination)
         )));
     }
     fs::create_dir_all(root)?;
@@ -227,7 +227,7 @@ pub(crate) fn remove(
     } else {
         return Err(ManageError::Refused(format!(
             "refusing to remove {}: not a plugin directory",
-            crate::paths::display(&resolved.package.path)
+            rho_other_agents::paths::display(&resolved.package.path)
         )));
     }
 
@@ -309,12 +309,12 @@ fn resolve_named_package(
     if matches.len() > 1 {
         let ignored = matches[1..]
             .iter()
-            .map(|(_, path, _)| crate::paths::display(path))
+            .map(|(_, path, _)| rho_other_agents::paths::display(path))
             .collect::<Vec<_>>()
             .join(", ");
         tracing::warn!(
             plugin = %name,
-            selected = %crate::paths::display(path),
+            selected = %rho_other_agents::paths::display(path),
             ignored = %ignored,
             "multiple managed packages matched; using higher-precedence root"
         );
@@ -385,7 +385,7 @@ fn managed_root(scope: PluginScope, cwd: &Path, home: &Path) -> Result<PathBuf, 
         PluginScope::Project => project_plugins_root(cwd, home).ok_or_else(|| {
             ManageError::Refused(format!(
                 "project scope is unavailable here: this project's plugins root is the user plugins root {}; use --scope user",
-                crate::paths::display(&user_plugins_root(home))
+                rho_other_agents::paths::display(&user_plugins_root(home))
             ))
         }),
     }
@@ -416,14 +416,14 @@ fn ensure_destination_replaceable(
                 if !destination.join("plugin.json").exists() {
                     return Err(ManageError::Refused(format!(
                         "refusing to replace {}: directory has no plugin.json",
-                        crate::paths::display(destination)
+                        rho_other_agents::paths::display(destination)
                     )));
                 }
                 Ok(())
             } else {
                 Err(ManageError::Refused(format!(
                     "refusing to replace {}: unsupported file type",
-                    crate::paths::display(destination)
+                    rho_other_agents::paths::display(destination)
                 )))
             }
         }
@@ -445,7 +445,7 @@ fn ensure_path_is_managed_child(path: &Path, root: &Path) -> Result<(), ManageEr
     let not_managed_root = || {
         refuse(format!(
             "plugin destination parent {} is not the managed root",
-            crate::paths::display(parent)
+            rho_other_agents::paths::display(parent)
         ))
     };
 
@@ -460,7 +460,7 @@ fn ensure_path_is_managed_child(path: &Path, root: &Path) -> Result<(), ManageEr
     let canonical_root = fs::canonicalize(root).map_err(|error| {
         anyhow::anyhow!(
             "cannot resolve managed plugins root {}: {error}",
-            crate::paths::display(root)
+            rho_other_agents::paths::display(root)
         )
     })?;
     // Compare the parent when the leaf does not exist yet.
@@ -474,8 +474,8 @@ fn ensure_path_is_managed_child(path: &Path, root: &Path) -> Result<(), ManageEr
     if canonical_parent != canonical_root {
         return refuse(format!(
             "refusing path outside managed plugins root {}: {}",
-            crate::paths::display(&canonical_root),
-            crate::paths::display(path)
+            rho_other_agents::paths::display(&canonical_root),
+            rho_other_agents::paths::display(path)
         ));
     }
     Ok(())
@@ -500,7 +500,7 @@ fn swap_staged_into_destination(staging: &Path, destination: &Path) -> anyhow::R
             fs::rename(destination, &backup).map_err(|error| {
                 anyhow::anyhow!(
                     "failed to move existing plugin aside at {}: {error}",
-                    crate::paths::display(destination)
+                    rho_other_agents::paths::display(destination)
                 )
             })?;
             if let Err(error) = fs::rename(staging, destination) {
@@ -508,7 +508,7 @@ fn swap_staged_into_destination(staging: &Path, destination: &Path) -> anyhow::R
                 let _ = fs::rename(&backup, destination);
                 return Err(anyhow::anyhow!(
                     "failed to move staged plugin into {}: {error}",
-                    crate::paths::display(destination)
+                    rho_other_agents::paths::display(destination)
                 ));
             }
             let _ = remove_path(&backup);
@@ -523,7 +523,7 @@ fn unique_sibling_path(root: &Path, name: &str, kind: &str) -> anyhow::Result<Pa
     if path.exists() {
         anyhow::bail!(
             "temporary path already exists: {}",
-            crate::paths::display(&path)
+            rho_other_agents::paths::display(&path)
         );
     }
     Ok(path)
@@ -543,7 +543,7 @@ fn remove_path(path: &Path) -> anyhow::Result<()> {
         }
         Ok(_) => anyhow::bail!(
             "refusing to remove unsupported path {}",
-            crate::paths::display(path)
+            rho_other_agents::paths::display(path)
         ),
     }
 }
@@ -615,7 +615,7 @@ fn copy_dir_contents(source: &Path, destination: &Path) -> anyhow::Result<()> {
         } else {
             anyhow::bail!(
                 "refusing to install special file {}",
-                crate::paths::display(&from)
+                rho_other_agents::paths::display(&from)
             );
         }
     }

@@ -28,7 +28,8 @@ use super::{
     McpSessionOptions,
 };
 use crate::config::mcp::{McpServerConfig, McpTransport};
-use crate::{ambient::Ambient, credential_store::UntrackedCredentialStore};
+use crate::credential_store::UntrackedCredentialStore;
+use rho_other_agents::ambient::Ambient;
 
 /// Where a probe reads a server's secrets and OAuth tokens from.
 pub(crate) struct McpProbeSecrets {

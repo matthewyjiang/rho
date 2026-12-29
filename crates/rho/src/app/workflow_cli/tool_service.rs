@@ -84,12 +84,12 @@ impl AppWorkflowToolService {
         &self,
         request: &WorkflowToolRequest,
     ) -> anyhow::Result<Vec<CapabilityRequest>> {
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         let executable = std::env::current_exe()?;
         self.capabilities_for_paths(
             request,
             &rho_home,
-            crate::paths::home_dir().as_deref(),
+            rho_other_agents::paths::home_dir().as_deref(),
             &executable,
             self.environment.project_trust().agents.is_trusted(),
         )
@@ -452,7 +452,7 @@ impl AppWorkflowToolService {
         let catalog = self
             .authorized_agent_catalog(context, file, environment.project_trust())
             .await?;
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         let config_path = self.config_request_path(&rho_home);
         let config = self.authorized_config(context, &config_path).await?;
         let supplied_inputs = inputs

@@ -136,7 +136,7 @@ pub(super) fn resolve_markdown_image_path(path: &str, cwd: &Path) -> Option<Path
     } else if path.contains("://") {
         return None;
     } else if let Some(rest) = path.strip_prefix("~/") {
-        (crate::paths::home_dir()?, PathBuf::from(rest))
+        (rho_other_agents::paths::home_dir()?, PathBuf::from(rest))
     } else {
         (cwd.to_path_buf(), PathBuf::from(path))
     };

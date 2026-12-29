@@ -4,10 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{
-    app::machines_cli::shown_folder,
-    paths::{canonicalize, home_dir, is_within, LEADS},
-};
+use crate::{app::machines_cli::shown_folder, paths::canonicalize, paths::is_within, paths::LEADS};
+use rho_other_agents::paths::home_dir;
 
 /// `path` as it really is, symlinks followed, if the bot may be let read it.
 /// `rho_home` is already so.

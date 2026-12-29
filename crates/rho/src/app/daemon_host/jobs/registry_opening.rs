@@ -7,13 +7,11 @@ use rho_protocol::{PromptedBy, TurnError, TurnErrorKind, TurnOutcome};
 use rho_sdk::SessionId;
 
 use super::{persist, prompted, starter::latest_session_jobs, JobRegistry, WorkLeft};
-use crate::{
-    app::daemon_host::{
-        jobs::{JobEvent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
-        sessions::{OpenedFor, SavedOpening},
-    },
-    permission::PermissionMode,
+use crate::app::daemon_host::{
+    jobs::{JobEvent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
+    sessions::{OpenedFor, SavedOpening},
 };
+use rho_other_agents::permission::PermissionMode;
 
 impl JobRegistry {
     /// Records what job `id`'s session just opened with. Not a transition:

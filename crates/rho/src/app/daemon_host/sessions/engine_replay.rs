@@ -33,11 +33,13 @@ use crate::{
         },
         session_events::{external_options, past_turn_end, ExternalEvents},
     },
-    run_artifacts::{AttachmentEvent, AttachmentReader},
     session::{
         settled_turn::SettledTurn, tree::ProjectedMessage, HandedOff, Session as StoredSession,
         SessionEngine, TurnEngine,
     },
+};
+use rho_other_agents::{
+    run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
@@ -73,7 +75,7 @@ pub(super) async fn read(
             permission_mode,
         } => {
             let (status, events) = store_blocking("read the run's events", move || {
-                let directory = artifacts.directory(&crate::paths::rho_dir()?);
+                let directory = artifacts.directory(&rho_other_agents::paths::rho_dir()?);
                 let status = subagent::read_status(&directory.join(RESULT_FILE_NAME))
                     .ok_or_else(|| no_status(&directory))?;
                 Ok((status, read_journal(&directory)?))
@@ -100,7 +102,7 @@ pub(super) async fn read(
         } => {
             let (cwd, session) = (workspace.to_path_buf(), id.clone());
             let (folder, directory, run) = store_blocking("read the session's agent", move || {
-                let directory = artifacts.directory(&crate::paths::rho_dir()?);
+                let directory = artifacts.directory(&rho_other_agents::paths::rho_dir()?);
                 let folder = SessionFolder::read(&directory, &cwd, &session, permission_mode);
                 let run = subagent::read_status(&directory.join(RESULT_FILE_NAME))
                     .map(|status| anyhow::Ok((status, read_journal(&directory)?)))

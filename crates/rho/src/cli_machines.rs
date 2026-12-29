@@ -9,7 +9,7 @@ use rho_protocol::PermissionMode;
 /// A mode as `--permission-mode` takes it, for the daemon.
 pub(super) fn parse_permission_mode(value: &str) -> Result<PermissionMode, String> {
     value
-        .parse::<crate::permission::PermissionMode>()
+        .parse::<rho_other_agents::permission::PermissionMode>()
         .map(PermissionMode::from)
         .map_err(|error| error.to_string())
 }

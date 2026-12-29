@@ -74,7 +74,7 @@ impl fmt::Display for UnreadInstructions {
         write!(
             f,
             "could not read {}, so its instructions are left out: {}",
-            crate::paths::display(&self.path),
+            rho_other_agents::paths::display(&self.path),
             self.reason
         )
     }
@@ -204,6 +204,6 @@ pub(crate) fn added_dir_context(dir: &Path, files: &[(PathBuf, String)]) -> (Str
             push_context_file(&mut model, "agents_instructions", path, contents);
         }
     }
-    let display = format!("added directory {}", crate::paths::display(dir));
+    let display = format!("added directory {}", rho_other_agents::paths::display(dir));
     (model, display)
 }

@@ -11,12 +11,12 @@ use super::{
 use crate::{
     app::{reasoning_from_wire, reasoning_to_wire},
     config::Choice,
-    permission::PermissionMode as Mode,
     tui::{
         config_row::ConfigRow, daemon_settings::SettingsNamespace, picker::OverlayChrome, App,
         PickerBadge, PickerBadgePlacement, PickerBadgeTone, PickerItem, PickerLayout, UiPicker,
     },
 };
+use rho_other_agents::permission::PermissionMode as Mode;
 
 impl Field {
     fn label(self) -> &'static str {

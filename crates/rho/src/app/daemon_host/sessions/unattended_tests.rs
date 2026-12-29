@@ -12,7 +12,6 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    agent_runtime::AgentRuntime,
     app::{
         daemon_host::{
             jobs::{
@@ -35,6 +34,7 @@ use crate::{
     session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
     workspace::{HooksSaid, ProjectTrust},
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {
     variables

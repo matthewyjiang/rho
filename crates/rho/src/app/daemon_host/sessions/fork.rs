@@ -46,10 +46,10 @@ use super::{
     Admission, JobId, JobRecord, Keeping, Opener, SessionJobRecord, Sessions,
 };
 use crate::{
-    agent_runtime::AgentRuntime,
     app::{daemon_host::wire::session_to_wire, prompt_content::PromptContext},
     session::{Session as StoredSession, SessionOrigin},
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// What a fork's first model turn tells the model, ahead of the person's
 /// message. Its model copy stays in the fork's conversation, so later turns

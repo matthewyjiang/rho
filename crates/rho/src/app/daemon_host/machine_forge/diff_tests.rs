@@ -15,11 +15,8 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::daemon_host::{machine_forge::tests::with_config, machine_test_support::*},
-    executable::write_program,
-    process_tree::process_is_running,
-};
+use crate::app::daemon_host::{machine_forge::tests::with_config, machine_test_support::*};
+use rho_tui_pty::{process_is_running, write_program};
 
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";
 const BASE: &str = "ba5e";

@@ -1,0 +1,54 @@
+[package]
+name = "rho-other-agents"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[features]
+test-support = ["dep:rho-tui-pty"]
+
+[dependencies]
+rho-tui-pty = { path = "../../../rho-tui-pty", optional = true }
+rho-atomic-file = { path = "../rho-atomic-file" }
+rho-git = { path = "../rho-git" }
+rho-local-ipc = { path = "../rho-local-ipc" }
+rho-sdk = { version = "6.13.1", path = "../../../rho-sdk" }
+rho-providers = { version = "3.23.1", path = "../../../rho-providers", default-features = false }
+rho-tools = { version = "2.38.1", path = "../../../rho-tools", package = "rho-agent-tools" }
+rho-protocol = { version = "1.39.0", path = "../../../rho-protocol" }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+futures-util = { version = "0.3", features = ["io", "sink"] }
+rand = "0.10"
+hex = "0.4"
+zeroize = { version = "1", features = ["derive"] }
+schemars = "1"
+libc = "0.2"
+similar = "3"
+shell-words = "1"
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tracing = "0.1"
+rmcp = { version = "3.11", default-features = false, features = ["client", "server", "transport-io"] }
+agent-client-protocol = { version = "=5.9.0", features = ["stdio", "unstable_mcp_over_acp", "unstable_protocol_v2"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_System_Registry",
+] }
+
+[build-dependencies]
+toml = "1.1"
+
+[dev-dependencies]
+pretty_assertions = "1"
+rho-tui-pty = { path = "../../../rho-tui-pty" }
+tokio = { version = "1", features = ["full", "test-util"] }

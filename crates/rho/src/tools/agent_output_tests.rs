@@ -3,11 +3,10 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::{format_snapshot, SnapshotFormat};
-use crate::{
+use crate::{session::SessionPersistence, tools::agent::SubagentSnapshot};
+use rho_other_agents::{
     agent_runtime::AgentRuntime,
-    session::SessionPersistence,
     subagent::{RecordedRuntime, RetiredRuntime, RunState, RunStatus},
-    tools::agent::SubagentSnapshot,
 };
 
 // Covers: a session line offers a resume command only for a session that can

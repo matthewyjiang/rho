@@ -5,11 +5,11 @@
 use super::super::session_tabs;
 use crate::browser::config::BrowserConfig;
 use crate::browser::Browsers;
-use crate::permission::PermissionMode;
 use crate::permission_policy::{ModePolicy, SessionWriteLog};
 use crate::session_temp_dir::{temp_root, SessionTempDir};
 use crate::tools::sdk_registry::ToolBundle;
 use pretty_assertions::assert_eq;
+use rho_other_agents::permission::PermissionMode;
 use rho_sdk::{SessionId, ToolHost, ToolHostCall, Workspace};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

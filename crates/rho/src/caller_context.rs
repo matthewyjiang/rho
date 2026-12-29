@@ -24,7 +24,7 @@ use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 use serde::{Deserialize, Serialize};
 
-use crate::{client_variables, permission::PermissionMode};
+use rho_other_agents::{client_variables, permission::PermissionMode};
 
 /// The variable that carries a session's nesting depth to the processes it
 /// starts. A session a person starts has none, depth 0.
@@ -361,7 +361,7 @@ impl CallerContext {
     /// without its limits.
     pub(crate) fn to_send(
         capabilities: &rmcp::model::ServerCapabilities,
-        environment: &crate::ambient::Ambient,
+        environment: &rho_other_agents::ambient::Ambient,
     ) -> anyhow::Result<Option<Self>> {
         if !Self::accepted_by(capabilities) {
             return Ok(None);

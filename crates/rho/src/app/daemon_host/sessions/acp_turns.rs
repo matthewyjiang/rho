@@ -55,7 +55,6 @@ use super::{
 };
 use crate::{
     added_dirs::{saved_dirs, AddedDirs, METADATA_KEY},
-    ambient::Ambient,
     app::{
         agent_binding::ExternalAgent,
         daemon_host::{jobs::JobRecord, subagents::failure_kind, wire::state_event},
@@ -65,13 +64,16 @@ use crate::{
         subagent_pool::ChildObserver,
         title_agent::TitleRequest,
     },
-    cli_runtime::{CliPrompt, PromptKind},
-    permission::PermissionMode,
-    run_artifacts::{AttachmentReader, PromptRecord},
     session::{
         tree::{MessageKey, ProjectedMessage},
         DeleteOptions, Session as StoredSession, SessionEngine, SessionOrigin, SessionProvenance,
     },
+};
+use rho_other_agents::{
+    ambient::Ambient,
+    cli_runtime::{CliPrompt, PromptKind},
+    permission::PermissionMode,
+    run_artifacts::{AttachmentReader, PromptRecord},
     subagent::{self, RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
@@ -268,7 +270,7 @@ impl AcpTurns {
                 permission_mode,
                 ..
             } => (
-                artifacts.directory(&crate::paths::rho_dir()?),
+                artifacts.directory(&rho_other_agents::paths::rho_dir()?),
                 permission_mode,
             ),
             SessionEngine::Acp { .. } | SessionEngine::Unknown => {
@@ -392,7 +394,7 @@ impl AcpTurns {
     }
 
     /// The runtime the agent runs on.
-    pub(super) fn runtime(&self) -> crate::agent_runtime::AgentRuntime {
+    pub(super) fn runtime(&self) -> rho_other_agents::agent_runtime::AgentRuntime {
         self.agent.runtime()
     }
 

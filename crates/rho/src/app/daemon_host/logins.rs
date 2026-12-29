@@ -57,7 +57,6 @@ use super::{
     sessions::Sessions,
 };
 use crate::{
-    agent_runtime::AgentRuntime,
     app::{
         credential_writes::{self, CredentialWrite},
         login::{
@@ -69,6 +68,7 @@ use crate::{
     daemon::Shutdown,
     tools::mcp::ClientCallback,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The logins under way.
 pub(super) struct Logins {

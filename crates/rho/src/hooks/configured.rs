@@ -16,7 +16,8 @@ use super::{
     diagnostics::{contract, missing_hook},
     HookConfigError,
 };
-use crate::{paths::without_verbatim_prefix, workspace::ProjectTrust};
+use crate::workspace::ProjectTrust;
+use rho_other_agents::paths::without_verbatim_prefix;
 
 /// The user's hooks file under `rho_home`, then, given `project_root`, the
 /// project's, loaded only under `trust` as a session loads it, which it is

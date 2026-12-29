@@ -7,10 +7,10 @@ use std::sync::LazyLock;
 
 use {
     crate::{
-        claude_runtime::models::claude_effort,
         config::{AuthOrigin, ProviderConfigs},
         model_aliases::ModelAliases,
     },
+    rho_other_agents::claude_runtime::models::claude_effort,
     rho_providers::{
         model::{models_dev, ReasoningCapabilities, ReasoningLevelSet, ReasoningRequestSource},
         reasoning::ReasoningLevel,
@@ -205,10 +205,10 @@ impl InternalAgentModelConfig {
                 rho_providers::provider::model_reference(&selection.provider, &selection.model)
             }
             InternalAgentTarget::ClaudeCli { model } => rho_providers::provider::model_reference(
-                crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
-                model
-                    .as_deref()
-                    .unwrap_or(crate::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE),
+                rho_other_agents::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
+                model.as_deref().unwrap_or(
+                    rho_other_agents::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE,
+                ),
             ),
         }
     }

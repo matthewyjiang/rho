@@ -34,12 +34,12 @@ use super::{
     },
     prompt_of, AcpTurns, PromptSave, TurnPrompt, UnsentPrompt,
 };
-use crate::{
+use crate::app::{
+    prompt_content::PromptContext,
+    session_runtime::{Turn, TurnStart},
+};
+use rho_other_agents::{
     ambient::Ambient,
-    app::{
-        prompt_content::PromptContext,
-        session_runtime::{Turn, TurnStart},
-    },
     cli_runtime::{CliPrompt, PromptKind},
     run_artifacts::PromptRecord,
 };

@@ -27,7 +27,7 @@ impl SubagentManager {
     /// Sends `message` to run `id`: to its live turn while it runs, or, once
     /// it ended, as a follow-up of it (see [`Self::follow_up`]).
     pub(crate) async fn message(&self, id: &str, message: &ValidatedMessage) -> anyhow::Result<()> {
-        let id = crate::subagent::normalize_id(id)?;
+        let id = rho_other_agents::subagent::normalize_id(id)?;
         // Decided under the registry lock, which no await may hold.
         let delivery = {
             let mut entries = self.inner.lock().expect("delegated registry lock");

@@ -6,9 +6,9 @@ use super::{restore, write};
 use crate::{
     agent::{AgentCapabilities, AgentCatalog},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, ExternalAgent},
-    permission::PermissionMode,
     session_environment::SessionEnvironment,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Claude Code's session agent, bound as a daemon session's root is.
 pub(in crate::app::daemon_host::sessions) fn claude_code(cwd: &std::path::Path) -> ExternalAgent {

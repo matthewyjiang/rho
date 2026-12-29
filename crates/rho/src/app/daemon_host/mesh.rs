@@ -89,8 +89,8 @@ use crate::{
     },
     credential_store::UntrackedCredentialStore,
     daemon::DaemonPaths,
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// The daemon's answers to `rho/mesh/*`, and to a linked machine's
 /// session calls, which the machine hands out.

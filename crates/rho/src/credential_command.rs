@@ -29,11 +29,13 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
-    client_variables::ClientVariables,
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
     daemon::user_login::{Origin, UserLogin},
-    executable::{find_on, is_executable_file},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
+};
+use rho_other_agents::{
+    client_variables::ClientVariables,
+    executable::{find_on, is_executable_file},
 };
 
 /// A credential command's limits: a credential is far smaller than 64 KiB.
@@ -207,9 +209,11 @@ impl ProgramRunner {
             .iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
-        let home = crate::paths::home_dir_from_env(|name| variables.get(name).map(OsString::from))
-            .filter(|home| home.is_absolute())
-            .ok_or("your login environment names no home folder (HOME)")?;
+        let home = rho_other_agents::paths::home_dir_from_env(|name| {
+            variables.get(name).map(OsString::from)
+        })
+        .filter(|home| home.is_absolute())
+        .ok_or("your login environment names no home folder (HOME)")?;
         let program = self
             .program_in(&variables, &home)
             .ok_or_else(|| match &self.program {

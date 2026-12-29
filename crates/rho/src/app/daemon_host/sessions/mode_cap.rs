@@ -19,7 +19,8 @@ use rho_protocol::{
 use rho_sdk::SessionId;
 
 use super::{hold::Hold, LoadedSession, SessionLimit, Sessions, TurnSlot};
-use crate::{caller_context::ModeCap, permission::PermissionMode};
+use crate::caller_context::ModeCap;
+use rho_other_agents::permission::PermissionMode;
 
 /// Whose cap a linked machine's limit is, as a refusal names it.
 pub(super) const THIS_MACHINE: &str = "this machine";

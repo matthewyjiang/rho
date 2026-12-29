@@ -21,8 +21,8 @@ use crate::{
         session_runtime::{CurrentModel, SessionRuntime},
     },
     config::Config,
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 mod commands;
 mod draft;
@@ -50,7 +50,7 @@ pub(crate) fn of(
     available_auths: &[String],
     commands: CommandSet,
 ) -> wire::SessionOptions {
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let scope = CommandScope::of(runtime, home.as_deref(), process_config);
     listing(
         runtime,

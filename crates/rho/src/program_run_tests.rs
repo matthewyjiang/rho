@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::process_tree::process_is_running;
+use rho_tui_pty::process_is_running;
 
 const LIMITS: RunLimits = RunLimits {
     deadline: Duration::from_secs(60),

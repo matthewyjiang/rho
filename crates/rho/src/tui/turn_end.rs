@@ -11,7 +11,7 @@ use super::{
     types::{AssistantEntry, Entry},
     App,
 };
-use crate::subagent::{format_elapsed_secs, RunState, RunStatus};
+use rho_other_agents::subagent::{format_elapsed_secs, RunState, RunStatus};
 
 /// How a turn ended short of its answer, for the person to tell a cut reply
 /// from a whole one.

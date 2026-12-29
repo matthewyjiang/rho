@@ -23,12 +23,8 @@ use super::{
     daemon_jobs::{session_jobs, ENDED_RETENTION},
     App,
 };
-use crate::{
-    session::SessionPersistence,
-    subagent::{self, RunStatus},
-    subagent_storage,
-    tools::agent::SubagentSnapshot,
-};
+use crate::{session::SessionPersistence, subagent_storage, tools::agent::SubagentSnapshot};
+use rho_other_agents::subagent::{self, RunStatus};
 
 /// What the agent rail remembers between job lists.
 #[derive(Default)]

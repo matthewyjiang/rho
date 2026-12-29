@@ -552,7 +552,7 @@ impl DaemonSettings {
             {
                 rows.push((
                     rho_providers::provider::model_reference(
-                        crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
+                        rho_other_agents::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
                         model,
                     ),
                     "Runs on Claude Code.".to_owned(),

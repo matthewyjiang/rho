@@ -71,7 +71,7 @@ pub(super) fn name(path: &Path) -> String {
 /// `path` for showing, what isn't Unicode in it replaced: JSON holds no such
 /// path, and one must not cost the client the whole answer.
 pub(super) fn shown(path: &Path) -> PathBuf {
-    let path = crate::paths::without_verbatim_prefix(path.to_owned());
+    let path = rho_other_agents::paths::without_verbatim_prefix(path.to_owned());
     match path.to_str() {
         Some(_) => path,
         None => path.to_string_lossy().into_owned().into(),

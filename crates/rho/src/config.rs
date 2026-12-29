@@ -9,10 +9,10 @@ use std::{
 };
 
 use {
-    crate::config::mcp::McpConfig, crate::model_aliases::ModelAliases, crate::paths,
-    crate::permission::PermissionMode, rho_providers::credentials::CredentialStoreBackend,
-    rho_providers::model::catalog, rho_providers::provider,
-    rho_providers::reasoning::ReasoningLevel,
+    crate::config::mcp::McpConfig, crate::model_aliases::ModelAliases,
+    rho_other_agents::permission::PermissionMode,
+    rho_providers::credentials::CredentialStoreBackend, rho_providers::model::catalog,
+    rho_providers::provider, rho_providers::reasoning::ReasoningLevel,
 };
 
 #[path = "provider_config.rs"]
@@ -587,7 +587,7 @@ const UNDEFINED_ALIAS: &str = "names an alias that [model.aliases] does not defi
 
 impl Config {
     pub fn default_path() -> anyhow::Result<PathBuf> {
-        Ok(paths::rho_dir()?.join("config.toml"))
+        Ok(rho_other_agents::paths::rho_dir()?.join("config.toml"))
     }
 
     /// Reads `config.toml`. A missing file is the defaults; reading never

@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, Weak};
 use rho_sdk::{ReasoningLevel, SessionSnapshot};
 
 use super::{SessionRuntime, SettingChangeError};
-use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::{configured_model, configured_model::ConfiguredModel, ModelPolicy},
     blocking,
-    permission::PermissionMode,
     session::Session as StoredSession,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
 
 use crate::session::child_choice::{SavedChoice, STARTED_SESSION_DEFAULTS_METADATA};
 pub(crate) use crate::session::child_choice::{StartedMode, StartedModel, StartedSessionDefaults};

@@ -14,7 +14,7 @@ use super::{
     inline_shell_config::{resolve_shell, ShellFamily},
     App,
 };
-use crate::paths::home_dir;
+use rho_other_agents::paths::home_dir;
 
 impl App {
     /// Complete the word under the cursor like a shell would: a lone match is

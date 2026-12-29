@@ -68,7 +68,7 @@ pub(crate) fn take_upgrade_note(rho_dir: &Path) -> Option<String> {
 fn text(config_path: &Path, upgraded: &Upgraded) -> String {
     let header = format!(
         "rho 3 updated your config from the 2.x layout: {}",
-        crate::paths::display(config_path)
+        rho_other_agents::paths::display(config_path)
     );
     let changes = upgraded
         .changes()
@@ -80,7 +80,7 @@ fn text(config_path: &Path, upgraded: &Upgraded) -> String {
     let footer = [
         format!(
             "the original is saved at {}",
-            crate::paths::display(&upgraded.backup)
+            rho_other_agents::paths::display(&upgraded.backup)
         ),
         format!("what changed in rho 3: {UPGRADE_GUIDE}"),
     ];

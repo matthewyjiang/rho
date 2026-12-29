@@ -140,7 +140,7 @@ impl OpenApiSources {
             ProjectTrust::Untrusted => {
                 plans.warnings.push(format!(
                     "ignoring {} because this workspace is not trusted; set {TRUST_PROJECT_OPENAPI_ENV}=1 to load it",
-                    crate::paths::display(&project.path)
+                    rho_other_agents::paths::display(&project.path)
                 ));
                 return plans;
             }

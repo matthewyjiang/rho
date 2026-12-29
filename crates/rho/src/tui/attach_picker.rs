@@ -8,10 +8,11 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::presentation::label::{format_updated_ago, short_id};
-use crate::subagent::{self, RunState, RunStatus};
+use crate::presentation::label::short_id;
 use crate::subagent_storage::{self, RunningRun};
 use crate::title::activity_label;
+use rho_other_agents::presentation::format_updated_ago;
+use rho_other_agents::subagent::{self, RunState, RunStatus};
 
 use super::{
     agent_rail::{ChildTarget, RailState, StartedSession, SubagentAttachTarget},
@@ -149,7 +150,7 @@ pub(super) fn retire_departed_live_runs(
 
 fn journal_prompt(run_id: &str) -> Option<String> {
     let directory = subagent_storage::resolve_run_directory(run_id).ok()?;
-    crate::run_artifacts::read_prompt(&directory)
+    rho_other_agents::run_artifacts::read_prompt(&directory)
 }
 
 fn finished_run_status(run_id: &str) -> Option<RunStatus> {

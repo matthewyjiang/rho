@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::{AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolCapability, ToolPolicy};
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_providers::credentials::{
     save_codex_tokens, save_provider_api_key, save_xai_tokens, CodexTokens, MemoryCredentialStore,
     XaiTokens,
@@ -198,7 +198,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         arguments: Vec::new(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Plan,
+        permission_mode: rho_other_agents::permission::PermissionMode::Plan,
         ..Config::with_model("openai", "changed", "api-key")
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
@@ -223,7 +223,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     );
     assert_eq!(
         bound.rho_config().unwrap().permission_mode,
-        crate::permission::PermissionMode::Plan
+        rho_other_agents::permission::PermissionMode::Plan
     );
     assert_eq!(
         bound.rho_capabilities(),
@@ -263,7 +263,7 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
         arguments: Vec::new(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Auto,
+        permission_mode: rho_other_agents::permission::PermissionMode::Auto,
         ..Config::default()
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
@@ -280,7 +280,10 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
                 tools.as_slice(),
                 ["Bash(git status:*)".to_string(), "Read".to_string()].as_slice()
             );
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Auto);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Auto
+            );
             assert_eq!(*max_turns, 9);
         }
         BoundRuntime::Rho { .. }
@@ -320,12 +323,12 @@ fn frozen_antigravity_requires_an_agy_acp_plan() {
         arguments: arguments.iter().map(|arg| (*arg).to_owned()).collect(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Bypass,
+        permission_mode: rho_other_agents::permission::PermissionMode::Bypass,
         ..Config::default()
     };
     assert!(AgentBinder::bind_frozen(&frozen(&["--uid="]), &current, &capabilities()).is_err());
     let bound = AgentBinder::bind_frozen(
-        &frozen(crate::antigravity_runtime::executable::SERVER_ARGS),
+        &frozen(rho_other_agents::antigravity_runtime::executable::SERVER_ARGS),
         &current,
         &capabilities(),
     )
@@ -333,7 +336,7 @@ fn frozen_antigravity_requires_an_agy_acp_plan() {
     assert!(matches!(
         bound.runtime(),
         BoundRuntime::Antigravity { tools, .. }
-            if tools == &[crate::antigravity_runtime::tools::AntigravityTool::RunCommand]
+            if tools == &[rho_other_agents::antigravity_runtime::tools::AntigravityTool::RunCommand]
     ));
 }
 
@@ -556,7 +559,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
 fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() {
     let host = Config {
         model_aliases: aliases(&[("deep", "anthropic/claude-opus-4-8")]),
-        permission_mode: crate::permission::PermissionMode::Plan,
+        permission_mode: rho_other_agents::permission::PermissionMode::Plan,
         ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
     let bound = AgentBinder::bind(
@@ -590,7 +593,10 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
                 ["Read".to_string(), "Bash(git *)".to_string()].as_slice()
             );
             assert!(*inherit_claude_config);
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Plan
+            );
             assert_eq!(*max_turns, crate::sdk_config::run_step_limit().get() as u64);
             assert!(reasoning.is_none());
         }
@@ -1093,7 +1099,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
         pretty_assertions::assert_eq!(
             bound.prompt_model().unwrap(),
             PromptModel::ExternalCli {
-                runtime: crate::agent_runtime::AgentRuntime::ClaudeCli,
+                runtime: rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
                 requested: model,
                 resolved: None,
             }
@@ -1521,7 +1527,7 @@ fn only_a_new_devin_session_carries_the_instructions() {
         ),
     ];
     for (case, instructions, resume, preamble, expected) in cases {
-        let mut overrides = crate::cli_runtime::CliSessionOverrides {
+        let mut overrides = rho_other_agents::cli_runtime::CliSessionOverrides {
             resume: resume.map(str::to_owned),
             preamble: preamble.map(str::to_owned),
             ..Default::default()

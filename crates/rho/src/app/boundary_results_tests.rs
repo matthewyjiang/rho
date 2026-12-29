@@ -18,12 +18,12 @@ use crate::{
         subagent_manager::SubagentSnapshot,
     },
     display_transcript::{DisplayRow, NotificationRow},
-    subagent::{RunState, RunStatus},
     tools::{
         agent::{SubagentManager, SubagentNotification},
         workflow_tracker::{WorkflowFinishedSnapshot, WorkflowNotification, WorkflowRunTracker},
     },
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 use rho_workflow::WorkflowOutcome;
 
 /// The cards `reserved` renders as, for the transcript.

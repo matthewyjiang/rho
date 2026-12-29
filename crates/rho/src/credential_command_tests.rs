@@ -11,7 +11,7 @@ fn home_with_script(body: &str) -> tempfile::TempDir {
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let script = bin.join("token");
-    crate::executable::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
+    rho_tui_pty::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
     home
 }
 
@@ -137,7 +137,7 @@ async fn a_hung_command_is_killed_with_what_it_started() {
         .parse()
         .unwrap();
     // Killed already; the kernel may take a moment to say so.
-    while crate::process_tree::process_is_running(sleeper) {
+    while rho_tui_pty::process_is_running(sleeper) {
         tokio::task::yield_now().await;
     }
 }

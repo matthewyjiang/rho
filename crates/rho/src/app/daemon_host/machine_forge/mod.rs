@@ -31,11 +31,9 @@ use super::machine::{
     absolute, blocking, failed, host_path, log_call, spawn_stream, Machine, Origin,
     LOGIN_SHELL_DEADLINE,
 };
-use crate::{
-    app::pull_requests::quiet_gh,
-    client_variables,
-    process_tree::{supervised_output, supervised_output_with_input},
-};
+use crate::app::pull_requests::quiet_gh;
+use crate::supervised_command::{supervised_output, supervised_output_with_input};
+use rho_other_agents::client_variables;
 
 mod act;
 mod artifacts;

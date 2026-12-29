@@ -61,8 +61,8 @@ pub(super) async fn run(json: bool, cli: &Cli) -> anyhow::Result<()> {
     };
 
     let cwd = std::env::current_dir()?;
-    let home = crate::paths::home_dir();
-    let rho_home = crate::paths::rho_dir()?;
+    let home = rho_other_agents::paths::home_dir();
+    let rho_home = rho_other_agents::paths::rho_dir()?;
     // One discovery feeds both the MCP inventory and the plugin row so the
     // report matches what a session would load.
     let discovery = plugins::discover_with_trust(

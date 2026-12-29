@@ -6,9 +6,9 @@ use rho_sdk::{
 
 use crate::{
     display_transcript::{DisplayRow, DisplayTranscript},
-    prompt_policy::PromptPolicy,
     session::{tree::NodeId, SavedAgent, SavedRoot, Session, SessionOrigin},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// `session` at `revision`, compacted `compactions` times, its conversation
 /// opening with `prompt`.

@@ -30,7 +30,7 @@ impl Owner {
     }
 
     pub(crate) fn path(&self, home: &Path) -> PathBuf {
-        crate::paths::without_verbatim_prefix(home.to_owned())
+        rho_other_agents::paths::without_verbatim_prefix(home.to_owned())
             .join(ROOT)
             .join(&self.0)
     }

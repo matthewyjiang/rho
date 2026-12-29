@@ -13,7 +13,7 @@ use rho_protocol::{
 };
 
 use super::{agent_rail::RailState, App, DefaultTerminal};
-use crate::subagent;
+use rho_other_agents::subagent;
 
 /// What the daemon said about the session's background work.
 #[derive(Clone, Debug, PartialEq)]

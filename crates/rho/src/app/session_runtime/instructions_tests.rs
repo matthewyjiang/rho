@@ -9,7 +9,6 @@ use rho_sdk::{
 };
 use tokio::{sync::mpsc, time::timeout};
 
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{AgentCapabilities, AgentCatalog, ToolCapability},
     app::{
@@ -37,6 +36,7 @@ use crate::{
     },
     workspace::{ProjectTrust, ProjectTrusts},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
@@ -708,7 +708,7 @@ async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
 
 /// What `events` tell the person of the file at `path`, and how often.
 fn notices_of(path: &Path, events: &[SessionEvent]) -> usize {
-    let path = crate::paths::display(path).to_string();
+    let path = rho_other_agents::paths::display(path).to_string();
     events
         .iter()
         .filter(|event| matches!(event, SessionEvent::Notice { text } if text.contains(&path)))

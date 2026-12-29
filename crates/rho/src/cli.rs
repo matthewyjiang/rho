@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use rho_providers::{credentials::CredentialStoreBackend, reasoning::ReasoningLevel};
 
-use crate::permission::{PermissionMode, PermissionModeParseError};
+use rho_other_agents::permission::{PermissionMode, PermissionModeParseError};
 
 #[path = "cli_bot.rs"]
 mod bot;

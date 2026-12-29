@@ -4,15 +4,12 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    app::pull_requests::{
-        reader::Reader,
-        reads::{read_into, Read, Reads},
-        ForgeRegistry,
-    },
-    executable::write_program,
-    process_tree::process_is_running,
+use crate::app::pull_requests::{
+    reader::Reader,
+    reads::{read_into, Read, Reads},
+    ForgeRegistry,
 };
+use rho_tui_pty::{process_is_running, write_program};
 
 // Covers: things read together don't share one deadline when they can't all
 // run at once, so those behind a read that hangs are still read. After two

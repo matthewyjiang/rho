@@ -301,7 +301,7 @@ fn a_server_reads_its_sessions_environment() {
 
     use http::{HeaderName, HeaderValue};
 
-    use crate::ambient::Ambient;
+    use rho_other_agents::ambient::Ambient;
 
     fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

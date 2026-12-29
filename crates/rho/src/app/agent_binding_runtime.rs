@@ -1,13 +1,12 @@
 //! What binding an agent yields for the runtime it runs on.
 
-use crate::agent_runtime::AgentRuntime;
-use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::{
     agent::{AgentCapabilities, ReasoningLevel, RhoTools},
     config::Config,
-    permission::PermissionMode,
-    runtime_options::RuntimeOptions,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::{permission::PermissionMode, runtime_options::RuntimeOptions};
 
 /// Capacity class for nested concurrency pools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +45,7 @@ pub(crate) enum BoundRuntime {
         /// Definition `reasoning:`. `None` inherits Claude's default effort.
         reasoning: Option<ReasoningLevel>,
         /// Select config options the agent opens its sessions with
-        /// ([`crate::runtime_options`]).
+        /// ([`rho_other_agents::runtime_options`]).
         options: RuntimeOptions,
     },
     Antigravity {

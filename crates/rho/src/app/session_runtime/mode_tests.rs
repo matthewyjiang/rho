@@ -5,12 +5,12 @@ use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::session_runtime::test_support::idle_runtime,
     config::{Config, InternalAgentModelConfig},
-    permission::PermissionMode,
     tools::{
         advisor::AdvisorSessionStore,
         sdk_registry::{AppToolSet, ToolSetOptions},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: auto without a configured classifier model must be refused as a
 // request the requester can fix, and leave the session in its previous mode,

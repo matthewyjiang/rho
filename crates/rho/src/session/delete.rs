@@ -8,16 +8,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(test)]
-use crate::subagent::RunStatus;
 use crate::{
     drafts::{DraftError, DraftOwner, DraftStore},
     paths::drafts_database_path,
     presentation::label::short_id,
     session_temp_dir::{self, SessionTempDir},
-    subagent::{self, RunState, RESULT_FILE_NAME},
     subagent_storage::{self, RunIndexCleanup},
 };
+#[cfg(test)]
+use rho_other_agents::subagent::RunStatus;
+use rho_other_agents::subagent::{self, RunState, RESULT_FILE_NAME};
 
 use super::{
     index,
@@ -820,7 +820,7 @@ impl super::Session {
         };
         check_target_in_roots(
             &super::session_root()?,
-            &crate::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::rho_dir()?.join("subagents"),
             &target,
             options,
             open,

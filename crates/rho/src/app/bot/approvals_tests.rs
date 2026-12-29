@@ -5,13 +5,11 @@ use super::{
     approval_ask, ended_line, place, said_there, AtAsk, Channel, Ended, Pending, QuestionId, State,
     Target, Work,
 };
-use crate::{
-    app::bot::{
-        test_support::{Fake, CHANNEL, JOHN},
-        Refused,
-    },
-    permission::PermissionMode,
+use crate::app::bot::{
+    test_support::{Fake, CHANNEL, JOHN},
+    Refused,
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a client that doesn't know the kind and shows less than is asked,
 // and a task that hides some of it or writes lines as Rho does

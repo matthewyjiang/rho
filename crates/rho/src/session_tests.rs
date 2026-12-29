@@ -560,13 +560,13 @@ fn deletes_folder_session_and_cascades_parent_linked_runs() {
         subagents.path(),
         "aa11bb",
         &id,
-        crate::subagent::RunState::Ok,
+        rho_other_agents::subagent::RunState::Ok,
     );
     let other = super::delete::write_linked_run_for_tests(
         subagents.path(),
         "cc22dd",
         "some-other-session",
-        crate::subagent::RunState::Ok,
+        rho_other_agents::subagent::RunState::Ok,
     );
     drop(session);
 
@@ -610,7 +610,7 @@ fn deletes_nested_runs_with_folder_session() {
         &session.subagents_dir().unwrap(),
         "ab12cd",
         &id,
-        crate::subagent::RunState::Ok,
+        rho_other_agents::subagent::RunState::Ok,
     );
     drop(session);
 
@@ -638,7 +638,7 @@ fn refuses_live_nested_run_without_force() {
         &session.subagents_dir().unwrap(),
         "ab12cd",
         &id,
-        crate::subagent::RunState::Running,
+        rho_other_agents::subagent::RunState::Running,
     );
     drop(session);
 
@@ -731,7 +731,7 @@ fn refuses_live_runs_without_force() {
         subagents.path(),
         "ee33ff",
         &id,
-        crate::subagent::RunState::Running,
+        rho_other_agents::subagent::RunState::Running,
     );
     let live = Session::delete_by_id_in_roots(
         &root,

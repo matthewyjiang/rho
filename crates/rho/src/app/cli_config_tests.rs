@@ -398,7 +398,10 @@ fn cli_permission_mode_override_applies_without_reporting_change() {
     let cli = Cli::try_parse_from(["rho", "--permission-mode", "auto"]).unwrap();
 
     assert!(!apply_overrides(&mut cfg, &cli, &MemoryCredentialStore::default()).unwrap());
-    assert_eq!(cfg.permission_mode, crate::permission::PermissionMode::Auto);
+    assert_eq!(
+        cfg.permission_mode,
+        rho_other_agents::permission::PermissionMode::Auto
+    );
 }
 
 #[test]

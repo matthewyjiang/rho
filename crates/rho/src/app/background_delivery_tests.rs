@@ -7,12 +7,12 @@ use crate::{
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticeDelivery, SubagentNotice},
     },
-    subagent::{RunState, RunStatus},
     tools::{
         process::{ProcessLimits, ProcessManager},
         workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
     },
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 const SESSION_ID: &str = "delivery-fixture";
 

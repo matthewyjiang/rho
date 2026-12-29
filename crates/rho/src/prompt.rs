@@ -169,7 +169,7 @@ pub(crate) fn system_prompt_template_with_plugin_skills(
     advisor: Option<&PromptModel>,
     plugin_skills: Vec<skills::Candidate>,
 ) -> ModelPromptTemplate {
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     system_prompt_template_with_home_and_plugin_skills(
         tools,
         cwd,

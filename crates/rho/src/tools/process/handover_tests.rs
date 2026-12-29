@@ -468,7 +468,7 @@ async fn a_timeout_holds_across_the_hand_over() {
 async fn output_rtk_may_have_shortened_says_so_at_the_end_too() {
     let clock = Clock::hold();
     let bin = tempfile::tempdir().unwrap();
-    crate::executable::write_program(
+    rho_tui_pty::write_program(
         &bin.path().join("rtk"),
         "#!/bin/sh\ncase $1 in\n--version) echo 'rtk 1.1.0' ;;\nrewrite) printf 'rtk() { :; }; rtk git log; %s' \"$2\" ;;\nesac\n",
     );
@@ -552,7 +552,7 @@ async fn a_script_sees_that_its_command_still_runs() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn ending_a_handed_over_command_ends_what_moved_to_another_group() {
-    use crate::process_tree::process_is_running;
+    use rho_tui_pty::process_is_running;
 
     let command = "setsid sh -c 'echo $$ > session; exec sleep 1000' > /dev/null 2>&1 &
         set -m; sh -c 'echo $$ > job; exec sleep 1000' & set +m

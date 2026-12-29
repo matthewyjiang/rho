@@ -13,7 +13,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::{claude_report::ReportedLimits, probe, UsageFailure};
-use crate::claude_runtime::{
+use rho_other_agents::claude_runtime::{
     auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS},
     executable,
     rate_limit::{self, RateLimitState},
@@ -83,13 +83,13 @@ pub(crate) enum UsageProbeOutcome {
     Unavailable,
 }
 
-pub(crate) fn installed() -> Option<crate::cli_runtime::CliExecutable> {
+pub(crate) fn installed() -> Option<rho_other_agents::cli_runtime::CliExecutable> {
     executable::resolve_on(Some(&probe::lookup_path()?)).ok()
 }
 
 /// Auth preflight, then one print-mode `/usage` read.
 pub(crate) async fn fetch_usage(
-    adapter: &crate::cli_runtime::CliExecutable,
+    adapter: &rho_other_agents::cli_runtime::CliExecutable,
 ) -> Result<UsageProbeOutcome, UsageProbeError> {
     let auth = probe::run(adapter, STATUS_ARGS, PROBE_TIMEOUT)
         .await

@@ -10,10 +10,9 @@ use rho_sdk::model::ModelIdentity;
 use super::ExternalRun;
 use crate::{
     app::session_events::runtime_model,
-    permission::PermissionMode,
-    run_artifacts::RunArtifactIdentity,
     session::{PromptRow, RunArtifacts, Session, SessionEngine},
 };
+use rho_other_agents::{permission::PermissionMode, run_artifacts::RunArtifactIdentity};
 
 /// A run's session file, open until the run ends.
 pub(super) struct ExternalRunFile {
@@ -39,7 +38,7 @@ impl ExternalRunFile {
             )
         })?;
         let engine = SessionEngine::Acp {
-            artifacts: RunArtifacts::of(artifacts, &crate::paths::rho_dir()?)?,
+            artifacts: RunArtifacts::of(artifacts, &rho_other_agents::paths::rho_dir()?)?,
             permission_mode: mode.into(),
         };
         let session = Session::create_on_engine(

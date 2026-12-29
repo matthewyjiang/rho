@@ -5,8 +5,8 @@ use crate::agent::{
     AgentId, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
     ToolCapability,
 };
-use crate::antigravity_runtime::tools::AntigravityTool;
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
     AgentDefinition {

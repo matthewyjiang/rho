@@ -183,7 +183,7 @@ pub(super) fn theme_display_name(id: &str) -> String {
 
 /// Directory for user-supplied theme JSON files.
 pub(super) fn themes_dir() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join("themes"))
+    Ok(rho_other_agents::paths::rho_dir()?.join("themes"))
 }
 
 /// Resolve a theme id to a fixed scheme, if any.
@@ -455,7 +455,7 @@ fn load_custom_scheme_from_path(id: &str, path: &Path) -> anyhow::Result<ColorSc
         let file: WindowsTerminalScheme = serde_json::from_str(&fs::read_to_string(path)?)?;
         file.into_scheme(id, ThemeSourceKind::Custom)
     };
-    load().with_context(|| crate::paths::display(path))
+    load().with_context(|| rho_other_agents::paths::display(path))
 }
 
 /// Windows Terminal `schemes` entry shape (also used by iterm2-color-schemes ports).

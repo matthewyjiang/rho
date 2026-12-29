@@ -15,7 +15,7 @@ impl App {
                 "none".to_string()
             } else {
                 dirs.iter()
-                    .map(|dir| crate::paths::display(dir))
+                    .map(|dir| rho_other_agents::paths::display(dir))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -27,7 +27,7 @@ impl App {
         let dir = match crate::added_dirs::resolve(
             std::path::Path::new(raw),
             &self.info.runtime.cwd,
-            crate::paths::home_dir().as_deref(),
+            rho_other_agents::paths::home_dir().as_deref(),
         ) {
             Ok(dir) => dir,
             Err(error) => {

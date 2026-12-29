@@ -18,12 +18,12 @@ use crate::{
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
-    subagent::{RunState, RunStatus},
     tools::{
         process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
         workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
     },
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 #[cfg(unix)]
 const LONG_RUNNING_COMMAND: &str = "sleep 300";

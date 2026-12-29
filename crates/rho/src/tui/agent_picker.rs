@@ -1,4 +1,3 @@
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         configured_model::{self, check_override_change, OverrideChange, OverrideState},
@@ -7,6 +6,7 @@ use crate::{
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::{
     model_picker::{ClaudeCodeRows, FallbackModelRow, InternalAgentSelection},
@@ -208,7 +208,7 @@ pub(super) fn is_skipped_file(value: &str) -> bool {
 
 /// A definition file discovery skipped, with the reason as its detail.
 fn skipped_file_item(error: &AgentCatalogError) -> PickerItem {
-    let path = crate::paths::display(&error.path);
+    let path = rho_other_agents::paths::display(&error.path);
     let name = error
         .path
         .file_name()
@@ -389,9 +389,12 @@ fn agent_tools_field(definition: &crate::agent::AgentDefinition) -> DetailField 
 /// source kind), kept to one row with its tail visible.
 fn agent_source_field(entry: &AgentCatalogEntry) -> DetailField {
     match entry.metadata.path.as_deref() {
-        Some(path) => {
-            DetailField::new("Source", crate::paths::display(path), DetailTone::Normal).keep_end()
-        }
+        Some(path) => DetailField::new(
+            "Source",
+            rho_other_agents::paths::display(path),
+            DetailTone::Normal,
+        )
+        .keep_end(),
         None => DetailField::new("Source", "embedded in rho", DetailTone::Muted),
     }
 }
@@ -446,7 +449,10 @@ pub(super) fn prompt_policy_parts(prompt: &PromptPolicy) -> (&'static str, &str)
 /// move the failure to the first advisor call.
 fn claude_code_rows_for(access: AgentAccess, id: &str) -> ClaudeCodeRows {
     if check_override_change(access, id, OverrideChange::ClaudeCli).is_ok()
-        && crate::claude_runtime::executable::resolve(&crate::ambient::Ambient::ThisProcess).is_ok()
+        && rho_other_agents::claude_runtime::executable::resolve(
+            &rho_other_agents::ambient::Ambient::ThisProcess,
+        )
+        .is_ok()
     {
         ClaudeCodeRows::Offered
     } else {

@@ -7,13 +7,13 @@ use std::{
     sync::Arc,
 };
 
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{AgentOrigin, BUILTIN_TOOL_CAPABILITIES},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
     config::{provider_auths_with_credentials, AuthOrigin},
     sdk_config,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_workflow::{
     freeze_directory_identity, freeze_executable_identity, ExecutableIdentity, HandleLaunch,
     NodeExecution, ResolvedAgent, ResolvedCommand, ResolvedNode,
@@ -61,7 +61,7 @@ impl<'a> DiscoveringPlanHost<'a> {
         trust: crate::workspace::ProjectTrusts,
         credentials: &'a dyn rho_providers::credentials::CredentialStore,
     ) -> anyhow::Result<Self> {
-        let home = crate::paths::home_dir();
+        let home = rho_other_agents::paths::home_dir();
         let plugins = crate::plugins::agent_tiers(workspace, home.as_deref(), trust);
         Ok(Self {
             workspace,
@@ -107,7 +107,7 @@ impl PlanHost for DiscoveringPlanHost<'_> {
     ) -> anyhow::Result<(PathBuf, ExecutableIdentity)> {
         let path = resolve_executable_path(executable, self.workspace, self.search_path)?;
         let identity = freeze_executable_identity(&path, |name| {
-            crate::executable::find_on(name, self.search_path)
+            rho_other_agents::executable::find_on(name, self.search_path)
         })?;
         Ok((path, identity))
     }
@@ -367,13 +367,14 @@ fn resolve_agent(
             options,
             rho_tools: _,
         } => {
-            let (executable, executable_identity) =
-                host.resolve_executable(crate::claude_runtime::executable::ADAPTER_PROGRAM)?;
-            crate::claude_runtime::fence::ClaudeFence::new(
+            let (executable, executable_identity) = host.resolve_executable(
+                rho_other_agents::claude_runtime::executable::ADAPTER_PROGRAM,
+            )?;
+            rho_other_agents::claude_runtime::fence::ClaudeFence::new(
                 *permission_mode,
                 tools,
                 *inherit_claude_config,
-                crate::acp_runtime::person::Attendance::Unattended,
+                rho_other_agents::acp_runtime::person::Attendance::Unattended,
             )?;
             ResolvedAgent {
                 model: model.clone(),
@@ -394,10 +395,13 @@ fn resolve_agent(
             permission_mode,
             options,
         } => {
-            let (executable, executable_identity) =
-                host.resolve_executable(crate::antigravity_runtime::executable::AGY_PROGRAM)?;
-            let fence =
-                crate::antigravity_runtime::fence::AntigravityFence::new(*permission_mode, tools)?;
+            let (executable, executable_identity) = host.resolve_executable(
+                rho_other_agents::antigravity_runtime::executable::AGY_PROGRAM,
+            )?;
+            let fence = rho_other_agents::antigravity_runtime::fence::AntigravityFence::new(
+                *permission_mode,
+                tools,
+            )?;
             ResolvedAgent {
                 model: model.clone(),
                 capabilities: fence
@@ -410,7 +414,7 @@ fn resolve_agent(
                 // Unused at launch (the policy rebuilds argv and adds the
                 // run's own agent flags); recorded so the plan shows what will
                 // run.
-                arguments: crate::antigravity_runtime::executable::SERVER_ARGS
+                arguments: rho_other_agents::antigravity_runtime::executable::SERVER_ARGS
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
@@ -423,16 +427,16 @@ fn resolve_agent(
             permission_mode,
             options,
         } => {
-            let (executable, executable_identity) =
-                host.resolve_executable(crate::devin_runtime::executable::DEVIN_PROGRAM)?;
-            crate::devin_runtime::fence::admit(*permission_mode)?;
+            let (executable, executable_identity) = host
+                .resolve_executable(rho_other_agents::devin_runtime::executable::DEVIN_PROGRAM)?;
+            rho_other_agents::devin_runtime::fence::admit(*permission_mode)?;
             ResolvedAgent {
                 model: model.clone(),
                 executable: Some(rho_workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv); recorded so
                 // the plan shows what will run.
-                arguments: crate::devin_runtime::executable::SERVER_ARGS
+                arguments: rho_other_agents::devin_runtime::executable::SERVER_ARGS
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
@@ -446,10 +450,10 @@ fn resolve_agent(
             options,
         } => {
             let (executable, executable_identity) =
-                host.resolve_executable(crate::kiro_runtime::executable::KIRO_PROGRAM)?;
-            crate::kiro_runtime::fence::KiroFence::new(
+                host.resolve_executable(rho_other_agents::kiro_runtime::executable::KIRO_PROGRAM)?;
+            rho_other_agents::kiro_runtime::fence::KiroFence::new(
                 *permission_mode,
-                crate::acp_runtime::person::Attendance::Unattended,
+                rho_other_agents::acp_runtime::person::Attendance::Unattended,
             )?;
             ResolvedAgent {
                 model: model.clone(),
@@ -457,7 +461,7 @@ fn resolve_agent(
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv and adds the
                 // mode's own flag); recorded so the plan shows what will run.
-                arguments: crate::kiro_runtime::executable::SERVER_ARGS
+                arguments: rho_other_agents::kiro_runtime::executable::SERVER_ARGS
                     .iter()
                     .map(|arg| (*arg).to_owned())
                     .collect(),
@@ -483,10 +487,10 @@ pub(super) fn executable_candidates<'a>(
     executable: &'a str,
     search_path: Option<&'a OsStr>,
 ) -> impl Iterator<Item = PathBuf> + 'a {
-    use crate::claude_runtime::executable::{own_copy, ADAPTER_PROGRAM};
+    use rho_other_agents::claude_runtime::executable::{own_copy, ADAPTER_PROGRAM};
 
     let own_copy = (executable == ADAPTER_PROGRAM).then(own_copy).flatten();
-    crate::executable::candidates_on(executable, search_path).chain(own_copy)
+    rho_other_agents::executable::candidates_on(executable, search_path).chain(own_copy)
 }
 
 /// `executable` canonicalized: a bare name found on `search_path`, a
@@ -502,7 +506,7 @@ fn resolve_executable_path(
     // (`~/.local/bin/agy -> versions/<v>/agy`).
     let resolved = if path.components().count() == 1 {
         executable_candidates(executable, search_path)
-            .find(|candidate| crate::executable::is_executable_file(candidate))
+            .find(|candidate| rho_other_agents::executable::is_executable_file(candidate))
             .ok_or_else(|| anyhow::anyhow!("executable '{executable}' was not found on PATH"))?
             .canonicalize()?
     } else if path.is_absolute() {

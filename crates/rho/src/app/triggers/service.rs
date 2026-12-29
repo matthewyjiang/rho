@@ -15,10 +15,8 @@ use rho_protocol::{
 use rho_sdk::{ProcessEnvironment, ProcessExecution};
 use tokio::sync::{broadcast, watch, Notify};
 
-use crate::{
-    blocking::in_place, caller_context::ModeCap, permission::PermissionMode,
-    subagent::unix_now_secs,
-};
+use crate::{blocking::in_place, caller_context::ModeCap};
+use rho_other_agents::{permission::PermissionMode, subagent::unix_now_secs};
 
 use super::{
     book::{Book, Checked, Placed, Step, Undelivered},

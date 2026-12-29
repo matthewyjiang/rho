@@ -16,9 +16,9 @@ use super::{
 };
 use crate::{
     app::{policy::AppPolicy, pull_requests::PullRequestInbox},
-    permission::PermissionMode,
     tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
+use rho_other_agents::permission::PermissionMode;
 
 const SESSION: &str = "session";
 

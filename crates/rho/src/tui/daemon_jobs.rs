@@ -35,7 +35,7 @@ use super::{
     daemon_workflows::WorkflowRuns,
     App,
 };
-use crate::subagent;
+use rho_other_agents::subagent;
 
 /// The least time between two job lists: the idle loop's tick while a rail
 /// shows runs (`app_loop.rs`).

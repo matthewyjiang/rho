@@ -27,13 +27,13 @@ use crate::{
         turn::TurnIo,
         QuestionSupport,
     },
-    permission::PermissionMode,
     session_secrets::EnvName,
     tools::{
         plan_exit::{PlanExitDecision, PlanPermissionRequest},
         request_secret::{PendingSecret, SecretOutcome, SecretRequest, SecretTarget},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What a host sees of one event, comparable as a whole.
 #[derive(Debug, PartialEq)]

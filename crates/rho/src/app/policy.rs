@@ -4,9 +4,9 @@ use rho_sdk::{
 use rho_tools::FileLimit as _;
 
 use crate::app::bot::ChannelSession;
-use crate::permission::PermissionMode;
 use crate::permission_policy::{ModePolicy, SessionWriteLog};
 use crate::tools::channel_shell;
+use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone)]
 pub(crate) enum AppPolicy {

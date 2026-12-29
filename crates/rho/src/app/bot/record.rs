@@ -162,7 +162,7 @@ pub(crate) struct SavedTalk {
 
 /// The talk that `session` is, which works in `workspace`.
 pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
-    let rho_home = crate::paths::rho_dir().ok()?;
+    let rho_home = rho_other_agents::paths::rho_dir().ok()?;
     // The folder first, which spares other sessions the read.
     let (root, place) = crate::paths::bot_address(workspace, &rho_home)?;
     saved(&rho_home, root).talk(session, place)
@@ -171,7 +171,7 @@ pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
 /// Whether `session`, which works in `workspace`, is the private chat of this
 /// machine's bot.
 pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
-    let Ok(rho_home) = crate::paths::rho_dir() else {
+    let Ok(rho_home) = rho_other_agents::paths::rho_dir() else {
         return false;
     };
     // The folder first, which spares other sessions the read.

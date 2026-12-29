@@ -38,7 +38,7 @@ use super::{
     http_upgrade::{Call, Drain},
     server_log::ServerLog,
 };
-use crate::accept::Accepting;
+use rho_other_agents::accept::Accepting;
 
 /// The body of every answer.
 pub(crate) type Body = BoxBody<Bytes, Infallible>;

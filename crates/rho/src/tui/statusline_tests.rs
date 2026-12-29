@@ -406,7 +406,7 @@ fn permission_mode_update_invalidates_cache() {
     statusline.lines(18);
     let initial_render_count = statusline.render_count();
 
-    info.permission_mode = crate::permission::PermissionMode::Plan;
+    info.permission_mode = rho_other_agents::permission::PermissionMode::Plan;
     statusline.update_model(&info);
     let _ = statusline.lines(18);
 

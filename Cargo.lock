@@ -5211,6 +5211,7 @@ dependencies = [
  "rho-browser",
  "rho-git",
  "rho-local-ipc",
+ "rho-other-agents",
  "rho-protocol",
  "rho-providers",
  "rho-sdk",
@@ -5284,6 +5285,42 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rho-other-agents"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "chrono",
+ "futures-util",
+ "hex",
+ "libc",
+ "pretty_assertions",
+ "rand 0.10.5",
+ "rho-agent-tools",
+ "rho-atomic-file",
+ "rho-git",
+ "rho-local-ipc",
+ "rho-protocol",
+ "rho-providers",
+ "rho-sdk",
+ "rho-tui-pty",
+ "rmcp",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "similar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

@@ -10,7 +10,7 @@ use rho_tools::workspace_walk::{
 };
 
 use super::picker::fuzzy_match_score;
-use crate::paths::home_dir;
+use rho_other_agents::paths::home_dir;
 
 const MAX_FILE_PATHS: usize = 100_000;
 const FILE_DISCOVERY_TIMEOUT: Duration = Duration::from_millis(750);

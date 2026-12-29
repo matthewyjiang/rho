@@ -14,8 +14,8 @@ use crate::{
         tree::NodeId,
         workspace_checkpoint::{WorkspaceCheckpointStore, WorkspaceCheckpointSummary},
     },
-    subagent::unix_now_secs,
 };
+use rho_other_agents::subagent::unix_now_secs;
 
 use super::{
     daemon_events::{Moved, PreviewAsked},

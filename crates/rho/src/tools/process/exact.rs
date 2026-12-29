@@ -18,7 +18,7 @@ use rho_sdk::{
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::cli_runtime::process_tree::{prepare_child_command, ProcessTree};
+use rho_other_agents::cli_runtime::child_termination::{prepare_child_command, ProcessTree};
 
 const FINAL_PROCESS_CLEANUP_MILLIS: u64 = 2_000;
 const HOST_CANCELLATION_COMPLETION_MILLIS: u64 = 2_500;
@@ -195,7 +195,7 @@ async fn run_exact_process(
     let search_path = rho_tools::parent_path_for(execution.environment());
     let verified_executable =
         rho_workflow::verify_executable_identity(executable_identity, |name| {
-            crate::executable::find_on(name, search_path.as_deref())
+            rho_other_agents::executable::find_on(name, search_path.as_deref())
         })
         .map_err(|error| execution_error(error.to_string()))?;
     let verified_cwd = rho_workflow::verify_directory_identity(cwd_identity)

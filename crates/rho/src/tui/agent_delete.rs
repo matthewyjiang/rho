@@ -30,7 +30,7 @@ impl App {
             format!("Delete agent {id}?"),
             format!(
                 "Removes {}. This cannot be undone.",
-                crate::paths::display(&target.path)
+                rho_other_agents::paths::display(&target.path)
             ),
             vec![
                 InlineChoiceOption::available(
@@ -71,7 +71,7 @@ impl App {
         // Re-authorized: the directory may have changed behind the prompt.
         let removed = target.delete(
             &self.info.runtime.cwd,
-            crate::paths::home_dir().as_deref(),
+            rho_other_agents::paths::home_dir().as_deref(),
             /*unchanged*/ |_| true,
         );
         if let Err(error) = removed {
@@ -86,7 +86,7 @@ impl App {
         self.insert_entry(&Entry::Notice(format!(
             "deleted agent {}: {}",
             target.id,
-            crate::paths::display(&target.path)
+            rho_other_agents::paths::display(&target.path)
         )));
         // Deleting an override may reveal another definition, so the picker
         // comes from the effective catalog.

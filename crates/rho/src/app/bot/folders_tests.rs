@@ -56,7 +56,7 @@ fn only_individual_leads_and_projects_are_readable_inside_rho_home() {
         assert_eq!(read, real.map(|real| user.join(real)), "{path}");
     }
     assert!(readable(Path::new("code/shop"), &home).is_err());
-    let whole = crate::paths::home_dir().unwrap();
+    let whole = rho_other_agents::paths::home_dir().unwrap();
     let root = whole.ancestors().last().unwrap();
     for whole in [whole.as_path(), root] {
         assert!(readable(whole, &home).is_err(), "{}", whole.display());

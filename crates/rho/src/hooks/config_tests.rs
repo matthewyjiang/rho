@@ -207,7 +207,7 @@ timeout = "5s"
 
     assert_eq!(
         hooks[0].command(),
-        [crate::paths::display(&program), "--check".into()]
+        [rho_other_agents::paths::display(&program), "--check".into()]
     );
     assert_eq!(hooks[0].working_directory(), root.path());
     assert_eq!(hooks[0].qualified_id(), "project:fmt");

@@ -61,7 +61,7 @@ async fn workflow_hook_envelopes_in_queue_order() {
         assert!(home.path().join("hooks.toml").is_file());
         return;
     }
-    let home = crate::paths::rho_dir().unwrap();
+    let home = rho_other_agents::paths::rho_dir().unwrap();
     let mut config = String::from("version = 1\n");
     for event in [
         "workflow_started",
@@ -82,7 +82,9 @@ async fn workflow_hook_envelopes_in_queue_order() {
         .unwrap();
     let settings = crate::app::config_repository::ConfigRepository::temporary_for_tests().unwrap();
     settings
-        .update(|config| config.permission_mode = crate::permission::PermissionMode::Supervised)
+        .update(|config| {
+            config.permission_mode = rho_other_agents::permission::PermissionMode::Supervised
+        })
         .unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let mut ids = HashSet::new();

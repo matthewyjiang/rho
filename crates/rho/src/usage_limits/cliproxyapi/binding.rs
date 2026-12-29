@@ -23,7 +23,7 @@ use rho_atomic_file::write_atomically;
 const STORE_ERROR: &str = "could not access the daemon's CLIProxyAPI monitoring credential";
 
 fn path() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join("cliproxyapi-monitor"))
+    Ok(rho_other_agents::paths::rho_dir()?.join("cliproxyapi-monitor"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

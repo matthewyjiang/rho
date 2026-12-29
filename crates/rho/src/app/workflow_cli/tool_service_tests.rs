@@ -324,7 +324,7 @@ fn workspace_config_declares_primary_workspace_scope() {
 
 // Covers: catalog discovery must turn each possible read into an exact path
 // before model-tool planning resolves an agent. `PATH` candidates are
-// covered by `crate::executable`'s tests.
+// covered by `rho_other_agents::executable`'s tests.
 // Owner: workflow application tool capability preparation.
 #[test]
 fn discovery_capability_paths_are_exact() {
@@ -581,7 +581,7 @@ async fn a_plan_made_during_a_save_takes_the_finished_config() {
     let config = freeze().await.unwrap();
     assert_eq!(
         config.permission_mode,
-        crate::permission::PermissionMode::Supervised
+        rho_other_agents::permission::PermissionMode::Supervised
     );
 
     std::fs::write(&path, "").unwrap();

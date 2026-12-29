@@ -38,9 +38,10 @@ use super::{
     tool::McpToolSlot,
     McpSessionOptions,
 };
+use crate::caller_context::SESSION_ID_ENV;
 use crate::config::mcp::validate;
 use crate::config::mcp::{McpLogLevel, McpServerConfig, McpToolFilter, McpTransport};
-use crate::{ambient::Ambient, caller_context::SESSION_ID_ENV};
+use rho_other_agents::ambient::Ambient;
 
 mod access;
 

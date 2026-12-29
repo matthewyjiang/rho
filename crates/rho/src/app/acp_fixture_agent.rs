@@ -6,10 +6,8 @@
 
 use agent_client_protocol::Stdio;
 
-use crate::{
-    acp_runtime::scripted_agent::{Script, ScriptedAgent},
-    cli::AcpFixtureAgentArgs,
-};
+use crate::cli::AcpFixtureAgentArgs;
+use rho_other_agents::acp_runtime::scripted_agent::{Script, ScriptedAgent};
 
 pub(super) async fn run(args: &AcpFixtureAgentArgs) -> anyhow::Result<()> {
     if std::env::var_os("RHO_TUI_TEST_MODE").as_deref() != Some(std::ffi::OsStr::new("matrix")) {

@@ -6,7 +6,7 @@
 //! user message carrying that id (see
 //! [`crate::app::session_events::LiveEvents::steered`]). A session an agent
 //! of another runtime runs takes the steer into its turn's run instead, which
-//! journals it as [`crate::run_artifacts::AttachmentEvent::Steered`] once the
+//! journals it as [`rho_other_agents::run_artifacts::AttachmentEvent::Steered`] once the
 //! agent took it ([`super::acp_steer`]). Neither request loads a session:
 //! one that is not loaded has no turn to steer. A steer sent again with the
 //! idempotency key of one the session took stages nothing and answers as
@@ -45,7 +45,6 @@ use super::{
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
-    agent_runtime::AgentRuntime,
     app::{
         bot::BotSession,
         mesh::addressed::Addressed,
@@ -55,8 +54,8 @@ use crate::{
         session_runtime::{stamp_origin, KeptSteer, SteerError},
     },
     caller_context::ModeCap,
-    cli_runtime::CliPrompt,
 };
+use rho_other_agents::{agent_runtime::AgentRuntime, cli_runtime::CliPrompt};
 
 impl Sessions {
     /// Stages the steer's text and attachments for the running turn's next

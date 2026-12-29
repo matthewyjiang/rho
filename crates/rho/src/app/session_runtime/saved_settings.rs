@@ -24,10 +24,10 @@ use super::{
 };
 use crate::{
     config::{AuthOrigin, Config},
-    permission::PermissionMode,
     prompt::model_prompts::ModelPromptProblem,
     session::Session as StoredSession,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// The snapshot metadata key of a session's [`SavedSettings`].
 const SETTINGS_METADATA: &str = StoredSession::SETTINGS_METADATA;

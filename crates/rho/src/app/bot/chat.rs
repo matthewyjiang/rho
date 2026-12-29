@@ -26,8 +26,8 @@ use crate::{
     app::prompt_content::PromptContext,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
-    prompt_policy::PromptPolicy,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A session of the bot, by where it talks.
 #[derive(Clone)]

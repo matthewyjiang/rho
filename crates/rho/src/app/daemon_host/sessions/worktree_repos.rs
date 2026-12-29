@@ -26,9 +26,9 @@ use crate::{
         pull_requests::checkout::CutShort,
     },
     control_chars::{escape_controls, LineBreaks},
-    paths::home_dir,
     worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError},
 };
+use rho_other_agents::paths::home_dir;
 
 /// A worktree added for a session, and the workspace in it the session
 /// opens in.

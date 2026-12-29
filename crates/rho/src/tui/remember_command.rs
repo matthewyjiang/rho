@@ -25,7 +25,7 @@ impl App {
         }
 
         let path = if global {
-            let Some(home) = crate::paths::home_dir() else {
+            let Some(home) = rho_other_agents::paths::home_dir() else {
                 self.insert_entry(&Entry::Error(
                     "could not remember instruction: home directory unavailable".into(),
                 ));
@@ -47,7 +47,7 @@ impl App {
             root.join("AGENTS.md")
         };
         let display_path = compact_cwd(&path);
-        let saved = crate::paths::rho_dir().and_then(|rho_dir| {
+        let saved = rho_other_agents::paths::rho_dir().and_then(|rho_dir| {
             crate::prompt::agents_md::append_instruction(&path, &rho_dir.join("locks"), text)
         });
         if let Err(error) = saved {

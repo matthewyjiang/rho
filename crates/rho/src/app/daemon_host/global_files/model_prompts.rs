@@ -37,7 +37,7 @@ pub(super) fn list(home: &Path) -> Result<ModelPromptsListResponse, RpcError> {
         .map(|file| listed(&catalog, file))
         .collect();
     Ok(ModelPromptsListResponse::new(
-        crate::paths::without_verbatim_prefix(directory(home)),
+        rho_other_agents::paths::without_verbatim_prefix(directory(home)),
         prompts,
     ))
 }

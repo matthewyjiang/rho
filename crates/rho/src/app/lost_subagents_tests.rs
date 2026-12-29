@@ -2,10 +2,10 @@ use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
 
 use super::{cut_off_prompt, LostSubagent, SavedRun, SubagentEnd};
-use crate::{
+use crate::tools::notification_format::MODEL_NOTIFICATION_BYTES;
+use rho_other_agents::{
     agent_runtime::AgentRuntime,
     subagent::{RecordedRuntime, RunState, RunStatus},
-    tools::notification_format::MODEL_NOTIFICATION_BYTES,
 };
 
 fn lost(run: &str, end: SubagentEnd) -> LostSubagent {

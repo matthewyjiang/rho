@@ -12,8 +12,8 @@ use super::{
     PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::agent::{AgentDefinition, AgentRuntimeSpec, ToolPolicy, BUILTIN_TOOL_CAPABILITIES};
-use crate::antigravity_runtime::tools::AntigravityTool;
-use crate::claude_runtime::tools as claude_tools;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::claude_runtime::tools as claude_tools;
 
 /// Builds the tools picker for `draft`'s current runtime.
 pub(super) fn agent_tools_picker(draft: &AgentDefinition) -> UiPicker {

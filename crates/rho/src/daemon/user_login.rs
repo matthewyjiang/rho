@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use crate::caller_context::outside_sessions;
 #[cfg(unix)]
-use crate::process_tree::kill_group;
+use crate::supervised_command::kill_group;
 
 /// How long the login shell may take to print its environment.
 //

@@ -17,8 +17,11 @@ use crate::{
     },
     cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     credential_store::UntrackedCredentialStore,
-    daemon::{started_path, DaemonPaths, Executable, RunFrom},
+    daemon::DaemonPaths,
+    daemon::Executable,
+    daemon::RunFrom,
 };
+use rho_other_agents::executable::started_path;
 
 /// `rho daemon serve --http`: exposes the local daemon over HTTP WebSockets.
 /// Stops on SIGINT or SIGTERM (Ctrl+C on Windows), never on the daemon's own

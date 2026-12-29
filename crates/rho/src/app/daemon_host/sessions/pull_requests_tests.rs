@@ -332,7 +332,7 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     let (mut started, mut go) = (pipe("started"), pipe("go"));
     let dir = root.path().display();
     let adapter = root.path().join("adapter");
-    crate::executable::write_program(
+    rho_tui_pty::write_program(
         &adapter,
         &format!(
             "#!/bin/sh\ncat > /dev/null\necho > '{dir}/started'\nread -r go < '{dir}/go'\necho '{{\"protocol\":1,\"name\":\"Slow\"}}'\n"

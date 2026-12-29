@@ -15,7 +15,6 @@ use tempfile::TempDir;
 
 use super::{run_on_slot, Budgeted, Lending, ModelSlot};
 use crate::{
-    acp_runtime::agent_tools::{AgentRequest, Readied},
     app::{
         agent_binding::CapacityClass,
         agent_concurrency::RuntimePermits,
@@ -26,6 +25,7 @@ use crate::{
     },
     caller_context::CallerContext,
 };
+use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, Readied};
 
 /// A started session's turn, its job running, on the only slot of a
 /// one-slot budget.

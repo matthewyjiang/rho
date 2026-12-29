@@ -22,12 +22,12 @@ use crate::{
     },
     cli::WorkflowRunFormat,
     config::Config,
-    permission::PermissionMode,
     permission_classifier_handler::ClassifierApprovalHandler,
     permission_policy::{remember_allowed_workspace_writes, tool_workspace, SessionWriteLog},
     session_environment::SessionEnvironment,
     tools::workflow_tracker::WorkflowRunTracker,
 };
+use rho_other_agents::permission::PermissionMode;
 use rho_workflow::driver::RecoveryDecision;
 use rho_workflow::driver::RuntimeError;
 use rho_workflow::driver::RuntimeSecurity;
@@ -270,7 +270,7 @@ pub(crate) async fn execute_run(
         Some(WorkflowRunFormat::Jsonl) => RuntimePresentation::Jsonl,
         Some(WorkflowRunFormat::Text) | None => RuntimePresentation::Text,
     };
-    let rho_home = crate::paths::rho_dir()?;
+    let rho_home = rho_other_agents::paths::rho_dir()?;
     let approval_mode = WorkflowApprovalMode::interactive_terminal(
         interactive_input && interactive_display,
         crate::usage::default_recording().await,
@@ -298,8 +298,8 @@ pub(crate) async fn execute_run(
                 && interactive_display
                 && !matches!(
                     runtime.permission_mode,
-                    crate::permission::PermissionMode::AllowEdits
-                        | crate::permission::PermissionMode::Supervised
+                    rho_other_agents::permission::PermissionMode::AllowEdits
+                        | rho_other_agents::permission::PermissionMode::Supervised
                 );
             let runner = Arc::clone(&runtime.runner);
             let execution = if use_tui {
@@ -478,7 +478,7 @@ struct WorkflowRuntime {
     runner: Arc<WorkflowRunner>,
     command_executor: Arc<dyn WorkflowNodeExecutor<rho_workflow::driver::CommandInvocation>>,
     hosts: Arc<WorkflowCommandHosts>,
-    permission_mode: crate::permission::PermissionMode,
+    permission_mode: rho_other_agents::permission::PermissionMode,
     custom_providers: std::sync::Arc<[String]>,
 }
 
@@ -592,7 +592,7 @@ impl WorkflowRuntime {
             project_plugins_trusted: environment.project_trust().plugins.is_trusted(),
         };
         let runner = WorkflowRunner::new(
-            crate::paths::rho_dir()?,
+            rho_other_agents::paths::rho_dir()?,
             cwd,
             security,
             agent_executor,
@@ -667,8 +667,8 @@ fn attach_workflow_hooks(
 
 fn effective_permission_mode(
     run: &StoredRun,
-    current: crate::permission::PermissionMode,
-) -> anyhow::Result<crate::permission::PermissionMode> {
+    current: rho_other_agents::permission::PermissionMode,
+) -> anyhow::Result<rho_other_agents::permission::PermissionMode> {
     effective_permission_mode_for(
         current,
         run.graph
@@ -682,9 +682,9 @@ fn effective_permission_mode(
 }
 
 pub(super) fn effective_permission_mode_for<'a>(
-    current: crate::permission::PermissionMode,
+    current: rho_other_agents::permission::PermissionMode,
     frozen_ceilings: impl IntoIterator<Item = &'a str>,
-) -> anyhow::Result<crate::permission::PermissionMode> {
+) -> anyhow::Result<rho_other_agents::permission::PermissionMode> {
     let mut effective = current;
     for frozen in frozen_ceilings {
         let frozen = frozen.parse().map_err(|error| {

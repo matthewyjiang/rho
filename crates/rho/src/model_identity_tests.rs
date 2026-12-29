@@ -7,7 +7,8 @@ use rho_providers::model::{
 };
 
 use super::*;
-use crate::{agent_runtime::AgentRuntime, config::InternalAgentModelConfig, subagent::RunStatus};
+use crate::config::InternalAgentModelConfig;
+use rho_other_agents::{agent_runtime::AgentRuntime, subagent::RunStatus};
 
 /// Runs `f` with empty catalog caches, then the given catalog names written in.
 fn with_named_models<T>(names: &[(&str, &str, &str)], f: impl FnOnce() -> T) -> T {
@@ -155,7 +156,7 @@ fn claude_cli_models_describe_requested_and_resolved_without_ambient_state() {
 fn from_run_status_reconstructs_rho_and_claude_labels() {
     assert_eq!(
         PromptModel::from_run_status(&RunStatus {
-            state: crate::subagent::RunState::Ok,
+            state: rho_other_agents::subagent::RunState::Ok,
             runtime: Some(AgentRuntime::Rho.into()),
             provider: Some("openai-codex".into()),
             model: Some("gpt-5.6-luna".into()),
@@ -168,7 +169,7 @@ fn from_run_status_reconstructs_rho_and_claude_labels() {
     );
     assert_eq!(
         PromptModel::from_run_status(&RunStatus {
-            state: crate::subagent::RunState::Ok,
+            state: rho_other_agents::subagent::RunState::Ok,
             runtime: Some(AgentRuntime::Rho.into()),
             provider: None,
             model: None,
@@ -179,7 +180,7 @@ fn from_run_status_reconstructs_rho_and_claude_labels() {
 
     assert_eq!(
         PromptModel::from_run_status(&RunStatus {
-            state: crate::subagent::RunState::Ok,
+            state: rho_other_agents::subagent::RunState::Ok,
             runtime: Some(AgentRuntime::ClaudeCli.into()),
             provider: Some("claude-code".into()),
             model: Some("opus".into()),
@@ -194,7 +195,7 @@ fn from_run_status_reconstructs_rho_and_claude_labels() {
     );
 
     let unpinned = RunStatus {
-        state: crate::subagent::RunState::Starting,
+        state: rho_other_agents::subagent::RunState::Starting,
         runtime: Some(AgentRuntime::ClaudeCli.into()),
         provider: Some("claude-code".into()),
         model: None,

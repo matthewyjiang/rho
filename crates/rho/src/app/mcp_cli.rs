@@ -5,7 +5,6 @@
 use serde::Serialize;
 
 use crate::{
-    ambient::Ambient,
     cli::{Cli, McpCommand},
     session_environment::SessionEnvironment,
     tools::mcp::{
@@ -14,6 +13,7 @@ use crate::{
         McpTransportSummary,
     },
 };
+use rho_other_agents::ambient::Ambient;
 
 use super::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 

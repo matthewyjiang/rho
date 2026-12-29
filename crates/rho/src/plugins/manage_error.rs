@@ -19,7 +19,7 @@ pub(crate) enum ManageError {
     /// force replacing it.
     #[error(
         "plugin already exists at {} (pass --force to replace)",
-        crate::paths::display(.path)
+        rho_other_agents::paths::display(.path)
     )]
     Exists { name: String, path: PathBuf },
     /// A named update of a project plugin in a workspace whose project

@@ -107,7 +107,7 @@ impl HostKeys {
         Some(Self {
             ssh: "ssh".into(),
             ssh_keygen: "ssh-keygen".into(),
-            home: crate::paths::home_dir()?,
+            home: rho_other_agents::paths::home_dir()?,
         })
     }
 

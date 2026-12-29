@@ -111,7 +111,7 @@ fn respond(
         return diagnostics.response(action);
     }
     let cwd = cwd.ok_or("rho agents action requires a workspace")?;
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let report = crate::agent::check_agents(
         cwd,
         home.as_deref(),

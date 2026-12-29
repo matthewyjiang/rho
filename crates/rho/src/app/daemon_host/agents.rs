@@ -23,7 +23,6 @@ use rho_protocol::{
 };
 
 use super::{configured::Place, settings::ConfigStore};
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
@@ -34,6 +33,7 @@ use crate::{
     config::Config,
     workspace::ProjectTrust,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Answers `rho/agents/list`.
 pub(super) async fn list(
@@ -56,7 +56,7 @@ pub(super) async fn list(
         .iter()
         .map(|error| {
             SkippedAgentFile::new(
-                crate::paths::without_verbatim_prefix(error.path.clone()),
+                rho_other_agents::paths::without_verbatim_prefix(error.path.clone()),
                 error.field.clone(),
                 error.message.clone(),
             )
@@ -237,7 +237,8 @@ impl Found {
         AgentInfo::new(
             id.to_owned(),
             wire_origin(entry.metadata.origin),
-            path.clone().map(crate::paths::without_verbatim_prefix),
+            path.clone()
+                .map(rho_other_agents::paths::without_verbatim_prefix),
             path.and_then(|path| self.shipped_by.get(&path).cloned()),
             wire_access(AgentAccess::of(entry)),
             definition.runtime.runtime().into(),

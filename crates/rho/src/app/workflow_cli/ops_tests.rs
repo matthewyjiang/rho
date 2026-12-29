@@ -14,7 +14,9 @@ fn saved_checks_precede_live_refusal_and_recovery_approval() {
     let home = tempfile::tempdir().unwrap();
     let config = crate::app::config_repository::ConfigRepository::temporary_for_tests().unwrap();
     config
-        .update(|config| config.permission_mode = crate::permission::PermissionMode::Auto)
+        .update(|config| {
+            config.permission_mode = rho_other_agents::permission::PermissionMode::Auto
+        })
         .unwrap();
     let environment = crate::session_environment::SessionEnvironment::default();
     let ops = WorkflowOps {

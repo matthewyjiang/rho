@@ -80,7 +80,10 @@ async fn fetch_reads_agy_stdout_and_rejects_failed_exit() {
         std::fs::write(&path, format!("{body}\n")).unwrap();
         // Run through /bin/sh rather than exec the fresh file, which can fail
         // with ETXTBSY under parallel load (see `cli_runtime::probe`).
-        crate::cli_runtime::CliExecutable::interpreted("/bin/sh".into(), vec![path.into()])
+        rho_other_agents::cli_runtime::CliExecutable::interpreted(
+            "/bin/sh".into(),
+            vec![path.into()],
+        )
     };
     let working = fake(
         "agy-working",

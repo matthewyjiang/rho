@@ -2,7 +2,8 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::{app::daemon_host::machine_test_support::*, executable::write_program};
+use crate::app::daemon_host::machine_test_support::*;
+use rho_tui_pty::write_program;
 
 // Covers: GitHub is asked for the artifacts of every commit, not only the
 // head's, and each comes with its page and commit. Only a Markdown one has a

@@ -47,7 +47,7 @@ pub(crate) struct InvalidAgentFile {
 impl From<AgentCatalogError> for InvalidAgentFile {
     fn from(error: AgentCatalogError) -> Self {
         Self {
-            path: crate::paths::display(&error.path),
+            path: rho_other_agents::paths::display(&error.path),
             field: error.field,
             message: error.message,
         }
@@ -62,9 +62,8 @@ pub(crate) fn check_agents(
     plugins: &crate::plugins::PluginAgentTiers,
 ) -> AgentCheckReport {
     let [agents_home, rho_home] = match home {
-        Some(home) => {
-            crate::paths::user_agent_dirs(home).map(|dir| Some(crate::paths::display(&dir)))
-        }
+        Some(home) => crate::paths::user_agent_dirs(home)
+            .map(|dir| Some(rho_other_agents::paths::display(&dir))),
         None => [None, None],
     };
     let project = project_trust
@@ -75,7 +74,7 @@ pub(crate) fn check_agents(
                 .next()
         })
         .flatten()
-        .map(|root| crate::paths::display(&root.join(".agents/agents")));
+        .map(|root| rho_other_agents::paths::display(&root.join(".agents/agents")));
     let (agents, invalid) =
         match AgentCatalog::discover_with_home_and_trust(cwd, home, project_trust, plugins) {
             Ok(catalog) => (
@@ -86,7 +85,7 @@ pub(crate) fn check_agents(
                         Some(CheckedAgent {
                             id: entry.definition.id.as_str().to_string(),
                             origin: entry.metadata.origin.as_str(),
-                            path: crate::paths::display(path),
+                            path: rho_other_agents::paths::display(path),
                         })
                     })
                     .collect(),

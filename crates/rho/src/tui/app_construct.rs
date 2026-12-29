@@ -51,7 +51,7 @@ impl App {
         // A `--no-save` launch writes nothing it would have to forget.
         let drafts = super::drafts::Drafts::new(
             (!info.session.no_save)
-                .then(crate::paths::rho_dir)
+                .then(rho_other_agents::paths::rho_dir)
                 .and_then(Result::ok)
                 .map(|rho_dir| crate::paths::drafts_database_path(&rho_dir)),
         );

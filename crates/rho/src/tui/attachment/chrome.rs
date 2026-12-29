@@ -11,7 +11,7 @@ use super::super::{
     usage_cost::{context_fill_percent, format_usage_token_summary, resolved_context_window},
 };
 use crate::presentation::number::{format_token_count, format_usd};
-use crate::subagent::{self, RunState, RunStatus};
+use rho_other_agents::subagent::{self, RunState, RunStatus};
 
 /// Separator between attach header fields. Matches the main TUI statusline.
 const FIELD_SEP: &str = " · ";

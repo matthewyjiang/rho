@@ -12,8 +12,8 @@ use crate::{
     session::{
         DeleteOptions, Session, SessionInUse, SessionOrigin, SessionProvenance, SessionTarget,
     },
-    subagent::RunState,
 };
+use rho_other_agents::subagent::RunState;
 
 fn create_session(root: &Path, cwd: &Path, id: &str) -> Session {
     Session::create_with_id_in_root(root, cwd, id, None, SessionOrigin::Interactive.into()).unwrap()

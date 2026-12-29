@@ -110,7 +110,10 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
     }
     let bytes = read_frame_sync(io::stdin().lock(), PLANNER_REQUEST_FRAME_BYTES)?;
     let request: PlannerWorkerRequest = serde_json::from_slice(&bytes)?;
-    if !crate::secrets::constant_time_eq(request.token.as_bytes(), expected_token.as_bytes()) {
+    if !rho_other_agents::secrets::constant_time_eq(
+        request.token.as_bytes(),
+        expected_token.as_bytes(),
+    ) {
         anyhow::bail!("planner worker channel authentication failed");
     }
     let limits = planning_limits()?;
@@ -150,7 +153,7 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
 }
 
 fn planner_token() -> String {
-    crate::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
+    rho_other_agents::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
 }
 
 pub(super) fn valid_planner_token(token: &str) -> bool {

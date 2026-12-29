@@ -338,7 +338,7 @@ pub(super) fn grant_sentence(
 
 /// `mode` as `--up-to` takes it.
 pub(super) fn mode(mode: PermissionMode) -> &'static str {
-    crate::permission::PermissionMode::try_from(mode)
+    rho_other_agents::permission::PermissionMode::try_from(mode)
         .map_or("a mode this rho does not know", |mode| mode.as_str())
 }
 

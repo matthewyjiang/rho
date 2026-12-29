@@ -13,7 +13,7 @@ use super::{
     SavedAgent, SavedRoot,
 };
 use crate::agent::AgentDefinition;
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 // Covers: a settings baseline survives rebinding without an override, but
 // even an incomplete first turn after that baseline prevents replacement.

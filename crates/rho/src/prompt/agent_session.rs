@@ -24,11 +24,11 @@ use super::{
     RENDERING_GUIDANCE,
 };
 use crate::{
-    acp_runtime::agent_tools::McpToolNaming,
     agent::ClaudeNames,
     skills::{Skill, SkillSource},
     tools::{sdk_registry::IdleDelivery, ui::notation_note},
 };
+use rho_other_agents::acp_runtime::agent_tools::McpToolNaming;
 
 /// Whether the agent's runtime reads the project's AGENTS.md files itself.
 /// The user's `~/.rho/AGENTS.md` is rho's, which no runtime reads.
@@ -65,7 +65,7 @@ pub(crate) enum QuestionWait {
 }
 
 /// The tools of rho's a run serves the agent
-/// ([`crate::acp_runtime::agent_tools`]), for the instructions on using
+/// ([`rho_other_agents::acp_runtime::agent_tools`]), for the instructions on using
 /// them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServedToolGuide {

@@ -10,7 +10,7 @@ use std::pin::Pin;
 use crate::tui::DefaultTerminal;
 use anyhow::Context;
 
-use crate::cli_runtime::CliExecutable;
+use rho_other_agents::cli_runtime::CliExecutable;
 
 #[cfg(unix)]
 use super::external_editor;

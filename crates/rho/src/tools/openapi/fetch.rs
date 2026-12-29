@@ -53,7 +53,7 @@ impl SpecCache {
 
     /// `$RHO_HOME/cache/openapi`, or `~/.rho/cache/openapi`.
     pub(crate) fn default_dir() -> Option<PathBuf> {
-        crate::paths::rho_dir()
+        rho_other_agents::paths::rho_dir()
             .ok()
             .map(|rho| rho.join("cache").join("openapi"))
     }

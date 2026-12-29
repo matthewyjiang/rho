@@ -7,7 +7,8 @@ use super::{
     ids::AccountId,
     record::{Channel, Discord},
 };
-use crate::{caller_context::ModeCap, permission::PermissionMode};
+use crate::caller_context::ModeCap;
+use rho_other_agents::permission::PermissionMode;
 
 /// The mode the owner chose for work from a channel. Never Plan, in which none
 /// starts. [`Discord::limit`] says whose work runs in it.

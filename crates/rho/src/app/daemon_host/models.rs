@@ -24,11 +24,11 @@ use super::{
 };
 use crate::{
     app::{model_refresh, session_options::model_choices},
-    claude_runtime::models::{
-        offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
-    },
     config::{provider_auths_with_credentials, Config},
     credential_store::AppCredentialStore,
+};
+use rho_other_agents::claude_runtime::models::{
+    offered_models, CLAUDE_CODE_SOURCE_LABEL, CLAUDE_DEFAULT_MODEL_BADGE,
 };
 
 /// Answers `rho/model/list` with the models `params`' client may pick now,

@@ -23,7 +23,7 @@ use super::{
     children::RemoteChildren, expected::ExpectedTurns, identity::ThisMachine, outbox::Outbox,
     received::Received, supervisor::Links,
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// The daemon's reach into its linked machines, for session control.
 #[derive(Clone)]

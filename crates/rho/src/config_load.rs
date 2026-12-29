@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
-use crate::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
+use rho_other_agents::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
 use {
     crate::{config::mcp::McpConfig, model_aliases::ModelAliases},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},

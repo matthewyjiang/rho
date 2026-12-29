@@ -15,7 +15,6 @@ use serde_json::Value;
 
 use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
 use crate::agent::agent_display_name_on;
-use crate::agent_runtime::AgentRuntime;
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
     ReadResult, SteerResult, Titled, WaitResult,
@@ -24,6 +23,7 @@ use crate::paths::dir_name;
 use crate::presentation::label::plural;
 use crate::presentation::tool_output::strip_escapes;
 use crate::tools::sessions::listed;
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 fn verb(action: Action) -> Verb {
     match action {

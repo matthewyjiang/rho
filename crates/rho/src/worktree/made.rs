@@ -153,7 +153,7 @@ pub(crate) fn project_files_of(cwd: &Path) -> ProjectFiles {
 /// [`project_files_of`] `cwd` in a folder in this process's rho home's
 /// directory for worktrees that no record names; `None` anywhere else.
 fn unrecorded(cwd: &Path) -> Option<ProjectFiles> {
-    let root = canonical(&super::root(&crate::paths::rho_dir().ok()?)).ok()?;
+    let root = canonical(&super::root(&rho_other_agents::paths::rho_dir().ok()?)).ok()?;
     // As it was typed, for a `rho run` in it; one that is gone, as written.
     let cwd = canonical(cwd).unwrap_or_else(|_| cwd.to_owned());
     let folder = root.join(cwd.strip_prefix(&root).ok()?.iter().next()?);

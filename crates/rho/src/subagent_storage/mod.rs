@@ -15,7 +15,6 @@ use std::{
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use crate::subagent::{self, create_private_directory, normalize_id, secure_directory};
 use index::{
     acquire_parent_lock, clear_parent_index_rows, ensure_parent_not_locked, initialize_index,
     set_index_permissions, unix_timestamp_secs, unlock_parent, INDEX_FILE_NAME,
@@ -24,6 +23,7 @@ use paths::{
     prepare_private_directory, scan_session_directories, validate_run_directory,
     SessionSubagentsDir,
 };
+use rho_other_agents::subagent::{self, create_private_directory, normalize_id, secure_directory};
 
 pub(crate) use paths::is_trusted_directory;
 
@@ -94,7 +94,7 @@ fn validate_indexed_directory(rho_root: &Path, id: &str, path: &Path) -> anyhow:
 /// Membership comes from the workspace key written at reservation. Rows with a
 /// missing key (pre-migration) stay out of the picker.
 pub(crate) fn list_workspace_runs(cwd: &Path) -> anyhow::Result<Vec<RunningRun>> {
-    list_workspace_runs_in_root(&crate::paths::rho_dir()?, cwd)
+    list_workspace_runs_in_root(&rho_other_agents::paths::rho_dir()?, cwd)
 }
 
 fn list_workspace_runs_in_root(rho_root: &Path, cwd: &Path) -> anyhow::Result<Vec<RunningRun>> {
@@ -118,7 +118,7 @@ fn list_workspace_runs_in_root(rho_root: &Path, cwd: &Path) -> anyhow::Result<Ve
             agent_id: status.agent_id.clone().unwrap_or_else(|| "agent".into()),
             elapsed_seconds,
             status,
-            prompt: crate::run_artifacts::read_prompt(&indexed.directory),
+            prompt: rho_other_agents::run_artifacts::read_prompt(&indexed.directory),
         });
     }
     Ok(runs)
@@ -254,7 +254,7 @@ pub(crate) fn reserve_run_directory(
     placement: &RunPlacement,
     cwd: &Path,
 ) -> anyhow::Result<(String, PathBuf)> {
-    let rho_root = crate::paths::rho_dir()?;
+    let rho_root = rho_other_agents::paths::rho_dir()?;
     reserve_run_directory_in_root(&rho_root, cwd, placement, new_run_id)
 }
 
@@ -313,7 +313,7 @@ fn reserve_run_directory_in_root(
 }
 
 pub(crate) fn release_run_directory(id: &str, directory: &Path) -> anyhow::Result<()> {
-    release_run_directory_in_root(&crate::paths::rho_dir()?, id, directory)
+    release_run_directory_in_root(&rho_other_agents::paths::rho_dir()?, id, directory)
 }
 
 fn release_run_directory_in_root(
@@ -341,7 +341,7 @@ fn release_run_directory_in_root(
 }
 
 pub(crate) fn resolve_run_directory(id: &str) -> anyhow::Result<PathBuf> {
-    let rho_root = crate::paths::rho_dir()?;
+    let rho_root = rho_other_agents::paths::rho_dir()?;
     resolve_run_directory_in(&rho_root, id)
 }
 

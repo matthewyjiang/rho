@@ -3,7 +3,7 @@
 
 pub(super) struct FrozenCliLaunch {
     /// Frozen image, wrapped in its interpreter when the binary is a script.
-    executable: crate::cli_runtime::CliExecutable,
+    executable: rho_other_agents::cli_runtime::CliExecutable,
     executable_identity: rho_workflow::ExecutableIdentity,
     // Keep descriptor-backed paths alive until the child has exited.
     _verified_executable: rho_workflow::VerifiedExecutable,
@@ -21,7 +21,7 @@ pub(super) fn frozen_cli_launch(
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("frozen CLI launch has no executable identity"))?;
     let verified_executable = rho_workflow::verify_executable_identity(identity, |name| {
-        crate::executable::find_on(name, search_path)
+        rho_other_agents::executable::find_on(name, search_path)
     })?;
     let script_path = rho_workflow::verified_handle_path(
         &verified_executable.executable.file,
@@ -38,9 +38,9 @@ pub(super) fn frozen_cli_launch(
             .map(std::ffi::OsString::from)
             .chain([script_path.into_os_string()])
             .collect();
-        crate::cli_runtime::CliExecutable::interpreted(interpreter_path, leading_args)
+        rho_other_agents::cli_runtime::CliExecutable::interpreted(interpreter_path, leading_args)
     } else {
-        crate::cli_runtime::CliExecutable::from_path(script_path)
+        rho_other_agents::cli_runtime::CliExecutable::from_path(script_path)
     };
     Ok(FrozenCliLaunch {
         executable,
@@ -53,7 +53,7 @@ pub(super) fn frozen_cli_launch(
 /// it just before spawn with any `#!/usr/bin/env` interpreter found on
 /// `search_path`, the `PATH` of the environment the agent runs in (#1659).
 pub(super) fn apply_frozen(
-    overrides: &mut crate::cli_runtime::CliSessionOverrides,
+    overrides: &mut rho_other_agents::cli_runtime::CliSessionOverrides,
     frozen: FrozenCliLaunch,
     search_path: Option<std::ffi::OsString>,
 ) {
@@ -62,7 +62,7 @@ pub(super) fn apply_frozen(
     overrides.executable = Some(frozen.executable);
     overrides.before_spawn = Some(Box::new(move |command| {
         rho_workflow::verify_executable_identity(&expected_identity, |name| {
-            crate::executable::find_on(name, search_path.as_deref())
+            rho_other_agents::executable::find_on(name, search_path.as_deref())
         })
         .map_err(std::io::Error::other)?;
         let mut files = vec![&verified_executable.executable.file];

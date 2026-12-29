@@ -670,7 +670,8 @@ fn update_command(
 /// to its directory, so the installer replaces it.
 fn rho_is_where_the_installer_writes() -> bool {
     let real = |dir: PathBuf| std::fs::canonicalize(dir).ok();
-    let installer = crate::paths::home_dir().and_then(|home| real(home.join(".local/bin")));
+    let installer =
+        rho_other_agents::paths::home_dir().and_then(|home| real(home.join(".local/bin")));
     installer.is_some() && installer == current_exe_parent().and_then(real)
 }
 

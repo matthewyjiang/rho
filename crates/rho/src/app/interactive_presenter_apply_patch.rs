@@ -4,7 +4,7 @@
 //! diffs silent, and preserves truncation/path compaction from the shared
 //! diff-card helpers.
 
-use crate::presentation::diff::{DiffCardChange, DiffCardFile};
+use rho_other_agents::presentation::diff::{DiffCardChange, DiffCardFile};
 use rho_protocol::display::{ToolCard, ToolCardStatus, ToolHeader};
 use rho_tools::tool::compact_display_path;
 

@@ -14,9 +14,9 @@ use super::{acp_turns::AcpTurns, LoadedSession};
 use crate::{
     app::session_runtime::{SessionRuntime, SettingChangeError},
     config::Config,
-    permission::PermissionMode,
     tools::advisor::{advisor_available, advisor_model},
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What a loaded session's turns read.
 pub(super) struct SessionConfig {

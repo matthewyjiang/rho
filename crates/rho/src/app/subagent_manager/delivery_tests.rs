@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::SubagentManager;
-use crate::subagent::{RunState, RunStatus};
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// A manager whose run `abc123` of session `session` ended.
 fn with_ended_run(root: &std::path::Path) -> SubagentManager {

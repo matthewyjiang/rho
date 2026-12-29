@@ -4,7 +4,6 @@ use pretty_assertions::assert_eq;
 use rho_sdk::{model::Message, UserInput};
 
 use super::{bind_delegated_agent, loaded_agent, loaded_agent_with, AgentTask};
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentCatalog, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy,
@@ -16,9 +15,10 @@ use crate::{
     },
     config::mcp::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
     config::Config,
-    permission::PermissionMode,
     session::Session as StoredSession,
 };
+use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn launch_config() -> Config {
     Config {

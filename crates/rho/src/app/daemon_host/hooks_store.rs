@@ -208,7 +208,7 @@ impl Snapshot {
     fn read(path: &Path) -> Result<Self, RpcError> {
         let bytes = text_file::read(path)?;
         Ok(Self {
-            path: crate::paths::without_verbatim_prefix(path.to_path_buf()),
+            path: rho_other_agents::paths::without_verbatim_prefix(path.to_path_buf()),
             revision: text_file::revision(bytes.as_deref()),
             bytes,
         })

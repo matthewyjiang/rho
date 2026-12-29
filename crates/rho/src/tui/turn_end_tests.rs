@@ -1,8 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{TurnEnd, TurnReceipt};
-use crate::subagent::{RunState, RunStatus};
 use crate::tui::{tests::test_app, Entry};
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 // Covers: a failed turn offers Up only when Up brings that prompt back, not
 // one another client sent, nor one that failed before its row showed.

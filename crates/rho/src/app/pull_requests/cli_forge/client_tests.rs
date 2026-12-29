@@ -18,7 +18,7 @@ async fn tea_uses_only_the_saved_login_and_keeps_process_failures_retryable() {
     ]
     .into_iter()
     .collect();
-    crate::executable::write_program(
+    rho_tui_pty::write_program(
         &dir.path().join("tea"),
         r#"#!/bin/sh
 [ -z "$GITEA_INSTANCE_URL$GITEA_TOKEN" ] || exit 1

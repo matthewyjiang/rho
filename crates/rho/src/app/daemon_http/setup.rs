@@ -191,7 +191,8 @@ pub(super) fn installed_rho() -> anyhow::Result<PathBuf> {
     {
         return Ok(found);
     }
-    let running = crate::daemon::started_path().context("could not find the rho executable")?;
+    let running = rho_other_agents::executable::started_path()
+        .context("could not find the rho executable")?;
     // A daemon of a Scoop install runs a copy of rho, which no update
     // replaces and a later daemon may delete; the service runs the rho
     // Scoop runs, as setup from a terminal would.
@@ -231,7 +232,8 @@ fn service_environment() -> Vec<(String, String)> {
 /// The service on this OS, saved or not, and the home it is in.
 pub(super) fn bridge_service() -> anyhow::Result<(ServiceFiles, PathBuf)> {
     let manager = this_manager()?;
-    let home = crate::paths::home_dir().context("could not determine the home directory")?;
+    let home =
+        rho_other_agents::paths::home_dir().context("could not determine the home directory")?;
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let service = ServiceFiles::daemon_http(manager, &home, xdg_config_home.as_deref());
     Ok((service, home))
@@ -656,7 +658,7 @@ pub(crate) async fn service(command: DaemonServiceCommand) -> anyhow::Result<()>
 /// person saved: rho leaves it alone.
 pub(crate) fn mcp_service_note() -> Option<String> {
     let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let services = find_services(&crate::paths::home_dir()?, xdg_config_home);
+    let services = find_services(&rho_other_agents::paths::home_dir()?, xdg_config_home);
     let mut services = services.into_iter();
     let service = services.find(|service| [SYSTEMD_UNIT, LAUNCHD_LABEL].contains(&service.unit))?;
     let (unit, file) = (service.unit, service.definition.display());

@@ -10,8 +10,10 @@ use crate::{
         jobs::{JobId, JobRecord, JobState, TurnEnd, TurnRecord},
         sessions::feed::Feed,
     },
-    run_artifacts::AttachmentEvent,
     session::tree::{DisplayRowOrigin, NodeId, ProjectedMessage},
+};
+use rho_other_agents::{
+    run_artifacts::AttachmentEvent,
     subagent::{RunState, RunStatus},
 };
 use rho_protocol::display::{ToolCard, ToolCardStatus, ToolFamily, ToolHeader};

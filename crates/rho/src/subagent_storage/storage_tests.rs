@@ -505,7 +505,11 @@ fn list_workspace_runs_can_include_finished_runs() {
         "bbbbbb",
         "explorer",
     );
-    write_terminal(temp.path(), &finished, crate::subagent::RunState::Ok);
+    write_terminal(
+        temp.path(),
+        &finished,
+        rho_other_agents::subagent::RunState::Ok,
+    );
 
     assert_eq!(
         workspace_ids(temp.path(), cwd.path()),
@@ -521,13 +525,13 @@ fn v3_index_upgrades_and_hides_unscoped_rows_from_the_picker() {
     let cwd = TempDir::new().unwrap();
     let directory = temp.path().join("subagents/eeeeee");
     fs::create_dir_all(&directory).unwrap();
-    crate::subagent::write_status(
-        &directory.join(crate::subagent::RESULT_FILE_NAME),
-        &crate::subagent::RunStatus {
-            state: crate::subagent::RunState::Running,
+    rho_other_agents::subagent::write_status(
+        &directory.join(rho_other_agents::subagent::RESULT_FILE_NAME),
+        &rho_other_agents::subagent::RunStatus {
+            state: rho_other_agents::subagent::RunState::Running,
             agent_id: Some("legacy".into()),
             started_at: Some(1),
-            ..crate::subagent::RunStatus::default()
+            ..rho_other_agents::subagent::RunStatus::default()
         },
     )
     .unwrap();
@@ -574,29 +578,29 @@ fn reserve_running(
 ) -> String {
     let next_id = id.to_string();
     let (id, directory) = reserve_at(rho_root, cwd, &placement, move || next_id.clone()).unwrap();
-    crate::subagent::write_status(
-        &directory.join(crate::subagent::RESULT_FILE_NAME),
-        &crate::subagent::RunStatus {
-            state: crate::subagent::RunState::Running,
+    rho_other_agents::subagent::write_status(
+        &directory.join(rho_other_agents::subagent::RESULT_FILE_NAME),
+        &rho_other_agents::subagent::RunStatus {
+            state: rho_other_agents::subagent::RunState::Running,
             agent_id: Some(agent_id.into()),
             started_at: Some(1),
-            ..crate::subagent::RunStatus::default()
+            ..rho_other_agents::subagent::RunStatus::default()
         },
     )
     .unwrap();
     id
 }
 
-fn write_terminal(rho_root: &Path, id: &str, state: crate::subagent::RunState) {
+fn write_terminal(rho_root: &Path, id: &str, state: rho_other_agents::subagent::RunState) {
     let directory = resolve_run_directory_in(rho_root, id).unwrap();
-    crate::subagent::write_status(
-        &directory.join(crate::subagent::RESULT_FILE_NAME),
-        &crate::subagent::RunStatus {
+    rho_other_agents::subagent::write_status(
+        &directory.join(rho_other_agents::subagent::RESULT_FILE_NAME),
+        &rho_other_agents::subagent::RunStatus {
             state,
             agent_id: Some("explorer".into()),
             started_at: Some(1),
             finished_at: Some(2),
-            ..crate::subagent::RunStatus::default()
+            ..rho_other_agents::subagent::RunStatus::default()
         },
     )
     .unwrap();

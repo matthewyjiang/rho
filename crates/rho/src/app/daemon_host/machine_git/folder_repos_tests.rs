@@ -21,7 +21,6 @@ use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walk
 use crate::{
     app::pull_requests::{checkout::resolve, PullRequests},
     daemon::user_login::UserLogin,
-    executable::write_program,
 };
 use crate::{
     app::pull_requests::{
@@ -31,6 +30,7 @@ use crate::{
     config::ForgesConfig,
     git::test_git::git,
 };
+use rho_tui_pty::write_program;
 
 /// A repository at `folder` on `branch`, with `origin` at `origin` if any
 /// and `origin`'s default branch `default` if known, last used `used`

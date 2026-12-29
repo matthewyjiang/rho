@@ -42,8 +42,8 @@ use crate::{
     config::mcp::McpConfig,
     config::{Config, ConversationModel},
     display_transcript::NotificationRow,
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 mod added_dirs;
 mod advisor;

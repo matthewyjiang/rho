@@ -3,11 +3,11 @@ use rho_protocol::ClientEnvironment;
 use rho_sdk::ProcessEnvironment;
 
 use super::{SessionEnvironment, TrustMismatch};
-use crate::ambient::Ambient;
 use crate::workspace::{
     HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_AGENTS_ENV, TRUST_PROJECT_HOOKS_ENV,
     TRUST_PROJECT_OPENAPI_ENV, TRUST_PROJECT_PLUGINS_ENV,
 };
+use rho_other_agents::ambient::Ambient;
 
 fn explicit(variables: &[(&str, &str)]) -> ProcessEnvironment {
     ProcessEnvironment::Explicit {

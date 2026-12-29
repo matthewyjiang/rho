@@ -20,7 +20,7 @@ pub(super) fn get(home: &Path) -> Result<InstructionsFileGetResponse, RpcError> 
         .transpose()?
         .map(str::to_owned);
     Ok(InstructionsFileGetResponse::new(
-        crate::paths::without_verbatim_prefix(path),
+        rho_other_agents::paths::without_verbatim_prefix(path),
         text_file::revision(bytes.as_deref()),
         text,
     ))

@@ -599,7 +599,7 @@ fn a_listing_reads_the_runtime_an_older_rho_left_out_of_a_row() {
         &cwd,
         "lead",
         crate::session::SavedAgent::named("lead", "fingerprint"),
-        crate::agent_runtime::AgentRuntime::ClaudeCli,
+        rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
         SessionOrigin::Daemon.into(),
         rho_protocol::PermissionMode::Bypass,
     )

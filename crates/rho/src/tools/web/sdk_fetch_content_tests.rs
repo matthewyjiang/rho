@@ -465,7 +465,7 @@ async fn local_target_is_revalidated_after_authorization() {
 fn only_the_owner_reads_github_signed_in() {
     let variables = [("GITHUB_TOKEN".to_owned(), "secret".to_owned())];
     let environment = crate::session_environment::SessionEnvironment::new(
-        crate::ambient::Ambient::Client(Arc::new(variables.into_iter().collect())),
+        rho_other_agents::ambient::Ambient::Client(Arc::new(variables.into_iter().collect())),
     );
     let token = |audience| {
         let root = tempfile::tempdir().unwrap();

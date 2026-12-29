@@ -7,15 +7,13 @@ use tempfile::TempDir;
 use tokio::sync::watch;
 
 use super::{next_event, workflow_end, Subagents};
-use crate::{
-    app::{
-        agent_binding::CapacityClass,
-        agent_concurrency::{Budget, QueuePlace, QueueWatch},
-        daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
-        subagent_pool::{RunSession, RunStarter, StartedSubagent, SubagentPool},
-    },
-    subagent::{RunState, RunStatus},
+use crate::app::{
+    agent_binding::CapacityClass,
+    agent_concurrency::{Budget, QueuePlace, QueueWatch},
+    daemon_host::jobs::{JobEvent, JobId, JobRegistry, JobState, JobStore, TurnEnd},
+    subagent_pool::{RunSession, RunStarter, StartedSubagent, SubagentPool},
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 fn status(state: RunState) -> RunStatus {
     RunStatus {
@@ -304,7 +302,7 @@ async fn a_followed_run_lists_its_model_and_title() {
         .send(crate::app::subagent_pool::ChildEvent::Opened {
             options: Box::new(options),
             agent: "worker".into(),
-            runtime: crate::agent_runtime::AgentRuntime::Rho,
+            runtime: rho_other_agents::agent_runtime::AgentRuntime::Rho,
             hooks: None,
         })
         .unwrap();

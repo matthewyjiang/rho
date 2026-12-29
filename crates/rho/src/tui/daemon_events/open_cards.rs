@@ -10,7 +10,7 @@ use rho_protocol::{
 use rho_sdk::ToolCallId;
 
 use super::DaemonView;
-use crate::presentation::close_running_card;
+use rho_other_agents::presentation::close_running_card;
 
 /// Each open call's kind, which only its first update says, and its last
 /// running card.

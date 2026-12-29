@@ -1,6 +1,6 @@
 //! Builds structured [`ToolCard`] values for interactive tool presentation.
 
-use crate::one_shot_progress::OneShotPhase;
+use rho_other_agents::one_shot_progress::OneShotPhase;
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
 use rho_sdk::tool::{OperationKind, ToolMetadata, ToolProgress};
 use rho_tools::{resolve_path, tool::compact_display_path};

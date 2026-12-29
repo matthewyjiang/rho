@@ -55,9 +55,10 @@ use crate::{
         session_files::SessionFiles,
     },
     session::Session as StoredSession,
-    subagent, subagent_storage,
+    subagent_storage,
 };
 use rho_atomic_file::{write_bytes_atomically, WriteDurability};
+use rho_other_agents::subagent;
 
 /// The format of a record file. A change to [`Record`]'s shape that an
 /// older rho would misread bumps it.

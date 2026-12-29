@@ -28,7 +28,6 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::{ReasoningLevel, SessionId};
 
 use super::{LoadedSession, Sessions};
-use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::{
         on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
@@ -37,6 +36,7 @@ use crate::{
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// A `new` of a session another session starts, as
 /// [`Sessions::started_agent`] reads it.

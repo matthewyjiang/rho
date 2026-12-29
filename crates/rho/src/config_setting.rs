@@ -735,7 +735,7 @@ macro_rules! choice_setting_types {
 }
 
 choice_setting_types!(
-    crate::permission::PermissionMode,
+    rho_other_agents::permission::PermissionMode,
     rho_providers::reasoning::ReasoningLevel,
     super::WebSearchMode,
     super::SearchBackend,
@@ -749,7 +749,7 @@ choice_setting_types!(
     crate::keybindings::EditingMode,
 );
 
-impl Choice for crate::permission::PermissionMode {
+impl Choice for rho_other_agents::permission::PermissionMode {
     fn choices() -> Vec<Self> {
         Self::ALL.to_vec()
     }

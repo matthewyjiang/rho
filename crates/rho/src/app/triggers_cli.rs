@@ -15,10 +15,8 @@ use super::{
     sessions_cli,
     triggers::{added, facts, ran, time_of, when, why_failed, Standing},
 };
-use crate::{
-    caller_context::SESSION_ID_ENV, cli::TriggersCommand, daemon::ConnectAs,
-    subagent::unix_now_secs,
-};
+use crate::{caller_context::SESSION_ID_ENV, cli::TriggersCommand, daemon::ConnectAs};
+use rho_other_agents::subagent::unix_now_secs;
 
 /// Runs `command`; without one, lists, as JSON when `json`.
 pub(super) async fn run(command: Option<TriggersCommand>, json: bool) -> anyhow::Result<()> {

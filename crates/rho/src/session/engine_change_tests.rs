@@ -441,7 +441,7 @@ fn the_rows_through_a_handoff_leave_out_the_agents_turns() {
     assert_eq!(
         (handed_off.agent, conversation(handed_off.earlier)),
         (
-            crate::agent_runtime::AgentRuntime::ClaudeCli,
+            rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
             answered.to_vec()
         )
     );

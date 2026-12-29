@@ -7,7 +7,7 @@ use crate::agent::{
     AgentRuntimeSpec, AntigravityAgentConfig, ModelPolicy, ModelSelection, SessionModel,
     StarterHears, ToolPolicy,
 };
-use crate::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 
 fn parse(contents: &str) -> Result<crate::agent::AgentDefinition, crate::agent::AgentCatalogError> {
     parse_definition(Path::new("agent.md"), "agent", contents)
@@ -588,7 +588,7 @@ fn removed_cursor_runtime_says_it_was_removed() {
     assert_eq!(error.field.as_deref(), Some("runtime"));
     assert_eq!(
         error.message,
-        crate::agent_runtime::AgentRuntimeError::Removed {
+        rho_other_agents::agent_runtime::AgentRuntimeError::Removed {
             value: "cursor".into()
         }
         .to_string()

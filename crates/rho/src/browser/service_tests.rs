@@ -49,7 +49,7 @@ async fn a_cancelled_start_puts_the_state_back() {
     let home = tempfile::tempdir().unwrap();
     // A browser that never answers.
     let executable = home.path().join("silent-browser");
-    crate::executable::write_program(&executable, "#!/bin/sh\nexec sleep 300\n");
+    rho_tui_pty::write_program(&executable, "#!/bin/sh\nexec sleep 300\n");
     let browsers = service_running(home.path(), executable);
     let session = Browsers::session(Some(&browsers), &SessionId::new()).unwrap();
     let mut view = session.view();

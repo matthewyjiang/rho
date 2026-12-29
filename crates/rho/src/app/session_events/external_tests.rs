@@ -12,7 +12,7 @@ use rho_protocol::{
 use rho_sdk::model::ContextUsage;
 
 use super::ExternalEvents;
-use crate::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
+use rho_other_agents::{presentation::parent_message_card, run_artifacts::AttachmentEvent};
 
 /// The events `recorded` maps to, in order, with each message id named by
 /// the order it first appears in, as `m0`, `m1`, ..., and each card by

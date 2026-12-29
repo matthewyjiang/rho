@@ -18,12 +18,12 @@ use super::{
     UsageFailure, UsageProvider, UsageProviderKind, XaiUsage,
 };
 use crate::{
-    claude_runtime::{
-        rate_limit::{self, RateLimitState},
-        window_kind::WindowKind,
-    },
     credential_store::{self, AppCredentialStore},
     usage_limits_cache::{Binding, Slot},
+};
+use rho_other_agents::claude_runtime::{
+    rate_limit::{self, RateLimitState},
+    window_kind::WindowKind,
 };
 
 #[derive(Clone, Copy)]

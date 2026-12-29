@@ -13,6 +13,7 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-other-agents = { path = "internal/rho-other-agents" }
 rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-git = { path = "internal/rho-git" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
@@ -172,6 +173,7 @@ browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-prox
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
 rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }

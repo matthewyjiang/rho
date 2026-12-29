@@ -21,10 +21,10 @@ use crate::{
         pull_requests::ScriptedForge,
     },
     git::test_git::git,
-    permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Start,
 };
+use rho_other_agents::permission::PermissionMode;
 
 const HOUR: u64 = 60 * 60;
 

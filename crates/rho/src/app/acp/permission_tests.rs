@@ -10,7 +10,7 @@ use rho_protocol::{
 };
 
 use super::{approval_answer, mode_id, parse_mode_id, permission_request, plan_answer, Card};
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 fn session_id() -> SessionId {
     SessionId::new("session-1")

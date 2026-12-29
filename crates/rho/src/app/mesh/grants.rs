@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol::{LinkGrant, LinkGrantFolders, MeshGrantUpdateParams};
 
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// Why a grant names no folder: as for `set` and `update`, so for a kept
 /// grant this rho could not read, which allows no folder, once a change

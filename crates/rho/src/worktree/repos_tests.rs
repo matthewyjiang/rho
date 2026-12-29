@@ -318,7 +318,7 @@ fn post_checkout(repository: &Path, script: &str) {
 #[cfg(unix)]
 fn executable(path: &Path, script: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    crate::executable::write_program(path, &format!("#!/bin/sh\n{script}\n"));
+    rho_tui_pty::write_program(path, &format!("#!/bin/sh\n{script}\n"));
 }
 
 /// How many worktrees `repository` knows, its own checkout included.
