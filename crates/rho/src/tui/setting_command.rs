@@ -5,8 +5,8 @@
 use crate::{
     commands::{CommandId, CommandInvocation, COMMANDS},
     config::CodemodeMode,
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// A setting command. `None` is the command typed bare, which toggles the
 /// setting, shows it, or opens its picker.

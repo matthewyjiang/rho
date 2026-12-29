@@ -9,7 +9,7 @@ use rho_sdk::tool::{
 };
 use serde::Deserialize;
 
-use crate::workflow::{ArtifactKind, ArtifactRef, NodeState, PlanId, RunId, RunLifecycle};
+use rho_workflow::{ArtifactKind, ArtifactRef, NodeState, PlanId, RunId, RunLifecycle};
 
 use super::{
     sdk_registry::{StaticToolBundle, ToolCaller},
@@ -147,7 +147,7 @@ pub(crate) enum WorkflowToolResult {
         program_digest: String,
         state: RunLifecycle,
         nodes: Vec<WorkflowNodeSummary>,
-        result: Option<crate::workflow::ScopeResult>,
+        result: Option<rho_workflow::ScopeResult>,
     },
     Cancel {
         run_id: String,

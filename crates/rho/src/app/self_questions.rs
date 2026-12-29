@@ -28,26 +28,13 @@ use rho_protocol::{
     },
     Resolution,
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, Notify};
 
 use super::peer_sessions::Receipt;
 use crate::display_transcript::NotificationRow;
-
-/// Names one question a session asked of itself, across daemons.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct QuestionId(String);
-
-impl QuestionId {
-    pub(crate) fn generate() -> Self {
-        Self(uuid::Uuid::new_v4().to_string())
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+use crate::question_id::QuestionId;
+use crate::questionnaire::{answer_text, QuestionnaireResponse};
+use crate::tools::ui::escaped;
 
 /// A form a session asks: the `questionnaire` call's arguments, which open
 /// it again after a restart, the request they make, and what it asks in a
@@ -169,6 +156,38 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
+    /// The card's text: Markdown that shows each question and reply as it was
+    /// written.
+    fn body(&self) -> String {
+        let mut lines = Vec::new();
+        for answer in &self.given.answers {
+            let question = answer.question.as_deref().unwrap_or(&self.title);
+            lines.push(format!("{question} → {}", answer.reply));
+        }
+        if lines.is_empty() {
+            // A saved reply may outlive the form that supplied its labels.
+            let Ok(response) = serde_json::from_str::<QuestionnaireResponse>(&self.content) else {
+                return self.content.clone(); // Declined or dismissed.
+            };
+            for answer in response.answers {
+                let reply = answer_text(&answer.answer);
+                if !reply.is_empty() {
+                    lines.push(format!("{} → {reply}", answer.id));
+                }
+            }
+            if lines.is_empty() {
+                return "no answer".into();
+            }
+        }
+        match self.given.resolution {
+            Some(Resolution::TimedOut) => lines.push("no answer in time".into()),
+            Some(_) => lines.push("answered by another agent".into()),
+            None => {}
+        }
+        let lines = lines.iter().flat_map(|line| line.lines());
+        lines.map(escaped).collect::<Vec<_>>().join("\n")
+    }
+
     /// The answer as a card, which its question titles. It is finished work, as
     /// a subagent's is, where an answer on a surface is routine.
     pub(crate) fn row(&self) -> NotificationRow {
@@ -182,7 +201,7 @@ impl Answer {
             visibility: NotificationVisibility::Conversation,
             reference: None,
             subtitle: None,
-            body: self.content.clone(),
+            body: self.body(),
             output: None,
             details: Vec::new(),
         };

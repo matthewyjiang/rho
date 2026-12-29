@@ -175,7 +175,7 @@ impl App {
         }
         // What the person tells the bot stays in its own session.
         let to_bot = || {
-            crate::paths::rho_dir()
+            rho_other_agents::paths::rho_dir()
                 .is_ok_and(|home| crate::paths::bot_place(&self.info.runtime.cwd, &home).is_some())
         };
         let kept = !self.info.session.no_save && !to_bot();

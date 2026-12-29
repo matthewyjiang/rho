@@ -15,7 +15,7 @@ use tokio::{
     time::{interval, timeout},
 };
 
-use crate::accept::Accepting;
+use rho_other_agents::accept::Accepting;
 
 type Reply = Response<Full<Bytes>>;
 struct Server {

@@ -4,10 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use rho_protocol::ClientEnvironment;
 
-use crate::{
-    client_variables::{self, ClientVariables},
-    worktree::{project_files_of, ProjectFiles},
-};
+use crate::worktree::{project_files_of, ProjectFiles};
+use rho_other_agents::client_variables::{self, ClientVariables};
 
 /// Environment variable that grants a workspace's project hooks.
 pub const TRUST_PROJECT_HOOKS_ENV: &str = "RHO_TRUST_PROJECT_HOOKS";
@@ -118,6 +116,12 @@ impl ProjectTrusts {
         plugins: ProjectTrust::Untrusted,
         openapi: ProjectTrust::Untrusted,
     };
+
+    /// The project trust this environment's `RHO_TRUST_PROJECT_*` variables
+    /// grant.
+    pub(crate) fn from_ambient(ambient: &rho_other_agents::ambient::Ambient) -> Self {
+        Self::read(|name| ambient.read(name))
+    }
 
     /// The trust the variables `read` reads grant. Whether a session's hooks
     /// are trusted without one is [`HooksSaid::decide`]'s to say.

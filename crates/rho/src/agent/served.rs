@@ -1,7 +1,8 @@
 //! Which of rho's tools a daemon session serves an agent on another
 //! runtime, given what the agent's own tools already let it reach.
 
-use super::{AntigravityTool, ToolCapability};
+use super::ToolCapability;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 
 /// What a definition's own tools let its agent reach beyond the session,
 /// which bounds what rho serves it.

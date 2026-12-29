@@ -30,7 +30,7 @@ use super::{
     document::{shown, ConfigDocument},
     migrate_2x::{migrate_2x, Change, MigratedFile},
 };
-use crate::config_writer::{write_bytes_atomically, ReplaceError, Replacement};
+use rho_atomic_file::{write_bytes_atomically, ReplaceError, Replacement};
 
 /// What one upgrade did, for the startup notice and the TUI's note.
 #[derive(Debug, PartialEq, Eq)]

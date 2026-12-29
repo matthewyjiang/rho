@@ -5,13 +5,14 @@ use rho_sdk::SystemPrompt;
 
 use crate::{
     agent::{
-        AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ToolCapability,
-        ToolPolicy, ADVISOR_AGENT_ID,
+        AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy,
+        ADVISOR_AGENT_ID,
     },
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole},
     config::Config,
     diagnostics::RuntimeDiagnostics,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::{assemble_tools_and_prompt, ModelSettles, ToolsAndPromptOptions};
 

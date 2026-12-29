@@ -45,7 +45,7 @@ use super::{
 pub(crate) struct HandedOff {
     pub(crate) handoff: ContextHandoff,
     /// The runtime of the agent it moved to.
-    pub(crate) agent: crate::agent::AgentRuntime,
+    pub(crate) agent: rho_other_agents::agent_runtime::AgentRuntime,
     /// The rows its transcript shows through the handoff: what ran before
     /// the agent, which the agent's own record does not show.
     pub(crate) earlier: Vec<ProjectedMessage>,
@@ -72,7 +72,9 @@ impl Session {
     /// The agent runtime the latest handoff on the session's active branch
     /// moved its turns to; `None` when none did, or moved them to Rho's
     /// loop or a runtime this rho does not know.
-    pub(crate) fn handed_off_agent(&self) -> anyhow::Result<Option<crate::agent::AgentRuntime>> {
+    pub(crate) fn handed_off_agent(
+        &self,
+    ) -> anyhow::Result<Option<rho_other_agents::agent_runtime::AgentRuntime>> {
         Ok(self.handed_off_runtime()?.and_then(agent_runtime))
     }
 
@@ -83,7 +85,7 @@ impl Session {
         if version < ENGINE_CHANGE_VERSION {
             return Ok(engine);
         }
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         self.with_session_tree(|tree| {
             engine_after(&self.path, engine, tree.latest_handoff()?, &rho_home)
         })
@@ -126,7 +128,7 @@ impl Session {
             &path,
             engine,
             tree.latest_handoff()?,
-            &crate::paths::rho_dir()?,
+            &rho_other_agents::paths::rho_dir()?,
         )?;
         // Only an engine a handoff moved the session to was left by it.
         let handed_off = match engine {
@@ -177,8 +179,10 @@ impl Session {
 
 /// The agent runtime a handoff to `runtime` moves a session's turns to;
 /// `None` for Rho's loop and a runtime this rho does not know.
-pub(super) fn agent_runtime(runtime: AgentRuntime) -> Option<crate::agent::AgentRuntime> {
-    use crate::agent::AgentRuntime as Runtime;
+pub(super) fn agent_runtime(
+    runtime: AgentRuntime,
+) -> Option<rho_other_agents::agent_runtime::AgentRuntime> {
+    use rho_other_agents::agent_runtime::AgentRuntime as Runtime;
     match Runtime::try_from(runtime) {
         Ok(
             agent @ (Runtime::ClaudeCli | Runtime::Antigravity | Runtime::Devin | Runtime::Kiro),

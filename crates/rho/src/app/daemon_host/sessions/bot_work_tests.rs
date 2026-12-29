@@ -35,10 +35,10 @@ use crate::{
     },
     caller_context::{CallerContext, ModeCap, Workspaces},
     git::test_git::git,
-    permission::PermissionMode,
     session::Session as StoredSession,
     tools::process::{KeepWarm, ProcessRole},
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
 // another kind than it was

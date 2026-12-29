@@ -2,10 +2,7 @@
 
 use super::*;
 
-pub(crate) fn planning_limits() -> WorkflowResult<PlanningLimits> {
-    PlanningLimits::from_values(PlanningLimitValues::STANDARD)
-}
-
+use rho_workflow::EvaluatedPlan;
 #[derive(Serialize, Deserialize)]
 struct PlannerWorkerRequest {
     token: String,
@@ -16,16 +13,8 @@ struct PlannerWorkerRequest {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct PlannerWorkerPlan {
-    pub(super) program: crate::workflow::WorkflowProgram,
-    pub(super) inputs: BTreeMap<InputName, WorkflowValue>,
-    pub(super) evaluator_ticks: u64,
-    pub(super) evaluator_peak_heap_bytes: u64,
-}
-
-#[derive(Serialize, Deserialize)]
 struct PlannerWorkerResponse {
-    plan: Option<PlannerWorkerPlan>,
+    plan: Option<EvaluatedPlan>,
     error: Option<String>,
 }
 
@@ -41,7 +30,7 @@ pub(super) async fn run_supervised_planner(
     sources: &CollectedSources,
     inputs: BTreeMap<InputName, WorkflowValue>,
     limits: &PlanningLimits,
-) -> anyhow::Result<PlannerWorkerPlan> {
+) -> anyhow::Result<EvaluatedPlan> {
     let request = PlannerWorkerRequest {
         token: planner_token(),
         entry_label: sources.entry_label.clone(),
@@ -121,7 +110,10 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
     }
     let bytes = read_frame_sync(io::stdin().lock(), PLANNER_REQUEST_FRAME_BYTES)?;
     let request: PlannerWorkerRequest = serde_json::from_slice(&bytes)?;
-    if !crate::secrets::constant_time_eq(request.token.as_bytes(), expected_token.as_bytes()) {
+    if !rho_other_agents::secrets::constant_time_eq(
+        request.token.as_bytes(),
+        expected_token.as_bytes(),
+    ) {
         anyhow::bail!("planner worker channel authentication failed");
     }
     let limits = planning_limits()?;
@@ -137,7 +129,7 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
         Arc::new(AtomicBool::new(false)),
     ) {
         Ok(planned) => PlannerWorkerResponse {
-            plan: Some(PlannerWorkerPlan {
+            plan: Some(EvaluatedPlan {
                 program: planned.program,
                 inputs: planned.inputs,
                 evaluator_ticks: planned.ticks,
@@ -161,7 +153,7 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
 }
 
 fn planner_token() -> String {
-    crate::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
+    rho_other_agents::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
 }
 
 pub(super) fn valid_planner_token(token: &str) -> bool {

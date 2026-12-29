@@ -45,13 +45,13 @@ use super::{
     machine::failed,
     sessions::session_environment,
 };
-use crate::{
-    agent::AgentRuntime,
+use rho_other_agents::{
+    agent_runtime::AgentRuntime,
+    ambient::Ambient,
     antigravity_runtime::{self, auth::AntigravityProbeError},
     claude_runtime,
     cli_runtime::{CliExecutable, OwnedChild},
     runtime_sign_in::SignIn,
-    session_environment::Ambient,
 };
 
 /// How long an agent may take to print its link.

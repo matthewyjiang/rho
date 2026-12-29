@@ -830,7 +830,7 @@ async fn shell_approval_with_fake_rtk(command: &str) -> ApprovalRequest {
     let root = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let rtk = bin.path().join("rtk");
-    crate::executable::write_program(&rtk, FAKE_RTK);
+    rho_tui_pty::write_program(&rtk, FAKE_RTK);
     let path = format!(
         "{}:{}",
         bin.path().display(),

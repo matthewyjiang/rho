@@ -8,10 +8,9 @@ use std::{
 
 use tokio::sync::{mpsc, Notify};
 
-use super::{
-    handover::SilenceNotice, platform::ProcessTree, types::terminal, Chunk, ProcessRole, State,
-};
+use super::{handover::SilenceNotice, types::terminal, Chunk, ProcessRole, State};
 use crate::app::lost_work::Got;
+use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 
 pub(super) type SharedRecord = Arc<Mutex<Record>>;
 

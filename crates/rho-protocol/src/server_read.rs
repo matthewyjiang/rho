@@ -204,7 +204,7 @@ where
                             Arc::clone(&service),
                             Arc::clone(forwarders),
                         );
-                        let answered = in_flight.run(effect, answered);
+                        let answered = in_flight.run(effect, outbox, answered);
                         match schedule {
                             Schedule::Lane => {
                                 lane.push(Box::pin(answered), tasks, accepted.clone());
@@ -304,7 +304,7 @@ where
                             .counted(request.answers());
                         let service = Arc::clone(&service);
                         let forwarders = Arc::clone(forwarders);
-                        tasks.spawn(in_flight.run(effect, async move {
+                        tasks.spawn(in_flight.run(effect, outbox, async move {
                             server_streams::serve(&service, request, responder, &forwarders).await;
                         }));
                         while tasks.try_join_next().is_some() {}

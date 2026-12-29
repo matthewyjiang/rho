@@ -9,16 +9,13 @@ use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::super::{started_agent::ClaudeModel, LoadedSession};
-use crate::{
-    agent::AgentRuntime,
-    app::{
-        agent_binding::ExternalAgent,
-        session_events::{external_options, runtime_model},
-    },
-    claude_runtime::models::EFFORT_CONFIG_ID,
-    permission::PermissionMode,
-    runtime_options::RuntimeOptions,
-    subagent,
+use crate::app::{
+    agent_binding::ExternalAgent,
+    session_events::{external_options, runtime_model},
+};
+use rho_other_agents::{
+    agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID,
+    permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
 };
 
 /// The settings a session an agent runs keeps in its folder, which its
@@ -76,7 +73,7 @@ pub(super) fn write(artifacts: &Path, agent: &ExternalAgent) -> anyhow::Result<(
     };
     subagent::ensure_private_directory(artifacts)?;
     let path = artifacts.join(AGENT_SETTINGS_FILE);
-    crate::config_writer::write_bytes_atomically(&path, &serde_json::to_vec(&settings)?)
+    rho_atomic_file::write_bytes_atomically(&path, &serde_json::to_vec(&settings)?)
         .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
 }
 

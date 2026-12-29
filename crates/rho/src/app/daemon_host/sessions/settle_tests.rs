@@ -23,12 +23,12 @@ use crate::{
         subagent_manager::SubagentManager,
         subagent_pool::SubagentPool,
     },
-    subagent::{RunState, RunStatus},
     tools::{
         process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
         workflow_tracker::WorkflowRunTracker,
     },
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// A command that outlives every wait here, in the shell of either platform.
 const LONG_RUNNING_COMMAND: &str = "sleep 300";

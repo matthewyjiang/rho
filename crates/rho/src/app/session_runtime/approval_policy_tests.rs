@@ -29,15 +29,16 @@ use crate::{
         },
     },
     config::{Config, InternalAgentModelConfig},
-    permission::{Away, PermissionMode, SessionWriteLog},
     permission_classifier::ClassifierVerdict,
     permission_classifier_handler::{ClassifierApprovalHandler, CONSECUTIVE_DENY_ESCALATION},
+    permission_policy::{Away, SessionWriteLog},
     session::Session as StoredSession,
     tools::{
         plan_exit,
         sdk_registry::{AppToolSet, StaticToolBundle},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 const PROBE: &str = "write_probe";
 

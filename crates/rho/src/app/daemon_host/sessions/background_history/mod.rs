@@ -54,10 +54,11 @@ use crate::{
         lost_work::LostInbox,
         session_files::SessionFiles,
     },
-    config_writer::{write_bytes_atomically, WriteDurability},
     session::Session as StoredSession,
-    subagent,
+    subagent_storage,
 };
+use rho_atomic_file::{write_bytes_atomically, WriteDurability};
+use rho_other_agents::subagent;
 
 /// The format of a record file. A change to [`Record`]'s shape that an
 /// older rho would misread bumps it.
@@ -302,7 +303,7 @@ impl Shared {
     fn read_runs(&self, subagents: &mut [LostSubagent]) {
         for subagent in subagents.iter_mut() {
             let run = &subagent.run;
-            match subagent::resolve_run_directory_in(&self.rho_home, run) {
+            match subagent_storage::resolve_run_directory_in(&self.rho_home, run) {
                 Ok(directory) => {
                     let file = directory.join(subagent::RESULT_FILE_NAME);
                     if let Some(status) = subagent::read_status(&file) {

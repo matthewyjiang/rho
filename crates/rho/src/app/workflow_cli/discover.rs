@@ -9,7 +9,7 @@ use std::{
     str::FromStr,
 };
 
-use crate::workflow::{PlanId, RunId};
+use rho_workflow::{PlanId, RunId};
 
 /// Slash-command prefix for starting one discovered workflow.
 pub(crate) const COMMAND_PREFIX: &str = "workflow:";

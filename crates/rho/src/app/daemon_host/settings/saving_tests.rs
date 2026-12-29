@@ -7,9 +7,9 @@ use pretty_assertions::assert_eq;
 use super::{ConfigStore, WireError};
 use crate::{
     app::agent_concurrency::{AgentConcurrency, ConcurrencyLimits},
-    permission::PermissionMode,
     settled_file::clock,
 };
+use rho_other_agents::permission::PermissionMode;
 
 const SUPERVISED: &str = "[web_search]\nmode = \"off\"\n\n[behavior]\npermission_mode = \"supervised\"\ncredential_store = \"file\"\n";
 /// [`SUPERVISED`] with its end not yet written: it loads, in Bypass.

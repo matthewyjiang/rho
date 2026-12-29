@@ -35,10 +35,11 @@ pub(super) async fn mcp(
         .config_to_open()
         .await
         .map_err(|error| RpcError::new(ErrorCode::InternalError, error.to_string()))?;
-    let cwd = workspace.or_else(crate::paths::home_dir);
+    let cwd = workspace.or_else(rho_other_agents::paths::home_dir);
     let servers = ConfiguredMcp::discover(&config.mcp, cwd.as_deref(), trust)
         .listing(&McpSightings::process());
-    let config_path = crate::paths::without_verbatim_prefix(settings.agent_path().to_path_buf());
+    let config_path =
+        rho_other_agents::paths::without_verbatim_prefix(settings.agent_path().to_path_buf());
     Ok(McpListResponse::new(config_path, servers))
 }
 
@@ -82,7 +83,7 @@ impl Place {
         environment: &ClientEnvironment,
     ) -> Result<Self, RpcError> {
         let (workspace, trusts) = parse(workspace, environment)?;
-        let home = crate::paths::home_dir();
+        let home = rho_other_agents::paths::home_dir();
         let cwd = workspace
             .clone()
             .or_else(|| home.clone())
@@ -120,5 +121,8 @@ pub(super) fn parse(
         })
         .transpose()?;
     let ambient = session_environment(environment)?;
-    Ok((workspace, ambient.project_trusts()))
+    Ok((
+        workspace,
+        crate::workspace::ProjectTrusts::from_ambient(&ambient),
+    ))
 }

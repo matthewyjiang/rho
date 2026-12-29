@@ -9,10 +9,10 @@ use std::{
 };
 
 use {
-    crate::config::mcp::McpConfig, crate::model_aliases::ModelAliases, crate::paths,
-    crate::permission::PermissionMode, rho_providers::credentials::CredentialStoreBackend,
-    rho_providers::model::catalog, rho_providers::provider,
-    rho_providers::reasoning::ReasoningLevel,
+    crate::config::mcp::McpConfig, crate::model_aliases::ModelAliases,
+    rho_other_agents::permission::PermissionMode,
+    rho_providers::credentials::CredentialStoreBackend, rho_providers::model::catalog,
+    rho_providers::provider, rho_providers::reasoning::ReasoningLevel,
 };
 
 #[path = "provider_config.rs"]
@@ -45,7 +45,7 @@ pub use icons::IconMode;
 
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
-pub(crate) use internal_agent::{claude_effort, searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
+pub(crate) use internal_agent::{searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
 pub use internal_agent::{
     InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
 };
@@ -118,9 +118,6 @@ pub(crate) use upgrade_2x::upgrade_2x;
 mod upgrade_2x_note;
 pub(crate) use upgrade_2x_note::take_upgrade_note;
 
-/// `runtime` value that selects the Claude Code CLI for an internal agent.
-/// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
-pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
 
 #[cfg(test)]
@@ -590,7 +587,7 @@ const UNDEFINED_ALIAS: &str = "names an alias that [model.aliases] does not defi
 
 impl Config {
     pub fn default_path() -> anyhow::Result<PathBuf> {
-        Ok(paths::rho_dir()?.join("config.toml"))
+        Ok(rho_other_agents::paths::rho_dir()?.join("config.toml"))
     }
 
     /// Reads `config.toml`. A missing file is the defaults; reading never
@@ -631,7 +628,7 @@ impl Config {
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
         // Waits out a save under way before the lock, which refuses others.
         ConfigDocument::read(path)?;
-        let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
+        let _lock = crate::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {

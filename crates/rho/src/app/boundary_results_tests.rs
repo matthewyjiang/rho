@@ -14,17 +14,18 @@ use crate::{
     app::{
         boundary_sources::Reserved,
         peer_sessions::Receipt,
+        pull_requests::{News, READ_FAILURE_LIMIT},
         self_questions::{Answer, AnswerInbox, FormAnswers},
         subagent_manager::SubagentSnapshot,
     },
     display_transcript::{DisplayRow, NotificationRow},
-    subagent::{RunState, RunStatus},
     tools::{
         agent::{SubagentManager, SubagentNotification},
         workflow_tracker::{WorkflowFinishedSnapshot, WorkflowNotification, WorkflowRunTracker},
     },
-    workflow::WorkflowOutcome,
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_workflow::WorkflowOutcome;
 
 /// The cards `reserved` renders as, for the transcript.
 fn cards(reserved: Reserved) -> Vec<NotificationRow> {
@@ -207,8 +208,7 @@ fn a_workflow_results_card_is_about_its_run() {
 
 // Covers: the answer to a session's own question is a card of that kind,
 // titled by its question, and tells each question with its reply, and that no
-// person gave it. Untyped, a client can only show its text, the JSON the
-// model reads.
+// person gave it, even for clients that show only the card body.
 // Owner: boundary result rendering.
 #[test]
 fn an_answers_card_is_titled_by_its_question() {
@@ -216,7 +216,7 @@ fn an_answers_card_is_titled_by_its_question() {
     inbox.answered(
         Answer {
             title: "Which color?".into(),
-            content: "Green".into(),
+            content: r#"{"answers":[{"id":"color","answer":"Green"}],"source":"session"}"#.into(),
             given: FormAnswers {
                 answers: vec![NotificationAnswer::new(
                     Some("Which color?".into()),
@@ -251,7 +251,148 @@ fn an_answers_card_is_titled_by_its_question() {
                 Some(Resolution::AnsweredBySession),
             )),
             "Which color?".to_owned(),
-            "Green".to_owned()
+            "Which color? → Green\nanswered by another agent".to_owned()
+        )]
+    );
+}
+
+// Covers: a card's color and urgency say the most pressing thing that
+// happened, and it holds one item per thing, in the body's order: new
+// commits, each change, the end, each as urgent and in the tone it has on its
+// own. A miss files failing checks among routine cards, hides a merge behind
+// the comments that came with it, draws routine new commits as urgent as the
+// failing checks beside them, or colors comments as the watch stop beside
+// them.
+// Owner: turn boundary.
+#[test]
+fn a_cards_tone_and_urgency_are_its_most_pressing_outcome() {
+    use NotificationOutcome as Outcome;
+    use NotificationTone as Tone;
+    use NotificationUrgency as Urgency;
+    let read: Vec<_> = News::notification_cases()
+        .iter()
+        .map(|(name, news)| {
+            let row = super::pull_request_row(news);
+            let info = row.info.expect("news is typed");
+            let outcomes: Vec<_> = info
+                .items
+                .iter()
+                .map(|item| (item.outcome, item.urgency, item.tone))
+                .collect();
+            (*name, row.card.tone, info.urgency, outcomes)
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            (
+                "checks failed",
+                Tone::Error,
+                Urgency::NeedsYou,
+                vec![(Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error)]
+            ),
+            (
+                "checks passed",
+                Tone::Success,
+                Urgency::Notable,
+                vec![(Outcome::ChecksPassed, Urgency::Notable, Tone::Success)]
+            ),
+            (
+                "owed checks finished, one failing",
+                Tone::Error,
+                Urgency::NeedsYou,
+                vec![(Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error)]
+            ),
+            (
+                "remarks",
+                Tone::Accent,
+                Urgency::Notable,
+                vec![(Outcome::NewComments, Urgency::Notable, Tone::Accent)]
+            ),
+            (
+                "remarks with a conflict",
+                Tone::Error,
+                Urgency::NeedsYou,
+                vec![
+                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
+                    (Outcome::MergeConflict, Urgency::NeedsYou, Tone::Error)
+                ]
+            ),
+            (
+                "merged",
+                Tone::Success,
+                Urgency::Notable,
+                vec![(Outcome::Merged, Urgency::Notable, Tone::Success)]
+            ),
+            (
+                "merged with remarks",
+                Tone::Accent,
+                Urgency::Notable,
+                vec![
+                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
+                    (Outcome::Merged, Urgency::Notable, Tone::Success)
+                ]
+            ),
+            (
+                "closed",
+                Tone::Warning,
+                Urgency::Notable,
+                vec![(Outcome::Closed, Urgency::Notable, Tone::Warning)]
+            ),
+            (
+                "comment loop",
+                Tone::Warning,
+                Urgency::Notable,
+                vec![
+                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
+                    (Outcome::WatchStopped, Urgency::Routine, Tone::Warning)
+                ]
+            ),
+            (
+                "unreadable",
+                Tone::Warning,
+                Urgency::NeedsYou,
+                vec![(Outcome::Unreadable, Urgency::NeedsYou, Tone::Warning)]
+            ),
+            (
+                "pushed",
+                Tone::Neutral,
+                Urgency::Routine,
+                vec![(Outcome::NewCommits, Urgency::Routine, Tone::Neutral)]
+            ),
+            (
+                "pushed with checks failed",
+                Tone::Error,
+                Urgency::NeedsYou,
+                vec![
+                    (Outcome::NewCommits, Urgency::Routine, Tone::Neutral),
+                    (Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error),
+                ]
+            ),
+        ]
+    );
+}
+
+// Covers: an unreadable watch's item stays one line when GitHub's refusal
+// runs to several, as a GraphQL error message may. A miss breaks the one
+// line a client shows the item in.
+// Owner: turn boundary.
+#[test]
+fn an_unreadable_watchs_item_is_one_line() {
+    let refusal = "Could not resolve to a Repository\n  with the name 'acme/widgets'.";
+    let row = super::pull_request_row(&News::unreadable(refusal));
+    let texts: Vec<_> = row
+        .info
+        .expect("news is typed")
+        .items
+        .into_iter()
+        .map(|item| item.text)
+        .collect();
+    assert_eq!(
+        texts,
+        [format!(
+            "Stopped watching after {READ_FAILURE_LIMIT} failed reads: Could not resolve to a \
+             Repository with the name 'acme/widgets'"
         )]
     );
 }

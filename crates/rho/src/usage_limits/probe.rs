@@ -3,7 +3,9 @@
 
 use std::{env, ffi::OsString, path::PathBuf, time::Duration};
 
-use crate::cli_runtime::{run_bounded_command_with_timeout, BoundedOutput, CliExecutable};
+use rho_other_agents::cli_runtime::{
+    run_bounded_command_with_timeout, BoundedOutput, CliExecutable,
+};
 
 /// Filter the child's search path too: npm shims and `env` shebangs may
 /// themselves look up an interpreter. Never join an empty list as PATH="".

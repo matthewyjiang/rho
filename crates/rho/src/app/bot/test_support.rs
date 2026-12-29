@@ -1,6 +1,12 @@
 //! A Discord on loopback for the bot's tests: its HTTP API. What the live
 //! connection brings is given to the bot by the tests themselves.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId};
+use rho_gateways::discord::{
+    gateway::{Event, Incoming},
+    wire::Guild,
+    Hosts,
+};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -19,14 +25,12 @@ use tokio::{
 
 use super::{
     approvals::{There, Work},
-    discord::{gateway::Event, wire::Guild, Hosts},
-    ids::{AccountId, ChannelId, MessageId},
     record::{Ask, Level},
     removal::Part,
     service::Bots,
     setup::TOKEN as ACCOUNT,
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);
@@ -181,7 +185,7 @@ impl Fake {
     }
 
     fn state_dir(&self) -> PathBuf {
-        crate::daemon::state_dir(&self.home)
+        crate::paths::daemon_state_dir(&self.home)
     }
 
     pub(super) fn file(&self) -> PathBuf {
@@ -418,7 +422,7 @@ impl Fake {
         messages.insert(0, message.clone());
         Event::Message {
             channel: place,
-            message,
+            message: Incoming::fake(message),
         }
     }
 
@@ -428,6 +432,7 @@ impl Fake {
         let Event::Message { channel, message } = &mut event else {
             panic!("no message")
         };
+        let message = message.body_mut();
         message["attachments"] = json!([attachment(path)]);
         let mut world = self.world();
         let messages = world.messages.get_mut(channel).unwrap();
@@ -524,6 +529,13 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
         }
         head.push(line.trim().to_ascii_lowercase());
     }
+    assert!(head.contains(
+        &format!(
+            "user-agent: discordbot (https://github.com/matthewyjiang/rho, {})",
+            env!("CARGO_PKG_VERSION")
+        )
+        .to_ascii_lowercase()
+    ));
     let length = head
         .iter()
         .find_map(|line| line.strip_prefix("content-length: "));

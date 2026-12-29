@@ -5,11 +5,11 @@ use std::{
 
 use {
     crate::agent::{AgentCapabilities, AgentDefinition},
-    crate::claude_runtime::session::SessionPersistence as ClaudePersistence,
     crate::config::mcp::McpConfig,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
-    crate::subagent::{self, RunState, RunStatus},
+    rho_other_agents::claude_runtime::session::SessionPersistence as ClaudePersistence,
+    rho_other_agents::subagent::{self, RunState, RunStatus},
     rho_tools::cancellation::RunCancellation,
 };
 
@@ -126,7 +126,7 @@ impl DelegatedBinding {
 
 /// Launch request whose agent definition was resolved and frozen at plan time.
 pub(crate) struct FrozenAgentLaunchRequest {
-    pub(crate) agent: crate::workflow::ResolvedAgent,
+    pub(crate) agent: rho_workflow::ResolvedAgent,
     pub(crate) prompt: String,
     pub(crate) run_id: String,
     pub(crate) output_file: PathBuf,
@@ -147,7 +147,7 @@ enum MessagingSupport {
     /// ACP runtimes: steered into the running turn when the agent supports
     /// `_session/steering`, otherwise delivered as the next `session/prompt`.
     Queued {
-        messages: crate::cli_runtime::parent_messages::ParentMessageHandle,
+        messages: rho_other_agents::cli_runtime::parent_messages::ParentMessageHandle,
     },
 }
 
@@ -155,7 +155,7 @@ enum MessagingSupport {
 struct RuntimeMessagingPorts {
     messaging: MessagingSupport,
     steering_slot: Option<SteeringSlot>,
-    parent_rx: Option<crate::cli_runtime::parent_messages::ParentMessageInbox>,
+    parent_rx: Option<rho_other_agents::cli_runtime::parent_messages::ParentMessageInbox>,
 }
 
 impl MessagingSupport {
@@ -167,7 +167,8 @@ impl MessagingSupport {
             | super::agent_binding::BoundRuntime::Antigravity { .. }
             | super::agent_binding::BoundRuntime::Devin { .. }
             | super::agent_binding::BoundRuntime::Kiro { .. } => {
-                let (handle, inbox) = crate::cli_runtime::parent_messages::message_channel();
+                let (handle, inbox) =
+                    rho_other_agents::cli_runtime::parent_messages::message_channel();
                 RuntimeMessagingPorts {
                     messaging: Self::Queued { messages: handle },
                     steering_slot: None,
@@ -281,7 +282,7 @@ impl AgentRunHandle {
         completion: tokio::sync::watch::Receiver<bool>,
         cancellation: RunCancellation,
     ) -> Self {
-        let (messages, inbox) = crate::cli_runtime::parent_messages::message_channel();
+        let (messages, inbox) = rho_other_agents::cli_runtime::parent_messages::message_channel();
         // No child reads this inbox; parent messages fail closed.
         drop(inbox);
         Self {
@@ -299,7 +300,7 @@ impl AgentRunHandle {
     pub(crate) fn completed_for_test(status: RunStatus) -> Self {
         let (_status_tx, status_rx) = tokio::sync::watch::channel(status);
         let (_completion_tx, completion_rx) = tokio::sync::watch::channel(true);
-        let (messages, inbox) = crate::cli_runtime::parent_messages::message_channel();
+        let (messages, inbox) = rho_other_agents::cli_runtime::parent_messages::message_channel();
         // Drop the inbox so late parent messages fail closed like a finished run.
         drop(inbox);
         Self {
@@ -421,7 +422,10 @@ impl AgentExecutor {
         *self.host_mcp.write().expect("delegated host MCP lock") = host_mcp;
     }
 
-    pub(crate) fn update_permission_mode(&self, mode: crate::permission::PermissionMode) {
+    pub(crate) fn update_permission_mode(
+        &self,
+        mode: rho_other_agents::permission::PermissionMode,
+    ) {
         self.config
             .write()
             .expect("delegated config lock")
@@ -429,7 +433,7 @@ impl AgentExecutor {
     }
 
     /// The mode of the session that starts the runs, as it is now.
-    pub(crate) fn launch_permission_mode(&self) -> crate::permission::PermissionMode {
+    pub(crate) fn launch_permission_mode(&self) -> rho_other_agents::permission::PermissionMode {
         self.config
             .read()
             .expect("delegated config lock")
@@ -520,7 +524,7 @@ impl AgentExecutor {
         let current_tools = AgentCapabilities::all_host_tools();
         let bound = AgentBinder::bind_frozen(&request.agent, &config, &current_tools)?;
         let (frozen_cli, session) = match request.agent.runtime {
-            crate::workflow::AgentRuntime::Rho => {
+            rho_workflow::AgentRuntime::Rho => {
                 let session = request.session.ok_or_else(|| {
                     anyhow::anyhow!("a Rho agent launch has no session to run in")
                 })?;
@@ -529,11 +533,11 @@ impl AgentExecutor {
             // The launch's session is a Rho child's; a run on these runtimes
             // is recorded under a fresh one. `bind_frozen` above already
             // refused a retired runtime.
-            crate::workflow::AgentRuntime::ClaudeCli
-            | crate::workflow::AgentRuntime::Antigravity
-            | crate::workflow::AgentRuntime::Devin
-            | crate::workflow::AgentRuntime::Kiro
-            | crate::workflow::AgentRuntime::RetiredCursor => (
+            rho_workflow::AgentRuntime::ClaudeCli
+            | rho_workflow::AgentRuntime::Antigravity
+            | rho_workflow::AgentRuntime::Devin
+            | rho_workflow::AgentRuntime::Kiro
+            | rho_workflow::AgentRuntime::RetiredCursor => (
                 // Checked now to fail the node early; `apply_frozen` checks
                 // again just before spawn, on the launch's own `PATH`.
                 Some(frozen_cli_launch(
@@ -724,7 +728,7 @@ impl AgentExecutor {
 
             let started_status = task_status_tx.borrow().clone();
             match bound.into_launch(super::agent_binding::CliRunInputs {
-                prompt: crate::cli_runtime::CliPrompt::text(prompt.clone()),
+                prompt: rho_other_agents::cli_runtime::CliPrompt::text(prompt.clone()),
                 output_file: output_file.clone(),
                 cwd: cwd.clone(),
                 cancellation: task_cancellation.clone(),
@@ -760,7 +764,9 @@ impl AgentExecutor {
                         // turns them on, as the fence allows.
                         session.overrides.runtime_children = runtime_children
                             .filter(|_| {
-                                crate::claude_runtime::fence::declares_nested_agents(&session.tools)
+                                rho_other_agents::claude_runtime::fence::declares_nested_agents(
+                                    &session.tools,
+                                )
                             })
                             .map(|children| {
                                 children.host(&session.identity, session.permission_mode)
@@ -907,9 +913,9 @@ struct BoundLaunchRequest {
 }
 
 /// External runtimes receive the same child contract as delegated Rho sessions.
-fn append_child_communication_contract(prompt: &mut crate::agent::PromptPolicy) {
-    let (crate::agent::PromptPolicy::Extend(text) | crate::agent::PromptPolicy::Replace(text)) =
-        prompt;
+fn append_child_communication_contract(prompt: &mut rho_other_agents::prompt_policy::PromptPolicy) {
+    let (rho_other_agents::prompt_policy::PromptPolicy::Extend(text)
+    | rho_other_agents::prompt_policy::PromptPolicy::Replace(text)) = prompt;
     if !text.is_empty() {
         text.push_str("\n\n");
     }
@@ -944,7 +950,7 @@ impl NoticePoster for DelegatedNoticePoster {
 struct RunTitleSinks {
     output_file: PathBuf,
     status_tx: tokio::sync::watch::Sender<RunStatus>,
-    live_title: crate::run_artifacts::LiveRunTitle,
+    live_title: rho_other_agents::run_artifacts::LiveRunTitle,
 }
 
 /// Names a run from `request`, beside the run, into `sinks`. A title that

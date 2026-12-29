@@ -332,7 +332,7 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     let (mut started, mut go) = (pipe("started"), pipe("go"));
     let dir = root.path().display();
     let adapter = root.path().join("adapter");
-    crate::executable::write_program(
+    rho_tui_pty::write_program(
         &adapter,
         &format!(
             "#!/bin/sh\ncat > /dev/null\necho > '{dir}/started'\nread -r go < '{dir}/go'\necho '{{\"protocol\":1,\"name\":\"Slow\"}}'\n"
@@ -406,7 +406,7 @@ echo $number >> RUNS
 echo '{"repo":{"owner":"acme","name":"widgets"},"number":'$number',"title":"Widgets","url":"https://git.example.com/acme/widgets/pulls/'$number'","state":"open","updated_at":"2020-01-01T00:00:00Z"}'
 "#;
     let script = script.replace("RUNS", runs.to_str().unwrap());
-    crate::executable::write_program(&adapter, &script);
+    rho_tui_pty::write_program(&adapter, &script);
     let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
     std::fs::write(home.path().join("config.toml"), entry).unwrap();
     let sessions = daemon_sessions(&home, &ScriptedForge::new());

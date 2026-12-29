@@ -5,11 +5,13 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::agent::{
     AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, AntigravityAgentConfig,
-    AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection,
-    PromptPolicy, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, ToolCapability,
+    ToolCapabilitySet, ToolPolicy,
 };
 use crate::model_aliases::ModelAliases;
 use crate::tui::text_input::{AgentField, TextInput};
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn rho_draft() -> AgentDefinition {
     AgentDefinition {
@@ -563,7 +565,7 @@ fn claude_model_choices_offer_aliases_and_keep_a_configured_model() {
     let default_rows = claude_model_choice_items(&claude_draft(), prefix);
     let expected_labels = std::iter::once("Claude Code default")
         .chain(
-            crate::claude_runtime::models::CLAUDE_MODEL_ALIASES
+            rho_other_agents::claude_runtime::models::CLAUDE_MODEL_ALIASES
                 .iter()
                 .map(|alias| alias.name),
         )

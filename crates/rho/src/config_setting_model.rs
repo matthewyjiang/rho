@@ -8,6 +8,7 @@ use toml_edit::Value;
 
 use super::{path_starts_with, read_string, takes, SettingType};
 use crate::{config::document::ConfigDocument, model_aliases::ModelAliases};
+use rho_other_agents::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
 
 /// The runtimes a model setting may pick.
 pub(crate) struct ModelSpec {
@@ -65,11 +66,10 @@ fn read_model(
                 auth,
             }))
         }
-        crate::config::CLAUDE_CLI_RUNTIME_KEY if runtime_allowed(ModelRuntime::ClaudeCli) => {
+        CLAUDE_CLI_RUNTIME_KEY if runtime_allowed(ModelRuntime::ClaudeCli) => {
             if provider.is_some() || auth.is_some() {
                 return Err(format!(
-                    "runtime {} takes no provider or auth",
-                    crate::config::CLAUDE_CLI_RUNTIME_KEY
+                    "runtime {CLAUDE_CLI_RUNTIME_KEY} takes no provider or auth"
                 ));
             }
             Ok(Some(ModelSetting::ClaudeCli { model }))
@@ -80,7 +80,7 @@ fn read_model(
                 .iter()
                 .filter_map(|runtime| match runtime {
                     ModelRuntime::Rho => Some(crate::config::RHO_RUNTIME_KEY),
-                    ModelRuntime::ClaudeCli => Some(crate::config::CLAUDE_CLI_RUNTIME_KEY),
+                    ModelRuntime::ClaudeCli => Some(CLAUDE_CLI_RUNTIME_KEY),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -108,7 +108,7 @@ fn write_model(model: &ModelSetting, doc: &mut ConfigDocument, key: &str) {
         ModelSetting::ClaudeCli { model } => {
             doc.set_value(
                 &format!("{key}.runtime"),
-                Value::from(crate::config::CLAUDE_CLI_RUNTIME_KEY),
+                Value::from(CLAUDE_CLI_RUNTIME_KEY),
             );
             doc.remove(&format!("{key}.provider"));
             doc.remove(&format!("{key}.auth"));

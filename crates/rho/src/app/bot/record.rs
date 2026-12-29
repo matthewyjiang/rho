@@ -1,6 +1,7 @@
 //! What the daemon keeps of the bot: its channels, what each account may do
 //! in them, and the @s no turn took yet. Only pending work retains a requester’s captured text.
 
+use rho_gateways::discord::ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -12,7 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     approvals::Pending,
-    ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     modes::DefaultMode,
     owed::{Answering, Limits, Say, Sentence, Talk},
     removal::Removal,
@@ -145,7 +145,7 @@ pub(super) fn save(path: &Path, id: Uuid, record: &Record) -> anyhow::Result<()>
 /// What is saved of the bot of `rho_home`: nothing where that is gone or
 /// can't be read.
 fn saved(rho_home: &Path, root: BotRoot) -> Record {
-    let path = file(&crate::daemon::state_dir(rho_home), root);
+    let path = file(&crate::paths::daemon_state_dir(rho_home), root);
     load(&path, root)
         .map(|(_, record)| record)
         .unwrap_or_default()
@@ -162,7 +162,7 @@ pub(crate) struct SavedTalk {
 
 /// The talk that `session` is, which works in `workspace`.
 pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
-    let rho_home = crate::paths::rho_dir().ok()?;
+    let rho_home = rho_other_agents::paths::rho_dir().ok()?;
     // The folder first, which spares other sessions the read.
     let (root, place) = crate::paths::bot_address(workspace, &rho_home)?;
     saved(&rho_home, root).talk(session, place)
@@ -171,7 +171,7 @@ pub(crate) fn saved_talk(session: &str, workspace: &Path) -> Option<SavedTalk> {
 /// Whether `session`, which works in `workspace`, is the private chat of this
 /// machine's bot.
 pub(crate) fn is_saved_chat(session: &str, workspace: &Path) -> bool {
-    let Ok(rho_home) = crate::paths::rho_dir() else {
+    let Ok(rho_home) = rho_other_agents::paths::rho_dir() else {
         return false;
     };
     // The folder first, which spares other sessions the read.

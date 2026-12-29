@@ -20,9 +20,10 @@ use crate::{
     },
     compaction::CompactionConfig,
     config::Config,
-    permission::{PermissionMode, SessionWriteLog},
+    permission_policy::{tool_workspace, SessionWriteLog},
     sdk_config::WorkspaceOptions,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Permission state one session owns. Starts from the process config's
 /// mode; a host's mode change applies to this session only.
@@ -249,7 +250,7 @@ impl SessionRuntime {
         }
         .build_workspace(&self.added_dirs)
         .map_err(|error| SettingChangeError::Apply(error.into()))?;
-        let workspace = mode.tool_workspace(workspace);
+        let workspace = tool_workspace(mode, workspace);
         // The whole run shape, as when the session opened: a rebuild keeps
         // its step limit, attribution and hook labels.
         let RunShape {

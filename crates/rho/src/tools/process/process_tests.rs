@@ -1,8 +1,8 @@
 use super::types::{terminal, Stream};
 use super::*;
-#[cfg(unix)]
-use crate::process_tree::process_is_running;
 use rho_tools::tool::{Tool, ToolContext, ToolError};
+#[cfg(unix)]
+use rho_tui_pty::process_is_running;
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 

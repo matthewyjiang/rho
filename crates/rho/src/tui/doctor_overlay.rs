@@ -108,7 +108,7 @@ impl App {
         };
         self.refresh_available_auths();
         let config_path = self.info.services.config_repository.configured_path()?;
-        let session_root = crate::paths::rho_dir()?.join("sessions");
+        let session_root = rho_other_agents::paths::rho_dir()?.join("sessions");
         let clipboard = crate::clipboard::doctor_report();
         self.abort_doctor_probes();
         let probes = plan_probes(&config, &self.info.runtime.provider, probe_gate());
@@ -131,7 +131,7 @@ impl App {
         // would load now.
         let plugins = crate::plugins::discover(
             &self.info.runtime.cwd,
-            crate::paths::home_dir().as_deref(),
+            rho_other_agents::paths::home_dir().as_deref(),
             crate::workspace::ProjectTrusts::of_this_process(),
         );
         let report = build_report(DoctorInputs {
@@ -141,7 +141,7 @@ impl App {
             available_auths: &self.available_auths,
             credential_store: self.credential_store.as_ref(),
             config_path: &config_path,
-            home: crate::paths::home_dir().as_deref(),
+            home: rho_other_agents::paths::home_dir().as_deref(),
             session_root: &session_root,
             herdr: HerdrProbe::from_reporter(&self.info.services.herdr),
             clipboard: &clipboard,

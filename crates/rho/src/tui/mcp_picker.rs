@@ -43,7 +43,7 @@ fn inventory_picker(items: Vec<PickerItem>, page: McpPage) -> UiPicker {
 }
 
 fn mode_item(inventory: &SessionMcpInventoryAnswer) -> PickerItem {
-    let config = crate::paths::display(&inventory.config_path);
+    let config = rho_other_agents::paths::display(&inventory.config_path);
     let connected = inventory
         .servers
         .iter()

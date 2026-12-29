@@ -724,7 +724,7 @@ pub(super) fn summary_to_wire(
     listing: Listing,
 ) -> wire::DetailedSessionSummary {
     let engine = summary.runtime();
-    let bot_channel = crate::paths::rho_dir()
+    let bot_channel = rho_other_agents::paths::rho_dir()
         .ok()
         .and_then(|rho_home| summary.bot_channel(&rho_home))
         .map(|channel| channel.to_string());

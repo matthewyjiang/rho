@@ -171,7 +171,7 @@ fn update_one(
         return Err(ManageError::NotFound(format!(
             "`{name}` was installed from {} but {} is missing; reinstall it with `rho plugins install`",
             source.describe(),
-            crate::paths::display(&path)
+            rho_other_agents::paths::display(&path)
         )));
     }
 

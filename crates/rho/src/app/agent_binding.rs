@@ -4,13 +4,15 @@ use rho_providers::credentials::CredentialStore;
 
 use crate::{
     agent::{
-        on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntime,
-        AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
-        SessionAge, StarterHears, ToolCapability, ToolPolicy,
+        on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId,
+        AgentRuntimeSpec, ModelPolicy, OnRuntime, ReasoningLevel, RhoTools, SessionAge,
+        StarterHears, ToolCapability, ToolPolicy,
     },
     config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
-    runtime_options::RuntimeOptions,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_other_agents::runtime_options::RuntimeOptions;
 
 #[path = "agent_binding_acp.rs"]
 mod acp;
@@ -234,44 +236,46 @@ impl BoundAgent {
     /// Identity stamped onto `result.json` at the Starting boundary.
     ///
     /// Reasoning is what bind settled on. Claude inherit is `None`.
-    pub(crate) fn artifact_identity(&self) -> crate::run_artifacts::RunArtifactIdentity {
+    pub(crate) fn artifact_identity(&self) -> rho_other_agents::run_artifacts::RunArtifactIdentity {
         match self.runtime() {
             BoundRuntime::ClaudeCli {
                 model, reasoning, ..
-            } => crate::run_artifacts::RunArtifactIdentity {
+            } => rho_other_agents::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
                 agent_fingerprint: self.fingerprint().to_string(),
-                provider: crate::agent::AgentRuntime::ClaudeCli
+                provider: rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli
                     .model_provider()
                     .expect("an agent's runtime names its models")
                     .into(),
                 // `None` means no model pin; Claude Code chooses.
                 model: model.clone(),
-                runtime: crate::agent::AgentRuntime::ClaudeCli,
+                runtime: rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
                 reasoning: *reasoning,
             },
-            BoundRuntime::Rho { config, .. } => crate::run_artifacts::RunArtifactIdentity {
-                agent_id: self.id().to_string(),
-                agent_fingerprint: self.fingerprint().to_string(),
-                // Only the TUI's root binds with no model, and it records
-                // no run.
-                provider: config
-                    .conversation_model
-                    .as_ref()
-                    .map(|chosen| chosen.provider.clone())
-                    .unwrap_or_default(),
-                model: config
-                    .conversation_model
-                    .as_ref()
-                    .map(|chosen| chosen.model.clone()),
-                runtime: crate::agent::AgentRuntime::Rho,
-                reasoning: Some(config.reasoning),
-            },
+            BoundRuntime::Rho { config, .. } => {
+                rho_other_agents::run_artifacts::RunArtifactIdentity {
+                    agent_id: self.id().to_string(),
+                    agent_fingerprint: self.fingerprint().to_string(),
+                    // Only the TUI's root binds with no model, and it records
+                    // no run.
+                    provider: config
+                        .conversation_model
+                        .as_ref()
+                        .map(|chosen| chosen.provider.clone())
+                        .unwrap_or_default(),
+                    model: config
+                        .conversation_model
+                        .as_ref()
+                        .map(|chosen| chosen.model.clone()),
+                    runtime: rho_other_agents::agent_runtime::AgentRuntime::Rho,
+                    reasoning: Some(config.reasoning),
+                }
+            }
             BoundRuntime::Antigravity { model, .. }
             | BoundRuntime::Devin { model, .. }
             | BoundRuntime::Kiro { model, .. } => {
                 let runtime = self.runtime.runtime();
-                crate::run_artifacts::RunArtifactIdentity {
+                rho_other_agents::run_artifacts::RunArtifactIdentity {
                     agent_id: self.id().to_string(),
                     agent_fingerprint: self.fingerprint().to_string(),
                     provider: runtime
@@ -335,7 +339,7 @@ impl AgentBinder {
         store: &dyn CredentialStore,
     ) -> anyhow::Result<BoundAgent> {
         if model_override.is_some()
-            && definition.runtime.runtime() != crate::agent::AgentRuntime::Rho
+            && definition.runtime.runtime() != rho_other_agents::agent_runtime::AgentRuntime::Rho
         {
             anyhow::bail!(
                 "agent '{}': per-call model overrides require runtime rho, not {}",

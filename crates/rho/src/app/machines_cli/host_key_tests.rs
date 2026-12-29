@@ -7,7 +7,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{HostKeys, KeyLine, Refused, Settings};
-use crate::executable::write_program;
+use rho_tui_pty::write_program;
 
 const SHOWN: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIEIcKQvIW7kHhQZ3xLwRz8nNh0Q1mJvYk1mXl8q0a5d";

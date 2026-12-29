@@ -25,10 +25,10 @@ use crate::{
     added_dirs::AddedDirs,
     agent::{read_only_tools, AgentCapabilities},
     diagnostics::RuntimeDiagnostics,
-    permission::PermissionMode,
     session_environment::SessionEnvironment,
     tools::mcp::{McpAuthorizationMode, McpElicitationSupport},
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What one read-only session is built from.
 pub(super) struct ReadOnlySession<'a> {

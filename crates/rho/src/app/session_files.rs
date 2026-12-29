@@ -19,7 +19,7 @@ use std::{
 use rho_sdk::SessionId;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The suffix of a record file. The atomic writer's temp files end in
 /// `.tmp`, so a crash mid-write leaves nothing the loader reads.

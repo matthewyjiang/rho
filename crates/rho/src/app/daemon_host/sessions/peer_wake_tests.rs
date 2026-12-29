@@ -687,7 +687,7 @@ async fn a_linked_starters_message_asks_a_reporting_session_for_more() {
         peer,
         machine: "there".into(),
         call: "rho/session/steer",
-        max_mode: crate::permission::PermissionMode::Bypass,
+        max_mode: rho_other_agents::permission::PermissionMode::Bypass,
         workspaces: Workspaces::Any,
         sender: Some(starter.clone()),
     };

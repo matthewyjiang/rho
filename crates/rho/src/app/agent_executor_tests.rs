@@ -107,15 +107,15 @@ fn parent_selection_updates_are_shared_with_executor_clones() {
     assert_eq!(config.reasoning, rho_sdk::ReasoningLevel::Low);
     drop(config);
 
-    executor.update_permission_mode(crate::permission::PermissionMode::Plan);
+    executor.update_permission_mode(rho_other_agents::permission::PermissionMode::Plan);
     assert_eq!(
         cloned.launch_permission_mode(),
-        crate::permission::PermissionMode::Plan
+        rho_other_agents::permission::PermissionMode::Plan
     );
-    cloned.update_permission_mode(crate::permission::PermissionMode::Supervised);
+    cloned.update_permission_mode(rho_other_agents::permission::PermissionMode::Supervised);
     assert_eq!(
         executor.launch_permission_mode(),
-        crate::permission::PermissionMode::Supervised
+        rho_other_agents::permission::PermissionMode::Supervised
     );
 }
 
@@ -178,12 +178,13 @@ fn a_parent_that_stays_on_its_auth_keeps_who_chose_it() {
 
 #[test]
 fn update_selection_does_not_alter_bound_claude_runtime() {
-    use crate::agent::{AgentDefinition, AgentId, AgentRuntimeSpec, PromptPolicy};
+    use crate::agent::{AgentDefinition, AgentId, AgentRuntimeSpec};
     use crate::app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime};
+    use rho_other_agents::prompt_policy::PromptPolicy;
 
     let executor = AgentExecutor::new(
         Config {
-            permission_mode: crate::permission::PermissionMode::Plan,
+            permission_mode: rho_other_agents::permission::PermissionMode::Plan,
             ..Config::with_model("openai-codex", "gpt-parent-before", "codex")
         },
         PathBuf::new(),
@@ -264,7 +265,10 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
             assert_eq!(model.as_deref(), Some("opus"));
             assert_eq!(tools.as_slice(), ["Read".to_string()].as_slice());
             assert!(!*inherit_claude_config);
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Plan
+            );
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }
@@ -293,7 +297,10 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
         } => {
             assert_eq!(model.as_deref(), Some("opus"));
             // Permission mode is the only host field Claude bind snapshots.
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Plan
+            );
         }
         BoundRuntime::Rho { .. }
         | BoundRuntime::Antigravity { .. }

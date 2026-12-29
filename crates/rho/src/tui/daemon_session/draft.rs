@@ -327,7 +327,7 @@ impl DaemonSession {
                 // As the daemon says it of an opened session.
                 self.pending.push(DaemonView::Notice(format!(
                     "added directory {}",
-                    crate::paths::display(path)
+                    rho_other_agents::paths::display(path)
                 )));
                 self.pending
                     .push(DaemonView::Options(Box::new(draft.options.options())));

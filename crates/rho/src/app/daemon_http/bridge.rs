@@ -71,9 +71,10 @@ use tokio_tungstenite::{
 };
 
 use crate::{
-    app::server_log::ServerLog, caller_context::SESSION_ID_ENV, client_variables, daemon::Opener,
+    app::server_log::ServerLog, caller_context::SESSION_ID_ENV, daemon::Opener,
     workspace::TRUST_PROJECT_HOOKS_ENV,
 };
+use rho_other_agents::client_variables;
 
 /// Frames queued toward one WebSocket client before the bridge stops reading
 /// the daemon, so a slow client slows its own daemon connection instead of

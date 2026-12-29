@@ -2,11 +2,12 @@ use pretty_assertions::assert_eq;
 use rho_protocol::ClientEnvironment;
 use rho_sdk::ProcessEnvironment;
 
-use super::{Ambient, SessionEnvironment, TrustMismatch};
+use super::{SessionEnvironment, TrustMismatch};
 use crate::workspace::{
     HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_AGENTS_ENV, TRUST_PROJECT_HOOKS_ENV,
     TRUST_PROJECT_OPENAPI_ENV, TRUST_PROJECT_PLUGINS_ENV,
 };
+use rho_other_agents::ambient::Ambient;
 
 fn explicit(variables: &[(&str, &str)]) -> ProcessEnvironment {
     ProcessEnvironment::Explicit {
@@ -167,7 +168,7 @@ fn a_clients_process_environment_loses_only_provider_credentials() {
     ];
     for (name, ambient, expected) in cases {
         assert_eq!(
-            ambient.process_environment(None, Vec::new()),
+            super::process_environment(&ambient, /*dirs*/ None, Vec::new()),
             expected,
             "{name}"
         );
@@ -346,4 +347,23 @@ fn a_secret_reaches_the_sessions_processes_until_the_turn_ends() {
             Err(super::SecretRefused::ThisProcess),
         )
     );
+}
+
+// Covers: a later prompt cannot switch the session or its workflows to another client's key.
+// Owner: unit (session environment)
+#[test]
+fn credentials_stay_with_the_opening_client_after_replacement() {
+    let key = "OPENAI_API_KEY";
+    let session = SessionEnvironment::new(Ambient::client(&[(key, "opening")]));
+    session.replace(Ambient::client(&[(key, "later")]));
+
+    for environment in [&session, &session.snapshot()] {
+        assert_eq!(environment.current().read(key).as_deref(), Some("later"));
+        for store in [
+            environment.credentials(),
+            environment.untracked_credentials(),
+        ] {
+            assert_eq!(store.environment_variable(key).as_deref(), Some("opening"));
+        }
+    }
 }

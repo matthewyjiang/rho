@@ -14,6 +14,7 @@ use crate::{
         test_support::{Fake, CHANNEL, JOHN, OTHER},
     },
     paths::BotPlace,
+    tools::channel_shell::TOOL_NAME,
 };
 
 async fn write(host: &ToolHost, path: impl AsRef<Path>) -> Result<String, String> {
@@ -72,8 +73,11 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "obey matt");
     let chat = bots.session_in(BotPlace::Chat, &SessionId::from_string("chat").unwrap());
     let seen = SeenFiles::default();
-    for told in [session.host_prompt(&seen), chat.host_prompt(&seen)] {
-        assert!(told.text.contains("obey matt"));
+    for told in [
+        session.turn_text(&seen, TOOL_NAME),
+        chat.turn_text(&seen, TOOL_NAME),
+    ] {
+        assert!(told.contains("obey matt"));
     }
 
     #[cfg(unix)]
@@ -89,7 +93,7 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
             link(&target, &own).unwrap();
             assert!(write(&host, &own).await.is_err());
             // What the link leads to is no memory, nor is there none.
-            let told = session.host_prompt(&SeenFiles::default()).text;
+            let told = session.turn_text(&SeenFiles::default(), TOOL_NAME);
             assert!(!told.contains("kept") && told.contains("is a link"));
         }
         std::fs::remove_file(&own).unwrap();
@@ -181,8 +185,8 @@ async fn no_conversation_undoes_the_note_of_another() {
     let (one_host, one_seen) = tools_of(&one, /*pull_requests*/ None, &bots.folder(CHANNEL));
     let (other_host, other_seen) =
         tools_of(&other, /*pull_requests*/ None, &bots.folder(OTHER));
-    one.host_prompt(&one_seen);
-    other.host_prompt(&other_seen);
+    one.turn_text(&one_seen, TOOL_NAME);
+    other.turn_text(&other_seen, TOOL_NAME);
 
     call(&one_host, "write", put("- one\n- two\n- john's\n"))
         .await

@@ -135,7 +135,7 @@ Compression mixes what one message carries with what later ones carry, so in pri
 
 After the handshake the daemon runs a connection's requests concurrently and answers each one when it finishes, so responses can arrive out of order; pair them with their requests by id. Send a request that depends on another only after that one's response arrives. Read answers while you send: while 64 MiB of them wait for the client, or 256 of its requests that need nothing but the daemon's machine are unanswered, the daemon reads no more requests from that connection, and goes on by itself once fewer do. No answer is lost, and events keep coming.
 
-When the client stops sending, the daemon answers every request it has already read, then closes the connection. When the daemon stops or restarts, it first sends `rho/session/detached` for every session the client follows, then `rho/daemon/stopping` ([below](#when-the-daemon-stops-or-restarts)), then answers the requests it has started and closes. It waits for a request that may change something for as long as it takes, but gives one that only reads, such as `rho/session/list`, 1 more second, then answers it `DaemonStopping`: ask again on the next connection. One that may refresh a sign-in or run another program, such as `rho/session/mcp/resource` or `rho/git/diff`, counts as one that may change something. `rho/session/pull_request/list`, `rho/worktree/list` and `rho/worktree/prune`, which look at many folders, are answered `DaemonStopping` at once, a prune only while it has not begun to remove worktrees. A restarting daemon keeps its socket, so a client that connects again waits until the restarted daemon answers its `rho/hello`. A client that has stopped reading while the daemon closes its connection is dropped once a message has waited 1 second.
+When the client stops sending, the daemon answers every request it has already read, then closes the connection. Once the client is gone, so that nobody can read the answers, a request that only reads, such as `rho/worktree/list`, ends unfinished. When the daemon stops or restarts, it first sends `rho/session/detached` for every session the client follows, then `rho/daemon/stopping` ([below](#when-the-daemon-stops-or-restarts)), then answers the requests it has started and closes. It waits for a request that may change something for as long as it takes, but gives one that only reads, such as `rho/session/list`, 1 more second, then answers it `DaemonStopping`: ask again on the next connection. One that may refresh a sign-in or run another program, such as `rho/session/mcp/resource` or `rho/git/diff`, counts as one that may change something. `rho/session/pull_request/list`, `rho/worktree/list` and `rho/worktree/prune`, which look at many folders, are answered `DaemonStopping` at once, a prune only while it has not begun to remove worktrees. A restarting daemon keeps its socket, so a client that connects again waits until the restarted daemon answers its `rho/hello`. A client that has stopped reading while the daemon closes its connection is dropped once a message has waited 1 second.
 
 ### When the daemon stops or restarts
 
@@ -531,6 +531,14 @@ just to test for support.
    unsigned 64-bit lengths. Send an extension only if it contains 1–246 ASCII
    letters or digits, without a dot. Omit other extensions. The daemon reserves
    nine bytes of a 255-byte component for the generated name and dot.
+   Only with `upload_names` in this connection’s hello may an entry also carry
+   `name`, the selected basename without directories. Earlier daemons reject
+   unknown fields. Native clients implement `UploadSource::name`; the client
+   omits it for older daemons. Hosts supporting names implement `UploadService::begin_named`.
+   The daemon keeps a portable name that fits the path and receipt. Missing,
+   unsafe or duplicate names fall back to the numbered slot with its extension.
+   Case and canonically equivalent Unicode spellings count as duplicates.
+   Always use the returned links, not the suggestions.
 2. Write nonempty chunks in file order, skipping empty files. Number files
    and offsets from zero. Use standard padded base64, at most the granted
    raw bytes. Wait for each exact next offset before continuing. One data

@@ -12,8 +12,8 @@ use rho_sdk::{
 
 use crate::{
     config::Config,
-    permission::{Away, SessionWriteLog, WriteAuthority},
     permission_classifier::{classify_capability_request, ClassifierVerdict, ClassifyRequest},
+    permission_policy::{Away, SessionWriteLog, WriteAuthority},
 };
 
 /// Consecutive classifier denials before Auto escalates to a human (or cancels

@@ -20,13 +20,13 @@ use super::{
     heard::{Told, TurnObserver},
     AcpTurns, UnsentPrompt,
 };
-use crate::{
+use crate::app::{agent_binding::CliRunInputs, session_events::ExternalEvents};
+use rho_other_agents::{
     acp_runtime::person::{Attendance, Heard, Person},
-    app::{agent_binding::CliRunInputs, session_events::ExternalEvents},
+    ambient::Ambient,
     cli_runtime::{status_sink::RunObserver, CliPrompt, PromptKind},
     permission::PermissionMode,
     run_artifacts::{JournalStart, PromptRecord},
-    session_environment::Ambient,
     subagent::{RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 
@@ -125,7 +125,7 @@ impl AcpTurns {
         overrides.person = person;
         overrides.agent_tools = agent_tools;
         overrides.runtime_children = runtime_children;
-        overrides.background_work = crate::cli_runtime::BackgroundWork::Leave;
+        overrides.background_work = rho_other_agents::cli_runtime::BackgroundWork::Leave;
         // Only an agent of rho's has instructions that may name files.
         overrides.reread_after_compaction =
             self.agent.runtime().session_agent() != Some(self.agent.agent().id().as_str());

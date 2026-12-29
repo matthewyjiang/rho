@@ -5,10 +5,10 @@ use rho_sdk::{
 };
 
 use crate::{
-    agent::PromptPolicy,
     display_transcript::{DisplayRow, DisplayTranscript},
     session::{tree::NodeId, SavedAgent, SavedRoot, Session, SessionOrigin},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// `session` at `revision`, compacted `compactions` times, its conversation
 /// opening with `prompt`.

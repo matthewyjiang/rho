@@ -383,7 +383,7 @@ async fn run_text(
     process_config: &Config,
 ) -> anyhow::Result<TurnOutcome> {
     let input = UserInput::text(text);
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let command = {
         let scope = CommandScope::of(runtime, home.as_deref(), process_config);
         // Expansion can wait on an MCP server, so a stop drops it.

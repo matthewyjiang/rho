@@ -27,9 +27,9 @@ use std::path::Path;
 
 use crate::{
     app::agent_binding::{ExternalLaunch, ResumedInstructions, SessionInstructions},
-    cli_runtime::{after_compaction::AfterCompaction, PromptKind},
     prompt::{agent_session::ServedToolGuide, UnreadInstructions},
 };
+use rho_other_agents::cli_runtime::{after_compaction::AfterCompaction, PromptKind};
 
 /// The instructions the agent's session last got, kept in the session's
 /// folder for a runtime that keeps the first ones.
@@ -52,7 +52,7 @@ pub(super) fn instruct(
     artifacts: &Path,
     served: Option<&ServedToolGuide>,
 ) -> Instructed {
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let SessionInstructions {
         text: instructions,
         resumed,
@@ -93,7 +93,7 @@ pub(super) fn instruct(
 
 /// Writes `text` to `path`, in the session's folder.
 fn write(path: &Path, text: &str) {
-    if let Err(error) = crate::config_writer::write_bytes_atomically(path, text.as_bytes()) {
+    if let Err(error) = rho_atomic_file::write_bytes_atomically(path, text.as_bytes()) {
         tracing::warn!(
             path = %path.display(),
             %error,

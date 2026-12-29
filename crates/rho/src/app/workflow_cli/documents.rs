@@ -8,11 +8,9 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{
-    cli::WorkflowDocumentFormat,
-    workflow::{
-        NodeId, ScopeState, StoredPlan, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowState,
-    },
+use crate::cli::WorkflowDocumentFormat;
+use rho_workflow::{
+    NodeId, ScopeState, StoredPlan, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowState,
 };
 
 use super::WorkflowOps;
@@ -48,7 +46,7 @@ pub(super) fn run_status(prefix: &str, output: WorkflowDocumentFormat) -> anyhow
         /*config_path*/ None,
         &crate::session_environment::SessionEnvironment::default(),
     )?;
-    let run = ops.load_run_prefix(prefix)?;
+    let run = ops.service.load_run_prefix(prefix)?;
     let state = &run.state.state;
     let outcome = state.outcome();
     match output {

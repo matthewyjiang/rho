@@ -4,7 +4,8 @@ use pretty_assertions::assert_eq;
 use rho_providers::credentials::{CredentialStoreBackend, WebSearchCredential};
 
 use super::{upgrade_2x, Upgraded};
-use crate::{config::Config, permission::PermissionMode, settled_file::clock};
+use crate::{config::Config, settled_file::clock};
+use rho_other_agents::permission::PermissionMode;
 
 /// A `config.toml` as rho 2.x saved it: every group, every key.
 const SAVED_BY_2X: &str = include_str!("fixtures/config-saved-by-2x.toml");

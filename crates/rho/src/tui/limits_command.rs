@@ -23,7 +23,8 @@ use super::{
     theme::Theme,
     App, ComposerMode, PanelOverlay,
 };
-use crate::{app::daemon_client::Link, claude_runtime::rate_limit::format_age_since};
+use crate::app::daemon_client::Link;
+use rho_other_agents::claude_runtime::rate_limit::format_age_since;
 
 const BAR_WIDTH: usize = 10;
 const RELATIVE_RESET_CUTOFF_SECONDS: i64 = 24 * 60 * 60;

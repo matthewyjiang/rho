@@ -21,9 +21,9 @@ use std::sync::atomic::Ordering;
 use rho_protocol::{self as wire, ErrorCode, RpcError, SessionCapability};
 
 use super::{super::runtimes, LoadedSession};
-use crate::{
+use rho_other_agents::{
     acp_runtime::{adapters::AdapterFacts, policy::AcpProtocol},
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
 };
 
 /// What runs a session: its runtime, for an ACP runtime what its adapter

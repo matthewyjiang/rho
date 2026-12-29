@@ -23,11 +23,8 @@ use super::{
     daemon_jobs::{session_jobs, ENDED_RETENTION},
     App,
 };
-use crate::{
-    session::SessionPersistence,
-    subagent::{self, RunStatus},
-    tools::agent::SubagentSnapshot,
-};
+use crate::{session::SessionPersistence, subagent_storage, tools::agent::SubagentSnapshot};
+use rho_other_agents::subagent::{self, RunStatus};
 
 /// What the agent rail remembers between job lists.
 #[derive(Default)]
@@ -45,7 +42,7 @@ impl SubagentRuns {
     /// The status of `run`, read from its artifact directory.
     fn status(&mut self, run: &str) -> Option<RunStatus> {
         if !self.directories.contains_key(run) {
-            let directory = subagent::resolve_run_directory(run).ok()?;
+            let directory = subagent_storage::resolve_run_directory(run).ok()?;
             self.directories.insert(run.to_owned(), directory);
         }
         subagent::read_status(&self.directories[run].join(subagent::RESULT_FILE_NAME))

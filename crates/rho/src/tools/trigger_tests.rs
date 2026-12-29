@@ -9,9 +9,8 @@ use crate::{
         Opened,
     },
     caller_context::{Access, CallerContext, Scope, Workspaces},
-    permission::PermissionMode,
-    session_environment::Ambient,
 };
+use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
 
 /// What a call asks the session's permissions for, or why it doesn't.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

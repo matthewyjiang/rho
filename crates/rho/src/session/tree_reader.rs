@@ -20,8 +20,8 @@ use super::{
     },
     Session, SessionEngine,
 };
-use crate::{
-    agent::AgentRuntime,
+use rho_other_agents::{
+    agent_runtime::AgentRuntime,
     subagent::{self, RecordedRuntime, RESULT_FILE_NAME},
 };
 

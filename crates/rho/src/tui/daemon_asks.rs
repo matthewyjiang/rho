@@ -21,7 +21,8 @@ use rho_sdk::{
 use serde_json::Value;
 
 use super::{approval::ApprovalPrompt, secret_ask::SecretReply};
-use crate::{permission::PermissionMode, tools::plan_exit};
+use crate::tools::plan_exit;
+use rho_other_agents::permission::PermissionMode;
 
 /// How the TUI puts a daemon input request to the person.
 pub(super) enum DaemonPrompt {

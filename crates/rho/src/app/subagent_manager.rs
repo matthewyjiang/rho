@@ -26,8 +26,9 @@ use {
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
-    crate::subagent::{self, RunStatus},
+    crate::subagent_storage,
     crate::workspace::ProjectTrust,
+    rho_other_agents::subagent::{self, RunStatus},
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
@@ -121,9 +122,9 @@ struct RunLaunch {
     works_in: PathBuf,
     /// Where the parent's subagents' runs go, which the children the run's
     /// agent starts on its own share.
-    placement: subagent::RunPlacement,
+    placement: subagent_storage::RunPlacement,
     /// The workspace the run index files those children's runs under
-    /// (`subagent::reserve_run_directory`): the parent's own, as for its
+    /// (`subagent_storage::reserve_run_directory`): the parent's own, as for its
     /// subagents', even for a run in a worktree.
     indexed_under: PathBuf,
 }
@@ -267,7 +268,7 @@ pub struct SubagentManager {
 #[derive(Clone)]
 struct ParentBinding {
     /// Where the subagents' run artifacts go.
-    placement: subagent::RunPlacement,
+    placement: subagent_storage::RunPlacement,
     /// The workspace the parent is saved in, `None` while it has no file.
     /// Each subagent's session records it with the parent's id.
     workspace: Option<PathBuf>,
@@ -301,7 +302,7 @@ impl SubagentManager {
             started: Arc::new(tokio::sync::Notify::new()),
             told: Arc::default(),
             parent: Arc::new(Mutex::new(ParentBinding {
-                placement: subagent::RunPlacement::parentless(),
+                placement: subagent_storage::RunPlacement::parentless(),
                 workspace: None,
                 persistence: SessionPersistence::Saved,
             })),
@@ -361,7 +362,7 @@ impl SubagentManager {
         persistence: SessionPersistence,
     ) {
         *self.parent.lock().expect("delegated session lock") = ParentBinding {
-            placement: subagent::RunPlacement::for_parent_session(
+            placement: subagent_storage::RunPlacement::for_parent_session(
                 session_id,
                 storage.and_then(crate::session::Session::subagents_dir),
             ),
@@ -380,7 +381,10 @@ impl SubagentManager {
 
     /// Updates the policy snapshot used by future launches. Already-spawned
     /// agents retain the mode captured when they were launched.
-    pub(crate) fn update_permission_mode(&self, mode: crate::permission::PermissionMode) {
+    pub(crate) fn update_permission_mode(
+        &self,
+        mode: rho_other_agents::permission::PermissionMode,
+    ) {
         self.executor.update_permission_mode(mode);
     }
 
@@ -412,11 +416,11 @@ impl SubagentManager {
         let executor = self.executor.clone();
         let root = self.worktree_root.clone();
         let mode = executor.launch_permission_mode();
-        let allowed = crate::permission::worktree_programs(trust, Some(mode));
+        let allowed = crate::permission_policy::worktree_programs(trust, Some(mode));
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,
-                None => crate::worktree::root(&crate::paths::rho_dir()?),
+                None => crate::worktree::root(&rho_other_agents::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
             let start = executor.worktree_start();
@@ -481,7 +485,7 @@ impl SubagentManager {
         let run_cwd = cwd.to_path_buf();
         let reserving = placement.clone();
         let (id, directory) = tokio::task::spawn_blocking(move || {
-            subagent::reserve_run_directory(&reserving, &run_cwd)
+            subagent_storage::reserve_run_directory(&reserving, &run_cwd)
         })
         .await??;
         let launch = RunLaunch {
@@ -505,7 +509,7 @@ impl SubagentManager {
                 let cleanup_id = id.clone();
                 let cleanup_directory = directory.clone();
                 let cleanup = tokio::task::spawn_blocking(move || {
-                    subagent::release_run_directory(&cleanup_id, &cleanup_directory)
+                    subagent_storage::release_run_directory(&cleanup_id, &cleanup_directory)
                 })
                 .await?;
                 if let Err(cleanup_error) = cleanup {
@@ -570,10 +574,10 @@ impl SubagentManager {
         self.insert_completed_status_for_test(
             id,
             session_id,
-            crate::subagent::RunStatus {
-                state: crate::subagent::RunState::Ok,
+            rho_other_agents::subagent::RunStatus {
+                state: rho_other_agents::subagent::RunState::Ok,
                 total_cost_usd,
-                ..crate::subagent::RunStatus::default()
+                ..rho_other_agents::subagent::RunStatus::default()
             },
         );
     }
@@ -583,7 +587,7 @@ impl SubagentManager {
         &self,
         id: &str,
         session_id: &str,
-        status: crate::subagent::RunStatus,
+        status: rho_other_agents::subagent::RunStatus,
     ) {
         self.insert_handle_for_test(id, session_id, AgentRunHandle::completed_for_test(status));
     }
@@ -672,7 +676,7 @@ impl SubagentManager {
 
     /// Read launch metadata without acknowledging a completion notification.
     pub(crate) fn status(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         self.inner
             .lock()
             .expect("delegated registry lock")
@@ -692,7 +696,7 @@ impl SubagentManager {
 
     /// Display identity without marking a run's result as observed.
     pub(crate) fn task_identity(&self, id: &str) -> Option<SubagentTaskIdentity> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let entries = self.inner.lock().expect("delegated registry lock");
         let entry = entries.get(&id)?;
         let task = entry.display_title(entry.handle.status().title);
@@ -863,7 +867,7 @@ impl SubagentManager {
     /// automatic notification will not repeat a result the parent already
     /// read through `status` or `stop`.
     pub fn observe(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let _delivery = super::notification_delivery::lock();
         let mut entries = self.inner.lock().expect("delegated registry lock");
         let entry = entries.get_mut(&id)?;
@@ -887,7 +891,7 @@ impl SubagentManager {
 
     #[cfg(test)]
     pub async fn wait_done(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let mut handle = self
             .inner
             .lock()
@@ -900,7 +904,7 @@ impl SubagentManager {
     }
 
     pub async fn stop(&self, id: &str) -> anyhow::Result<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id)?;
+        let id = rho_other_agents::subagent::normalize_id(id)?;
         let mut handle = {
             let mut entries = self.inner.lock().expect("delegated registry lock");
             let entry = entries

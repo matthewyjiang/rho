@@ -6,13 +6,14 @@ use serde::Serialize;
 
 use crate::{
     cli::{Cli, McpCommand},
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
     tools::mcp::{
         McpAuthorizationMode, McpCatalog, McpConnectOutcome, McpLoadMode, McpRoots,
         McpServerReport, McpServerStatus, McpSessionOptions, McpSessionPlan, McpSessionReport,
         McpTransportSummary,
     },
 };
+use rho_other_agents::ambient::Ambient;
 
 use super::{config_repository::ConfigRepository, configured_mcp::ConfiguredMcp};
 

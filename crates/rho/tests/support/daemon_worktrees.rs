@@ -11,6 +11,8 @@ use std::{
     path::Path,
     process::{Output, Stdio},
 };
+#[cfg(unix)]
+use std::{path::PathBuf, process::Command};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
@@ -755,6 +757,38 @@ async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
     );
 }
 
+/// Adds a worktree of each name that no session owns, and returns the folder
+/// they are in.
+#[cfg(unix)]
+fn add_worktrees(sandbox: &Sandbox, names: &[String]) -> PathBuf {
+    init_repo(&sandbox.workspace);
+    let worktrees = sandbox.isolated.rho_home().join("worktrees");
+    for name in names {
+        let path = worktrees.join(name);
+        let add = ["worktree", "add", "--quiet", path.to_str().unwrap()];
+        git(&sandbox.workspace, &add);
+    }
+    worktrees
+}
+
+/// A daemon whose git notes where and with what it runs, in the file
+/// returned, and hangs on a worktree named `stuck-`.
+#[cfg(unix)]
+fn with_noting_git(sandbox: &Sandbox) -> (Command, PathBuf) {
+    let bin = sandbox.workspace.parent().unwrap().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let (noted, path) = (bin.join("noted"), std::env::var("PATH").unwrap());
+    let noting = format!(
+        "#!/bin/sh\necho \"$PWD $*\" >> '{}'\nPATH='{path}'\nexport PATH\n\
+         case \"$PWD $*\" in */worktrees/stuck-*) exec sleep 60;; esac\nexec git \"$@\"\n",
+        noted.display()
+    );
+    rho_tui_pty::write_program(&bin.join("git"), &noting);
+    let mut daemon = sandbox.rho("fixed");
+    daemon.env("PATH", format!("{}:{path}", bin.display()));
+    (daemon, noted)
+}
+
 // Covers: `rho worktrees delete` has git look at the worktree named and at no
 // other, however many there are.
 // Owner: deleting worktrees through `rho worktrees delete`.
@@ -762,24 +796,8 @@ async fn a_deleted_worktrees_session_reopens_on_the_branch_it_switched_to() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_a_worktree_checks_no_other() {
     let sandbox = Sandbox::new();
-    init_repo(&sandbox.workspace);
-    let worktrees = sandbox.isolated.rho_home().join("worktrees");
-    for name in ["named", "other"] {
-        let path = worktrees.join(name);
-        let add = ["worktree", "add", "--quiet", path.to_str().unwrap()];
-        git(&sandbox.workspace, &add);
-    }
-    // The daemon's git notes where and with what it runs.
-    let bin = sandbox.workspace.parent().unwrap().join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let (noted, path) = (bin.join("noted"), std::env::var("PATH").unwrap());
-    let noting = format!(
-        "#!/bin/sh\necho \"$PWD $*\" >> '{}'\nPATH='{path}'\nexport PATH\nexec git \"$@\"\n",
-        noted.display()
-    );
-    rho_tui_pty::write_program(&bin.join("git"), &noting);
-    let mut daemon = sandbox.rho("fixed");
-    daemon.env("PATH", format!("{}:{path}", bin.display()));
+    let worktrees = add_worktrees(&sandbox, &["named".to_owned(), "other".to_owned()]);
+    let (daemon, noted) = with_noting_git(&sandbox);
     let _daemon = sandbox.spawn_daemon(daemon, &[]).await;
 
     let deleted = sandbox
@@ -799,6 +817,57 @@ async fn deleting_a_worktree_checks_no_other() {
         ),
         (Some(0), false, true, false),
         "stderr: {}\ngit:\n{noted}",
+        String::from_utf8_lossy(&deleted.stderr)
+    );
+}
+
+// Covers: the worktree list of a client that was killed ends, so a delete
+// asked for next doesn't wait until all its folders were looked at.
+// Owner: deleting worktrees through `rho worktrees delete`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delete_does_not_wait_for_a_killed_clients_list() {
+    // More than twice what the daemon looks at together, so that some are
+    // still to come when the client is killed.
+    let stuck: Vec<String> = (10..36).map(|n| format!("stuck-{n}")).collect();
+    let sandbox = Sandbox::new();
+    let names = [stuck.clone(), vec!["wanted".to_owned()]].concat();
+    let worktrees = add_worktrees(&sandbox, &names);
+    let (daemon, noted) = with_noting_git(&sandbox);
+    let _daemon = sandbox.spawn_daemon(daemon, &[]).await;
+    let looked_at = |name: &String| {
+        let noted = std::fs::read_to_string(&noted).unwrap_or_default();
+        noted.contains(&format!("/worktrees/{name}"))
+    };
+    let mut status = sandbox
+        .rho("fixed")
+        .args(["worktrees", "status"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    sandbox
+        .poll_until("the list to look at a worktree", async || {
+            stuck.iter().any(looked_at).then_some(())
+        })
+        .await;
+    status.kill().unwrap();
+    status.wait().unwrap();
+
+    let deleted = sandbox
+        .rho("fixed")
+        .args(["worktrees", "delete", "wanted", "--yes"])
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        (
+            deleted.status.code(),
+            worktrees.join("wanted").exists(),
+            stuck.iter().all(looked_at),
+        ),
+        (Some(0), false, false),
+        "stderr: {}",
         String::from_utf8_lossy(&deleted.stderr)
     );
 }

@@ -27,11 +27,14 @@ use super::{
     },
 };
 use crate::{
+    session::SessionPersistence,
+    subagent_storage::{self, RunPlacement},
+};
+use rho_other_agents::{
     acp_runtime::runtime_children::{ChildRecord, RuntimeChild, RuntimeChildren, StartedChild},
     permission::PermissionMode,
     run_artifacts::RunArtifactIdentity,
-    session::SessionPersistence,
-    subagent::{self, RunPlacement, RESULT_FILE_NAME},
+    subagent::RESULT_FILE_NAME,
 };
 
 /// Where the children of one run are recorded, before the run's agent is
@@ -46,7 +49,7 @@ pub(crate) struct RecordedChildren {
     /// Where the run, and its children, work.
     pub(crate) workspace: PathBuf,
     /// The workspace the run index files the children's runs under
-    /// ([`subagent::reserve_run_directory`]): the session's own, as for its
+    /// ([`subagent_storage::reserve_run_directory`]): the session's own, as for its
     /// subagents', even for a run in a worktree.
     pub(crate) indexed_under: PathBuf,
     /// Who lists each child as a child job.
@@ -91,7 +94,7 @@ impl RuntimeChildren for Host {
             let placement = self.children.placement.clone();
             let indexed_under = self.children.indexed_under.clone();
             let (run, directory) = tokio::task::spawn_blocking(move || {
-                subagent::reserve_run_directory(&placement, &indexed_under)
+                subagent_storage::reserve_run_directory(&placement, &indexed_under)
             })
             .await
             .map_err(|error| error.to_string())?

@@ -8,15 +8,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(test)]
-use crate::subagent::RunStatus;
 use crate::{
     drafts::{DraftError, DraftOwner, DraftStore},
     paths::drafts_database_path,
     presentation::label::short_id,
     session_temp_dir::{self, SessionTempDir},
-    subagent::{self, RunIndexCleanup, RunState, RESULT_FILE_NAME},
+    subagent_storage::{self, RunIndexCleanup},
 };
+#[cfg(test)]
+use rho_other_agents::subagent::RunStatus;
+use rho_other_agents::subagent::{self, RunState, RESULT_FILE_NAME};
 
 use super::{
     index,
@@ -726,14 +727,14 @@ fn find_nested_runs(unit: &SessionUnit) -> anyhow::Result<Vec<LinkedRun>> {
     let Some(subagents_dir) = unit.subagents_dir() else {
         return Ok(Vec::new());
     };
-    if !subagent::is_trusted_directory(&subagents_dir) {
+    if !subagent_storage::is_trusted_directory(&subagents_dir) {
         return Ok(Vec::new());
     }
 
     let mut runs = Vec::new();
     for entry in fs::read_dir(subagents_dir)? {
         let dir = entry?.path();
-        if !subagent::is_trusted_directory(&dir) {
+        if !subagent_storage::is_trusted_directory(&dir) {
             continue;
         }
         let Some(id) = dir
@@ -759,12 +760,12 @@ fn find_parent_linked_runs(
     parent_session_id: &str,
 ) -> anyhow::Result<Vec<LinkedRun>> {
     let mut runs = Vec::new();
-    if !subagent::is_trusted_directory(subagents_root) {
+    if !subagent_storage::is_trusted_directory(subagents_root) {
         return Ok(runs);
     }
     for entry in fs::read_dir(subagents_root)? {
         let dir = entry?.path();
-        if !subagent::is_trusted_directory(&dir) {
+        if !subagent_storage::is_trusted_directory(&dir) {
             continue;
         }
         let Some(id) = dir
@@ -819,7 +820,7 @@ impl super::Session {
         };
         check_target_in_roots(
             &super::session_root()?,
-            &crate::paths::rho_dir()?.join("subagents"),
+            &rho_other_agents::paths::rho_dir()?.join("subagents"),
             &target,
             options,
             open,

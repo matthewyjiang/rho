@@ -5,8 +5,10 @@ use std::fs;
 use crate::tui::DefaultTerminal;
 
 use super::*;
-use crate::agent::{save_definition, AgentRuntime, PromptPolicy, SaveDefinitionError};
+use crate::agent::{save_definition, SaveDefinitionError};
 use crate::tui::text_input::{AgentField, TextInput};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 impl App {
     /// Handles Enter on an agent in the `/agents` picker.
@@ -481,7 +483,7 @@ impl App {
                 // as a failed save, since later launches already use the file.
                 self.insert_entry(&Entry::Notice(format!(
                     "saved agent {id}: {}",
-                    crate::paths::display(&path)
+                    rho_other_agents::paths::display(&path)
                 )));
                 let Some(mut picker) = self.agents_picker_after_change() else {
                     return Ok(());

@@ -16,8 +16,7 @@ use super::{
 };
 use crate::{
     agent::{
-        AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
-        ToolPolicy,
+        AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolPolicy,
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
@@ -27,10 +26,11 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    permission::Away,
+    permission_policy::Away,
     session::Session as StoredSession,
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A plain root agent, `rho`, with every host tool, bound on `config`.
 pub(super) fn root_agent(config: &Config) -> BoundAgent {

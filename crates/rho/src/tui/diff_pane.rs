@@ -12,7 +12,7 @@ use super::{
     theme::Theme,
     tool_diff::{gutter_width, push_diff_content_row, DiffRowFrame, DiffSyntax},
 };
-use crate::presentation::diff::Hunk;
+use rho_other_agents::presentation::diff::Hunk;
 
 /// Rows for one file's patch.
 ///

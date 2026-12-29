@@ -20,7 +20,7 @@ use super::{
 };
 use {
     crate::agent::{ADVISOR_AGENT_ID, PERMISSION_CLASSIFIER_AGENT_ID},
-    crate::permission::PermissionMode,
+    rho_other_agents::permission::PermissionMode,
     rho_providers::credentials::CredentialStoreBackend,
     rho_providers::reasoning::ReasoningLevel,
 };

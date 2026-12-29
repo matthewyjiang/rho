@@ -14,7 +14,7 @@ use rho_sdk::{
 
 use crate::{
     agent::AgentCapabilities,
-    app::{subagent_pool::SubagentPool, workflow_runtime::RecoveryDecision},
+    app::subagent_pool::SubagentPool,
     session_environment::SessionEnvironment,
     tools::{
         workflow::{
@@ -23,10 +23,11 @@ use crate::{
         },
         workflow_tracker::WorkflowRunTracker,
     },
-    workflow::{
-        InputName, NodeState, PlanningLimits, RunLifecycle, SourceBytes, SourceCollector,
-        StoredRun, WorkflowError, WorkflowResult, WorkflowValue,
-    },
+};
+use rho_workflow::driver::RecoveryDecision;
+use rho_workflow::{
+    InputName, NodeState, PlanningLimits, RunLifecycle, SourceBytes, SourceCollector, StoredRun,
+    WorkflowError, WorkflowResult, WorkflowValue,
 };
 
 use super::{diagnostic_for_model_error, ops::WorkflowOps, plan_host::AuthorizedPlanHost, runtime};
@@ -83,12 +84,12 @@ impl AppWorkflowToolService {
         &self,
         request: &WorkflowToolRequest,
     ) -> anyhow::Result<Vec<CapabilityRequest>> {
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         let executable = std::env::current_exe()?;
         self.capabilities_for_paths(
             request,
             &rho_home,
-            crate::paths::home_dir().as_deref(),
+            rho_other_agents::paths::home_dir().as_deref(),
             &executable,
             self.environment.project_trust().agents.is_trusted(),
         )
@@ -103,7 +104,7 @@ impl AppWorkflowToolService {
         project_agents_trusted: bool,
     ) -> anyhow::Result<Vec<CapabilityRequest>> {
         let source = || CapabilitySource::built_in_tool("workflow");
-        let layout = crate::workflow::WorkflowLayout::new(rho_home);
+        let layout = rho_workflow::WorkflowLayout::new(rho_home);
         let plans = layout.plans();
         let runs = layout.runs();
         let capabilities = match request {
@@ -241,7 +242,7 @@ impl AppWorkflowToolService {
     }
 
     fn planner_process_request(&self, executable: &Path) -> anyhow::Result<ProcessExecution> {
-        let limits = super::planning_limits().map_err(anyhow::Error::from)?;
+        let limits = rho_workflow::planning_limits().map_err(anyhow::Error::from)?;
         Ok(ProcessExecution::new(
             &self.cwd,
             ProcessInvocation::executable(
@@ -293,7 +294,8 @@ impl AppWorkflowToolService {
                     .map_err(model_workflow_tool_error)?;
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
                 let stored = ops
-                    .store_plan(&prepared)
+                    .service
+                    .store_plan(&ops.workspace, &prepared)
                     .map_err(model_workflow_tool_error)?;
                 Ok(WorkflowToolResult::Plan {
                     plan_id: stored.manifest.plan_id.to_string(),
@@ -329,13 +331,21 @@ impl AppWorkflowToolService {
             }
             WorkflowToolRequest::Status { run_id } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 observe_if_terminal(&self.tracker, &run);
                 run_result(run)
             }
             WorkflowToolRequest::Cancel { run_id } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 let outcome = ops
                     .cancel(run.manifest.run_id, run.state.state.lifecycle)
                     .await
@@ -368,7 +378,11 @@ impl AppWorkflowToolService {
                 recover_uncertain,
             } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 let recovery = ops
                     .prepare_resume(&run, recover_uncertain)
                     .map_err(|error| {
@@ -434,18 +448,18 @@ impl AppWorkflowToolService {
         inputs: BTreeMap<String, serde_json::Value>,
         environment: &SessionEnvironment,
         context: &ToolContext,
-    ) -> anyhow::Result<super::PreparedPlan> {
+    ) -> anyhow::Result<rho_workflow::PreparedPlan> {
         let catalog = self
             .authorized_agent_catalog(context, file, environment.project_trust())
             .await?;
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         let config_path = self.config_request_path(&rho_home);
         let config = self.authorized_config(context, &config_path).await?;
         let supplied_inputs = inputs
             .into_iter()
             .map(|(name, value)| Ok((InputName::new(name)?, WorkflowValue::from_json(value)?)))
             .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
-        let limits = super::planning_limits()?;
+        let limits = rho_workflow::planning_limits()?;
         let sources = self.collect_sources(file, &limits, context).await?;
         let planned =
             super::planner_worker::run_supervised_planner(&sources, supplied_inputs, &limits)
@@ -453,7 +467,7 @@ impl AppWorkflowToolService {
         let launchable = super::plan_host::ensure_program_launchable(
             &planned.program,
             &catalog,
-            crate::workflow::HandleLaunch::CURRENT,
+            rho_workflow::HandleLaunch::CURRENT,
         )?;
         let executable_identities = self
             .authorize_node_resolution_reads(
@@ -474,7 +488,12 @@ impl AppWorkflowToolService {
             credentials.as_ref(),
         );
         let resolved_nodes = super::plan_host::resolve_nodes_with_host(launchable, &host)?;
-        super::freeze_planned_workflow(sources, planned, resolved_nodes, &limits)
+        Ok(rho_workflow::freeze_planned_workflow(
+            sources,
+            planned,
+            resolved_nodes,
+            &limits,
+        )?)
     }
 
     async fn collect_sources(
@@ -482,7 +501,7 @@ impl AppWorkflowToolService {
         entry: &Path,
         limits: &PlanningLimits,
         context: &ToolContext,
-    ) -> anyhow::Result<crate::workflow::CollectedSources> {
+    ) -> anyhow::Result<rho_workflow::CollectedSources> {
         let collector = SourceCollector::new(&self.cwd, limits)?;
         let mut reader = ToolSourceBytes {
             service: self,
@@ -502,7 +521,7 @@ impl SourceBytes for ToolSourceBytes<'_> {
     fn read_source<'a>(
         &'a mut self,
         root_relative: &'a Path,
-        budget: &'a crate::workflow::Budget,
+        budget: &'a rho_workflow::Budget,
         retained: u64,
     ) -> Pin<Box<dyn Future<Output = WorkflowResult<String>> + Send + 'a>> {
         Box::pin(async move {
@@ -589,7 +608,7 @@ fn run_result(run: StoredRun) -> Result<WorkflowToolResult, ToolError> {
                     .state
                     .completion(&node_id)
                     .and_then(|completion| completion.attempt)
-                    .map(crate::workflow::AttemptNumber::get),
+                    .map(rho_workflow::AttemptNumber::get),
             };
             WorkflowNodeSummary {
                 node_id: node_id.to_string(),
@@ -618,7 +637,7 @@ fn run_result(run: StoredRun) -> Result<WorkflowToolResult, ToolError> {
     })
 }
 
-fn diagnostic_summary(diagnostic: crate::workflow::Diagnostic) -> WorkflowDiagnosticSummary {
+fn diagnostic_summary(diagnostic: rho_workflow::Diagnostic) -> WorkflowDiagnosticSummary {
     WorkflowDiagnosticSummary {
         severity: "error".into(),
         code: diagnostic.code,

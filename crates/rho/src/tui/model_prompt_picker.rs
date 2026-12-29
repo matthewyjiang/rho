@@ -66,7 +66,7 @@ pub(crate) async fn select(
             ..Default::default()
         });
     picker.selected = entries.iter().position(is_current).unwrap_or(0);
-    let settings = super::TuiSettings::load(&crate::paths::rho_dir()?)?;
+    let settings = super::TuiSettings::load(&rho_other_agents::paths::rho_dir()?)?;
     let Some(selected) = standalone::select(picker, &settings.keybindings, &settings.theme).await?
     else {
         return Ok(None);

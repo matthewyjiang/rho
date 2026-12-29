@@ -3,13 +3,13 @@ use std::{future::Future, pin::Pin};
 #[cfg(debug_assertions)]
 use std::{collections::VecDeque, str::FromStr};
 
-pub(crate) use crate::workflow::ArtifactKind;
-use crate::workflow::{
+pub(crate) use rho_workflow::ArtifactKind;
+use rho_workflow::{
     AgentRuntime, ArtifactRef, AttemptNumber, CommandExit, Digest, ExternalOwner, NodeState,
     PlanId, RunId, RunLifecycle, TaskInstanceId, WorkflowOutcome, WorkflowValue, WorkspaceAccess,
 };
 #[cfg(debug_assertions)]
-use crate::workflow::{NodeId, NodeTerminalState};
+use rho_workflow::{NodeId, NodeTerminalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlanApprovalState {
@@ -332,9 +332,7 @@ impl MatrixAdapter {
                     artifact: ArtifactRef {
                         relative_path: "artifacts/apply/stdout".into(),
                         retained_bytes: 5,
-                        observed: crate::workflow::ArtifactObservation::Complete {
-                            observed_bytes: 5,
-                        },
+                        observed: rho_workflow::ArtifactObservation::Complete { observed_bytes: 5 },
                         digest: Digest(
                             "6742222222222222222222222222222222222222222222222222222222222222"
                                 .into(),

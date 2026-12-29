@@ -1,10 +1,10 @@
+use rho_gateways::discord::ids::{ApplicationId, ServerId};
 use std::collections::BTreeMap;
 
 use pretty_assertions::assert_eq;
 
 use super::{
     super::{
-        ids::{ApplicationId, ServerId},
         record::{Account, Owner, Server},
         service::At,
     },

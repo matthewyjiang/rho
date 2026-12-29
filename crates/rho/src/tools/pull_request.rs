@@ -112,7 +112,19 @@ impl Action {
 
 struct PullRequestTool {
     inbox: PullRequestInbox,
+    channel: Option<ChannelSession>,
     action: Action,
+}
+
+/// Shares can change between calls on the same tool.
+pub(super) async fn for_call(
+    inbox: &PullRequestInbox,
+    channel: Option<&ChannelSession>,
+) -> PullRequestInbox {
+    match channel {
+        Some(channel) => inbox.clone().restricted_to(channel.projects().await),
+        None => inbox.clone(),
+    }
 }
 
 impl Tool for PullRequestTool {
@@ -135,10 +147,13 @@ impl Tool for PullRequestTool {
             let text = match self.action {
                 Action::Watch => {
                     let failed = |why| ToolError::new(ToolErrorKind::Execution, why);
-                    let channel = self.inbox.channel();
+                    let channel = self.channel.as_ref();
                     let watcher = channel.map(ChannelSession::watcher).transpose();
                     let watcher = watcher.map_err(failed)?;
-                    let watched = self.inbox.watch(target(arguments)?, now).await;
+                    let target = target(arguments)?;
+                    self.inbox.check_store().map_err(refused)?;
+                    let inbox = for_call(&self.inbox, channel).await;
+                    let watched = inbox.watch(target, now).await;
                     let watched = watched.map_err(refused)?;
                     if let (Some(channel), Some(watcher)) = (channel, watcher) {
                         channel
@@ -148,9 +163,12 @@ impl Tool for PullRequestTool {
                     watched_text(&watched)
                 }
                 Action::Unwatch => {
-                    let unwatched = self.inbox.unwatch(target(arguments)?).await;
+                    let target = target(arguments)?;
+                    self.inbox.check_store().map_err(refused)?;
+                    let inbox = for_call(&self.inbox, self.channel.as_ref()).await;
+                    let unwatched = inbox.unwatch(target).await;
                     let unwatched = unwatched.map_err(refused)?;
-                    if let Some(channel) = self.inbox.channel() {
+                    if let Some(channel) = self.channel.as_ref() {
                         channel.unwatch(&unwatched.pr);
                     }
                     unwatched_text(&unwatched)
@@ -185,10 +203,10 @@ pub(super) fn bundles(
     // A watch's news needs a turn the daemon starts to deliver it; without
     // one, a session can still end a watch from when the daemon woke it.
     let watch = if inbox.may_watch() {
-        watch_bundle(inbox)
+        watch_bundle(inbox, /*channel*/ None)
     } else {
         StaticToolBundle::script_only(
-            tools(inbox, &[Action::Unwatch]),
+            tools(inbox, /*channel*/ None, &[Action::Unwatch]),
             "`unwatch_pull_request`: end an earlier watch of a pull request, which stays linked",
         )
     };
@@ -196,6 +214,7 @@ pub(super) fn bundles(
     let read = match caller {
         ToolCaller::RhoLoop => Some(super::read_pull_request::bundle(
             inbox.clone(),
+            /*channel*/ None,
             max_output_bytes,
         )),
         ToolCaller::ExternalAgent(_) => None,
@@ -206,8 +225,11 @@ pub(super) fn bundles(
 /// `watch_pull_request` and `unwatch_pull_request` over one session's
 /// inbox, declared directly: an agent needs them as soon as it opens or
 /// pushes to a pull request.
-pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
-    StaticToolBundle::new(tools(inbox, &[Action::Watch, Action::Unwatch]))
+pub(super) fn watch_bundle(
+    inbox: &PullRequestInbox,
+    channel: Option<&ChannelSession>,
+) -> StaticToolBundle {
+    StaticToolBundle::new(tools(inbox, channel, &[Action::Watch, Action::Unwatch]))
 }
 
 /// `link_pull_request`, `unlink_pull_request` and
@@ -215,17 +237,22 @@ pub(super) fn watch_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
 /// `codemode`.
 fn link_bundle(inbox: &PullRequestInbox) -> StaticToolBundle {
     StaticToolBundle::script_only(
-        tools(inbox, &[Action::Link, Action::Unlink, Action::List]),
+        tools(inbox, /*channel*/ None, &[Action::Link, Action::Unlink, Action::List]),
         "`link_pull_request`, `unlink_pull_request` and `list_session_pull_requests`: link this session to a pull request it works on, unlink it, or list its links",
     )
 }
 
-fn tools(inbox: &PullRequestInbox, actions: &[Action]) -> Vec<Arc<dyn Tool>> {
+fn tools(
+    inbox: &PullRequestInbox,
+    channel: Option<&ChannelSession>,
+    actions: &[Action],
+) -> Vec<Arc<dyn Tool>> {
     actions
         .iter()
         .map(|&action| {
             Arc::new(PullRequestTool {
                 inbox: inbox.clone(),
+                channel: channel.cloned(),
                 action,
             }) as Arc<dyn Tool>
         })

@@ -13,9 +13,8 @@ use rho_sdk::{
     CancellationToken, ProviderRequestUsageRecording, SessionId,
 };
 
-use crate::agent::{
-    internal_definition, run_one_shot_with_provider, OneShotAgentRequest, PromptPolicy,
-};
+use crate::agent::{internal_definition, run_one_shot_with_provider, OneShotAgentRequest};
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Each request is one one-shot call laid out as
 /// [`rho_sdk::decision::text`] describes, with the request's instructions in

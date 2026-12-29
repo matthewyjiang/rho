@@ -32,7 +32,7 @@ use super::{
     super::{agent_activity::CallRunning, budget::ModelSlot},
     cards::{CallCard, CardScope},
 };
-use crate::acp_runtime::agent_tools::{AgentRequest, AgentToolCall, AgentTools};
+use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, AgentToolCall, AgentTools};
 
 /// What a served call hands the turn.
 pub(in crate::app::daemon_host::sessions) enum ServedAsk {

@@ -1,7 +1,8 @@
 use pretty_assertions::assert_eq;
 
 use super::{Refused, RhoOnly};
-use crate::{agent::AgentRuntime, app::session_runtime::LeftOut, session::SessionPersistence};
+use crate::{app::session_runtime::LeftOut, session::SessionPersistence};
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 // Covers: an agent of another runtime is refused a session that holds what
 // its runtime does not take, naming it, and runs one that holds none of it.

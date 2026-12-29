@@ -17,7 +17,6 @@ use rho_protocol::{ErrorCode, MessageId, RpcError, SessionEvent, SteerId, TurnId
 
 use super::{Message, Queue, State};
 use crate::{
-    agent::AgentRuntime,
     app::daemon_host::sessions::{
         peer_hops::Tally,
         prompt_keys::{row_key, KeyDigest, SentBefore},
@@ -25,6 +24,7 @@ use crate::{
     },
     session::SessionPersistence,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// How far a message got into the turn under way.
 #[derive(Clone)]

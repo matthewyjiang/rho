@@ -281,7 +281,7 @@ fn a_theme_never_replaces_an_edit_saved_meanwhile() {
     let path = dir.path().join("tui.toml");
     let theirs = "[keybindings]\nsearch_transcript = \"ctrl+f\"\n";
     let saved_to = path.clone();
-    crate::config_writer::meanwhile::before_next(move || std::fs::write(saved_to, theirs).unwrap());
+    rho_atomic_file::meanwhile::before_next(move || std::fs::write(saved_to, theirs).unwrap());
 
     super::save_theme(dir.path(), "nord").unwrap_err();
 

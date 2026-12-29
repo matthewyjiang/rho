@@ -303,7 +303,7 @@ impl ProviderRetryHint {
         let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
         let retrying = format!(
             "retrying in {}",
-            crate::subagent::format_elapsed_secs(seconds)
+            rho_other_agents::subagent::format_elapsed_secs(seconds)
         );
         match self.reason {
             ProviderStreamResetReason::RetryableFailure {

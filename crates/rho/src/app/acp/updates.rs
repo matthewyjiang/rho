@@ -38,10 +38,8 @@ use rho_protocol::{self as wire, SessionEvent};
 use serde_json::Value;
 
 use super::{host_features::HostFeatures, markers, options, permission};
-use crate::{
-    app::streamed_reply::{MissingReply, StreamedReply},
-    permission::PermissionMode,
-};
+use crate::app::streamed_reply::{MissingReply, StreamedReply};
+use rho_other_agents::permission::PermissionMode;
 
 /// Hosts with their own transcript use this marker to avoid duplicating it.
 const REPLAY_META_KEY: &str = "isReplay";

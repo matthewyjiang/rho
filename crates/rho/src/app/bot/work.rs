@@ -3,6 +3,7 @@
 //! is for which @, so that the one who asked hears how it ended, also after a
 //! restart (see `daemon_host::sessions::bot_work`).
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -18,7 +19,6 @@ use super::{
     answering::AskedTurn,
     approvals::{shown, stopped_line, Had, Target, There, Work, WorkSession},
     folders,
-    ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
     owed::{Answering, Say, Sentence},
     record::{Ask, Channel, Discord, Level},
@@ -26,16 +26,15 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::{
-        machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms,
-        self_questions::QuestionId,
-    },
+    app::pull_requests::unix_ms,
+    context_fence::fence_context,
     control_chars::{escape_controls, LineBreaks},
-    paths::{home_dir, is_within},
-    permission::PermissionMode,
-    tools::notification_format::MODEL_NOTIFICATION_BYTES,
+    notification_format::MODEL_NOTIFICATION_BYTES,
+    paths::{is_within, shown_folder},
+    question_id::QuestionId,
     worktree::is_whole_project,
 };
+use rho_other_agents::{paths::home_dir, permission::PermissionMode};
 
 /// The longest task, in characters: the person reads all of it.
 pub(crate) const LONGEST_TASK: usize = 2_000;
@@ -778,7 +777,7 @@ impl Bots {
         over: &mut OverWork,
     ) -> Result<AskedTurn, Refused> {
         let place = over.ask.thread.unwrap_or(channel);
-        let newest = self.api().await?.messages(place, /*before*/ None).await?;
+        let newest = self.api().await?.recent(place).await?;
         // None is seen where the bot may not read older messages: then nothing
         // is known of what stands there.
         over.after = newest.first().map(|message| message.id);

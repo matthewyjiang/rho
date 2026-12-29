@@ -4,11 +4,8 @@
 use rho_protocol::{ErrorCode, RpcError};
 
 use super::{being_saved, file, AgentFile, ConfigStore, ConfigUnloaded, Contents, WriterRun};
-use crate::{
-    config::ConfigDocument,
-    config_writer::{ReplaceError, Replacement},
-    settled_file,
-};
+use crate::{config::ConfigDocument, settled_file};
+use rho_atomic_file::{ReplaceError, Replacement};
 
 /// A failed replacement may have displaced a hand edit. Only a fresh
 /// read can tell whether our change landed in that case.
@@ -77,7 +74,7 @@ impl ConfigStore {
             Err(error) => {
                 let why = error.to_string();
                 // Told to those who show the settings, as any read does.
-                self.take_read(&mut file.seen, Contents::Unreadable(why.clone()))?;
+                self.take_read(Contents::Unreadable(why.clone()))?;
                 return Err(RpcError::new(ErrorCode::InternalError, why).into());
             }
         };
@@ -97,7 +94,7 @@ impl ConfigStore {
             .await?
             .unwrap_or_default();
         let doc = ConfigDocument::parse(&text);
-        self.take_read(&mut file.seen, Contents::Text(text))?;
+        self.take_read(Contents::Text(text))?;
         doc.map_err(|_| RpcError::new(ErrorCode::ConfigInvalid, "invalid config.toml").into())
     }
 
@@ -130,14 +127,14 @@ impl ConfigStore {
         let outcome = match replace(path, read.as_deref(), &text) {
             Ok(Replacement::Changed) => return Err(changed().into()),
             Ok(Replacement::Done) => {
-                self.take_read(&mut file.seen, Contents::Text(text))?;
+                self.take_read(Contents::Text(text))?;
                 WriteOutcome::Saved
             }
             Err(ReplaceError::Io(error)) => {
                 return Err(RpcError::new(ErrorCode::InternalError, error.to_string()).into())
             }
             Err(ReplaceError::Stranded { kept, error }) => {
-                file.seen = None;
+                *self.seen() = None;
                 tracing::error!(%error, path = %kept.display(), "another edit could not be put back after writing shared settings");
                 WriteOutcome::Stranded(RpcError::new(
                     ErrorCode::InternalError,

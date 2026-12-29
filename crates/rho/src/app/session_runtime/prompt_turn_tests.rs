@@ -15,10 +15,10 @@ use crate::{
         TurnView,
     },
     config::Config,
-    permission::PermissionMode,
     session::{settled_turn::TurnEnd, Session as StoredSession},
     tools::{plan_exit::PlanExitDecision, sdk_registry::AppToolSet},
 };
+use rho_other_agents::permission::PermissionMode;
 
 fn text(text: &str) -> ScriptedTurn {
     ScriptedTurn::completed(ModelResponse::Assistant(vec![ContentBlock::Text(

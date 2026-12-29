@@ -63,7 +63,7 @@ impl DaemonObservation {
 
 /// Observes the daemon from outside, never starting one.
 pub(super) async fn observe() -> DaemonObservation {
-    let service = match crate::paths::home_dir() {
+    let service = match rho_other_agents::paths::home_dir() {
         Some(home) => find_service(
             &home,
             std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),

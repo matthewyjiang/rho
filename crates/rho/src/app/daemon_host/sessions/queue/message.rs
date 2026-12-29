@@ -15,9 +15,9 @@ use super::super::{
 use crate::{
     app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
     caller_context::CallerContext,
-    session_environment::Ambient,
     workspace::HooksSaid,
 };
+use rho_other_agents::ambient::Ambient;
 
 /// How much of a message's text a list of the queue shows. A tripwire, not
 /// measured: a list shows one line, and every client gets the whole list on

@@ -143,7 +143,7 @@ fn another_machines_workspace_is_never_a_folder_here() {
 #[tokio::test]
 async fn an_approval_of_a_start_covers_only_that_start() {
     let folder = tempfile::tempdir().unwrap();
-    let environment = SessionEnvironment::new(crate::session_environment::Ambient::client(&[]));
+    let environment = SessionEnvironment::new(rho_other_agents::ambient::Ambient::client(&[]));
     let limits = Limits {
         max_depth: 1,
         ..Limits::NONE

@@ -7,10 +7,11 @@ use std::{collections::BTreeSet, path::Path, str::FromStr};
 use super::{
     super::{
         catalog::AgentCatalogError,
-        definition::{AgentRuntime, ToolCapability, ToolCapabilitySet, BUILTIN_TOOL_CAPABILITIES},
+        definition::{ToolCapability, ToolCapabilitySet, BUILTIN_TOOL_CAPABILITIES},
     },
     RawTools,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 const RHO_TOOLS_EXAMPLE: &str = "tools: [read_file, shell]";
 pub(super) const CLAUDE_TOOLS_EXAMPLE: &str = "tools: [Read, Edit, \"Bash(git *)\"]";

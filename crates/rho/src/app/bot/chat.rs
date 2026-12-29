@@ -3,6 +3,7 @@
 //! `message_channel`, as people in a channel do, and the surfaces it shows.
 //! Only a direct turn can ask to post elsewhere.
 
+use rho_gateways::discord::ids::ChannelId;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -15,19 +16,14 @@ use rho_sdk::{
 use rho_tools::SeenFiles;
 
 use super::{
-    ids::ChannelId,
     memory,
     outbound::Outbound,
     prompts,
     service::{Bots, Refused},
     session::{Asker, ChannelSession},
 };
-use crate::{
-    agent::PromptPolicy,
-    app::prompt_content::PromptContext,
-    paths::BotPlace,
-    prompt::{HostPrompt, HostPromptMode},
-};
+use crate::paths::BotPlace;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A session of the bot, by where it talks.
 #[derive(Clone)]
@@ -107,10 +103,10 @@ impl BotSession {
 
     /// What its turns are told of the place, as it is now. What it is told of
     /// files, its agent has `seen`.
-    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    pub(crate) fn turn_text(&self, seen: &SeenFiles, shell_name: &str) -> String {
         match self {
-            Self::Chat(chat) => chat.host_prompt(seen),
-            Self::Channel(channel) => channel.host_prompt(seen),
+            Self::Chat(chat) => chat.turn_text(seen),
+            Self::Channel(channel) => channel.turn_text(seen, shell_name),
         }
     }
 }
@@ -238,7 +234,7 @@ impl Bots {
 
 impl ChatSession {
     /// What a prompt of its owner is told first (see [`super::news`]).
-    pub(crate) fn news(&self) -> PromptContext {
+    pub(crate) fn news(&self) -> Vec<String> {
         self.0.bots.chat_news(&self.0.session)
     }
 
@@ -360,17 +356,14 @@ impl ChatSession {
         }
     }
 
-    fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    fn turn_text(&self, seen: &SeenFiles) -> String {
         let bots = &self.0.bots;
         let memory = memory::read(&bots.chat_folder(), seen);
         let state = bots.state();
         let bot = state.record.bot.as_ref();
-        HostPrompt {
-            mode: HostPromptMode::Append,
-            text: bot.map_or_else(String::new, |bot| {
-                prompts::chat(&bot.name, bot.discord.as_ref(), &memory)
-            }),
-        }
+        bot.map_or_else(String::new, |bot| {
+            prompts::chat(&bot.name, bot.discord.as_ref(), &memory)
+        })
     }
 }
 

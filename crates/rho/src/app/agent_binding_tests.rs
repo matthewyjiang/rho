@@ -1,7 +1,6 @@
 use super::*;
-use crate::agent::{
-    AgentRuntimeSpec, ModelPolicy, ModelSelection, PromptPolicy, ToolCapability, ToolPolicy,
-};
+use crate::agent::{AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolCapability, ToolPolicy};
+use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_providers::credentials::{
     save_codex_tokens, save_provider_api_key, save_xai_tokens, CodexTokens, MemoryCredentialStore,
     XaiTokens,
@@ -174,11 +173,11 @@ fn bound_capabilities_narrow_by_role_and_what_the_host_offers() {
 #[test]
 fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     let source = definition(ToolPolicy::All);
-    let frozen = crate::workflow::ResolvedAgent {
+    let frozen = rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
-        runtime: crate::workflow::AgentRuntime::Rho,
+        runtime: rho_workflow::AgentRuntime::Rho,
         source_origin: "project".into(),
         trust_required: true,
         plugin_trust_required: false,
@@ -199,7 +198,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
         arguments: Vec::new(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Plan,
+        permission_mode: rho_other_agents::permission::PermissionMode::Plan,
         ..Config::with_model("openai", "changed", "api-key")
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
@@ -224,7 +223,7 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
     );
     assert_eq!(
         bound.rho_config().unwrap().permission_mode,
-        crate::permission::PermissionMode::Plan
+        rho_other_agents::permission::PermissionMode::Plan
     );
     assert_eq!(
         bound.rho_capabilities(),
@@ -239,11 +238,11 @@ fn frozen_binding_does_not_rebind_and_narrows_current_policy() {
 #[test]
 fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
     let source = claude_definition(ModelPolicy::Inherit);
-    let frozen = crate::workflow::ResolvedAgent {
+    let frozen = rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: source.id.to_string(),
         fingerprint: source.fingerprint().to_string(),
-        runtime: crate::workflow::AgentRuntime::ClaudeCli,
+        runtime: rho_workflow::AgentRuntime::ClaudeCli,
         source_origin: "project".into(),
         trust_required: true,
         plugin_trust_required: false,
@@ -264,7 +263,7 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
         arguments: Vec::new(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Auto,
+        permission_mode: rho_other_agents::permission::PermissionMode::Auto,
         ..Config::default()
     };
     let bound = AgentBinder::bind_frozen(&frozen, &current, &capabilities()).unwrap();
@@ -281,7 +280,10 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
                 tools.as_slice(),
                 ["Bash(git status:*)".to_string(), "Read".to_string()].as_slice()
             );
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Auto);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Auto
+            );
             assert_eq!(*max_turns, 9);
         }
         BoundRuntime::Rho { .. }
@@ -299,11 +301,11 @@ fn frozen_claude_cli_bypass_ceiling_narrows_to_current_auto() {
 // Owner: frozen workflow agent binding
 #[test]
 fn frozen_antigravity_requires_an_agy_acp_plan() {
-    let frozen = |arguments: &[&str]| crate::workflow::ResolvedAgent {
+    let frozen = |arguments: &[&str]| rho_workflow::ResolvedAgent {
         options: Default::default(),
         agent_id: "agy".into(),
         fingerprint: "0".repeat(64),
-        runtime: crate::workflow::AgentRuntime::Antigravity,
+        runtime: rho_workflow::AgentRuntime::Antigravity,
         source_origin: "project".into(),
         trust_required: false,
         plugin_trust_required: false,
@@ -321,12 +323,12 @@ fn frozen_antigravity_requires_an_agy_acp_plan() {
         arguments: arguments.iter().map(|arg| (*arg).to_owned()).collect(),
     };
     let current = Config {
-        permission_mode: crate::permission::PermissionMode::Bypass,
+        permission_mode: rho_other_agents::permission::PermissionMode::Bypass,
         ..Config::default()
     };
     assert!(AgentBinder::bind_frozen(&frozen(&["--uid="]), &current, &capabilities()).is_err());
     let bound = AgentBinder::bind_frozen(
-        &frozen(crate::antigravity_runtime::executable::SERVER_ARGS),
+        &frozen(rho_other_agents::antigravity_runtime::executable::SERVER_ARGS),
         &current,
         &capabilities(),
     )
@@ -334,7 +336,7 @@ fn frozen_antigravity_requires_an_agy_acp_plan() {
     assert!(matches!(
         bound.runtime(),
         BoundRuntime::Antigravity { tools, .. }
-            if tools == &[crate::agent::AntigravityTool::RunCommand]
+            if tools == &[rho_other_agents::antigravity_runtime::tools::AntigravityTool::RunCommand]
     ));
 }
 
@@ -362,8 +364,8 @@ fn frozen_cursor_plan_loads_and_asks_to_plan_again() {
         "executable_identity": null,
         "arguments": [],
     });
-    let frozen: crate::workflow::ResolvedAgent = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(frozen.runtime, crate::workflow::AgentRuntime::RetiredCursor);
+    let frozen: rho_workflow::ResolvedAgent = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(frozen.runtime, rho_workflow::AgentRuntime::RetiredCursor);
     assert_eq!(serde_json::to_value(&frozen).unwrap(), saved);
     let error = AgentBinder::bind_frozen(&frozen, &Config::default(), &capabilities()).unwrap_err();
     assert_eq!(
@@ -557,7 +559,7 @@ fn claude_definition(model: ModelPolicy) -> Arc<AgentDefinition> {
 fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() {
     let host = Config {
         model_aliases: aliases(&[("deep", "anthropic/claude-opus-4-8")]),
-        permission_mode: crate::permission::PermissionMode::Plan,
+        permission_mode: rho_other_agents::permission::PermissionMode::Plan,
         ..Config::with_model("openai", "gpt-5.5", "api-key")
     };
     let bound = AgentBinder::bind(
@@ -591,7 +593,10 @@ fn claude_binding_is_typed_and_does_not_resolve_aliases_or_mutate_host_config() 
                 ["Read".to_string(), "Bash(git *)".to_string()].as_slice()
             );
             assert!(*inherit_claude_config);
-            assert_eq!(*permission_mode, crate::permission::PermissionMode::Plan);
+            assert_eq!(
+                *permission_mode,
+                rho_other_agents::permission::PermissionMode::Plan
+            );
             assert_eq!(*max_turns, crate::sdk_config::run_step_limit().get() as u64);
             assert!(reasoning.is_none());
         }
@@ -1094,7 +1099,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
         pretty_assertions::assert_eq!(
             bound.prompt_model().unwrap(),
             PromptModel::ExternalCli {
-                runtime: crate::agent::AgentRuntime::ClaudeCli,
+                runtime: rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
                 requested: model,
                 resolved: None,
             }
@@ -1522,7 +1527,7 @@ fn only_a_new_devin_session_carries_the_instructions() {
         ),
     ];
     for (case, instructions, resume, preamble, expected) in cases {
-        let mut overrides = crate::cli_runtime::CliSessionOverrides {
+        let mut overrides = rho_other_agents::cli_runtime::CliSessionOverrides {
             resume: resume.map(str::to_owned),
             preamble: preamble.map(str::to_owned),
             ..Default::default()

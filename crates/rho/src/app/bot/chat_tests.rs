@@ -297,7 +297,7 @@ async fn it_knows_the_session_of_each_channel() {
     let fake = Fake::start().await;
     let bots = fake.in_channel().await;
     let chat = bots.chat_session(&id("chat"));
-    let says = |what: &str| chat.host_prompt(&SeenFiles::default()).text.contains(what);
+    let says = |what: &str| chat.turn_text(&SeenFiles::default()).contains(what);
     assert!(says("Lunar") && !says("0e1f-talk"));
     bots.set_session(CHANNEL, "0e1f-talk").unwrap();
     assert!(says("0e1f-talk"));

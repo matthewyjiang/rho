@@ -307,7 +307,7 @@ pub(super) struct Sessions {
     model_lists: tokio::sync::watch::Sender<()>,
     /// The environment of the user's login shell, which a session no client
     /// opens runs in (see [`unattended`]).
-    login: Arc<crate::daemon::user_login::UserLogin>,
+    login: Arc<crate::user_login::UserLogin>,
     /// The daemon's pull request service (see [`pull_request_wake`]).
     pull_requests: pull_request_wake::PullRequestWake,
     /// The machine's triggers, whose clock [`triggers`] runs.
@@ -358,7 +358,7 @@ struct LoadedSession {
     engine: Arc<tokio::sync::Mutex<Option<Engine>>>,
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
-    runtime: crate::agent::AgentRuntime,
+    runtime: rho_other_agents::agent_runtime::AgentRuntime,
     persistence: crate::session::SessionPersistence,
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.

@@ -1,12 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::Event;
+use rho_gateways::discord::ids::ChannelId;
 use rho_protocol::ContentBlock;
 use serde_json::{json, Value};
 
 use super::{
     super::{
-        discord::gateway::Event,
-        ids::ChannelId,
         owed::TurnWas,
         record::Level,
         service::Bots,
@@ -86,6 +86,7 @@ async fn channel_writers_keep_their_avatars() {
         let Event::Message { message, .. } = &mut event else {
             unreachable!()
         };
+        let message = message.body_mut();
         message["member"] = json!({"avatar": format!("a_{hash}")});
         messages[0]["author"]["avatar"] = json!(hash);
     }
@@ -215,7 +216,7 @@ async fn a_turn_reads_what_is_new_and_the_newest_that_fit() {
     let of_no_text = prompt(&bots, 1_401, /*place*/ None).await;
     assert!(of_no_text.starts_with("Older messages were left out"));
     let pages = |asked: &&String| asked.ends_with("/messages");
-    assert_eq!(fake.world().asked.iter().filter(pages).count(), PAGES);
+    assert_eq!(fake.world().asked.iter().filter(pages).count(), 10);
 }
 
 // Covers: an @ in a thread that reads the channel, or not what the thread is

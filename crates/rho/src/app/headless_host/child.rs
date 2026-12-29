@@ -32,8 +32,8 @@ use crate::{
     },
     config::mcp::McpConfig,
     session::SessionPersistence,
-    subagent::RunStatus,
 };
+use rho_other_agents::subagent::RunStatus;
 
 /// The session a child runs in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub(crate) enum ChildSession {
     /// the parent's now, whichever is narrower.
     FollowUp {
         id: rho_sdk::SessionId,
-        ceiling: crate::permission::PermissionMode,
+        ceiling: rho_other_agents::permission::PermissionMode,
     },
 }
 
@@ -67,10 +67,10 @@ impl ChildSession {
 
     /// Where the run's attach journal starts: a follow-up's continues the
     /// one the run it follows up wrote.
-    fn journal(&self) -> crate::run_artifacts::JournalStart {
+    fn journal(&self) -> rho_other_agents::run_artifacts::JournalStart {
         match self {
-            Self::New(_) | Self::Reopen(_) => crate::run_artifacts::JournalStart::New,
-            Self::FollowUp { .. } => crate::run_artifacts::JournalStart::Continue,
+            Self::New(_) | Self::Reopen(_) => rho_other_agents::run_artifacts::JournalStart::New,
+            Self::FollowUp { .. } => rho_other_agents::run_artifacts::JournalStart::Continue,
         }
     }
 
@@ -85,7 +85,7 @@ impl ChildSession {
     /// The mode the child may run in at most, whatever it was launched or
     /// saved with: a follow-up's parent may have narrowed its own since the
     /// run began.
-    fn permission_ceiling(&self) -> Option<crate::permission::PermissionMode> {
+    fn permission_ceiling(&self) -> Option<rho_other_agents::permission::PermissionMode> {
         match self {
             Self::New(_) | Self::Reopen(_) => None,
             Self::FollowUp { ceiling, .. } => Some(*ceiling),
@@ -129,7 +129,7 @@ pub(crate) struct ChildRun {
     pub(crate) steering_slot: Option<SteeringSlot>,
     pub(crate) cancellation: RunCancellation,
     pub(crate) status_tx: tokio::sync::watch::Sender<RunStatus>,
-    pub(crate) live_title: crate::run_artifacts::LiveRunTitle,
+    pub(crate) live_title: rho_other_agents::run_artifacts::LiveRunTitle,
     pub(crate) hook_host_labels: rho_sdk::hooks::HookHostLabels,
     pub(crate) approvals: UnattendedApprovals,
     pub(crate) session: ChildSession,
@@ -184,10 +184,10 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     )
     .await?;
     let started_status = status_tx.borrow().clone();
-    let sink = crate::run_artifacts::RunArtifactSink::continue_from(
+    let sink = rho_other_agents::run_artifacts::RunArtifactSink::continue_from(
         output_file,
         started_status,
-        Some(crate::run_artifacts::AttachmentEvent::Prompt(
+        Some(rho_other_agents::run_artifacts::AttachmentEvent::Prompt(
             prompt.clone(),
         )),
         Some(status_tx),

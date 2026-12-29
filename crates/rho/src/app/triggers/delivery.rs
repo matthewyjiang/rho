@@ -22,7 +22,7 @@ use super::{
     wording::ran_at,
     Triggers,
 };
-use crate::{app::prompt_content::fence_context, display_transcript::NotificationRow};
+use crate::{context_fence::fence_context, display_transcript::NotificationRow};
 
 /// One session's side of the triggers. Cheap to clone.
 #[derive(Clone)]

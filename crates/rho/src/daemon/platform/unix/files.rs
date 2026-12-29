@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_local_ipc::current_uid;
+
 /// Why the daemon's files cannot be used.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum DaemonPathError {
@@ -148,12 +150,6 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
         .truncate(true)
         .mode(0o600)
         .open(path)
-}
-
-/// The effective uid of this process.
-pub(super) fn current_uid() -> u32 {
-    // SAFETY: `geteuid` takes no pointers, has no preconditions, and cannot fail.
-    unsafe { libc::geteuid() }
 }
 
 /// Which file a path names: equal identities are the same file, unchanged.

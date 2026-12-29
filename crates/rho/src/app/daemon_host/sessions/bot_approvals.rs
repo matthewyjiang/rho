@@ -137,7 +137,7 @@ impl Sessions {
     async fn dispatch_request(
         &self,
         session: &Arc<LoadedSession>,
-        question: &crate::app::self_questions::QuestionId,
+        question: &crate::question_id::QuestionId,
         approval: &rho_protocol::BotApproval,
         decision: Decision,
     ) -> Result<Option<Arc<LoadedSession>>, RpcError> {

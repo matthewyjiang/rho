@@ -123,7 +123,7 @@ fn each_row_value_routes_to_its_runtime() {
             model: None,
         }))
         .chain(
-            crate::claude_runtime::models::CLAUDE_MODEL_ALIASES
+            rho_other_agents::claude_runtime::models::CLAUDE_MODEL_ALIASES
                 .iter()
                 .map(|alias| InternalAgentModelRow::ClaudeCode {
                     model: Some(alias.name.into()),

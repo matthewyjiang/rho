@@ -27,10 +27,8 @@ use fs2::FileExt;
 use rho_protocol::SessionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    app::session_control::NewsKey,
-    config_writer::{write_bytes_atomically_with_durability, WriteDurability},
-};
+use crate::app::session_control::NewsKey;
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The store's directory under the rho home.
 pub(crate) const DIR: &str = "mcp-serve";

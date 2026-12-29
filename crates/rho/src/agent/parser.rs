@@ -5,13 +5,15 @@ use rho_providers::reasoning::ReasoningLevel;
 use super::{
     catalog::AgentCatalogError,
     definition::{
-        AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
-        ClaudeAgentConfig, ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy,
-        ModelSelection, PromptPolicy, SessionModel, StarterHears, ToolPolicy,
+        AgentDefinition, AgentId, AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig,
+        ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection,
+        SessionModel, StarterHears, ToolPolicy,
     },
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
-use crate::runtime_options::RuntimeOptions;
+use rho_other_agents::runtime_options::RuntimeOptions;
 
 #[path = "parser_tools.rs"]
 mod tools;
@@ -146,9 +148,9 @@ pub(crate) fn parse_definition(
     let options = raw.options.unwrap_or_default();
     // What the runtime itself rules out; what its agent offers, its runs
     // check.
-    crate::runtime_options::check(runtime, &options, /*offered*/ None).map_err(|error| {
-        AgentCatalogError::at_field(path.to_path_buf(), "options", error.to_string())
-    })?;
+    rho_other_agents::runtime_options::check(runtime, &options, /*offered*/ None).map_err(
+        |error| AgentCatalogError::at_field(path.to_path_buf(), "options", error.to_string()),
+    )?;
 
     let model = parse_model_policy(
         path,
@@ -533,7 +535,10 @@ fn parse_runtime_spec(
             Some(RawTools::Names(_)) => Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "tools",
-                format!("{}; leave tools out", crate::devin_runtime::NO_TOOLS_LIST),
+                format!(
+                    "{}; leave tools out",
+                    rho_other_agents::devin_runtime::NO_TOOLS_LIST
+                ),
             )),
         },
         // The permission mode fences Kiro's tools, not a definition's list.
@@ -545,7 +550,10 @@ fn parse_runtime_spec(
             Some(RawTools::Names(_)) => Err(AgentCatalogError::at_field(
                 path.to_path_buf(),
                 "tools",
-                format!("{}; leave tools out", crate::kiro_runtime::NO_TOOLS_LIST),
+                format!(
+                    "{}; leave tools out",
+                    rho_other_agents::kiro_runtime::NO_TOOLS_LIST
+                ),
             )),
         },
     }

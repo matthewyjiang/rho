@@ -129,7 +129,7 @@ fn lines(session: &LoadedSession) -> Vec<String> {
 async fn only_the_person_answers_and_once() {
     let asking = Asking::new().await;
     let session = asking.session(BotPlace::Chat).await;
-    let channel = asking.session(CHANNEL.place()).await;
+    let channel = asking.session(CHANNEL.into()).await;
     asking.asks().await;
     assert_eq!(open(&channel), []);
     let [(id, _)] = open(&session)[..] else {

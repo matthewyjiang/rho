@@ -10,7 +10,7 @@ use rho_sdk::{
 use tokio::{sync::mpsc, time::timeout};
 
 use crate::{
-    agent::{AgentCapabilities, AgentCatalog, PromptPolicy, ToolCapability},
+    agent::{AgentCapabilities, AgentCatalog, ToolCapability},
     app::{
         active_prompt::ActivePrompt,
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
@@ -36,6 +36,7 @@ use crate::{
     },
     workspace::{ProjectTrust, ProjectTrusts},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
@@ -696,7 +697,7 @@ async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
     let provider = scripted("model", [says("summary")]);
     let mut runtime = session(root.path(), &provider, Shape::default()).await;
     let bots = Fake::start().await.in_channel().await;
-    runtime.build.host.bot = Some(bots.session_in(CHANNEL.place(), runtime.session_id()));
+    runtime.build.host.bot = Some(bots.session_in(CHANNEL.into(), runtime.session_id()));
     define(root.path(), "prompt: extend\n", "new");
 
     assert!(compact(&mut runtime).await.unwrap());
@@ -707,7 +708,7 @@ async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
 
 /// What `events` tell the person of the file at `path`, and how often.
 fn notices_of(path: &Path, events: &[SessionEvent]) -> usize {
-    let path = crate::paths::display(path).to_string();
+    let path = rho_other_agents::paths::display(path).to_string();
     events
         .iter()
         .filter(|event| matches!(event, SessionEvent::Notice { text } if text.contains(&path)))

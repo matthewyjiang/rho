@@ -1,10 +1,8 @@
 //! Transport for glab API calls. Never follow a URL supplied by a response.
 use super::super::adapter::run::ANSWER_MAX_BYTES;
 use super::{ReadError, GITLAB};
-use crate::{
-    executable::find_on,
-    process_tree::{supervised_output_capped, CappedError, OutputCaps},
-};
+use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
+use rho_other_agents::executable::find_on;
 use rho_protocol::ClientEnvironment;
 use serde::de::DeserializeOwned;
 use std::{ffi::OsStr, path::PathBuf};
@@ -48,7 +46,7 @@ impl GitLab {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<Option<Response>, ReadError> {
-        let home = crate::paths::home_dir_from_env(|name| {
+        let home = rho_other_agents::paths::home_dir_from_env(|name| {
             variable(&self.environment, name).map(OsStr::to_owned)
         })
         .filter(|path| path.is_absolute())

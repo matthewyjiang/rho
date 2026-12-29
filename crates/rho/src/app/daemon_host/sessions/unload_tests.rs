@@ -222,7 +222,7 @@ async fn a_result_the_wake_gave_up_on_holds_neither_the_session_nor_an_upgrade()
             "wf-1",
             WorkflowFinishedSnapshot {
                 lifecycle: "completed".into(),
-                outcome: Some(crate::workflow::WorkflowOutcome::Success),
+                outcome: Some(rho_workflow::WorkflowOutcome::Success),
                 nodes: Vec::new(),
                 error: None,
                 outputs: Vec::new(),

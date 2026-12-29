@@ -4,7 +4,7 @@ use super::{
     item, short_id, with_id, App, ComposerMode, OverlayChrome, PickerBadgeTone, PickerLayout,
     UiPicker, PLAN_PREFIX, UNSUPPORTED_PLAN_PREFIX,
 };
-use crate::workflow::PlanInventory;
+use rho_workflow::PlanInventory;
 
 fn plans_picker(plans: &PlanInventory) -> UiPicker {
     let mut items = vec![item(
@@ -60,7 +60,8 @@ fn plans_picker(plans: &PlanInventory) -> UiPicker {
 
 impl App {
     pub(super) fn open_workflow_plans(&mut self) -> anyhow::Result<()> {
-        let plans = self.workflow_ops()?.list_workspace_plans()?;
+        let ops = self.workflow_ops()?;
+        let plans = ops.service.list_workspace_plans(&ops.workspace)?;
         self.input_ui
             .set_composer(ComposerMode::Picker(plans_picker(&plans)));
         self.set_status("saved plans");

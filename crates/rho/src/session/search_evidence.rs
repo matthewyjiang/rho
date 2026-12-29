@@ -58,12 +58,12 @@ pub(super) const STORED_SQL: &str = "select rowid,anchor from evidence where ses
 
 /// Makes `evidence`, in transcript order, all the index holds of `session`.
 ///
-/// Rows are read in rowid order, so rowids must follow transcript order: the
-/// rows before the first that differs stay, and every one after it is
-/// written again, never patched in place. An anchor tells whether a row
-/// differs: it hashes the text, and `at` and `saved_at` follow from the saved
-/// rows up to it. So a build that computes those two anew needs a new schema
-/// version.
+/// Rows are read in rowid order, so rowids must follow transcript order: a
+/// row stays while the next of `evidence` is the same, one that isn't goes,
+/// and the rest of `evidence` is written after those that stayed, never
+/// patched in place. An anchor tells whether a row differs: it hashes the
+/// text, and `at` and `saved_at` follow from the saved rows up to it. So a
+/// build that computes those two anew needs a new schema version.
 pub(super) fn write(
     transaction: &Transaction<'_>,
     session: &str,
@@ -74,13 +74,14 @@ pub(super) fn write(
         .query_map([session], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
     stored.sort_unstable();
-    let same = |((_, anchor), evidence): &(&(i64, String), &Evidence)| *anchor == evidence.anchor;
-    let kept = stored.iter().zip(evidence).take_while(same).count();
-    if let Some((rowid, _)) = stored.get(kept) {
-        transaction.execute(
-            "delete from evidence where session=?1 and rowid>=?2",
-            params![session, rowid],
-        )?;
+    let mut kept = 0;
+    let mut delete = transaction.prepare("delete from evidence where rowid=?1")?;
+    for (rowid, anchor) in stored {
+        if evidence.get(kept).is_some_and(|next| next.anchor == anchor) {
+            kept += 1;
+        } else {
+            delete.execute([rowid])?;
+        }
     }
     let mut insert = transaction.prepare(
         "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)

@@ -81,7 +81,7 @@ async fn resolved(text: &str, scope: &CommandScope<'_>, commands: CommandSet) ->
 fn init_prompt(workspace: &std::path::Path) -> String {
     crate::commands::init_turn::model_prompt(
         workspace,
-        crate::permission::PermissionMode::Supervised,
+        rho_other_agents::permission::PermissionMode::Supervised,
         |_| true,
     )
     .unwrap()
@@ -258,7 +258,7 @@ async fn resolve_routes_prompts_to_commands() {
         assert_eq!(resolved(text, &scope, ALL).await, expected, "{label}");
     }
     let plan = CommandScope {
-        permission_mode: crate::permission::PermissionMode::Plan,
+        permission_mode: rho_other_agents::permission::PermissionMode::Plan,
         ..fixture.scope()
     };
     assert_eq!(

@@ -1,14 +1,14 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::MessageId;
+use rho_gateways::discord::post::{Place, Post};
 use rho_protocol::BotLevel;
 use rho_tools::SeenFiles;
 use serde_json::json;
 
-use crate::git::test_git::git;
+use crate::{git::test_git::git, tools::channel_shell::TOOL_NAME};
 
 use super::{
     super::{
-        ids::MessageId,
-        post::{Place, Post},
         session::tests::{call, obeying},
         test_support::{Fake, CHANNEL, JOHN, OWNER},
         Part, TurnWas,
@@ -38,7 +38,7 @@ async fn posts(bots: &Bots, text: &str) {
         channel: CHANNEL,
         reply_to: Some(MessageId(201)),
     };
-    let post = Post::new(text, Vec::new(), text.to_owned());
+    let post = Post::plain(text.to_owned(), text.to_owned());
     bots.api().await.unwrap().post(place, &post).await.unwrap();
 }
 
@@ -82,16 +82,14 @@ async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
         .unwrap_err()
         .contains("can't start work"));
     assert!(!session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("start_work"));
     bots.turn_was(CHANNEL, TurnWas::Finished);
 
     let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     session.turn_began(crate::app::bot::Asker::At(ask));
     assert!(session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("start_work"));
     let refused = [
         (elsewhere.path(), "x".to_owned(), "not in a folder allowed"),

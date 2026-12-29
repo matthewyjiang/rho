@@ -15,9 +15,9 @@ use crate::{
         session_runtime::BackgroundWait, subagent_manager::SubagentManager,
         subagent_pool::SubagentPool,
     },
-    subagent::{RunState, RunStatus},
     tools::process::{ProcessLimits, ProcessManager, State},
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// Bounds each poll's wait for the process to exit; never the way the test
 /// syncs, as the poll returns once it exits.

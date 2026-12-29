@@ -18,9 +18,10 @@ use crate::{
     cli::SessionsCommand,
     daemon::ConnectAs,
     export::{self, ExportWriteOptions},
-    presentation::label::{format_updated_ago, short_id},
+    presentation::label::short_id,
     session::{is_cross_project, DeleteOptions, Session, SessionSummary},
 };
+use rho_other_agents::presentation::format_updated_ago;
 
 pub(super) async fn run(command: &SessionsCommand) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
@@ -112,7 +113,7 @@ fn print_session_list(
                 .iter()
                 .map(|session| SessionListItem {
                     id: &session.id,
-                    cwd: crate::paths::display(&session.cwd),
+                    cwd: rho_other_agents::paths::display(&session.cwd),
                     created_at: session.created_at,
                     updated_at: session.updated_at,
                     message_count: session.message_count,
@@ -135,7 +136,7 @@ fn print_session_list(
         return Ok(());
     }
 
-    let now = export::now_unix_secs();
+    let now = rho_other_agents::subagent::unix_now_secs();
     let id_width = sessions
         .iter()
         .map(|session| short_id(&session.id).len())
@@ -161,7 +162,7 @@ fn print_session_list(
                 "{:<id_width$}  {:<updated_width$}  {}  {}",
                 short_id(&session.id),
                 updated,
-                crate::paths::display(&session.cwd),
+                rho_other_agents::paths::display(&session.cwd),
                 title,
             );
         } else {
@@ -192,7 +193,7 @@ fn session_matches(session: &SessionSummary, query: &str) -> bool {
     {
         return true;
     }
-    contains(&crate::paths::display(&session.cwd))
+    contains(&rho_other_agents::paths::display(&session.cwd))
 }
 
 /// Saves the title, with or without a daemon, then has one that runs save it
@@ -202,7 +203,7 @@ async fn rename_one(cwd: &Path, id_prefix: &str, title: &str) -> anyhow::Result<
     println!(
         "renamed session {} ({}) to {}",
         short_id(&updated.id),
-        crate::paths::display(&updated.cwd),
+        rho_other_agents::paths::display(&updated.cwd),
         one_line(&updated.title),
     );
     tell_daemon::<SessionRename>(&SessionRenameParams {
@@ -279,7 +280,7 @@ async fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> 
         println!(
             "deleted session {} ({}){}{}",
             short_id(&deleted.id),
-            crate::paths::display(&deleted.cwd),
+            rho_other_agents::paths::display(&deleted.cwd),
             counted(deleted.deleted_child_sessions.len(), "child session"),
             counted(deleted.deleted_run_count, "related run"),
         );
@@ -288,7 +289,7 @@ async fn delete_sessions(cwd: &Path, ids: &[String], force: bool, yes: bool) -> 
         eprintln!(
             "could not delete session {} ({}): {}",
             short_id(&failure.id),
-            crate::paths::display(&failure.cwd),
+            rho_other_agents::paths::display(&failure.cwd),
             failure.error
         );
     }
@@ -336,7 +337,7 @@ async fn cleanup_missing_workspaces(force: bool, yes: bool) -> anyhow::Result<()
         eprintln!(
             "could not delete session {} ({}): {}",
             short_id(&failure.id),
-            crate::paths::display(&failure.cwd),
+            rho_other_agents::paths::display(&failure.cwd),
             failure.error
         );
     }
@@ -374,7 +375,10 @@ fn confirm_missing_workspace_cleanup(
     }
     eprintln!("Sessions will be deleted for these missing workspace directories:");
     for (cwd, count) in directories {
-        eprintln!("  {}  ({count} session(s))", crate::paths::display(cwd));
+        eprintln!(
+            "  {}  ({count} session(s))",
+            rho_other_agents::paths::display(cwd)
+        );
     }
     eprint!("Delete {session_count} session(s)? [y/N] ");
     io::stderr().flush()?;
@@ -401,7 +405,7 @@ pub(super) fn resolve_candidate(cwd: &Path, id_prefix: &str) -> anyhow::Result<S
                     format!(
                         "  {}  {}",
                         short_id(&session.id),
-                        crate::paths::display(&session.cwd)
+                        rho_other_agents::paths::display(&session.cwd)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -421,13 +425,13 @@ fn confirm_cross_project(session: &SessionSummary) -> anyhow::Result<()> {
         anyhow::bail!(
             "session {} belongs to workspace {}; pass --yes to delete cross-project sessions without a prompt",
             short_id(&session.id),
-            crate::paths::display(&session.cwd)
+            rho_other_agents::paths::display(&session.cwd)
         );
     }
     eprint!(
         "Delete session {} from workspace {}? [y/N] ",
         short_id(&session.id),
-        crate::paths::display(&session.cwd)
+        rho_other_agents::paths::display(&session.cwd)
     );
     io::stderr().flush()?;
     let mut line = String::new();

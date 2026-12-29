@@ -679,6 +679,9 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
                 extension: None,
             }
         }
+        fn name(&self) -> Option<&str> {
+            Some("coast-guide.pdf")
+        }
         async fn open(self) -> std::io::Result<Self::Reader> {
             panic!("opened after failed begin")
         }
@@ -690,6 +693,8 @@ async fn upload_observes_correlated_begin_even_after_a_null_id_error() {
         accept_hello(&mut reader, &mut write).await;
         let id = "01234567-89ab-cdef-0123-456789abcdef";
         let first = read_request(&mut reader).await;
+        // This daemon advertises uploads but refuses unknown fields.
+        serde_json::from_value::<UploadBeginParams>(first.params.unwrap()).unwrap();
         write_lines(
             &mut write,
             &[json!({"jsonrpc":"2.0","id":first.id,"result":[id,1]})],

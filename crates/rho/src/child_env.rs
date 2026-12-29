@@ -45,13 +45,13 @@ pub(crate) fn base_names() -> impl Iterator<Item = &'static str> {
 /// first when it is missing. `None` when it does not resolve; only a nested
 /// `rho` reads it, so that keeps no child from starting.
 pub(crate) fn rho_home() -> Option<PathBuf> {
-    crate::paths::rho_dir()
+    rho_other_agents::paths::rho_dir()
         .ok()
         .and_then(|home| crate::daemon::real_home(&home).ok())
 }
 
 /// Clears the child environment and installs only the base names that `read`
-/// finds, such as a session's (see [`crate::session_environment::Ambient`]).
+/// finds, such as a session's (see [`rho_other_agents::ambient::Ambient`]).
 /// A base name `read` does not find is absent from the child, never invented.
 ///
 /// Then sets `RHO_HOME` to `rho_home` (callers pass [`rho_home`]; `None`

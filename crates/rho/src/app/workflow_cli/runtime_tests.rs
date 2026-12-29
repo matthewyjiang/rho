@@ -3,14 +3,11 @@ use pretty_assertions::assert_eq;
 use super::{
     drive_end, effective_permission_mode_for, log_drive_end, WorkflowApprovalMode, WorkflowRuntime,
 };
-use crate::{
-    app::{subagent_pool::WorkflowEnd, workflow_runtime::RuntimeError},
-    logging::journal_lines,
-    permission::PermissionMode,
-    workflow::{
-        self, PlanConsent, PlanId, RunId, RunLifecycle, RunManifest, RunStateRecord, ScopeResult,
-        StoredRun, WorkflowOutcome,
-    },
+use crate::{app::subagent_pool::WorkflowEnd, logging::journal_lines};
+use rho_other_agents::permission::PermissionMode;
+use rho_workflow::driver::RuntimeError;
+use rho_workflow::{
+    test_support::stored_run, RunLifecycle, ScopeResult, StoredRun, WorkflowOutcome,
 };
 
 // Covers: every executor in a workflow run must use one mode no broader than
@@ -49,34 +46,6 @@ fn effective_mode_is_the_narrowest_run_wide_ceiling() {
     assert!(effective_permission_mode_for(PermissionMode::Auto, ["invalid"]).is_err());
 }
 
-fn stored_run(graph: workflow::FrozenWorkflow) -> StoredRun {
-    StoredRun {
-        manifest: RunManifest {
-            schema_version: workflow::RUN_MANIFEST_VERSION,
-            run_id: RunId::new(),
-            created_at_unix_nanos: 0,
-            plan_id: PlanId::new(),
-            program_digest: graph.program_digest.clone(),
-            workspace_identity: "test-workspace".into(),
-            consent: PlanConsent {
-                program_digest: graph.program_digest.clone(),
-                confirmed: true,
-            },
-            name: "test".into(),
-            step_count: graph.program.root.nodes.len(),
-        },
-        state: RunStateRecord {
-            schema_version: workflow::RUN_STATE_VERSION,
-            last_event_sequence: 0,
-            state: workflow::WorkflowState {
-                lifecycle: RunLifecycle::Planned,
-                ..workflow::test_support::state(&graph)
-            },
-        },
-        graph,
-    }
-}
-
 // Covers: workflow startup in Auto mode must fail before running commands when
 // the permission classifier model is not configured.
 // Owner: workflow runtime authorization composition.
@@ -86,7 +55,7 @@ fn auto_workflow_requires_configured_permission_classifier_model() {
     config
         .update(|config| config.permission_mode = PermissionMode::Auto)
         .unwrap();
-    let run = stored_run(workflow::test_support::workflow(Vec::new()));
+    let run = stored_run(rho_workflow::test_support::workflow(Vec::new()));
 
     let workspace = tempfile::tempdir().unwrap();
     let error = match WorkflowRuntime::build(
@@ -110,7 +79,7 @@ fn auto_workflow_requires_configured_permission_classifier_model() {
 /// A run whose drive left it `lifecycle`, with root `outcome` once
 /// completed.
 fn ended_run(lifecycle: RunLifecycle, outcome: Option<WorkflowOutcome>) -> StoredRun {
-    let mut run = stored_run(workflow::test_support::workflow(Vec::new()));
+    let mut run = stored_run(rho_workflow::test_support::workflow(Vec::new()));
     run.state.state.lifecycle = lifecycle;
     let root = run
         .state
@@ -201,3 +170,6 @@ fn a_background_run_logs_its_real_outcome() {
         );
     }
 }
+
+#[path = "runtime_hook_tests.rs"]
+mod hooks;

@@ -5,7 +5,6 @@
 
 mod access;
 mod advertisement;
-mod antigravity_tools;
 mod authorize;
 mod catalog;
 mod check;
@@ -22,7 +21,6 @@ mod served;
 
 pub(crate) use access::AgentAccess;
 pub(crate) use advertisement::{AdvertisedAgents, AdvertisedChange};
-pub(crate) use antigravity_tools::*;
 pub(crate) use authorize::authorize_existing_agent_file;
 pub(crate) use catalog::*;
 pub(crate) use check::check_agents;

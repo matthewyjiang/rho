@@ -147,7 +147,7 @@ fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Co
         ));
     let mut tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
         .with_plan_exit_host(&config);
-    tools.set_plan_exit_registered(crate::permission::PermissionMode::Plan);
+    tools.set_plan_exit_registered(rho_other_agents::permission::PermissionMode::Plan);
     // Advisor mode is off by default; the registry still owns the name.
     tools.set_advisor_registered(true);
     (config, tools)
@@ -184,11 +184,11 @@ fn text_for_models_leaves_out_kiro_which_still_works() {
     told.push(new("nonsense").unwrap_err().to_string());
     told.push(
         "nonsense"
-            .parse::<crate::agent::AgentRuntime>()
+            .parse::<rho_other_agents::agent_runtime::AgentRuntime>()
             .unwrap_err()
             .to_string(),
     );
-    let on_rho = crate::runtime_options::RuntimeOptionError::OnRho {
+    let on_rho = rho_other_agents::runtime_options::RuntimeOptionError::OnRho {
         options: "platform".into(),
     };
     told.push(on_rho.to_string());

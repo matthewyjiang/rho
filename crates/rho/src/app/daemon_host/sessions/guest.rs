@@ -139,7 +139,7 @@ impl Sessions {
         let mut turn = target
             .enter()
             .ok_or_else(|| refused("Session unloaded while starting guest sharing"))?;
-        if target.runtime != crate::agent::AgentRuntime::Rho {
+        if target.runtime != rho_other_agents::agent_runtime::AgentRuntime::Rho {
             return Err(refused("Only a native Rho session has verified guest text"));
         }
         if access == GuestAccess::Prompt {

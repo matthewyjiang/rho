@@ -1,20 +1,19 @@
 //! Keeping the bot connected, and what the connection brings.
 
+use rho_gateways::discord::ids::{ChannelId, ServerId};
+use rho_gateways::discord::{
+    addressed::{addresses, by_person},
+    api::{Api, ApiError},
+    gateway::{self, Ended, Event, Session},
+    wire::{Guild, Message},
+};
 use std::{sync::Arc, time::Duration};
 
 use rho_protocol::BotConnection;
-use serde_json::Value;
 
 use super::{
-    addressed::{addresses, by_person},
-    discord::{
-        api::{Api, ApiError},
-        gateway::{self, Ended, Event, Session},
-        wire::{Channel, Guild, Message},
-    },
-    ids::{ChannelId, ServerId},
     record::{self, Level},
-    service::{At, Bots, Live, LiveServer, Refused, State, Why},
+    service::{At, Bots, LiveServer, Refused, State, Why},
     shown::cleaned,
 };
 
@@ -130,7 +129,7 @@ impl Bots {
                 live.connection = BotConnection::Connected;
                 live.refreshing = None;
                 live.servers.clear();
-                live.threads.clear();
+                live.threads = Default::default();
                 live.reading.clear();
                 live.changed = with_channels.collect();
                 self.tell_changed();
@@ -167,7 +166,7 @@ impl Bots {
                         role,
                         avatars: super::backlog::MemberAvatars::new(*id),
                     });
-                live.learn(&server.threads);
+                live.threads.learn(&server.threads);
             }
             Event::ServerGone(server) => {
                 live.servers.remove(&server);
@@ -176,14 +175,14 @@ impl Bots {
                 }
             }
             Event::ThreadGone(thread) => {
-                live.threads.remove(&thread);
+                live.threads.forget(thread);
             }
             Event::ServerChanged(server) => {
                 if with_channels.any(|with| with == server) {
                     live.changed.insert(server);
                 }
             }
-            Event::Threads(threads) => live.learn(&threads),
+            Event::Threads(threads) => live.threads.learn(&threads),
         }
         drop(state);
         self.0.behind.notify_one();
@@ -333,7 +332,7 @@ async fn why_unreadable(api: &Api, channel: ChannelId) -> Result<Option<Why>, Ap
         Err(ApiError::NotShown) => return Ok(Some(Why::Missing)),
         seen => drop(seen?),
     }
-    match api.archived_threads(channel, /*before*/ None).await {
+    match api.check_history(channel).await {
         Err(ApiError::NotShown) => Ok(Some(Why::NoHistory)),
         read => read.map(|_| None),
     }
@@ -343,16 +342,13 @@ impl State {
     /// A message came in `at`, a channel or a thread. Of one nobody added,
     /// nothing else is read. Returns whether it changed what a turn goes by,
     /// as an @ that now waits.
-    fn hear_message(&mut self, at: ChannelId, message: Value) -> bool {
-        let (channel, thread) = match self.live.threads.get(&at) {
-            Some(of) => (*of, Some(at)),
-            None => (at, None),
-        };
+    fn hear_message(&mut self, at: ChannelId, message: gateway::Incoming) -> bool {
+        let (channel, thread) = self.live.threads.route(at);
         let is_added = |discord: &record::Discord| discord.channels.contains_key(&channel);
         if !self.record.discord().is_ok_and(is_added) {
             return false;
         }
-        let Ok(message) = serde_json::from_value::<Message>(message) else {
+        let Some(message) = message.decode() else {
             tracing::warn!(%channel, "Discord sent a message Rho can't read");
             return false;
         };
@@ -384,7 +380,7 @@ impl State {
                 }
             }
             (Some(_), None) => {}
-            (None, Some(at)) if !reading.read.contains(&at.message) => {
+            (None, Some(at)) if !reading.replay.includes(at.message) => {
                 return discord.notice(channel, &at, source) || changed;
             }
             (None, _) => discord.noticed(channel, message.id),
@@ -414,16 +410,6 @@ impl State {
             thread,
             asker,
         })
-    }
-}
-
-impl Live {
-    /// Keeps which channel each public thread in `threads` is of.
-    pub(super) fn learn(&mut self, threads: &[Channel]) {
-        let public = threads
-            .iter()
-            .filter_map(|thread| Some((thread.id, thread.thread_of()?)));
-        self.threads.extend(public);
     }
 }
 

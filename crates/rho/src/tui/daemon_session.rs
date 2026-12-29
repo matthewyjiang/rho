@@ -240,7 +240,7 @@ impl DaemonSession {
         // `/new` opens in the followed session's workspace, where the TUI
         // moves to follow a session found elsewhere (`Ctrl+T`, `--resume`).
         // Not to a folder of the bot, where nobody else opens one.
-        let is_bots = crate::paths::rho_dir()
+        let is_bots = rho_other_agents::paths::rho_dir()
             .is_ok_and(|home| crate::paths::bot_place(&attachment.workspace, &home).is_some());
         let launch = match is_bots {
             true => launch,

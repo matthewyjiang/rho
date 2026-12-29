@@ -11,12 +11,12 @@ use super::{
     workspace::git_branch,
     App,
 };
-use crate::agent::AgentRuntime;
 use crate::app::compaction_report::CompactionReport;
-use crate::claude_runtime::auth;
 use crate::commands::SessionEngine;
 use crate::presentation::number::format_usd;
 use crate::presentation::number::grouped as format_number;
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::claude_runtime::auth;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BillingInfo {
@@ -235,9 +235,9 @@ pub(super) fn checking_external_runtimes() -> Vec<String> {
 pub(super) async fn load_external_runtimes() -> Vec<String> {
     let (claude, antigravity, devin, kiro) = tokio::join!(
         auth::probe_snapshot(),
-        crate::antigravity_runtime::auth::query(),
-        crate::devin_runtime::auth::query(),
-        crate::kiro_runtime::auth::query(),
+        rho_other_agents::antigravity_runtime::auth::query(),
+        rho_other_agents::devin_runtime::auth::query(),
+        rho_other_agents::kiro_runtime::auth::query(),
     );
     vec![
         claude.auth_description(),

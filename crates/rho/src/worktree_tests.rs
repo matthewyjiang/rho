@@ -125,7 +125,7 @@ async fn a_worktree_that_could_not_be_added_is_not_left() {
     let root = home.path().join("worktrees");
     let hook = origin.join(".git/hooks/post-checkout");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    crate::executable::write_program(&hook, "#!/bin/sh\nexit 1\n");
+    rho_tui_pty::write_program(&hook, "#!/bin/sh\nexit 1\n");
 
     let refused = add(&root, &origin, Start::Head, Allowed::All).await;
 

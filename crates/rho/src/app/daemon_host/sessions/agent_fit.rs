@@ -7,7 +7,8 @@
 use std::fmt;
 
 use super::setup::Setup;
-use crate::{agent::AgentRuntime, app::session_runtime::LeftOut, session::SessionPersistence};
+use crate::{app::session_runtime::LeftOut, session::SessionPersistence};
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// What a session holds that not every runtime takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

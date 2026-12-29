@@ -32,9 +32,12 @@ impl AppToolSet {
             self.seen_files.clone(),
         ));
         if let Some(inbox) = pull_requests {
-            let inbox = inbox.clone().in_channel(channel.clone());
-            self.add_bundle(pull_request::watch_bundle(&inbox));
-            self.add_bundle(read_pull_request::bundle(inbox, max_output_bytes));
+            self.add_bundle(pull_request::watch_bundle(inbox, Some(channel)));
+            self.add_bundle(read_pull_request::bundle(
+                inbox.clone(),
+                Some(channel.clone()),
+                max_output_bytes,
+            ));
         }
         self.add_bundle(sessions::own_bundle(
             channel.clone(),

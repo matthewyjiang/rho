@@ -9,7 +9,7 @@ use super::{path_scope, AppWorkflowToolService};
 /// allowed to read, or `None` when none was there.
 pub(super) async fn config_to_freeze(
     path: &Path,
-    opened: Option<crate::workflow::VerifiedPath>,
+    opened: Option<rho_workflow::VerifiedPath>,
 ) -> anyhow::Result<crate::config::Config> {
     let settled = crate::settled_file::read_async(path).await?;
     let text = opened.map(|opened| opened.read_utf8()).transpose()?;
@@ -30,16 +30,15 @@ impl AppWorkflowToolService {
     ) -> anyhow::Result<crate::config::Config> {
         self.authorize_read(context, path, path_scope(&self.cwd, path))
             .await?;
-        let opened =
-            match crate::workflow::VerifiedPath::open(path, crate::workflow::ContentHash::Skip) {
-                Ok(opened) => Some(opened),
-                Err(crate::workflow::WorkflowError::Io(error))
-                    if error.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    None
-                }
-                Err(error) => return Err(error.into()),
-            };
+        let opened = match rho_workflow::VerifiedPath::open(path, rho_workflow::ContentHash::Skip) {
+            Ok(opened) => Some(opened),
+            Err(rho_workflow::WorkflowError::Io(error))
+                if error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                None
+            }
+            Err(error) => return Err(error.into()),
+        };
         if let Some(opened) = &opened {
             self.authorize_opened_identity(context, &opened.identity)
                 .await?;
@@ -51,7 +50,7 @@ impl AppWorkflowToolService {
         &self,
         context: &ToolContext,
         path: &Path,
-    ) -> anyhow::Result<crate::workflow::VerifiedPath> {
+    ) -> anyhow::Result<rho_workflow::VerifiedPath> {
         let lexical = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -88,16 +87,14 @@ impl AppWorkflowToolService {
             .await
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         if !crate::paths::same(resolved.path(), &lexical) {
-            return Err(crate::workflow::WorkflowError::SourceSymlink { path: lexical }.into());
+            return Err(rho_workflow::WorkflowError::SourceSymlink { path: lexical }.into());
         }
-        let opened = crate::workflow::VerifiedPath::open(
-            resolved.path(),
-            crate::workflow::ContentHash::Skip,
-        )?;
+        let opened =
+            rho_workflow::VerifiedPath::open(resolved.path(), rho_workflow::ContentHash::Skip)?;
         self.authorize_opened_identity(context, &opened.identity)
             .await?;
         if !crate::paths::same(Path::new(&opened.identity.canonical_path), resolved.path()) {
-            return Err(crate::workflow::WorkflowError::SourceSymlink {
+            return Err(rho_workflow::WorkflowError::SourceSymlink {
                 path: resolved.path().to_path_buf(),
             }
             .into());
@@ -113,7 +110,7 @@ impl AppWorkflowToolService {
         workflow_entry: &Path,
         trust: crate::workspace::ProjectTrusts,
     ) -> anyhow::Result<crate::agent::AgentCatalog> {
-        let home = crate::paths::home_dir();
+        let home = rho_other_agents::paths::home_dir();
         let mut sources = crate::agent::AgentCatalogSources::default();
         // Plugin agent files skip the permission gate; see
         // `PluginAgentFiles::read_sources`.
@@ -163,9 +160,9 @@ impl AppWorkflowToolService {
     ) -> anyhow::Result<Vec<crate::agent::AgentSource>> {
         let scope = path_scope(&self.cwd, root);
         self.authorize_read(context, root, scope.clone()).await?;
-        let opened_root = match crate::workflow::open_verified_directory(root) {
+        let opened_root = match rho_workflow::open_verified_directory(root) {
             Ok(opened) => opened,
-            Err(crate::workflow::WorkflowError::Io(error))
+            Err(rho_workflow::WorkflowError::Io(error))
                 if error.kind() == std::io::ErrorKind::NotFound =>
             {
                 return Ok(Vec::new());
@@ -174,7 +171,7 @@ impl AppWorkflowToolService {
         };
         self.authorize_opened_identity(context, &opened_root.identity)
             .await?;
-        let mut names = crate::workflow::opened_directory_names(&opened_root)?;
+        let mut names = rho_workflow::opened_directory_names(&opened_root)?;
         names.retain(|name| {
             Path::new(name)
                 .extension()
@@ -185,10 +182,10 @@ impl AppWorkflowToolService {
         for name in names {
             let path = Path::new(&opened_root.identity.canonical_path).join(&name);
             self.authorize_read(context, &path, scope.clone()).await?;
-            let opened = crate::workflow::open_verified_file_in_directory(
+            let opened = rho_workflow::open_verified_file_in_directory(
                 &opened_root,
                 Path::new(&name),
-                crate::workflow::ContentHash::Skip,
+                rho_workflow::ContentHash::Skip,
             )?;
             self.authorize_opened_identity(context, &opened.identity)
                 .await?;
@@ -207,44 +204,48 @@ impl AppWorkflowToolService {
         catalog: &crate::agent::AgentCatalog,
         search_path: Option<&OsStr>,
         context: &ToolContext,
-    ) -> anyhow::Result<std::collections::BTreeMap<String, crate::workflow::ExecutableIdentity>>
-    {
+    ) -> anyhow::Result<std::collections::BTreeMap<String, rho_workflow::ExecutableIdentity>> {
         let mut executables = BTreeSet::new();
         let mut directories = BTreeSet::new();
         for node in program.program().root.nodes.values() {
             match &node.execution {
-                crate::workflow::NodeExecution::Command(command) => {
+                rho_workflow::NodeExecution::Command(command) => {
                     let (executable, cwd) = match command {
-                        crate::workflow::CommandNode::Direct {
+                        rho_workflow::CommandNode::Direct {
                             executable, cwd, ..
                         }
-                        | crate::workflow::CommandNode::Shell {
+                        | rho_workflow::CommandNode::Shell {
                             executable, cwd, ..
                         } => (executable, cwd),
                     };
                     executables.insert(executable.clone());
                     directories.insert(self.cwd.join(cwd));
                 }
-                crate::workflow::NodeExecution::Agent(agent) => {
+                rho_workflow::NodeExecution::Agent(agent) => {
                     let entry = catalog.find(&agent.agent)?;
                     match &entry.definition.runtime {
                         crate::agent::AgentRuntimeSpec::ClaudeCli(_) => {
                             executables.insert(
-                                crate::claude_runtime::executable::ADAPTER_PROGRAM.to_owned(),
+                                rho_other_agents::claude_runtime::executable::ADAPTER_PROGRAM
+                                    .to_owned(),
                             );
                         }
                         crate::agent::AgentRuntimeSpec::Antigravity(_) => {
                             executables.insert(
-                                crate::antigravity_runtime::executable::AGY_PROGRAM.to_owned(),
+                                rho_other_agents::antigravity_runtime::executable::AGY_PROGRAM
+                                    .to_owned(),
                             );
                         }
                         crate::agent::AgentRuntimeSpec::Devin(_) => {
-                            executables
-                                .insert(crate::devin_runtime::executable::DEVIN_PROGRAM.to_owned());
+                            executables.insert(
+                                rho_other_agents::devin_runtime::executable::DEVIN_PROGRAM
+                                    .to_owned(),
+                            );
                         }
                         crate::agent::AgentRuntimeSpec::Kiro(_) => {
-                            executables
-                                .insert(crate::kiro_runtime::executable::KIRO_PROGRAM.to_owned());
+                            executables.insert(
+                                rho_other_agents::kiro_runtime::executable::KIRO_PROGRAM.to_owned(),
+                            );
                         }
                         crate::agent::AgentRuntimeSpec::Rho { .. } => {}
                     }
@@ -261,21 +262,21 @@ impl AppWorkflowToolService {
                 .authorize_opened_executable_resolution(context, &executable, search_path)
                 .await?;
             let interpreter = match opened.interpreter_request.as_ref() {
-                Some(crate::workflow::ExecutableInterpreterRequest::Absolute(path)) => {
+                Some(rho_workflow::ExecutableInterpreterRequest::Absolute(path)) => {
                     Some(self.authorize_opened_executable_path(context, path).await?)
                 }
-                Some(crate::workflow::ExecutableInterpreterRequest::Search(program)) => Some(
+                Some(rho_workflow::ExecutableInterpreterRequest::Search(program)) => Some(
                     self.authorize_opened_executable_resolution(context, program, search_path)
                         .await?,
                 ),
                 None => None,
             };
             let interpreter = interpreter
-                .map(crate::workflow::OpenedExecutable::into_binary)
+                .map(rho_workflow::OpenedExecutable::into_binary)
                 .transpose()?;
             identities.insert(
                 executable,
-                crate::workflow::freeze_opened_executable(opened, interpreter)?,
+                rho_workflow::freeze_opened_executable(opened, interpreter)?,
             );
         }
         Ok(identities)
@@ -288,7 +289,7 @@ impl AppWorkflowToolService {
         context: &ToolContext,
         executable: &str,
         search_path: Option<&OsStr>,
-    ) -> anyhow::Result<crate::workflow::OpenedExecutable> {
+    ) -> anyhow::Result<rho_workflow::OpenedExecutable> {
         let path = Path::new(executable);
         if path.components().count() == 1 {
             let candidates: Vec<_> =
@@ -299,7 +300,7 @@ impl AppWorkflowToolService {
                     .await?;
             }
             for candidate in candidates {
-                match crate::workflow::open_executable_candidate(&candidate) {
+                match rho_workflow::open_executable_candidate(&candidate) {
                     Ok(Some(opened)) => {
                         self.authorize_read(context, &candidate, path_scope(&self.cwd, &candidate))
                             .await?;
@@ -308,7 +309,7 @@ impl AppWorkflowToolService {
                         return Ok(opened);
                     }
                     Ok(None) => {}
-                    Err(crate::workflow::WorkflowError::Io(error))
+                    Err(rho_workflow::WorkflowError::Io(error))
                         if matches!(
                             error.kind(),
                             std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
@@ -325,7 +326,7 @@ impl AppWorkflowToolService {
             };
             self.authorize_read(context, &lexical, path_scope(&self.cwd, &lexical))
                 .await?;
-            let opened = crate::workflow::open_executable(&lexical)?;
+            let opened = rho_workflow::open_executable(&lexical)?;
             self.authorize_opened_identity(context, opened.identity())
                 .await?;
             Ok(opened)
@@ -336,10 +337,10 @@ impl AppWorkflowToolService {
         &self,
         context: &ToolContext,
         path: &Path,
-    ) -> anyhow::Result<crate::workflow::OpenedExecutable> {
+    ) -> anyhow::Result<rho_workflow::OpenedExecutable> {
         self.authorize_read(context, path, path_scope(&self.cwd, path))
             .await?;
-        let opened = crate::workflow::open_executable(path)?;
+        let opened = rho_workflow::open_executable(path)?;
         self.authorize_opened_identity(context, opened.identity())
             .await?;
         Ok(opened)
@@ -372,7 +373,7 @@ impl AppWorkflowToolService {
     async fn authorize_opened_identity(
         &self,
         context: &ToolContext,
-        identity: &crate::workflow::FrozenPathIdentity,
+        identity: &rho_workflow::FrozenPathIdentity,
     ) -> anyhow::Result<()> {
         let canonical = Path::new(&identity.canonical_path);
         self.authorize_read(context, canonical, path_scope(&self.cwd, canonical))

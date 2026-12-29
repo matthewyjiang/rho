@@ -17,10 +17,10 @@
 use rho_providers::model::display_name::{model_display_name, model_reference_with_display_name};
 use rho_sdk::model::ModelIdentity;
 
-use crate::{
-    agent::AgentRuntime,
+use crate::config::{ConversationModel, InternalAgentModelConfig, InternalAgentTarget};
+use rho_other_agents::{
+    agent_runtime::AgentRuntime,
     claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
-    config::{ConversationModel, InternalAgentModelConfig, InternalAgentTarget},
     subagent::{RecordedRuntime, RunStatus},
 };
 

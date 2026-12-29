@@ -17,8 +17,8 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError, MAX_LINE_BYTES};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::config_writer::{
-    self, remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+use rho_atomic_file::{
+    remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
 /// The most bytes an answer's result may take: a message less what wraps
@@ -71,7 +71,7 @@ pub(super) fn name(path: &Path) -> String {
 /// `path` for showing, what isn't Unicode in it replaced: JSON holds no such
 /// path, and one must not cost the client the whole answer.
 pub(super) fn shown(path: &Path) -> PathBuf {
-    let path = crate::paths::without_verbatim_prefix(path.to_owned());
+    let path = rho_other_agents::paths::without_verbatim_prefix(path.to_owned());
     match path.to_str() {
         Some(_) => path,
         None => path.to_string_lossy().into_owned().into(),
@@ -232,5 +232,5 @@ pub(super) fn ensure_removable(path: &Path) -> io::Result<()> {
     if path.is_symlink() {
         return Ok(());
     }
-    config_writer::ensure_writable(path)
+    rho_atomic_file::ensure_writable(path)
 }

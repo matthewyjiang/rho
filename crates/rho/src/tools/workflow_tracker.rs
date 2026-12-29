@@ -16,13 +16,11 @@ use rho_protocol::display::{
     NotificationSubject, NotificationTone, NotificationVisibility,
 };
 
+use crate::display_transcript::NotificationRow;
 use crate::presentation::label::short_id;
-use crate::{
-    app::workflow_runtime::RuntimeEvent,
-    display_transcript::NotificationRow,
-    workflow::{
-        NodeState, RunLifecycle, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowValue,
-    },
+use rho_workflow::driver::RuntimeEvent;
+use rho_workflow::{
+    NodeState, RunLifecycle, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowValue,
 };
 
 const MODEL_NOTIFICATION_BYTES: usize = 16 * 1024;
@@ -580,7 +578,7 @@ pub(crate) fn start_context_prompts(
 pub(crate) fn notification_prompt(notifications: &[WorkflowNotification]) -> String {
     let body_budget = MODEL_NOTIFICATION_BYTES
         .saturating_sub(NOTIFICATION_HEADER.len() + NOTIFICATION_FOOTER.len());
-    let mut body = super::notification_format::join_budgeted_sections(
+    let mut body = crate::notification_format::join_budgeted_sections(
         notifications.iter().map(format_notification_summary),
         "\n\n",
         body_budget,

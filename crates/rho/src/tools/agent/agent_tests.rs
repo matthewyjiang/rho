@@ -7,9 +7,8 @@ use rho_sdk::{
 };
 
 use super::*;
-use crate::{
-    config::Config, subagent::RunState, tools::notification_format::MODEL_NOTIFICATION_BYTES,
-};
+use crate::{config::Config, notification_format::MODEL_NOTIFICATION_BYTES};
+use rho_other_agents::subagent::RunState;
 
 /// Isolates delegated-run storage and agent discovery from the developer's own
 /// home, so these tests see the same catalog everywhere they run.
@@ -114,13 +113,13 @@ fn notification(id: &str, agent_id: &str, state: RunState) -> SubagentNotificati
             agent_id: agent_id.into(),
             title: None,
             elapsed: Duration::from_secs(5),
-            status: crate::subagent::RunStatus {
+            status: rho_other_agents::subagent::RunStatus {
                 state,
                 turns: 1,
                 input_tokens: Some(10),
                 output_tokens: Some(2),
                 result: Some(format!("{id} result")),
-                ..crate::subagent::RunStatus::default()
+                ..rho_other_agents::subagent::RunStatus::default()
             },
             done: true,
         },

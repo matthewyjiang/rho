@@ -14,12 +14,8 @@ use rho_providers::auth::aws_cli::{
 };
 use tokio::{process::Command, sync::mpsc};
 
-use crate::{
-    client_variables::ClientVariables,
-    executable::find_on,
-    program_run::{run_within, RunFailure, RunLimits, RESTARTING},
-    session_environment::Ambient,
-};
+use crate::program_run::{run_within, RunFailure, RunLimits, RESTARTING};
+use rho_other_agents::{ambient::Ambient, client_variables::ClientVariables, executable::find_on};
 
 /// The most standard output a run may print; credentials take a few KiB.
 const OUTPUT_MAX_BYTES: usize = 64 << 10;

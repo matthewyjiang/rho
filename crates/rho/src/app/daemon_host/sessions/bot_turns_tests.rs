@@ -53,7 +53,7 @@ impl Answers {
         let home = fake.home();
         let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));
         let sessions = Sessions::with_bot(jobs, home, forge, bots.clone());
-        let session = open_bot(&sessions, &root, &bots, CHANNEL.place(), provider).await;
+        let session = open_bot(&sessions, &root, &bots, CHANNEL.into(), provider).await;
         Self {
             sessions,
             session,
@@ -74,7 +74,7 @@ impl Answers {
             let runtime = engine.as_mut().and_then(Engine::as_rho_mut).unwrap();
             runtime.leave_prompt_out_for_tests();
         }
-        let bot = Some(self.bots.session_in(CHANNEL.place(), &id));
+        let bot = Some(self.bots.session_in(CHANNEL.into(), &id));
         let session = insert(&self.sessions, LoadedSession { bot, ..session });
         Self { session, ..self }
     }
@@ -155,7 +155,7 @@ async fn news_of_other_conversations_comes_once_with_the_owners_message() {
     let sessions = Sessions::with_bot(jobs, home, ScriptedForge::new(), bots.clone());
     let session = open_bot(&sessions, &root, &bots, BotPlace::Chat, provider.clone()).await;
     let channel = scripted(std::iter::repeat_with(|| text("draft")).take(5));
-    open_bot(&sessions, &root, &bots, CHANNEL.place(), channel.clone()).await;
+    open_bot(&sessions, &root, &bots, CHANNEL.into(), channel.clone()).await;
     for (said, who) in [JOHN, OWNER].into_iter().enumerate() {
         fake.asks_by(&bots, who, 201 + 2 * said as u64);
         let answered = until(|| fake.said().len() > said, "no fallback");
@@ -390,7 +390,7 @@ async fn news_of_a_pull_request_has_a_turn_that_may_post_nothing() {
     forge.set_open("acme/shop#12", &["lint"], &[]);
     let now = unix_ms();
     let inbox = sessions.pull_requests.inbox(id, &project);
-    let inbox = inbox.in_channel(channel.clone());
+    let inbox = inbox.restricted_to(channel.projects().await);
     let watched = inbox.watch("#12", now).await.unwrap();
     channel.watch(&ask, watched.pr).unwrap();
     channel.turn_began(Asker::At(ask));
@@ -638,7 +638,7 @@ async fn a_channels_session_never_has_an_mcp_tool() {
         let session = sessions
             .bot_session(
                 sessions.bots().legacy(),
-                CHANNEL.place(),
+                CHANNEL.into(),
                 Presence::NobodyThere,
             )
             .await
@@ -746,7 +746,7 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
     assert!(
         may(
             &folder,
-            Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+            Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.into())
         ) && may(other.path(), Opener::Client)
     );
     assert!(
@@ -759,7 +759,7 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
         !may(&folder, Opener::Client)
             && !may(
                 other.path(),
-                Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.place())
+                Opener::Bot(crate::paths::BotRoot::Legacy, CHANNEL.into())
             )
     );
     let second = answers
@@ -767,11 +767,11 @@ async fn only_the_bot_opens_a_channels_folder_and_no_other() {
         .bots()
         .create("Robin", wire::BotFace::default(), /*additional*/ true)
         .unwrap();
-    let named = Opener::Bot(second.root(), CHANNEL.place());
+    let named = Opener::Bot(second.root(), CHANNEL.into());
     assert!(!may(&folder, named));
     assert!(!may(
         &second.folder(CHANNEL),
-        Opener::Bot(answers.bots.root(), CHANNEL.place())
+        Opener::Bot(answers.bots.root(), CHANNEL.into())
     ));
     assert!(!may(&second.chat_folder(), Opener::Client));
     assert!(!may(&second.chat_folder().join("0100"), Opener::Client));

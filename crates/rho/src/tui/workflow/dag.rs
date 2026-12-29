@@ -7,16 +7,12 @@ use ratatui::{
     text::Line,
 };
 
-use crate::{
-    tui::{
-        render::truncate_one_line,
-        terminal_graph::{
-            Edge, Graph, GraphArt, Node, NodeRect, NodeStyle, Oversize, RankOrdering,
-        },
-        theme::Theme,
-    },
-    workflow::{NodeState, NodeTerminalState, TaskInstanceId},
+use crate::tui::{
+    render::truncate_one_line,
+    terminal_graph::{Edge, Graph, GraphArt, Node, NodeRect, NodeStyle, Oversize, RankOrdering},
+    theme::Theme,
 };
+use rho_workflow::{NodeState, NodeTerminalState, TaskInstanceId};
 
 use super::event_adapter::WorkflowNodeSnapshot;
 

@@ -32,8 +32,10 @@ use crate::{
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
     paths::{bot_address, bot_place, BotPlace, BotRoot},
+    prompt::{HostPrompt, HostPromptMode},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
+    tools::channel_shell,
     workspace::{HooksSaid, ProjectTrust},
 };
 
@@ -53,7 +55,7 @@ fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Bots {
         of_folder.filter_map(|job| job.title).next_back()
     };
     Bots::open(
-        &rho_home.join("daemon"),
+        &crate::paths::daemon_state_dir(rho_home),
         rho_home,
         Arc::new(UntrackedCredentialStore),
         Box::new(lead_name),
@@ -118,8 +120,11 @@ impl LoadedSession {
                 chat.owner_joined();
             }
         }
-        let prompt = bot.host_prompt(runtime.seen_files());
-        runtime.set_host_prompt(prompt)
+        let text = bot.turn_text(runtime.seen_files(), channel_shell::TOOL_NAME);
+        runtime.set_host_prompt(HostPrompt {
+            mode: HostPromptMode::Append,
+            text,
+        })
     }
 }
 

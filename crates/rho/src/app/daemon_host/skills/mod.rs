@@ -27,11 +27,11 @@ use super::{
     text_file::{fitting, invalid, shown, unreadable},
 };
 use crate::{
-    config_writer::link_destination,
-    paths::without_verbatim_prefix,
     plugins::PluginScope,
     skills::{Candidate, Found, Origin, Standing, Unusable, UserFolder, SKILL_FILE},
 };
+use rho_atomic_file::link_destination;
+use rho_other_agents::paths::without_verbatim_prefix;
 
 mod folder;
 mod store;
@@ -48,7 +48,7 @@ pub(super) struct Skills {
 impl Skills {
     pub(super) fn new() -> Self {
         Self {
-            home: crate::paths::home_dir(),
+            home: rho_other_agents::paths::home_dir(),
             edits: Mutex::new(()),
         }
     }

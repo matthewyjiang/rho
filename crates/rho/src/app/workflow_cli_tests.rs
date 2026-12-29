@@ -1,5 +1,5 @@
 use super::*;
-use crate::workflow::RunLifecycle;
+use rho_workflow::RunLifecycle;
 
 // Covers: malformed or duplicate --input values could produce an ambiguous frozen plan.
 // Owner: workflow CLI input parser.
@@ -116,11 +116,11 @@ fn model_diagnostics_redact_workflow_error_paths() {
 #[test]
 fn model_diagnostics_name_the_platform_launch_limit() {
     let error = anyhow::Error::from(
-        crate::workflow::HandleLaunch::Unsupported
+        rho_workflow::HandleLaunch::Unsupported
             .ensure()
             .unwrap_err(),
     );
-    let expected = crate::workflow::Diagnostic {
+    let expected = rho_workflow::Diagnostic {
         code: "unsupported_platform".to_owned(),
         message: error.to_string(),
         span: None,
@@ -215,16 +215,14 @@ async fn cancellation_wait_returns_typed_exact_state() {
 #[tokio::test]
 async fn resume_preflight_is_self_contained_after_plan_deletion() {
     struct SuccessfulExecutor;
-    impl<I: Send + 'static> crate::app::workflow_runtime::WorkflowNodeExecutor<I>
-        for SuccessfulExecutor
-    {
+    impl<I: Send + 'static> rho_workflow::driver::WorkflowNodeExecutor<I> for SuccessfulExecutor {
         fn execute<'a>(
             &'a self,
-            _request: crate::app::workflow_runtime::NodeExecutionRequest<I>,
-        ) -> crate::app::workflow_runtime::WorkflowExecutionFuture<'a> {
+            _request: rho_workflow::driver::NodeExecutionRequest<I>,
+        ) -> rho_workflow::driver::WorkflowExecutionFuture<'a> {
             Box::pin(async {
-                Ok(crate::app::workflow_runtime::NodeExecutionResult::terminal(
-                    crate::workflow::NodeTerminalState::Success,
+                Ok(rho_workflow::driver::NodeExecutionResult::terminal(
+                    rho_workflow::NodeTerminalState::Success,
                 ))
             })
         }
@@ -234,45 +232,26 @@ async fn resume_preflight_is_self_contained_after_plan_deletion() {
     let source = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(source.path(), "WORKFLOW = None").unwrap();
     let workspace = std::env::current_dir().unwrap().canonicalize().unwrap();
-    let store = WorkflowStore::new(home.path()).unwrap();
-    let graph =
-        crate::workflow::test_support::workflow(vec![crate::workflow::test_support::agent_node(
-            "inspect",
-            &[],
-            crate::workflow::WorkspaceAccess::Mutating,
-        )]);
-    let plan = store
-        .create_plan(
-            &graph,
-            crate::workflow::frozen_path(&workspace),
-            &BTreeMap::from([("//workflow.star".to_owned(), "WORKFLOW = None".to_owned())]),
-        )
-        .unwrap();
-    let run = store
-        .create_run(
-            &plan,
-            PlanConsent {
-                program_digest: plan.manifest.program_digest.clone(),
-                confirmed: true,
-            },
-            crate::workflow::RunStateRecord {
-                schema_version: crate::workflow::RUN_STATE_VERSION,
-                last_event_sequence: 0,
-                state: crate::workflow::WorkflowState {
-                    lifecycle: crate::workflow::RunLifecycle::Planned,
-                    ..crate::workflow::test_support::state(&graph)
-                },
-            },
-        )
-        .unwrap();
+    let graph = rho_workflow::test_support::workflow(vec![rho_workflow::test_support::agent_node(
+        "inspect",
+        &[],
+        rho_workflow::WorkspaceAccess::Mutating,
+    )]);
+    let run = rho_workflow::driver::test_support::create_run_with_workflow(
+        home.path(),
+        &workspace,
+        graph,
+    );
     std::fs::remove_dir_all(
-        crate::workflow::WorkflowLayout::new(home.path()).plan(plan.manifest.plan_id),
+        rho_workflow::WorkflowLayout::new(home.path()).plan(run.manifest.plan_id),
     )
     .unwrap();
     std::fs::remove_file(source.path()).unwrap();
     let config = super::ConfigRepository::temporary_for_tests().unwrap();
     config
-        .update(|config| config.permission_mode = crate::permission::PermissionMode::Auto)
+        .update(|config| {
+            config.permission_mode = rho_other_agents::permission::PermissionMode::Auto
+        })
         .unwrap();
 
     // recheck_run validates the in-memory run graph and workspace identity; it does not
@@ -289,7 +268,7 @@ async fn resume_preflight_is_self_contained_after_plan_deletion() {
     let resumed = WorkflowRunner::new(
         home.path().to_owned(),
         workspace,
-        crate::app::workflow_runtime::RuntimeSecurity {
+        rho_workflow::driver::RuntimeSecurity {
             project_trusted: true,
             project_plugins_trusted: true,
         },
@@ -298,13 +277,13 @@ async fn resume_preflight_is_self_contained_after_plan_deletion() {
     )
     .drive(
         run.manifest.run_id,
-        crate::app::workflow_runtime::RecoveryDecision::NormalResume,
+        rho_workflow::driver::RecoveryDecision::NormalResume,
         None,
     )
     .await
     .unwrap();
     assert_eq!(
         resumed.state.state.lifecycle,
-        crate::workflow::RunLifecycle::Completed
+        rho_workflow::RunLifecycle::Completed
     );
 }

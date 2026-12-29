@@ -2,9 +2,11 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    AgentId, AntigravityAgentConfig, AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy,
-    ModelPolicy, PromptPolicy, ToolCapability,
+    AgentId, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
+    ToolCapability,
 };
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn draft(runtime: AgentRuntimeSpec) -> AgentDefinition {
     AgentDefinition {

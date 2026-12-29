@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::super::{agent_picker::InternalAgentModelPickerOrigin, tests::test_app, ComposerMode};
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a failed model resolve (selected=false) must not schedule demote;
 // only Esc cancel does. Otherwise Auto would flip to Supervised on a bad pick.

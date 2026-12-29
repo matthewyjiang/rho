@@ -1,6 +1,6 @@
 [package]
 name = "rho-coding-agent"
-version = "3.38.0"
+version = "3.39.0"
 edition = "2021"
 rust-version = "1.92"
 description = "Lightning-fast coding agents, on all your machines, with any model"
@@ -13,10 +13,15 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-gateways = { path = "internal/rho-gateways" }
+rho-other-agents = { path = "internal/rho-other-agents" }
+rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-git = { path = "internal/rho-git" }
+rho-local-ipc = { path = "internal/rho-local-ipc" }
+rho-workflow = { path = "internal/rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
 rho-providers = { version = "3.23.1", path = "../rho-providers", default-features = false }
-rho-tools = { version = "2.37.0", path = "../rho-tools", package = "rho-agent-tools" }
+rho-tools = { version = "2.38.1", path = "../rho-tools", package = "rho-agent-tools" }
 # `push-seal`: the push sender seals notifications with it. It is also what
 # runs rho-protocol's seal tests and published vector in the workspace suite.
 rho-protocol = { version = "1.39.0", path = "../rho-protocol", features = ["push-seal"] }
@@ -77,6 +82,8 @@ percent-encoding = "2"
 # Strips escape sequences from tool output; clap already builds it.
 anstream = { version = "1", default-features = false }
 libc = "0.2"
+unicase = "2"
+unicode-normalization = "0.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 similar = "3"
@@ -167,7 +174,12 @@ browser = ["dep:rho-browser", "hyper-util/client-proxy", "hyper-util/client-prox
 bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
+rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
+rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
+rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
+rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }
+rho-local-ipc = { path = "internal/rho-local-ipc", features = ["test-support"] }
 pretty_assertions = "1"
 # The fake APNs server push tests send to over HTTP/2 (`app/push`).
 hyper = { version = "1", features = ["http2", "server"] }

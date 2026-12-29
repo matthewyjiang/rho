@@ -3,13 +3,12 @@
 //! follows the channels a person added, and keeps each @ of an account with
 //! a level there until a turn takes it.
 //!
-//! - [`ids`]: Discord's ids.
+//! - [`rho_gateways::discord::ids`]: Discord's ids.
 //! - [`record`]: what is kept of the bot, and what each account may do.
-//! - [`addressed`]: which messages @ the bot.
 //! - [`folders`]: which folders it may be let read.
 //! - [`there`]: those of them on linked machines, and [`lent`]: this
 //!   machine's, for the bot of a linked one.
-//! - [`discord`]: Discord's API and live connection.
+//! - [`rho_gateways::discord`]: Discord's API and live connection.
 //! - [`service`]: the one way to all of it, for `rho/bot/*` and `rho bot`.
 //! - [`setup`]: signing in, and choosing channels and levels.
 //! - [`connection`]: keeping connected, and what the connection brings.
@@ -30,7 +29,7 @@
 //! - [`watching`]: the pull requests watched for people there.
 //! - [`open_work`]: how it goes, and stopping it, for the channel.
 //! - [`reminder`]: a turn that owes an answer as it ends.
-//! - [`post`]: a message to post.
+//! - [`rho_gateways::discord::post`]: a message to post.
 //!
 //! The turns themselves are the daemon's (`daemon_host::sessions::bot_turns`).
 //!
@@ -39,18 +38,15 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
-mod addressed;
 mod answering;
 mod approvals;
 mod backlog;
 mod chat;
 mod connection;
-mod discord;
 mod files;
 mod folders;
 mod handoff;
 mod history;
-mod ids;
 mod lent;
 mod memory;
 mod modes;
@@ -58,7 +54,6 @@ mod news;
 mod open_work;
 mod outbound;
 mod owed;
-mod post;
 mod prompts;
 mod record;
 mod registry;
@@ -83,18 +78,22 @@ pub(crate) use approvals::{
 #[cfg(test)]
 pub(crate) use chat::REMINDER;
 pub(crate) use chat::{BotSession, ChatSession};
-pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
 pub(crate) use modes::Modes;
 pub(crate) use owed::TurnWas;
-pub(crate) use post::LONGEST;
 pub(crate) use record::{canonical_id, Ask};
 pub(crate) use registry::BotRegistry;
-pub(crate) use reminder::card as reminder_card;
 pub(crate) use removal::{Part, Removal};
+use rho_gateways::discord::ids::ChannelId;
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};
 pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
 pub(crate) use work::{FirstMessage, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
 pub(crate) use work_stop::WorkStop;
+
+impl From<ChannelId> for crate::paths::BotPlace {
+    fn from(channel: ChannelId) -> Self {
+        Self::Channel(channel.0)
+    }
+}

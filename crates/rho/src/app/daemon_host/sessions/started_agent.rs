@@ -30,12 +30,13 @@ use rho_sdk::{ReasoningLevel, SessionId};
 use super::{LoadedSession, Sessions};
 use crate::{
     agent::{
-        on_runtime, AgentCatalog, AgentDefinition, AgentRuntime, SessionAge, SessionModel,
-        StarterHears, DEFAULT_AGENT_ID,
+        on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
+        DEFAULT_AGENT_ID,
     },
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// A `new` of a session another session starts, as
 /// [`Sessions::started_agent`] reads it.

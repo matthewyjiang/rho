@@ -26,12 +26,15 @@ use tokio::sync::watch;
 use crate::{
     agent::{
         effective_internal_agent_reasoning, internal_agent_requires_model, internal_definition,
-        run_one_shot_with_provider, OneShotAgentRequest, OneShotPhase, OneShotUpdate,
-        ADVISOR_AGENT_ID,
+        run_one_shot_with_provider, OneShotAgentRequest, ADVISOR_AGENT_ID,
     },
     config::{Config, InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs},
     credential_store::build_provider,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
+};
+use rho_other_agents::{
+    ambient::Ambient,
+    one_shot_progress::{OneShotPhase, OneShotUpdate},
 };
 
 use transcript::{TranscriptBudget, DEFAULT_TRANSCRIPT_BUDGET};
@@ -386,8 +389,8 @@ async fn consult_advisor_with_claude_cli(
 ) -> Result<(String, ModelUsage), ToolError> {
     let (updates_tx, updates_rx) =
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
-    let started = crate::claude_runtime::one_shot::run_one_shot(
-        crate::claude_runtime::one_shot::ClaudeOneShotRequest {
+    let started = rho_other_agents::claude_runtime::one_shot::run_one_shot(
+        rho_other_agents::claude_runtime::one_shot::ClaudeOneShotRequest {
             system_prompt: crate::agent::ADVISOR_PROMPT,
             input: transcript,
             model,
@@ -401,10 +404,10 @@ async fn consult_advisor_with_claude_cli(
     let forward_progress = forward_advisor_progress(updates_rx, progress);
     let (result, ()) = tokio::join!(started, forward_progress);
     let result = result.map_err(|error| match error {
-        crate::acp_runtime::one_shot::OneShotError::Cancelled => {
+        rho_other_agents::acp_runtime::one_shot::OneShotError::Cancelled => {
             execution_error("the advisor request was cancelled")
         }
-        crate::acp_runtime::one_shot::OneShotError::Failed(detail) => {
+        rho_other_agents::acp_runtime::one_shot::OneShotError::Failed(detail) => {
             execution_error(format!("the advisor request failed: {detail}"))
         }
     })?;
@@ -470,8 +473,9 @@ async fn send_advisor_progress(progress: &ToolProgressSender, update: &OneShotUp
 }
 
 fn advisor_progress_message(update: &OneShotUpdate) -> ToolProgress {
-    ToolProgress::new(update.text.to_string())
-        .with_metadata(ToolMetadata::new().command_summary(update.phase.label()))
+    ToolProgress::new(update.text.to_string()).with_metadata(
+        ToolMetadata::new().command_summary(crate::title::one_shot_label(update.phase)),
+    )
 }
 
 fn execution_error(message: impl Into<String>) -> ToolError {

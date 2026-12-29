@@ -4,10 +4,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{JobId, JobKind, JobState, JobSummary};
 
 use super::{drive_row, shown_drives};
-use crate::{
-    tools::workflow_tracker::WorkflowRailSummary,
-    workflow::{RunId, RunLifecycle, WorkflowOutcome},
-};
+use crate::tools::workflow_tracker::WorkflowRailSummary;
+use rho_workflow::{RunId, RunLifecycle, WorkflowOutcome};
 
 fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
     JobSummary {
@@ -51,11 +49,11 @@ fn drive(id: &str, run: RunId, created_at: u64, state: JobState) -> JobSummary {
 #[test]
 fn a_run_shows_until_its_session_is_given_its_result() {
     let (resumed, other, delivered, owed, failed_retry) = (
-        RunId::new(),
-        RunId::new(),
-        RunId::new(),
-        RunId::new(),
-        RunId::new(),
+        RunId::fresh(),
+        RunId::fresh(),
+        RunId::fresh(),
+        RunId::fresh(),
+        RunId::fresh(),
     );
     let jobs = [
         drive("first", resumed, 10, JobState::Failed),
@@ -140,7 +138,7 @@ fn a_drive_row_keeps_the_saved_runs_verdict() {
     for (state, lifecycle, outcome, failed, elapsed_seconds) in cases {
         let job = JobSummary {
             updated_at: 30,
-            ..drive("drive", RunId::new(), 10, state)
+            ..drive("drive", RunId::fresh(), 10, state)
         };
         assert_eq!(
             drive_row(&job, saved(lifecycle, outcome), /*now*/ 100),

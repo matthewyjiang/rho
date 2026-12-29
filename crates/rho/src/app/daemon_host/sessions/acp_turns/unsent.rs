@@ -13,14 +13,14 @@
 //!
 //! Each turn's run says what it has yet to send as it starts: a person's
 //! prompt is kept until the run is about to send it
-//! ([`crate::cli_runtime::status_sink::RunObserver::prompting`]), and a turn
+//! ([`rho_other_agents::cli_runtime::status_sink::RunObserver::prompting`]), and a turn
 //! the daemon starts clears it, except the one that resends it. So it only
 //! ever names the prompt of the last turn, and only a turn the restart cut
 //! short before its run sent it leaves one.
 
 use std::path::{Path, PathBuf};
 
-use crate::cli_runtime::CliPrompt;
+use rho_other_agents::cli_runtime::CliPrompt;
 
 use super::PromptSave;
 
@@ -53,7 +53,7 @@ impl UnsentPrompt {
         let written = match save {
             PromptSave::First(..) => serde_json::to_vec(sent)
                 .map_err(std::io::Error::other)
-                .and_then(|bytes| crate::config_writer::write_bytes_atomically(&self.path, &bytes))
+                .and_then(|bytes| rho_atomic_file::write_bytes_atomically(&self.path, &bytes))
                 .and_then(|()| remove_if_present(&self.legacy_path)),
             PromptSave::OnceSent(_) => self.clear(),
             PromptSave::Saved => Ok(()),

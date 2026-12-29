@@ -19,11 +19,9 @@ use crate::config::{
     any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
     ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
-use crate::config_writer::{
-    edit_lock::acquire_edit_lock, link_destination, replace_if_unchanged, ReplacedAccess,
-    Replacement,
-};
+use crate::edit_lock::acquire_edit_lock;
 use crate::keybindings::{EditingMode, Keybindings};
+use rho_atomic_file::{link_destination, replace_if_unchanged, ReplacedAccess, Replacement};
 
 /// Sent composer prompts kept by default.
 pub(crate) const DEFAULT_PROMPT_HISTORY_LIMIT: usize = 1000;
@@ -158,7 +156,7 @@ impl TuiSettings {
 /// it is.
 pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = link_destination(&rho_dir.join("tui.toml"));
-    let shown = || crate::paths::display(&path);
+    let shown = || rho_other_agents::paths::display(&path);
     let _lock = acquire_edit_lock(&path).with_context(shown)?;
     // Asked first: a file deleted since is then not made again.
     let is_there = path.exists();

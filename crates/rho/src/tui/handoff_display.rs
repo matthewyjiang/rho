@@ -8,8 +8,9 @@ use rho_protocol::{
     ContextHandoff, PermissionModeChange,
 };
 
+use crate::display_transcript::side_label;
 use crate::presentation::compaction::{completed_facts, CompactionDisplayFacts};
-use crate::{agent, display_transcript::side_label, permission::PermissionMode};
+use rho_other_agents::{agent_runtime, permission::PermissionMode};
 
 /// A handoff that ended, with what it moved between.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,8 +125,8 @@ fn push_permission_change(card: &mut ToolCard, handoff: &ContextHandoff) {
     };
     let label = |mode| PermissionMode::try_from(mode).map_or("another mode", PermissionMode::label);
     // `Unknown`, or a runtime a newer daemon names, has no name to show.
-    let runtime = agent::AgentRuntime::try_from(handoff.to.runtime)
-        .map_or("the new runtime", agent::AgentRuntime::display_name);
+    let runtime = agent_runtime::AgentRuntime::try_from(handoff.to.runtime)
+        .map_or("the new runtime", agent_runtime::AgentRuntime::display_name);
     let (from, to) = (label(from), label(to));
     card.push_fact(meta(format!("{from} → {to}: {runtime} can't run {from}")));
 }

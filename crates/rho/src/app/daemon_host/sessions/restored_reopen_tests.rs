@@ -16,7 +16,6 @@ use super::{
     Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
     app::{
         daemon_host::{
             jobs::{JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
@@ -28,6 +27,7 @@ use crate::{
     config::Config,
     session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// What a reopened session's replay shows of its conversation.
 #[derive(Debug, PartialEq)]

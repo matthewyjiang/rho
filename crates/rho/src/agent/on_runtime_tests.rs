@@ -4,6 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{parse_definition, AgentCatalog};
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The definition of agent `id`, whose file's front matter holds `fields`
 /// besides its description, and whose instructions are `body`.

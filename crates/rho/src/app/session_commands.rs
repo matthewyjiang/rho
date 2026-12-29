@@ -31,7 +31,6 @@ use crate::{
     },
     commands::{create_agent_turn, init_turn, CommandId, CommandInvocation, CommandParseError},
     config::Config,
-    permission::PermissionMode,
     prompt_templates,
     skills::{mention, Skill},
     tools::{
@@ -39,6 +38,7 @@ use crate::{
         workflow as workflow_tool,
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// A built-in command the shared resolver can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -255,13 +255,13 @@ async fn workflow_hook_failure_and_output_do_not_return_to_the_caller() {
         attempt: 2,
         outcome: &NodeOutcome::Success,
         duration: Duration::from_millis(41),
-        artifacts: &[crate::workflow::DurableArtifactReference {
-            kind: crate::workflow::ArtifactKind::Stdout,
-            artifact: crate::workflow::ArtifactRef {
+        artifacts: &[rho_workflow::DurableArtifactReference {
+            kind: rho_workflow::ArtifactKind::Stdout,
+            artifact: rho_workflow::ArtifactRef {
                 relative_path: "artifacts/stdout".into(),
                 retained_bytes: 4,
-                observed: crate::workflow::ArtifactObservation::Complete { observed_bytes: 4 },
-                digest: crate::workflow::Digest("sha256:test".into()),
+                observed: rho_workflow::ArtifactObservation::Complete { observed_bytes: 4 },
+                digest: rho_workflow::Digest("sha256:test".into()),
             },
         }],
     });

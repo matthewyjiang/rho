@@ -18,8 +18,8 @@ fn terminal_observation_reconciles_notices_and_cannot_be_undone_by_restore() {
     manager.insert_completed_status_for_test(
         "abc123",
         "session",
-        crate::subagent::RunStatus {
-            state: crate::subagent::RunState::Ok,
+        rho_other_agents::subagent::RunStatus {
+            state: rho_other_agents::subagent::RunState::Ok,
             ..Default::default()
         },
     );
@@ -80,8 +80,8 @@ fn task_identity_prefers_nonblank_generated_titles() {
         manager.insert_completed_status_for_test(
             "abc123",
             "session",
-            crate::subagent::RunStatus {
-                state: crate::subagent::RunState::Ok,
+            rho_other_agents::subagent::RunStatus {
+                state: rho_other_agents::subagent::RunState::Ok,
                 title: title.map(str::to_owned),
                 ..Default::default()
             },
@@ -134,8 +134,8 @@ fn a_call_names_its_run_only_when_it_started_one() {
         manager.insert_completed_status_for_test(
             run,
             session,
-            crate::subagent::RunStatus {
-                state: crate::subagent::RunState::Ok,
+            rho_other_agents::subagent::RunStatus {
+                state: rho_other_agents::subagent::RunState::Ok,
                 title: Some(format!("Title of {run}")),
                 ..Default::default()
             },
@@ -176,8 +176,8 @@ fn a_call_keeps_the_title_its_run_showed_when_it_finished() {
         /*storage*/ None,
         crate::session::SessionPersistence::Saved,
     );
-    let running = |title: &str| crate::subagent::RunStatus {
-        state: crate::subagent::RunState::Running,
+    let running = |title: &str| rho_other_agents::subagent::RunStatus {
+        state: rho_other_agents::subagent::RunState::Running,
         title: Some(title.into()),
         ..Default::default()
     };

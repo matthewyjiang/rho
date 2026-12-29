@@ -6,9 +6,10 @@ use super::*;
 use crate::browser::config::BrowserConfig;
 use crate::browser::view::{shown_tab, BrowserState, BrowserView, ViewTab};
 use crate::browser::Browsers;
-use crate::permission::{PermissionMode, SessionWriteLog};
+use crate::permission_policy::{ModePolicy, SessionWriteLog};
 use pretty_assertions::assert_eq;
 use rho_browser::cdp::target::GetTargetInfo;
+use rho_other_agents::permission::PermissionMode;
 use rho_sdk::model::{ContentBlock, ModelIdentity, ModelResponse, ToolCall};
 use rho_sdk::provider::{ScriptedProvider, ScriptedTurn};
 use rho_sdk::tool::ToolErrorKind;
@@ -93,8 +94,7 @@ async fn click_in(mode: PermissionMode) -> (Option<ToolErrorKind>, bool) {
             )])),
         ],
     );
-    let policy = mode
-        .workspace_policy(SessionWriteLog::default(), None)
+    let policy = ModePolicy::for_mode(mode, SessionWriteLog::default(), /*search_path*/ None)
         .expect("a checked mode");
     let runtime = Rho::builder()
         .provider(provider)
@@ -228,9 +228,12 @@ async fn a_sessions_browser_view_follows_its_calls_and_how_the_browser_closed() 
             )])),
         ],
     );
-    let policy = PermissionMode::Supervised
-        .workspace_policy(SessionWriteLog::default(), None)
-        .expect("a checked mode");
+    let policy = ModePolicy::for_mode(
+        PermissionMode::Supervised,
+        SessionWriteLog::default(),
+        /*search_path*/ None,
+    )
+    .expect("a checked mode");
     let runtime = Rho::builder()
         .provider(provider)
         .workspace(Workspace::new(home.path()).unwrap())

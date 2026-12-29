@@ -4,10 +4,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol as wire;
 
 use super::{child_role, job_summary, ListedParent, ParentJob};
-use crate::{
-    app::daemon_host::jobs::{JobAgent, JobId, JobRecord, JobState, TurnEnd, TurnRecord},
-    workflow::RunId,
-};
+use crate::app::daemon_host::jobs::{JobAgent, JobId, JobRecord, JobState, TurnEnd, TurnRecord};
+use rho_workflow::RunId;
 
 fn workspace() -> PathBuf {
     PathBuf::from("/work")
@@ -48,7 +46,7 @@ fn every_child_job_is_described_by_its_parent() {
     let started = started_by(&client);
     let delegated = subagent_of(&client);
     let nested = subagent_of(&delegated);
-    let drive = JobRecord::new_workflow(client.id.clone(), workspace(), RunId::new());
+    let drive = JobRecord::new_workflow(client.id.clone(), workspace(), RunId::fresh());
     let node = subagent_of(&drive);
     let forgotten = session();
     let orphan_subagent = subagent_of(&forgotten);

@@ -11,10 +11,8 @@ use super::{
     super::{RunBatch, TriggerInbox},
     By, Refused, RunTurn, Triggers,
 };
-use crate::{
-    caller_context::{CallerContext, ModeCap, Scope},
-    permission::PermissionMode as Mode,
-};
+use crate::caller_context::{CallerContext, ModeCap, Scope};
+use rho_other_agents::permission::PermissionMode as Mode;
 
 /// A daemon whose one session works in its folder and is idle.
 struct Daemon(TempDir);

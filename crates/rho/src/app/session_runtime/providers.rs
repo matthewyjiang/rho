@@ -6,10 +6,8 @@
 //! turn under way keeps the ones it began with.
 
 use super::{model_scoped_config, SessionRuntime, SettingChangeError};
-use crate::{
-    config::{Config, ProviderConfigs},
-    permission::PermissionMode,
-};
+use crate::config::{Config, ProviderConfigs};
+use rho_other_agents::permission::PermissionMode;
 
 impl SessionRuntime {
     pub(super) fn installed_proxy_base(&self) -> Option<&url::Url> {

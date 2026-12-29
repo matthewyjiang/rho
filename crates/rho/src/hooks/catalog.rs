@@ -317,7 +317,7 @@ fn read_definitions(
     source: HookSource,
     project_root: Option<&Path>,
 ) -> Result<Option<ParsedHooks>, HookConfigError> {
-    let contents = match std::fs::read_to_string(path) {
+    let contents = match rho_atomic_file::read_replaceable(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {

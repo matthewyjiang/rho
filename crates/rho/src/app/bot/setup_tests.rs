@@ -1,11 +1,11 @@
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::Event;
 use rho_protocol::{Bot, BotFace, BotLevel, BotState, SecretValue};
 use serde_json::json;
 use tokio::time::timeout;
 
 use super::super::{
-    discord::gateway::Event,
     record::{Level, Record},
     removal::Part,
     service::{Live, Refused},
@@ -230,7 +230,7 @@ async fn setup_fills_an_empty_discord_picture() {
         let png = STANDARD
             .decode(url.strip_prefix("data:image/png;base64,").unwrap())
             .unwrap();
-        let path = format!("src/app/bot/discord/faces/{name}.png");
+        let path = format!("src/app/bot/faces/{name}.png");
         assert_eq!(png, std::fs::read(path).unwrap());
     }
 }

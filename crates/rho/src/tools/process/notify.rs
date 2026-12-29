@@ -120,7 +120,7 @@ impl ProcessNotification {
                 } else {
                     "ran"
                 },
-                crate::subagent::format_elapsed_secs(self.elapsed.as_secs())
+                rho_other_agents::subagent::format_elapsed_secs(self.elapsed.as_secs())
             )),
             body: if self.is_of_silence() {
                 format!("printed nothing for {}", silence_in_words())
@@ -144,7 +144,7 @@ impl ProcessNotification {
 pub(crate) fn notification_prompt(notifications: &[ProcessNotification]) -> String {
     let body_budget = MODEL_NOTIFICATION_BYTES
         .saturating_sub(NOTIFICATION_HEADER.len() + NOTIFICATION_FOOTER.len());
-    let body = crate::tools::notification_format::join_budgeted_sections(
+    let body = crate::notification_format::join_budgeted_sections(
         notifications.iter().map(format_notification_summary),
         "\n\n",
         body_budget,

@@ -33,10 +33,10 @@ impl App {
             }
             Some(SettingValue::Model(ModelSelection::ClaudeCli { model })) => {
                 Some(rho_providers::provider::model_reference(
-                    crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
-                    model
-                        .as_deref()
-                        .unwrap_or(crate::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE),
+                    rho_other_agents::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
+                    model.as_deref().unwrap_or(
+                        rho_other_agents::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE,
+                    ),
                 ))
             }
             _ => None,

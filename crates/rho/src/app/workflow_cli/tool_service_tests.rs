@@ -5,7 +5,7 @@ use rho_sdk::{tool::ToolErrorKind, CapabilityKind, CapabilityOperation, PathScop
 #[cfg(any(unix, windows))]
 use sha2::Digest as _;
 
-use crate::workflow::{ContentHash, PlanId, RunId, VerifiedPath};
+use rho_workflow::{ContentHash, PlanId, RunId, VerifiedPath};
 
 use super::{
     agent_catalog_roots_for, capabilities::config_to_freeze, model_workflow_tool_error,
@@ -73,14 +73,14 @@ fn opaque_fallback_redacts_nested_and_untrusted_workflow_error_text() {
     let cases = [
         (generic_error, "workflow operation failed"),
         (
-            anyhow::Error::from(crate::workflow::WorkflowError::Schema {
+            anyhow::Error::from(rho_workflow::WorkflowError::Schema {
                 path: private_path.to_owned(),
                 reason: format!("invalid source at {private_path}"),
             }),
             "workflow operation failed",
         ),
         (
-            anyhow::Error::from(crate::workflow::WorkflowError::Starlark(format!(
+            anyhow::Error::from(rho_workflow::WorkflowError::Starlark(format!(
                 "evaluation failed in {private_path}"
             ))),
             "workflow evaluation failed",
@@ -255,7 +255,7 @@ fn preparation_keeps_exact_durable_and_process_facts() {
     assert!(matches!(
         plan[6].operation(),
         CapabilityOperation::WritePath { path, scope }
-            if path == &crate::workflow::WorkflowLayout::new(Path::new("/rho")).plans()
+            if path == &rho_workflow::WorkflowLayout::new(Path::new("/rho")).plans()
                 && *scope == PathScope::UnrestrictedFilesystem
     ));
 
@@ -274,7 +274,7 @@ fn preparation_keeps_exact_durable_and_process_facts() {
     assert!(matches!(
         recovery[1].operation(),
         CapabilityOperation::WritePath { path, .. }
-            if path == &crate::workflow::WorkflowLayout::new(Path::new("/rho"))
+            if path == &rho_workflow::WorkflowLayout::new(Path::new("/rho"))
                 .run(run_id("00000000-0000-0000-0000-000000000002"))
     ));
     assert!(service()
@@ -324,7 +324,7 @@ fn workspace_config_declares_primary_workspace_scope() {
 
 // Covers: catalog discovery must turn each possible read into an exact path
 // before model-tool planning resolves an agent. `PATH` candidates are
-// covered by `crate::executable`'s tests.
+// covered by `rho_other_agents::executable`'s tests.
 // Owner: workflow application tool capability preparation.
 #[test]
 fn discovery_capability_paths_are_exact() {
@@ -367,10 +367,9 @@ fn verified_reads_use_the_authorized_open_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workflow.star");
     std::fs::write(&path, "authorized source").unwrap();
-    let open =
-        || crate::workflow::VerifiedPath::open(&path, crate::workflow::ContentHash::Skip).unwrap();
+    let open = || rho_workflow::VerifiedPath::open(&path, rho_workflow::ContentHash::Skip).unwrap();
     let (whole, bounded) = (open(), open());
-    let budget = crate::workflow::Budget::new("source bytes", 64).unwrap();
+    let budget = rho_workflow::Budget::new("source bytes", 64).unwrap();
 
     replace_opened_file(&path, "replacement source");
 
@@ -400,7 +399,7 @@ fn agent_discovery_stays_on_the_authorized_directory_handle() {
         "---\ndescription: authorized\n---\nauthorized prompt\n",
     )
     .unwrap();
-    let opened_root = crate::workflow::open_verified_directory(&root).unwrap();
+    let opened_root = rho_workflow::open_verified_directory(&root).unwrap();
 
     std::fs::rename(&root, parent.path().join("authorized-agents")).unwrap();
     std::fs::create_dir(&root).unwrap();
@@ -410,12 +409,12 @@ fn agent_discovery_stays_on_the_authorized_directory_handle() {
     )
     .unwrap();
 
-    let names = crate::workflow::opened_directory_names(&opened_root).unwrap();
+    let names = rho_workflow::opened_directory_names(&opened_root).unwrap();
     assert_eq!(names, vec![std::ffi::OsString::from("worker.md")]);
-    let opened = crate::workflow::open_verified_file_in_directory(
+    let opened = rho_workflow::open_verified_file_in_directory(
         &opened_root,
         Path::new("worker.md"),
-        crate::workflow::ContentHash::Skip,
+        rho_workflow::ContentHash::Skip,
     )
     .unwrap();
     let source = opened.read_utf8().unwrap();
@@ -443,11 +442,11 @@ fn executable_freeze_uses_the_authorized_open_file() {
     let path = directory.path().join("command");
     std::fs::write(&path, "authorized executable").unwrap();
     make_executable(&path);
-    let opened = crate::workflow::open_executable(&path).unwrap();
+    let opened = rho_workflow::open_executable(&path).unwrap();
 
     replace_opened_file(&path, "replacement executable");
     make_executable(&path);
-    let identity = crate::workflow::freeze_opened_executable(opened, None).unwrap();
+    let identity = rho_workflow::freeze_opened_executable(opened, None).unwrap();
 
     assert_eq!(
         identity.file.content_digest.unwrap().0,
@@ -467,33 +466,33 @@ fn node_resolution_reuses_the_authorized_executable_identity() {
     let path = directory.path().join("command");
     std::fs::write(&path, "authorized executable").unwrap();
     make_executable(&path);
-    let opened = crate::workflow::open_executable(&path).unwrap();
-    let identity = crate::workflow::freeze_opened_executable(opened, None).unwrap();
+    let opened = rho_workflow::open_executable(&path).unwrap();
+    let identity = rho_workflow::freeze_opened_executable(opened, None).unwrap();
     let executable = path.to_string_lossy().into_owned();
 
     replace_opened_file(&path, "replacement executable");
     make_executable(&path);
-    let node_id = crate::workflow::test_support::id("command");
-    let program = crate::workflow::WorkflowProgram {
-        name: crate::workflow::WorkflowName::new("race").unwrap(),
-        root: crate::workflow::ScopeDefinition {
+    let node_id = rho_workflow::test_support::id("command");
+    let program = rho_workflow::WorkflowProgram {
+        name: rho_workflow::WorkflowName::new("race").unwrap(),
+        root: rho_workflow::ScopeDefinition {
             parameters: BTreeMap::new(),
             nodes: BTreeMap::from([(
                 node_id.clone(),
-                crate::workflow::Node {
+                rho_workflow::Node {
                     id: node_id.clone(),
                     display_name: "command".into(),
                     needs: Vec::new(),
                     condition: None,
-                    execution: crate::workflow::NodeExecution::Command(
-                        crate::workflow::CommandNode::Direct {
+                    execution: rho_workflow::NodeExecution::Command(
+                        rho_workflow::CommandNode::Direct {
                             executable: executable.clone(),
                             arguments: Vec::new(),
                             cwd: ".".into(),
                             output: None,
                         },
                     ),
-                    access: crate::workflow::WorkspaceAccess::Mutating,
+                    access: rho_workflow::WorkspaceAccess::Mutating,
                     allow_failure: false,
                     timeout_seconds: 5,
                     max_output_bytes: 1024,
@@ -517,12 +516,12 @@ fn node_resolution_reuses_the_authorized_executable_identity() {
     let launchable = super::super::plan_host::ensure_program_launchable(
         &program,
         &catalog,
-        crate::workflow::HandleLaunch::Supported,
+        rho_workflow::HandleLaunch::Supported,
     )
     .unwrap();
     let resolved = super::super::resolve_nodes_with_host(launchable, &host).unwrap();
 
-    let crate::workflow::ResolvedNode::Command(command) = &resolved[&node_id] else {
+    let rho_workflow::ResolvedNode::Command(command) = &resolved[&node_id] else {
         panic!("command node resolved as an agent");
     };
     assert_eq!(command.executable_identity, identity);
@@ -540,14 +539,14 @@ fn interpreter_freeze_uses_the_authorized_open_file() {
     let script_path = directory.path().join("script");
     std::fs::write(&script_path, format!("#!{}\n", interpreter_path.display())).unwrap();
     make_executable(&script_path);
-    let opened_script = crate::workflow::open_executable(&script_path).unwrap();
-    let opened_interpreter = crate::workflow::open_executable(&interpreter_path).unwrap();
+    let opened_script = rho_workflow::open_executable(&script_path).unwrap();
+    let opened_interpreter = rho_workflow::open_executable(&interpreter_path).unwrap();
 
     replace_opened_file(&interpreter_path, "replacement interpreter");
     make_executable(&interpreter_path);
     let interpreter = opened_interpreter.into_binary().unwrap();
     let identity =
-        crate::workflow::freeze_opened_executable(opened_script, Some(interpreter)).unwrap();
+        rho_workflow::freeze_opened_executable(opened_script, Some(interpreter)).unwrap();
 
     assert_eq!(
         identity.interpreter.unwrap().content_digest.unwrap().0,
@@ -582,7 +581,7 @@ async fn a_plan_made_during_a_save_takes_the_finished_config() {
     let config = freeze().await.unwrap();
     assert_eq!(
         config.permission_mode,
-        crate::permission::PermissionMode::Supervised
+        rho_other_agents::permission::PermissionMode::Supervised
     );
 
     std::fs::write(&path, "").unwrap();

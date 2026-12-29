@@ -44,7 +44,8 @@ use crate::{
         mesh::identity::ThisMachine,
         pull_requests::{unix_ms, ForgeRegistry},
     },
-    daemon::{user_login::UserLogin, Ending, Shutdown},
+    daemon::{Ending, Shutdown},
+    user_login::UserLogin,
 };
 
 mod agents;

@@ -1,5 +1,6 @@
 //! Builds structured [`ToolCard`] values for interactive tool presentation.
 
+use rho_other_agents::one_shot_progress::OneShotPhase;
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader};
 use rho_sdk::tool::{OperationKind, ToolMetadata, ToolProgress};
 use rho_tools::{resolve_path, tool::compact_display_path};
@@ -227,7 +228,7 @@ pub(super) fn preview_card(
             kind,
             ToolHeader::status_first(
                 "advisor",
-                crate::agent::OneShotPhase::WaitingForProvider.label(),
+                crate::title::one_shot_label(OneShotPhase::WaitingForProvider),
             ),
         ),
         ToolKind::Agent => agent_format::agent_start_card(arguments),
@@ -593,7 +594,9 @@ fn advisor_progress_card(progress: &ToolProgress, message: &str) -> ToolCard {
     let phase = progress
         .metadata()
         .command_summary_text()
-        .unwrap_or(crate::agent::OneShotPhase::WaitingForProvider.label());
+        .unwrap_or(crate::title::one_shot_label(
+            OneShotPhase::WaitingForProvider,
+        ));
     let mut card = advisor_card(ToolCardStatus::Running, phase);
     if !message.trim().is_empty() {
         card.body = ToolBody::Lines(split_body_lines(message));

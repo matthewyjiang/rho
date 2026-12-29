@@ -1,17 +1,15 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
-use crate::{
-    app::{
-        agent_concurrency::QueuePlace,
-        agent_executor::{AgentExecutor, FrozenAgentLaunchRequest},
-        headless_host::ChildSession,
-        subagent_pool::{child_events, ChildObserver, StartedSubagent},
-    },
-    subagent::RunState,
-    workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue},
+use crate::app::{
+    agent_concurrency::QueuePlace,
+    agent_executor::{AgentExecutor, FrozenAgentLaunchRequest},
+    headless_host::ChildSession,
+    subagent_pool::{child_events, ChildObserver, StartedSubagent},
 };
+use rho_other_agents::subagent::RunState;
+use rho_workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue};
 
-use crate::app::workflow_runtime::{
+use rho_workflow::driver::{
     artifacts::{write_artifact, write_artifact_with_observation},
     AgentInvocation, AgentSession, CleanupCause, NodeExecutionRequest, NodeExecutionResult,
     NodeProgressReporter, NodeProgressUpdate, RuntimeError, WorkflowExecutionFuture,
@@ -22,14 +20,20 @@ pub(super) struct WorkflowAgentExecutor {
     executor: Arc<AgentExecutor>,
     /// Hears of each node's run, when the host shares its pool.
     observer: Option<Arc<dyn ChildObserver>>,
+    custom_providers: Arc<[String]>,
 }
 
 impl WorkflowAgentExecutor {
     pub(super) fn new(
         executor: Arc<AgentExecutor>,
         observer: Option<Arc<dyn ChildObserver>>,
+        custom_providers: Arc<[String]>,
     ) -> Self {
-        Self { executor, observer }
+        Self {
+            executor,
+            observer,
+            custom_providers,
+        }
     }
 }
 
@@ -53,7 +57,12 @@ impl WorkflowNodeExecutor<AgentInvocation> for WorkflowAgentExecutor {
         &'a self,
         request: NodeExecutionRequest<AgentInvocation>,
     ) -> WorkflowExecutionFuture<'a> {
-        Box::pin(async move { self.execute_agent(request).await })
+        Box::pin(
+            rho_providers::provider::scope_custom_openai_compatible_providers(
+                self.custom_providers.clone(),
+                self.execute_agent(request),
+            ),
+        )
     }
 }
 
@@ -70,13 +79,13 @@ impl WorkflowAgentExecutor {
         } = &prepared.execution;
         let agent_directory = request.attempt_directory.join("agent");
         let run_directory = &request.run_directory;
-        crate::workflow::ensure_directory_beneath(
+        rho_workflow::ensure_directory_beneath(
             run_directory,
             agent_directory
                 .strip_prefix(run_directory)
                 .map_err(|_| RuntimeError::UnsafeArtifact(agent_directory.clone()))?,
         )?;
-        let output_file = agent_directory.join(crate::subagent::RESULT_FILE_NAME);
+        let output_file = agent_directory.join(rho_other_agents::subagent::RESULT_FILE_NAME);
         let run_id = format!(
             "workflow:{}:{}:{}",
             request.run_id, request.node, request.attempt
@@ -242,7 +251,7 @@ fn agent_cleanup_limit() -> Duration {
 
 fn report_agent_progress(
     progress: &NodeProgressReporter,
-    status: &crate::subagent::RunStatus,
+    status: &rho_other_agents::subagent::RunStatus,
     last_report: &mut String,
 ) {
     let message = status
@@ -293,7 +302,8 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-type AgentCleanupFuture<'a> = Pin<Box<dyn Future<Output = crate::subagent::RunStatus> + Send + 'a>>;
+type AgentCleanupFuture<'a> =
+    Pin<Box<dyn Future<Output = rho_other_agents::subagent::RunStatus> + Send + 'a>>;
 
 /// A cancelled agent execution whose terminal state can be confirmed.
 trait AgentCleanupHandle {

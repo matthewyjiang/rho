@@ -3,9 +3,9 @@ use std::{collections::BTreeSet, fs, future::pending, path::Path, time::Duration
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire,
-    methods::{UploadAbort, UploadBegin, UploadFinish, UploadWrite},
+    methods::{NamedUploadFile, UploadAbort, UploadBegin, UploadFinish, UploadWrite},
     BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HostService, RestartCost,
-    UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
+    UploadBeginParams, UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
 };
 use tempfile::TempDir;
 
@@ -139,10 +139,12 @@ async fn publication_belongs_to_the_session_not_the_connection() {
             .unwrap();
         drop(client);
         assert_eq!(files.len(), 3);
+        assert!(Path::new(files[0].path.as_str()).ends_with("00000000.bin"));
         for (slot, expected) in files.iter().zip([&[][..], &binary, &[]]) {
             let path = Path::new(slot.path.as_str());
             assert!(path.starts_with(
-                crate::paths::without_verbatim_prefix(sessions.rho_home.clone()).join("uploads")
+                rho_other_agents::paths::without_verbatim_prefix(sessions.rho_home.clone())
+                    .join("uploads")
             ));
             assert_eq!(
                 url::Url::parse(&slot.uri).unwrap().to_file_path().unwrap(),
@@ -346,7 +348,13 @@ async fn eviction_wins_before_publication() {
     let caller = Caller::new(ConnectionId::new(1), client_info());
     let service = Service(Arc::downgrade(&sessions));
     let upload = service
-        .begin(caller.clone(), manifest(&session, 0))
+        .begin_named(
+            caller.clone(),
+            NamedUploadBeginParams::new(
+                session_to_wire(session.id.clone()),
+                vec![NamedUploadFile::new(0)],
+            ),
+        )
         .await
         .unwrap()
         .upload;
@@ -450,7 +458,13 @@ async fn cancellation_and_commit_have_exactly_one_winner() {
     let service = Service(Arc::downgrade(&sessions));
     for cancel_first in [true, false] {
         let upload = service
-            .begin(caller.clone(), manifest(&session, 0))
+            .begin_named(
+                caller.clone(),
+                NamedUploadBeginParams::new(
+                    session_to_wire(session.id.clone()),
+                    vec![NamedUploadFile::new(0)],
+                ),
+            )
             .await
             .unwrap()
             .upload;

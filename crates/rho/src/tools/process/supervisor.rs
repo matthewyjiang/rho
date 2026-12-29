@@ -1,9 +1,9 @@
 use super::{
     handover::{SilenceNotice, SilenceWatch},
-    platform::ProcessTree,
     record::{RetainedChunk, SharedRecord},
     types::{Chunk, ProcessLimits, State, Stream},
 };
+use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

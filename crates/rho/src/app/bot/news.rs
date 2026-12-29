@@ -4,28 +4,16 @@
 //! message brings such a line, which stays in the conversation with it. What to
 //! make of one is in the prompts.
 
+use rho_gateways::discord::ids::{ChannelId, MessageId as DiscordId};
+use rho_gateways::discord::position::{self, Unread};
 use rho_protocol::MessageId;
 use rho_sdk::SessionId;
-use serde::{Deserialize, Serialize};
 
-use super::{
-    ids::{ChannelId, MessageId as DiscordId},
-    service::Bots,
-};
-use crate::app::prompt_content::PromptContext;
+use super::service::Bots;
 
 /// What an @ of the owner is told first once he wrote in the Rho chat.
 pub(super) const CHAT_MOVED: &str =
     "[Rho] There is something new in your Rho chat since your owner last asked here.";
-
-/// What a channel's session read since the owner last wrote in the Rho chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Unread {
-    /// The session's message that brought the first of it.
-    from: MessageId,
-    /// How many messages others wrote on Discord.
-    messages: usize,
-}
 
 /// What a turn that answers an @ gives its session.
 pub(crate) struct Brings {
@@ -51,9 +39,8 @@ impl Bots {
         self.change_channel(channel, |channel| {
             let talk = channel.talk.as_mut();
             if let Some(talk) = talk.filter(|talk| talk.session == session.as_str()) {
-                let unread = talk.unread.get_or_insert(Unread { from, messages: 0 });
-                unread.messages += brings.messages;
-                talk.has_read(brings.place, brings.read);
+                Unread::add(&mut talk.unread, from, brings.messages);
+                position::advance(&mut talk.read, brings.place, brings.read);
                 // One that didn't say so leaves it to the next. After one that
                 // did, the session looks the chat up later than this, so finds
                 // what the owner wrote there meanwhile too.
@@ -64,7 +51,7 @@ impl Bots {
 
     /// The owner writes in the Rho chat, which `chat` is: a line for each
     /// channel with something new, told once.
-    pub(super) fn chat_news(&self, chat: &SessionId) -> PromptContext {
+    pub(super) fn chat_news(&self, chat: &SessionId) -> Vec<String> {
         let told = self.change(|record, _| {
             let bot = record.bot.as_mut();
             let bot = bot.filter(|bot| bot.chat.as_deref() == Some(chat.as_str()));
@@ -89,14 +76,10 @@ impl Bots {
             }
             Ok(lines)
         });
-        let lines = told.unwrap_or_else(|error| {
+        told.unwrap_or_else(|error| {
             tracing::warn!(%error, "could not save what the Rho chat is told of the channels");
             Vec::new()
-        });
-        let blocks = lines.into_iter().map(PromptContext::of);
-        blocks
-            .reduce(|all, next| next.after(all))
-            .unwrap_or_default()
+        })
     }
 }
 

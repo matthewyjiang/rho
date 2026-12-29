@@ -13,6 +13,7 @@
 //! starts, so one that a stop or a crash cut short is owned up to by the
 //! next daemon.
 
+use rho_gateways::discord::ids::ChannelId;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rho_protocol::{self as wire, ErrorCode, IdempotencyKey, PromptedBy, RpcError};
@@ -39,7 +40,7 @@ use super::{
 };
 use crate::{
     app::{
-        bot::{Ask, AskedTurn, Asker, Bots, ChannelId, NextTurn, OverWork, TurnWas},
+        bot::{Ask, AskedTurn, Asker, Bots, NextTurn, OverWork, TurnWas},
         prompt_content::Prompt,
         pull_requests::unix_ms,
         session_commands::{BuiltInCommand, CommandSet, Hosting},
@@ -172,7 +173,7 @@ impl Sessions {
         bot: &Bots,
         channel: ChannelId,
     ) -> Result<wire::SessionId, RpcError> {
-        let place = channel.place();
+        let place = BotPlace::from(channel);
         let session = self.bot_session(bot, place, Presence::NobodyThere).await?;
         Ok(session_to_wire(session.id.clone()))
     }
@@ -247,7 +248,7 @@ impl Sessions {
     /// Says what is owed in `channel` and runs the turn of the next @, if
     /// one waits. Returns whether to look again.
     async fn answer_next(&self, bot: &Bots, channel: ChannelId) -> Result<bool, RpcError> {
-        let place = channel.place();
+        let place = BotPlace::from(channel);
         // First, as an @ over a limit gives Rho something to say.
         let next = bot.next_turn(channel)?;
         bot.say_owed(channel).await?;

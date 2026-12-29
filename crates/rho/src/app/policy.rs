@@ -4,8 +4,9 @@ use rho_sdk::{
 use rho_tools::FileLimit as _;
 
 use crate::app::bot::ChannelSession;
-use crate::permission::{ModePolicy, PermissionMode, SessionWriteLog};
+use crate::permission_policy::{ModePolicy, SessionWriteLog};
 use crate::tools::channel_shell;
+use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone)]
 pub(crate) enum AppPolicy {
@@ -20,7 +21,7 @@ pub(crate) enum AppPolicy {
 
 impl AppPolicy {
     /// The policy of `mode` for a session whose commands find executables
-    /// on `search_path` (see [`PermissionMode::workspace_policy`]), or of a
+    /// on `search_path` (see [`ModePolicy::for_mode`]), or of a
     /// bot channel's, if it is one.
     pub(crate) fn for_mode(
         mode: PermissionMode,
@@ -31,7 +32,7 @@ impl AppPolicy {
         if let Some(channel) = channel {
             return Self::Channel(channel.clone());
         }
-        match mode.workspace_policy(writes, search_path) {
+        match ModePolicy::for_mode(mode, writes, search_path) {
             Some(policy) => Self::Mode(policy),
             None => Self::Allow,
         }

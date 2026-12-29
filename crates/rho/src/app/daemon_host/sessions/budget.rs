@@ -92,10 +92,8 @@ use super::{
     turn::{DaemonView, NotAccepted},
     LoadedSession,
 };
-use crate::{
-    acp_runtime::agent_tools::AgentRequest,
-    app::agent_concurrency::{Budget, RuntimePermits},
-};
+use crate::app::agent_concurrency::{Budget, RuntimePermits};
+use rho_other_agents::acp_runtime::agent_tools::AgentRequest;
 
 /// What a turn runs with in the budget.
 pub(super) enum Slot {
@@ -114,7 +112,7 @@ pub(super) enum Slot {
 pub(super) async fn admit_agent(
     view: &mut DaemonView,
     budget: Option<Box<TurnBudget>>,
-    writer: Option<tokio::sync::watch::Receiver<crate::subagent::RunStatus>>,
+    writer: Option<tokio::sync::watch::Receiver<rho_other_agents::subagent::RunStatus>>,
     cancel: &CancellationToken,
     stopping: &CancellationToken,
 ) -> Result<Slot, NotAccepted> {
@@ -253,8 +251,8 @@ async fn run_on_slot<T>(
 }
 
 /// Gives the turn's slot back whenever `job` does not run alone and
-/// `lending` allows, looking again whenever the jobs, the agent's activity
-/// or the slot change. Decides under the slot's lock
+/// `lending` allows, looking again whenever the job, one it started, the
+/// agent's activity or the slot change. Decides under the slot's lock
 /// ([`ModelSlot::give_back_if`]), so a request whose answer stopped it
 /// blocking the agent either finds the slot lent and takes it back, or
 /// keeps the turn from lending it. Runs until the turn drops it.
@@ -265,8 +263,9 @@ async fn lend_when_waiting(
     lending: Lending,
 ) -> Infallible {
     let mut activity = model.activity.watch();
+    let follower = jobs.follow(job);
     loop {
-        let changed = jobs.changed();
+        let changed = follower.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
         let retaken = model.retaken.notified();
@@ -377,7 +376,7 @@ impl ModelSlot {
     }
 
     /// One of the agent's requests to the served tools, outstanding
-    /// ([`crate::acp_runtime::agent_tools::AgentTools::request`]). It
+    /// ([`rho_other_agents::acp_runtime::agent_tools::AgentTools::request`]). It
     /// counts twice. As blocking the agent, which the turn lends by, until
     /// its answer readies, which stops it blocking and then takes a slot
     /// back for a turn that lent its own, in line ([`Self::retake`]), so

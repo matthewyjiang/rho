@@ -7,7 +7,7 @@ use super::{bind_delegated_agent, loaded_agent, loaded_agent_with, AgentTask};
 use crate::{
     agent::{
         AgentCapabilities, AgentCatalog, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy,
-        PromptPolicy, ToolCapability, ToolPolicy,
+        ToolCapability, ToolPolicy,
     },
     app::session_runtime::{
         test_support::{idle_built, idle_runtime, root_agent},
@@ -15,9 +15,10 @@ use crate::{
     },
     config::mcp::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
     config::Config,
-    permission::PermissionMode,
     session::Session as StoredSession,
 };
+use rho_other_agents::permission::PermissionMode;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn launch_config() -> Config {
     Config {

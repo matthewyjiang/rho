@@ -84,9 +84,12 @@ impl ServiceCall {
             // A runtime's own program may refresh its sign-in as it says
             // whether it has one.
             Self::ListRuntimes(_) => Effect::Changes,
-            // Their git may run the repository's filters, and a prune writes
-            // objects also in a dry run.
-            Self::ListWorktrees(_) | Self::PruneWorktrees(_) => Effect::Changes,
+            // Its git may run the repository's filters, but the daemon's stop
+            // ends it part-way too, and each list a client left behind would
+            // hold up the next for as long as it takes.
+            Self::ListWorktrees(_) => Effect::Reads,
+            // It writes objects also in a dry run.
+            Self::PruneWorktrees(_) => Effect::Changes,
             // It starts the server it probes.
             Self::ProbeMcpServer(_) => Effect::Changes,
             Self::Stop

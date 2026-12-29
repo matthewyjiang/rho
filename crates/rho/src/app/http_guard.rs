@@ -260,7 +260,10 @@ pub(crate) fn validate_name(kind: &str, name: &str) -> anyhow::Result<()> {
 
 /// Generates a random 256-bit bearer secret prefixed with `prefix`.
 pub(crate) fn new_secret(prefix: &str) -> String {
-    format!("{prefix}{}", crate::secrets::random_hex::<SECRET_BYTES>())
+    format!(
+        "{prefix}{}",
+        rho_other_agents::secrets::random_hex::<SECRET_BYTES>()
+    )
 }
 
 /// Lowercase hex SHA-256 of `secret`.
@@ -292,7 +295,10 @@ pub(crate) fn position_by_secret<T>(
         .iter()
         .enumerate()
         .fold(None, |found, (index, secret)| {
-            if crate::secrets::constant_time_eq(sha256(secret).as_bytes(), presented.as_bytes()) {
+            if rho_other_agents::secrets::constant_time_eq(
+                sha256(secret).as_bytes(),
+                presented.as_bytes(),
+            ) {
                 Some(index)
             } else {
                 found

@@ -2,13 +2,13 @@ use std::{path::Path, time::Duration};
 
 use serde::Serialize;
 
-use crate::workflow::{RunLifecycle, WorkflowStore};
+use rho_workflow::{RunLifecycle, WorkflowStore};
 
-use super::super::workflow_runtime::{
+use super::{planner_worker, workflow_service, write_json_document};
+use rho_workflow::driver::{
     cancellation_request_acknowledged, cross_process_cancel_acknowledged,
     request_cross_process_cancel,
 };
-use super::{planner_worker, workflow_service, write_json_document};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,7 +38,7 @@ pub(super) async fn run_cancel(prefix: &str) -> anyhow::Result<()> {
     let service = workflow_service()?;
     let run_id = service.store().resolve_run(prefix)?;
     let run = service.store().load_run(run_id)?;
-    let rho_home = crate::paths::rho_dir()?;
+    let rho_home = rho_other_agents::paths::rho_dir()?;
     let outcome = request_cancellation(&rho_home, run_id, run.state.state.lifecycle).await?;
     write_json_document(&CancelDocument {
         run_id: run_id.to_string(),
@@ -50,9 +50,9 @@ pub(super) async fn run_cancel(prefix: &str) -> anyhow::Result<()> {
 
 pub(in crate::app) async fn request_cancellation(
     rho_home: &Path,
-    run_id: crate::workflow::RunId,
+    run_id: rho_workflow::RunId,
     lifecycle: RunLifecycle,
-) -> Result<CancellationOutcome, super::super::workflow_runtime::RuntimeError> {
+) -> Result<CancellationOutcome, rho_workflow::driver::RuntimeError> {
     if lifecycle == RunLifecycle::Completed {
         // Keep journal corruption detection for completed runs, but never
         // expose a prior request as this command's acknowledgement.

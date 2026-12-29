@@ -15,15 +15,12 @@ use super::{
     event_adapter::SdkEventAdapter,
     sdk_writer::{translate_run_event, translate_running_call, CallWaits},
 };
-use crate::{
-    app::{agent_concurrency::SlotWait, retry_wait, subagent_messaging::SteeringSlot},
-    run_artifacts::RunArtifactIdentity,
-    subagent::RunState,
-};
+use crate::app::{agent_concurrency::SlotWait, retry_wait, subagent_messaging::SteeringSlot};
+use rho_other_agents::{run_artifacts::RunArtifactIdentity, subagent::RunState};
 
 /// Keeps one run's status file and event log as its events arrive.
 pub(crate) struct RunReporter {
-    sink: crate::run_artifacts::RunArtifactSink,
+    sink: rho_other_agents::run_artifacts::RunArtifactSink,
     adapter: SdkEventAdapter,
     stream_output: bool,
     /// A delegated child's parent messages, which the status file records
@@ -53,7 +50,7 @@ impl RunReporter {
         prompt: &str,
         stream_output: bool,
     ) -> anyhow::Result<Self> {
-        let sink = crate::run_artifacts::RunArtifactSink::open(
+        let sink = rho_other_agents::run_artifacts::RunArtifactSink::open(
             path, &identity, prompt, /*status_tx*/ None,
         )?;
         Ok(Self {
@@ -71,11 +68,11 @@ impl RunReporter {
     }
 
     /// Resume after the executor already wrote the Starting boundary, into
-    /// `sink`, which [`crate::run_artifacts::RunArtifactSink::continue_from`]
+    /// `sink`, which [`rho_other_agents::run_artifacts::RunArtifactSink::continue_from`]
     /// opened to publish each status to the parent and take the title the
     /// parent names the run with.
     pub(crate) fn continue_into(
-        sink: crate::run_artifacts::RunArtifactSink,
+        sink: rho_other_agents::run_artifacts::RunArtifactSink,
         cwd: PathBuf,
         steering_slot: Option<SteeringSlot>,
     ) -> Self {
@@ -112,7 +109,9 @@ impl RunReporter {
     /// Keeps `text`, a notice of the session's, for whoever attaches.
     pub(super) fn notice(&mut self, text: String) {
         self.sink
-            .record_attachment(crate::run_artifacts::AttachmentEvent::Notice(text));
+            .record_attachment(rho_other_agents::run_artifacts::AttachmentEvent::Notice(
+                text,
+            ));
     }
 
     pub(super) fn on_event(&mut self, event: &rho_sdk::RunEvent) {
@@ -121,14 +120,15 @@ impl RunReporter {
         if let rho_sdk::RunEvent::SteeringApplied { ids } = event {
             if let Some(slot) = &self.steering_slot {
                 for message in slot.applied(ids) {
-                    self.sink
-                        .record_attachment(crate::run_artifacts::AttachmentEvent::Message(
-                            Box::new(crate::presentation::parent_message_card(
+                    self.sink.record_attachment(
+                        rho_other_agents::run_artifacts::AttachmentEvent::Message(Box::new(
+                            rho_other_agents::presentation::parent_message_card(
                                 message.into_string(),
                                 rho_protocol::display::NotificationDelivery::Received,
                                 "applied to conversation history".into(),
-                            )),
-                        ));
+                            ),
+                        )),
+                    );
                 }
             }
         }
@@ -185,7 +185,9 @@ impl RunReporter {
         for attachment in translate_run_event(&mut self.adapter, event) {
             // Reasoning is deliberately kept out of `last_text`: the status file
             // carries the answer, not the thinking.
-            if let crate::run_artifacts::AttachmentEvent::AssistantTextDelta(text) = &attachment {
+            if let rho_other_agents::run_artifacts::AttachmentEvent::AssistantTextDelta(text) =
+                &attachment
+            {
                 if !text.is_empty() {
                     self.sink.append_last_text(text);
                 }
@@ -287,7 +289,7 @@ impl RunReporter {
     }
 
     #[cfg(test)]
-    pub(crate) fn status(&self) -> &crate::subagent::RunStatus {
+    pub(crate) fn status(&self) -> &rho_other_agents::subagent::RunStatus {
         &self.sink.status
     }
 

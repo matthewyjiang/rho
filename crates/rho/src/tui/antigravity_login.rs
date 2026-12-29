@@ -4,10 +4,10 @@
 //! accepts a pasted code so it also works over SSH. Rho's credential store
 //! is never touched; agy keeps the token, shared with the agy CLI.
 
-use crate::session_environment::Ambient;
 use crate::tui::DefaultTerminal;
+use rho_other_agents::ambient::Ambient;
 
-use crate::antigravity_runtime::{
+use rho_other_agents::antigravity_runtime::{
     auth::{self, AntigravityProbeError, AntigravityStatus},
     executable,
 };

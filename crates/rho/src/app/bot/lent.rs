@@ -22,10 +22,10 @@ use super::{
     there::PATIENCE,
 };
 use crate::{
-    app::machines_cli::shown_folder,
     caller_context::Workspaces,
-    paths::{canonicalize, home_dir, is_plain_absolute},
+    paths::{canonicalize, is_plain_absolute, shown_folder},
 };
+use rho_other_agents::paths::home_dir;
 
 /// How long a read may take here, a folder on a dead share included. The
 /// machine that asks would take one that takes longer than it waits for gone.

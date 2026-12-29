@@ -7,9 +7,9 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     git::test_git::git,
-    permission::PermissionMode,
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a user's own session that can't read a pull request of another
 // repository, or in plan mode, or takes `#12` for another repository's; pays
@@ -44,7 +44,11 @@ async fn a_users_session_reads_any_pull_request_from_a_script() {
 
     let host = tools.tools().iter().cloned();
     let host = host.fold(ToolHost::builder(), |host, tool| host.tool_shared(tool));
-    let plan = PermissionMode::Plan.workspace_policy(Default::default(), /*search_path*/ None);
+    let plan = crate::permission_policy::ModePolicy::for_mode(
+        PermissionMode::Plan,
+        Default::default(),
+        /*search_path*/ None,
+    );
     let host = host
         .workspace(Workspace::new(&workspace).unwrap())
         .workspace_policy(plan.unwrap())

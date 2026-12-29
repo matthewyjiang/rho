@@ -8,12 +8,9 @@ use std::{process::Stdio, time::Duration};
 
 use tokio::io::AsyncWriteExt;
 
-use crate::{
-    cli_runtime::StderrTail,
-    daemon::DaemonPaths,
-    process_tree::{ProcessTree, SupervisedTree},
-    session_environment::Ambient,
-};
+use crate::daemon::DaemonPaths;
+use crate::supervised_command::{ProcessTree, SupervisedTree};
+use rho_other_agents::{ambient::Ambient, cli_runtime::StderrTail};
 
 use super::{config::HookDefinition, protocol::MAX_DECISION_BYTES};
 
@@ -163,7 +160,7 @@ fn build_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    environment.apply_base(&mut command, rho_home);
+    crate::child_env::apply_base(&mut command, rho_home, |name| environment.read_os(name));
     // Before the client's `XDG_RUNTIME_DIR`, which may not be the daemon's.
     if let Some(dir) = environment.read_os(DaemonPaths::RUNTIME_ENV) {
         command.env(DaemonPaths::RUNTIME_ENV, dir);

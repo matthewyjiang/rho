@@ -38,10 +38,10 @@ use crate::{
     },
     compaction::CompactionConfig,
     config::{CompactionLevels, CompactionPercents, Config},
-    permission::PermissionMode,
     session::{settled_turn::TurnEnd, tree::RestoredNode},
     tools::sdk_registry::{AppToolSet, StaticToolBundle},
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
@@ -765,10 +765,8 @@ async fn a_turn_its_host_died_in_loads_as_stopped() {
 // Owner: session runtime turn (turn ends)
 #[tokio::test]
 async fn a_failed_turn_saves_its_reason_without_the_sessions_secrets() {
-    use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
-    };
+    use crate::{session_environment::SessionEnvironment, session_secrets::EnvName};
+    use rho_other_agents::ambient::Ambient;
 
     let provider = ScriptedProvider::new(
         ModelIdentity::new("test", "test", "turn-fails"),
@@ -858,10 +856,10 @@ fn row_kind(message: &Message) -> &'static str {
 #[tokio::test]
 async fn only_the_asking_sessions_turn_ends_its_secrets() {
     use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
+        session_environment::SessionEnvironment, session_secrets::EnvName,
         tools::request_secret::SessionSecretAsks,
     };
+    use rho_other_agents::ambient::Ambient;
     let variables = |pairs: &[(&str, &str)]| rho_sdk::ProcessEnvironment::Explicit {
         variables: pairs
             .iter()

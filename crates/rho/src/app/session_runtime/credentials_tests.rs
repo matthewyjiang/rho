@@ -12,8 +12,9 @@ use crate::{
     config::Config,
     credential_store::AppCredentialStore,
     session::Session as StoredSession,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
 };
+use rho_other_agents::ambient::Ambient;
 
 // Covers: a renewal that finds nothing to build with, as the first prompt
 // after a logout does, has the next prompt reread logins other processes

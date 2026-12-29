@@ -155,7 +155,7 @@ impl MissingHookView {
 impl From<&rho_protocol::MissingHook> for MissingHookView {
     fn from(hook: &rho_protocol::MissingHook) -> Self {
         Self {
-            path: crate::paths::display(&hook.path),
+            path: rho_other_agents::paths::display(&hook.path),
             error: hook.error.clone(),
             may_block: hook.may_block,
         }
@@ -313,18 +313,18 @@ impl HookSnapshot {
             files: self
                 .files
                 .iter()
-                .map(|path| crate::paths::display(path))
+                .map(|path| rho_other_agents::paths::display(path))
                 .collect(),
             skipped_untrusted: self
                 .skipped_untrusted
                 .as_ref()
-                .map(|skipped| crate::paths::display(&skipped.path)),
+                .map(|skipped| rho_other_agents::paths::display(&skipped.path)),
             skipped_untrusted_error: self
                 .skipped_untrusted
                 .as_ref()
                 .and_then(|skipped| skipped.error.clone()),
             invalid: self.invalid.as_ref().map(|invalid| InvalidHooksFileView {
-                path: crate::paths::display(&invalid.path),
+                path: rho_other_agents::paths::display(&invalid.path),
                 error: invalid.error.clone(),
             }),
             missing: self
@@ -412,7 +412,7 @@ fn contract_view(hook: &ListedHook) -> HookContractView {
         event: contract.event.wire_name().to_owned(),
         tools: contract.tools.describe(),
         command: contract.command.clone(),
-        working_directory: crate::paths::display(&contract.working_directory),
+        working_directory: rho_other_agents::paths::display(&contract.working_directory),
         timeout: humantime::format_duration(contract.timeout).to_string(),
         environment: contract.environment.clone(),
         warning: (!contract.missing_edit_tools.is_empty()).then(|| {

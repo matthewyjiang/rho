@@ -55,7 +55,7 @@ use super::{
     Owner,
 };
 use crate::{
-    agent::{AgentRuntime, DEFAULT_AGENT_ID},
+    agent::DEFAULT_AGENT_ID,
     app::{
         agent_binding::{root_host_tools, LaunchTools},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
@@ -76,13 +76,14 @@ use crate::{
     config::Config,
     hooks::Presence,
     paths::{BotPlace, BotRoot},
-    permission::PermissionMode,
     session::Session as StoredSession,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
     session_temp_dir::{self, SessionTempDir},
     tools::mcp::McpAuthorizationMode,
     workspace::ProjectTrust,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
 
 /// The directory a session works in: an existing directory, canonicalized
 /// to the form its commands take as a working directory and other `rho`

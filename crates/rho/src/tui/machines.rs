@@ -570,7 +570,7 @@ fn folders(text: &str) -> Result<Vec<PathBuf>, String> {
     if words.is_empty() {
         return Err("enter at least one".into());
     }
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     (words.into_iter())
         .map(|word| {
             let under = match word.as_str() {

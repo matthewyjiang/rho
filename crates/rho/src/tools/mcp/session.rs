@@ -38,9 +38,10 @@ use super::{
     tool::McpToolSlot,
     McpSessionOptions,
 };
+use crate::caller_context::SESSION_ID_ENV;
 use crate::config::mcp::validate;
 use crate::config::mcp::{McpLogLevel, McpServerConfig, McpToolFilter, McpTransport};
-use crate::{caller_context::SESSION_ID_ENV, session_environment::Ambient};
+use rho_other_agents::ambient::Ambient;
 
 mod access;
 
@@ -788,7 +789,7 @@ fn apply_stdio_environment(
     environment: &Ambient,
     rho_home: Option<&Path>,
 ) -> anyhow::Result<()> {
-    environment.apply_base(command, rho_home);
+    crate::child_env::apply_base(command, rho_home, |name| environment.read_os(name));
     // A `rho mcp serve` registered as a session's server starts from the
     // session's depth and scope, so its caps hold across hops (#1672). Each
     // call then carries the session's current ones (#1765). A server that

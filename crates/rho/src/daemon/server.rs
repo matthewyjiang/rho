@@ -14,6 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rho_local_ipc::Listen;
 use rho_protocol::{BuildId, DaemonInfo, FrameError, Service, PROTOCOL_VERSION};
 use rho_sdk::CancellationToken;
 use tokio::{
@@ -31,7 +32,7 @@ use super::{
     served_here::ServedHere,
     shutdown::{Ending, Shutdown},
 };
-use crate::accept::{Accepting, Listen};
+use rho_other_agents::accept::Accepting;
 
 /// A daemon that owns its socket and is ready to serve.
 pub(crate) struct BoundDaemon {

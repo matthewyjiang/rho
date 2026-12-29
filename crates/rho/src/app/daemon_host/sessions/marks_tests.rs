@@ -41,11 +41,11 @@ use crate::{
         },
         mesh::children::RemoteChildren,
         pull_requests::{unix_ms, LinkOrigin, PullRequestInbox, ScriptedForge, LINKED_POLL},
-        self_questions::QuestionId,
         session_runtime::BackgroundWait,
         starter_report::ReportKind,
     },
     caller_context::CallerContext,
+    question_id::QuestionId,
     session::{Session as StoredSession, SessionMark, SessionSummary},
     tools::{
         process::{KeepWarm, ProcessRole},

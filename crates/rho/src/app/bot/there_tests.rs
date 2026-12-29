@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{DaemonId, DaemonIdentity};
 
 use super::{still_runs, FolderThere};
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a model that names a folder beside the allowed one, or a Windows
 // machine's in either way of writing it

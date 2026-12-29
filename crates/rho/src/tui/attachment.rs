@@ -1,6 +1,6 @@
 //! Read-only observation of subagent history and replaceable live previews.
 //!
-//! Journal types live in [`crate::run_artifacts`]. This module owns the attach
+//! Journal types live in [`rho_other_agents::run_artifacts`]. This module owns the attach
 //! TUI.
 
 mod app;

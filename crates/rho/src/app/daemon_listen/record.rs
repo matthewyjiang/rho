@@ -229,7 +229,7 @@ pub(in crate::app) fn read(state_dir: &Path) -> Saved {
 pub(in crate::app) fn write(state_dir: &Path, saved: &Saved) -> io::Result<()> {
     let file = state_dir.join(FILE);
     match saved {
-        Ok(Some(json)) => crate::config_writer::write_bytes_atomically(&file, json),
+        Ok(Some(json)) => rho_atomic_file::write_bytes_atomically(&file, json),
         Ok(None) => match std::fs::remove_file(&file) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),

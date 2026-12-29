@@ -1,6 +1,8 @@
 //! Channel work is provisional until the answering turn finishes. All destinations
 //! use the same revocable request ID through preparation and final admission.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::wire::Message;
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -14,20 +16,18 @@ use rho_protocol::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    discord::wire::Message,
     handoff::{quoted, Handed},
-    ids::{AccountId, ChannelId},
     owed::Sentence,
     record::{Ask as AtAsk, Channel, Discord},
     service::{Bots, Refused},
     work::{FirstMessage, Started, MOST_OPEN_APPROVALS},
 };
 use crate::{
-    app::{machines_cli::shown_folder, self_questions::QuestionId},
     control_chars::{escape_controls, LineBreaks},
-    paths::home_dir,
-    permission::PermissionMode,
+    paths::shown_folder,
+    question_id::QuestionId,
 };
+use rho_other_agents::{paths::home_dir, permission::PermissionMode};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pending {

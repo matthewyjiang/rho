@@ -6,7 +6,7 @@ use super::{
     agent_identity, engine_change::engine_after, persistence::ResolvedSession, tree::SessionTree,
     Session, SessionEngine,
 };
-use crate::{agent::AgentRuntime, permission::PermissionMode};
+use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 use rho_sdk::{ReasoningLevel, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -135,7 +135,10 @@ impl SavedChoice {
     }
 
     pub(crate) fn by_id(cwd: &Path, id: &str) -> anyhow::Result<Self> {
-        Self::read(&super::resolve_saved(cwd, id)?, &crate::paths::rho_dir()?)
+        Self::read(
+            &super::resolve_saved(cwd, id)?,
+            &rho_other_agents::paths::rho_dir()?,
+        )
     }
 
     pub(super) fn read(resolved: &ResolvedSession, rho_home: &Path) -> anyhow::Result<Self> {
@@ -235,10 +238,10 @@ impl SavedChoice {
     }
 
     pub(crate) fn save_folder(&self, dir: &Path) -> anyhow::Result<()> {
-        crate::subagent::ensure_private_directory(dir)?;
+        rho_other_agents::subagent::ensure_private_directory(dir)?;
         let write = |name: &str, bytes: &[u8]| {
             let path = dir.join(name);
-            crate::config_writer::write_bytes_atomically(&path, bytes)
+            rho_atomic_file::write_bytes_atomically(&path, bytes)
                 .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
         };
         let old = match Self::read_copy(dir) {

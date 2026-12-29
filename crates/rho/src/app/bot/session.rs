@@ -2,6 +2,9 @@
 //! what the channel may, and answer there. Everything is asked of the record
 //! anew each time, so a level or a folder taken away counts at once.
 
+use rho_gateways::discord::api::{Api, ApiError};
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::post::{Place, Post};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -15,24 +18,14 @@ use rho_tools::{workspace_walk, FileLimit, SeenFiles};
 
 use super::{
     chat::BotSession,
-    discord::api::{Api, ApiError},
-    folders,
-    ids::{AccountId, ChannelId},
-    memory,
-    post::{Place, Post, LONGEST},
-    prompts,
+    folders, memory, prompts,
     record::{Ask, Channel, Level},
     reminder::Reminder,
     service::{Bots, Refused},
     shown::cleaned,
     work::LONGEST_TASK,
 };
-use crate::{
-    app::pull_requests::PrId,
-    paths::BotPlace,
-    prompt::{HostPrompt, HostPromptMode},
-    worktree::is_whole_project,
-};
+use crate::{app::pull_requests::PrId, paths::BotPlace, worktree::is_whole_project};
 
 /// The most messages of one turn.
 //
@@ -372,7 +365,7 @@ impl ChannelSession {
 
     /// What its turns are told of the channel, as it is now: nothing once it is
     /// gone, when the session can do nothing either.
-    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    pub(crate) fn turn_text(&self, seen: &SeenFiles, shell_name: &str) -> String {
         let Inner { bots, channel, .. } = &*self.0;
         // Both read files, so before the lock.
         let here = bots.folders(*channel).into_iter();
@@ -389,15 +382,11 @@ impl ChannelSession {
             let discord = state.record.discord()?;
             Ok((name, discord, discord.channels.get(channel)))
         });
-        let text = match place {
-            Ok((name, discord, Some(channel))) => {
-                prompts::channel(name, discord, channel, &folders, &memory, may_start)
-            }
+        match place {
+            Ok((name, discord, Some(channel))) => prompts::channel(
+                name, discord, channel, &folders, &memory, may_start, shell_name,
+            ),
             _ => String::new(),
-        };
-        HostPrompt {
-            mode: HostPromptMode::Append,
-            text,
         }
     }
 
@@ -422,16 +411,10 @@ impl ChannelSession {
         let ask = asker.ask();
         let api = bots.api().await.map_err(not_sent)?;
         let place = ask.and_then(|ask| ask.thread).unwrap_or(*channel);
-        let mut addressed = text.to_owned();
-        let called = match mention {
-            [] => BTreeMap::new(),
-            mention => self.named(&api, place, mention, &mut addressed).await?,
+        let (post, bots_called) = match mention {
+            [] => (Post::reply(text, Vec::new())?, Vec::new()),
+            mention => self.named(&api, place, mention, text).await?,
         };
-        let bots_called: Vec<_> = called
-            .iter()
-            .filter(|(_, someone)| someone.bot)
-            .map(|(id, _)| *id)
-            .collect();
         let first = {
             let mut turn = self.turn();
             if turn.posts >= POSTS {
@@ -444,12 +427,6 @@ impl ChannelSession {
             turn.called.extend(&bots_called);
             turn.posts == 1
         };
-        let mut post = Post::new(
-            &addressed,
-            called.into_keys().collect(),
-            format!("{:024x}", rand::random::<u128>() >> 32),
-        );
-        post.whole = post.whole.map(|_| text.to_owned());
         let place = Place {
             channel: place,
             reply_to: ask.filter(|_| first).map(|ask| ask.message),
@@ -633,16 +610,15 @@ impl ChannelSession {
         }
     }
 
-    /// The accounts `mention` names, by id or name: those with a level here,
-    /// and whoever wrote in `place` of late.
+    /// Prepare a reply and identify the bots it calls among known accounts and recent writers.
     async fn named(
         &self,
         api: &Api,
         place: ChannelId,
         mention: &[String],
-        text: &mut String,
-    ) -> Result<BTreeMap<AccountId, Someone>, String> {
-        let writers = api.messages(place, /*before*/ None).await;
+        text: &str,
+    ) -> Result<(Post, Vec<AccountId>), String> {
+        let writers = api.recent(place).await;
         let writers = writers.map_err(not_sent)?;
         let known: BTreeMap<AccountId, Someone> = {
             let state = self.0.bots.state();
@@ -670,7 +646,6 @@ impl ChannelSession {
                 .map(|(id, name, bot)| (id, Someone { name, bot }))
                 .collect()
         };
-        let mut named = BTreeSet::new();
         let mut placements = Vec::new();
         for asked in mention {
             let name = asked
@@ -695,22 +670,15 @@ impl ChannelSession {
                 }
             };
             placements.push((name, id));
-            named.insert(id);
         }
-        // They would leave little of a long text.
-        if named
+        let post = Post::reply(text, placements)?;
+        let bots_called = post
+            .mention
             .iter()
-            .map(|id| super::post::name(*id).len())
-            .sum::<usize>()
-            > LONGEST / 2
-        {
-            return Err("Those are too many accounts for one message.".to_owned());
-        }
-        *text = super::post::place_names(text, placements);
-        Ok(known
-            .into_iter()
-            .filter(|(id, _)| named.contains(id))
-            .collect())
+            .copied()
+            .filter(|id| known[id].bot)
+            .collect();
+        Ok((post, bots_called))
     }
 }
 

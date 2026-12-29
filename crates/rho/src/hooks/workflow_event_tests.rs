@@ -3,16 +3,16 @@ use rho_sdk::hooks::HookPayloadBounds;
 
 use super::*;
 
-fn artifact(path: &str) -> crate::workflow::DurableArtifactReference {
-    crate::workflow::DurableArtifactReference {
-        kind: crate::workflow::ArtifactKind::Stdout,
-        artifact: crate::workflow::ArtifactRef {
+fn artifact(path: &str) -> rho_workflow::DurableArtifactReference {
+    rho_workflow::DurableArtifactReference {
+        kind: rho_workflow::ArtifactKind::Stdout,
+        artifact: rho_workflow::ArtifactRef {
             relative_path: path.to_owned(),
             retained_bytes: path.len() as u64,
-            observed: crate::workflow::ArtifactObservation::Complete {
+            observed: rho_workflow::ArtifactObservation::Complete {
                 observed_bytes: path.len() as u64,
             },
-            digest: crate::workflow::Digest("sha256:test".into()),
+            digest: rho_workflow::Digest("sha256:test".into()),
         },
     }
 }

@@ -248,7 +248,7 @@ pub(crate) fn agent_tiers(
 
 /// Discover and load plugin packages from the explicit roots.
 pub(crate) fn discover(cwd: &Path, home: Option<&Path>, trust: ProjectTrusts) -> PluginDiscovery {
-    let rho_home = crate::paths::rho_dir().ok();
+    let rho_home = rho_other_agents::paths::rho_dir().ok();
     discover_with_trust(cwd, home, rho_home.as_deref(), trust.plugins)
 }
 
@@ -258,7 +258,7 @@ pub(crate) fn discover_mcp(
     home: Option<&Path>,
     trust: ProjectTrusts,
 ) -> PluginDiscovery {
-    let rho_home = crate::paths::rho_dir().ok();
+    let rho_home = rho_other_agents::paths::rho_dir().ok();
     discover_components(
         cwd,
         home,
@@ -387,7 +387,7 @@ fn load_candidate(
             name: directory_name.clone(),
             version: None,
             description: None,
-            root: crate::paths::display(candidate),
+            root: rho_other_agents::paths::display(candidate),
             path: candidate.to_path_buf(),
             scope,
             origin: state.origin(scope, &directory_name, candidate),
@@ -446,7 +446,7 @@ fn load_candidate(
             name: manifest.name.clone(),
             version: manifest.version.clone(),
             description: manifest.description.clone(),
-            root: crate::paths::display(candidate),
+            root: rho_other_agents::paths::display(candidate),
             path: candidate.to_path_buf(),
             scope,
             origin,
@@ -536,7 +536,7 @@ fn load_candidate(
         name: manifest.name,
         version: manifest.version,
         description: manifest.description,
-        root: crate::paths::display(candidate),
+        root: rho_other_agents::paths::display(candidate),
         path: candidate.to_path_buf(),
         scope,
         origin,

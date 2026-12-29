@@ -748,11 +748,11 @@ fn stored_rows(connection: &Connection) -> Vec<Columns> {
         .unwrap()
 }
 
-// Covers: an update must keep the rows whose anchors match and no other, and
-// rowids must stay in transcript order, which a read's next and previous
-// anchors follow. Owner: search index evidence rows.
+// Covers: an update must keep the rows whose anchors match, those after one that
+// is gone too, and no other, and rowids must stay in transcript order, which a
+// read's next and previous anchors follow. Owner: search index evidence rows.
 #[test]
-fn an_update_rewrites_evidence_from_the_first_difference() {
+fn an_update_keeps_the_evidence_that_stays_in_order() {
     let root = TempDir::new().unwrap();
     let row = |text: &str| Evidence {
         anchor: format!("anchor {text}"),
@@ -768,6 +768,7 @@ fn an_update_rewrites_evidence_from_the_first_difference() {
     let cases = [
         ("unchanged", before.to_vec(), &[][..]),
         ("shorter", before[..2].to_vec(), &["-c"][..]),
+        ("one gone", vec![row("a"), row("c")], &["-b"][..]),
         (
             "inserted",
             vec![row("a"), row("x"), row("b"), row("c")],
@@ -1387,4 +1388,26 @@ fn an_upgrade_forgets_checklist_restatements() {
         ),
         (0, 1, 1)
     );
+}
+
+// Covers: a log that a long refresh left large must not slow every later one.
+// Owner: search index storage
+#[test]
+fn a_large_log_is_cut_once_it_is_in_the_index() {
+    let root = TempDir::new().unwrap();
+    let connection = open(root.path()).unwrap();
+    let log = root.path().join("search.sqlite3-wal");
+    connection
+        .execute_batch(&format!(
+            "pragma wal_autocheckpoint=0;
+             create table filler(bytes);
+             insert into filler values(zeroblob({LOG_LIMIT}));"
+        ))
+        .unwrap();
+    assert!(fs::metadata(&log).unwrap().len() > LOG_LIMIT);
+
+    connection
+        .execute_batch("pragma wal_checkpoint(restart); insert into filler values(1);")
+        .unwrap();
+    assert_eq!(fs::metadata(&log).unwrap().len(), LOG_LIMIT);
 }

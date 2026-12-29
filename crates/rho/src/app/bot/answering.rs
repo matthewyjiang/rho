@@ -1,21 +1,22 @@
 //! The record and Discord as the daemon's turns use them: which @ is next,
 //! what its turn reads, and what Rho itself says.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::post::{Place, Post};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    history::Window,
+    wire::Message,
+};
 use rho_protocol::{ContentBlock, MessageOrigin};
 use tokio::sync::MutexGuard;
 
 use super::{
-    backlog::{Asked, Backlog, MemberAvatars, Span},
-    discord::{
-        api::{Api, ApiError},
-        wire::Message,
-    },
+    backlog::{Asked, Backlog, MemberAvatars},
     files::Files,
-    ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
     news::{Brings, CHAT_MOVED},
     owed::{Say, Sentence, Talk, TurnWas},
-    post::{Place, Post},
     record::{Ask, Channel, Discord, Level},
     service::{Bots, Refused, State},
     watching::Watch,
@@ -351,27 +352,15 @@ impl Bots {
                 files.show(image).await;
             }
         }
-        let span = Span {
-            place,
-            after: read.unwrap_or(MessageId(0)),
-            ask: ask.message,
-        };
+        let window = Window::new(place, read, ask.message);
         let mut backlog =
-            Backlog::read(&mut files, &span, me, owner, avatars, asked.bytes()).await?;
+            Backlog::read(&mut files, window, me, owner, avatars, asked.bytes()).await?;
         if let Some(to) = &message.referenced_message {
             backlog.add_unless_there(&mut files, to, me).await;
         }
         if let (Some(thread), None) = (ask.thread, read) {
-            // A thread started from a message has its id, and doesn't hold
-            // it; one started from none has nothing there.
-            match api.message(channel, MessageId(thread.0)).await {
-                Err(ApiError::NotShown) => {}
-                started_from => {
-                    let started_from = started_from?;
-                    backlog
-                        .add_unless_there(&mut files, &started_from, me)
-                        .await;
-                }
+            if let Some(starter) = api.thread_starter(channel, thread).await? {
+                backlog.add_unless_there(&mut files, &starter, me).await;
             }
         }
         let images = files.into_shown();
@@ -460,7 +449,7 @@ impl Bots {
                     None => !of_lead && what.is_for_an_answer() || message.content == text,
                 }
         };
-        let newest = api.messages(place, /*before*/ None).await?;
+        let newest = api.recent(place).await?;
         if newest.iter().any(is_said) || !self.may_still_ask(channel, ask) {
             return Ok(());
         }
@@ -471,7 +460,7 @@ impl Bots {
             (false, None) => format!("{}-{}", ask.message, *what as u8),
             (false, Some(after)) => format!("{after}+{}", *what as u8),
         };
-        let post = Post::sentence(*what, nonce);
+        let post = Post::plain(what.to_string(), nonce);
         let place = Place {
             channel: place,
             reply_to: Some(ask.message),

@@ -26,11 +26,10 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionGrant, Session
 use super::{open::session_environment, LoadedSession};
 use crate::{
     caller_context::{CallerContext, ENV_NAMES},
-    client_variables,
     hooks::{Presence, Watch},
-    session_environment::Ambient,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
+use rho_other_agents::{ambient::Ambient, client_variables};
 
 /// The grant a request asks for: the one it names, else the one its
 /// client's `environment` carries. A grant the environment carries

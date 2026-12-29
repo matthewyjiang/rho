@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::workflow::{
+use rho_workflow::{
     CommandExit, NodeState, NodeTerminalState, RunLifecycle, WorkflowOutcome, WorkspaceAccess,
 };
 

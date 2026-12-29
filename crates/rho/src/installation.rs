@@ -154,7 +154,7 @@ pub(crate) fn scoop_root(scope: ScoopInstallScope, probe: &impl Probe) -> Option
         ScoopInstallScope::User => roots
             .user
             .map(PathBuf::from)
-            .or_else(|| Some(crate::paths::home_dir()?.join("scoop"))),
+            .or_else(|| Some(rho_other_agents::paths::home_dir()?.join("scoop"))),
         ScoopInstallScope::Global => roots
             .global
             .map(PathBuf::from)

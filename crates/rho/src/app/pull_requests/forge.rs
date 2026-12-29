@@ -17,7 +17,7 @@ use super::{
     target::Named,
     Changes,
 };
-use crate::daemon::user_login::Origin;
+use crate::user_login::Origin;
 
 /// One provider for a host's poller reads and machine operations. Reads can
 /// return partial answers in the batch; only a wholly unanswered query fails.

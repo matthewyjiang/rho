@@ -8,7 +8,6 @@
     "crates/rho/src/main.rs": 50
   },
   "forbidden_dependencies": [
-    { "path": "crates/rho/src/workflow", "modules": ["runtime_options"], "reason": "a frozen plan holds plain values, so its saved form does not depend on the options live runtimes offer" },
     {
       "path": "crates/rho-sdk/src",
       "modules": ["app", "cli", "config", "keybindings", "tui", "update"],
@@ -19,9 +18,6 @@
       "modules": ["model"],
       "reason": "keep credentials independent from model runtime metadata"
     },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },
-    { "path": "crates/rho/src/devin_runtime", "modules": ["prompt"], "reason": "the application puts rho's instructions in the prompt; the adapter sends what it is given" },
-    { "path": "crates/rho/src/kiro_runtime", "modules": ["prompt"], "reason": "the application decides which instruction files rho sends; the adapter sends what it is given" },
     {
       "path": "crates/rho/src/daemon",
       "modules": ["app", "session", "tui"],
@@ -30,57 +26,47 @@
   ],
   "forbidden_package_dependencies": [
     {
+      "manifest": "crates/rho/internal/rho-workflow/Cargo.toml",
+      "packages": ["rho-coding-agent", "rho-git", "rho-providers", "rho-browser", "rho-a2ui"],
+      "reason": "workflow planning and execution consume resolved data and host executors"
+    },
+    {
       "manifest": "crates/rho/internal/rho-git/Cargo.toml",
-      "packages": ["rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
+      "packages": ["rho-workflow", "rho-coding-agent", "rho-providers", "rho-browser", "rho-a2ui"],
       "reason": "git reads repositories without the application, providers or UI"
     },
     {
       "manifest": "crates/rho-sdk/Cargo.toml",
-      "packages": ["rho-git", "rho-coding-agent"],
+      "packages": ["rho-workflow", "rho-git", "rho-coding-agent"],
       "reason": "the application depends on the SDK, never the reverse"
     },
     {
       "manifest": "crates/rho-providers/Cargo.toml",
-      "packages": ["rho-git", "rho-coding-agent", "rho-agent-tools"],
+      "packages": ["rho-workflow", "rho-git", "rho-coding-agent", "rho-agent-tools"],
       "reason": "provider infrastructure must not depend on the application or tools crate; use rho-sdk contracts"
     },
     {
       "manifest": "crates/rho-tools/Cargo.toml",
-      "packages": ["rho-git", "rho-coding-agent", "rho-providers"],
+      "packages": ["rho-workflow", "rho-git", "rho-coding-agent", "rho-providers"],
       "reason": "tools remain below providers and independent from the application"
     },
     {
       "manifest": "crates/rho-protocol/Cargo.toml",
-      "packages": ["rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-a2ui", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-workflow", "rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-a2ui", "rho-browser", "rho-tui-pty"],
       "reason": "frontends depend on the protocol, so an SDK or app major must never break their build"
     },
     {
       "manifest": "crates/rho-a2ui/Cargo.toml",
-      "packages": ["rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-browser", "rho-tui-pty"],
+      "packages": ["rho-workflow", "rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-browser", "rho-tui-pty"],
       "reason": "clients such as rho-ui use the A2UI core without the rest of rho, so it depends on no other rho crate"
     },
     {
       "manifest": "crates/rho-browser/Cargo.toml",
-      "packages": ["rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-tui-pty"],
+      "packages": ["rho-workflow", "rho-git", "rho-sdk", "rho-coding-agent", "rho-providers", "rho-agent-tools", "rho-protocol", "rho-a2ui", "rho-tui-pty"],
       "reason": "the browser driver is generic infrastructure: tools, permissions and sessions build on it, never the reverse"
     }
   ],
   "forbidden_source_patterns": [
-    {
-      "roots": ["crates/rho/src/app/workflow_runtime*"],
-      "sequences": [["workflow_cli"], ["WorkflowAgentExecutor"], ["WorkflowCommandExecutor"], ["CommandHostFactory"], ["agent_executor"], ["WorkflowCommandTool"], ["permission"], ["PermissionMode"], ["policy"], ["AppPolicy"]],
-      "reason": "the workflow driver dispatches through WorkflowNodeExecutor; the host supplies executors and enforces permission policy"
-    },
-    {
-      "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],
-      "sequences": [["paths", "::"], ["::", "paths"], ["paths", "as"], ["executable", "::"], ["::", "executable"], ["executable", "as"]],
-      "reason": "workflows own storage and frozen path encoding; callers supply interpreter lookup"
-    },
-    {
-      "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],
-      "sequences": [["tools", "::"], ["::", "tools"], ["tools", "as"]],
-      "reason": "workflow validation and the runner share capability policy without importing application tools"
-    },
     {
       "roots": ["crates/rho/src/config*", "crates/rho/src/provider_config*", "crates/rho/src/credential_*", "crates/rho/src/toml_text*"],
       "sequences": [["tools", "::"], ["::", "tools"], ["tools", "as"]],
@@ -88,7 +74,7 @@
     },
     { "roots": ["crates/rho/src/config*", "crates/rho/src/credential_*", "crates/rho/src/provider_config*", "crates/rho/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -98,6 +84,7 @@
       ],
       "allow": [
         "crates/rho/src/tls.rs",
+        "crates/rho/internal/rho-gateways/src/test_tls.rs",
         "crates/rho-providers/src/tls.rs"
       ],
       "reason": "reqwest rustls-no-provider panics unless ring is installed; use reqwest_client / reqwest_client_builder"
@@ -113,7 +100,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -135,7 +122,7 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
@@ -149,7 +136,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -160,7 +147,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -182,7 +169,7 @@
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-git/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-gateways/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],
@@ -237,6 +224,57 @@
         "crates/rho/src/app/workflow_cli/runtime_tui.rs"
       ],
       "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
+      "reason": "the bot reads saved state offline; use crate::paths::daemon_state_dir without importing the daemon"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["self_questions"]],
+      "production_only": true,
+      "reason": "bot approvals share QuestionId, not the session question lifecycle"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["prompt_content"]],
+      "production_only": true,
+      "reason": "the bot uses context_fence, not the session prompt parser"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["machines_cli"]],
+      "production_only": true,
+      "reason": "the bot uses shared path labels, not the machines command"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [
+        ["tools", "::"], ["::", "tools"], ["tools", "as"],
+        ["HostPrompt"], ["HostPromptMode"], ["display_transcript"], ["NotificationRow"], ["PromptContext"]
+      ],
+      "allow": ["crates/rho/src/app/bot/test_support.rs"],
+      "production_only": true,
+      "reason": "the session host supplies tool names, appends bot turn text, turns chat news into prompt context and builds reminder transcript rows"
+    },
+    {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [["bot", "::"], ["::", "bot"], ["bot", "as"], ["ChannelSession"]],
+      "reason": "the pull request tools supply the projects shared for each call; the inbox does not know the bot"
+    },
+    {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
+      "reason": "forge commands also run without the daemon; use crate::user_login for login discovery"
+    },
+    {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [
+        ["tools", "::"], ["::", "tools"], ["tools", "as"],
+        ["display_transcript"], ["NotificationRow"], ["notification_info"], ["NotificationUrgency"]
+      ],
+      "reason": "pull request news supplies cards and events; the turn boundary builds transcript rows and assigns urgency"
     },
     {
       "roots": ["crates/rho/src/terminal_input*"],

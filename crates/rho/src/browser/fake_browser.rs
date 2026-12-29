@@ -22,7 +22,7 @@ pub(crate) fn install(dir: &Path, on_close: OnClose) -> PathBuf {
     };
     let executable = dir.join("fake-browser");
     let script = SCRIPT.replace("ON_CLOSE", on_close);
-    crate::executable::write_program(&executable, &script);
+    rho_tui_pty::write_program(&executable, &script);
     executable
 }
 

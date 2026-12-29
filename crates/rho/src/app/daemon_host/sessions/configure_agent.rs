@@ -8,7 +8,8 @@ use super::{
     super::{acp_turns::AcpTurns, capabilities, LoadedSession},
     invalid, Change,
 };
-use crate::{app::daemon_host::runtimes, runtime_options::RuntimeOptions};
+use crate::app::daemon_host::runtimes;
+use rho_other_agents::runtime_options::RuntimeOptions;
 
 /// Applies `change` to `turns`, an agent's session, for its next turn on:
 /// its permission mode, its model, of its agent's provider, its runtime

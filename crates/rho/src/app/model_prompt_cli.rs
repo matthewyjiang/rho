@@ -63,7 +63,8 @@ pub(super) async fn run(command: &ModelPromptCommand, cli: &Cli) -> anyhow::Resu
         };
         (selected.provider, selected.model)
     };
-    let home = crate::paths::home_dir().context("could not locate the home directory")?;
+    let home =
+        rho_other_agents::paths::home_dir().context("could not locate the home directory")?;
     let edit = ModelPromptEdit::prepare(&home, &provider, &model)?;
     command
         .arg(edit.path())

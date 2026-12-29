@@ -54,7 +54,7 @@ pub(super) struct GlobalFiles {
 impl GlobalFiles {
     pub(super) fn new(rho_home: &Path) -> Self {
         Self {
-            home: crate::paths::home_dir(),
+            home: rho_other_agents::paths::home_dir(),
             lock_dir: rho_home.join("locks"),
             edits: Mutex::new(()),
         }

@@ -11,13 +11,10 @@ use anyhow::{bail, ensure, Result};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config_writer::{
-        self,
-        edit_lock::{acquire_lock_file, EditFileLock},
-        replace_regular_if_unchanged, ReplacedAccess, Replacement,
-    },
+    edit_lock::{acquire_lock_file, EditFileLock},
     settled_file,
 };
+use rho_atomic_file::{replace_regular_if_unchanged, ReplacedAccess, Replacement};
 
 /// Append one instruction under a stable cross-process lock covering the entire
 /// read-modify-replace transaction, including creation of a missing file.
@@ -86,7 +83,7 @@ pub(crate) fn lock_instructions(path: &Path, lock_dir: &Path) -> io::Result<Vec<
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let target = config_writer::link_destination(path);
+    let target = rho_atomic_file::link_destination(path);
     let mut lock_paths = vec![
         instruction_lock_path(path, lock_dir),
         instruction_lock_path(&target, lock_dir),

@@ -17,7 +17,7 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AddDirError {
     /// The workspace already reaches the directory through this root.
-    #[error("{} is already in scope through {}", crate::paths::display(.dir), crate::paths::display(.root))]
+    #[error("{} is already in scope through {}", rho_other_agents::paths::display(.dir), rho_other_agents::paths::display(.root))]
     Covered { dir: PathBuf, root: PathBuf },
     #[error(transparent)]
     Change(SettingChangeError),

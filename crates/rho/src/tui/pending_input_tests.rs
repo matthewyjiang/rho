@@ -97,10 +97,8 @@ async fn the_queue_takes_no_keys_under_the_list_of_sessions() {
 // Owner: interactive TUI pending-input
 #[test]
 fn pending_input_renders_below_subagent_and_process_rails() {
-    use crate::{
-        subagent::{RunState, RunStatus},
-        tools::process::{LiveProcessSummary, State},
-    };
+    use crate::tools::process::{LiveProcessSummary, State};
+    use rho_other_agents::subagent::{RunState, RunStatus};
 
     let mut app = test_app();
     app.agent_rail.ingest_runs(

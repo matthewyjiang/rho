@@ -37,11 +37,10 @@ use crate::{
         target,
     },
     config::{AdapterConfig, ForgeConfig, ForgesConfig},
-    daemon::user_login::{Login, UserLogin},
-    executable::write_program,
     git::test_git::git,
-    process_tree::process_is_running,
+    user_login::{Login, UserLogin},
 };
+use rho_tui_pty::{process_is_running, write_program};
 
 const HOST: &str = "git.example.com";
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";

@@ -52,13 +52,13 @@ use crate::{
     app::{
         bot::BotRegistry,
         mesh::{addressed::Addressed, store::Unlinker},
-        prompt_content::longest_backtick_run,
         starter_report::{Report, ReportId, ReportKind},
     },
-    cli_runtime::stream_format::truncate,
+    context_fence::longest_backtick_run,
     display_transcript::NotificationRow,
-    tools::notification_format::{bounded_notification, Excerpt},
+    notification_format::{bounded_notification, Excerpt},
 };
+use rho_other_agents::cli_runtime::stream_format::truncate;
 
 const NOTIFICATION_HEADER: &str =
     "[session notification]\n\nTurns you started or joined in other sessions:\n";

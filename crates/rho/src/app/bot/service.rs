@@ -1,5 +1,12 @@
 //! The daemon's bot: its record, and where its connection stands.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId, RoleId, ServerId};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    gateway::Routes,
+    history::Replay,
+    Hosts,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     future::Future,
@@ -13,18 +20,13 @@ use rho_providers::credentials::CredentialStore;
 use tokio::sync::{watch, Notify};
 
 use super::{
-    discord::{
-        api::{Api, ApiError},
-        Hosts,
-    },
-    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
     record::{self, Channel, Discord, Identity, Record},
     registry::Directory,
     reminder::Tallies,
     shown::NAME_CHARS,
     work::MOST_OPEN_APPROVALS,
 };
-use crate::{app::self_questions::QuestionId, paths::BotRoot};
+use crate::{paths::BotRoot, question_id::QuestionId};
 
 pub(crate) use super::record::{bot_sessions, is_saved_chat, saved_talk, SavedTalk};
 
@@ -223,7 +225,7 @@ pub(super) struct Live {
     /// The servers the bot is on, as the connection told.
     pub(super) servers: BTreeMap<ServerId, LiveServer>,
     /// The channel each public thread is of.
-    pub(super) threads: HashMap<ChannelId, ChannelId>,
+    pub(super) threads: Routes,
     /// How each added channel is read; the history of one not here is still
     /// to be asked for.
     pub(super) reading: HashMap<ChannelId, Reading>,
@@ -266,7 +268,7 @@ pub(super) struct Reading {
     /// read.
     pub(super) heard: Option<Vec<(At, Option<super::handoff::LiveRequest>)>>,
     /// The messages the history had, which the connection may bring too.
-    pub(super) read: HashSet<MessageId>,
+    pub(super) replay: Replay,
 }
 
 /// An account @s the bot, in a channel or this thread of it.
@@ -289,7 +291,7 @@ impl Default for Reading {
     fn default() -> Self {
         Self {
             heard: Some(Vec::new()),
-            read: HashSet::new(),
+            replay: Replay::default(),
         }
     }
 }
@@ -324,7 +326,7 @@ impl Default for Live {
             api: None,
             connection: BotConnection::Connecting,
             servers: BTreeMap::new(),
-            threads: HashMap::new(),
+            threads: Routes::default(),
             reading: HashMap::new(),
             unreadable: HashMap::new(),
             unwritable: HashMap::new(),

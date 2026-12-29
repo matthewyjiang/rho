@@ -50,9 +50,10 @@ mod watch;
 use std::sync::Arc;
 
 use crate::{
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
     workspace::{known_project_root, ProjectTrust, ProjectTrusts},
 };
+use rho_other_agents::ambient::Ambient;
 
 pub(crate) use catalog::{project_hooks_path, user_hooks_path};
 pub use catalog::{HookCatalog, TRUST_PROJECT_HOOKS_ENV};
@@ -479,12 +480,12 @@ pub fn discover_for_cwd(
     report: &mut dyn FnMut(String),
 ) -> HookCatalog {
     let project_root = known_project_root(cwd);
-    let rho_home = crate::paths::rho_dir().ok();
+    let rho_home = rho_other_agents::paths::rho_dir().ok();
     let catalog = HookCatalog::discover(rho_home.as_deref(), project_root.as_deref(), trust.hooks);
     if let Some(skipped) = catalog.skipped_untrusted() {
         report(format!(
             "project hooks are off ({}); set behavior.trust_project_hooks = true in config.toml, or {TRUST_PROJECT_HOOKS_ENV}=1",
-            crate::paths::display(&skipped.path)
+            rho_other_agents::paths::display(&skipped.path)
         ));
     }
     catalog
@@ -508,7 +509,7 @@ pub(crate) fn configured_for_cwd(
     cwd: Option<&std::path::Path>,
     trust: ProjectTrusts,
 ) -> Vec<rho_protocol::HooksFile> {
-    let rho_home = crate::paths::rho_dir().ok();
+    let rho_home = rho_other_agents::paths::rho_dir().ok();
     let project_root = cwd.and_then(known_project_root);
     configured::configured_files(rho_home.as_deref(), project_root.as_deref(), trust.hooks)
 }

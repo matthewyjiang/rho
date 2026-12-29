@@ -99,10 +99,7 @@ fn command_workflows_lists_each_name_once() {
 #[test]
 fn launch_resolves_plans_runs_and_sources() {
     let root = workspace(&[".rho/workflows/review.star"]);
-    let (plan, run) = (
-        crate::workflow::PlanId::new(),
-        crate::workflow::RunId::new(),
-    );
+    let (plan, run) = (rho_workflow::PlanId::fresh(), rho_workflow::RunId::fresh());
     let resolve = |prompt: &str| {
         let (name, args) = prompt[1..].split_once(' ').unwrap_or((&prompt[1..], ""));
         resolve_launch(root.path(), name, args).map(|resolved| resolved.is_ok().then_some(resolved))

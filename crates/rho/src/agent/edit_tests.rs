@@ -4,10 +4,13 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    parse_definition, AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec,
-    AntigravityAgentConfig, AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
+    parse_definition, AgentDefinition, AgentId, AgentRuntimeSpec, AntigravityAgentConfig,
+    ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, ReasoningLevel,
+    ToolCapability, ToolPolicy,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn rho_draft() -> AgentDefinition {
     AgentDefinition {
@@ -203,7 +206,7 @@ fn save_definition_round_trips_and_detects_conflicts() {
 fn save_lock_survives_drop_and_rejects_a_contender() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("draft.md");
-    let lock_path = crate::config_writer::edit_lock::edit_lock_path(&path);
+    let lock_path = crate::edit_lock::edit_lock_path(&path);
     let held = acquire_agent_file_lock(&path).unwrap();
     assert!(lock_path.exists());
     #[cfg(unix)]
@@ -598,7 +601,7 @@ fn an_edit_saved_meanwhile_is_a_conflict_and_stays() {
     for change in [&save as &dyn Fn(&Path) -> _, &delete] {
         std::fs::write(&path, original).unwrap();
         let theirs = path.clone();
-        crate::config_writer::meanwhile::before_next(move || {
+        rho_atomic_file::meanwhile::before_next(move || {
             std::fs::write(theirs, "theirs").unwrap();
         });
         assert_eq!(change(&path), Err(SaveDefinitionError::Conflict));

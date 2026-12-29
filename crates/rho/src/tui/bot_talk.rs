@@ -3,6 +3,7 @@
 //! sent with `message_channel`, and its surfaces; its work shows only with the
 //! details.
 
+use rho_gateways::discord::post::inline_parts;
 use std::{collections::HashMap, path::Path};
 
 use rho_protocol::{
@@ -21,7 +22,7 @@ use super::{
 use crate::{
     app::bot::{saved_talk, SavedTalk},
     session::discord_writer,
-    tools::message_channel::{inline_parts, REACT, TOOL_NAME},
+    tools::message_channel::{REACT, TOOL_NAME},
 };
 
 /// Something said in a talk by another than the person here.

@@ -66,6 +66,10 @@ pub(super) struct ConfigStore {
     schema: ConfigSchemaAnswer,
     /// Serializes reads and writes of `config.toml`.
     agent: tokio::sync::Mutex<AgentFile>,
+    /// What `config.toml` held at the last read, once that is published;
+    /// `None` before the first, and after one that found it still being
+    /// saved.
+    seen: Mutex<Option<Contents>>,
     agent_state: watch::Sender<Arc<ConfigGetResponse>>,
     pub(super) shared_changed: watch::Sender<()>,
     /// The last config that loaded, which turns read and sessions open to
@@ -79,9 +83,6 @@ pub(super) struct ConfigStore {
 /// What the store knows of `config.toml` past its published state.
 #[derive(Default)]
 struct AgentFile {
-    /// What it held at the last read; `None` before the first, and after
-    /// one that found it still being saved.
-    seen: Option<Contents>,
     /// When a read last gave up on a file still being saved; `None` once
     /// one did not.
     saving_at: Option<Instant>,
@@ -107,6 +108,7 @@ impl ConfigStore {
             agent_path: rho_home.join("config.toml"),
             schema: agent_schema(),
             agent: tokio::sync::Mutex::default(),
+            seen: Mutex::default(),
             shared_changed: watch::Sender::new(()),
             // The defaults, which a file broken from the start keeps.
             agent_state: watch::Sender::new(Arc::new(ConfigGetResponse {
@@ -118,13 +120,7 @@ impl ConfigStore {
             concurrency,
             clients: Clients::new(rho_home.join("clients")),
         };
-        store.refresh_agent_blocking(
-            &mut store
-                .agent
-                .try_lock()
-                .expect("nothing else holds a new store")
-                .seen,
-        );
+        store.refresh_agent_blocking();
         store
     }
 
@@ -132,7 +128,7 @@ impl ConfigStore {
     /// the last one that loaded, after reading `config.toml` again if it
     /// changed.
     pub(super) async fn agent_config(&self) -> Result<Arc<Config>, ConfigUnloaded> {
-        let read = self.touch_agent().await.map(drop);
+        let read = self.touch_agent().await;
         if let Some(config) = self.config().clone() {
             return Ok(config);
         }
@@ -167,7 +163,7 @@ impl ConfigStore {
     /// the open, naming each problem, rather than leave the session on the
     /// last good values, and so does one someone is still saving.
     pub(super) async fn config_to_open(&self) -> Result<Arc<Config>, ConfigUnloaded> {
-        let _file = self.touch_agent().await?;
+        self.touch_agent().await?;
         let state = self.agent_state.borrow();
         match self.config().clone() {
             Some(config) if state.errors.is_empty() => Ok(config),
@@ -178,7 +174,7 @@ impl ConfigStore {
     /// `config.toml` as a person reads it: on Windows, without the verbatim
     /// prefix the daemon's canonical home carries.
     fn shown_path(&self) -> String {
-        crate::paths::without_verbatim_prefix(self.agent_path.clone())
+        rho_other_agents::paths::without_verbatim_prefix(self.agent_path.clone())
             .display()
             .to_string()
     }
@@ -249,7 +245,7 @@ impl ConfigStore {
         // Locked before the revision check, so the file the client read is
         // the one changed.
         let mut edit = Edit::open(path)?;
-        self.take_read(&mut file.seen, Contents::of(&edit.doc))
+        self.take_read(Contents::of(&edit.doc))
             .map_err(being_saved)?;
         let current = self.agent_state.borrow().revision.clone();
         let admitted = file.run.admit(current, &revision, writer)?;
@@ -280,7 +276,7 @@ impl ConfigStore {
             .expect("a saved config was just published"))
     }
 
-    /// Saves a change to `config.toml`, under the agent lock `file`, and
+    /// Saves a change to `config.toml`, under the agent lock `_file`, and
     /// publishes the agent namespace's new state, with what someone else
     /// saved meanwhile. The file stays locked until `edit` is dropped.
     ///
@@ -289,12 +285,12 @@ impl ConfigStore {
     /// client's next change conflicts until it has read them.
     fn save_agent(
         &self,
-        file: &mut AgentFile,
+        _file: &mut AgentFile,
         edit: &mut Edit,
     ) -> Result<ConfigRevision, RpcError> {
         let meant = agent_revision(&edit.doc);
         edit.write(check_loads)?;
-        self.take_read(&mut file.seen, Contents::of(&edit.doc))
+        self.take_read(Contents::of(&edit.doc))
             .map_err(being_saved)?;
         Ok(meant)
     }
@@ -311,39 +307,43 @@ impl ConfigStore {
         Ok(file)
     }
 
+    /// Reads `config.toml` again if it changed. Only then does it take the
+    /// agent lock: hundreds may ask at once, and would wait for each other.
+    async fn touch_agent(&self) -> Result<(), ConfigUnloaded> {
+        let now = Contents::read_unchanged(&self.agent_path);
+        if now.is_some() && now == *self.seen() {
+            return Ok(());
+        }
+        self.lock_touched().await.map(drop)
+    }
+
     /// The agent lock, once `config.toml` was read again if it changed.
-    async fn touch_agent(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
+    async fn lock_touched(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, ConfigUnloaded> {
         let mut file = self.lock_agent().await?;
-        let read = self.refresh_agent(&mut file.seen).await;
+        let read = self.take_read(Contents::read_async(&self.agent_path).await);
         file.saving_at = read.is_err().then(Instant::now);
         read.map(|()| file)
     }
 
-    /// [`Self::touch_agent`], for an edit, which then finds the file settled.
+    /// [`Self::lock_touched`], for an edit, which then finds the file settled.
     async fn agent_to_edit(&self) -> Result<tokio::sync::MutexGuard<'_, AgentFile>, RpcError> {
-        self.touch_agent().await.map_err(being_saved)
+        self.lock_touched().await.map_err(being_saved)
     }
 
-    /// Reads `config.toml`, and publishes what it holds if that is not what
-    /// it held at `seen`, the agent lock's state. A file someone is still
-    /// saving publishes nothing and fails with [`ConfigUnloaded::Saving`].
-    async fn refresh_agent(&self, seen: &mut Option<Contents>) -> Result<(), ConfigUnloaded> {
-        self.take_read(seen, Contents::read_async(&self.agent_path).await)
+    /// Reads `config.toml` again if it changed, blocking the thread, under
+    /// the agent lock. One still being saved is left to the next touch.
+    fn refresh_agent_blocking(&self) {
+        let _ = self.take_read(Contents::read(&self.agent_path));
     }
 
-    /// [`Self::refresh_agent`], blocking the thread. One still being saved
-    /// is left to the next touch.
-    fn refresh_agent_blocking(&self, seen: &mut Option<Contents>) {
-        let _ = self.take_read(seen, Contents::read(&self.agent_path));
-    }
-
-    /// Publishes `now`, what `config.toml` holds, unless it held that at
-    /// `seen`. One still being saved changes nothing, unless no config
+    /// Publishes `now`, what `config.toml` holds, unless it was last seen to
+    /// hold that; under the agent lock. One still being saved publishes
+    /// nothing and fails with [`ConfigUnloaded::Saving`], unless no config
     /// loaded yet: the defaults published until then must not pass for the
     /// file's.
-    fn take_read(&self, seen: &mut Option<Contents>, now: Contents) -> Result<(), ConfigUnloaded> {
+    fn take_read(&self, now: Contents) -> Result<(), ConfigUnloaded> {
         if now == Contents::Saving {
-            *seen = None;
+            *self.seen() = None;
             if self.config().is_none() {
                 self.publish_errors(vec![WireError {
                     key: None,
@@ -352,9 +352,11 @@ impl ConfigStore {
             }
             return Err(self.saving());
         }
-        if seen.as_ref() == Some(&now) {
+        if self.seen().as_ref() == Some(&now) {
             return Ok(());
         }
+        // Until `now` is published, a touch waits for the agent lock.
+        *self.seen() = None;
         tracing::debug!(path = %self.agent_path.display(), "config file changed; loading it");
         match load_agent(&self.agent_path, &now) {
             Ok((doc, config)) => {
@@ -362,7 +364,7 @@ impl ConfigStore {
             }
             Err(errors) => self.publish_broken(errors),
         }
-        *seen = Some(now);
+        *self.seen() = Some(now);
         Ok(())
     }
 
@@ -417,6 +419,10 @@ impl ConfigStore {
         }) {
             self.shared_changed.send_replace(());
         }
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Option<Contents>> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Nothing panics while holding the lock, so a poisoned one is still

@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 use rho_sdk::tool::ToolErrorKind;
 
-use crate::workflow::{
+use rho_workflow::{
     ArtifactKind, ArtifactObservation, ArtifactRef, Digest, NodeState, NodeTerminalState,
     RunLifecycle,
 };
@@ -115,11 +115,11 @@ fn workflow_results_are_readable_line_summaries() {
                 run_id: "run-2".into(),
                 program_digest: "sha256:run".into(),
                 state: RunLifecycle::Completed,
-                result: Some(crate::workflow::ScopeResult {
-                    outcome: crate::workflow::WorkflowOutcome::Success,
+                result: Some(rho_workflow::ScopeResult {
+                    outcome: rho_workflow::WorkflowOutcome::Success,
                     outputs: std::collections::BTreeMap::from([(
                         "summary".into(),
-                        crate::workflow::WorkflowValue::from_json(serde_json::json!({"accepted": true})).unwrap(),
+                        rho_workflow::WorkflowValue::from_json(serde_json::json!({"accepted": true})).unwrap(),
                     )]),
                 }),
                 nodes: vec![WorkflowNodeSummary {

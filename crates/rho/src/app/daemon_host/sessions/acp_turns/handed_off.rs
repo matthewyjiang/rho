@@ -38,8 +38,11 @@ pub(in crate::app::daemon_host::sessions) fn publish_earlier(
 /// summary.
 pub(super) fn summary_preamble(handoff: &ContextHandoff) -> Option<String> {
     let summary = handoff.summary.as_deref()?;
-    let runtime = crate::agent::AgentRuntime::try_from(handoff.from.runtime)
-        .map_or("another runtime", crate::agent::AgentRuntime::display_name);
+    let runtime = rho_other_agents::agent_runtime::AgentRuntime::try_from(handoff.from.runtime)
+        .map_or(
+            "another runtime",
+            rho_other_agents::agent_runtime::AgentRuntime::display_name,
+        );
     let from = match &handoff.from.model {
         Some(model) => format!("{runtime} · {}", model.model),
         None => runtime.to_owned(),

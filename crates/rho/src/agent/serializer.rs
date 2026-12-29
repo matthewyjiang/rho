@@ -16,9 +16,10 @@
 use std::fmt::Write;
 
 use super::definition::{
-    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, PromptPolicy, SessionModel,
-    StarterHears, ToolPolicy,
+    AgentDefinition, AgentRuntimeSpec, ClaudeToolPolicy, ModelPolicy, SessionModel, StarterHears,
+    ToolPolicy,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Serializes `definition` into the Markdown frontmatter + body file format.
 pub fn serialize_definition(definition: &AgentDefinition) -> String {

@@ -17,7 +17,7 @@ use super::{
     ClassificationInput, ClassifierApprovalHandler, ClassifyFn, CONSECUTIVE_DENY_ESCALATION,
     NOBODY_THERE, TOTAL_DENY_ESCALATION,
 };
-use crate::{permission::Away, permission_classifier::ClassifierVerdict};
+use crate::{permission_classifier::ClassifierVerdict, permission_policy::Away};
 
 fn request() -> ApprovalRequest {
     ApprovalRequest::new(
@@ -585,10 +585,8 @@ async fn late_allow_after_concurrent_denials_spend_the_budget_escalates() {
 // Owner: permission classifier approval handler.
 #[tokio::test]
 async fn each_classification_names_the_secrets_commands_have_then() {
-    use crate::{
-        session_environment::{Ambient, SessionEnvironment},
-        session_secrets::EnvName,
-    };
+    use crate::{session_environment::SessionEnvironment, session_secrets::EnvName};
+    use rho_other_agents::ambient::Ambient;
     let names = Arc::new(Mutex::new(Vec::new()));
     let classify: ClassifyFn = {
         let names = Arc::clone(&names);

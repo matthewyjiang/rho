@@ -43,13 +43,13 @@ use super::{
 };
 use crate::{
     app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By},
-    claude_runtime::install::has_npm,
-    daemon::user_login::{Login, UserLogin},
+    user_login::{Login, UserLogin},
 };
+use rho_other_agents::claude_runtime::install::has_npm;
 
-pub(super) use crate::daemon::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 #[cfg(unix)]
-pub(super) use crate::process_tree::{kill_group, signal_group};
+pub(super) use crate::supervised_command::{kill_group, signal_group};
+pub(super) use crate::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 
 /// The daemon's machine.
 pub(super) struct Machine {
@@ -481,7 +481,7 @@ impl HostService for Machine {
 
     async fn host_info(&self, caller: Caller, _: HostInfoParams) -> Result<HostInfo, RpcError> {
         log_call(&caller, HOST_INFO, []);
-        let home = crate::paths::home_dir()
+        let home = rho_other_agents::paths::home_dir()
             .or_else(|| Some(self.login()?.home.clone()))
             .ok_or_else(|| {
                 RpcError::new(

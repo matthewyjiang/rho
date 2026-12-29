@@ -40,18 +40,23 @@ fn read(place: &Place, id: &str) -> Result<AgentsFileGetResponse, RpcError> {
             // A plugin agent's path is resolved inside its plugin; read it
             // as the catalog did, so a symlink swapped in since fails.
             let text = if origin.is_plugin() {
-                crate::workflow::read_resolved_utf8(path).map_err(|error| error.to_string())
+                rho_workflow::read_resolved_utf8(path).map_err(|error| error.to_string())
             } else {
                 std::fs::read_to_string(path).map_err(|error| error.to_string())
             }
             .map_err(|error| {
                 RpcError::new(
                     ErrorCode::InternalError,
-                    format!("could not read {}: {error}", crate::paths::display(path)),
+                    format!(
+                        "could not read {}: {error}",
+                        rho_other_agents::paths::display(path)
+                    ),
                 )
             })?;
             (
-                Some(crate::paths::without_verbatim_prefix(path.clone())),
+                Some(rho_other_agents::paths::without_verbatim_prefix(
+                    path.clone(),
+                )),
                 text,
             )
         }
@@ -102,7 +107,7 @@ pub(super) async fn set(
         })
         .map_err(file_error)?;
         Ok(AgentsFileSetResponse::new(
-            crate::paths::without_verbatim_prefix(file.path),
+            rho_other_agents::paths::without_verbatim_prefix(file.path),
             revision(&params.text),
         ))
     })
@@ -146,7 +151,7 @@ fn remove(
             .map(|entry| wire_origin(entry.metadata.origin))
     });
     Ok(AgentsFileDeleteResponse::new(
-        crate::paths::without_verbatim_prefix(file.path),
+        rho_other_agents::paths::without_verbatim_prefix(file.path),
         revealed,
     ))
 }

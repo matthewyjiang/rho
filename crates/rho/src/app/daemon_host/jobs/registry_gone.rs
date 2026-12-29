@@ -81,6 +81,7 @@ impl JobRegistry {
                 jobs.insert(id.clone(), record);
                 kept.push(id);
             } else {
+                self.store.tell(&record);
                 // Out of `jobs`, so no change writes its record back.
                 self.store.remove(&id);
                 removed.push(record);

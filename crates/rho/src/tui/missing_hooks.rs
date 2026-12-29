@@ -71,7 +71,7 @@ impl MissingHooksOf {
 fn missing_in(file: rho_protocol::HooksFile) -> Vec<MissingHookView> {
     match file.status {
         HooksFileStatus::Invalid { error } => vec![MissingHookView {
-            path: crate::paths::display(&file.path),
+            path: rho_other_agents::paths::display(&file.path),
             error,
             may_block: true,
         }],

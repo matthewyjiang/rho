@@ -1,18 +1,15 @@
 //! A linked message prepared for one send, which its owner confirms unless they
 //! turned that off for the channel. Never a channel turn.
 
+use rho_gateways::discord::api::{Api, ApiError, Audience};
+use rho_gateways::discord::ids::{ChannelId, ServerId};
+use rho_gateways::discord::post::{id, Place, Post};
 use std::{
     fmt::Write as _,
     sync::{Arc, Weak},
 };
 
-use super::{
-    discord::api::{Api, ApiError, Audience},
-    ids::{AccountId, ChannelId, ServerId},
-    post::{name, Place, Post, LONGEST},
-    record::Approval,
-    Bots,
-};
+use super::{record::Approval, Bots};
 
 pub(super) struct Outbound {
     bots: Bots,
@@ -32,16 +29,6 @@ const CHANGED: &str =
 const APPROVAL_CHANGED: &str =
     "The approval setting for posts to this channel changed, so nothing was sent. Tell your owner to ask again.";
 
-fn id(value: &str) -> Result<u64, String> {
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id != 0 && id.to_string() == value)
-        .ok_or_else(|| {
-            "Ask for the exact numeric channel and member IDs, not names or links.".to_owned()
-        })
-}
-
 impl Bots {
     pub(super) async fn outbound(
         &self,
@@ -51,40 +38,13 @@ impl Bots {
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<Outbound, String> {
         let channel = ChannelId(id(destination)?);
-        if text.trim().is_empty() || text.contains("<@") {
-            return Err(
-                "Supply message text and put Discord mentions only in the separate member list."
-                    .to_owned(),
-            );
-        }
-        // Discord accepts up to 100 users in allowed_mentions.
-        if mentions.len() > 100 {
-            return Err(format!(
-                "Discord allows 100 mentions; got {}.",
-                mentions.len()
-            ));
-        }
-        let mut accounts = Vec::new();
-        let mut units = text.encode_utf16().count();
-        for member in mentions {
-            let account = AccountId(id(member)?);
-            if accounts.contains(&account) {
-                return Err("Name each member ID just once.".to_owned());
-            }
-            units += name(account).len();
-            accounts.push(account);
-        }
-        if units > LONGEST {
-            return Err(format!(
-                "Discord allows {LONGEST} UTF-16 units including mentions; got {units}."
-            ));
-        }
+        let post = Post::once(text, mentions)?;
         let (api, link, server, bot, approval) = {
             let state = self.state();
             let discord = state.record.discord().map_err(|_| CHANGED)?;
             let room = discord.channels.get(&channel).ok_or(CHANGED)?;
             // Discord notifies nobody of their own message.
-            if accounts.contains(&discord.account) {
+            if post.mention.contains(&discord.account) {
                 return Err(format!(
                     "Member {} is you. Mention only others.",
                     discord.account
@@ -99,7 +59,7 @@ impl Bots {
             )
         };
         let audience = api
-            .audience(server, channel, &accounts, current)
+            .audience(server, channel, &post.mention, current)
             .await
             .map_err(|why| match why {
                 ApiError::NoMember(_) => format!("Check that member ID. {why}."),
@@ -114,11 +74,7 @@ impl Bots {
             bot,
             audience,
             approval,
-            post: Post::new(
-                text,
-                accounts,
-                format!("{:024x}", rand::random::<u128>() >> 32),
-            ),
+            post,
         };
         if !current() {
             return Err(CHANGED.to_owned());

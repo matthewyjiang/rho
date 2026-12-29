@@ -5,10 +5,9 @@
 use rho_protocol::{AgentRuntime as WireRuntime, ChildInfo, ChildRole, JobKind, JobSummary};
 
 use super::agent_rail::SubagentAttachTarget;
-use crate::agent::{
-    agent_display_name, agent_display_name_on, session_agent_runtime, AgentRuntime,
-};
+use crate::agent::{agent_display_name, agent_display_name_on, session_agent_runtime};
 use crate::presentation::label::short_id;
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The run of its own `job` follows, to open read-only in place: a
 /// delegated subagent's, or one its parent's agent runtime started. A

@@ -7,18 +7,18 @@
 //! offers them for a model setting. Antigravity lists its models only in a
 //! session's config options, so they are the ones its last new session
 //! offered, by a run or a `rho/model/refresh` probe, and unlisted before
-//! one ([`crate::antigravity_runtime::models`]). Devin's and Kiro's are
+//! one ([`rho_other_agents::antigravity_runtime::models`]). Devin's and Kiro's are
 //! likewise the ones their last new session offered, by a run alone
-//! ([`crate::devin_runtime::models`], [`crate::kiro_runtime::models`]).
+//! ([`rho_other_agents::devin_runtime::models`], [`rho_other_agents::kiro_runtime::models`]).
 //!
-//! The options it lists for each ([`crate::runtime_options`]) are the ones
+//! The options it lists for each ([`rho_other_agents::runtime_options`]) are the ones
 //! a person chooses among those its agent offered its last new session, by
 //! any run, unlisted before one; a session may name any its agent offers.
 //! The permission modes it lists for each are a person's new session's
 //! ([`super::sessions::new_session_modes`]). Devin's sign-in is the one
 //! the last background `devin auth status` saw
-//! ([`crate::devin_runtime::auth::signed_out`]), and Kiro's the last
-//! `kiro-cli whoami`'s ([`crate::kiro_runtime::auth::signed_out`]).
+//! ([`rho_other_agents::devin_runtime::auth::signed_out`]), and Kiro's the last
+//! `kiro-cli whoami`'s ([`rho_other_agents::kiro_runtime::auth::signed_out`]).
 
 use rho_protocol::{self as wire, ModelChoice, ModelRef, RpcError, RuntimeListParams};
 
@@ -27,17 +27,17 @@ use super::{
     sessions::{new_session_modes, session_environment},
     settings::ConfigStore,
 };
-use crate::{
+use crate::app::session_events::runtime_model;
+use rho_other_agents::{
     acp_runtime::{
         adapters::{AdapterFacts, ADAPTERS},
         seen_options::{SeenOptions, SeenOptionsCache},
     },
-    agent::AgentRuntime,
-    app::session_events::runtime_model,
+    agent_runtime::AgentRuntime,
+    ambient::Ambient,
     claude_runtime::{auth::ClaudeAuthError, models::offered_models},
     cli_runtime::CliExecutable,
     runtime_options::RuntimeOptions,
-    session_environment::Ambient,
 };
 
 /// Answers `rho/runtime/list` for the client whose environment `params`
@@ -58,9 +58,11 @@ pub(super) async fn list(
             let signed_out = match &program {
                 Some(Ok(program)) if params.probe_sign_in => match runtime {
                     AgentRuntime::Devin => {
-                        crate::devin_runtime::auth::signed_out(program, &ambient)
+                        rho_other_agents::devin_runtime::auth::signed_out(program, &ambient)
                     }
-                    AgentRuntime::Kiro => crate::kiro_runtime::auth::signed_out(program, &ambient),
+                    AgentRuntime::Kiro => {
+                        rho_other_agents::kiro_runtime::auth::signed_out(program, &ambient)
+                    }
                     AgentRuntime::Rho | AgentRuntime::ClaudeCli | AgentRuntime::Antigravity => None,
                 },
                 _ => None,
@@ -138,16 +140,17 @@ fn executable(runtime: AgentRuntime, ambient: &Ambient) -> Option<Result<CliExec
     let found = match runtime {
         AgentRuntime::Rho => return None,
         AgentRuntime::ClaudeCli => {
-            crate::claude_runtime::executable::resolve(ambient).map_err(Missing::claude)
+            rho_other_agents::claude_runtime::executable::resolve(ambient).map_err(Missing::claude)
         }
         AgentRuntime::Antigravity => {
-            crate::antigravity_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+            rho_other_agents::antigravity_runtime::executable::resolve(ambient)
+                .map_err(Missing::by_hand)
         }
         AgentRuntime::Devin => {
-            crate::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+            rho_other_agents::devin_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
         }
         AgentRuntime::Kiro => {
-            crate::kiro_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
+            rho_other_agents::kiro_runtime::executable::resolve(ambient).map_err(Missing::by_hand)
         }
     };
     Some(found)
@@ -178,18 +181,18 @@ fn models(runtime: AgentRuntime) -> wire::RuntimeModels {
         }
         AgentRuntime::Antigravity => last_seen_models(
             runtime,
-            &crate::antigravity_runtime::models::CACHE,
-            crate::antigravity_runtime::models::MODEL_CONFIG_ID,
+            &rho_other_agents::antigravity_runtime::models::CACHE,
+            rho_other_agents::antigravity_runtime::models::MODEL_CONFIG_ID,
         ),
         AgentRuntime::Devin => last_seen_models(
             runtime,
-            &crate::devin_runtime::models::CACHE,
-            crate::devin_runtime::models::MODEL_CONFIG_ID,
+            &rho_other_agents::devin_runtime::models::CACHE,
+            rho_other_agents::devin_runtime::models::MODEL_CONFIG_ID,
         ),
         AgentRuntime::Kiro => last_seen_models(
             runtime,
-            &crate::kiro_runtime::models::CACHE,
-            crate::kiro_runtime::models::MODEL_CONFIG_ID,
+            &rho_other_agents::kiro_runtime::models::CACHE,
+            rho_other_agents::kiro_runtime::models::MODEL_CONFIG_ID,
         ),
     }
 }
@@ -224,7 +227,7 @@ fn last_seen_models(
 /// before any session showed them.
 fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
     let seen = last_seen_options(runtime)?;
-    let options = crate::runtime_options::person_options(runtime, &seen.options)
+    let options = rho_other_agents::runtime_options::person_options(runtime, &seen.options)
         .map(|option| {
             let values = option
                 .values
@@ -248,12 +251,12 @@ fn options(runtime: AgentRuntime) -> Option<wire::SeenRuntimeOptions> {
 }
 
 fn last_seen_options(runtime: AgentRuntime) -> Option<SeenOptions> {
-    crate::runtime_options::seen(runtime)?.last_seen()
+    rho_other_agents::runtime_options::seen(runtime)?.last_seen()
 }
 
 /// Checks `options` for a session on `runtime`, against the options its
 /// agent offered the last new session once one did
-/// ([`crate::runtime_options::check`]).
+/// ([`rho_other_agents::runtime_options::check`]).
 pub(super) fn check_runtime_options(
     runtime: AgentRuntime,
     options: &RuntimeOptions,
@@ -262,7 +265,7 @@ pub(super) fn check_runtime_options(
         return Ok(());
     }
     let seen = last_seen_options(runtime);
-    crate::runtime_options::check(
+    rho_other_agents::runtime_options::check(
         runtime,
         options,
         seen.as_ref().map(|seen| seen.options.as_slice()),
@@ -289,7 +292,9 @@ pub(super) async fn refresh_models(ambient: &Ambient) {
                 if unavailable(runtime, ambient).is_some() {
                     return;
                 }
-                if let Err(error) = crate::antigravity_runtime::models::probe(ambient).await {
+                if let Err(error) =
+                    rho_other_agents::antigravity_runtime::models::probe(ambient).await
+                {
                     tracing::warn!("could not list antigravity's models: {error}");
                 }
             }

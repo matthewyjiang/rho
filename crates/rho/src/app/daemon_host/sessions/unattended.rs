@@ -66,10 +66,10 @@ use super::{
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::{CallerContext, ModeCap},
-    permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Allowed,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What a session's job keeps of its last opening, to open it again with no
 /// client. No field can hold a variable, a server or a credential. A field
@@ -281,7 +281,7 @@ impl SavedOpening {
     /// Who lets git start what its repository names, for a worktree of the
     /// session that rho adds back while it trusts hooks as `trust` says.
     pub(super) fn allowed(&self, trust: ProjectTrust) -> Allowed {
-        crate::permission::worktree_programs(trust, Some(self.permission_mode.0))
+        crate::permission_policy::worktree_programs(trust, Some(self.permission_mode.0))
     }
 
     /// The mode the session was last in.

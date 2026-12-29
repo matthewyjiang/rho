@@ -204,8 +204,8 @@ async fn a_finished_call_links_what_it_started() {
     subagents.insert_completed_status_for_test(
         "run",
         "session",
-        crate::subagent::RunStatus {
-            state: crate::subagent::RunState::Ok,
+        rho_other_agents::subagent::RunStatus {
+            state: rho_other_agents::subagent::RunState::Ok,
             title: Some("Fix the parser".into()),
             ..Default::default()
         },

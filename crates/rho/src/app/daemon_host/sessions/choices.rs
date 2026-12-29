@@ -23,9 +23,9 @@ use crate::{
         session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
     },
     caller_context::ModeCap,
-    permission::PermissionMode,
     session::{child_choice::SavedChoice, Session as StoredSession},
 };
+use rho_other_agents::permission::PermissionMode;
 
 #[path = "choices_edit.rs"]
 mod edit;

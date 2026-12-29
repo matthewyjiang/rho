@@ -3,13 +3,13 @@ use std::{path::Path, time::Duration};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::process_tree::process_is_running;
+use rho_tui_pty::process_is_running;
 
 /// A folder holding `aws`, a script with `body`.
 fn installed(body: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("aws");
-    crate::executable::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
+    rho_tui_pty::write_program(&script, &format!("#!/bin/sh\n{body}\n"));
     dir
 }
 

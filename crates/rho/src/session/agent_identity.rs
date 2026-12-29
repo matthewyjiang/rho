@@ -12,7 +12,8 @@ use rho_providers::model::Message;
 use rho_sdk::{CompactionState, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentDefinition, PromptPolicy};
+use crate::agent::AgentDefinition;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::{
     child_choice::SavedChoice,

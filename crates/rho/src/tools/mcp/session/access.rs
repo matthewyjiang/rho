@@ -17,7 +17,7 @@ use super::{
 };
 use crate::config::mcp::validate;
 use crate::config::mcp::{McpServerConfig, McpSignIn, McpTransport};
-use crate::session_environment::Ambient;
+use rho_other_agents::ambient::Ambient;
 
 /// Resolve the HTTP client a remote session runs on. A stdio server has none.
 ///

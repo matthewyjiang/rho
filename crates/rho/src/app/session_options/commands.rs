@@ -96,7 +96,7 @@ impl CommandMenu {
         };
         Self {
             cwd: cwd.to_path_buf(),
-            home: crate::paths::home_dir(),
+            home: rho_other_agents::paths::home_dir(),
             project_trust: ProjectTrusts::of_this_process(),
             tools: MenuTools::of(has_tool),
             mcp_prompts: Vec::new(),

@@ -6,18 +6,19 @@
 
 use std::{fs, io, path::Path, str::FromStr};
 
-use crate::config_writer::{
-    edit_lock::{acquire_edit_lock, EditFileLock},
+use crate::edit_lock::{acquire_edit_lock, EditFileLock};
+use rho_atomic_file::{
     remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
 use super::{
-    parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition, AgentRuntime,
+    parse_definition, parse_tools_list_text, serialize_definition, AgentDefinition,
     AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig, ClaudeToolPolicy,
-    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, PromptPolicy, ReasoningLevel,
-    SessionModel, StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy,
-    BUILTIN_TOOL_CAPABILITIES,
+    DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection, ReasoningLevel, SessionModel,
+    StarterHears, ToolCapability, ToolCapabilitySet, ToolPolicy, BUILTIN_TOOL_CAPABILITIES,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Outcome of [`AgentDefinition::toggle_tools_all`].
 #[derive(Debug, PartialEq, Eq)]
@@ -383,9 +384,11 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Devin(_) if trimmed == "all" => Ok(()),
-            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Devin(_) => {
+                Err(rho_other_agents::devin_runtime::NO_TOOLS_LIST.into())
+            }
             AgentRuntimeSpec::Kiro(_) if trimmed == "all" => Ok(()),
-            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Kiro(_) => Err(rho_other_agents::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 
@@ -429,8 +432,10 @@ impl AgentDefinition {
                 Ok(())
             }
             AgentRuntimeSpec::Antigravity(config) => toggle_closed_tool(&mut config.tools, name),
-            AgentRuntimeSpec::Devin(_) => Err(crate::devin_runtime::NO_TOOLS_LIST.into()),
-            AgentRuntimeSpec::Kiro(_) => Err(crate::kiro_runtime::NO_TOOLS_LIST.into()),
+            AgentRuntimeSpec::Devin(_) => {
+                Err(rho_other_agents::devin_runtime::NO_TOOLS_LIST.into())
+            }
+            AgentRuntimeSpec::Kiro(_) => Err(rho_other_agents::kiro_runtime::NO_TOOLS_LIST.into()),
         }
     }
 

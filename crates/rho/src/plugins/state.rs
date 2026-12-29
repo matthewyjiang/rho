@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config_writer, toml_text};
+use crate::toml_text;
 
 const STATE_VERSION: u32 = 1;
 
@@ -472,7 +472,7 @@ impl PluginStateStore {
             }
         }
         let serialized = toml::to_string_pretty(&file)?;
-        config_writer::write_atomically(path, &serialized)
+        rho_atomic_file::write_atomically(path, &serialized)
     }
 }
 
@@ -490,13 +490,13 @@ fn lock_scope_state(path: &Path) -> anyhow::Result<rho_providers::file_lock::Fil
         .map_err(|error| {
             anyhow::anyhow!(
                 "cannot open plugin state lock {}: {error}",
-                crate::paths::display(&lock_path)
+                rho_other_agents::paths::display(&lock_path)
             )
         })?;
     rho_providers::file_lock::FileLock::acquire(file).map_err(|error| {
         anyhow::anyhow!(
             "cannot lock plugin state {}: {error}",
-            crate::paths::display(&lock_path)
+            rho_other_agents::paths::display(&lock_path)
         )
     })
 }
@@ -512,7 +512,7 @@ fn scope_lock_path(path: &Path) -> PathBuf {
 pub(crate) fn user_state_path(rho_home: Option<&Path>) -> anyhow::Result<PathBuf> {
     let root = match rho_home {
         Some(path) => path.to_path_buf(),
-        None => crate::paths::rho_dir()?,
+        None => rho_other_agents::paths::rho_dir()?,
     };
     Ok(root.join("plugins.toml"))
 }
@@ -601,7 +601,7 @@ fn read_disabled(path: &Path) -> BTreeSet<String> {
         Ok(file) => disabled_in(&file),
         Err(error) => {
             tracing::warn!(
-                path = %crate::paths::display(path),
+                path = %rho_other_agents::paths::display(path),
                 %error,
                 "ignoring unreadable plugin state"
             );

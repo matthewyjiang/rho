@@ -13,6 +13,7 @@ use rho_providers::credentials::{
 };
 
 use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
+use rho_other_agents::ambient::Ambient;
 
 mod client;
 mod read_worker;
@@ -25,6 +26,27 @@ pub(crate) use client::ClientCredentialStore;
 pub(crate) use read_worker::read_off_workers;
 pub(crate) use selection::{parse_environment, SelectedBy, StoreSelection};
 pub(crate) use startup_notice::{notifying_store, StartupKeyringNotice};
+
+/// The credentials of whoever this environment belongs to: this
+/// process's own, or a daemon client's, which never include a variable
+/// or a store choice of the daemon's (see [`ClientCredentialStore`]).
+pub(crate) fn credentials(ambient: &Ambient) -> Arc<dyn CredentialStore> {
+    match ambient {
+        Ambient::ThisProcess => Arc::new(AppCredentialStore),
+        Ambient::Client(variables) => Arc::new(ClientCredentialStore::new(Arc::clone(variables))),
+    }
+}
+
+/// [`credentials`] for secrets no provider reads, such as an MCP
+/// server's OAuth tokens, whose writes rebuild no session's provider.
+pub(crate) fn untracked_credentials(ambient: &Ambient) -> Arc<dyn CredentialStore> {
+    match ambient {
+        Ambient::ThisProcess => Arc::new(UntrackedCredentialStore),
+        Ambient::Client(variables) => {
+            Arc::new(ClientCredentialStore::new(Arc::clone(variables)).untracked())
+        }
+    }
+}
 
 const LEGACY_POLICY_FILE: &str = "credential-store";
 /// The variable that chooses a process's credential store over config.
@@ -667,7 +689,7 @@ fn retire_legacy_policy(config_path: &Path) {
 }
 
 fn legacy_policy_path() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join(LEGACY_POLICY_FILE))
+    Ok(rho_other_agents::paths::rho_dir()?.join(LEGACY_POLICY_FILE))
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! `new_string` without line numbers. With `replace_all`, the card also says
 //! how many occurrences it applies to.
 
-use crate::presentation::diff::{parse_unified_diff, DiffCardChange, DiffCardFile};
+use rho_other_agents::presentation::diff::{parse_unified_diff, DiffCardChange, DiffCardFile};
 use rho_protocol::display::{DiffRow, DiffRowKind, ToolCard, ToolCardStatus, ToolFact};
 
 use super::{diff_card, display_path, EmptyDiffState};

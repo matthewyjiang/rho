@@ -10,7 +10,7 @@ use tokio::{
 use super::*;
 use crate::app::daemon_host::machine_test_support::*;
 #[cfg(unix)]
-use crate::executable::write_program;
+use rho_tui_pty::write_program;
 
 /// A request the test server got: the host it named, without its port,
 /// what it asked for, and the `Authorization` it sent.

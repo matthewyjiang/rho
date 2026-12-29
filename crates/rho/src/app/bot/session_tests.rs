@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::MessageId;
 use rho_protocol::BotLevel;
 use rho_sdk::{
     hooks::{AllowAllGate, HookDecision, HookGateFuture, PreToolUseGate, PreToolUseRequest},
@@ -8,7 +9,6 @@ use serde_json::{json, Value};
 
 use super::{
     super::{
-        ids::MessageId,
         owed::TurnWas,
         test_support::{Fake, CHANNEL, JOHN, OTHER, OWNER, ROBOT},
     },
@@ -16,9 +16,9 @@ use super::{
 };
 use crate::{
     app::{policy::AppPolicy, pull_requests::PullRequestInbox},
-    permission::PermissionMode,
     tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
+use rho_other_agents::permission::PermissionMode;
 
 const SESSION: &str = "session";
 
@@ -172,8 +172,7 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
     }
     write(bots.folder(CHANNEL).join("AGENTS.md"), "be loud");
     assert!(!session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("be loud"));
     bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
         .unwrap();

@@ -3,10 +3,11 @@
 use rho_protocol::{ErrorCode, RpcError};
 
 use crate::{
-    agent::{AgentRuntime, CannotRun, CannotRunOn},
+    agent::{CannotRun, CannotRunOn},
     app::{agent_binding::ExternalAgent, session_runtime::CredentialFailure},
-    permission::PermissionMode,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
 
 /// The error for a session the daemon could not open: `ModelRequired` when
 /// it needed the conversation model and nobody has chosen one,

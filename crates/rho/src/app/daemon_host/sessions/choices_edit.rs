@@ -13,14 +13,11 @@ use super::{
     },
     LoadedSession, Sessions,
 };
-use crate::{
-    agent::AgentRuntime,
-    app::{
-        session_options::reasoning_from_wire,
-        session_runtime::{config_in_mode, ChildChoice, ChoiceWrite, StartedModel},
-    },
-    permission::PermissionMode,
+use crate::app::{
+    session_options::reasoning_from_wire,
+    session_runtime::{config_in_mode, ChildChoice, ChoiceWrite, StartedModel},
 };
+use rho_other_agents::{agent_runtime::AgentRuntime, permission::PermissionMode};
 
 enum Edit {
     Mode(Option<PermissionMode>),

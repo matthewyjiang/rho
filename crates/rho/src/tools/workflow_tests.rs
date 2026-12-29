@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use pretty_assertions::assert_eq;
 use rho_sdk::{ToolHost, ToolHostCall};
 
-use crate::workflow::RunLifecycle;
+use rho_workflow::RunLifecycle;
 
 use super::*;
 

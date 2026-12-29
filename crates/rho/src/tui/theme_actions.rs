@@ -65,8 +65,8 @@ impl App {
     /// saved stays for this run.
     pub(super) fn save_theme(&mut self) {
         let id = self.info.services.settings.theme.clone();
-        let saved =
-            crate::paths::rho_dir().and_then(|rho_dir| client_settings::save_theme(&rho_dir, &id));
+        let saved = rho_other_agents::paths::rho_dir()
+            .and_then(|rho_dir| client_settings::save_theme(&rho_dir, &id));
         match saved {
             Ok(()) => {
                 let label = theme_picker::label_for_theme_id(&id);

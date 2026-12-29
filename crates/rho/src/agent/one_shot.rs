@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use anyhow::bail;
 use rho_sdk::{
@@ -8,7 +8,9 @@ use rho_sdk::{
 };
 use tokio::sync::watch;
 
-use super::{AgentDefinition, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ToolPolicy};
+use super::{AgentDefinition, AgentRuntimeSpec, ModelPolicy, ToolPolicy};
+use rho_other_agents::one_shot_progress::{OneShotPhase, OneShotUpdate};
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 pub(crate) struct OneShotAgentRequest<'a> {
     pub definition: &'a AgentDefinition,
@@ -19,48 +21,6 @@ pub(crate) struct OneShotAgentRequest<'a> {
     pub cancellation: CancellationToken,
     pub session_id: &'a SessionId,
     pub workspace_path: &'a Path,
-}
-
-/// Live phase of a one-shot model request.
-///
-/// Labels mirror the root activity rail so nested cards read the same way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OneShotPhase {
-    WaitingForProvider,
-    Thinking,
-    Responding,
-    RetryingProvider,
-}
-
-impl OneShotPhase {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::WaitingForProvider => "waiting for provider",
-            Self::Thinking => crate::title::THINKING,
-            Self::Responding => crate::title::WRITING,
-            Self::RetryingProvider => "retrying provider",
-        }
-    }
-}
-
-/// Latest display snapshot while a one-shot request is in flight.
-///
-/// `text` is the canonical assistant output so far. Reasoning never appears
-/// here - only the phase moves to [`OneShotPhase::Thinking`]. Published through
-/// a watch channel so a slow consumer keeps only the newest snapshot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OneShotUpdate {
-    pub phase: OneShotPhase,
-    pub text: Arc<str>,
-}
-
-impl OneShotUpdate {
-    pub(crate) fn new(phase: OneShotPhase, text: impl AsRef<str>) -> Self {
-        Self {
-            phase,
-            text: Arc::from(text.as_ref()),
-        }
-    }
 }
 
 /// Text blocks and usage from a finished one-shot agent request.

@@ -16,7 +16,7 @@ use std::path::Path;
 use anyhow::Context;
 
 use super::upgrade_2x::{Severity, Upgraded};
-use crate::config_writer::write_bytes_atomically;
+use rho_atomic_file::write_bytes_atomically;
 
 /// The note's file in the rho home, until a TUI takes it.
 const NOTE_FILE: &str = "config-2x-upgrade-note.txt";
@@ -68,7 +68,7 @@ pub(crate) fn take_upgrade_note(rho_dir: &Path) -> Option<String> {
 fn text(config_path: &Path, upgraded: &Upgraded) -> String {
     let header = format!(
         "rho 3 updated your config from the 2.x layout: {}",
-        crate::paths::display(config_path)
+        rho_other_agents::paths::display(config_path)
     );
     let changes = upgraded
         .changes()
@@ -80,7 +80,7 @@ fn text(config_path: &Path, upgraded: &Upgraded) -> String {
     let footer = [
         format!(
             "the original is saved at {}",
-            crate::paths::display(&upgraded.backup)
+            rho_other_agents::paths::display(&upgraded.backup)
         ),
         format!("what changed in rho 3: {UPGRADE_GUIDE}"),
     ];

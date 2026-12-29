@@ -29,7 +29,7 @@ pub(super) fn write_legacy_json(
     writer: &mut impl Write,
 ) -> serde_json::Result<()> {
     let cwd = export.cwd.file_name().map_or_else(
-        || crate::paths::display(&export.cwd),
+        || rho_other_agents::paths::display(&export.cwd),
         |name| name.to_string_lossy().into_owned(),
     );
     let document = JsonTranscript {
@@ -38,7 +38,7 @@ pub(super) fn write_legacy_json(
         cwd,
         created_at: export.created_at,
         updated_at: export.updated_at,
-        exported_at: super::now_unix_secs(),
+        exported_at: rho_other_agents::subagent::unix_now_secs(),
         rho_version: env!("CARGO_PKG_VERSION"),
         messages: export
             .messages

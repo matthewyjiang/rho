@@ -8,17 +8,16 @@
 //! session may keep another.
 
 use crate::{
-    acp_runtime::person::Attendance,
-    agent::{
-        AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig,
-        KiroAgentConfig,
-    },
-    antigravity_runtime::fence::AntigravityFence,
+    agent::{AgentDefinition, AntigravityAgentConfig, DevinAgentConfig, KiroAgentConfig},
     config::Config,
-    kiro_runtime::fence::KiroFence,
-    permission::PermissionMode,
-    workflow::ResolvedAgent,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::{
+    acp_runtime::person::Attendance, antigravity_runtime::fence::AntigravityFence,
+    kiro_runtime::fence::KiroFence, permission::PermissionMode,
+};
+use rho_workflow::ResolvedAgent;
 
 use super::{AgentInvocation, AgentRole, BoundRuntime};
 
@@ -76,7 +75,7 @@ pub(super) fn bind_devin_runtime(
         | AgentRole::Workflow
         | AgentRole::InteractiveRoot
         | AgentRole::AutomationRoot => {
-            crate::devin_runtime::fence::admit(host_config.permission_mode)
+            rho_other_agents::devin_runtime::fence::admit(host_config.permission_mode)
                 .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
         }
     }
@@ -154,7 +153,7 @@ pub(super) fn frozen_antigravity_runtime(
 ) -> anyhow::Result<BoundRuntime> {
     // Plans frozen for agy_acp_server recorded its own arguments and froze
     // its executable, which `agy acp` argv cannot drive.
-    if frozen.arguments != crate::antigravity_runtime::executable::SERVER_ARGS {
+    if frozen.arguments != rho_other_agents::antigravity_runtime::executable::SERVER_ARGS {
         anyhow::bail!(
             "frozen agent '{}' was planned for the retired agy_acp_server runtime; plan the workflow again",
             frozen.agent_id
@@ -175,13 +174,13 @@ pub(super) fn frozen_devin_runtime(
     frozen: &ResolvedAgent,
     permission_mode: PermissionMode,
 ) -> anyhow::Result<BoundRuntime> {
-    if frozen.arguments != crate::devin_runtime::executable::SERVER_ARGS {
+    if frozen.arguments != rho_other_agents::devin_runtime::executable::SERVER_ARGS {
         anyhow::bail!(
             "frozen agent '{}' was planned for another Devin command line; plan the workflow again",
             frozen.agent_id
         );
     }
-    crate::devin_runtime::fence::admit(permission_mode)
+    rho_other_agents::devin_runtime::fence::admit(permission_mode)
         .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?;
     Ok(BoundRuntime::Devin {
         model: frozen.model.clone(),
@@ -194,7 +193,7 @@ pub(super) fn frozen_kiro_runtime(
     frozen: &ResolvedAgent,
     permission_mode: PermissionMode,
 ) -> anyhow::Result<BoundRuntime> {
-    if frozen.arguments != crate::kiro_runtime::executable::SERVER_ARGS {
+    if frozen.arguments != rho_other_agents::kiro_runtime::executable::SERVER_ARGS {
         anyhow::bail!(
             "frozen agent '{}' was planned for another Kiro command line; plan the workflow again",
             frozen.agent_id

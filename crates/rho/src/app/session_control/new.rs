@@ -30,7 +30,7 @@ use super::{
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, DaemonError, SessionControl,
 };
-use crate::agent::{session_agent_runtime, AgentRuntime};
+use crate::agent::session_agent_runtime;
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},
@@ -39,10 +39,9 @@ use crate::app::{
     pull_requests::unix_ms,
     session_options::OfferedModels,
 };
-use crate::{
-    caller_context::{ModeCap, Scope},
-    permission::PermissionMode,
-};
+use crate::caller_context::{ModeCap, Scope};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
 
 /// What a session started on another machine names as its starter there.
 enum PeerStarter {

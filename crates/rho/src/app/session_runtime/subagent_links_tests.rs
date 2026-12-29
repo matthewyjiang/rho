@@ -32,8 +32,8 @@ fn a_save_links_each_agent_result_to_the_run_its_call_started() {
         subagents.insert_completed_status_for_test(
             run,
             "session",
-            crate::subagent::RunStatus {
-                state: crate::subagent::RunState::Ok,
+            rho_other_agents::subagent::RunStatus {
+                state: rho_other_agents::subagent::RunState::Ok,
                 title: Some(format!("Title of {run}")),
                 ..Default::default()
             },

@@ -169,7 +169,7 @@ pub(crate) fn apply_agent_changes(
     // fail. Checked only when these changes make it so, so a change
     // elsewhere still saves on a file already in that state.
     let auto_without_classifier = |config: &Config| {
-        config.permission_mode == crate::permission::PermissionMode::Auto
+        config.permission_mode == rho_other_agents::permission::PermissionMode::Auto
             && config
                 .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
                 .is_none()

@@ -16,9 +16,9 @@ use crate::{
         },
         mesh::addressed::Addressed,
         peer_sessions::Stop,
-        self_questions::QuestionId,
     },
     caller_context::CallerContext,
+    question_id::QuestionId,
 };
 
 fn question_id(name: &str) -> QuestionId {

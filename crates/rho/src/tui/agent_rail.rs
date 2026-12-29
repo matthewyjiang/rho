@@ -16,10 +16,8 @@ use super::{
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
-use crate::{
-    subagent::{self, RunState},
-    title::activity_label,
-};
+use crate::title::activity_label;
+use rho_other_agents::subagent::{self, RunState};
 
 const OPEN_ATTACH_PICKER_ID: &str = "/attach";
 /// The id of the row the finished children fold into.

@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::{ConfigDocument, SaveError, SavedChange},
-    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
+    edit_lock::{acquire_edit_lock, EditFileLock},
     toml_text::TomlProblem,
 };
 
@@ -41,6 +41,11 @@ impl Contents {
     /// [`Self::read`], of a client's settings rather than `config.toml`.
     pub(super) fn read_client(path: &Path) -> Self {
         Self::settled(crate::settled_file::read_client(path))
+    }
+
+    /// [`Self::read`], if the file is as rho last read it; never waits.
+    pub(super) fn read_unchanged(path: &Path) -> Option<Self> {
+        crate::settled_file::read_unchanged(path).map(Self::settled)
     }
 
     /// [`Self::read`], waiting out a save without blocking the thread.

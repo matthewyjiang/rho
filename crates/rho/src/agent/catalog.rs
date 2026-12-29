@@ -7,12 +7,13 @@ use std::{
 use thiserror::Error;
 
 use super::{
-    definition::{AgentDefinition, AgentFingerprint, AgentId, AgentRuntime},
+    definition::{AgentDefinition, AgentFingerprint, AgentId},
     internal::{internal_definitions, is_internal_agent_id},
     parser::parse_definition,
 };
 use crate::plugins::{PluginAgentFiles, PluginAgentTiers};
 use crate::workspace::{ProjectTrust, ProjectTrusts};
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The built-in root agent. It is never offered for delegation.
 pub(crate) const DEFAULT_AGENT_ID: &str = "default";
@@ -223,7 +224,7 @@ impl AgentCatalog {
     /// plugins' agents under its plugin trust: the session's, or this
     /// process's for a command acting for its own terminal.
     pub fn discover(cwd: &Path, trust: ProjectTrusts) -> Result<Self, AgentCatalogError> {
-        let home = crate::paths::home_dir();
+        let home = rho_other_agents::paths::home_dir();
         let plugins = crate::plugins::agent_tiers(cwd, home.as_deref(), trust);
         Self::discover_with_home_and_trust(cwd, home.as_deref(), trust.agents, &plugins)
     }

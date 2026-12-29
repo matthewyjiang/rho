@@ -8,10 +8,12 @@ use std::{
 };
 
 use rho_protocol::{
-    HostPath, RpcError, UploadBeginParams, UploadBudget, UploadDigest, UploadFinishParams,
+    methods::NamedUploadBeginParams, RpcError, UploadBudget, UploadDigest, UploadFinishParams,
     UploadFinishResponse, UploadWriteParams, UploadedAttachment,
 };
 use sha2::{Digest, Sha256};
+
+mod names;
 
 use super::{check, invalid, storage_error, Batch, Sessions};
 use crate::session::uploads::{Inventory, Owner, Staging};
@@ -62,7 +64,7 @@ impl Reservations {
         &self,
         home: &Path,
         owner: Owner,
-        params: &UploadBeginParams,
+        params: &NamedUploadBeginParams,
         id: &str,
     ) -> Result<Reserved, RpcError> {
         let mut ledger = self.0.lock().unwrap();
@@ -114,6 +116,7 @@ pub(super) struct Writer {
     file: Option<File>,
     reserved: Reserved,
     response: UploadFinishResponse,
+    numbered: Vec<UploadedAttachment>,
     digests: Vec<UploadDigest>,
     cancelled: rho_sdk::CancellationToken,
     hash: Sha256,
@@ -124,7 +127,7 @@ impl Writer {
     pub(super) fn begin(
         sessions: &Sessions,
         batch: &Batch,
-        params: UploadBeginParams,
+        params: NamedUploadBeginParams,
     ) -> Result<Self, RpcError> {
         params.total_bytes()?;
         check(UploadBudget::Files, params.files.len() as u64, FILES)?;
@@ -137,34 +140,7 @@ impl Writer {
             return Err(invalid());
         }
         let target = path.join(batch.id.as_str());
-        let mut files = Vec::with_capacity(params.files.len());
-        for (index, descriptor) in params.files.iter().enumerate() {
-            let mut name = format!("{index:08x}");
-            if let Some(extension) = &descriptor.extension {
-                // NTFS components allow 255 UTF-16 units, common Unix filesystems
-                // 255 bytes. Both count our generated ASCII names identically.
-                check(
-                    UploadBudget::ExtensionBytes,
-                    extension.len() as u64,
-                    255 - name.len() as u64 - 1,
-                )?;
-                name.push('.');
-                name.push_str(extension);
-            }
-            let path = target.join(name);
-            let raw = path.to_str().ok_or_else(invalid)?;
-            let attachment = UploadedAttachment::new(HostPath::new(raw), descriptor.bytes)?;
-            let native = url::Url::parse(&attachment.uri)
-                .map_err(|_| invalid())?
-                .to_file_path()
-                .map_err(|_| invalid())?;
-            if native != path {
-                return Err(invalid());
-            }
-            files.push(attachment);
-        }
-        let response = UploadFinishResponse { files };
-        response.check_size()?;
+        let (response, numbered) = names::receipt(&target, &params.files)?;
         let reserved = sessions
             .uploads
             .storage
@@ -173,6 +149,7 @@ impl Writer {
             file: None,
             reserved,
             response,
+            numbered,
             digests: vec![],
             cancelled: batch.cancelled.clone(),
             hash: Sha256::new(),
@@ -184,19 +161,16 @@ impl Writer {
 
     /// Open only the next file. Empty slots consume a digest, not a write.
     fn advance(&mut self) -> Result<(), RpcError> {
-        while let Some(slot) = self.response.files.get(self.digests.len()) {
+        while let Some(slot) = self.response.files.get_mut(self.digests.len()) {
             if self.cancelled.is_cancelled() {
                 return Err(invalid());
             }
             if self.file.is_none() {
-                let name = filename(slot)?;
-                self.file = Some(
-                    self.reserved
-                        .staging
-                        .files()
-                        .file(name)
-                        .map_err(storage_error)?,
-                );
+                self.file = Some(names::create(
+                    self.reserved.staging.files(),
+                    slot,
+                    self.numbered.get(self.digests.len()),
+                )?);
             }
             if self.offset != slot.bytes {
                 break;
@@ -245,6 +219,7 @@ impl Writer {
         if self.digests.len() != self.response.files.len() || params.sha256 != self.digests {
             return Err(invalid());
         }
+        self.response.check_size()?;
         let dir = self.reserved.staging.files();
         if dir.names().map_err(storage_error)?.len() != self.digests.len() {
             return Err(invalid());

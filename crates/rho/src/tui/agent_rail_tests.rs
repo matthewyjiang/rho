@@ -8,11 +8,9 @@ use super::{
     hidden_live, AgentRail, AgentRailTarget, ChildTarget, FinishedChildren, RailEntry, RailState,
     StartedSession, SubagentAttachTarget,
 };
+use crate::tools::agent::SubagentSnapshot;
 use crate::tui::{activity::AgentCounts, attach_picker::WorkspaceRunFilter, daemon_job::Waits};
-use crate::{
-    subagent::{RunState, RunStatus},
-    tools::agent::SubagentSnapshot,
-};
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 fn snapshot(id: &str, agent_id: &str, state: RunState, elapsed_seconds: u64) -> SubagentSnapshot {
     SubagentSnapshot {

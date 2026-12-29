@@ -1,13 +1,13 @@
 //! The daemon's side of `rho/runtime/sign_in_status`: whether the agent a
-//! client's session would run is signed in ([`crate::runtime_sign_in`]).
+//! client's session would run is signed in ([`rho_other_agents::runtime_sign_in`]).
 
 use rho_protocol::{
     self as wire, ErrorCode, RpcError, RuntimeSignInStatusParams, RuntimeSignInStatusResponse,
 };
 
 use super::sessions::session_environment;
-use crate::{
-    agent::AgentRuntime,
+use rho_other_agents::{
+    agent_runtime::AgentRuntime,
     runtime_sign_in::{SignIn, SignInState},
 };
 

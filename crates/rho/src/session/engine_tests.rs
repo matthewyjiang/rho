@@ -4,11 +4,12 @@ use rho_sdk::model::{Message, ModelIdentity};
 use std::path::PathBuf;
 
 use super::{PromptRow, RunArtifacts, SessionEngine};
-use crate::agent::{AgentRuntime, PromptPolicy};
 use crate::session::{
     agent_identity, SavedAgent, Session, SessionOrigin, SessionProvenance, SessionTarget,
 };
 use crate::session::{loaded_history::active_display_from_tree, tree::SessionTree};
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 // Covers: an external run's session file names its engine in its header,
 // and holds the run's prompt from its start, and its final reply once it

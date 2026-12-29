@@ -2,8 +2,8 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientInfo, ConnectionId};
 
 use super::*;
-use crate::claude_runtime::install::test_support::{Login as Install, RUNS};
-use crate::daemon::user_login::starting_environment;
+use crate::user_login::starting_environment;
+use rho_other_agents::claude_runtime::install::test_support::{Login as Install, RUNS};
 
 fn caller() -> Caller {
     Caller::new(
@@ -25,7 +25,7 @@ fn fake_login(dir: &Path, body: &str) -> Login {
         "#!/bin/sh\necho run >> '{}'\n{body}\nshift\nexec /bin/sh \"$@\"\n",
         runs.display()
     );
-    crate::executable::write_program(&shell, &script);
+    rho_tui_pty::write_program(&shell, &script);
     Login {
         home: dir.to_path_buf(),
         shell,
@@ -130,7 +130,7 @@ async fn a_failing_login_shell_gives_what_it_starts_from_and_is_asked_again() {
 // Owner: daemon host calls (`rho/runtime/install`).
 #[tokio::test]
 async fn an_install_finds_the_npm_a_login_gained_since_it_was_read() {
-    let node = Install::new().with_npm(RUNS, "");
+    let node = Install::isolated().with_npm(RUNS, "");
     let dir = tempfile::tempdir().unwrap();
     let profile = dir.path().join("profile");
     // Only `env`, which reading the login needs: the system's folders may

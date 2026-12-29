@@ -4,12 +4,12 @@
 //! how to sign in. Rho's credential store is never touched; `kiro-cli`
 //! keeps the sign-in, which `kiro-cli acp` uses.
 
-use crate::kiro_runtime::{
+use crate::tui::DefaultTerminal;
+use rho_other_agents::ambient::Ambient;
+use rho_other_agents::kiro_runtime::{
     auth::{self, KiroStatus, SignIn, LOGIN_ARGS, LOGIN_COMMAND},
     executable::{self, KiroExecutableError},
 };
-use crate::session_environment::Ambient;
-use crate::tui::DefaultTerminal;
 
 use super::{
     external_login::{

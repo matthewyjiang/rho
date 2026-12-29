@@ -2,12 +2,13 @@
 //! posts, and web access.
 
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::ChannelId;
 use rho_protocol::{BotChannel, BotChannelWorkApprovalParams, BotFace, BotLevel, BotWorkApproval};
 use serde_json::{json, Value};
 
 use super::super::{
     test_support::{Fake, CHANNEL, JOHN, OTHER},
-    BotRegistry, Bots, ChannelId, Part, Refused,
+    BotRegistry, Bots, Part, Refused,
 };
 
 #[derive(Clone, Copy, Debug)]

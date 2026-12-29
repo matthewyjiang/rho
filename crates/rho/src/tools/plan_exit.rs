@@ -12,7 +12,7 @@ use rho_sdk::{
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PlanExitDecision {

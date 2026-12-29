@@ -1,6 +1,6 @@
 use rho_protocol::display::{ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolHeader};
 
-use crate::subagent::RunState;
+use rho_other_agents::subagent::RunState;
 
 use super::{format::draft_card, ToolView};
 

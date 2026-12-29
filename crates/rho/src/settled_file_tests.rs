@@ -12,7 +12,7 @@ use super::{
     clock, is_being_saved, last_change, read, read_client, replace, Times, PATIENCE, QUIET,
     QUIET_WITHOUT_MODE, STEP,
 };
-use crate::config_writer::Replacement;
+use rho_atomic_file::Replacement;
 
 const SUPERVISED: &str =
     "[model]\nprovider = \"xai\"\n\n[behavior]\npermission_mode = \"supervised\"\n";

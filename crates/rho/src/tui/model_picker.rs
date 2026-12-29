@@ -1,7 +1,6 @@
 use super::{PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints, RuntimeModelView, UiPicker};
-use crate::claude_runtime::models as claude_models;
-use crate::config::CLAUDE_CLI_RUNTIME_KEY;
 use crate::keybindings::Keybindings;
+use rho_other_agents::claude_runtime::models::{self as claude_models, CLAUDE_CLI_RUNTIME_KEY};
 use rho_providers::model::{catalog, favorites};
 
 /// Which models a conversation or internal-agent picker lists.
@@ -719,7 +718,8 @@ fn catalog_picker(
             };
             // A model of a preview runtime says so (Devin's).
             let preview =
-                crate::agent::AgentRuntime::of_model_provider(&entry.provider).is_preview();
+                rho_other_agents::agent_runtime::AgentRuntime::of_model_provider(&entry.provider)
+                    .is_preview();
             let parts = [
                 pinned.then_some("pinned"),
                 selected.then_some(selected_badge),

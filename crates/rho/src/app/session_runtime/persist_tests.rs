@@ -23,7 +23,6 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    permission::PermissionMode,
     session::{
         settled_turn::TurnEnd,
         tree::{MessageKey, SessionTree},
@@ -33,6 +32,7 @@ use crate::{
         todo::restated_for_tests,
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TRIPWIRE: Duration = Duration::from_secs(30);

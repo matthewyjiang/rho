@@ -9,10 +9,6 @@ pub(crate) mod code_mode;
 mod coding;
 pub(crate) mod mcp;
 pub(crate) mod message_channel;
-pub(crate) mod notification_format;
-#[cfg(test)]
-#[path = "notification_format_tests.rs"]
-mod notification_format_tests;
 pub(crate) mod openapi;
 #[cfg(test)]
 #[path = "output_contract_tests.rs"]

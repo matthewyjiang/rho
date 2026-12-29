@@ -6,11 +6,8 @@
 //! saved before the header kept them reads them back from its saved system
 //! prompt.
 
-use crate::{
-    agent::{AgentDefinition, PromptPolicy},
-    prompt::agent_instructions,
-    session::SavedAgent,
-};
+use crate::{agent::AgentDefinition, prompt::agent_instructions, session::SavedAgent};
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::subagent_messaging::CHILD_COMMUNICATION_CONTRACT;
 

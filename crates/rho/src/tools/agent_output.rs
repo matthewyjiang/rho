@@ -1,14 +1,12 @@
 use rho_tools::tool::truncate;
 
 use {
-    super::{
-        agent::{SubagentNotification, SubagentSnapshot},
-        notification_format::{bounded_notification, Excerpt, RESULT_EXCERPT_BYTES},
-    },
+    super::agent::{SubagentNotification, SubagentSnapshot},
     crate::{
-        subagent::{self, RunState},
+        notification_format::{bounded_notification, Excerpt, RESULT_EXCERPT_BYTES},
         worktree::Hook,
     },
+    rho_other_agents::subagent::{self, RunState},
 };
 
 const DETAIL_BYTES: usize = 160;
@@ -312,7 +310,7 @@ fn completion_summary(snapshot: &SubagentSnapshot) -> Vec<String> {
 /// The agent list stays model-free on purpose: which model an agent runs on can
 /// change after that list is written. A run reports its own model instead, where
 /// the answer is settled and cannot go stale.
-fn run_model_line(status: &crate::subagent::RunStatus) -> Option<String> {
+fn run_model_line(status: &rho_other_agents::subagent::RunStatus) -> Option<String> {
     Some(format!(
         "model: {}",
         crate::model_identity::PromptModel::from_run_status(status)?.describe()
@@ -320,10 +318,11 @@ fn run_model_line(status: &crate::subagent::RunStatus) -> Option<String> {
 }
 
 fn push_cli_metadata(lines: &mut Vec<String>, snapshot: &SubagentSnapshot) {
-    use crate::{
-        agent::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
+    use crate::session::SessionPersistence;
+    use rho_other_agents::{
+        agent_runtime::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
         claude_runtime::session::CLAUDE_LABEL, devin_runtime::DEVIN_LABEL,
-        kiro_runtime::KIRO_LABEL, session::SessionPersistence, subagent::RecordedRuntime,
+        kiro_runtime::KIRO_LABEL, subagent::RecordedRuntime,
     };
 
     let label = match snapshot.status.runtime {

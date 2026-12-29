@@ -8,10 +8,8 @@ use std::{io, path::Path};
 use toml_edit::{Item, TableLike};
 
 use super::{rendered, same_value, ConfigDocument};
-use crate::{
-    config_writer::{ReplaceError, Replacement},
-    settled_file,
-};
+use crate::settled_file;
+use rho_atomic_file::{ReplaceError, Replacement};
 
 /// Why a change was not saved.
 #[derive(Debug, thiserror::Error)]

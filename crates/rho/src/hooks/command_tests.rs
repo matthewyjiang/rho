@@ -121,7 +121,7 @@ async fn a_timed_out_handler_takes_its_descendants_with_it() {
 
     // The group kill is asynchronous; bound the wait with the tripwire.
     tokio::time::timeout(TRIPWIRE, async {
-        while crate::process_tree::process_is_running(pid) {
+        while rho_tui_pty::process_is_running(pid) {
             // timing-ok: poll interval inside the tripwire timeout
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -159,7 +159,7 @@ async fn a_missing_program_reports_a_spawn_failure() {
     let home = TempDir::new().unwrap();
     let mut hook = hook_running("true", "10s", &[], &home);
     hook.executable = home.path().join("gone");
-    hook.command = vec![crate::paths::display(&hook.executable)];
+    hook.command = vec![rho_other_agents::paths::display(&hook.executable)];
 
     let error = run(&hook, "{}").await.unwrap_err();
 
@@ -180,7 +180,10 @@ async fn output_larger_than_the_bound_is_captured_up_to_the_bound_and_flagged() 
 
     assert!(output.truncated);
     assert!(output.stdout.len() <= crate::hooks::protocol::MAX_DECISION_BYTES + 1);
-    assert!(output.stderr.len() <= crate::cli_runtime::MAX_STDERR_BYTES + rho_sdk::ELLIPSIS.len());
+    assert!(
+        output.stderr.len()
+            <= rho_other_agents::cli_runtime::MAX_STDERR_BYTES + rho_sdk::ELLIPSIS.len()
+    );
     assert!(output.stderr.starts_with(rho_sdk::ELLIPSIS));
 }
 
@@ -247,7 +250,7 @@ async fn a_running_handler_sees_only_its_clients_base_set_and_allowlist() {
     let home = TempDir::new().unwrap();
     let mut hook = hook_running("true", "10s", &["MY_HOOK_TOKEN"], &home);
     hook.executable = which::which("env").expect("the test machine has `env`");
-    hook.command = vec![crate::paths::display(&hook.executable)];
+    hook.command = vec![rho_other_agents::paths::display(&hook.executable)];
     let client = Ambient::client(&[
         ("PATH", "/usr/bin:/bin"),
         ("MY_HOOK_TOKEN", "token"),

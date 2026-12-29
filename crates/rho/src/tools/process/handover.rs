@@ -11,12 +11,12 @@ use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
 use super::{
-    platform::ProcessTree,
     record::{Record, SharedRecord},
     supervisor::{push, supervise, WholeCharacters},
     types::{KeepWarm, State, Stream},
     ProcessManager, ProcessRole,
 };
+use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 
 /// How long a shell call waits for its command. Prompt caches live 5 minutes
 /// at the least, counted from the last request, so the model's own time must

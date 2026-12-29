@@ -10,6 +10,7 @@ use {
         config::{AuthOrigin, ProviderConfigs},
         model_aliases::ModelAliases,
     },
+    rho_other_agents::claude_runtime::models::claude_effort,
     rho_providers::{
         model::{models_dev, ReasoningCapabilities, ReasoningLevelSet, ReasoningRequestSource},
         reasoning::ReasoningLevel,
@@ -204,10 +205,10 @@ impl InternalAgentModelConfig {
                 rho_providers::provider::model_reference(&selection.provider, &selection.model)
             }
             InternalAgentTarget::ClaudeCli { model } => rho_providers::provider::model_reference(
-                crate::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
-                model
-                    .as_deref()
-                    .unwrap_or(crate::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE),
+                rho_other_agents::claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
+                model.as_deref().unwrap_or(
+                    rho_other_agents::claude_runtime::models::CLAUDE_DEFAULT_MODEL_BADGE,
+                ),
             ),
         }
     }
@@ -236,19 +237,6 @@ impl InternalAgentModelConfig {
         (target.model == selection.model
             && target.provider.as_deref().unwrap_or(&selection.provider) == selection.provider)
             .then_some(name)
-    }
-}
-
-/// Claude effort for a Rho `reasoning:` level. Claude accepts `low`,
-/// `medium`, `high`, `xhigh`, and `max`; `off` and `minimal` have none.
-pub(crate) fn claude_effort(level: ReasoningLevel) -> Option<&'static str> {
-    match level {
-        ReasoningLevel::Off | ReasoningLevel::Minimal => None,
-        ReasoningLevel::Low => Some("low"),
-        ReasoningLevel::Medium => Some("medium"),
-        ReasoningLevel::High => Some("high"),
-        ReasoningLevel::Xhigh => Some("xhigh"),
-        ReasoningLevel::Max => Some("max"),
     }
 }
 
