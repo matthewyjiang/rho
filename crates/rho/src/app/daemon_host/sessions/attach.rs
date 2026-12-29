@@ -16,6 +16,7 @@ use super::{
     turn::TurnTask,
     LoadedSession, ResumeFrom, Sessions,
 };
+use crate::app::pull_requests::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events, resuming after its cursor
@@ -94,6 +95,7 @@ impl Sessions {
                 },
             )
             .await?;
+        self.pull_request_service().opened(&session.id, unix_ms());
         if let Some(prompt) = prompt {
             host_prompt::apply_when_free(&session, prompt, self.stopping.clone());
         }

@@ -15,7 +15,7 @@ use crate::app::{
         wire::session_to_wire,
     },
     mesh::children::RemoteChildren,
-    pull_requests::{LinkOrigin, ScriptedForge},
+    pull_requests::{unix_ms, LinkOrigin, ScriptedForge},
 };
 
 /// When each test's requests and polls start, in unix milliseconds.
@@ -383,6 +383,84 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     );
     let view = sessions.pull_requests.service().view(&session.id, NOW);
     assert_eq!(view.linked, []);
+}
+
+// Covers: a pull request on an adapter's host, unchanged for a day and read
+// 10 minutes ago, waits for its hour, but is read at once when a client
+// attaches to its session or observes it, and when its session watches it.
+// Owner: daemon session pull requests.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_look_at_a_session_reads_its_unchanged_pull_requests_at_once() {
+    /// Bounds the wait for a read. Shorter than the poll loop's period, so a
+    /// read that waits for it fails.
+    const TRIPWIRE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (adapter, runs) = (root.path().join("adapter"), root.path().join("runs"));
+    let script = r#"#!/bin/sh
+number=$(sed 's/.*"number":\([0-9]*\).*/\1/')
+for verb; do :; done
+if [ $verb = describe ]; then echo '{"protocol":1,"name":"Fake"}'; exit; fi
+echo $number >> RUNS
+echo '{"repo":{"owner":"acme","name":"widgets"},"number":'$number',"title":"Widgets","url":"https://git.example.com/acme/widgets/pulls/'$number'","state":"open","updated_at":"2020-01-01T00:00:00Z"}'
+"#;
+    let script = script.replace("RUNS", runs.to_str().unwrap());
+    crate::executable::write_program(&adapter, &script);
+    let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
+    std::fs::write(home.path().join("config.toml"), entry).unwrap();
+    let sessions = daemon_sessions(&home, &ScriptedForge::new());
+    let service = sessions.pull_requests.service();
+    let read = || {
+        let runs = std::fs::read_to_string(&runs).unwrap();
+        let mut runs: Vec<u32> = runs.lines().map(|run| run.parse().unwrap()).collect();
+        runs.sort_unstable();
+        runs
+    };
+    let now = unix_ms();
+    let before = now - 10 * 60_000;
+    let url = |number: u32| format!("https://git.example.com/acme/widgets/pulls/{number}");
+    let mut opened = Vec::new();
+    for number in 1..=3 {
+        let session = load(&sessions, &root, Load::Saved).await;
+        let inbox = sessions.pull_requests.inbox(&session.id, root.path());
+        let url = url(number);
+        let link = inbox.link(&url, LinkOrigin::User, before);
+        link.await.unwrap();
+        opened.push((session_to_wire(session.id.clone()), inbox));
+    }
+    service.tick(before).await;
+    service.tick(now).await;
+    assert_eq!(read(), [1, 2, 3], "none again after 10 minutes");
+
+    let look = async {
+        let attach = wire::SessionAttachParams {
+            session: opened[0].0.clone(),
+            environment: Default::default(),
+            setup: Default::default(),
+            after: None,
+        };
+        let _attached = Box::pin(sessions.attach(attach.into())).await.unwrap();
+        let observe = wire::SessionObserveParams {
+            session: opened[1].0.clone(),
+            after: None,
+        };
+        let _observed = sessions.observe(observe.into()).await.unwrap();
+        loop {
+            let changed = service.changes();
+            if read() == [1, 1, 2, 2, 3] {
+                break;
+            }
+            changed.await;
+        }
+    };
+    tokio::select! {
+        looked = tokio::time::timeout(TRIPWIRE, look) => looked.expect("both are read again"),
+        () = service.run(std::future::pending()) => unreachable!("it runs until stopped"),
+    }
+
+    opened[2].1.watch(&url(3), now).await.unwrap();
+    assert_eq!(read(), [1, 1, 2, 2, 3, 3], "the watch reads its own");
 }
 
 // Covers: a list still looking at its sessions' folders when the daemon
