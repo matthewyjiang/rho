@@ -480,6 +480,13 @@ impl<W: AsyncWrite + Unpin> MessageWriter<W> {
         Ok(())
     }
 
+    /// Fails once the peer is gone. It writes nothing, so a peer that only
+    /// stopped sending passes, and reads nothing of it.
+    pub(crate) async fn check_peer(&mut self) -> Result<(), FrameError> {
+        self.inner.write(&[]).await.map(drop)?;
+        Ok(())
+    }
+
     /// Ends the stream, so the peer reads end of stream once it has every
     /// message written before.
     pub(crate) async fn shutdown(&mut self) -> std::io::Result<()> {
