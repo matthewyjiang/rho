@@ -12,7 +12,6 @@
 //! run when a session plans its sources, so one bad source fails alone.
 
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
