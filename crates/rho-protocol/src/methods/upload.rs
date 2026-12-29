@@ -93,6 +93,7 @@ impl UploadBeginParams {
 /// NEXT_MAJOR(rho-protocol): move name onto UploadFile and remove the separate named manifest and marker.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct NamedUploadFile {
     pub bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,15 +102,32 @@ pub struct NamedUploadFile {
     pub name: Option<String>,
 }
 
+impl NamedUploadFile {
+    /// Describe a file without suggesting a name or extension.
+    pub fn new(bytes: u64) -> Self {
+        Self {
+            bytes,
+            extension: None,
+            name: None,
+        }
+    }
+}
+
 /// The same begin request with optional names for capable daemons.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct NamedUploadBeginParams {
     pub session: SessionId,
     pub files: Vec<NamedUploadFile>,
 }
 
 impl NamedUploadBeginParams {
+    /// Begin an upload in the order the files were selected.
+    pub fn new(session: SessionId, files: Vec<NamedUploadFile>) -> Self {
+        Self { session, files }
+    }
+
     pub fn total_bytes(&self) -> Result<u64, UploadLimit> {
         validate_manifest(
             &self.session,
@@ -120,6 +138,7 @@ impl NamedUploadBeginParams {
 }
 
 /// Use this marker instead of [`super::UploadBegin`] when supplying names.
+#[non_exhaustive]
 pub struct NamedUploadBegin;
 impl super::Method for NamedUploadBegin {
     const NAME: &'static str = HOST_UPLOAD_BEGIN;

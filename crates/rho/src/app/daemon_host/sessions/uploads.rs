@@ -391,29 +391,6 @@ impl UploadService for Service {
             .transpose()
     }
 
-    async fn begin(
-        &self,
-        caller: Caller,
-        params: rho_protocol::UploadBeginParams,
-    ) -> Result<UploadBeginResponse, RpcError> {
-        self.begin_named(
-            caller,
-            NamedUploadBeginParams {
-                session: params.session,
-                files: params
-                    .files
-                    .into_iter()
-                    .map(|file| rho_protocol::methods::NamedUploadFile {
-                        bytes: file.bytes,
-                        extension: file.extension,
-                        name: None,
-                    })
-                    .collect(),
-            },
-        )
-        .await
-    }
-
     async fn begin_named(
         &self,
         caller: Caller,

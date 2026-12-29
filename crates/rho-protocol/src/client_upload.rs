@@ -139,25 +139,19 @@ impl Client {
             return Err(UploadError::Unsupported);
         }
         let names = self.daemon_features().contains(&DaemonFeature::UploadNames);
-        let manifest = NamedUploadBeginParams {
-            session,
-            files: sources
-                .iter()
-                .map(|source| {
-                    let UploadFile { bytes, extension } = source.descriptor();
-                    let name = if names {
-                        source.name().filter(|n| n.len() <= 255).map(str::to_owned)
-                    } else {
-                        None
-                    };
-                    NamedUploadFile {
-                        bytes,
-                        extension,
-                        name,
-                    }
-                })
-                .collect(),
-        };
+        let files = sources
+            .iter()
+            .map(|source| {
+                let UploadFile { bytes, extension } = source.descriptor();
+                let mut file = NamedUploadFile::new(bytes);
+                file.extension = extension;
+                if names {
+                    file.name = source.name().filter(|n| n.len() <= 255).map(str::to_owned);
+                }
+                file
+            })
+            .collect();
+        let manifest = NamedUploadBeginParams::new(session, files);
         manifest.total_bytes()?;
         let mut abort = Arc::new(AbortOnDrop {
             writes: self.writes.downgrade(),

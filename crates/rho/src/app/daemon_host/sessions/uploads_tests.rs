@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, fs, future::pending, path::Path, time::Duration
 use pretty_assertions::assert_eq;
 use rho_protocol::{
     self as wire,
-    methods::{UploadAbort, UploadBegin, UploadFinish, UploadWrite},
+    methods::{NamedUploadFile, UploadAbort, UploadBegin, UploadFinish, UploadWrite},
     BuildId, Client, ClientHello, ClientInfo, DaemonFeature, DaemonInfo, HostService, RestartCost,
     UploadBeginParams, UploadChunk, UploadDigest, UploadError, UploadFile, UploadSource,
 };
@@ -347,7 +347,13 @@ async fn eviction_wins_before_publication() {
     let caller = Caller::new(ConnectionId::new(1), client_info());
     let service = Service(Arc::downgrade(&sessions));
     let upload = service
-        .begin(caller.clone(), manifest(&session, 0))
+        .begin_named(
+            caller.clone(),
+            NamedUploadBeginParams::new(
+                session_to_wire(session.id.clone()),
+                vec![NamedUploadFile::new(0)],
+            ),
+        )
         .await
         .unwrap()
         .upload;
@@ -451,7 +457,13 @@ async fn cancellation_and_commit_have_exactly_one_winner() {
     let service = Service(Arc::downgrade(&sessions));
     for cancel_first in [true, false] {
         let upload = service
-            .begin(caller.clone(), manifest(&session, 0))
+            .begin_named(
+                caller.clone(),
+                NamedUploadBeginParams::new(
+                    session_to_wire(session.id.clone()),
+                    vec![NamedUploadFile::new(0)],
+                ),
+            )
             .await
             .unwrap()
             .upload;
