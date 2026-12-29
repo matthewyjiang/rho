@@ -67,6 +67,11 @@
   ],
   "forbidden_source_patterns": [
     {
+      "roots": ["crates/rho/src/app/workflow_cli/ops.rs"],
+      "sequences": [["workspace_identity"], ["workflow", "::", "program_digest"], ["manifest", "consent"], ["NeedsRecovery"]],
+      "reason": "stored workflows check workspace, digest and consent; the driver decides uncertain recovery"
+    },
+    {
       "roots": ["crates/rho/src/workflow/freeze.rs", "crates/rho/src/workflow/service.rs"],
       "sequences": [["app"], ["workflow_cli"], ["config"], ["Config"], ["agent_binding"], ["PlanHost"], ["process"], ["Command"], ["run_supervised_planner"]],
       "reason": "workflow freeze and inspection consume resolved data; only the host configures, binds agents and launches processes"
