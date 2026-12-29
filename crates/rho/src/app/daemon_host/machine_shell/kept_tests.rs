@@ -32,10 +32,7 @@ async fn only_the_current_attachment_controls_the_detached_deadline() {
     let registry = Registry::default();
     let entry = shell();
     let owner = entry.device.clone();
-    let params = HostShellAttachParams {
-        id: entry.id.clone(),
-        offset: 0,
-    };
+    let params = HostShellAttachParams::new(entry.id.clone(), /*offset*/ 0);
     registry.lock().push(entry);
 
     let rotated = Arc::new(Device {
@@ -93,10 +90,7 @@ async fn replay_reports_the_first_byte_still_available() {
     let entry = shell();
     let history = entry.history.clone();
     let owner = entry.device.clone();
-    let mut params = HostShellAttachParams {
-        id: entry.id.clone(),
-        offset: 0,
-    };
+    let mut params = HostShellAttachParams::new(entry.id.clone(), /*offset*/ 0);
     registry.lock().push(entry);
     let first = caller_on(1);
     let stream = registry
@@ -174,10 +168,7 @@ async fn an_unreadable_store_is_not_revocation() {
         crate::app::http_guard::sha256_hex(tokens.secret_hash("phone").unwrap());
     let owners = [entry.device.clone()];
     let history = entry.history.clone();
-    let params = HostShellAttachParams {
-        id: entry.id.clone(),
-        offset: 0,
-    };
+    let params = HostShellAttachParams::new(entry.id.clone(), /*offset*/ 0);
     registry.lock().push(entry);
     let caller = caller_on(1);
     let old = registry

@@ -244,59 +244,129 @@ impl HostShellForegroundResponse {
     }
 }
 
-#[cfg(test)]
-#[path = "shell_tests.rs"]
-mod tests;
-
 /// Byte positions in a kept shell are absolute, including on a new stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct KeptShell {
     /// Enabled private modes at `first` when attachment misses a prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Vec<u16>>,
     pub id: String,
+    /// Absolute offset of the oldest retained output byte, or `next` if empty.
     pub first: u64,
+    /// Absolute offset just past the output produced so far.
     pub next: u64,
     pub columns: u16,
     pub rows: u16,
 }
 
+impl KeptShell {
+    pub fn new(id: String, first: u64, next: u64, columns: u16, rows: u16) -> Self {
+        Self {
+            id,
+            first,
+            next,
+            columns,
+            rows,
+            modes: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct ListedShell {
     #[serde(flatten)]
     pub shell: KeptShell,
     pub cwd: HostPath,
     /// Unix seconds.
     pub opened_at: u64,
+    /// Whether a stream currently owns the shell. Attaching replaces that stream.
     pub attached: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// Unix seconds when detached retention ends, absent while attached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// Final stream status if the shell has ended but output remains available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<super::HostStreamEnd>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct HostShellListParams {}
+impl ListedShell {
+    pub fn new(shell: KeptShell, cwd: HostPath, opened_at: u64, attached: bool) -> Self {
+        Self {
+            shell,
+            cwd,
+            opened_at,
+            attached,
+            program: None,
+            expires_at: None,
+            end: None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct HostShellListParams {}
+
+impl HostShellListParams {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HostShellListResponse {
     pub shells: Vec<ListedShell>,
 }
 
+impl HostShellListResponse {
+    pub fn new(shells: Vec<ListedShell>) -> Self {
+        Self { shells }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HostShellAttachParams {
     pub id: String,
+    /// Absolute offset of the next byte wanted. Replay starts at `first` if older.
     pub offset: u64,
+}
+
+impl HostShellAttachParams {
+    pub fn new(id: String, offset: u64) -> Self {
+        Self { id, offset }
+    }
 }
 
 pub type HostShellAttachResponse = HostShellOpenResponse;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HostShellEndParams {
     pub id: String,
 }
 
+impl HostShellEndParams {
+    pub fn new(id: String) -> Self {
+        Self { id }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
 pub struct HostShellEndResponse {}
+
+impl HostShellEndResponse {
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

@@ -126,7 +126,7 @@ impl ShellService for Machine {
         self.shells()
             .kept
             .end(&self.device(&caller).await?, &params.id);
-        Ok(rho_protocol::HostShellEndResponse::default())
+        Ok(rho_protocol::HostShellEndResponse::new())
     }
 
     fn input(

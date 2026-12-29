@@ -160,16 +160,11 @@ impl Shell {
             .handle
             .as_ref()
             .map_or((self.columns, self.rows), Handle::requested);
-        KeptShell {
-            id: self.id.clone(),
-            first: tail.first(),
-            modes: offset
-                .filter(|&at| at < tail.first())
-                .map(|_| tail.modes.enabled()),
-            next: tail.next,
-            columns,
-            rows,
-        }
+        let mut window = KeptShell::new(self.id.clone(), tail.first(), tail.next, columns, rows);
+        window.modes = offset
+            .filter(|&at| at < window.first)
+            .map(|_| tail.modes.enabled());
+        window
     }
 
     fn detach(&mut self) {
@@ -473,20 +468,17 @@ impl Registry {
             .iter()
             .filter(|s| &s.device == device && !s.expired())
             .map(|s| {
-                (
-                    s.handle.clone(),
-                    ListedShell {
-                        shell: s.window(None),
-                        cwd: s.cwd.clone(),
-                        opened_at: s.opened_at,
-                        attached: s.attached.is_some(),
-                        program: None,
-                        expires_at: s.expires.map(|deadline| {
-                            now() + deadline.saturating_duration_since(Instant::now()).as_secs()
-                        }),
-                        end: s.history.lock().end.clone(),
-                    },
-                )
+                let mut shell = ListedShell::new(
+                    s.window(None),
+                    s.cwd.clone(),
+                    s.opened_at,
+                    s.attached.is_some(),
+                );
+                shell.expires_at = s.expires.map(|deadline| {
+                    now() + deadline.saturating_duration_since(Instant::now()).as_secs()
+                });
+                shell.end = s.history.lock().end.clone();
+                (s.handle.clone(), shell)
             })
             .collect::<Vec<_>>();
         let shells = shells
@@ -496,7 +488,7 @@ impl Registry {
                 shell
             })
             .collect();
-        HostShellListResponse { shells }
+        HostShellListResponse::new(shells)
     }
 
     pub(super) fn end(&self, device: &Arc<Device>, id: &str) {
