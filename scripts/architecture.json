@@ -236,6 +236,14 @@
       "reason": "forge commands also run without the daemon; use crate::user_login for login discovery"
     },
     {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [
+        ["tools", "::"], ["::", "tools"], ["tools", "as"],
+        ["display_transcript"], ["NotificationRow"], ["notification_info"], ["NotificationUrgency"]
+      ],
+      "reason": "pull request news supplies cards and events; the turn boundary builds transcript rows and assigns urgency"
+    },
+    {
       "roots": ["crates/rho/src/terminal_input*"],
       "sequences": [
         ["tui", "::"],

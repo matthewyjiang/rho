@@ -1,10 +1,10 @@
 //! News on watched pull requests as the model reads it ([`prompt`]) and as
-//! clients show it ([`News::row`]).
+//! clients show it ([`News::notification`]).
 
 use rho_protocol::{
     display::{
-        NotificationCard, NotificationDelivery, NotificationItem, NotificationOutcome,
-        NotificationPreview, NotificationSubject, NotificationTone, NotificationVisibility,
+        NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+        NotificationSubject, NotificationTone, NotificationVisibility,
     },
     PullRequestId,
 };
@@ -15,14 +15,7 @@ use super::{
     state::{Change, CheckRef, CheckTally, End, Failure, Gate, News, Remark, Reviewed},
     watch::{COMMENT_WAKE_LIMIT, READ_FAILURE_LIMIT},
 };
-use crate::{
-    display_transcript::NotificationRow, notification_info::notification_item,
-    tools::notification_format::join_budgeted_sections,
-};
-
-/// The most one wake's text may take: the budget process and subagent
-/// notifications have (`tools/process/notify.rs`, `tools/agent_output.rs`).
-pub(crate) const MODEL_NOTIFICATION_BYTES: usize = 16 * 1024;
+use crate::notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES};
 
 /// Items one change lists before `and N more`, and characters of a comment
 /// it quotes: t3's `LISTED_ITEMS` and `SNIPPET_LENGTH`
@@ -104,44 +97,47 @@ fn section(news: &News, may_watch: bool) -> String {
     lines.join("\n")
 }
 
+type NewsEvent = (NotificationOutcome, NotificationTone, String);
+
 impl News {
     /// Transcript card for this news: what happened and which pull request
     /// up front, the head beneath, the same lines the model reads as the
     /// body. The tone is that of its most pressing item. Typed with one item
     /// per change, in the body's order: new commits, each change, the end,
     /// each in its own tone.
-    pub(crate) fn row(&self) -> NotificationRow {
+    pub(in crate::app) fn notification(
+        &self,
+    ) -> (NotificationCard, NotificationSubject, Vec<NewsEvent>) {
         let subject = NotificationSubject::PullRequest {
             id: PullRequestId::from(&self.pr),
             url: self.url.clone(),
         };
-        let item = |outcome, text: String| {
-            notification_item(outcome, tone(outcome), subject.clone(), text)
-        };
         let commit = on_head(self);
         let pushed = self
             .pushed
-            .then(|| item(NotificationOutcome::NewCommits, new_commits(self)));
-        let changes = self.changes.iter().map(|change| {
-            let (outcome, text) = change_item(change, &commit);
-            item(outcome, text)
-        });
-        let end = self.end.as_ref().map(|end| {
-            let (outcome, text) = end_item(end);
-            item(outcome, text)
-        });
-        let items: Vec<_> = pushed.into_iter().chain(changes).chain(end).collect();
-        NotificationRow::typed(self.card(&items), subject, items)
+            .then(|| (NotificationOutcome::NewCommits, new_commits(self)));
+        let changes = self
+            .changes
+            .iter()
+            .map(|change| change_item(change, &commit));
+        let end = self.end.as_ref().map(end_item);
+        let events: Vec<_> = pushed
+            .into_iter()
+            .chain(changes)
+            .chain(end)
+            .map(|(outcome, text)| (outcome, tone(outcome), text))
+            .collect();
+        (self.card(&events), subject, events)
     }
 
-    /// The card, toned as the most pressing of `items`.
-    fn card(&self, items: &[NotificationItem]) -> NotificationCard {
+    /// The card, toned as the most pressing of `events`.
+    fn card(&self, events: &[NewsEvent]) -> NotificationCard {
         let label = self.pr.to_string();
         let mut outcomes: Vec<&str> = self.changes.iter().map(change_summary).collect();
         outcomes.extend(self.end.as_ref().map(end_summary));
-        let tone = items
+        let tone = events
             .iter()
-            .map(|item| item.tone)
+            .map(|(_, tone, _)| *tone)
             .max_by_key(|tone| pressing(*tone))
             .unwrap_or(NotificationTone::Neutral);
         let mut body = change_lines(self);

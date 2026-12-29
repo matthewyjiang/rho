@@ -31,8 +31,8 @@ use crate::{
         self_questions::QuestionId,
     },
     control_chars::{escape_controls, LineBreaks},
+    notification_format::MODEL_NOTIFICATION_BYTES,
     paths::is_within,
-    tools::notification_format::MODEL_NOTIFICATION_BYTES,
     worktree::is_whole_project,
 };
 use rho_other_agents::{paths::home_dir, permission::PermissionMode};

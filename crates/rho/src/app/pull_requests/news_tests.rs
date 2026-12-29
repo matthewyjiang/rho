@@ -1,11 +1,9 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::display::{NotificationOutcome, NotificationTone, NotificationUrgency};
 
 use super::{omitted, prompt, section, snippet, MODEL_NOTIFICATION_BYTES};
 use crate::app::pull_requests::{
     model::{PrId, RepoId},
     state::{Change, CheckRef, End, Failure, Gate, News, Remark},
-    watch::READ_FAILURE_LIMIT,
 };
 
 fn news(number: u32, changes: Vec<Change>, end: Option<End>) -> News {
@@ -71,226 +69,94 @@ fn others_hear_no_internal_comment_nor_what_the_forge_said() {
     assert!(!told.contains("bad token"), "{told}");
 }
 
-// Covers: a card's color and urgency say the most pressing thing that
-// happened, and it holds one item per thing, in the body's order: new
-// commits, each change, the end, each as urgent and in the tone it has on its
-// own. A miss files failing checks among routine cards, hides a merge behind
-// the comments that came with it, draws routine new commits as urgent as the
-// failing checks beside them, or colors comments as the watch stop beside
-// them.
-// Owner: news rendering.
-#[test]
-fn a_cards_tone_and_urgency_are_its_most_pressing_outcome() {
-    use NotificationOutcome as Outcome;
-    use NotificationTone as Tone;
-    use NotificationUrgency as Urgency;
-    let remarks = || Change::Remarks {
-        remarks: vec![remark("looks good")],
-    };
-    let merged = End::Merged {
-        by: Some("bob".into()),
-        commit: None,
-        base: "main".into(),
-    };
-    let cases = [
-        (
-            "checks failed",
-            news(
-                12,
-                vec![Change::ChecksFailed {
-                    failed: vec![failed("ci")],
-                }],
-                None,
-            ),
-        ),
-        (
-            "checks passed",
-            news(
-                12,
-                vec![Change::ChecksPassed {
-                    count: 3,
-                    gate: Gate::All,
-                }],
-                None,
-            ),
-        ),
-        (
-            "owed checks finished, one failing",
-            news(
-                12,
-                vec![Change::ChecksFinished {
-                    passed: 2,
-                    failing: vec![failed("lint")],
-                }],
-                None,
-            ),
-        ),
-        ("remarks", news(12, vec![remarks()], None)),
-        (
-            "remarks with a conflict",
-            news(12, vec![remarks(), Change::Conflicting], None),
-        ),
-        ("merged", news(12, vec![], Some(merged.clone()))),
-        (
-            "merged with remarks",
-            news(12, vec![remarks()], Some(merged)),
-        ),
-        ("closed", news(12, vec![], Some(End::Closed))),
-        (
-            "comment loop",
-            news(12, vec![remarks()], Some(End::CommentLoop)),
-        ),
-        (
-            "unreadable",
-            news(12, vec![], Some(End::Unreadable("Not Found".into()))),
-        ),
-        (
-            "pushed",
-            News {
-                pushed: true,
-                ..news(12, vec![], None)
-            },
-        ),
-        (
-            "pushed with checks failed",
-            News {
-                pushed: true,
-                ..news(
+impl News {
+    pub(in crate::app) fn notification_cases() -> Vec<(&'static str, News)> {
+        let remarks = || Change::Remarks {
+            remarks: vec![remark("looks good")],
+        };
+        let merged = End::Merged {
+            by: Some("bob".into()),
+            commit: None,
+            base: "main".into(),
+        };
+        vec![
+            (
+                "checks failed",
+                news(
                     12,
                     vec![Change::ChecksFailed {
                         failed: vec![failed("ci")],
                     }],
                     None,
-                )
-            },
-        ),
-    ];
-    let read: Vec<_> = cases
-        .iter()
-        .map(|(name, news)| {
-            let row = news.row();
-            let info = row.info.expect("news is typed");
-            let outcomes: Vec<_> = info
-                .items
-                .iter()
-                .map(|item| (item.outcome, item.urgency, item.tone))
-                .collect();
-            (*name, row.card.tone, info.urgency, outcomes)
-        })
-        .collect();
-    assert_eq!(
-        read,
-        vec![
-            (
-                "checks failed",
-                Tone::Error,
-                Urgency::NeedsYou,
-                vec![(Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error)]
+                ),
             ),
             (
                 "checks passed",
-                Tone::Success,
-                Urgency::Notable,
-                vec![(Outcome::ChecksPassed, Urgency::Notable, Tone::Success)]
+                news(
+                    12,
+                    vec![Change::ChecksPassed {
+                        count: 3,
+                        gate: Gate::All,
+                    }],
+                    None,
+                ),
             ),
             (
                 "owed checks finished, one failing",
-                Tone::Error,
-                Urgency::NeedsYou,
-                vec![(Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error)]
+                news(
+                    12,
+                    vec![Change::ChecksFinished {
+                        passed: 2,
+                        failing: vec![failed("lint")],
+                    }],
+                    None,
+                ),
             ),
-            (
-                "remarks",
-                Tone::Accent,
-                Urgency::Notable,
-                vec![(Outcome::NewComments, Urgency::Notable, Tone::Accent)]
-            ),
+            ("remarks", news(12, vec![remarks()], None)),
             (
                 "remarks with a conflict",
-                Tone::Error,
-                Urgency::NeedsYou,
-                vec![
-                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
-                    (Outcome::MergeConflict, Urgency::NeedsYou, Tone::Error)
-                ]
+                news(12, vec![remarks(), Change::Conflicting], None),
             ),
-            (
-                "merged",
-                Tone::Success,
-                Urgency::Notable,
-                vec![(Outcome::Merged, Urgency::Notable, Tone::Success)]
-            ),
+            ("merged", news(12, vec![], Some(merged.clone()))),
             (
                 "merged with remarks",
-                Tone::Accent,
-                Urgency::Notable,
-                vec![
-                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
-                    (Outcome::Merged, Urgency::Notable, Tone::Success)
-                ]
+                news(12, vec![remarks()], Some(merged)),
             ),
-            (
-                "closed",
-                Tone::Warning,
-                Urgency::Notable,
-                vec![(Outcome::Closed, Urgency::Notable, Tone::Warning)]
-            ),
+            ("closed", news(12, vec![], Some(End::Closed))),
             (
                 "comment loop",
-                Tone::Warning,
-                Urgency::Notable,
-                vec![
-                    (Outcome::NewComments, Urgency::Notable, Tone::Accent),
-                    (Outcome::WatchStopped, Urgency::Routine, Tone::Warning)
-                ]
+                news(12, vec![remarks()], Some(End::CommentLoop)),
             ),
             (
                 "unreadable",
-                Tone::Warning,
-                Urgency::NeedsYou,
-                vec![(Outcome::Unreadable, Urgency::NeedsYou, Tone::Warning)]
+                news(12, vec![], Some(End::Unreadable("Not Found".into()))),
             ),
             (
                 "pushed",
-                Tone::Neutral,
-                Urgency::Routine,
-                vec![(Outcome::NewCommits, Urgency::Routine, Tone::Neutral)]
+                News {
+                    pushed: true,
+                    ..news(12, vec![], None)
+                },
             ),
             (
                 "pushed with checks failed",
-                Tone::Error,
-                Urgency::NeedsYou,
-                vec![
-                    (Outcome::NewCommits, Urgency::Routine, Tone::Neutral),
-                    (Outcome::ChecksFailed, Urgency::NeedsYou, Tone::Error),
-                ]
+                News {
+                    pushed: true,
+                    ..news(
+                        12,
+                        vec![Change::ChecksFailed {
+                            failed: vec![failed("ci")],
+                        }],
+                        None,
+                    )
+                },
             ),
         ]
-    );
-}
+    }
 
-// Covers: an unreadable watch's item stays one line when GitHub's refusal
-// runs to several, as a GraphQL error message may. A miss breaks the one
-// line a client shows the item in.
-// Owner: news rendering.
-#[test]
-fn an_unreadable_watchs_item_is_one_line() {
-    let refusal = "Could not resolve to a Repository\n  with the name 'acme/widgets'.";
-    let row = news(12, vec![], Some(End::Unreadable(refusal.into()))).row();
-    let texts: Vec<_> = row
-        .info
-        .expect("news is typed")
-        .items
-        .into_iter()
-        .map(|item| item.text)
-        .collect();
-    assert_eq!(
-        texts,
-        [format!(
-            "Stopped watching after {READ_FAILURE_LIMIT} failed reads: Could not resolve to a \
-             Repository with the name 'acme/widgets'"
-        )]
-    );
+    pub(in crate::app) fn unreadable(refusal: &str) -> News {
+        news(12, vec![], Some(End::Unreadable(refusal.into())))
+    }
 }
 
 // Covers: news that tells a session nothing wakes to use

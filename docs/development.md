@@ -451,6 +451,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `rho-git` is an unpublished dependency of the application alone. It owns Git commands, repository discovery, remote URLs and publication checks. The application decides which programs a checkout may run and manages the lifetime of worktrees.
 - Git (`crates/rho/internal/rho-git`), workspace and worktree code (`workspace*` and `worktree*` in `crates/rho/src`), tests included, must not import `config`. Callers pass it the setting values it needs (`forbidden_source_patterns`).
 - The pull request tools ask the channel which projects it shares on each call. The inbox checks the target against those projects without depending on the bot.
+- Pull request news supplies the card and ordered events. The turn boundary builds the transcript row and uses the shared notification policy for urgency and IDs.
 - Pull request code must not depend on `daemon`. Forge commands also run standalone, so both callers use `user_login` for account and shell discovery. The daemon still owns account locks.
 - `rho-gateways::discord` owns Discord IDs, mentions, transport, replies, history and read positions. The bot decides who may start work, what to send, what fits in a prompt and when to save progress.
 - `forbidden_source_patterns` match sequences of tokens. The scanner returns only identifiers, `::`, `{`, `}`, `;` and `,`, so a sequence that names anything else, such as `<`, `.` or `(`, could never match and is an error.

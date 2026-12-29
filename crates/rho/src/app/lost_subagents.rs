@@ -9,11 +9,9 @@ use rho_sdk::SessionId;
 use rho_tools::tool::truncate;
 
 use crate::{
+    notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
     session::SessionPersistence,
-    tools::{
-        agent::{SubagentNotification, SubagentSnapshot},
-        notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES},
-    },
+    tools::agent::{SubagentNotification, SubagentSnapshot},
 };
 use rho_other_agents::{
     agent_runtime::AgentRuntime,
