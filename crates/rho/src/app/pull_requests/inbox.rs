@@ -22,7 +22,6 @@ use super::{
     target::{self, Named},
     watch,
 };
-use crate::app::bot::ChannelSession;
 
 /// One session's handle on the PR service. Cheap to clone.
 #[derive(Clone)]
@@ -31,9 +30,8 @@ pub(crate) struct PullRequestInbox {
     session: SessionId,
     /// The session's workspace, whose `origin` resolves `#N`.
     cwd: PathBuf,
-    /// Of a session that answers in a channel of the bot, which holds it to
-    /// the projects shared there.
-    channel: Option<ChannelSession>,
+    /// For one restricted call. An empty list grants nothing.
+    projects: Option<Vec<PathBuf>>,
     /// Whether the daemon wakes the session with a watch's news.
     wakes: bool,
 }
@@ -193,7 +191,7 @@ impl PullRequestInbox {
             shared,
             session,
             cwd,
-            channel: None,
+            projects: None,
             wakes: true,
         }
     }
@@ -212,18 +210,12 @@ impl PullRequestInbox {
         self.wakes
     }
 
-    /// It for `channel`, whose people it only tells of pull requests of the
-    /// projects shared there.
-    pub(crate) fn in_channel(self, channel: ChannelSession) -> Self {
+    /// Restrict this call to pull requests of the given projects.
+    pub(crate) fn restricted_to(self, projects: Vec<PathBuf>) -> Self {
         Self {
-            channel: Some(channel),
+            projects: Some(projects),
             ..self
         }
-    }
-
-    /// The channel its session answers in, if it does in one.
-    pub(crate) fn channel(&self) -> Option<&ChannelSession> {
-        self.channel.as_ref()
     }
 
     /// Whether the session watches any pull request, whose news may still
@@ -344,9 +336,8 @@ impl PullRequestInbox {
     /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
     /// minute for each of two calls.
     pub(crate) async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
-        if let Some(channel) = &self.channel {
-            let projects = channel.projects().await;
-            let pr = shared(&self.shared.forges, target, &projects).await?;
+        if let Some(projects) = &self.projects {
+            let pr = shared(&self.shared.forges, target, projects).await?;
             let url = pr.to_string();
             return Ok(Named { pr, url });
         }
@@ -385,17 +376,22 @@ impl PullRequestInbox {
         now: u64,
     ) -> Result<Detailed, PullRequestError> {
         let read = self.shared.read_detail(pr, now).await;
-        read.map_err(|error| match self.channel {
+        read.map_err(|error| match self.projects {
             Some(_) => NotShared::of(&error, pr.clone()).into(),
             None => refusal(error, &pr.repo.host),
         })
+    }
+
+    /// Fail before looking up shared folders, which may be offline.
+    pub(crate) fn check_store(&self) -> Result<(), PullRequestError> {
+        self.shared.store().map(|_| ())
     }
 
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
     pub(crate) async fn watch(&self, target: &str, now: u64) -> Result<Watched, PullRequestError> {
-        self.shared.store()?;
+        self.check_store()?;
         let Named { pr, .. } = self.resolve(target).await?;
         let known = {
             let state = self.shared.state();
@@ -449,7 +445,7 @@ impl PullRequestInbox {
 
     /// Stops watching `target`; it stays linked.
     pub(crate) async fn unwatch(&self, target: &str) -> Result<Unwatched, PullRequestError> {
-        self.shared.store()?;
+        self.check_store()?;
         let Named { pr, .. } = self.resolve(target).await?;
         let was_watched = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {

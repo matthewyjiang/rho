@@ -226,6 +226,11 @@
       "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
     },
     {
+      "roots": ["crates/rho/src/app/pull_requests"],
+      "sequences": [["bot", "::"], ["::", "bot"], ["bot", "as"], ["ChannelSession"]],
+      "reason": "the pull request tools supply the projects shared for each call; the inbox does not know the bot"
+    },
+    {
       "roots": ["crates/rho/src/terminal_input*"],
       "sequences": [
         ["tui", "::"],
