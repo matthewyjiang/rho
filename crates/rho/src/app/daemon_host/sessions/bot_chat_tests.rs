@@ -269,6 +269,7 @@ struct Chatting {
     jobs: Arc<JobRegistry>,
     bot: BotSession,
     model: Arc<Silent>,
+    /// The server and the folders, which go as this is dropped.
     _kept: (Fake, [TempDir; 2]),
 }
 
@@ -349,7 +350,7 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
             jobs,
             bot,
             model,
-            ..
+            _kept,
         } = Chatting::on().await;
         match starts {
             Notice => notify(&session),
