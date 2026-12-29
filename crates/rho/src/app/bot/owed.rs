@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
+    discord::position::{self, Unread},
     ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
-    news::Unread,
     record::{Ask, Channel, Discord, Level},
 };
 use rho_other_agents::permission::PermissionMode;
@@ -32,14 +32,6 @@ pub(super) struct Talk {
     /// The owner wrote in the Rho chat since he last asked here.
     #[serde(default)]
     pub(super) chat_moved: bool,
-}
-
-impl Talk {
-    /// It read `place` up to `message`.
-    pub(super) fn has_read(&mut self, place: ChannelId, message: MessageId) {
-        let read = self.read.entry(place).or_insert(message);
-        *read = message.max(*read);
-    }
 }
 
 /// The @ a turn answers.
@@ -267,7 +259,7 @@ impl Channel {
         };
         let talk = self.talk.as_mut().filter(|talk| talk.session == session);
         if let (true, Some(talk)) = (read, talk) {
-            talk.has_read(ask.thread.unwrap_or(channel), ask.message);
+            position::advance(&mut talk.read, ask.thread.unwrap_or(channel), ask.message);
         }
         self.finish_requests(&ask, !owed && was == TurnWas::Finished, modes);
         if owed || pending && was != TurnWas::Finished {

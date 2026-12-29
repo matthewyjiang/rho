@@ -6,9 +6,9 @@
 
 use rho_protocol::MessageId;
 use rho_sdk::SessionId;
-use serde::{Deserialize, Serialize};
 
 use super::{
+    discord::position::{self, Unread},
     ids::{ChannelId, MessageId as DiscordId},
     service::Bots,
 };
@@ -17,15 +17,6 @@ use crate::app::prompt_content::PromptContext;
 /// What an @ of the owner is told first once he wrote in the Rho chat.
 pub(super) const CHAT_MOVED: &str =
     "[Rho] There is something new in your Rho chat since your owner last asked here.";
-
-/// What a channel's session read since the owner last wrote in the Rho chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Unread {
-    /// The session's message that brought the first of it.
-    from: MessageId,
-    /// How many messages others wrote on Discord.
-    messages: usize,
-}
 
 /// What a turn that answers an @ gives its session.
 pub(crate) struct Brings {
@@ -51,9 +42,8 @@ impl Bots {
         self.change_channel(channel, |channel| {
             let talk = channel.talk.as_mut();
             if let Some(talk) = talk.filter(|talk| talk.session == session.as_str()) {
-                let unread = talk.unread.get_or_insert(Unread { from, messages: 0 });
-                unread.messages += brings.messages;
-                talk.has_read(brings.place, brings.read);
+                Unread::add(&mut talk.unread, from, brings.messages);
+                position::advance(&mut talk.read, brings.place, brings.read);
                 // One that didn't say so leaves it to the next. After one that
                 // did, the session looks the chat up later than this, so finds
                 // what the owner wrote there meanwhile too.

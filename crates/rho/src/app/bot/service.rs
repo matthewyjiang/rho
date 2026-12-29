@@ -15,6 +15,7 @@ use tokio::sync::{watch, Notify};
 use super::{
     discord::{
         api::{Api, ApiError},
+        history::Replay,
         Hosts,
     },
     ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
@@ -266,7 +267,7 @@ pub(super) struct Reading {
     /// read.
     pub(super) heard: Option<Vec<(At, Option<super::handoff::LiveRequest>)>>,
     /// The messages the history had, which the connection may bring too.
-    pub(super) read: HashSet<MessageId>,
+    pub(super) replay: Replay,
 }
 
 /// An account @s the bot, in a channel or this thread of it.
@@ -289,7 +290,7 @@ impl Default for Reading {
     fn default() -> Self {
         Self {
             heard: Some(Vec::new()),
-            read: HashSet::new(),
+            replay: Replay::default(),
         }
     }
 }

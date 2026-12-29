@@ -628,7 +628,7 @@ impl ChannelSession {
         mention: &[String],
         text: &str,
     ) -> Result<(Post, Vec<AccountId>), String> {
-        let writers = api.messages(place, /*before*/ None).await;
+        let writers = api.recent(place).await;
         let writers = writers.map_err(not_sent)?;
         let known: BTreeMap<AccountId, Someone> = {
             let state = self.0.bots.state();

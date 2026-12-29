@@ -317,7 +317,7 @@ impl Bots {
         {
             return Err(Refused::NotAdded);
         }
-        let messages = api.messages(channel, /*before*/ None).await?;
+        let messages = api.recent(channel).await?;
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;

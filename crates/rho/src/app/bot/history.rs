@@ -1,18 +1,12 @@
 //! Reading what no connection brought: the messages written while Rho was
 //! off or its session lost, from the channel's history and its threads'.
 
-use chrono::DateTime;
 use rho_protocol::BotConnection;
 use tokio::sync::MutexGuard;
 
 use super::{
-    discord::{
-        addressed::by_person,
-        api::{Api, ApiError, PAGE},
-        history::{newer, PAGES},
-        wire::Message,
-    },
-    ids::{ChannelId, MessageId, ServerId},
+    discord::{addressed::by_person, api::Api, wire::Message},
+    ids::ChannelId,
     service::{Bots, Refused, State},
 };
 
@@ -42,16 +36,9 @@ impl Bots {
             reading.heard.get_or_insert_default();
             (added.server.id, added.noticed)
         };
-        let mut found = Vec::new();
-        for (place, thread) in self.places(api, server, channel, from).await? {
-            let new = match newer(api, place, from).await {
-                // It was deleted meanwhile.
-                Err(ApiError::NotShown) if thread.is_some() => continue,
-                new => new?,
-            };
-            found.extend(new.into_iter().map(|message| (thread, message)));
-        }
-        found.sort_by_key(|(_, message)| message.id);
+        let threads = api.public_threads(server, channel, from).await?;
+        self.state().live.learn(&threads);
+        let found = api.since(channel, &threads, from).await?;
         self.take_history(channel, &found)
     }
 
@@ -75,10 +62,7 @@ impl Bots {
             .get_mut(&channel)
             .filter(|_| live.connection == BotConnection::Connected)
             .ok_or(Refused::NotConnected)?;
-        // Also those that don't count: one may be of someone with a level by
-        // the time the connection brings it.
-        let read = found.iter().map(|(_, message)| message.id);
-        reading.read.extend(read);
+        let newest = reading.replay.remember(found);
         let mut asked = false;
         if found.iter().any(|(_, message)| by_person(message)) {
             discord.person_wrote(channel);
@@ -92,12 +76,12 @@ impl Bots {
             asked |= discord.notice(channel, at, source);
         }
         for (at, source) in heard {
-            if source.is_some() || !reading.read.contains(&at.message) {
+            if source.is_some() || !reading.replay.includes(at.message) {
                 asked |= discord.notice(channel, &at, source);
             }
         }
-        if let Some((_, last)) = found.last() {
-            discord.noticed(channel, last.id);
+        if let Some(last) = newest {
+            discord.noticed(channel, last);
         }
         if !found.is_empty() || asked {
             self.save_or_warn(record);
@@ -107,50 +91,6 @@ impl Bots {
             self.tell_changed();
         }
         Ok(())
-    }
-
-    /// `channel`, and each public thread of it with a message newer than
-    /// `from`, with which thread it is.
-    async fn places(
-        &self,
-        api: &Api,
-        server: ServerId,
-        channel: ChannelId,
-        from: MessageId,
-    ) -> Result<Vec<(ChannelId, Option<ChannelId>)>, ApiError> {
-        let mut threads = api.open_threads(server).await?;
-        let mut before: Option<String> = None;
-        for page in 1.. {
-            let archived = api.archived_threads(channel, before.as_deref()).await?;
-            let oldest = archived
-                .threads
-                .last()
-                .and_then(|thread| thread.thread_metadata.clone());
-            threads.extend(archived.threads);
-            // One archived before `from` has nothing newer.
-            let Some(oldest) = oldest
-                .map(|oldest| oldest.archive_timestamp)
-                .filter(|_| archived.has_more)
-                .filter(|at| {
-                    DateTime::parse_from_rfc3339(at)
-                        .is_ok_and(|at| at.timestamp_millis() >= from.at_ms())
-                })
-            else {
-                break;
-            };
-            if page == PAGES {
-                tracing::warn!(%channel, threads = PAGES * PAGE, "more threads were archived while the bot was away than it looks through; an @ in the others is skipped");
-                break;
-            }
-            before = Some(oldest);
-        }
-        threads.retain(|thread| thread.thread_of() == Some(channel));
-        self.state().live.learn(&threads);
-        let is_new = |thread: &&Channel| thread.last_message_id.is_some_and(|last| last > from);
-        let new = threads.iter().filter(is_new);
-        let mut places = vec![(channel, None)];
-        places.extend(new.map(|thread| (thread.id, Some(thread.id))));
-        Ok(places)
     }
 }
 
