@@ -456,6 +456,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `antigravity_runtime` and `kiro_runtime` must not import `crate::agent`. Both read `prompt_policy::PromptPolicy` directly, and Antigravity owns its tool vocabulary (`forbidden_dependencies`).
 - `subagent.rs` must not import `crate::subagent_storage` or `crate::session`. Adapters report run status without choosing run directories or loading sessions (`forbidden_dependencies`).
 - ACP, CLI, Antigravity, Claude, Devin and Kiro adapters take `ambient::Ambient`, not `session_environment`. Keep session, credential, trust and filtered child policy out of `ambient.rs` (`forbidden_dependencies`).
+- Adapters use `PermissionMode` and its capability table from `permission.rs`. Keep workspace paths, Git checks, worktree trust and session approvals in `permission_policy.rs` (`forbidden_dependencies`).
 - Host tools use `cli_runtime::process_tree` for child supervision and `acp_runtime::elicitation_form` for form translation. Neither runtime imports `tools` (`forbidden_dependencies`).
 - `claude_runtime` must not import `crate::agent`. It publishes snapshots from `one_shot_progress.rs`, which must not import `crate::agent` or `crate::title` (`forbidden_dependencies`).
 - `claude_runtime` must not import `crate::config`. Settings use the runtime key and effort mapping from `claude_runtime::models` (`forbidden_dependencies`).
