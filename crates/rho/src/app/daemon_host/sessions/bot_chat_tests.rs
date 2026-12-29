@@ -3,7 +3,7 @@ use rho_protocol::methods::SessionSteerQueried;
 use rho_sdk::{
     model::{ContentBlock, Message as ModelMessage, ModelIdentity, ModelRequest, ModelResponse},
     provider::{ModelProvider, ProviderFuture},
-    ProviderError, UserInput,
+    ProviderError, ProviderErrorKind, Retryability, UserInput,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -181,6 +181,8 @@ async fn an_unwritten_chat_is_saved_but_not_listed() {
 struct Silent {
     requests: AtomicUsize,
     may: Semaphore,
+    /// Whether its requests fail.
+    fails: AtomicBool,
 }
 
 impl ModelProvider for Silent {
@@ -193,6 +195,13 @@ impl ModelProvider for Silent {
             self.requests.fetch_add(1, Ordering::SeqCst);
             // Open from then on.
             drop(self.may.acquire().await.unwrap());
+            if self.fails.load(Ordering::SeqCst) {
+                return Err(ProviderError::new(
+                    ProviderErrorKind::Authentication,
+                    "no",
+                    Retryability::Permanent,
+                ));
+            }
             if let Some(ModelMessage::BoundaryInput(input)) = request.messages.last() {
                 if format!("{input:?}").contains(&format!("{REMINDER:?}")) {
                     return Err(ProviderError::empty_response("nothing"));
@@ -278,6 +287,7 @@ impl Chatting {
         let model = Arc::new(Silent {
             requests: AtomicUsize::new(0),
             may: Semaphore::new(0),
+            fails: AtomicBool::new(false),
         });
         let parent = None;
         let mut session = opened(&sessions, &root, Load::Waking, model.clone(), parent).await;
@@ -422,12 +432,18 @@ async fn a_silent_turn_leaves_the_unread_mark_as_it_was() {
     until(|| asked() == 3 && at_rest(), "no silent turn ran").await;
     assert!(seen().turn_ended_at_ms.is_some() && !seen().ended_unseen());
 
-    let turn = TurnRecord::starting(/*key_digest*/ None);
-    assert!(jobs
-        .start_turn(&session.job, turn, CallerContext::ROOT)
-        .is_ok());
-    jobs.told_nothing(&session.job);
-    let failed = JobEvent::TurnEnded(TurnEnd::Failed("no network".into()));
-    jobs.record(&session.job, failed).unwrap();
+    // One that a restart cuts short, and the one that goes on from it.
+    for end in [TurnEnd::Interrupted, TurnEnd::Completed] {
+        let turn = TurnRecord::starting(/*key_digest*/ None);
+        let started = jobs.start_turn(&session.job, turn, CallerContext::ROOT);
+        assert!(started.is_ok());
+        jobs.told_nothing(&session.job);
+        jobs.record(&session.job, JobEvent::TurnEnded(end)).unwrap();
+    }
+    assert!(!seen().ended_unseen());
+
+    chatting.model.fails.store(true, Ordering::SeqCst);
+    notify(session);
+    until(|| asked() == 4 && at_rest(), "no turn failed").await;
     assert!(seen().ended_unseen());
 }

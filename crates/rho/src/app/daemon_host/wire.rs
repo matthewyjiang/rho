@@ -160,6 +160,9 @@ pub(super) fn job_summary(
         // On the wire as the ids of the session's input requests.
         next_input_request: _,
         seen,
+        // On the wire as `seen` once the turn under way ends.
+        unseen_before_turn: _,
+        told_nothing: _,
         // On the wire once it makes a turn the person's.
         person_waits: _,
         waiting,

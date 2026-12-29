@@ -335,13 +335,13 @@ pub(super) struct JobRecord {
     /// its next turn ends. See `registry_seen.rs`.
     #[serde(default, skip_serializing_if = "is_unseen")]
     pub(super) seen: rho_protocol::SessionSeen,
-    /// When the last turn before the one under way ended, if no person saw
-    /// the session since; see `registry_seen.rs`.
+    /// When the last turn that was news ended, if no person saw the session
+    /// since, kept while a later turn is under way; see `registry_seen.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) unseen_before_turn: Option<u64>,
-    /// The turn under way told its person nothing, so that its end, if it
-    /// completes, is no news; see `registry_seen.rs`.
-    #[serde(skip)]
+    /// The turn that is about to end, or that was cancelled or cut short,
+    /// told its person nothing; see `registry_seen.rs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) told_nothing: bool,
     /// What a person still waits for from a session job's turns to come;
     /// see `registry_prompted.rs`. [`PersonWaits::No`] for other jobs.

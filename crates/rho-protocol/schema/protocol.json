@@ -7184,7 +7184,7 @@
           "description": "Where the person put a pinned session among the pinned ones, the\nlatest place on top. Absent while they never moved it, and from a\ndaemon that does not name [`super::DaemonFeature::CustomOrder`]: its\nplace is then [`super::Place::since`] it was pinned.\n\nNEXT_MAJOR(rho-protocol): move the place into SessionMark::Pinned and remove DetailedSessionSummary::place."
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends. The end of a turn of the bot's Rho chat that completed\nand told its person nothing counts as seen at once.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -7214,7 +7214,7 @@
           ]
         },
         "turn_ended_at_ms": {
-          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",
+          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this. A turn of the bot's Rho chat that completed and\ntold its person nothing leaves the time of an earlier end they have yet\nto see.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -12338,7 +12338,7 @@
           ]
         },
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends. The end of a turn of the bot's Rho chat that completed\nand told its person nothing counts as seen at once.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -12379,7 +12379,7 @@
           ]
         },
         "turn_ended_at_ms": {
-          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",
+          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this. A turn of the bot's Rho chat that completed and\ntold its person nothing leaves the time of an earlier end they have yet\nto see.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -27523,7 +27523,7 @@
       "description": "Result of [`SESSION_SEEN`]: the session's [`SessionSeen`] after the\ncall, which clients following finished jobs receive with its job in\n[`super::JOB_CHANGED`] if it changed. A session nothing is saved under,\nand no job of the daemon runs the turns of, is\n[`crate::ErrorCode::SessionNotFound`].",
       "properties": {
         "seen_at_ms": {
-          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends.",
+          "description": "When a person last saw the session after its last turn ended\n([`SESSION_SEEN`]). Absent until one did, and again once the next\nturn starts or queues. Seeing a session that is not Done leaves\nthis as it was: a turn under way when the person looks away is Done\nonce it ends. The end of a turn of the bot's Rho chat that completed\nand told its person nothing counts as seen at once.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -27532,7 +27532,7 @@
           ]
         },
         "turn_ended_at_ms": {
-          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this.",
+          "description": "When the session's last turn ended, however it ended, the daemon's\nstop or death included. Absent while a turn is under way or queued,\nbefore the first turn ends, and when the turn ended under a daemon\nthat predates this. A turn of the bot's Rho chat that completed and\ntold its person nothing leaves the time of an earlier end they have yet\nto see.",
           "format": "uint64",
           "minimum": 0,
           "type": [

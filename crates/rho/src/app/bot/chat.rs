@@ -271,8 +271,8 @@ impl ChatSession {
         turn.told = true;
     }
 
-    /// Whether the turn that ends told its owner anything. The next to end is
-    /// another, as a command is, which begins none here.
+    /// Whether the turn that ends told its owner anything. The next to end may
+    /// never have begun here, as one cancelled while it waited.
     pub(crate) fn take_told(&self) -> bool {
         std::mem::take(&mut self.turn().told)
     }
