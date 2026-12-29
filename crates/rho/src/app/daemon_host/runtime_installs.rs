@@ -11,7 +11,7 @@ use rho_sdk::CancellationToken;
 
 use super::{installs::Installs, machine::failed};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     claude_runtime::{
         executable::INSTALL_COMMAND,
         install::{install, InstallError},

@@ -54,8 +54,9 @@ use super::{
     setup::{for_chat, Base, Setup},
     Owner,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{AgentRuntime, DEFAULT_AGENT_ID},
+    agent::DEFAULT_AGENT_ID,
     app::{
         agent_binding::{root_host_tools, LaunchTools},
         cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},

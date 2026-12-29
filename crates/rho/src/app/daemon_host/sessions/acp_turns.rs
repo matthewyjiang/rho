@@ -392,7 +392,7 @@ impl AcpTurns {
     }
 
     /// The runtime the agent runs on.
-    pub(super) fn runtime(&self) -> crate::agent::AgentRuntime {
+    pub(super) fn runtime(&self) -> crate::agent_runtime::AgentRuntime {
         self.agent.runtime()
     }
 

@@ -47,7 +47,7 @@ use super::{
     stopping, Held, LoadedSession, Sessions, TurnSlot,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         daemon_host::runtimes,
         session_options::{reasoning_from_wire, resolve_model, AuthPick},

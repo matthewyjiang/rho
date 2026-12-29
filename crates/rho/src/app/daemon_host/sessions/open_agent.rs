@@ -3,11 +3,9 @@
 
 use std::{path::Path, sync::Arc};
 
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{
-        session_agent_runtime, AgentCapabilities, AgentCatalog, AgentRuntime, SessionAge,
-        DEFAULT_AGENT_ID,
-    },
+    agent::{session_agent_runtime, AgentCapabilities, AgentCatalog, SessionAge, DEFAULT_AGENT_ID},
     app::{
         agent_binding::{root_host_tools, AgentBinder, BoundAgent, ExternalAgent, LaunchTools},
         agent_reopen::{self, Instructions},

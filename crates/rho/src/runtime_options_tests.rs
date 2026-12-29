@@ -4,7 +4,7 @@ use agent_client_protocol::v1::schema::{
 use pretty_assertions::assert_eq;
 
 use super::{check, person_options, RuntimeOptionError, RuntimeOptions};
-use crate::agent::AgentRuntime;
+use crate::agent_runtime::AgentRuntime;
 
 fn select(id: &str, current: &str, values: &[&str]) -> SessionConfigOption {
     SessionConfigOption::select(

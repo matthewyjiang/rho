@@ -57,7 +57,7 @@ use super::{
     sessions::Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         credential_writes::{self, CredentialWrite},
         login::{

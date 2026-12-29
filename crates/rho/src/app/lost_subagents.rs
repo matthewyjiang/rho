@@ -9,7 +9,7 @@ use rho_sdk::SessionId;
 use rho_tools::tool::truncate;
 
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     session::SessionPersistence,
     subagent::{self, RecordedRuntime, RunState, RunStatus},
     tools::{

@@ -17,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
 use super::ControlError;
-use crate::agent::AgentRuntime;
+use crate::agent_runtime::AgentRuntime;
 
 /// How many sessions `list` returns by default.
 //

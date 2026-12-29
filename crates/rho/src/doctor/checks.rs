@@ -40,11 +40,15 @@ pub(super) const CLAUDE_BINARY_LABEL: &str = "Claude Code binary";
 pub(super) const ANTIGRAVITY_LABEL: &str = "agy";
 /// The `/doctor` row's name for Devin, marked while it is a preview.
 pub(super) fn devin_label() -> String {
-    crate::agent::AgentRuntime::Devin.label().into_owned()
+    crate::agent_runtime::AgentRuntime::Devin
+        .label()
+        .into_owned()
 }
 /// The `/doctor` row's name for Kiro, marked while it is a preview.
 pub(super) fn kiro_label() -> String {
-    crate::agent::AgentRuntime::Kiro.label().into_owned()
+    crate::agent_runtime::AgentRuntime::Kiro
+        .label()
+        .into_owned()
 }
 pub(super) const RTK_LABEL: &str = "rtk";
 

@@ -6,7 +6,7 @@ use super::{
     agent_identity, engine_change::engine_after, persistence::ResolvedSession, tree::SessionTree,
     Session, SessionEngine,
 };
-use crate::{agent::AgentRuntime, permission::PermissionMode};
+use crate::{agent_runtime::AgentRuntime, permission::PermissionMode};
 use rho_sdk::{ReasoningLevel, SessionSnapshot};
 use serde::{Deserialize, Serialize};
 use std::{

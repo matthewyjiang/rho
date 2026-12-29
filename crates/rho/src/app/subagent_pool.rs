@@ -139,7 +139,7 @@ pub(crate) enum ChildEvent {
     Opened {
         options: Box<SessionOptions>,
         agent: String,
-        runtime: crate::agent::AgentRuntime,
+        runtime: crate::agent_runtime::AgentRuntime,
         hooks: Option<crate::hooks::Watch>,
     },
     /// One event of the run's session, as the daemon protocol's.

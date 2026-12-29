@@ -31,9 +31,10 @@ use super::{
     setup::{Base, Setup},
     stopping, Held, LoadedSession, Sessions,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::{
     acp_runtime::person::Attendance,
-    agent::{AgentRuntime, StarterHears},
+    agent::StarterHears,
     app::{
         agent_binding::ExternalAgent,
         background_delivery::CountedWork,

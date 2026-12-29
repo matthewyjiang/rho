@@ -11,7 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentRuntime, ReasoningLevel};
+use crate::agent::ReasoningLevel;
+use crate::agent_runtime::AgentRuntime;
 
 pub const RESULT_FILE_NAME: &str = "result.json";
 pub const LOG_FILE_NAME: &str = "log.txt";

@@ -7,7 +7,7 @@ use rho_protocol::{
 
 use super::sessions::session_environment;
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     runtime_sign_in::{SignIn, SignInState},
 };
 

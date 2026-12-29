@@ -804,7 +804,7 @@ impl FeedState {
     /// Whether Rho's own loop runs the session, not another agent runtime.
     fn run_by_rho(&self) -> bool {
         self.engine
-            .is_none_or(|engine| engine.runtime == crate::agent::AgentRuntime::Rho)
+            .is_none_or(|engine| engine.runtime == crate::agent_runtime::AgentRuntime::Rho)
     }
 
     /// The tool output a client that asks `asked` gets left out.

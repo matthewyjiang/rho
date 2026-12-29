@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::agent_runtime::AgentRuntime;
 use crate::workspace::ProjectTrust;
 
 // Covers: one bad user definition must not stop discovery (and so startup),

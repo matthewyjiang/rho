@@ -14,7 +14,7 @@ use super::{
     LoadedSession, Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         session_options::reasoning_from_wire,
         session_runtime::{config_in_mode, ChildChoice, ChoiceWrite, StartedModel},

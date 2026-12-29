@@ -551,7 +551,7 @@ async fn sink_collects_rate_limits_until_settle() {
         agent_fingerprint: "fp".into(),
         provider: "claude-code".into(),
         model: Some("opus".into()),
-        runtime: crate::agent::AgentRuntime::ClaudeCli,
+        runtime: crate::agent_runtime::AgentRuntime::ClaudeCli,
         reasoning: None,
     };
     let mut sink = StatusSink::new(

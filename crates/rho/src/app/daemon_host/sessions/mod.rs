@@ -358,7 +358,7 @@ struct LoadedSession {
     engine: Arc<tokio::sync::Mutex<Option<Engine>>>,
     /// What runs the session, which never changes while it is loaded: read
     /// without the engine's lock, which a turn holds.
-    runtime: crate::agent::AgentRuntime,
+    runtime: crate::agent_runtime::AgentRuntime,
     persistence: crate::session::SessionPersistence,
     /// Where a steer reaches the running turn of an agent of another
     /// runtime.

@@ -28,10 +28,11 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::{ReasoningLevel, SessionId};
 
 use super::{LoadedSession, Sessions};
+use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::{
-        on_runtime, AgentCatalog, AgentDefinition, AgentRuntime, SessionAge, SessionModel,
-        StarterHears, DEFAULT_AGENT_ID,
+        on_runtime, AgentCatalog, AgentDefinition, SessionAge, SessionModel, StarterHears,
+        DEFAULT_AGENT_ID,
     },
     config::{AuthOrigin, Config, InternalAgentModelConfig},
     workspace::ProjectTrusts,

@@ -321,7 +321,7 @@ fn run_model_line(status: &crate::subagent::RunStatus) -> Option<String> {
 
 fn push_cli_metadata(lines: &mut Vec<String>, snapshot: &SubagentSnapshot) {
     use crate::{
-        agent::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
+        agent_runtime::AgentRuntime, antigravity_runtime::ANTIGRAVITY_LABEL,
         claude_runtime::session::CLAUDE_LABEL, devin_runtime::DEVIN_LABEL,
         kiro_runtime::KIRO_LABEL, session::SessionPersistence, subagent::RecordedRuntime,
     };

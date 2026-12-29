@@ -338,7 +338,7 @@ fn runtime_and_timing_fields_round_trip_in_status_file() {
     let status = RunStatus {
         state: RunState::Ok,
         agent_id: Some("worker".into()),
-        runtime: Some(crate::agent::AgentRuntime::ClaudeCli.into()),
+        runtime: Some(crate::agent_runtime::AgentRuntime::ClaudeCli.into()),
         started_at: Some(1_700_000_000),
         finished_at: Some(1_700_000_042),
         ..RunStatus::default()
@@ -347,7 +347,7 @@ fn runtime_and_timing_fields_round_trip_in_status_file() {
     let loaded = read_status(&path).unwrap();
     assert_eq!(
         loaded.runtime,
-        Some(crate::agent::AgentRuntime::ClaudeCli.into())
+        Some(crate::agent_runtime::AgentRuntime::ClaudeCli.into())
     );
     assert_eq!(loaded.started_at, Some(1_700_000_000));
     assert_eq!(loaded.finished_at, Some(1_700_000_042));

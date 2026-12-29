@@ -46,7 +46,7 @@ use super::{
     Admission, JobId, JobRecord, Keeping, Opener, SessionJobRecord, Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{daemon_host::wire::session_to_wire, prompt_content::PromptContext},
     session::{Session as StoredSession, SessionOrigin},
 };

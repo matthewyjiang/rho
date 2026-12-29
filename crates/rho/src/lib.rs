@@ -7,6 +7,7 @@ mod accept;
 mod acp_runtime;
 mod added_dirs;
 mod agent;
+mod agent_runtime;
 mod antigravity_runtime;
 mod app;
 mod aws_cli;

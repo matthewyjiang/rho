@@ -37,8 +37,9 @@ use super::{
     worktree_repos::{self, needs_programs, NotOpened, ReadOn},
     Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{AgentRuntime, SessionAge},
+    agent::SessionAge,
     app::{
         agent_binding::{root_host_tools, AgentBinder, ExternalAgent, LaunchTools},
         daemon_host::{runtimes, wire::session_to_wire},

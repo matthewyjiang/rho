@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use rho_providers::credentials::CredentialStore;
 
+use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::{
-        on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntime,
+        on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId,
         AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
         SessionAge, StarterHears, ToolCapability, ToolPolicy,
     },
@@ -241,13 +242,13 @@ impl BoundAgent {
             } => crate::run_artifacts::RunArtifactIdentity {
                 agent_id: self.id().to_string(),
                 agent_fingerprint: self.fingerprint().to_string(),
-                provider: crate::agent::AgentRuntime::ClaudeCli
+                provider: crate::agent_runtime::AgentRuntime::ClaudeCli
                     .model_provider()
                     .expect("an agent's runtime names its models")
                     .into(),
                 // `None` means no model pin; Claude Code chooses.
                 model: model.clone(),
-                runtime: crate::agent::AgentRuntime::ClaudeCli,
+                runtime: crate::agent_runtime::AgentRuntime::ClaudeCli,
                 reasoning: *reasoning,
             },
             BoundRuntime::Rho { config, .. } => crate::run_artifacts::RunArtifactIdentity {
@@ -264,7 +265,7 @@ impl BoundAgent {
                     .conversation_model
                     .as_ref()
                     .map(|chosen| chosen.model.clone()),
-                runtime: crate::agent::AgentRuntime::Rho,
+                runtime: crate::agent_runtime::AgentRuntime::Rho,
                 reasoning: Some(config.reasoning),
             },
             BoundRuntime::Antigravity { model, .. }
@@ -335,7 +336,7 @@ impl AgentBinder {
         store: &dyn CredentialStore,
     ) -> anyhow::Result<BoundAgent> {
         if model_override.is_some()
-            && definition.runtime.runtime() != crate::agent::AgentRuntime::Rho
+            && definition.runtime.runtime() != crate::agent_runtime::AgentRuntime::Rho
         {
             anyhow::bail!(
                 "agent '{}': per-call model overrides require runtime rho, not {}",

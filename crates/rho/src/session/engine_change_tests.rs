@@ -440,6 +440,9 @@ fn the_rows_through_a_handoff_leave_out_the_agents_turns() {
     let handed_off = session.handed_off().unwrap().unwrap();
     assert_eq!(
         (handed_off.agent, conversation(handed_off.earlier)),
-        (crate::agent::AgentRuntime::ClaudeCli, answered.to_vec())
+        (
+            crate::agent_runtime::AgentRuntime::ClaudeCli,
+            answered.to_vec()
+        )
     );
 }

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     acp_runtime::seen_options::{SeenOptionsCache, SelectOption},
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
 };
 
 /// Option values by option id, for options the agent offers; its first

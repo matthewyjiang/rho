@@ -184,7 +184,7 @@ fn text_for_models_leaves_out_kiro_which_still_works() {
     told.push(new("nonsense").unwrap_err().to_string());
     told.push(
         "nonsense"
-            .parse::<crate::agent::AgentRuntime>()
+            .parse::<crate::agent_runtime::AgentRuntime>()
             .unwrap_err()
             .to_string(),
     );

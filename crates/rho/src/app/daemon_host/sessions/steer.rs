@@ -45,7 +45,7 @@ use super::{
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         bot::BotSession,
         mesh::addressed::Addressed,

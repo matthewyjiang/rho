@@ -718,7 +718,7 @@ fn catalog_picker(
             };
             // A model of a preview runtime says so (Devin's).
             let preview =
-                crate::agent::AgentRuntime::of_model_provider(&entry.provider).is_preview();
+                crate::agent_runtime::AgentRuntime::of_model_provider(&entry.provider).is_preview();
             let parts = [
                 pinned.then_some("pinned"),
                 selected.then_some(selected_badge),

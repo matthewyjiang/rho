@@ -14,7 +14,7 @@ fn reporter(root: &std::path::Path) -> RunReporter {
             agent_fingerprint: "fingerprint".into(),
             provider: "test".into(),
             model: Some("test".into()),
-            runtime: crate::agent::AgentRuntime::Rho,
+            runtime: crate::agent_runtime::AgentRuntime::Rho,
             reasoning: None,
         },
         root.to_path_buf(),
