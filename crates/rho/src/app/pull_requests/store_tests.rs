@@ -64,6 +64,11 @@ fn full_record() -> SessionRecord {
     record
 }
 
+fn save(store: &PullRequestStore, session: &SessionId, record: &SessionRecord) {
+    store.change(session, record).unwrap();
+    store.saved(session).unwrap();
+}
+
 /// The names of the files in `dir`, sorted.
 fn files(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)
@@ -91,10 +96,10 @@ fn records_round_trip_and_rewrites_replace_them() {
     let second = SessionId::new();
     let mut linked_only = SessionRecord::default();
     linked_only.link(pr(3), url(3), LinkOrigin::User, 50);
-    store.save(&first, &linked_only).unwrap();
-    store.save(&second, &linked_only).unwrap();
+    save(&store, &first, &linked_only);
+    save(&store, &second, &linked_only);
     let full = full_record();
-    store.save(&first, &full).unwrap();
+    save(&store, &first, &full);
 
     let reopened = PullRequestStore::open(home.path()).unwrap();
     assert_eq!(
@@ -114,7 +119,7 @@ fn unreadable_record_files_are_skipped() {
     let home = TempDir::new().unwrap();
     let store = PullRequestStore::open(home.path()).unwrap();
     let kept = SessionId::new();
-    store.save(&kept, &full_record()).unwrap();
+    save(&store, &kept, &full_record());
     let dir = home.path().join("pull-requests");
     let saved = fs::read(dir.join(format!("{kept}.json"))).unwrap();
     let newer =
@@ -153,21 +158,25 @@ fn empty_and_forgotten_records_leave_no_file() {
     let dir = home.path().join("pull-requests");
     let emptied = SessionId::new();
     let forgotten = SessionId::new();
-    store.save(&forgotten, &full_record()).unwrap();
+    save(&store, &forgotten, &full_record());
 
     let mut record = SessionRecord::default();
     record.link(pr(12), url(12), LinkOrigin::User, 1);
     record.queue_news(update(0), 50, &[]);
     record.unlink(&pr(12));
-    store.save(&emptied, &record).unwrap();
+    save(&store, &emptied, &record);
     let mut both = vec![format!("{emptied}.json"), format!("{forgotten}.json")];
     both.sort();
     assert_eq!(files(&dir), both);
 
     record.acknowledge(&[0]);
-    store.save(&emptied, &record).unwrap();
+    save(&store, &emptied, &record);
+    // A write that still waits, or is under way, never puts the file back.
+    store.change(&forgotten, &full_record()).unwrap();
     store.forget(&forgotten).unwrap();
+    store.saved(&forgotten).unwrap();
     store.forget(&forgotten).unwrap();
+    store.saved(&forgotten).unwrap();
     assert_eq!(files(&dir), Vec::<String>::new());
 }
 
@@ -180,7 +189,7 @@ fn ids_that_are_not_plain_file_names_are_refused() {
     let store = PullRequestStore::open(home.path()).unwrap();
     for id in ["../escape", "a/b", "a\\b", ".hidden", "x.json"] {
         let session = SessionId::from_string(id).unwrap();
-        let saved = store.save(&session, &full_record()).map_err(|e| e.kind());
+        let saved = store.change(&session, &full_record()).map_err(|e| e.kind());
         let forgotten = store.forget(&session).map_err(|e| e.kind());
         assert_eq!(
             (id, saved, forgotten),

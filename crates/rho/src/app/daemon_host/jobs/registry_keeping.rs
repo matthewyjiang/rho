@@ -54,7 +54,7 @@ impl JobRegistry {
         &self,
         flushing: impl Fn() + Send + Sync + 'static,
     ) {
-        self.store.on_flush(flushing);
+        self.store.writer.on_flush(flushing);
     }
 
     /// Forgets job `id`, whose session unloads, if nothing used it since a

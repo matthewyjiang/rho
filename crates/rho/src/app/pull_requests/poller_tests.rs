@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 
 use futures_util::FutureExt as _;
 use pretty_assertions::assert_eq;
@@ -60,6 +63,7 @@ impl Fixture {
 
     /// A second service over the same records, as after a daemon restart.
     fn reopen(&self) -> PullRequests {
+        self.service.all_saved();
         PullRequests::open(self.dir.path(), ScriptedForge::new())
     }
 }
@@ -577,6 +581,115 @@ async fn news_on_a_new_head_says_new_commits_came() {
     }
 }
 
+// Covers: while the disk answers nothing, a poll that saves records ends, and a
+// turn asks for its news, takes and acknowledges it, and a list reads how the
+// pull requests stand. One that waits holds up prompts for as long as the
+// records of all sessions take.
+// Owner: PR service
+#[test]
+fn a_disk_that_hangs_holds_up_no_turn() {
+    let runtime = || {
+        let mut runtime = tokio::runtime::Builder::new_current_thread();
+        runtime.enable_all().build().unwrap()
+    };
+    let fixture = Fixture::new();
+    let (session, service) = (SessionId::new(), fixture.service.clone());
+    let inbox = fixture.inbox(&session);
+    fixture.forge.set(open(12, CheckStatus::Running));
+    runtime().block_on(inbox.watch(&target(12), NOW)).unwrap();
+    fixture.forge.set(open(12, CheckStatus::Failed));
+    let (mut saves, disk) = service.hold_next_save();
+    let (done, turn) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        runtime().block_on(service.tick(TICK));
+        drop(inbox.news_owned());
+        let had = inbox.has_news();
+        let news = inbox.take_news();
+        inbox.acknowledge(&news);
+        let unmerged = service.standings()[&session].unmerged;
+        done.send((had, news, inbox.has_news(), unmerged)).unwrap();
+    });
+
+    let turn = turn.recv_timeout(Duration::from_secs(30));
+    let saving = saves.blocking_recv();
+    drop(disk);
+
+    let expected = (true, batch(vec![ci_failed(12, 0)]), false, true);
+    assert_eq!(turn.expect("it waits for the disk"), expected);
+    assert_eq!(saving, Some(()));
+}
+
+// Covers: who tells that a link, a watch or their end is kept, or that a
+// session is deleted, waits for the disk, and a poll and a turn that took its
+// news do not. One told too early is lost, or back, after a crash.
+// Owner: PR service
+#[tokio::test]
+async fn only_who_promises_that_a_change_is_kept_waits_for_it() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let (service, inbox) = (&fixture.service, fixture.inbox(&session));
+    fixture.forge.set(open(12, CheckStatus::Running));
+    let waits = service.count_waits();
+    let waited = || waits.swap(0, Ordering::Relaxed) > 0;
+    let mut steps = Vec::new();
+
+    let linked = inbox.link(&target(12), LinkOrigin::Agent, NOW).await;
+    linked.unwrap();
+    steps.push(("link", waited()));
+    inbox.watch(&target(12), NOW).await.unwrap();
+    steps.push(("watch", waited()));
+    fixture.forge.set(open(12, CheckStatus::Failed));
+    service.tick(TICK).await;
+    steps.push(("poll", waited()));
+    inbox.acknowledge(&inbox.take_news());
+    steps.push(("take news", waited()));
+    inbox.unwatch(&target(12)).await.unwrap();
+    steps.push(("unwatch", waited()));
+    service.end_watches(&session);
+    steps.push(("end watches", waited()));
+    inbox.unlink(&target(12)).await.unwrap();
+    steps.push(("unlink", waited()));
+    service.forget(&session);
+    steps.push(("delete", waited()));
+
+    let expected = [
+        ("link", true),
+        ("watch", true),
+        ("poll", false),
+        ("take news", false),
+        ("unwatch", true),
+        ("end watches", true),
+        ("unlink", true),
+        ("delete", true),
+    ];
+    assert_eq!(steps, expected);
+}
+
+// Covers: a link whose save failed is refused, and linking again saves it,
+// though it stands in memory. One told as linked already would be gone after a
+// restart.
+// Owner: PR service
+#[tokio::test]
+async fn a_link_that_could_not_be_saved_is_saved_when_asked_again() {
+    let fixture = Fixture::new();
+    let session = SessionId::new();
+    let inbox = fixture.inbox(&session);
+    // A directory in the way of the file makes the write fail.
+    let file = format!("pull-requests/{session}.json");
+    let file = fixture.dir.path().join(file);
+    std::fs::create_dir_all(file.join("in the way")).unwrap();
+    let target = target(12);
+    let link = || inbox.link(&target, LinkOrigin::User, NOW);
+
+    let refused = link().await;
+    std::fs::remove_dir_all(&file).unwrap();
+    link().await.unwrap();
+
+    assert!(matches!(refused, Err(PullRequestError::Store(_))));
+    let restarted = fixture.reopen();
+    assert!(restarted.standings()[&session].unmerged);
+}
+
 // Covers: news survives a daemon restart until a turn that carried it was
 // applied; a turn that did not deliver it puts it back
 // Owner: PR service
@@ -600,6 +713,7 @@ async fn news_stays_queued_on_disk_until_acknowledged() {
     inbox.restore_news(&taken);
     let taken_again = inbox.take_news();
     inbox.acknowledge(&taken_again);
+    restarted.all_saved();
     let after_acknowledge = fixture
         .reopen()
         .inbox(&session, fixture.dir.path())
@@ -877,6 +991,7 @@ async fn a_merge_while_the_daemon_was_down_is_found_after_it_restarts() {
     let mut landed = merged(open(12, CheckStatus::Passed));
     landed.summary.merged_at = Some(i64::try_from(TICK / 1000 + 1).unwrap());
     forge.set(landed);
+    fixture.service.all_saved();
     let restarted = PullRequests::open(fixture.dir.path(), forge);
     restarted.tick(TICK + MINUTE).await;
 
@@ -886,6 +1001,7 @@ async fn a_merge_while_the_daemon_was_down_is_found_after_it_restarts() {
         unmerged: false,
     };
     assert_eq!(restarted.standing(&session), found);
+    restarted.all_saved();
     let restarted = fixture.reopen();
     assert_eq!(restarted.standing(&session), found);
 }
@@ -1435,6 +1551,7 @@ async fn a_failed_show_after_a_restart_waits_before_reading_again() {
     let forge = ScriptedForge::new();
     forge.set(open(12, CheckStatus::Passed));
     forge.fail_next(ReadError::Failed("timed out".into()));
+    fixture.service.all_saved();
     let restarted = PullRequests::open(fixture.dir.path(), forge.clone());
 
     let failed = restarted

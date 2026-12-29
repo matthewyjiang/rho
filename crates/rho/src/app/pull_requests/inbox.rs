@@ -292,9 +292,8 @@ impl PullRequestInbox {
     }
 
     /// Removes delivered news for good, once the turn that carried it was
-    /// applied. A failed save is logged and the removal stands in memory:
-    /// after a crash the news is told once more, which at-least-once
-    /// delivery allows.
+    /// applied. It waits for no save: after a crash the news is told once
+    /// more, which at-least-once delivery allows.
     pub(crate) fn acknowledge(&self, batch: &NewsBatch) {
         if batch.is_empty() {
             return;
@@ -306,7 +305,7 @@ impl PullRequestInbox {
         let seqs = batch.seqs();
         entry.release(&seqs);
         entry.record.acknowledge(&seqs);
-        let _ = self.shared.save(&self.session, &entry.record);
+        self.shared.save(&self.session, &entry.record);
     }
 
     /// Looks up at `now` (unix milliseconds) the branch that `checkout`,
@@ -429,8 +428,7 @@ impl PullRequestInbox {
                 }
             }
             if linked || started {
-                // The watch runs in memory; a failed save is logged.
-                let _ = self.shared.save(&self.session, &entry.record);
+                self.shared.save(&self.session, &entry.record);
                 // A new watch, of a PR linked already too, may be of the PR
                 // the session's agent just opened for its branch.
                 state.recheck_branch(&self.session, &pr);
@@ -438,6 +436,9 @@ impl PullRequestInbox {
             }
             Ok::<_, PullRequestError>(started)
         })?;
+        // The agent now counts on the watch. It runs in memory; a failed save
+        // is logged.
+        let _ = self.shared.saved(&self.session);
         if ended {
             return Err(PullRequestError::AlreadyEnded {
                 state: detail.summary.state,
@@ -460,11 +461,12 @@ impl PullRequestInbox {
                 .and_then(|link| link.watch.take())
                 .is_some();
             if was_watched {
-                // Polling stopped in memory; a failed save is logged.
-                let _ = self.shared.save(&self.session, &entry.record);
+                self.shared.save(&self.session, &entry.record);
             }
             was_watched
         });
+        // Polling stopped in memory; a failed save is logged.
+        let _ = self.shared.saved(&self.session);
         Ok(Unwatched { pr, was_watched })
     }
 
@@ -494,20 +496,17 @@ impl PullRequestInbox {
         self.shared.store()?;
         let new = self.shared.update(|state| {
             let entry = state.entry(&self.session);
-            // Changed in a copy until it is saved, so a retry after a failed
-            // save finds the change still to make.
-            let mut record = entry.record.clone();
+            let record = &mut entry.record;
             let new = record.link(pr.clone(), url.clone(), origin, now / 1000);
+            // One already linked too: its last save may have failed.
+            self.shared.save(&self.session, record);
             if new {
-                self.shared
-                    .save(&self.session, &record)
-                    .map_err(PullRequestError::Store)?;
-                entry.record = record;
                 state.recheck_branch(&self.session, &pr);
                 self.shared.poke_if_leased(state, &self.session, now);
             }
-            Ok::<_, PullRequestError>(new)
-        })?;
+            new
+        });
+        self.shared.saved(&self.session)?;
         Ok(Linked { pr, url, new })
     }
 
@@ -528,19 +527,14 @@ impl PullRequestInbox {
         self.shared.store()?;
         let was_linked = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {
-                return Ok(false);
+                return false;
             };
-            // Changed in a copy until it is saved, as in `link`.
-            let mut record = entry.record.clone();
-            let was_linked = record.unlink(&pr);
-            if was_linked {
-                self.shared
-                    .save(&self.session, &record)
-                    .map_err(PullRequestError::Store)?;
-                entry.record = record;
-            }
-            Ok::<_, PullRequestError>(was_linked)
-        })?;
+            let was_linked = entry.record.unlink(&pr);
+            // As in `link`.
+            self.shared.save(&self.session, &entry.record);
+            was_linked
+        });
+        self.shared.saved(&self.session)?;
         Ok(Unlinked { pr, was_linked })
     }
 

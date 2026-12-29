@@ -58,14 +58,11 @@ pub(super) struct Shared {
     /// The record files, or why they could not be opened: then every tool
     /// operation fails with that cause.
     store: Result<PullRequestStore, String>,
-    /// Held while a record is written.
+    /// Never held for the disk.
     state: Mutex<State>,
     /// How the pull requests of each session with any stand, as the last
-    /// [`Self::update`] left them, so no list of sessions waits for a disk.
+    /// [`Self::update`] left them, so no list of sessions waits for a poll.
     standings: Mutex<Arc<HashMap<SessionId, Standing>>>,
-    /// Told as the next save begins, which then waits, in a test.
-    #[cfg(test)]
-    held_save: Mutex<Option<(mpsc::UnboundedSender<()>, std::sync::mpsc::Receiver<()>)>>,
     /// Only a host's task reads through them ([`super::reader::Reader`]);
     /// the rest ask which hosts they serve.
     pub(super) forges: Arc<ForgeRegistry>,
@@ -484,18 +481,22 @@ impl Shared {
             .map_err(|cause| PullRequestError::Store(cause.clone()))
     }
 
-    /// Saves `session`'s `record`; a failure is logged and returned, and
-    /// what is in memory stands. Call with `state` held.
-    pub(super) fn save(&self, session: &SessionId, record: &SessionRecord) -> Result<(), String> {
-        #[cfg(test)]
-        if let Some((begun, held)) = self.held_save.lock().unwrap().take() {
-            let _ = begun.send(());
-            let _ = held.recv();
+    /// Has `session`'s `record` saved; a failed save is logged, and what is in
+    /// memory stands. Call with `state` held, so that the newest is saved last.
+    pub(super) fn save(&self, session: &SessionId, record: &SessionRecord) {
+        if let Ok(store) = &self.store {
+            if let Err(error) = store.change(session, record) {
+                tracing::warn!(%session, %error, "could not save the session's pull request record");
+            }
         }
-        let store = self.store.as_ref().map_err(Clone::clone)?;
-        store.save(session, record).map_err(|error| {
-            tracing::warn!(%session, %error, "could not save the session's pull request record");
-            format!("could not save this session's pull request record: {error}")
+    }
+
+    /// Waits until the last [`Self::save`] of `session`'s record is on disk,
+    /// for who tells that it is kept. Call without `state`.
+    pub(super) fn saved(&self, session: &SessionId) -> Result<(), PullRequestError> {
+        self.store()?.saved(session).map_err(|error| {
+            let error = format!("could not save this session's pull request record: {error}");
+            PullRequestError::Store(error)
         })
     }
 
@@ -558,8 +559,6 @@ impl PullRequests {
         Self(Arc::new(Shared {
             store,
             standings: Mutex::new(Standing::of_each(&sessions)),
-            #[cfg(test)]
-            held_save: Mutex::default(),
             state: Mutex::new(State {
                 sessions,
                 ..State::default()
@@ -637,6 +636,22 @@ impl PullRequests {
         Arc::clone(&self.0.standings())
     }
 
+    /// Waits until the disk has every record, or failed to take it.
+    pub(crate) fn all_saved(&self) {
+        if let Ok(store) = &self.0.store {
+            store.writer.all_saved();
+        }
+    }
+
+    /// See [`RecordWriter::limit_waits`].
+    ///
+    /// [`RecordWriter::limit_waits`]: crate::app::record_writer::RecordWriter::limit_waits
+    pub(crate) fn limit_waits(&self, until: std::time::Instant) {
+        if let Ok(store) = &self.0.store {
+            store.writer.limit_waits(until);
+        }
+    }
+
     /// Has the next save wait, once it told of itself, until the sender is
     /// dropped.
     #[cfg(test)]
@@ -645,8 +660,26 @@ impl PullRequests {
     ) -> (mpsc::UnboundedReceiver<()>, std::sync::mpsc::Sender<()>) {
         let (begun, begins) = mpsc::unbounded_channel();
         let (release, held) = std::sync::mpsc::channel();
-        *self.0.held_save.lock().unwrap() = Some((begun, held));
+        let held = Mutex::new(Some((begun, held)));
+        self.0.store().unwrap().writer.on_flush(move || {
+            if let Some((begun, held)) = held.lock().unwrap().take() {
+                let _ = begun.send(());
+                let _ = held.recv();
+            }
+        });
         (begins, release)
+    }
+
+    /// Counts each wait for a record's file from now on.
+    #[cfg(test)]
+    pub(super) fn count_waits(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        let waits = Arc::<std::sync::atomic::AtomicUsize>::default();
+        let count = Arc::clone(&waits);
+        let store = self.0.store().unwrap();
+        *store.waits.lock().unwrap() = Some(Box::new(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
+        waits
     }
 
     /// Asks the daemon's waker to wake `session`, on the channel
@@ -839,10 +872,11 @@ impl PullRequests {
         self.0.update(|state| {
             if let Some(entry) = state.sessions.get_mut(session) {
                 entry.record.end_watches();
-                // Ended in memory; a failed save is logged.
-                let _ = self.0.save(session, &entry.record);
+                self.0.save(session, &entry.record);
             }
         });
+        // Ended in memory; a failed save is logged.
+        let _ = self.0.saved(session);
     }
 
     /// `session` was deleted: drops its record, from memory and disk, and
@@ -857,6 +891,8 @@ impl PullRequests {
                 }
             }
         });
+        // Gone before the delete is told; a failure is logged.
+        let _ = self.0.saved(session);
     }
 }
 

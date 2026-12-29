@@ -8,7 +8,7 @@ use std::{
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::{Disk, JobStore};
+use super::{name_of, JobStore};
 use crate::app::{
     daemon_host::jobs::{
         HeldBy, JobEvent, JobId, JobRecord, JobRegistry, JobState, OwedWord, QuestionState,
@@ -232,8 +232,8 @@ fn a_disk_that_hangs_holds_up_no_job() {
     let home = TempDir::new().unwrap();
     let mut store = JobStore::open(home.path()).unwrap();
     // The queue of a store whose thread never runs: a disk that hangs.
-    let disk = Arc::new(Disk::at(home.path().join("jobs")));
-    store.disk = Arc::clone(&disk);
+    store.writer.hang();
+    let disk = store.writer.clone();
     let (saved, waited) = mpsc::channel();
     let waiting = store.clone();
     let (done, moved) = mpsc::channel();
@@ -252,8 +252,8 @@ fn a_disk_that_hangs_holds_up_no_job() {
 
     let (id, state) = moved.recv_timeout(Duration::from_secs(30)).unwrap();
     let early = waited.try_recv();
-    assert!(disk.queue().waiting.contains_key(&id));
-    while disk.write_waiting() && !disk.queue().waiting.is_empty() {}
+    assert!(disk.is_queued(&name_of(&id)));
+    disk.write_queued();
 
     assert_eq!(state, JobState::WaitingForInput);
     assert_eq!(early, Err(mpsc::TryRecvError::Empty));
@@ -306,7 +306,7 @@ fn hold_flushes(store: &JobStore) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
     let (release, held) = mpsc::channel::<()>();
     let held = Mutex::new(held);
     let began = Mutex::new(began);
-    store.on_flush(move || {
+    store.writer.on_flush(move || {
         let _ = began.lock().unwrap().send(());
         let _ = held.lock().unwrap().recv();
     });
@@ -327,7 +327,7 @@ fn records_that_wait_together_are_flushed_side_by_side() {
     let inside = Arc::new((Mutex::new(0), Condvar::new()));
     let together = Arc::clone(&inside);
     // Each goes on once all are in one: never, one after the other.
-    store.on_flush(move || {
+    store.writer.on_flush(move || {
         let (count, more) = &*together;
         let mut count = count.lock().unwrap();
         *count += 1;
@@ -395,7 +395,7 @@ fn a_stop_out_of_time_leaves_every_record_to_the_next_daemon() {
     });
     ends.recv_timeout(Duration::from_secs(30)).unwrap();
     let all = next();
-    let writer = Arc::downgrade(&store.disk);
+    let writer = Arc::downgrade(&store.writer.disk);
     drop(store);
     drop(release);
     while writer.strong_count() > 0 {
