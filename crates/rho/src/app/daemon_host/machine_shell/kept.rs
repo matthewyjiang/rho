@@ -497,6 +497,18 @@ impl Registry {
             .map(|s| s.handle.as_ref().map(apply))
     }
 
+    pub(super) fn upgrade_blockers(&self) -> usize {
+        let handles = self
+            .lock()
+            .iter()
+            .filter_map(|shell| shell.handle.clone())
+            .collect::<Vec<_>>();
+        handles
+            .iter()
+            .filter(|handle| handle.blocks_upgrade())
+            .count()
+    }
+
     pub(in crate::app::daemon_host) async fn stop(&self) {
         self.stopping.cancel();
         self.lock().clear();

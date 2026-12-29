@@ -86,6 +86,10 @@ pub(super) struct Machine {
 }
 
 impl Machine {
+    pub(super) fn with_shells(self, shells: Shells) -> Self {
+        Self { shells, ..self }
+    }
+
     /// The machine, whose `rho/device/push/reload` turns `push` on and off.
     pub(super) fn with_push(mut self, push: std::sync::Arc<crate::app::push::Push>) -> Self {
         self.devices.push_with(push);

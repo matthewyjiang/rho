@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::{
     jobs::JobRegistry,
     logins::Logins,
+    machine_shell::Shells,
     runtime_installs::RuntimeInstalls,
     sessions::{GuestInstalls, Sessions},
 };
@@ -14,6 +15,7 @@ use super::{
 /// What the daemon looks at to count its work in progress.
 #[derive(Clone)]
 pub(super) struct Work {
+    pub(super) shells: Shells,
     pub(super) jobs: Arc<JobRegistry>,
     pub(super) logins: Arc<Logins>,
     pub(super) sessions: Arc<Sessions>,
@@ -39,5 +41,6 @@ impl Work {
             + self.sessions.upgrade_blockers()
             + self.installs.under_way()
             + self.guest_installs.under_way()
+            + self.shells.upgrade_blockers()
     }
 }

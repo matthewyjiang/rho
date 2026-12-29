@@ -137,6 +137,8 @@ pub(super) enum Ending {
 /// and its resizes, go, and what runs in its foreground.
 #[derive(Clone)]
 pub(super) struct Handle {
+    #[cfg(unix)]
+    pid: Option<u32>,
     requested: Arc<Mutex<(u16, u16)>>,
     requests: mpsc::Sender<Request>,
     /// The terminal, shared with the shell's task and its writer: where
@@ -185,6 +187,19 @@ impl Handle {
 
     pub(super) fn requested(&self) -> (u16, u16) {
         *self.requested.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // Job-control shells give the foreground to another group while
+    // waiting for it. With no way to tell (including ConPTY), wait.
+    pub(super) fn blocks_upgrade(&self) -> bool {
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            let group = lock(&self.master)
+                .as_ref()
+                .and_then(|pty| pty.process_group_leader());
+            return group.and_then(|id| u32::try_from(id).ok()) != Some(pid);
+        }
+        true
     }
 
     /// The name of the program in the foreground of the shell's terminal,
@@ -308,6 +323,8 @@ impl Terminal {
         };
         let handle = Handle {
             requested: Arc::new(Mutex::new((columns, rows))),
+            #[cfg(unix)]
+            pid,
             requests,
             #[cfg(unix)]
             master: Arc::clone(&terminal.master),

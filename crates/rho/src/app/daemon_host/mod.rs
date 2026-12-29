@@ -207,6 +207,7 @@ impl DaemonHost {
         let logins = Arc::new(Logins::new(shutdown.clone()));
         let upgrades = Arc::new(Upgrades::default());
         let work = Work {
+            shells: machine_shell::Shells::default(),
             jobs: Arc::clone(&jobs),
             logins: Arc::clone(&logins),
             sessions: Arc::clone(&sessions),
@@ -234,6 +235,7 @@ impl DaemonHost {
             monitor: Default::default(),
             job_feed: JobFeed::new(Arc::clone(&jobs), Arc::clone(&sessions)),
             machine: machine::Machine::new(rho_home, daemon, uploads, &sessions, login)
+                .with_shells(work.shells.clone())
                 .with_runtime_installs(Arc::clone(&work.installs))
                 .with_guest_installs(Arc::clone(&work.guest_installs))
                 .with_logins(Arc::clone(&logins))

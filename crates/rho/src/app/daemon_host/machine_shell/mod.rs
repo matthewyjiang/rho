@@ -240,6 +240,10 @@ enum Shell {
 }
 
 impl Shells {
+    pub(super) fn upgrade_blockers(&self) -> usize {
+        self.kept.upgrade_blockers()
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<(ConnectionId, HostStreamId), Shell>> {
         self.ordinary
             .lock()
