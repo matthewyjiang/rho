@@ -183,9 +183,9 @@ fn require_single_stream(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// Opens the file at `path` itself, also where it is a link, for its
-/// attributes and `access`, but none to what it holds: so it keeps no program
-/// from opening the file, and none that has it open keeps this from it.
+/// Opens the file at `path` itself, even if it is a link. Metadata access
+/// alone does not conflict with other opens. Requesting `DELETE` reserves
+/// shared deletion and briefly blocks new opens that do not share it.
 fn open_to_describe(path: &Path, access: u32) -> io::Result<File> {
     OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES | access)
