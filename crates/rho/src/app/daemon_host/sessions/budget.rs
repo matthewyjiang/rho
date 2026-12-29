@@ -108,6 +108,40 @@ pub(super) enum Slot {
     },
 }
 
+/// A slow previous run still owns the journal. Accept the prompt, but
+/// give up its place in the capacity queue until the writer lets go:
+/// even an unclaimed place can reserve the last slot in the daemon.
+pub(super) async fn admit_agent(
+    view: &mut DaemonView,
+    budget: Option<Box<TurnBudget>>,
+    writer: Option<tokio::sync::watch::Receiver<crate::subagent::RunStatus>>,
+    cancel: &CancellationToken,
+    stopping: &CancellationToken,
+) -> Result<Slot, NotAccepted> {
+    let Some(mut writer) = writer else {
+        return admit(view, budget, cancel, stopping).await;
+    };
+    let line = budget.map(|budget| budget.line);
+    view.accept_while_saving()?;
+    view.publish(vec![rho_protocol::SessionEvent::Notice {
+        text: "waiting for the disk to save the previous turn".into(),
+    }]);
+    tokio::select! {
+        () = cancel.cancelled() => return Err(NotAccepted::Cancelled),
+        () = stopping.cancelled() => return Err(NotAccepted::Cancelled),
+        () = async { while writer.changed().await.is_ok() {} } => {}
+    }
+    let budget = line.map(|line| {
+        let (queued, listing) = line.join();
+        Box::new(TurnBudget {
+            queued,
+            line,
+            listing,
+        })
+    });
+    admit(view, budget, cancel, stopping).await
+}
+
 /// Waits for the turn's first slot, its job `queued` until it has one and
 /// then `running`; at once without a `budget`. The request that sent the
 /// prompt learns the turn began as soon as it must wait, so it does not wait

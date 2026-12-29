@@ -3,6 +3,78 @@ use std::sync::Arc;
 use super::*;
 use crate::app::subagent_host_input::SubagentHostInputBridge;
 
+// Covers: a cancelled follow-up must not let another replace a still-written result.
+// Owner: native delegated executor, which starts each generation on the same path.
+#[tokio::test]
+async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
+    let root = tempfile::tempdir().unwrap();
+    let executor = AgentExecutor::new(
+        Config::with_model("openai-codex", "gpt-parent", "codex"),
+        root.path().join("config.toml"),
+        root.path().to_owned(),
+        AgentConcurrency::from_config(Some(std::num::NonZeroUsize::MIN)),
+        SubagentHostInputBridge::new(),
+        SubagentNoticeBridge::new(),
+    );
+    let agent = crate::agent::builtin_definition("default").unwrap();
+    let binding = executor.bind_delegated(Arc::new(agent), None).unwrap();
+    let output = root.path().join("result.json");
+    let old = RunStatus {
+        state: RunState::Ok,
+        ..Default::default()
+    };
+    subagent::initialize_status(&output, &old).unwrap();
+    let (writer, previous) = tokio::sync::watch::channel(old);
+    let session = rho_sdk::SessionId::new();
+    let follow = |previous| {
+        executor
+            .spawn(AgentLaunchRequest {
+                binding: binding.clone(),
+                run_id: "abc123".into(),
+                parent_session_id: rho_sdk::SessionId::new(),
+                parent_workspace: None,
+                persistence: SessionPersistence::Saved,
+                prompt: "continue".into(),
+                output_file: output.clone(),
+                events: None,
+                runtime_children: None,
+                workspace: LaunchWorkspace::Executor,
+                conversation: ChildConversation::FollowUp {
+                    session: session.clone(),
+                    previous,
+                },
+            })
+            .unwrap()
+    };
+    let mut first = follow(previous);
+    first.cancel();
+    assert_eq!(first.wait().await.state, RunState::Stopped);
+    assert_eq!(subagent::read_status(&output).unwrap().state, RunState::Ok);
+    let mut next = follow(first.artifact_writer());
+    assert_eq!(
+        next.status().last_activity.as_deref(),
+        Some("waiting for the previous turn to finish saving")
+    );
+    let other = executor
+        .concurrency
+        .join(crate::app::agent_binding::CapacityClass::Rho);
+    assert!(
+        other.watch().place().is_none(),
+        "the only slot must be free"
+    );
+    drop(other);
+    assert_eq!(subagent::read_status(&output).unwrap().state, RunState::Ok);
+    writer.send_modify(|status| status.title = Some("late title".into()));
+    drop(writer);
+    // No saved session at this id: opening it fails before any model call.
+    assert_eq!(next.wait().await.state, RunState::Error);
+    assert_eq!(next.status().title.as_deref(), Some("late title"));
+    assert_eq!(
+        subagent::read_status(&output).unwrap().state,
+        RunState::Error
+    );
+}
+
 #[test]
 fn parent_selection_updates_are_shared_with_executor_clones() {
     let executor = AgentExecutor::new(

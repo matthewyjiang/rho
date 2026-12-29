@@ -414,7 +414,8 @@ impl LoadedSession {
             true => CountedWork::Live,
             false => CountedWork::Results,
         };
-        !self.wake_held() && runtime.has_background_work(counted)
+        matches!(runtime, Engine::Acp(turns) if turns.writer().is_some())
+            || (!self.wake_held() && runtime.has_background_work(counted))
     }
 }
 

@@ -440,6 +440,10 @@ impl AgentConcurrency {
     /// Puts a run of `class` in line for capacity now: runs get capacity in
     /// the order they joined each queue.
     pub(crate) fn join(&self, class: CapacityClass) -> QueuedRun {
+        self.join_with_watch(class, QueueWatch::default())
+    }
+
+    pub(crate) fn join_with_watch(&self, class: CapacityClass, watch: QueueWatch) -> QueuedRun {
         let line = match class {
             CapacityClass::Claude => Line::ClaudeThenGlobal {
                 claude: self.claude.join(),
@@ -450,7 +454,6 @@ impl AgentConcurrency {
             | CapacityClass::Devin
             | CapacityClass::Kiro => Line::Global(self.total.join()),
         };
-        let watch = QueueWatch::default();
         let (Line::Global(first) | Line::ClaudeThenGlobal { claude: first, .. }) = &line;
         watch.waiting_on(first);
         QueuedRun { line, watch }

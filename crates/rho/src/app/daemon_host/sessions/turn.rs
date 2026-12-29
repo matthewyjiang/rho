@@ -209,10 +209,20 @@ impl TurnTask {
             Some(_) if stopping.is_cancelled() => (Ok(Ran::Cancelled), None),
             Some(Engine::Acp(turns)) => {
                 let turn = async {
-                    let slot = match budget::admit(&mut view, budget, &cancel, &stopping).await {
+                    let slot = match budget::admit_agent(
+                        &mut view,
+                        budget,
+                        turns.writer().cloned(),
+                        &cancel,
+                        &stopping,
+                    )
+                    .await
+                    {
                         Ok(slot) => slot,
                         // Its prompt is saved, and starts no agent.
-                        Err(NotAccepted::Cancelled) if view.owes_prompt() => {
+                        Err(NotAccepted::Cancelled)
+                            if view.owes_prompt() && turns.writer().is_none() =>
+                        {
                             budget::Slot::Unbudgeted
                         }
                         Err(NotAccepted::Cancelled) => return Ok(Ran::Cancelled),
