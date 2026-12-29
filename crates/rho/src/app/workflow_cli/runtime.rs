@@ -20,7 +20,8 @@ use crate::{
         subagent_host_input::SubagentHostInputBridge,
         subagent_pool::{StartedWorkflow, SubagentPool, WorkflowEnd},
         workflow_runtime::{
-            RecoveryDecision, RuntimeError, RuntimeSecurity, WorkflowNodeExecutor, WorkflowRunner,
+            RecoveryDecision, RuntimeError, RuntimeSecurity, WorkflowNodeExecutor,
+            WorkflowObservation, WorkflowRunner,
         },
     },
     cli::WorkflowRunFormat,
@@ -582,17 +583,15 @@ impl WorkflowRuntime {
             project_trusted: environment.project_trust().agents.is_trusted(),
             project_plugins_trusted: environment.project_trust().plugins.is_trusted(),
         };
-        let mut runner = WorkflowRunner::new(
+        let runner = WorkflowRunner::new(
             crate::paths::rho_dir()?,
             cwd,
             security,
             agent_executor,
             Arc::clone(&command_executor),
         );
-        if let Some(engine) = hook_engine {
-            runner = runner.with_hooks(engine);
-        }
-        runner = runner.with_custom_providers(custom_providers.clone());
+        let runner = attach_workflow_hooks(runner, hook_engine)
+            .with_custom_providers(custom_providers.clone());
         Ok(Self {
             runner: Arc::new(runner),
             command_executor,
@@ -614,6 +613,49 @@ impl WorkflowRuntime {
             Err(_) => tracing::warn!("workflow command hosts remained shared at shutdown"),
         }
     }
+}
+
+fn attach_workflow_hooks(
+    runner: WorkflowRunner,
+    engine: Option<Arc<crate::hooks::HookEngine>>,
+) -> WorkflowRunner {
+    let Some(engine) = engine else {
+        return runner;
+    };
+    runner.with_observer(move |run_id, digest, observation| {
+        let id = run_id.to_string();
+        let digest = &digest.0;
+        match observation {
+            WorkflowObservation::Started => engine.observe_workflow_started(&id, digest),
+            WorkflowObservation::NodeStarted { node, attempt } => {
+                engine.observe_workflow_node_started(&id, digest, &node.to_string(), attempt.get())
+            }
+            WorkflowObservation::NodeFinished {
+                node,
+                attempt,
+                outcome,
+                duration,
+                artifacts,
+            } => engine.observe_workflow_node_finished(crate::hooks::WorkflowNodeFinished {
+                workflow_run_id: &id,
+                plan_digest: digest,
+                node_id: &node.to_string(),
+                attempt: attempt.get(),
+                outcome: &outcome,
+                duration,
+                artifacts,
+            }),
+            WorkflowObservation::Completed { duration } => {
+                engine.observe_workflow_completed(&id, digest, duration, &[])
+            }
+            WorkflowObservation::Cancelled { duration } => {
+                engine.observe_workflow_cancelled(&id, digest, duration, &[])
+            }
+            WorkflowObservation::Failed { outcome, duration } => {
+                engine.observe_workflow_failed(&id, digest, &outcome, duration, &[])
+            }
+        }
+    })
 }
 
 fn effective_permission_mode(
@@ -649,3 +691,7 @@ pub(super) fn effective_permission_mode_for<'a>(
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "hook_attachment_tests.rs"]
+mod hook_attachment_tests;

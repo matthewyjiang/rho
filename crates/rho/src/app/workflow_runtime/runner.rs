@@ -1,6 +1,9 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use crate::workflow::{NodeId, ResolvedNode, RunId, StoredRun, WorkspaceAccess};
+use crate::workflow::{
+    AttemptNumber, Digest, DurableArtifactReference, NodeId, NodeTerminalState, ResolvedNode,
+    RunId, StoredRun, TaskInstanceId, WorkflowOutcome, WorkspaceAccess,
+};
 
 use super::{
     cancellation::CancellationRequest, RuntimeError, RuntimeEvent, RuntimeSecurity,
@@ -11,6 +14,34 @@ use super::{
 pub(crate) enum RecoveryDecision {
     NormalResume,
     ConfirmNoProcess,
+}
+
+/// Called synchronously after the observation marker and snapshot are durable.
+pub(super) type WorkflowObserver = dyn Fn(RunId, &Digest, WorkflowObservation<'_>) + Send + Sync;
+
+pub(crate) enum WorkflowObservation<'a> {
+    Started,
+    NodeStarted {
+        node: &'a TaskInstanceId,
+        attempt: AttemptNumber,
+    },
+    NodeFinished {
+        node: &'a TaskInstanceId,
+        attempt: AttemptNumber,
+        outcome: NodeTerminalState,
+        duration: Duration,
+        artifacts: &'a [DurableArtifactReference],
+    },
+    Completed {
+        duration: Duration,
+    },
+    Cancelled {
+        duration: Duration,
+    },
+    Failed {
+        outcome: WorkflowOutcome,
+        duration: Duration,
+    },
 }
 
 pub(crate) struct WorkflowRunner {
@@ -24,7 +55,7 @@ pub(crate) struct WorkflowRunner {
     /// the cross-process poll interval. Production CLI cancel still relies on the
     /// poll as a fallback when the owner process is separate.
     pub(super) cancel_check: Arc<tokio::sync::Notify>,
-    pub(super) hooks: Option<Arc<crate::hooks::HookEngine>>,
+    pub(super) observer: Option<Box<WorkflowObserver>>,
     pub(super) custom_providers: Arc<[String]>,
 }
 
@@ -44,13 +75,16 @@ impl WorkflowRunner {
             commands,
             cancellation: rho_sdk::CancellationToken::new(),
             cancel_check: Arc::new(tokio::sync::Notify::new()),
-            hooks: None,
+            observer: None,
             custom_providers: Arc::from([]),
         }
     }
 
-    pub(crate) fn with_hooks(mut self, hooks: Arc<crate::hooks::HookEngine>) -> Self {
-        self.hooks = Some(hooks);
+    pub(crate) fn with_observer(
+        mut self,
+        observer: impl Fn(RunId, &Digest, WorkflowObservation<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(Box::new(observer));
         self
     }
 

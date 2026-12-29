@@ -201,3 +201,6 @@ fn a_background_run_logs_its_real_outcome() {
         );
     }
 }
+
+#[path = "runtime_hook_tests.rs"]
+mod hooks;

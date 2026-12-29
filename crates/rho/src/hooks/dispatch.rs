@@ -822,3 +822,18 @@ mod outcome_tests;
 #[cfg(test)]
 #[path = "dispatch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+impl HookEngine {
+    // Read the queue in delivery order, before the worker fans out to concurrent commands.
+    pub(crate) fn capture_queue(&self) -> impl FnOnce() -> Vec<serde_json::Value> {
+        let (sender, mut receiver) = mpsc::channel(OBSERVATIONAL_QUEUE_CAPACITY);
+        self.install_observational_sender(sender);
+        let bounds = self.bounds;
+        move || {
+            std::iter::from_fn(|| receiver.try_recv().ok())
+                .map(|event| serde_json::from_str(&event.to_bounded_json(bounds).unwrap()).unwrap())
+                .collect()
+        }
+    }
+}
