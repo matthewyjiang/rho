@@ -185,7 +185,7 @@ impl Fake {
     }
 
     fn state_dir(&self) -> PathBuf {
-        crate::daemon::state_dir(&self.home)
+        crate::paths::daemon_state_dir(&self.home)
     }
 
     pub(super) fn file(&self) -> PathBuf {

@@ -54,7 +54,7 @@ pub(crate) use lock::{
     wait_until_released, DaemonLock, LockHolder,
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
-pub(crate) use paths::{real_home, state_dir, DaemonPaths, SocketFound};
+pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
 pub(crate) use pipe::{pipes, Opener, Pipes};
 pub(crate) use platform::Stream as RawStream;
 pub(crate) use platform::{upload_component, uploads::Dir as UploadDir};

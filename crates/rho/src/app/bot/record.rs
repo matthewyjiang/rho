@@ -145,7 +145,7 @@ pub(super) fn save(path: &Path, id: Uuid, record: &Record) -> anyhow::Result<()>
 /// What is saved of the bot of `rho_home`: nothing where that is gone or
 /// can't be read.
 fn saved(rho_home: &Path, root: BotRoot) -> Record {
-    let path = file(&crate::daemon::state_dir(rho_home), root);
+    let path = file(&crate::paths::daemon_state_dir(rho_home), root);
     load(&path, root)
         .map(|(_, record)| record)
         .unwrap_or_default()

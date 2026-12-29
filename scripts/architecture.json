@@ -227,6 +227,11 @@
     },
     {
       "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
+      "reason": "the bot reads saved state offline; use crate::paths::daemon_state_dir without importing the daemon"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
       "sequences": [["prompt_content"]],
       "production_only": true,
       "reason": "the bot uses context_fence, not the session prompt parser"
