@@ -3,8 +3,7 @@
 //! What comes back of one is only what the lead sends as its reply to it.
 
 use super::{
-    addressed::addresses,
-    discord::wire::Message,
+    discord::{addressed::addresses, wire::Message},
     record::{Ask, Channel, Discord, Level},
     work::shortened,
     Bots, ChannelId, Refused,

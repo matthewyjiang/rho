@@ -6,8 +6,8 @@ use rho_protocol::BotConnection;
 use tokio::sync::MutexGuard;
 
 use super::{
-    addressed::by_person,
     discord::{
+        addressed::by_person,
         api::{Api, ApiError, PAGE},
         wire::{Channel, Message},
     },
@@ -21,16 +21,6 @@ use super::{
 // 2 s for one at the 5 reads a second Discord allowed in the try, and far
 // more than the 64,000 bytes a turn reads.
 pub(super) const PAGES: usize = 10;
-
-/// The first message of Unix time 0 for Discord, 2015, in milliseconds.
-const EPOCH_MS: u64 = 1_420_070_400_000;
-
-impl MessageId {
-    /// When it was written, in Unix milliseconds.
-    pub(super) fn at_ms(self) -> i64 {
-        i64::try_from((self.0 >> 22) + EPOCH_MS).unwrap_or(i64::MAX)
-    }
-}
 
 impl Bots {
     /// The newest message in `channel` of `server` and its threads.

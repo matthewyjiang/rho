@@ -305,7 +305,7 @@ async fn an_orphaned_legacy_conversation_is_still_a_channel() {
     fs::remove_file(fake.file()).unwrap();
     let registry = BotRegistry::new(fake.bots());
     let owner = registry.by_root(BotRoot::Legacy).unwrap();
-    let seat = owner.session_in(CHANNEL.place(), &talk);
+    let seat = owner.session_in(CHANNEL.into(), &talk);
     assert!(seat.channel().is_some() && !seat.is_current());
     assert!(registry.get(owner.id()).is_err());
 }
