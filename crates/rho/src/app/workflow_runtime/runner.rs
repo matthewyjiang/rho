@@ -16,6 +16,24 @@ pub(crate) enum RecoveryDecision {
     ConfirmNoProcess,
 }
 
+impl RecoveryDecision {
+    pub(crate) fn for_resume(run: &StoredRun, recover_uncertain: bool) -> anyhow::Result<Self> {
+        if run.state.state.lifecycle == crate::workflow::RunLifecycle::NeedsRecovery
+            && !recover_uncertain
+        {
+            anyhow::bail!(
+                "workflow run {} has uncertain attempts; confirm that no prior process remains, then use --recover-uncertain",
+                run.manifest.run_id
+            );
+        }
+        Ok(if recover_uncertain {
+            Self::ConfirmNoProcess
+        } else {
+            Self::NormalResume
+        })
+    }
+}
+
 /// Called synchronously after the observation marker and snapshot are durable.
 pub(super) type WorkflowObserver = dyn Fn(RunId, &Digest, WorkflowObservation<'_>) + Send + Sync;
 

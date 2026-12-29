@@ -73,7 +73,9 @@ pub(crate) use secure_fs_spawn::{
 };
 
 pub(crate) use freeze::{freeze_planned_workflow, planning_limits, EvaluatedPlan, PreparedPlan};
-pub(crate) use service::{workspace_identity, WorkflowService};
+#[cfg(test)]
+pub(crate) use service::workspace_identity;
+pub(crate) use service::WorkflowService;
 pub(crate) use starlark::StarlarkPlanner;
 pub(crate) use starlark_diagnostics::Diagnostic;
 pub(crate) use starlark_loader::{CollectedSources, SourceBytes, SourceCollector};

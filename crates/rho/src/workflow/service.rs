@@ -117,3 +117,39 @@ fn retain_workspace<T, Id>(
 pub(crate) fn workspace_identity(path: &Path) -> anyhow::Result<String> {
     Ok(super::frozen_path(&path.canonicalize()?))
 }
+
+impl StoredPlan {
+    pub(crate) fn check_workspace(&self, workspace: &Path) -> anyhow::Result<()> {
+        let current_workspace = workspace_identity(workspace)?;
+        if current_workspace != self.manifest.workspace_identity {
+            anyhow::bail!(
+                "workflow plan workspace is '{}', but the current workspace is '{}'",
+                self.manifest.workspace_identity,
+                current_workspace
+            );
+        }
+        Ok(())
+    }
+}
+
+impl StoredRun {
+    pub(crate) fn check_saved_inputs(&self, workspace: &Path) -> anyhow::Result<()> {
+        let current_workspace = workspace_identity(workspace)?;
+        if current_workspace != self.manifest.workspace_identity {
+            anyhow::bail!(
+                "workflow run workspace is '{}', but the current workspace is '{}'",
+                self.manifest.workspace_identity,
+                current_workspace
+            );
+        }
+        if super::program_digest(&self.graph)? != self.manifest.program_digest {
+            anyhow::bail!("workflow run digest does not match its copied frozen graph");
+        }
+        if !self.manifest.consent.confirmed
+            || self.manifest.consent.program_digest != self.manifest.program_digest
+        {
+            anyhow::bail!("workflow run consent does not match its copied frozen graph");
+        }
+        Ok(())
+    }
+}

@@ -11,10 +11,10 @@ use crate::{
     session_environment::SessionEnvironment,
     workflow::{
         freeze_planned_workflow, planning_limits, validate_runtime_budgets, validate_workflow,
-        verify_directory_identity, verify_executable_identity, workspace_identity, AgentRuntime,
-        CollectedSources, FrozenWorkflow, HandleLaunch, InputName, PlanConsent, PlanId,
-        PlanningLimits, PreparedPlan, ResolvedNode, RunId, RunLifecycle, SourceCollector,
-        StoredPlan, StoredRun, WorkflowService, WorkflowStore, WorkflowValue,
+        verify_directory_identity, verify_executable_identity, AgentRuntime, CollectedSources,
+        FrozenWorkflow, HandleLaunch, InputName, PlanConsent, PlanId, PlanningLimits, PreparedPlan,
+        ResolvedNode, RunId, RunLifecycle, SourceCollector, StoredPlan, StoredRun, WorkflowService,
+        WorkflowStore, WorkflowValue,
     },
     workspace::ProjectTrusts,
 };
@@ -138,14 +138,7 @@ impl WorkflowOps {
     }
 
     pub(crate) fn recheck_plan(&self, plan: &StoredPlan) -> anyhow::Result<()> {
-        let current_workspace = workspace_identity(&self.workspace)?;
-        if current_workspace != plan.manifest.workspace_identity {
-            anyhow::bail!(
-                "workflow plan workspace is '{}', but the current workspace is '{}'",
-                plan.manifest.workspace_identity,
-                current_workspace
-            );
-        }
+        plan.check_workspace(&self.workspace)?;
         recheck_frozen_graph(
             &plan.graph,
             self.config_path.clone(),
@@ -155,22 +148,7 @@ impl WorkflowOps {
     }
 
     pub(crate) fn recheck_run(&self, run: &StoredRun) -> anyhow::Result<()> {
-        let current_workspace = workspace_identity(&self.workspace)?;
-        if current_workspace != run.manifest.workspace_identity {
-            anyhow::bail!(
-                "workflow run workspace is '{}', but the current workspace is '{}'",
-                run.manifest.workspace_identity,
-                current_workspace
-            );
-        }
-        if crate::workflow::program_digest(&run.graph)? != run.manifest.program_digest {
-            anyhow::bail!("workflow run digest does not match its copied frozen graph");
-        }
-        if !run.manifest.consent.confirmed
-            || run.manifest.consent.program_digest != run.manifest.program_digest
-        {
-            anyhow::bail!("workflow run consent does not match its copied frozen graph");
-        }
+        run.check_saved_inputs(&self.workspace)?;
         recheck_frozen_graph(
             &run.graph,
             self.config_path.clone(),
@@ -236,17 +214,7 @@ impl WorkflowOps {
         recover_uncertain: bool,
     ) -> anyhow::Result<RecoveryDecision> {
         self.recheck_run(run)?;
-        if run.state.state.lifecycle == RunLifecycle::NeedsRecovery && !recover_uncertain {
-            anyhow::bail!(
-                "workflow run {} has uncertain attempts; confirm that no prior process remains, then use --recover-uncertain",
-                run.manifest.run_id
-            );
-        }
-        Ok(if recover_uncertain {
-            RecoveryDecision::ConfirmNoProcess
-        } else {
-            RecoveryDecision::NormalResume
-        })
+        RecoveryDecision::for_resume(run, recover_uncertain)
     }
 
     pub(crate) async fn cancel(
