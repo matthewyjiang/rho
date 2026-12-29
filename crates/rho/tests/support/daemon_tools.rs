@@ -951,7 +951,9 @@ async fn commands_give_way_to_the_daemon() {
             })
             .await;
         let _leftover = Sleepers(vec![pid]);
-        // Polled: it can start before the daemon has set its niceness.
+        #[cfg(target_os = "linux")]
+        assert_eq!(niceness(pid), (own + 10).min(19), "{tool}");
+        #[cfg(not(target_os = "linux"))]
         sandbox
             .poll_until(&format!("the {tool} command to give way"), async || {
                 (niceness(pid) == (own + 10).min(19)).then_some(())
