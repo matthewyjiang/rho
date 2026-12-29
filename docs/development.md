@@ -439,7 +439,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 
 - `crates/rho/src/workflow` and `crates/rho/src/app/workflow_runtime/runner.rs` must not import the application's `tools` module. Workflow validation owns the read-only capability policy. It uses the separate `rho_tools` crate to identify edit tools.
 - The same workflow and runner files must not import application `paths` or `executable`. Workflow owns the storage layout and frozen path format. Callers supply interpreter lookup on the execution environment’s `PATH`.
-- `app/workflow_runtime.rs` and its submodules, including tests, dispatch through `WorkflowNodeExecutor`. Concrete agent and command executors and permission policy belong to the application host.
+- `app/workflow_runtime.rs` and its submodules, including tests, dispatch through `WorkflowNodeExecutor`. Concrete agent and command executors, custom provider scopes (`rho_providers`) and permission policy belong to the application host.
 - Workflow freeze and inspection use resolved data. The host reads configuration, binds agents and launches the planner process.
 - `app/workflow_cli/ops.rs` leaves workspace, digest and consent checks to the stored plan or run. The host rechecks live authorization before the driver decides whether resume needs confirmation.
 - The workflow driver records observations before notifying the host. Only the host may depend on `hooks` or `HookEngine` to deliver them.

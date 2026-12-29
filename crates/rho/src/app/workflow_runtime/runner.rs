@@ -74,7 +74,6 @@ pub(crate) struct WorkflowRunner {
     /// poll as a fallback when the owner process is separate.
     pub(super) cancel_check: Arc<tokio::sync::Notify>,
     pub(super) observer: Option<Box<WorkflowObserver>>,
-    pub(super) custom_providers: Arc<[String]>,
 }
 
 impl WorkflowRunner {
@@ -94,7 +93,6 @@ impl WorkflowRunner {
             cancellation: rho_sdk::CancellationToken::new(),
             cancel_check: Arc::new(tokio::sync::Notify::new()),
             observer: None,
-            custom_providers: Arc::from([]),
         }
     }
 
@@ -103,11 +101,6 @@ impl WorkflowRunner {
         observer: impl Fn(RunId, &Digest, WorkflowObservation<'_>) + Send + Sync + 'static,
     ) -> Self {
         self.observer = Some(Box::new(observer));
-        self
-    }
-
-    pub(crate) fn with_custom_providers(mut self, names: Arc<[String]>) -> Self {
-        self.custom_providers = names;
         self
     }
 

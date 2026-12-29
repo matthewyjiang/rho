@@ -572,12 +572,17 @@ impl WorkflowRuntime {
         );
         let agent_executor: Arc<
             dyn WorkflowNodeExecutor<crate::app::workflow_runtime::AgentInvocation>,
-        > = Arc::new(WorkflowAgentExecutor::new(app_agent_executor, observer));
+        > = Arc::new(WorkflowAgentExecutor::new(
+            app_agent_executor,
+            observer,
+            custom_providers.clone(),
+        ));
         let command_executor: Arc<
             dyn WorkflowNodeExecutor<crate::app::workflow_runtime::CommandInvocation>,
         > = Arc::new(WorkflowCommandExecutor::new(
             environment.process(),
             Arc::clone(&hosts) as Arc<dyn CommandHostFactory>,
+            custom_providers.clone(),
         ));
         let security = RuntimeSecurity {
             project_trusted: environment.project_trust().agents.is_trusted(),
@@ -590,8 +595,7 @@ impl WorkflowRuntime {
             agent_executor,
             Arc::clone(&command_executor),
         );
-        let runner = attach_workflow_hooks(runner, hook_engine)
-            .with_custom_providers(custom_providers.clone());
+        let runner = attach_workflow_hooks(runner, hook_engine);
         Ok(Self {
             runner: Arc::new(runner),
             command_executor,

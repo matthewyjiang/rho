@@ -379,56 +379,49 @@ impl<'a> DriveSession<'a> {
         };
         let agents = Arc::clone(&self.runner.agents);
         let commands = Arc::clone(&self.runner.commands);
-        let custom_providers = Arc::clone(&self.runner.custom_providers);
         self.tasks.spawn(async move {
-            rho_providers::provider::scope_custom_openai_compatible_providers(
-                custom_providers,
-                async move {
-                    let cancellation = request.cancellation.clone();
-                    let wait_limit_seconds = request.invocation.timeout_seconds;
-                    let permit = match gate
-                        .acquire(access, &cancellation, wait_limit_seconds)
-                        .await
-                    {
-                        Ok(permit) => permit,
-                        Err(RuntimeError::Cancelled) => {
-                            return Ok(NodeTaskOutput {
-                                node,
-                                attempt,
-                                result: Ok(NodeExecutionResult::terminal(
-                                    NodeTerminalState::Cancellation,
-                                )),
-                            })
-                        }
-                        Err(error @ RuntimeError::CheckoutLockTimeout { .. }) => {
-                            return Ok(NodeTaskOutput {
-                                node,
-                                attempt,
-                                result: Err(error),
-                            })
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    let _permit = permit;
-                    let (execution, request) = request.split_execution();
-                    let result = match execution {
-                        PreparedExecution::Agent(invocation) => {
-                            agents.execute(request.map_execution(|()| invocation)).await
-                        }
-                        PreparedExecution::Command(invocation) => {
-                            commands
-                                .execute(request.map_execution(|()| invocation))
-                                .await
-                        }
-                    };
-                    Ok(NodeTaskOutput {
+            let cancellation = request.cancellation.clone();
+            let wait_limit_seconds = request.invocation.timeout_seconds;
+            let permit = match gate
+                .acquire(access, &cancellation, wait_limit_seconds)
+                .await
+            {
+                Ok(permit) => permit,
+                Err(RuntimeError::Cancelled) => {
+                    return Ok(NodeTaskOutput {
                         node,
                         attempt,
-                        result,
+                        result: Ok(NodeExecutionResult::terminal(
+                            NodeTerminalState::Cancellation,
+                        )),
                     })
-                },
-            )
-            .await
+                }
+                Err(error @ RuntimeError::CheckoutLockTimeout { .. }) => {
+                    return Ok(NodeTaskOutput {
+                        node,
+                        attempt,
+                        result: Err(error),
+                    })
+                }
+                Err(error) => return Err(error),
+            };
+            let _permit = permit;
+            let (execution, request) = request.split_execution();
+            let result = match execution {
+                PreparedExecution::Agent(invocation) => {
+                    agents.execute(request.map_execution(|()| invocation)).await
+                }
+                PreparedExecution::Command(invocation) => {
+                    commands
+                        .execute(request.map_execution(|()| invocation))
+                        .await
+                }
+            };
+            Ok(NodeTaskOutput {
+                node,
+                attempt,
+                result,
+            })
         });
         Ok(())
     }

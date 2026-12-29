@@ -22,14 +22,20 @@ pub(super) struct WorkflowAgentExecutor {
     executor: Arc<AgentExecutor>,
     /// Hears of each node's run, when the host shares its pool.
     observer: Option<Arc<dyn ChildObserver>>,
+    custom_providers: Arc<[String]>,
 }
 
 impl WorkflowAgentExecutor {
     pub(super) fn new(
         executor: Arc<AgentExecutor>,
         observer: Option<Arc<dyn ChildObserver>>,
+        custom_providers: Arc<[String]>,
     ) -> Self {
-        Self { executor, observer }
+        Self {
+            executor,
+            observer,
+            custom_providers,
+        }
     }
 }
 
@@ -53,7 +59,12 @@ impl WorkflowNodeExecutor<AgentInvocation> for WorkflowAgentExecutor {
         &'a self,
         request: NodeExecutionRequest<AgentInvocation>,
     ) -> WorkflowExecutionFuture<'a> {
-        Box::pin(async move { self.execute_agent(request).await })
+        Box::pin(
+            rho_providers::provider::scope_custom_openai_compatible_providers(
+                self.custom_providers.clone(),
+                self.execute_agent(request),
+            ),
+        )
     }
 }
 

@@ -4,15 +4,26 @@ use crate::{
     workflow::*,
 };
 use pretty_assertions::assert_eq;
-use std::sync::Arc;
+use rho_providers::provider;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
-struct AllowCommandHosts;
+const CUSTOM: &str = "workflow-command-attempt-host";
+
+struct AllowCommandHosts {
+    scoped_attempts: AtomicUsize,
+}
 impl CommandHostFactory for AllowCommandHosts {
     fn create(
         &self,
         tool: crate::tools::process::WorkflowCommandTool,
         labels: rho_sdk::hooks::HookHostLabels,
     ) -> Result<rho_sdk::ToolHost, RuntimeError> {
+        if provider::provider_descriptor(CUSTOM).is_some() {
+            self.scoped_attempts.fetch_add(1, Ordering::Relaxed);
+        }
         rho_sdk::ToolHost::builder()
             .tool(tool)
             .workspace_policy(crate::app::policy::AppPolicy::Allow)
@@ -76,10 +87,20 @@ async fn real_command_cancellation_loads_and_resumes_with_complete_result() {
         workspace.path(),
         command_workflow(workspace.path(), &ready, &marker),
     );
+    // Tokio does not inherit the run's task-local providers when spawning a node.
+    let names = {
+        let _lock = provider::custom_provider_registry_test_lock();
+        provider::intern_custom_openai_compatible_providers([CUSTOM]).unwrap()
+    };
+    assert!(provider::provider_descriptor(CUSTOM).is_none());
+    let hosts = Arc::new(AllowCommandHosts {
+        scoped_attempts: AtomicUsize::new(0),
+    });
     let command_executor: Arc<dyn WorkflowNodeExecutor<CommandInvocation>> =
         Arc::new(WorkflowCommandExecutor::new(
             rho_sdk::ProcessEnvironment::Empty.into(),
-            Arc::new(AllowCommandHosts),
+            hosts.clone(),
+            names,
         ));
     let active_runner = Arc::new(WorkflowRunner::new(
         home.path().to_owned(),
@@ -127,6 +148,7 @@ async fn real_command_cancellation_loads_and_resumes_with_complete_result() {
     )
     .await
     .unwrap();
+    assert_eq!(hosts.scoped_attempts.load(Ordering::Relaxed), 1);
     let loaded = WorkflowStore::new(home.path())
         .unwrap()
         .load_run(run_id)
@@ -173,6 +195,8 @@ async fn real_command_cancellation_loads_and_resumes_with_complete_result() {
     )
     .await
     .unwrap();
+    assert_eq!(hosts.scoped_attempts.load(Ordering::Relaxed), 2);
+    assert!(provider::provider_descriptor(CUSTOM).is_none());
     assert_eq!(
         resumed.state.state.outcome(),
         Some(WorkflowOutcome::Success)
