@@ -8,7 +8,7 @@ use std::{
 use fs2::FileExt;
 use sha2::{Digest, Sha256};
 
-use crate::workflow::WorkspaceAccess;
+use crate::workflow::{WorkflowLayout, WorkspaceAccess};
 
 use super::{
     artifacts::ensure_private_directory, cancellation::CROSS_PROCESS_CANCEL_POLL, RuntimeError,
@@ -45,7 +45,7 @@ impl CheckoutGate {
                     gate
                 })
         };
-        let locks = rho_home.join("workflows").join("checkout-locks");
+        let locks = WorkflowLayout::new(rho_home).root().join("checkout-locks");
         ensure_private_directory(&locks)?;
         let key = hex::encode(Sha256::digest(workspace.to_string_lossy().as_bytes()));
         let lock_path = locks.join(format!("{key}.lock"));

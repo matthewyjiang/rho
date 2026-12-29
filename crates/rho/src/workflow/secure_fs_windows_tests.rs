@@ -20,11 +20,20 @@ fn path_identity_key_preserves_invalid_utf16() {
     );
 }
 
-// Covers: display-form `//?/` workspace identity matches native `\\?\` paths.
+// Covers: stored verbatim paths match native drive and share names on resume.
 // Owner: secure filesystem Windows identity adapter.
 #[test]
-fn path_identity_matches_display_and_native_verbatim_forms() {
-    let native = Path::new(r"\\?\C:\Users\runner\AppData\Local\Temp\.tmpabc");
-    let display = Path::new("//?/C:/Users/runner/AppData/Local/Temp/.tmpabc");
-    assert!(windows_paths_match(native, display));
+fn path_identity_matches_frozen_and_native_verbatim_forms() {
+    for (stored, verbatim, plain) in [
+        ("//?/C:/work", r"\\?\C:\work", r"c:\WORK\"),
+        (
+            "//?/UNC/server/share/work",
+            r"\\?\UNC\server\share\work",
+            r"\\SERVER\share\work",
+        ),
+    ] {
+        for native in [verbatim, plain] {
+            assert!(windows_paths_match(Path::new(stored), Path::new(native)));
+        }
+    }
 }

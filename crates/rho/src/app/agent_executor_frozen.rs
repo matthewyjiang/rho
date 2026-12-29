@@ -20,7 +20,9 @@ pub(super) fn frozen_cli_launch(
         .executable_identity
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("frozen CLI launch has no executable identity"))?;
-    let verified_executable = crate::workflow::verify_executable_identity(identity, search_path)?;
+    let verified_executable = crate::workflow::verify_executable_identity(identity, |name| {
+        crate::executable::find_on(name, search_path)
+    })?;
     let script_path = crate::workflow::verified_handle_path(
         &verified_executable.executable.file,
         std::path::Path::new(&identity.file.canonical_path),
@@ -59,8 +61,10 @@ pub(super) fn apply_frozen(
     let verified_executable = frozen._verified_executable;
     overrides.executable = Some(frozen.executable);
     overrides.before_spawn = Some(Box::new(move |command| {
-        crate::workflow::verify_executable_identity(&expected_identity, search_path.as_deref())
-            .map_err(std::io::Error::other)?;
+        crate::workflow::verify_executable_identity(&expected_identity, |name| {
+            crate::executable::find_on(name, search_path.as_deref())
+        })
+        .map_err(std::io::Error::other)?;
         let mut files = vec![&verified_executable.executable.file];
         if let Some(interpreter) = &verified_executable.interpreter {
             files.push(&interpreter.file);

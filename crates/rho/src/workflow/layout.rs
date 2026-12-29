@@ -2,6 +2,20 @@ use std::path::{Path, PathBuf};
 
 use super::{AttemptNumber, PlanId, RunId, TaskInstanceId};
 
+/// These bytes are saved in plans and runs and must never change, including
+/// lossy Unicode conversion and any Windows verbatim prefix.
+pub(crate) fn frozen_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        text.replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        text.into_owned()
+    }
+}
+
 pub(crate) fn attempt_directory(
     run_directory: &Path,
     node: &TaskInstanceId,
@@ -22,7 +36,7 @@ pub(crate) struct WorkflowLayout {
 impl WorkflowLayout {
     pub(crate) fn new(rho_home: &Path) -> Self {
         Self {
-            root: crate::paths::user_workflows_dir(rho_home),
+            root: rho_home.join("workflows"),
         }
     }
     pub(crate) fn root(&self) -> &Path {
@@ -65,3 +79,7 @@ impl WorkflowLayout {
         self.run(id).join("mutation.lock")
     }
 }
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod tests;

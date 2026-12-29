@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsStr,
     fs::{File, Metadata},
     io::{Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
@@ -380,20 +379,20 @@ pub(crate) fn read_source_beneath(
 }
 
 /// Freezes the executable at `path` and its script interpreter, if any. An
-/// `#!/usr/bin/env` interpreter is found on `search_path`, the `PATH` of the
+/// `#!/usr/bin/env` interpreter is found by `find_interpreter` on the `PATH` of the
 /// environment the executable will run in (#1659).
 pub(crate) fn freeze_executable_identity(
     path: &Path,
-    search_path: Option<&OsStr>,
+    find_interpreter: impl Fn(&str) -> Option<PathBuf>,
 ) -> WorkflowResult<ExecutableIdentity> {
     let executable = inspect_absolute(path, FrozenPathKind::File, ContentHash::Compute)?;
-    let interpreter = shebang_interpreter(&executable.file, search_path)?;
+    let interpreter = shebang_interpreter(&executable.file, &find_interpreter)?;
     let interpreter_identity = interpreter
         .as_ref()
         .map(|spec| {
             let verified =
                 inspect_absolute(&spec.path, FrozenPathKind::File, ContentHash::Compute)?;
-            if shebang_interpreter(&verified.file, search_path)?.is_some() {
+            if shebang_interpreter(&verified.file, &find_interpreter)?.is_some() {
                 return Err(WorkflowError::Corrupt {
                     path: spec.path.clone(),
                     reason: "nested script interpreters are not supported for frozen execution"
@@ -411,14 +410,14 @@ pub(crate) fn freeze_executable_identity(
 }
 
 /// Checks that the executable and interpreter `expected` froze are still the
-/// ones that would run, finding an `#!/usr/bin/env` interpreter on
-/// `search_path` as [`freeze_executable_identity`] does.
+/// ones that would run, finding an `#!/usr/bin/env` interpreter with
+/// `find_interpreter` as [`freeze_executable_identity`] does.
 pub(crate) fn verify_executable_identity(
     expected: &ExecutableIdentity,
-    search_path: Option<&OsStr>,
+    find_interpreter: impl Fn(&str) -> Option<PathBuf>,
 ) -> WorkflowResult<VerifiedExecutable> {
     let executable = verify_path_identity(&expected.file)?;
-    let measured_interpreter = shebang_interpreter(&executable.file, search_path)?;
+    let measured_interpreter = shebang_interpreter(&executable.file, &find_interpreter)?;
     let interpreter = match (&expected.interpreter, measured_interpreter) {
         (None, None) => None,
         (Some(expected_interpreter), Some(spec))
@@ -523,7 +522,7 @@ pub(super) fn verified_from_open_file(
         ));
     }
     let identity = FrozenPathIdentity {
-        canonical_path: crate::paths::display(&canonical),
+        canonical_path: super::frozen_path(&canonical),
         kind,
         byte_len: if kind == FrozenPathKind::File {
             metadata.len()

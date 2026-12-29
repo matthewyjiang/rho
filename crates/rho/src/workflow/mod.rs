@@ -45,7 +45,7 @@ pub(crate) use durable::{apply_durable_event, derive_snapshot, DurableReplayStat
 pub(crate) use error::{WorkflowError, WorkflowResult};
 pub(crate) use ids::*;
 pub(crate) use instances::{ScopeInstanceId, TaskInstanceId};
-pub(crate) use layout::{attempt_directory, WorkflowLayout};
+pub(crate) use layout::{attempt_directory, frozen_path, WorkflowLayout};
 pub(crate) use migration::check_schema_version;
 pub(crate) use model::*;
 pub(crate) use normalization::normalize_workflow;

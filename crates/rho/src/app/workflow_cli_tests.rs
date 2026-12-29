@@ -244,7 +244,7 @@ async fn resume_preflight_is_self_contained_after_plan_deletion() {
     let plan = store
         .create_plan(
             &graph,
-            crate::paths::display(&workspace),
+            crate::workflow::frozen_path(&workspace),
             &BTreeMap::from([("//workflow.star".to_owned(), "WORKFLOW = None".to_owned())]),
         )
         .unwrap();

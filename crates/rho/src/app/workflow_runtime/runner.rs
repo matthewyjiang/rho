@@ -85,7 +85,7 @@ impl WorkflowRunner {
 
     pub(super) fn validate_security(&self, run: &StoredRun) -> Result<(), RuntimeError> {
         let current_path = self.workspace.canonicalize()?;
-        let current = crate::paths::display(&current_path);
+        let current = crate::workflow::frozen_path(&current_path);
         let identity_matches = {
             #[cfg(windows)]
             {
