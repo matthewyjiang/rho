@@ -16,13 +16,11 @@ use rho_protocol::display::{
     NotificationSubject, NotificationTone, NotificationVisibility,
 };
 
+use crate::display_transcript::NotificationRow;
 use crate::presentation::label::short_id;
-use crate::{
-    app::workflow_runtime::RuntimeEvent,
-    display_transcript::NotificationRow,
-    workflow::{
-        NodeState, RunLifecycle, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowValue,
-    },
+use rho_workflow::driver::RuntimeEvent;
+use rho_workflow::{
+    NodeState, RunLifecycle, StoredRun, TaskInstanceId, WorkflowOutcome, WorkflowValue,
 };
 
 const MODEL_NOTIFICATION_BYTES: usize = 16 * 1024;

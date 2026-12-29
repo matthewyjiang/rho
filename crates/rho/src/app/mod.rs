@@ -107,7 +107,6 @@ pub(crate) mod triggers;
 mod triggers_cli;
 mod uninstall;
 pub(crate) mod workflow_cli;
-pub(crate) mod workflow_runtime;
 mod worktrees_cli;
 
 pub(crate) use agent_binding::relaunch_config;

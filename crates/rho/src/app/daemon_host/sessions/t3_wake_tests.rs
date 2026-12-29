@@ -331,8 +331,8 @@ async fn workflow_completing_but_unpublished_arms_a_watcher() {
     assert!(workflows.register_start("wf-run", "review", "digest", Some("parent".into())));
     workflows.record_event(
         "wf-run",
-        &crate::app::workflow_runtime::RuntimeEvent::Completed {
-            outcome: crate::workflow::WorkflowOutcome::Success,
+        &rho_workflow::driver::RuntimeEvent::Completed {
+            outcome: rho_workflow::WorkflowOutcome::Success,
         },
     );
 

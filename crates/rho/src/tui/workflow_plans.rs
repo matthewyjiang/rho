@@ -4,7 +4,7 @@ use super::{
     item, short_id, with_id, App, ComposerMode, OverlayChrome, PickerBadgeTone, PickerLayout,
     UiPicker, PLAN_PREFIX, UNSUPPORTED_PLAN_PREFIX,
 };
-use crate::workflow::PlanInventory;
+use rho_workflow::PlanInventory;
 
 fn plans_picker(plans: &PlanInventory) -> UiPicker {
     let mut items = vec![item(

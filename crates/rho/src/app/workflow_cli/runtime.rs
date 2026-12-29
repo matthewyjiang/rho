@@ -19,10 +19,6 @@ use crate::{
         session_runtime::UnattendedApprovals,
         subagent_host_input::SubagentHostInputBridge,
         subagent_pool::{StartedWorkflow, SubagentPool, WorkflowEnd},
-        workflow_runtime::{
-            RecoveryDecision, RuntimeError, RuntimeSecurity, WorkflowNodeExecutor,
-            WorkflowObservation, WorkflowRunner,
-        },
     },
     cli::WorkflowRunFormat,
     config::Config,
@@ -30,8 +26,14 @@ use crate::{
     permission_classifier_handler::ClassifierApprovalHandler,
     session_environment::SessionEnvironment,
     tools::workflow_tracker::WorkflowRunTracker,
-    workflow::{ResolvedNode, RunId, StoredRun, WorkflowOutcome},
 };
+use rho_workflow::driver::RecoveryDecision;
+use rho_workflow::driver::RuntimeError;
+use rho_workflow::driver::RuntimeSecurity;
+use rho_workflow::driver::WorkflowNodeExecutor;
+use rho_workflow::driver::WorkflowObservation;
+use rho_workflow::driver::WorkflowRunner;
+use rho_workflow::{ResolvedNode, RunId, StoredRun, WorkflowOutcome};
 
 #[path = "agent.rs"]
 mod agent;
@@ -473,8 +475,7 @@ fn run_end(run: &StoredRun) -> WorkflowEnd {
 
 struct WorkflowRuntime {
     runner: Arc<WorkflowRunner>,
-    command_executor:
-        Arc<dyn WorkflowNodeExecutor<crate::app::workflow_runtime::CommandInvocation>>,
+    command_executor: Arc<dyn WorkflowNodeExecutor<rho_workflow::driver::CommandInvocation>>,
     hosts: Arc<WorkflowCommandHosts>,
     permission_mode: crate::permission::PermissionMode,
     custom_providers: std::sync::Arc<[String]>,
@@ -521,7 +522,7 @@ impl WorkflowRuntime {
             matches!(
                 node,
                 ResolvedNode::Agent(agent)
-                    if agent.runtime == crate::workflow::AgentRuntime::Rho
+                    if agent.runtime == rho_workflow::AgentRuntime::Rho
             )
         });
         if needs_provider_credentials {
@@ -570,15 +571,14 @@ impl WorkflowRuntime {
             // Agent nodes run in the run's environment.
             .with_environment(environment.clone()),
         );
-        let agent_executor: Arc<
-            dyn WorkflowNodeExecutor<crate::app::workflow_runtime::AgentInvocation>,
-        > = Arc::new(WorkflowAgentExecutor::new(
-            app_agent_executor,
-            observer,
-            custom_providers.clone(),
-        ));
+        let agent_executor: Arc<dyn WorkflowNodeExecutor<rho_workflow::driver::AgentInvocation>> =
+            Arc::new(WorkflowAgentExecutor::new(
+                app_agent_executor,
+                observer,
+                custom_providers.clone(),
+            ));
         let command_executor: Arc<
-            dyn WorkflowNodeExecutor<crate::app::workflow_runtime::CommandInvocation>,
+            dyn WorkflowNodeExecutor<rho_workflow::driver::CommandInvocation>,
         > = Arc::new(WorkflowCommandExecutor::new(
             environment.process(),
             Arc::clone(&hosts) as Arc<dyn CommandHostFactory>,

@@ -97,7 +97,6 @@ mod usage;
 mod usage_limits;
 mod usage_limits_cache;
 mod web_client;
-pub(crate) mod workflow;
 mod workspace;
 mod worktree;
 

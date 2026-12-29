@@ -10,12 +10,10 @@ use super::{
     InlineChoiceOption, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     PickerLayout, UiPicker,
 };
-use crate::{
-    app::workflow_cli::{self, discover, WorkflowOps},
-    workflow::{
-        PlanId, PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, StoredRun,
-        UnsupportedRecord, WorkflowError, WorkflowOutcome,
-    },
+use crate::app::workflow_cli::{self, discover, WorkflowOps};
+use rho_workflow::{
+    PlanId, PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, StoredRun,
+    UnsupportedRecord, WorkflowError, WorkflowOutcome,
 };
 
 const SOURCE_PREFIX: &str = "source:";

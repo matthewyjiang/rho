@@ -40,7 +40,7 @@ fn read(place: &Place, id: &str) -> Result<AgentsFileGetResponse, RpcError> {
             // A plugin agent's path is resolved inside its plugin; read it
             // as the catalog did, so a symlink swapped in since fails.
             let text = if origin.is_plugin() {
-                crate::workflow::read_resolved_utf8(path).map_err(|error| error.to_string())
+                rho_workflow::read_resolved_utf8(path).map_err(|error| error.to_string())
             } else {
                 std::fs::read_to_string(path).map_err(|error| error.to_string())
             }

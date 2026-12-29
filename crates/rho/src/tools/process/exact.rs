@@ -55,16 +55,16 @@ pub(crate) struct ExactProcessOutput {
 #[derive(Clone)]
 pub(crate) struct WorkflowCommandTool {
     execution: ProcessExecution,
-    executable_identity: crate::workflow::ExecutableIdentity,
-    cwd_identity: crate::workflow::FrozenPathIdentity,
+    executable_identity: rho_workflow::ExecutableIdentity,
+    cwd_identity: rho_workflow::FrozenPathIdentity,
     result: Arc<Mutex<Option<ExactProcessOutput>>>,
 }
 
 impl WorkflowCommandTool {
     pub(crate) fn new(
         execution: ProcessExecution,
-        executable_identity: crate::workflow::ExecutableIdentity,
-        cwd_identity: crate::workflow::FrozenPathIdentity,
+        executable_identity: rho_workflow::ExecutableIdentity,
+        cwd_identity: rho_workflow::FrozenPathIdentity,
     ) -> Self {
         Self {
             execution,
@@ -163,7 +163,7 @@ impl Tool for WorkflowCommandTool {
 
 fn authorization_execution(
     execution: &ProcessExecution,
-    identity: &crate::workflow::ExecutableIdentity,
+    identity: &rho_workflow::ExecutableIdentity,
 ) -> ProcessExecution {
     let Some(interpreter) = &identity.interpreter else {
         return execution.clone();
@@ -184,8 +184,8 @@ fn authorization_execution(
 
 async fn run_exact_process(
     execution: ProcessExecution,
-    executable_identity: &crate::workflow::ExecutableIdentity,
-    cwd_identity: &crate::workflow::FrozenPathIdentity,
+    executable_identity: &rho_workflow::ExecutableIdentity,
+    cwd_identity: &rho_workflow::FrozenPathIdentity,
     cancellation: &rho_sdk::CancellationToken,
 ) -> Result<ExactProcessOutput, ToolError> {
     ensure_handle_based_launch_supported()?;
@@ -194,20 +194,17 @@ async fn run_exact_process(
     // runs with, such as a daemon session's client's (#1659).
     let search_path = rho_tools::parent_path_for(execution.environment());
     let verified_executable =
-        crate::workflow::verify_executable_identity(executable_identity, |name| {
+        rho_workflow::verify_executable_identity(executable_identity, |name| {
             crate::executable::find_on(name, search_path.as_deref())
         })
         .map_err(|error| execution_error(error.to_string()))?;
-    let verified_cwd = crate::workflow::verify_directory_identity(cwd_identity)
+    let verified_cwd = rho_workflow::verify_directory_identity(cwd_identity)
         .map_err(|error| execution_error(error.to_string()))?;
     let mut command = command_from_execution(&execution, &verified_executable)?;
     command
         .current_dir(
-            crate::workflow::verified_handle_path(
-                &verified_cwd.file,
-                execution.working_directory(),
-            )
-            .map_err(|error| execution_error(error.to_string()))?,
+            rho_workflow::verified_handle_path(&verified_cwd.file, execution.working_directory())
+                .map_err(|error| execution_error(error.to_string()))?,
         )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -221,7 +218,7 @@ async fn run_exact_process(
     if let Some(interpreter) = &verified_executable.interpreter {
         inherited_files.push(&interpreter.file);
     }
-    crate::workflow::configure_handle_inheritance(&mut command, &inherited_files)
+    rho_workflow::configure_handle_inheritance(&mut command, &inherited_files)
         .map_err(|error| execution_error(error.to_string()))?;
     let mut child = command
         .spawn()
@@ -311,24 +308,22 @@ async fn run_exact_process(
 /// Planning rejects command nodes on targets without this launch; this gate
 /// still covers plans and runs frozen before that check existed.
 fn ensure_handle_based_launch_supported() -> Result<(), ToolError> {
-    crate::workflow::HandleLaunch::CURRENT
+    rho_workflow::HandleLaunch::CURRENT
         .ensure()
         .map_err(|error| execution_error(error.to_string()))
 }
 
 fn command_from_execution(
     execution: &ProcessExecution,
-    verified: &crate::workflow::VerifiedExecutable,
+    verified: &rho_workflow::VerifiedExecutable,
 ) -> Result<tokio::process::Command, ToolError> {
     let invocation = execution.invocation();
-    let executable = crate::workflow::verified_handle_path(
-        &verified.executable.file,
-        invocation.executable_path(),
-    )
-    .map_err(|error| execution_error(error.to_string()))?;
+    let executable =
+        rho_workflow::verified_handle_path(&verified.executable.file, invocation.executable_path())
+            .map_err(|error| execution_error(error.to_string()))?;
     let mut command = if let Some(interpreter) = &verified.interpreter {
         let mut command = tokio::process::Command::new(
-            crate::workflow::verified_handle_path(
+            rho_workflow::verified_handle_path(
                 &interpreter.file,
                 Path::new(&interpreter.identity.canonical_path),
             )

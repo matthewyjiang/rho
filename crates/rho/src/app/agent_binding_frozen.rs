@@ -21,7 +21,7 @@ impl AgentBinder {
     /// config supplies credentials and can narrow permission mode, but every
     /// provider, model, prompt, capability, and step choice comes from `frozen`.
     pub(crate) fn bind_frozen(
-        frozen: &crate::workflow::ResolvedAgent,
+        frozen: &rho_workflow::ResolvedAgent,
         current_config: &Config,
         current_tools: &AgentCapabilities,
     ) -> anyhow::Result<BoundAgent> {
@@ -43,7 +43,7 @@ impl AgentBinder {
             compact_when_quiet: false,
         });
         let runtime = match frozen.runtime {
-            crate::workflow::AgentRuntime::Rho => {
+            rho_workflow::AgentRuntime::Rho => {
                 let mut config = current_config.clone();
                 run_frozen_model(frozen, &mut config);
                 if let Some(reasoning) = &frozen.reasoning {
@@ -61,15 +61,15 @@ impl AgentBinder {
                     capabilities,
                 }
             }
-            crate::workflow::AgentRuntime::Antigravity => {
+            rho_workflow::AgentRuntime::Antigravity => {
                 frozen_antigravity_runtime(frozen, permission_mode)?
             }
-            crate::workflow::AgentRuntime::Devin => frozen_devin_runtime(frozen, permission_mode)?,
-            crate::workflow::AgentRuntime::Kiro => frozen_kiro_runtime(frozen, permission_mode)?,
-            crate::workflow::AgentRuntime::RetiredCursor => {
+            rho_workflow::AgentRuntime::Devin => frozen_devin_runtime(frozen, permission_mode)?,
+            rho_workflow::AgentRuntime::Kiro => frozen_kiro_runtime(frozen, permission_mode)?,
+            rho_workflow::AgentRuntime::RetiredCursor => {
                 return Err(retired_runtime_refusal(frozen))
             }
-            crate::workflow::AgentRuntime::ClaudeCli => {
+            rho_workflow::AgentRuntime::ClaudeCli => {
                 // Plans frozen for the retired `claude -p` runtime recorded its
                 // argv and froze the `claude` binary, which cannot speak ACP.
                 if !frozen.arguments.is_empty() {
@@ -119,7 +119,7 @@ fn decode_frozen_prompt_policy(encoded: &str) -> anyhow::Result<PromptPolicy> {
 }
 
 fn frozen_capabilities(
-    frozen: &crate::workflow::ResolvedAgent,
+    frozen: &rho_workflow::ResolvedAgent,
     current_tools: &AgentCapabilities,
 ) -> AgentCapabilities {
     let planned = frozen
@@ -155,7 +155,7 @@ pub(crate) fn narrower_permission_mode(
 
 /// Moves `config` onto the model a frozen workflow agent froze, over its
 /// conversation model; leaves it unset when the two name no whole model.
-fn run_frozen_model(frozen: &crate::workflow::ResolvedAgent, config: &mut Config) {
+fn run_frozen_model(frozen: &rho_workflow::ResolvedAgent, config: &mut Config) {
     let current = config.conversation_model.as_ref();
     let (Some(provider), Some(model)) = (
         frozen
@@ -177,7 +177,7 @@ fn run_frozen_model(frozen: &crate::workflow::ResolvedAgent, config: &mut Config
 /// Why a frozen agent planned for a runtime rho no longer ships cannot run.
 /// Workflow recheck reports it before verifying the plan's executables, and
 /// binding reports it again for any path that skipped the recheck.
-pub(crate) fn retired_runtime_refusal(frozen: &crate::workflow::ResolvedAgent) -> anyhow::Error {
+pub(crate) fn retired_runtime_refusal(frozen: &rho_workflow::ResolvedAgent) -> anyhow::Error {
     anyhow::anyhow!(
         "frozen agent '{}' was planned for the retired {} runtime; plan the workflow again",
         frozen.agent_id,

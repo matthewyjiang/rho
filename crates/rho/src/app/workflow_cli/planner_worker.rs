@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::workflow::EvaluatedPlan;
+use rho_workflow::EvaluatedPlan;
 #[derive(Serialize, Deserialize)]
 struct PlannerWorkerRequest {
     token: String,

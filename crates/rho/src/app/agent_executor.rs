@@ -126,7 +126,7 @@ impl DelegatedBinding {
 
 /// Launch request whose agent definition was resolved and frozen at plan time.
 pub(crate) struct FrozenAgentLaunchRequest {
-    pub(crate) agent: crate::workflow::ResolvedAgent,
+    pub(crate) agent: rho_workflow::ResolvedAgent,
     pub(crate) prompt: String,
     pub(crate) run_id: String,
     pub(crate) output_file: PathBuf,
@@ -520,7 +520,7 @@ impl AgentExecutor {
         let current_tools = AgentCapabilities::all_host_tools();
         let bound = AgentBinder::bind_frozen(&request.agent, &config, &current_tools)?;
         let (frozen_cli, session) = match request.agent.runtime {
-            crate::workflow::AgentRuntime::Rho => {
+            rho_workflow::AgentRuntime::Rho => {
                 let session = request.session.ok_or_else(|| {
                     anyhow::anyhow!("a Rho agent launch has no session to run in")
                 })?;
@@ -529,11 +529,11 @@ impl AgentExecutor {
             // The launch's session is a Rho child's; a run on these runtimes
             // is recorded under a fresh one. `bind_frozen` above already
             // refused a retired runtime.
-            crate::workflow::AgentRuntime::ClaudeCli
-            | crate::workflow::AgentRuntime::Antigravity
-            | crate::workflow::AgentRuntime::Devin
-            | crate::workflow::AgentRuntime::Kiro
-            | crate::workflow::AgentRuntime::RetiredCursor => (
+            rho_workflow::AgentRuntime::ClaudeCli
+            | rho_workflow::AgentRuntime::Antigravity
+            | rho_workflow::AgentRuntime::Devin
+            | rho_workflow::AgentRuntime::Kiro
+            | rho_workflow::AgentRuntime::RetiredCursor => (
                 // Checked now to fail the node early; `apply_frozen` checks
                 // again just before spawn, on the launch's own `PATH`.
                 Some(frozen_cli_launch(

@@ -43,8 +43,8 @@ use crate::{
         ui::SurfaceHost,
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
-    workflow::{RunLifecycle, WorkflowOutcome},
 };
+use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 /// A loaded session's background work, read without its runtime's lock.
 pub(super) struct SessionBackground {

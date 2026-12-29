@@ -8,10 +8,10 @@ use crate::{
         subagent_pool::{child_events, ChildObserver, StartedSubagent},
     },
     subagent::RunState,
-    workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue},
 };
+use rho_workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue};
 
-use crate::app::workflow_runtime::{
+use rho_workflow::driver::{
     artifacts::{write_artifact, write_artifact_with_observation},
     AgentInvocation, AgentSession, CleanupCause, NodeExecutionRequest, NodeExecutionResult,
     NodeProgressReporter, NodeProgressUpdate, RuntimeError, WorkflowExecutionFuture,
@@ -81,7 +81,7 @@ impl WorkflowAgentExecutor {
         } = &prepared.execution;
         let agent_directory = request.attempt_directory.join("agent");
         let run_directory = &request.run_directory;
-        crate::workflow::ensure_directory_beneath(
+        rho_workflow::ensure_directory_beneath(
             run_directory,
             agent_directory
                 .strip_prefix(run_directory)

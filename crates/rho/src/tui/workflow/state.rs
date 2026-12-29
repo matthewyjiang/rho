@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-use crate::{tui::text_selection::CopyNotice, workflow::TaskInstanceId};
+use crate::tui::text_selection::CopyNotice;
+use rho_workflow::TaskInstanceId;
 
 use super::{
     control::{control_policy, ControlPolicy},
@@ -66,9 +67,11 @@ impl WorkflowUiState {
                         return;
                     }
                 }
-                if let Some(index) = self.snapshot.nodes.iter().position(|node| {
-                    matches!(node.state, crate::workflow::NodeState::Running { .. })
-                }) {
+                if let Some(index) =
+                    self.snapshot.nodes.iter().position(|node| {
+                        matches!(node.state, rho_workflow::NodeState::Running { .. })
+                    })
+                {
                     self.selected = index;
                 }
                 self.refresh_details(/*reset_scroll*/ true);

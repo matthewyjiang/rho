@@ -1,10 +1,10 @@
 use std::str::FromStr;
 
 use super::{hub_picker, test_source};
-use crate::workflow::{
+use pretty_assertions::assert_eq;
+use rho_workflow::{
     PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, WorkflowOutcome,
 };
-use pretty_assertions::assert_eq;
 
 // Covers: a discovered source is startable from the hub (action identity, not chrome copy).
 // Owner: workflow hub inventory projection.

@@ -12,10 +12,10 @@ use crate::{
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundRuntime},
     config::{provider_auths_with_credentials, AuthOrigin},
     sdk_config,
-    workflow::{
-        freeze_directory_identity, freeze_executable_identity, ExecutableIdentity, HandleLaunch,
-        NodeExecution, ResolvedAgent, ResolvedCommand, ResolvedNode,
-    },
+};
+use rho_workflow::{
+    freeze_directory_identity, freeze_executable_identity, ExecutableIdentity, HandleLaunch,
+    NodeExecution, ResolvedAgent, ResolvedCommand, ResolvedNode,
 };
 
 /// Resolves agents and executables while freezing plan authority.
@@ -182,10 +182,10 @@ impl PlanHost for AuthorizedPlanHost<'_> {
 /// Node resolution and executable-read authorization take only this, so no
 /// planning adapter can skip [`ensure_program_launchable`].
 #[derive(Clone, Copy)]
-pub(crate) struct LaunchableProgram<'a>(&'a crate::workflow::WorkflowProgram);
+pub(crate) struct LaunchableProgram<'a>(&'a rho_workflow::WorkflowProgram);
 
 impl<'a> LaunchableProgram<'a> {
-    pub(crate) fn program(self) -> &'a crate::workflow::WorkflowProgram {
+    pub(crate) fn program(self) -> &'a rho_workflow::WorkflowProgram {
         self.0
     }
 }
@@ -195,7 +195,7 @@ impl<'a> LaunchableProgram<'a> {
 /// nodes and agents on an external CLI runtime launch a frozen process from
 /// verified handles; in-process Rho agents launch none.
 pub(crate) fn ensure_program_launchable<'a>(
-    program: &'a crate::workflow::WorkflowProgram,
+    program: &'a rho_workflow::WorkflowProgram,
     catalog: &crate::agent::AgentCatalog,
     launch: HandleLaunch,
 ) -> anyhow::Result<LaunchableProgram<'a>> {
@@ -222,7 +222,7 @@ pub(crate) fn ensure_program_launchable<'a>(
 pub(crate) fn resolve_nodes_with_host(
     program: LaunchableProgram<'_>,
     host: &dyn PlanHost,
-) -> anyhow::Result<BTreeMap<crate::workflow::NodeId, ResolvedNode>> {
+) -> anyhow::Result<BTreeMap<rho_workflow::NodeId, ResolvedNode>> {
     program
         .program()
         .root
@@ -246,10 +246,10 @@ pub(crate) fn resolve_nodes_with_host(
                 }
                 NodeExecution::Command(command) => {
                     let (executable, cwd) = match command {
-                        crate::workflow::CommandNode::Direct {
+                        rho_workflow::CommandNode::Direct {
                             executable, cwd, ..
                         }
-                        | crate::workflow::CommandNode::Shell {
+                        | rho_workflow::CommandNode::Shell {
                             executable, cwd, ..
                         } => (executable, cwd),
                     };
@@ -262,9 +262,9 @@ pub(crate) fn resolve_nodes_with_host(
                         host.resolve_executable(executable)?;
                     ResolvedNode::Command(Box::new(ResolvedCommand {
                         executable_identity,
-                        executable: crate::workflow::frozen_path(&executable_path),
+                        executable: rho_workflow::frozen_path(&executable_path),
                         exact_path: true,
-                        cwd: crate::workflow::frozen_path(&cwd_path),
+                        cwd: rho_workflow::frozen_path(&cwd_path),
                         cwd_identity: freeze_directory_identity(&cwd_path)?,
                         environment_policy: "inherit-current-process".to_owned(),
                     }))
@@ -282,7 +282,7 @@ fn resolve_agent(
 ) -> anyhow::Result<ResolvedAgent> {
     let source_origin = entry.metadata.origin.as_str();
     let source_origin = match &entry.metadata.path {
-        Some(path) => format!("{source_origin}:{}", crate::workflow::frozen_path(path)),
+        Some(path) => format!("{source_origin}:{}", rho_workflow::frozen_path(path)),
         None => source_origin.to_owned(),
     };
     let prompt_policy = match &entry.definition.prompt {
@@ -308,11 +308,11 @@ fn resolve_agent(
         agent_id: entry.definition.id.to_string(),
         fingerprint: entry.fingerprint.to_string(),
         runtime: match bound.runtime() {
-            BoundRuntime::Rho { .. } => crate::workflow::AgentRuntime::Rho,
-            BoundRuntime::ClaudeCli { .. } => crate::workflow::AgentRuntime::ClaudeCli,
-            BoundRuntime::Antigravity { .. } => crate::workflow::AgentRuntime::Antigravity,
-            BoundRuntime::Devin { .. } => crate::workflow::AgentRuntime::Devin,
-            BoundRuntime::Kiro { .. } => crate::workflow::AgentRuntime::Kiro,
+            BoundRuntime::Rho { .. } => rho_workflow::AgentRuntime::Rho,
+            BoundRuntime::ClaudeCli { .. } => rho_workflow::AgentRuntime::ClaudeCli,
+            BoundRuntime::Antigravity { .. } => rho_workflow::AgentRuntime::Antigravity,
+            BoundRuntime::Devin { .. } => rho_workflow::AgentRuntime::Devin,
+            BoundRuntime::Kiro { .. } => rho_workflow::AgentRuntime::Kiro,
         },
         source_origin,
         // Workflow-local agents ship with the workflow source the user planned.
@@ -379,7 +379,7 @@ fn resolve_agent(
                 reasoning: reasoning.map(|level| level.to_string()),
                 step_limit: *max_turns,
                 capabilities: tools.iter().cloned().collect(),
-                executable: Some(crate::workflow::frozen_path(&executable)),
+                executable: Some(rho_workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // The adapter takes no arguments; the session carries identity.
                 arguments: Vec::new(),
@@ -404,7 +404,7 @@ fn resolve_agent(
                     .iter()
                     .map(|tool| tool.as_name().to_owned())
                     .collect(),
-                executable: Some(crate::workflow::frozen_path(&executable)),
+                executable: Some(rho_workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv and adds the
                 // run's own agent flags); recorded so the plan shows what will
@@ -427,7 +427,7 @@ fn resolve_agent(
             crate::devin_runtime::fence::admit(*permission_mode)?;
             ResolvedAgent {
                 model: model.clone(),
-                executable: Some(crate::workflow::frozen_path(&executable)),
+                executable: Some(rho_workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv); recorded so
                 // the plan shows what will run.
@@ -452,7 +452,7 @@ fn resolve_agent(
             )?;
             ResolvedAgent {
                 model: model.clone(),
-                executable: Some(crate::workflow::frozen_path(&executable)),
+                executable: Some(rho_workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv and adds the
                 // mode's own flag); recorded so the plan shows what will run.

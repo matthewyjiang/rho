@@ -1,20 +1,18 @@
 use super::{render_dag, workflow_graph};
-use crate::{
-    tui::{
-        terminal_graph::RankOrdering,
-        workflow::event_adapter::{ExecutionMetadata, WorkflowNodeSnapshot},
-    },
-    workflow::{AgentRuntime, NodeId, NodeState, WorkspaceAccess},
+use crate::tui::{
+    terminal_graph::RankOrdering,
+    workflow::event_adapter::{ExecutionMetadata, WorkflowNodeSnapshot},
 };
 use pretty_assertions::assert_eq;
+use rho_workflow::{AgentRuntime, NodeId, NodeState, WorkspaceAccess};
 
 fn node(id: &str, name: &str, deps: &[&str], state: NodeState) -> WorkflowNodeSnapshot {
     WorkflowNodeSnapshot {
-        id: crate::workflow::TaskInstanceId::root(NodeId::new(id).unwrap()),
+        id: rho_workflow::TaskInstanceId::root(NodeId::new(id).unwrap()),
         display_name: name.into(),
         dependencies: deps
             .iter()
-            .map(|dep| crate::workflow::TaskInstanceId::root(NodeId::new(*dep).unwrap()))
+            .map(|dep| rho_workflow::TaskInstanceId::root(NodeId::new(*dep).unwrap()))
             .collect(),
         access: WorkspaceAccess::ReadOnly,
         execution: ExecutionMetadata::Agent {

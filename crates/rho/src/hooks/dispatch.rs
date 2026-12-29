@@ -223,7 +223,7 @@ impl HookEngine {
         workflow_run_id: &str,
         plan_digest: &str,
         duration: Duration,
-        artifacts: &[crate::workflow::DurableArtifactReference],
+        artifacts: &[rho_workflow::DurableArtifactReference],
     ) {
         self.enqueue_workflow(
             WorkflowHookEventKind::Completed,
@@ -244,7 +244,7 @@ impl HookEngine {
         plan_digest: &str,
         outcome: &O,
         duration: Duration,
-        artifacts: &[crate::workflow::DurableArtifactReference],
+        artifacts: &[rho_workflow::DurableArtifactReference],
     ) {
         let Some(outcome) = self.workflow_outcome(
             WorkflowHookEventKind::Failed,
@@ -271,7 +271,7 @@ impl HookEngine {
         workflow_run_id: &str,
         plan_digest: &str,
         duration: Duration,
-        artifacts: &[crate::workflow::DurableArtifactReference],
+        artifacts: &[rho_workflow::DurableArtifactReference],
     ) {
         self.enqueue_workflow(
             WorkflowHookEventKind::Cancelled,
@@ -356,7 +356,7 @@ pub(crate) struct WorkflowNodeFinished<'a, O> {
     pub attempt: u32,
     pub outcome: &'a O,
     pub duration: Duration,
-    pub artifacts: &'a [crate::workflow::DurableArtifactReference],
+    pub artifacts: &'a [rho_workflow::DurableArtifactReference],
 }
 
 const NODE_OUTCOMES: &[&str] = &[

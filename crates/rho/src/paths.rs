@@ -553,7 +553,7 @@ impl HostOwnedSurfaces {
         if let Some(rho_home) = rho_home {
             files.push(snapshot_path(user_config_toml(rho_home), rho_home));
             directories.push(snapshot_path(
-                crate::workflow::WorkflowLayout::new(rho_home)
+                rho_workflow::WorkflowLayout::new(rho_home)
                     .root()
                     .to_owned(),
                 rho_home,

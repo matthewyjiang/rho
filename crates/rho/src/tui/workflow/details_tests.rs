@@ -4,17 +4,17 @@ use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 
 use super::DetailPane;
-use crate::{
-    tui::workflow::event_adapter::{ArtifactReference, ExecutionMetadata, WorkflowNodeSnapshot},
-    workflow::{
-        write_file_beneath, AgentRuntime, ArtifactKind, ArtifactObservation, ArtifactRef, Digest,
-        NodeId, NodeState, NodeTerminalState, WorkspaceAccess,
-    },
+use crate::tui::workflow::event_adapter::{
+    ArtifactReference, ExecutionMetadata, WorkflowNodeSnapshot,
+};
+use rho_workflow::{
+    test_support::write_file_beneath, AgentRuntime, ArtifactKind, ArtifactObservation, ArtifactRef,
+    Digest, NodeId, NodeState, NodeTerminalState, WorkspaceAccess,
 };
 
 fn finished_node(relative: &str, bytes: &[u8]) -> WorkflowNodeSnapshot {
     WorkflowNodeSnapshot {
-        id: crate::workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
+        id: rho_workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
         display_name: "Review".into(),
         dependencies: Vec::new(),
         access: WorkspaceAccess::ReadOnly,
@@ -125,7 +125,7 @@ fn drag_over_body_queues_scrolled_copy_once() {
 #[test]
 fn section_rule_fits_every_width() {
     let body = crate::tui::workflow::output::NodeOutputBody {
-        node_id: crate::workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
+        node_id: rho_workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
         digest: Digest("sha256:dd".into()),
         kind: ArtifactKind::StructuredOutput,
         relative_path: "nodes/review/attempts/1/output.json".into(),

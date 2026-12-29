@@ -1,10 +1,9 @@
 use super::{CommandHostFactory, WorkflowCommandExecutor};
-use crate::{
-    app::workflow_runtime::{test_support::*, *},
-    workflow::*,
-};
 use pretty_assertions::assert_eq;
 use rho_providers::provider;
+use rho_workflow::driver::test_support::*;
+use rho_workflow::driver::*;
+use rho_workflow::*;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -70,7 +69,7 @@ fn command_workflow(
             environment_policy: "empty".into(),
         })),
     );
-    workflow.program_digest = program_digest(&workflow).unwrap();
+    workflow.program_digest = rho_workflow::test_support::program_digest(&workflow).unwrap();
     workflow
 }
 

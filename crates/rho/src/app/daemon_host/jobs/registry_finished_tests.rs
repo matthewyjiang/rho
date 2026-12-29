@@ -248,11 +248,7 @@ fn work_a_daemons_end_cut_off_is_open_until_the_next_turn() {
         )
     };
     let workflow = |parent: &JobId| {
-        JobRecord::new_workflow(
-            parent.clone(),
-            "/work".into(),
-            crate::workflow::RunId::new(),
-        )
+        JobRecord::new_workflow(parent.clone(), "/work".into(), rho_workflow::RunId::fresh())
     };
     let worker = |parent: &JobId| {
         let session = rho_sdk::SessionId::new();

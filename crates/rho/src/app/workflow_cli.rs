@@ -15,16 +15,13 @@ use crate::presentation::label::short_id;
 use crate::{
     cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat},
     session_environment::SessionEnvironment,
-    workflow::{
-        planning_limits, CollectedSources, Diagnostic, InputName, PlanInventory, PlanInventoryItem,
-        PlanningLimitValues, PlanningLimits, PreparedPlan, RunInventory, RunInventoryItem,
-        SourceManifest, StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowService,
-        WorkflowStore, WorkflowValue,
-    },
 };
-
-#[cfg(test)]
-use crate::workflow::PlanConsent;
+use rho_workflow::{
+    planning_limits, CollectedSources, Diagnostic, InputName, PlanInventory, PlanInventoryItem,
+    PlanningLimitValues, PlanningLimits, PreparedPlan, RunInventory, RunInventoryItem,
+    SourceManifest, StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowService, WorkflowStore,
+    WorkflowValue,
+};
 
 use super::{
     agent_binding::{root_host_tools, LaunchTools},
@@ -33,8 +30,8 @@ use super::{
 };
 
 #[cfg(test)]
-use super::workflow_runtime::WorkflowRunner;
-use super::workflow_runtime::{AttemptRecovery, ResetReason};
+use rho_workflow::driver::WorkflowRunner;
+use rho_workflow::driver::{AttemptRecovery, ResetReason};
 
 #[path = "workflow_cli/cancel.rs"]
 mod cancel;
@@ -431,7 +428,7 @@ async fn run_frozen_plan(
     let run = ops.create_confirmed_run(&plan)?;
     runtime::execute_run(
         run,
-        super::workflow_runtime::RecoveryDecision::NormalResume,
+        rho_workflow::driver::RecoveryDecision::NormalResume,
         output,
         config_path,
     )
@@ -515,8 +512,7 @@ fn print_recovery_preview(
         &SessionEnvironment::default(),
     )?;
     let run_id = ops.service.load_run_prefix(prefix)?.manifest.run_id;
-    let preview =
-        crate::app::workflow_runtime::preview_recovery(&crate::paths::rho_dir()?, run_id)?;
+    let preview = rho_workflow::driver::preview_recovery(&crate::paths::rho_dir()?, run_id)?;
     match output {
         Some(WorkflowRunFormat::Jsonl) => write_json_document(&preview),
         None | Some(WorkflowRunFormat::Text) => {

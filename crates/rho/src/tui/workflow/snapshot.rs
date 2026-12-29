@@ -9,7 +9,7 @@ use super::event_adapter::{
     ArtifactReference, CancellationState, ExecutionMetadata, PlanApprovalState,
     SourceDigestSummary, TerminalReason, WorkflowNodeSnapshot, WorkflowSnapshot,
 };
-use crate::workflow::{
+use rho_workflow::{
     CommandNode, Digest, NodeExecution, NodeState, NodeTerminalState, RunLifecycle, StoredRun,
     TaskInstanceId, Template, TemplatePart, WorkflowState,
 };
@@ -29,7 +29,7 @@ pub(crate) fn from_stored_run(run: &StoredRun) -> WorkflowSnapshot {
                 _ => None,
             };
             let execution = match leaf.execution {
-                crate::workflow::LeafExecution::Agent {
+                rho_workflow::LeafExecution::Agent {
                     resolved: agent, ..
                 } => ExecutionMetadata::Agent {
                     name: agent.agent_id.clone(),
@@ -37,7 +37,7 @@ pub(crate) fn from_stored_run(run: &StoredRun) -> WorkflowSnapshot {
                     provider: agent.provider.clone(),
                     model: agent.model.clone(),
                 },
-                crate::workflow::LeafExecution::Command {
+                rho_workflow::LeafExecution::Command {
                     resolved: command, ..
                 } => ExecutionMetadata::Command {
                     executable: command.executable.clone(),

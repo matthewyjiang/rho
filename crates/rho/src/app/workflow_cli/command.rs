@@ -3,15 +3,13 @@ use std::{path::Path, sync::Arc, time::Duration};
 use rho_sdk::{ProcessExecution, ProcessOutputLimits, ToolHost, ToolHostCall};
 use rho_tools::SharedProcessEnvironment;
 
-use crate::{
-    tools::process::{ExactProcessExit, WorkflowCommandTool},
-    workflow::{
-        ArtifactObservation, AttemptArtifacts, CommandExit, CommandOutcome, NodeTerminalState,
-        ValidatedOutputRef, WorkflowValue,
-    },
+use crate::tools::process::{ExactProcessExit, WorkflowCommandTool};
+use rho_workflow::{
+    ArtifactObservation, AttemptArtifacts, CommandExit, CommandOutcome, NodeTerminalState,
+    ValidatedOutputRef, WorkflowValue,
 };
 
-use crate::app::workflow_runtime::{
+use rho_workflow::driver::{
     artifacts::{write_artifact, write_artifact_with_observation, write_json},
     CommandInvocation, NodeExecutionRequest, NodeExecutionResult, RuntimeError,
     WorkflowExecutionFuture, WorkflowNodeExecutor,
@@ -240,7 +238,7 @@ fn canonical_paths_match(left: &Path, right: &Path) -> bool {
 
 #[cfg(windows)]
 fn canonical_paths_match(left: &Path, right: &Path) -> bool {
-    crate::workflow::windows_paths_match(left, right)
+    rho_workflow::windows_paths_match(left, right)
 }
 
 fn stream_observation(

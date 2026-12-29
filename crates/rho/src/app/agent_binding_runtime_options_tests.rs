@@ -11,8 +11,8 @@ use crate::{
     config::Config,
     permission::PermissionMode,
     runtime_options::RuntimeOptions,
-    workflow::{AgentRuntime, ResolvedAgent},
 };
+use rho_workflow::{AgentRuntime, ResolvedAgent};
 
 fn macos() -> RuntimeOptions {
     std::collections::BTreeMap::from([("platform".to_owned(), "macos".to_owned())]).into()

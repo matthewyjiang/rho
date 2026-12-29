@@ -4,17 +4,17 @@ use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 
 use super::{body_matches_node, load_finished_output, primary_artifact, render_body_lines};
-use crate::{
-    tui::workflow::event_adapter::{ArtifactReference, ExecutionMetadata, WorkflowNodeSnapshot},
-    workflow::{
-        write_file_beneath, AgentRuntime, ArtifactKind, ArtifactObservation, ArtifactRef, Digest,
-        NodeId, NodeState, NodeTerminalState, WorkspaceAccess,
-    },
+use crate::tui::workflow::event_adapter::{
+    ArtifactReference, ExecutionMetadata, WorkflowNodeSnapshot,
+};
+use rho_workflow::{
+    test_support::write_file_beneath, AgentRuntime, ArtifactKind, ArtifactObservation, ArtifactRef,
+    Digest, NodeId, NodeState, NodeTerminalState, WorkspaceAccess,
 };
 
 fn terminal_agent(artifacts: Vec<ArtifactReference>) -> WorkflowNodeSnapshot {
     WorkflowNodeSnapshot {
-        id: crate::workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
+        id: rho_workflow::TaskInstanceId::root(NodeId::new("review").unwrap()),
         display_name: "Review".into(),
         dependencies: Vec::new(),
         access: WorkspaceAccess::ReadOnly,
@@ -154,7 +154,7 @@ fn skips_running_nodes() {
         b"secret",
     )]);
     node.state = NodeState::Running {
-        attempt: crate::workflow::AttemptNumber::new(1).unwrap(),
+        attempt: rho_workflow::AttemptNumber::new(1).unwrap(),
     };
     assert!(load_finished_output(dir.path(), &node).is_none());
 }

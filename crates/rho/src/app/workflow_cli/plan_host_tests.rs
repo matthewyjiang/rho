@@ -1,12 +1,9 @@
 use pretty_assertions::assert_eq;
 
 use super::{ensure_program_launchable, resolve_nodes_with_host, DiscoveringPlanHost};
-use crate::{
-    agent::{AgentCatalog, AgentCatalogSources, AgentSource},
-    workflow::{
-        test_support, CommandNode, HandleLaunch, Node, NodeExecution, WorkflowError,
-        WorkspaceAccess,
-    },
+use crate::agent::{AgentCatalog, AgentCatalogSources, AgentSource};
+use rho_workflow::{
+    test_support, CommandNode, HandleLaunch, Node, NodeExecution, WorkflowError, WorkspaceAccess,
 };
 
 /// Built-ins plus a workflow agent, `claude`, on the Claude CLI runtime.
@@ -130,7 +127,7 @@ fn planning_freezes_the_auth_of_whoever_runs_it() {
     let frozen = nodes
         .into_values()
         .map(|node| match node {
-            crate::workflow::ResolvedNode::Agent(agent) => agent.auth_profile,
+            rho_workflow::ResolvedNode::Agent(agent) => agent.auth_profile,
             other => panic!("expected an agent: {other:?}"),
         })
         .collect::<Vec<_>>();

@@ -754,7 +754,7 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
     let workflow = JobRecord::new_workflow(
         session.id.clone(),
         PathBuf::from("/work"),
-        crate::workflow::RunId::new(),
+        rho_workflow::RunId::fresh(),
     );
     let subagent = |parent: JobId| {
         JobRecord::new_subagent(
@@ -1051,7 +1051,7 @@ fn a_deleted_session_takes_its_job_and_its_subagents() {
     let drive = ended(JobRecord::new_workflow(
         deleted_job.id.clone(),
         workspace.clone(),
-        crate::workflow::RunId::new(),
+        rho_workflow::RunId::fresh(),
     ));
     let node = subagent(&drive);
     let stay = states(vec![started.clone(), drive.clone(), node.clone()]);

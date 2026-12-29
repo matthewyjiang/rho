@@ -196,7 +196,7 @@ pub(super) enum WorkflowPayload<'a> {
         plan_digest: &'a str,
         outcome: Option<&'a str>,
         duration_ms: Option<u64>,
-        artifacts: &'a [crate::workflow::DurableArtifactReference],
+        artifacts: &'a [rho_workflow::DurableArtifactReference],
     },
     Node {
         workflow_run_id: &'a str,
@@ -205,7 +205,7 @@ pub(super) enum WorkflowPayload<'a> {
         attempt: u32,
         outcome: Option<&'a str>,
         duration_ms: Option<u64>,
-        artifacts: &'a [crate::workflow::DurableArtifactReference],
+        artifacts: &'a [rho_workflow::DurableArtifactReference],
     },
 }
 
@@ -222,7 +222,7 @@ struct BoundedWorkflowPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    artifact_references: Vec<crate::workflow::DurableArtifactReference>,
+    artifact_references: Vec<rho_workflow::DurableArtifactReference>,
 }
 
 impl BoundedWorkflowPayload {
@@ -286,10 +286,10 @@ impl BoundedWorkflowPayload {
 }
 
 fn bounded_artifacts(
-    artifacts: &[crate::workflow::DurableArtifactReference],
+    artifacts: &[rho_workflow::DurableArtifactReference],
     bounds: HookPayloadBounds,
     truncation: &mut AppHookTruncation,
-) -> Vec<crate::workflow::DurableArtifactReference> {
+) -> Vec<rho_workflow::DurableArtifactReference> {
     let mut bounded = Vec::new();
     let mut encoded_bytes = 0usize;
     for (index, artifact) in artifacts.iter().enumerate() {

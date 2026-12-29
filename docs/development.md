@@ -394,7 +394,7 @@ Run performance comparisons ad hoc. Record the commands, source commits, environ
 
 ## Workflow limits and cancellation tests
 
-Workflow planning policy lives in `crates/rho/src/workflow/planning_limits.rs`. Named budgets cover source modules, evaluator work and heap, values, graph structure, schemas, runtime output, templates, prompts, argv, and inputs. Runtime limits are frozen into the plan. Budget errors identify the budget, limit, and requested value.
+Workflow planning policy lives in `crates/rho/internal/rho-workflow/src/planning_limits.rs`. Named budgets cover source modules, evaluator work and heap, values, graph structure, schemas, runtime output, templates, prompts, argv, and inputs. Runtime limits are frozen into the plan. Budget errors identify the budget, limit, and requested value.
 
 The evaluator heap metric matches Starlark's enforced quantity: mutable-heap peak plus frozen-heap allocated bytes. `graph_bytes` covers the entire serialized scoped program, including its root and input schemas, rather than just the root graph. The planner process also has a coarse OS memory backstop: `RLIMIT_AS` on Linux and a Job Object process-memory commit limit on Windows.
 
@@ -437,13 +437,6 @@ python3 scripts/check_architecture.py --self-test
 
 The script uses only the Python standard library and reads policy from `scripts/architecture.json`. It enforces these repository policies:
 
-- `crates/rho/src/workflow` and `crates/rho/src/app/workflow_runtime/runner.rs` must not import the application's `tools` module. Workflow validation owns the read-only capability policy. It uses the separate `rho_tools` crate to identify edit tools.
-- The same workflow and runner files must not import application `paths` or `executable`. Workflow owns the storage layout and frozen path format. Callers supply interpreter lookup on the execution environment’s `PATH`.
-- `app/workflow_runtime.rs` and its submodules, including tests, dispatch through `WorkflowNodeExecutor`. Concrete agent and command executors, custom provider scopes (`rho_providers`) and permission policy belong to the application host.
-- Workflow freeze and inspection use resolved data. The host reads configuration, binds agents and launches the planner process.
-- `app/workflow_cli/ops.rs` leaves workspace, digest and consent checks to the stored plan or run. The host rechecks live authorization before the driver decides whether resume needs confirmation.
-- The workflow driver records observations before notifying the host. Only the host may depend on `hooks` or `HookEngine` to deliver them.
-- `crates/rho/src/workflow`, tests included, must not name `runtime_options`. A frozen plan holds the options as plain values, and `app` converts them where it plans and binds agents (`forbidden_dependencies`).
 - Hand-written production Rust files under workspace crate `src/` directories, plus crate `build.rs` files, have a 1,000-line default budget (`default_production_line_budget`).
 - Dedicated test files, including files under a `tests/` directory and `*_test.rs`, `*_tests.rs`, or `tests.rs`, are excluded. Inline tests still count toward their production file's budget.
 - Generated Rust files are excluded only when their exact path and reason are recorded in `generated_files` in `scripts/architecture.json`. There are currently no generated-file exclusions.
@@ -454,6 +447,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `crates/rho/src/main.rs` has a 50-line thin-binary budget so application orchestration remains in the library (`thin_binary_budgets`).
 - `crates/rho/src/app` may not name `tui`, except in the few files that open the TUI, so application code also runs without a terminal. `crates/rho/src/terminal_input`, which the TUI and prompts printed outside it share, names neither `tui` nor `app` (`forbidden_source_patterns`).
 - Put private app crates under `crates/rho/internal/` with `publish = false` and a path dependency from the app. Cargo includes them in workspace builds and tests automatically. Do not list them in `workspace.members`: Release Please uses that list to propose version bumps, and counts changes under `crates/rho/` toward the app's release.
+- `rho-workflow` is an unpublished dependency of the application. It owns planning, saved records and execution. The application supplies resolved nodes and executors and delivers hook observations.
 - `rho-git` is an unpublished dependency of the application alone. It owns Git commands, repository discovery, remote URLs and publication checks. The application decides which programs a checkout may run and manages the lifetime of worktrees.
 - Git (`crates/rho/internal/rho-git`), workspace and worktree code (`workspace*` and `worktree*` in `crates/rho/src`), tests included, must not import `config`. Callers pass it the setting values it needs (`forbidden_source_patterns`).
 - `forbidden_source_patterns` match sequences of tokens. The scanner returns only identifiers, `::`, `{`, `}`, `;` and `,`, so a sequence that names anything else, such as `<`, `.` or `(`, could never match and is an error.

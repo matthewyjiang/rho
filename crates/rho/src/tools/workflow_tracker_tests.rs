@@ -45,7 +45,7 @@ fn rail_rows_are_session_scoped_and_follow_delivery() {
 // Owner: tracker policy; the existing tests cover notifications, not live events.
 #[test]
 fn rail_runtime_events_preserve_lifecycle_and_terminal_snapshot() {
-    use crate::workflow::{AttemptNumber, NodeId, NodeTerminalState, TaskInstanceId};
+    use rho_workflow::{AttemptNumber, NodeId, NodeTerminalState, TaskInstanceId};
     let tracker = WorkflowRunTracker::new();
     tracker.bind_parent_session("parent");
     tracker.register_start("run", "review", "digest", None);
@@ -57,7 +57,7 @@ fn rail_runtime_events_preserve_lifecycle_and_terminal_snapshot() {
         "run",
         &RuntimeEvent::StateChanged {
             revision: 1,
-            activity: crate::app::workflow_runtime::WorkflowActivitySnapshot {
+            activity: rho_workflow::driver::WorkflowActivitySnapshot {
                 lifecycle: RunLifecycle::Cancelling,
                 outcome: None,
                 tasks: BTreeMap::from([
@@ -188,7 +188,7 @@ fn driver_failure_preserves_last_known_workflow_lifecycle() {
             "run",
             &RuntimeEvent::StateChanged {
                 revision: 1,
-                activity: crate::app::workflow_runtime::WorkflowActivitySnapshot {
+                activity: rho_workflow::driver::WorkflowActivitySnapshot {
                     lifecycle,
                     outcome: None,
                     tasks: BTreeMap::new(),

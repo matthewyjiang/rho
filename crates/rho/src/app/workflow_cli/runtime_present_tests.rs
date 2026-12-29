@@ -3,10 +3,8 @@ use serde_json::json;
 
 use super::super::WORKFLOW_WIRE_VERSION;
 use super::runtime_event_json;
-use crate::{
-    app::workflow_runtime::RuntimeEvent,
-    workflow::{AttemptNumber, NodeId, NodeTerminalState, RunId, WorkflowOutcome},
-};
+use rho_workflow::driver::RuntimeEvent;
+use rho_workflow::{AttemptNumber, NodeId, NodeTerminalState, RunId, WorkflowOutcome};
 
 // Covers: RuntimeEvent wire body comes from Serialize, with envelope fields layered on.
 // Owner: workflow CLI runtime event presentation.
@@ -15,7 +13,7 @@ fn runtime_event_json_matches_wire_shape() {
     let run_id = "00000000-0000-4000-8000-000000000001"
         .parse::<RunId>()
         .unwrap();
-    let node = crate::workflow::TaskInstanceId::root(NodeId::new("build").unwrap());
+    let node = rho_workflow::TaskInstanceId::root(NodeId::new("build").unwrap());
     let attempt = AttemptNumber::new(2).unwrap();
 
     assert_eq!(
@@ -24,8 +22,8 @@ fn runtime_event_json_matches_wire_shape() {
             run_id,
             &RuntimeEvent::StateChanged {
                 revision: 7,
-                activity: crate::app::workflow_runtime::WorkflowActivitySnapshot {
-                    lifecycle: crate::workflow::RunLifecycle::Running,
+                activity: rho_workflow::driver::WorkflowActivitySnapshot {
+                    lifecycle: rho_workflow::RunLifecycle::Running,
                     outcome: None,
                     tasks: Default::default(),
                 },

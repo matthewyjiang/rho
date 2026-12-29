@@ -3,10 +3,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use pretty_assertions::assert_eq;
 
 use super::beyond_kept;
-use crate::{
-    app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd},
-    workflow::RunId,
-};
+use crate::app::daemon_host::jobs::{JobId, JobRecord, JobState, TurnEnd};
+use rho_workflow::RunId;
 
 // Covers: past the cap the daemon forgets the oldest ended subagent and
 // workflow runs, never a session job, a run still under way, or a run a
@@ -48,7 +46,7 @@ fn forgets_only_the_oldest_ended_runs_no_kept_job_needs() {
         at(
             created_at,
             ended(),
-            JobRecord::new_workflow(parent.id.clone(), workspace.clone(), RunId::new()),
+            JobRecord::new_workflow(parent.id.clone(), workspace.clone(), RunId::fresh()),
         )
     };
     let drive = workflow(1, &session);
