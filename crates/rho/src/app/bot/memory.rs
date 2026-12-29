@@ -13,8 +13,8 @@ use super::session::as_resolved;
 /// The file's name.
 pub(super) const FILE: &str = "MEMORY.md";
 
-/// The file beside it with a line for each thing talked over or done, by which
-/// the bot finds the conversation again. No turn is told what it says.
+/// The bot's log of what was discussed, one line per topic, in the same folder.
+/// The bot opens it when it needs it; its text is not in the prompt.
 pub(super) const LOG: &str = "log.md";
 
 /// The bytes one should have at most.
