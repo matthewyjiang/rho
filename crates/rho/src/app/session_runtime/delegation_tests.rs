@@ -17,6 +17,7 @@ use crate::{
         pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
+        triggers::{test_support::triggers_in, By, RunBatch, TriggerInbox, Triggers},
     },
     tools::{
         process::{KeepWarm, ProcessLimits, ProcessManager, ProcessRole},
@@ -748,7 +749,10 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
 
     let reserved = {
         let delivery = crate::app::notification_delivery::lock();
-        fixture.host.delivery.collect(&delivery)
+        fixture
+            .host
+            .delivery
+            .collect(RunBatch::default(), &delivery)
     };
     tell("second", Some("newer"));
     tell("third", None);
@@ -769,6 +773,100 @@ async fn notices_put_back_keep_their_place_ahead_of_newer_ones() {
             (here("third"), None),
         ]
     );
+}
+
+/// Runs a prompt of a session whose triggers' runs come from `inbox`, and
+/// gives how many boundary inputs it applied.
+async fn prompt_with(inbox: TriggerInbox) -> usize {
+    let done = ModelResponse::Assistant(vec![ContentBlock::Text("done".into())]);
+    let runtime = Rho::builder()
+        .provider(ScriptedProvider::new(
+            ModelIdentity::new("scripted", "test", "model"),
+            [ScriptedTurn::completed(done)],
+        ))
+        .build()
+        .unwrap();
+    let session = runtime.session(SessionOptions::new()).await.unwrap();
+    let mut host = Delegation::attach(
+        &session,
+        BackgroundSources {
+            surfaces: None,
+            pull_requests: None,
+            triggers: Some(&inbox),
+            lost_work: None,
+            subagents: None,
+            processes: None,
+            workflows: &WorkflowRunTracker::new(),
+            peer_sessions: None,
+            answers: None,
+        },
+        BackgroundWait::HostTurns,
+        /*storage*/ None,
+        crate::session::SessionPersistence::Saved,
+        /*held*/ &mut None,
+    )
+    .unwrap();
+    let mut run = session.start(UserInput::text("work")).await.unwrap();
+    Delegation::drive(&mut host, async {
+        let mut applied = 0;
+        while let Some(event) = run.next_event().await {
+            applied += usize::from(matches!(event, RunEvent::BoundaryInputApplied { .. }));
+        }
+        applied
+    })
+    .await
+}
+
+// Covers: every session waiting at its next step while the disk takes the
+// triggers' file, for a run another session is about to read or a change; and a
+// session reading a run before that is saved
+// Owner: shared CLI/daemon delivery receipts.
+#[test]
+fn a_slow_save_of_the_triggers_holds_up_only_who_asked_for_it() {
+    /// Longer than any of this takes on a slow machine, so a hang fails.
+    const HANG: Duration = Duration::from_secs(60);
+    fn block_on<T>(work: impl std::future::Future<Output = T>) -> T {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        runtime.unwrap().block_on(work)
+    }
+    fn home() -> rho_protocol::SessionId {
+        rho_protocol::SessionId::new("home")
+    }
+    fn read(triggers: Triggers) -> usize {
+        block_on(prompt_with(triggers.inbox(home())))
+    }
+    fn pause(triggers: Triggers) -> usize {
+        triggers.pause("ci", /*paused*/ true, By::Person).unwrap();
+        0
+    }
+    type Save = fn(Triggers) -> usize;
+    for (save, applied) in [(read as Save, 1), (pause, 0)] {
+        let dir = tempfile::tempdir().unwrap();
+        let triggers = triggers_in(dir.path());
+        let target = rho_protocol::TriggerTarget::Session { session: home() };
+        let trigger = rho_protocol::Trigger::new("ci", "Look at it.", target);
+        block_on(triggers.save(trigger, By::Person)).unwrap();
+        block_on(triggers.run("ci", None)).unwrap();
+
+        let (begins, release) = triggers.hold_next_save();
+        let saving = std::thread::spawn({
+            let triggers = triggers.clone();
+            move || save(triggers)
+        });
+        begins.recv_timeout(HANG).unwrap();
+        let (done, other) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let inbox = triggers.inbox(rho_protocol::SessionId::new("other"));
+            let _ = done.send(block_on(prompt_with(inbox)));
+        });
+        let other = other.recv_timeout(HANG);
+        let waited = !saving.is_finished();
+        drop(release);
+        let got = (other, waited, saving.join().unwrap());
+        assert_eq!(got, (Ok(0), true, applied));
+    }
 }
 
 // Covers: ending the event pump immediately after input commits must still

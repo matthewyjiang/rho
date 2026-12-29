@@ -8,7 +8,7 @@ use rho_protocol::display::NotificationAnswer;
 use serde_json::json;
 
 use super::{Answer, Asked, Form, FormAnswers, SelfQuestions};
-use crate::app::{boundary_sources::BoundarySource, peer_sessions::Receipt};
+use crate::app::{boundary_sources::BoundarySource, peer_sessions::Receipt, triggers::RunBatch};
 
 fn answer(title: &str) -> Answer {
     Answer {
@@ -83,7 +83,11 @@ fn an_answer_waits_until_a_boundary_commits_it() {
                 }
                 Answered => inbox.answered(answer("Which color?"), receipt()),
                 Restore => inbox.restore_answer(answer("Which color?"), receipt()),
-                Reserve => reserved = Some(BoundarySource::Answers(inbox.clone()).reserve()),
+                Reserve => {
+                    reserved = Some(
+                        BoundarySource::Answers(inbox.clone()).reserve(&mut RunBatch::default()),
+                    )
+                }
                 Drop => reserved = None,
                 Commit => reserved.as_mut().expect("reserved").commit(),
             }

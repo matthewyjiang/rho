@@ -214,11 +214,7 @@ impl Delegation {
             // owner did on a surface. Asked after `reminder`, so that nothing
             // they do in between counts as reminded of.
             let owing = owing.filter(|(_, bot)| match bot {
-                BotSession::Chat(_) => {
-                    let delivery = crate::app::notification_delivery::lock();
-                    let batch = self.delivery.collect(&delivery);
-                    !batch.has_results()
-                }
+                BotSession::Chat(_) => !self.delivery.has_results(),
                 BotSession::Channel(_) => true,
             });
             if let Some((text, bot)) = owing {
@@ -237,9 +233,10 @@ impl Delegation {
             // Subscribe before collecting so a finish between the snapshot
             // and the wait below still wakes it.
             let arrived = self.delivery.arrivals();
+            let runs = self.delivery.take_runs();
             {
                 let delivery = crate::app::notification_delivery::lock();
-                let batch = self.delivery.collect(&delivery);
+                let batch = self.delivery.collect(runs, &delivery);
                 let due = batch.has_results()
                     || self.delivery.action_requested()
                     || boundary == InputBoundary::BeforeProvider;

@@ -334,6 +334,28 @@ fn a_slow_save_holds_up_no_other_session() {
     assert_eq!(others, Ok(true), "another session waited for the disk");
 }
 
+// Covers: what happens while a change is saved undone by that change, in memory
+// or in the file
+// Owner: service
+#[tokio::test]
+async fn a_change_keeps_what_happened_during_its_save() {
+    let daemon = Daemon::new();
+    let triggers = daemon.start();
+    triggers.save(trigger(None), By::Person).await.unwrap();
+    let (begins, release) = triggers.hold_next_save();
+    let pausing = triggers.clone();
+    let paused = std::thread::spawn(move || pausing.pause("ci", /*paused*/ true, By::Person));
+    begins.recv_timeout(HANG).unwrap();
+    triggers.book().reads_triggered(&home());
+    drop(release);
+    assert_eq!(paused.join().unwrap(), Ok(()));
+
+    for triggers in [triggers, daemon.start()] {
+        let paused = triggers.get("ci").unwrap().trigger.paused;
+        assert_eq!((paused, triggers.is_triggered(&home())), (true, true));
+    }
+}
+
 // Covers: a session's agent free to add triggers after a restart, though a
 // message a trigger's run led to was read there, as the mark was in memory only
 // Owner: service
