@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
+use crate::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
 use {
     crate::{config::mcp::McpConfig, model_aliases::ModelAliases},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
@@ -23,7 +24,7 @@ use super::{
     registry::AGENT_SETTINGS,
     setting::{load_settings, save_settings, unknown_keys, AnySetting, ConfigError},
     AuthSource, CompactionPercents, Config, InternalAgentModelConfig, InternalAgentTarget,
-    ModelKind, CLAUDE_CLI_RUNTIME_KEY,
+    ModelKind,
 };
 
 /// Non-fatal issue found while loading config.
@@ -699,12 +700,10 @@ fn internal_agent_runtime_key(
 ) -> InternalAgentRuntimeKey {
     let to = match runtime {
         None | Some(crate::config::RHO_RUNTIME_KEY) => return InternalAgentRuntimeKey::Rho,
-        Some(crate::config::CLAUDE_CLI_RUNTIME_KEY)
-            if crate::agent::internal_agent_accepts_claude_runtime(id) =>
-        {
+        Some(CLAUDE_CLI_RUNTIME_KEY) if crate::agent::internal_agent_accepts_claude_runtime(id) => {
             return InternalAgentRuntimeKey::ClaudeCli
         }
-        Some(crate::config::CLAUDE_CLI_RUNTIME_KEY) => format!(
+        Some(CLAUDE_CLI_RUNTIME_KEY) => format!(
             "\"{}\" with the conversation selection; agent '{id}' cannot delegate",
             crate::config::RHO_RUNTIME_KEY
         ),

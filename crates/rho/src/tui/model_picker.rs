@@ -1,6 +1,5 @@
 use super::{PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints, RuntimeModelView, UiPicker};
-use crate::claude_runtime::models as claude_models;
-use crate::config::CLAUDE_CLI_RUNTIME_KEY;
+use crate::claude_runtime::models::{self as claude_models, CLAUDE_CLI_RUNTIME_KEY};
 use crate::keybindings::Keybindings;
 use rho_providers::model::{catalog, favorites};
 

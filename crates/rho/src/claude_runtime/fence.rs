@@ -399,7 +399,7 @@ pub(crate) fn require_claude_reasoning(
 ) -> anyhow::Result<Option<ReasoningLevel>> {
     match reasoning {
         None => Ok(None),
-        Some(level) if crate::config::claude_effort(level).is_some() => Ok(Some(level)),
+        Some(level) if super::models::claude_effort(level).is_some() => Ok(Some(level)),
         Some(level) => anyhow::bail!(
             "reasoning '{level}' is not a Claude Code effort level; \
 expected one of: low, medium, high, xhigh, max (omit to inherit Claude's default)"

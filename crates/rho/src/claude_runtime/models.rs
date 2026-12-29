@@ -7,6 +7,25 @@
 //! launches. A full model id remains valid everywhere Rho accepts a model, it
 //! is simply not offered as a row.
 
+use rho_providers::reasoning::ReasoningLevel;
+
+/// `runtime` value that selects the Claude Code CLI for an internal agent.
+/// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
+pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
+
+/// Claude effort for a Rho `reasoning:` level. Claude accepts `low`,
+/// `medium`, `high`, `xhigh`, and `max`; `off` and `minimal` have none.
+pub(crate) fn claude_effort(level: ReasoningLevel) -> Option<&'static str> {
+    match level {
+        ReasoningLevel::Off | ReasoningLevel::Minimal => None,
+        ReasoningLevel::Low => Some("low"),
+        ReasoningLevel::Medium => Some("medium"),
+        ReasoningLevel::High => Some("high"),
+        ReasoningLevel::Xhigh => Some("xhigh"),
+        ReasoningLevel::Max => Some("max"),
+    }
+}
+
 /// The adapter's model select option id, which a run's model sets through
 /// `_meta` and `ANTHROPIC_MODEL` instead ([`super::policy`]).
 pub(crate) const MODEL_CONFIG_ID: &str = "model";
@@ -21,7 +40,7 @@ pub(crate) const EFFORT_CONFIG_ID: &str = "effort";
 pub(crate) const OPTIONS_CACHE: crate::acp_runtime::seen_options::SeenOptionsCache =
     crate::acp_runtime::seen_options::SeenOptionsCache {
         file: "claude-cli-options.json",
-        runtime: crate::config::CLAUDE_CLI_RUNTIME_KEY,
+        runtime: CLAUDE_CLI_RUNTIME_KEY,
     };
 
 /// One offered Claude model alias.
@@ -76,7 +95,7 @@ pub(crate) fn is_offered_alias(model: &str) -> bool {
 /// Display only: it fills the source slot in a `<source>/<model>` reference on
 /// picker rows, status lines, and badges, and matches the `/login claude-code`
 /// target a user types. It is not the persisted `runtime` key, which is
-/// `crate::config::CLAUDE_CLI_RUNTIME_KEY` (`claude-cli`).
+/// [`CLAUDE_CLI_RUNTIME_KEY`] (`claude-cli`).
 pub(crate) const CLAUDE_CODE_SOURCE_LABEL: &str = "claude-code";
 
 /// Label for the row that sets no model and lets Claude Code choose.
