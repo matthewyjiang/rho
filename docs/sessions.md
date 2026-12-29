@@ -296,10 +296,15 @@ queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
 from an older Rho that does not update the catalog require `"refresh":true` to
 reconcile the filesystem. The response reports reconciliation, files checked,
-bytes read, skipped files and incomplete/malformed records. When another search
-or the clearing of deleted sessions keeps the index busy for more than 5
-seconds, the call answers from what the index holds and reports
-`may_miss_recent`.
+bytes read, skipped files and incomplete/malformed records. A search waits up to
+3 seconds for that. If it takes longer, the call answers from what the index
+holds and reports `may_miss_recent`, and the reindexing goes on for the next
+one. With `"refresh":true` it waits up to a minute instead. Searches that ask for
+one at once share it.
+
+Common words can match so many messages that ranking them takes minutes on a
+large index. After 10 minutes the call gives up and says so; rarer words or a
+narrower scope find less to rank.
 
 Older caches with position-only anchors rebuild automatically on first use.
 

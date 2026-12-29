@@ -597,7 +597,7 @@ fn history_schema(recall: Option<&RecallStore>) -> serde_json::Value {
         "type":"object",
         "properties": {
             "action":{"type":"string","enum":actions},
-            "refresh":{"type":"boolean","description":"Rescan session files changed outside rho"},
+            "refresh":{"type":"boolean","description":"Needed only for session files changed outside rho, as by hand: searches find what rho saved without it. Rescans every file. After a minute the answer comes with `may_miss_recent`, and the rescan goes on"},
             "query":{"type":"string","description":"Literal search terms; required for search"},
             "scope":{"type":"string","enum":["repo","worktree","all","current"],"description":"Default repo, for reads all"},
             "machine":{"type":"string","description":"For search: a linked machine's name, or `*` for this one and every linked one"},

@@ -19,12 +19,13 @@ use super::tree::SessionTree;
 /// write clears `valid_len` and falls back to full validation.
 ///
 /// `tree` is the last successfully parsed or mutated `SessionTree`, valid for
-/// the recorded [`CacheStamp`]. Writers are serialized on this cursor, so the
-/// cache is the sole in-process view of the file. The stamp is taken after
-/// the append or load completes; a same-size rewrite in that window can be
-/// absorbed into it. The session lease, not the stamp, is what excludes
-/// concurrent external writers. Length, mtime, or tail mismatches after that
-/// still force a reload.
+/// the recorded [`CacheStamp`]. A second `Session` on the file, as a side chat
+/// opens one, has a cursor of its own and may save during a load or a read
+/// here. So a load's stamp is taken before it, and a read keeps it. An append's
+/// is taken after it; a same-size rewrite in that window can be absorbed into
+/// it. The session lease, not the stamp, is what excludes writers in other
+/// processes. Length, mtime, or tail mismatches after that still force a
+/// reload.
 #[derive(Debug, Default)]
 pub(super) struct AppendCursor {
     pub(super) valid_len: Option<u64>,
@@ -33,14 +34,23 @@ pub(super) struct AppendCursor {
 }
 
 impl AppendCursor {
-    /// Returns the cached tree when the file still matches the state it was
-    /// parsed from; clears the cache otherwise.
-    pub(super) fn take_tree(&mut self, path: &Path) -> Option<SessionTree> {
-        let valid = self.cached_stamp == Some(CacheStamp::of(path));
-        if !valid {
-            self.invalidate_tree();
+    /// Takes the cached tree when the file still matches the state it was
+    /// parsed from, or loads it. An unchanged one goes back with
+    /// [`Self::keep_tree`].
+    pub(super) fn take_tree(&mut self, path: &Path) -> anyhow::Result<SessionTree> {
+        let stamp = CacheStamp::of(path);
+        let cached = self.tree.take();
+        match cached.filter(|_| self.cached_stamp == Some(stamp)) {
+            Some(tree) => Ok(tree),
+            None => {
+                self.cached_stamp = Some(stamp);
+                SessionTree::load(path)
+            }
         }
-        self.tree.take()
+    }
+
+    pub(super) fn keep_tree(&mut self, tree: SessionTree) {
+        self.tree = Some(tree);
     }
 
     pub(super) fn store_tree(&mut self, tree: SessionTree, path: &Path) {
@@ -50,11 +60,13 @@ impl AppendCursor {
         self.tree = Some(tree);
     }
 
-    /// Adopts a freshly parsed tree as the cache seed and marks the cursor's
-    /// append position valid when the file ends in a complete record.
-    pub(super) fn seed_loaded_tree(&mut self, tree: SessionTree, path: &Path) {
-        let len = CacheStamp::of(path).len();
-        self.store_tree(tree, path);
+    /// Adopts a tree parsed after `stamp` was taken as the cache seed and marks
+    /// the cursor's append position valid when the file ends in a complete
+    /// record.
+    pub(super) fn seed_loaded_tree(&mut self, tree: SessionTree, stamp: CacheStamp, path: &Path) {
+        let len = stamp.len();
+        self.cached_stamp = Some(stamp);
+        self.tree = Some(tree);
         if len == 0 || file_ends_with_newline(path) {
             self.valid_len = Some(len);
         }
@@ -83,7 +95,7 @@ pub(super) struct CacheStamp {
 const TAIL_FINGERPRINT_BYTES: u64 = 4096;
 
 impl CacheStamp {
-    fn of(path: &Path) -> Self {
+    pub(super) fn of(path: &Path) -> Self {
         let (len, mtime) = match fs::metadata(path) {
             Ok(metadata) => (metadata.len(), metadata.modified().ok()),
             Err(_) => (0, None),

@@ -327,8 +327,6 @@ pub(super) struct Sessions {
     /// The browser the daemon's sessions share; `None` in a build without
     /// it.
     browsers: Option<Arc<crate::browser::Browsers>>,
-    /// The background build of the sessions search index (see [`search`]).
-    index_build: search::IndexBuild,
     /// Push notifications, which the sessions' waiting spells schedule;
     /// off until push is set up.
     push: Arc<crate::app::push::Push>,
@@ -791,7 +789,6 @@ impl Sessions {
             background_history: background_history::BackgroundHistory::open(rho_home),
             hooks_trust_set: tokio::sync::Notify::new(),
             browsers,
-            index_build: search::IndexBuild::default(),
             push: Arc::default(),
             lines: line::Lines::default(),
             remote_children: std::sync::OnceLock::new(),

@@ -10,14 +10,12 @@ use serde::Deserialize;
 pub(crate) use super::search_scope::{Caller, Machines, Scope};
 use super::{
     search_dates::{exact_time, show_time, Date, Period},
-    search_index::{self, Locate, Refresh},
+    search_index::{self, Locate},
+    search_refresh,
     search_scope::{Places, Reader, Searched},
     search_window::window,
 };
-use crate::{
-    paths::{bot_place, BotPlace},
-    sqlite_support::is_lock_contention,
-};
+use crate::paths::{bot_place, BotPlace};
 
 /// Model-facing name of the tool serving this module. Search excludes that
 /// tool's own calls and results from evidence, so the name lives here.
@@ -161,14 +159,8 @@ pub(crate) fn execute(
     let scope = reader.scope(scope);
     let request = request.in_scope(scope);
     let places = Places::resolve(root, caller, reader, scope)?;
-    let mut connection = search_index::open(root)?;
-    let refresh = or_behind(search_index::refresh(
-        &mut connection,
-        root,
-        reconcile,
-        locate,
-        cancellation,
-    ))?;
+    let (mut connection, refresh) =
+        search_refresh::up_to_date(root, reconcile, locate, cancellation)?;
     let asked = Asked {
         places: &places,
         current,
@@ -182,6 +174,7 @@ pub(crate) fn execute(
         max_output_bytes,
         cancellation,
     )
+    .map_err(search_refresh::why_ended)
 }
 
 /// Whose request it is, and how its answer writes when a message was saved.
@@ -275,18 +268,6 @@ fn answer(
     transaction.commit()?;
     anyhow::ensure!(!cancellation.is_cancelled(), "sessions lookup cancelled");
     Ok(output)
-}
-
-/// A refresh that gave up waiting for another leaves the lookup to answer from
-/// what the index holds, saying so: many agents search at once.
-fn or_behind(refreshed: anyhow::Result<Refresh>) -> anyhow::Result<Refresh> {
-    match refreshed {
-        Err(error) if is_lock_contention(error.as_ref()) => Ok(Refresh {
-            may_miss_recent: true,
-            ..Refresh::default()
-        }),
-        refreshed => refreshed,
-    }
 }
 
 /// SQL predicate over `files f` binding ?2 to the scope value and ?3 to the
