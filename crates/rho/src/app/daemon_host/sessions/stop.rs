@@ -3,12 +3,12 @@
 //! detached, told why; then every turn stops and saves, and every job still
 //! under way is recorded interrupted.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rho_protocol::{DetachReason, RpcError};
 use tokio::time::Instant;
 
-use super::{errors::stopping, Sessions};
+use super::{errors::stopping, LoadedSession, Sessions};
 use crate::daemon::Ending;
 
 /// How long the daemon's stop waits for its turns to save once it was
@@ -32,6 +32,13 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(4);
 // answers first take none of it. `DAEMON_RESTART_TIMEOUT` covers both, and
 // docs/protocol.md states the two.
 const RESTART_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a stop waits past its time for the background work its sessions
+/// leave the next daemon, and as long again to hand it over.
+//
+// Tripwire for a disk that hangs: these writes wait for no flush. Twice this
+// and `DRAIN_TIMEOUT` stay under `DAEMON_STOP_TIMEOUT`.
+const LAST_WRITES_TIMEOUT: Duration = Duration::from_millis(400);
 
 /// How long a stop as `ending` waits, with the name of that limit.
 pub(in crate::app::daemon_host) fn drain_timeout(ending: Ending) -> (&'static str, Duration) {
@@ -135,9 +142,9 @@ impl Sessions {
                 };
                 // What the teardown ends, a later daemon tells the agent;
                 // recorded before it too, should it overrun the deadline.
-                session.background.record();
+                record_background(session).await;
                 engine.shutdown().await;
-                session.background.record();
+                record_background(session).await;
                 return (retired, (!saved).then_some(session));
             }
             (true, None)
@@ -161,14 +168,15 @@ impl Sessions {
             );
             // A session cut off by the deadline may not have recorded its
             // latest work.
-            for session in &sessions {
-                session.background.record();
-            }
+            let records = futures_util::future::join_all(sessions.iter().map(record_background));
+            let _ = tokio::time::timeout(LAST_WRITES_TIMEOUT, records).await;
         }
         // On disk before the sessions cut off drop, which can take longer
         // than whoever waits for this process gives it.
         if matches!(ending, Ending::Restart | Ending::Replace) {
-            self.background_history.hand_off();
+            let history = self.background_history.clone();
+            let handed_off = tokio::task::spawn_blocking(move || history.hand_off());
+            let _ = tokio::time::timeout(LAST_WRITES_TIMEOUT, handed_off).await;
         }
         drop(tearing_down);
         let (retired, dropped): (Vec<_>, Vec<_>) =
@@ -194,6 +202,10 @@ impl Sessions {
             browsers.close().await;
         }
         self.jobs.close();
+        // Dropping a session writes too. This process holds the sessions' files
+        // until then, so the next daemon waits for it while there is time.
+        let freed = tokio::task::spawn_blocking(move || drop(sessions));
+        let _ = tokio::time::timeout_at(deadline, freed).await;
         // Restart depends on runtime teardown, not upload storage availability.
         drained
     }
@@ -207,6 +219,14 @@ impl Sessions {
             Ok(())
         }
     }
+}
+
+/// Records `session`'s background work off the caller's task: a stop's
+/// deadline runs in the task that tears the sessions down, so a write that
+/// hangs there would hold up the deadline too.
+async fn record_background(session: &Arc<LoadedSession>) {
+    let session = Arc::clone(session);
+    let _ = tokio::task::spawn_blocking(move || session.background.record()).await;
 }
 
 #[cfg(test)]

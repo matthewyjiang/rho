@@ -39,7 +39,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak,
     },
 };
 
@@ -57,7 +57,7 @@ use crate::{
     session::Session as StoredSession,
     subagent_storage,
 };
-use rho_atomic_file::{write_bytes_atomically, WriteDurability};
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 use rho_other_agents::subagent;
 
 /// The format of a record file. A change to [`Record`]'s shape that an
@@ -167,7 +167,15 @@ impl BackgroundHistory {
         let mut handoff = Handoff::new();
         for (id, load) in self.0.loads().iter() {
             if let Some(load) = load.upgrade() {
-                let work = load.state().record.handoff();
+                // Held by a write that hangs: the others' work goes on.
+                let work = match load.state.try_lock() {
+                    Ok(state) => state.record.handoff(),
+                    Err(TryLockError::Poisoned(state)) => state.into_inner().record.handoff(),
+                    Err(TryLockError::WouldBlock) => {
+                        tracing::warn!(session = %id, "a write hangs; the session's background work will wait for its next turn after restart");
+                        continue;
+                    }
+                };
                 if !work.is_empty() {
                     handoff.insert(id.clone(), work);
                 }
@@ -179,7 +187,11 @@ impl BackgroundHistory {
         let path = self.0.rho_home.join(HANDOFF);
         let saved = serde_json::to_vec(&handoff)
             .map_err(io::Error::from)
-            .and_then(|bytes| write_bytes_atomically(&path, &bytes));
+            .and_then(|bytes| {
+                // No surer than the records it names, and the stop is short of time.
+                let durability = WriteDurability::Replaceable;
+                write_bytes_atomically_with_durability(&path, &bytes, durability)
+            });
         if let Err(error) = saved {
             tracing::warn!(%error, "background work will wait for the next turn after restart");
         }

@@ -1,4 +1,8 @@
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::mpsc::{self, RecvTimeoutError, Sender},
+    thread::JoinHandle,
+};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{BackgroundItem, BackgroundStatus, BackgroundWork};
@@ -6,7 +10,7 @@ use rho_sdk::SessionId;
 use tempfile::TempDir;
 
 use super::{BackgroundHistory, Sighting};
-use crate::app::lost_processes::LostKind;
+use crate::app::{daemon_host::sessions::test_sessions::TEST_BUDGET, lost_processes::LostKind};
 
 // Covers: work a crash took wakes nobody, in the first daemon after it or a
 // later one, and goes with the turn that newer work a clean restart took
@@ -54,6 +58,62 @@ fn a_crash_leaves_the_parent_asleep_with_both_subagents_waiting() {
     let inbox = next.lost(&id);
     assert!(inbox.has_waking());
     assert_eq!(inbox.take().subagents().len(), 3);
+}
+
+/// A save of loaded `session`'s record that hangs until the sender drops, or
+/// for [`TEST_BUDGET`]; the thread says whether nobody waited that long.
+pub(in crate::app::daemon_host::sessions) fn hang_save(
+    daemon: &BackgroundHistory,
+    session: &SessionId,
+) -> (Sender<()>, JoinHandle<bool>) {
+    let history = daemon.0.loads().get(session).unwrap().upgrade().unwrap();
+    let (release, released) = mpsc::channel::<()>();
+    let (hangs, hung) = mpsc::channel();
+    let save = std::thread::spawn(move || {
+        let _state = history.state();
+        hangs.send(()).unwrap();
+        released.recv_timeout(TEST_BUDGET) == Err(RecvTimeoutError::Disconnected)
+    });
+    hung.recv().unwrap();
+    (release, save)
+}
+
+// Covers: one session whose record hangs on the disk as the daemon ends keeps
+// the next daemon from waking every other session for the task it lost.
+// Owner: daemon ended-work record.
+#[test]
+fn a_save_that_hangs_costs_no_other_session_its_hand_off() {
+    let dir = TempDir::new().unwrap();
+    let daemon = BackgroundHistory::open(dir.path());
+    let ids = [SessionId::new(), SessionId::new()];
+    let loads = ids.each_ref().map(|id| {
+        let load = daemon.load(id);
+        let work = BackgroundWork {
+            item: BackgroundItem::Subagent {
+                run: "a1b2c3".into(),
+                session: None,
+            },
+            title: "build".into(),
+            status: BackgroundStatus::Running,
+            exit_code: None,
+        };
+        let sighting = Sighting::new(work, std::time::Instant::now());
+        load.observe(&[sighting.untold(LostKind::Task)]);
+        load
+    });
+    daemon.begin_stop();
+    let (release, save) = hang_save(&daemon, &ids[0]);
+
+    daemon.hand_off();
+    drop(release);
+    let waited_for_none = save.join().unwrap();
+    drop(loads);
+
+    let next = BackgroundHistory::open(dir.path());
+    assert_eq!(
+        (waited_for_none, next.sessions_with_lost_tasks()),
+        (true, vec![ids[1].clone()])
+    );
 }
 
 /// A session that lost a task with an earlier daemon.
