@@ -5,6 +5,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 #[cfg(unix)]
 use crate::app::pull_requests::model::{BranchId, Budget, Head, RepoId};
+#[cfg(unix)]
 use rho_tui_pty::write_program;
 
 // Covers: why a read failed decides what the user is told to do: install

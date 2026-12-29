@@ -23,6 +23,7 @@ use crate::{
     daemon::user_login::UserLogin,
 };
 use crate::{config::ForgesConfig, git::test_git::git};
+#[cfg(unix)]
 use rho_tui_pty::write_program;
 
 /// How a test's workspace is made.

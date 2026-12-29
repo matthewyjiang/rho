@@ -30,6 +30,7 @@ use crate::{
     config::ForgesConfig,
     git::test_git::git,
 };
+#[cfg(unix)]
 use rho_tui_pty::write_program;
 
 /// A repository at `folder` on `branch`, with `origin` at `origin` if any
