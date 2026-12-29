@@ -279,7 +279,7 @@ impl Bots {
         let servers = api.servers().await?;
         let of = servers.into_iter().find(|on| on.id == server);
         let server_name = of.and_then(|on| on.name).ok_or(Refused::NotAChannel)?;
-        let noticed = match self.newest(&api, server, &found).await {
+        let noticed = match api.newest(server, &found).await {
             Err(ApiError::NotShown) => return Err(Refused::NoHistory),
             noticed => noticed?,
         };
@@ -317,7 +317,7 @@ impl Bots {
         {
             return Err(Refused::NotAdded);
         }
-        let messages = api.messages(channel, /*before*/ None).await?;
+        let messages = api.recent(channel).await?;
         let state = self.state();
         let discord = state.record.discord()?;
         let added = discord.channels.get(&channel).ok_or(Refused::NotAdded)?;

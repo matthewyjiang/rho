@@ -333,7 +333,7 @@ async fn why_unreadable(api: &Api, channel: ChannelId) -> Result<Option<Why>, Ap
         Err(ApiError::NotShown) => return Ok(Some(Why::Missing)),
         seen => drop(seen?),
     }
-    match api.archived_threads(channel, /*before*/ None).await {
+    match api.check_history(channel).await {
         Err(ApiError::NotShown) => Ok(Some(Why::NoHistory)),
         read => read.map(|_| None),
     }
@@ -384,7 +384,7 @@ impl State {
                 }
             }
             (Some(_), None) => {}
-            (None, Some(at)) if !reading.read.contains(&at.message) => {
+            (None, Some(at)) if !reading.replay.includes(at.message) => {
                 return discord.notice(channel, &at, source) || changed;
             }
             (None, _) => discord.noticed(channel, message.id),

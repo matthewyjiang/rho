@@ -11,12 +11,12 @@ use serde::Serialize;
 
 use super::{
     discord::{
-        api::{ApiError, PAGE},
+        api::ApiError,
+        history::{Window, HISTORY_LIMIT},
         wire::{Attachment, Message},
     },
     files::Files,
-    history::PAGES,
-    ids::{AccountId, ChannelId, MessageId, RoleId, ServerId},
+    ids::{AccountId, MessageId, RoleId, ServerId},
     owed::Sentence,
     shown::cleaned,
 };
@@ -126,22 +126,12 @@ pub(super) struct Backlog {
     pub(super) others: usize,
 }
 
-/// Which messages a turn reads.
-pub(super) struct Span {
-    /// The channel, or the thread the @ is in.
-    pub(super) place: ChannelId,
-    /// Read before, up to this one.
-    pub(super) after: MessageId,
-    /// The @ itself, which comes last.
-    pub(super) ask: MessageId,
-}
-
 impl Backlog {
-    /// Reads `span` back from its @, the newest first, as the messages stand
+    /// Reads `window` back from its @, the newest first, as the messages stand
     /// now. `me` is the bot, `owner` its person. `already` counts towards [`MOST`].
     pub(super) async fn read(
         files: &mut Files<'_>,
-        span: &Span,
+        mut window: Window,
         me: AccountId,
         owner: AccountId,
         avatars: MemberAvatars,
@@ -155,37 +145,21 @@ impl Backlog {
             left_out: false,
             others: 0,
         };
-        let mut before = span.ask;
-        for _ in 0..PAGES {
-            let page = files.api.messages(span.place, Some(before)).await?;
-            let is_last = page.len() < PAGE;
-            for message in page {
-                if message.id <= span.after {
-                    return Ok(backlog);
-                }
-                before = message.id;
-                if is_notice(&message) {
-                    continue;
-                }
-                if backlog.bytes + json(&Line::new(&message, me)).len() > MOST {
-                    backlog.left_out = true;
-                    return Ok(backlog);
-                }
-                backlog.others += usize::from(message.author.id != me);
-                backlog.add(files, &message, me).await;
-            }
-            if is_last {
+        while let Some(message) = window.next(files.api).await? {
+            if backlog.bytes + json(&Line::new(&message, me)).len() > MOST {
+                backlog.left_out = true;
                 return Ok(backlog);
             }
+            backlog.others += usize::from(message.author.id != me);
+            backlog.add(files, &message, me).await;
         }
-        // Posts with no text take no room, however many there are.
-        backlog.left_out = true;
+        backlog.left_out = window.truncated();
         Ok(backlog)
     }
 
     /// Puts `message`, older than those before it, in front.
     async fn add(&mut self, files: &mut Files<'_>, message: &Message, me: AccountId) {
-        if is_notice(message) {
+        if message.is_notice() {
             return;
         }
         let line = Line::new(message, me);
@@ -245,8 +219,7 @@ impl Backlog {
         let mut prompt = String::new();
         if self.left_out {
             prompt += &format!(
-                "Older messages were left out: a turn reads the newest {MOST} bytes of the last {} messages.\n\n",
-                PAGES * PAGE,
+                "Older messages were left out: a turn reads the newest {MOST} bytes of the last {HISTORY_LIMIT} messages.\n\n",
             );
         }
         let lines = self.lines.iter().rev().map(|(line, _)| &**line);
@@ -328,7 +301,7 @@ impl MemberAvatars {
         }
         let heard = Arc::make_mut(&mut self.heard);
         heard.insert((message.id, message.author.id), hash.clone());
-        if heard.len() > PAGE * PAGES {
+        if heard.len() > HISTORY_LIMIT {
             heard.pop_first();
         }
     }
@@ -371,11 +344,6 @@ fn shown(message: &Message, owner: AccountId, avatars: &MemberAvatars) -> Discor
         }
     }
     shown
-}
-
-/// Whether `message` says nothing, as Discord's own of a new member.
-fn is_notice(message: &Message) -> bool {
-    message.content.is_empty() && message.attachments.is_empty()
 }
 
 fn files(attachments: &[Attachment]) -> Vec<File> {

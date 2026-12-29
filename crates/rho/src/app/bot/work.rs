@@ -778,7 +778,7 @@ impl Bots {
         over: &mut OverWork,
     ) -> Result<AskedTurn, Refused> {
         let place = over.ask.thread.unwrap_or(channel);
-        let newest = self.api().await?.messages(place, /*before*/ None).await?;
+        let newest = self.api().await?.recent(place).await?;
         // None is seen where the bot may not read older messages: then nothing
         // is known of what stands there.
         over.after = newest.first().map(|message| message.id);

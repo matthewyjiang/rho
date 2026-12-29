@@ -37,7 +37,7 @@ const READS_TEXT_GRANTED: u64 = 1 << 18;
 const CHANGEABLE: u64 = 1 << 13 | 1 << 15 | READS_TEXT;
 
 /// The most messages one request answers.
-pub(in crate::app::bot) const PAGE: usize = 100;
+pub(super) const PAGE: usize = 100;
 
 /// The longest Rho waits for its next turn to ask.
 //
@@ -324,9 +324,16 @@ impl Api {
         }
     }
 
+    pub(in crate::app::bot) async fn recent(
+        &self,
+        channel: ChannelId,
+    ) -> Result<Vec<Message>, ApiError> {
+        self.messages(channel, /*before*/ None).await
+    }
+
     /// The newest [`PAGE`] messages of `channel` before `before`, or of all,
     /// newest first.
-    pub(in crate::app::bot) async fn messages(
+    pub(super) async fn messages(
         &self,
         channel: ChannelId,
         before: Option<MessageId>,
@@ -476,10 +483,7 @@ impl Api {
     }
 
     /// The threads of `server` that are open.
-    pub(in crate::app::bot) async fn open_threads(
-        &self,
-        server: ServerId,
-    ) -> Result<Vec<Channel>, ApiError> {
+    pub(super) async fn open_threads(&self, server: ServerId) -> Result<Vec<Channel>, ApiError> {
         let threads: Threads = self
             .get(&format!("/guilds/{server}/threads/active"), "")
             .await?;
@@ -488,7 +492,7 @@ impl Api {
 
     /// Public threads of `channel` archived before the time `before`, or of
     /// all, the last archived first.
-    pub(in crate::app::bot) async fn archived_threads(
+    pub(super) async fn archived_threads(
         &self,
         channel: ChannelId,
         before: Option<&str>,
