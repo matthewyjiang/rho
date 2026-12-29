@@ -49,7 +49,7 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// way: 0 of 40 runs refreshed on Linux, and 0 of 15 each on macOS and
 /// Windows; without these settings every run in a new home did. Only settings
 /// an administrator manages win over it ([`ManagedPlaces`]).
-pub(super) const STATUS_ARGS: &[&str] = &[
+pub(crate) const STATUS_ARGS: &[&str] = &[
     CLI,
     "--settings",
     r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:9","https_proxy":"http://127.0.0.1:9","NO_PROXY":"","no_proxy":""}}"#,

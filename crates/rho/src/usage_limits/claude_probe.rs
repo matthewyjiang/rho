@@ -4,7 +4,7 @@
 //! runs the Claude CLI bundled in `claude-agent-acp` (`--cli`) as
 //! `-p /usage --output-format stream-json --verbose`, which answers the local
 //! command without a model turn, and reads the structured report beside the
-//! panel text ([`super::usage_report`]). The call took 0.9 to 1.1 s
+//! panel text ([`super::claude_report`]). The call took 0.9 to 1.1 s
 //! (adapter 0.114.0, Agent SDK 0.3.333, four runs).
 
 use std::time::Duration;
@@ -12,10 +12,12 @@ use std::time::Duration;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS};
-use super::rate_limit::{self, RateLimitState};
-use super::{executable, usage_report::ReportedLimits};
-use crate::usage_limits::{probe, UsageFailure};
+use super::{claude_report::ReportedLimits, probe, UsageFailure};
+use crate::claude_runtime::{
+    auth::{ClaudeAuthStatus, PROBE_TIMEOUT, STATUS_ARGS},
+    executable,
+    rate_limit::{self, RateLimitState},
+};
 
 /// Reuse a successful read briefly so reopening `/limits` in quick
 /// succession does not hit Anthropic's usage endpoint, which throttles. A
@@ -198,5 +200,5 @@ pub(crate) fn live_is_fresh(fetched_at_unix: i64, now_unix: i64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "usage_probe_tests.rs"]
+#[path = "claude_probe_tests.rs"]
 mod tests;

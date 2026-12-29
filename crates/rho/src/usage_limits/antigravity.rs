@@ -23,7 +23,7 @@ const USAGE_ARGS: &[&str] = &["usage", "--json"];
 
 /// Sign-in belongs to agy; discovery never launches it.
 pub(crate) fn installed() -> Option<CliExecutable> {
-    probe::installed(super::executable::AGY_PROGRAM)
+    probe::installed(crate::antigravity_runtime::executable::AGY_PROGRAM)
 }
 
 pub(crate) async fn fetch_limits(
@@ -132,5 +132,5 @@ struct UsageBucket {
 }
 
 #[cfg(test)]
-#[path = "usage_tests.rs"]
+#[path = "antigravity_tests.rs"]
 mod tests;

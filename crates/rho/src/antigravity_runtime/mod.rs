@@ -22,7 +22,6 @@ pub(crate) mod models;
 pub(crate) mod policy;
 pub(crate) mod session;
 pub(crate) mod tools;
-pub(crate) mod usage;
 
 use crate::cli_runtime::status_sink::RuntimeLabel;
 
