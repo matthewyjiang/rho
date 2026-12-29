@@ -91,7 +91,6 @@ pub(crate) enum ChildConversation {
     /// one.
     FollowUp {
         session: rho_sdk::SessionId,
-        title: Option<String>,
         previous: tokio::sync::watch::Receiver<RunStatus>,
     },
 }
@@ -473,17 +472,9 @@ impl AgentExecutor {
             .notices
             .is_bound()
             .then(|| request.parent_session_id.clone());
-        let (session, title, previous) = match request.conversation {
-            ChildConversation::New => (
-                ChildSession::New(rho_sdk::SessionId::new()),
-                RunTitle::Generate,
-                None,
-            ),
-            ChildConversation::FollowUp {
-                session,
-                title,
-                previous,
-            } => (
+        let (session, previous) = match request.conversation {
+            ChildConversation::New => (ChildSession::New(rho_sdk::SessionId::new()), None),
+            ChildConversation::FollowUp { session, previous } => (
                 ChildSession::FollowUp {
                     id: session,
                     // The parent's mode now, which may be narrower than the
@@ -494,7 +485,6 @@ impl AgentExecutor {
                         .expect("delegated config lock")
                         .permission_mode,
                 },
-                title.map_or(RunTitle::Generate, RunTitle::Keep),
                 Some(previous),
             ),
         };
@@ -514,7 +504,6 @@ impl AgentExecutor {
             frozen_cli: None,
             hook_host_labels: rho_sdk::hooks::HookHostLabels::new(),
             session,
-            title,
             previous,
             events: request.events,
             runtime_children: request.runtime_children,
@@ -570,7 +559,6 @@ impl AgentExecutor {
             frozen_cli,
             hook_host_labels: request.hook_host_labels,
             session,
-            title: RunTitle::Generate,
             previous: None,
             events: request.events,
             runtime_children: None,
@@ -591,7 +579,6 @@ impl AgentExecutor {
             frozen_cli,
             hook_host_labels,
             session,
-            title,
             previous,
             events,
             runtime_children,
@@ -609,10 +596,10 @@ impl AgentExecutor {
         } = MessagingSupport::for_runtime(bound.runtime());
 
         // Joining reserves capacity. Only runs ready to use their files join now.
-        let previous = previous.filter(|watch| watch.has_changed().is_ok());
-        let queued = previous
-            .is_none()
-            .then(|| self.concurrency.join(capacity_class));
+        let waiting = previous
+            .as_ref()
+            .is_some_and(|watch| watch.has_changed().is_ok());
+        let queued = (!waiting).then(|| self.concurrency.join(capacity_class));
         let queue = queued.as_ref().map(|run| run.watch()).unwrap_or_default();
         // A Rho child writes the session it was given; a run on another
         // runtime keeps its runtime's own, and is recorded under the given
@@ -644,11 +631,12 @@ impl AgentExecutor {
         let mut initial = bound.artifact_identity().queued_status();
         initial.parent_session_id = role.parent().map(ToString::to_string);
         initial.worktree = worktree;
-        if let RunTitle::Keep(kept) = &title {
-            initial.title = Some(kept.clone());
-        }
-        if previous.is_some() {
-            initial.last_activity = Some("waiting for the disk to save the previous turn".into());
+        initial.title = previous
+            .as_ref()
+            .and_then(|watch| watch.borrow().title.clone());
+        let previous = previous.filter(|_| waiting);
+        if waiting {
+            initial.last_activity = Some("waiting for the previous turn to finish saving".into());
         } else {
             subagent::initialize_status(&output_file, &initial)?;
         }
@@ -694,7 +682,10 @@ impl AgentExecutor {
                         return Ok(());
                     }
                 }
-                task_status_tx.send_modify(|status| status.last_activity = Some("queued".into()));
+                task_status_tx.send_modify(|status| {
+                    status.last_activity = Some("queued".into());
+                    status.title = previous.borrow().title.clone();
+                });
                 subagent::initialize_status(&output_file, &task_status_tx.borrow())?;
                 task_concurrency.join_with_watch(capacity_class, task_queue.clone())
             } else {
@@ -712,7 +703,7 @@ impl AgentExecutor {
             task_status_tx.send_modify(RunStatus::start_now);
             subagent::write_status(&output_file, &task_status_tx.borrow().clone())?;
 
-            if let RunTitle::Generate = title {
+            if task_status_tx.borrow().title.is_none() {
                 spawn_run_title(
                     TitleRequest {
                         config: title_config,
@@ -907,21 +898,12 @@ struct BoundLaunchRequest {
     /// The session a Rho runtime child runs in, and another runtime's run
     /// is recorded under.
     session: ChildSession,
-    title: RunTitle,
     previous: Option<tokio::sync::watch::Receiver<RunStatus>>,
     /// Where the child sends its session's events.
     events: Option<ChildEventSender>,
     /// Where the children its agent starts on its own are recorded, if
     /// anywhere (see [`AgentLaunchRequest::runtime_children`]).
     runtime_children: Option<RecordedChildren>,
-}
-
-/// Where a run's title comes from.
-enum RunTitle {
-    /// A title model names it from its prompt.
-    Generate,
-    /// The title the run it follows up had.
-    Keep(String),
 }
 
 /// External runtimes receive the same child contract as delegated Rho sessions.

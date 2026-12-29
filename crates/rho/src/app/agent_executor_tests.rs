@@ -41,7 +41,6 @@ async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
                 workspace: LaunchWorkspace::Executor,
                 conversation: ChildConversation::FollowUp {
                     session: session.clone(),
-                    title: Some("kept".into()),
                     previous,
                 },
             })
@@ -51,11 +50,10 @@ async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
     first.cancel();
     assert_eq!(first.wait().await.state, RunState::Stopped);
     assert_eq!(subagent::read_status(&output).unwrap().state, RunState::Ok);
-    writer.send_modify(|status| status.title = Some("late title".into()));
     let mut next = follow(first.artifact_writer());
     assert_eq!(
         next.status().last_activity.as_deref(),
-        Some("waiting for the disk to save the previous turn")
+        Some("waiting for the previous turn to finish saving")
     );
     let other = executor
         .concurrency
@@ -66,9 +64,11 @@ async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
     );
     drop(other);
     assert_eq!(subagent::read_status(&output).unwrap().state, RunState::Ok);
+    writer.send_modify(|status| status.title = Some("late title".into()));
     drop(writer);
     // No saved session at this id: opening it fails before any model call.
     assert_eq!(next.wait().await.state, RunState::Error);
+    assert_eq!(next.status().title.as_deref(), Some("late title"));
     assert_eq!(
         subagent::read_status(&output).unwrap().state,
         RunState::Error

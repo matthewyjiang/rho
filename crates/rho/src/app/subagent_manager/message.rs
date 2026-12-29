@@ -121,7 +121,6 @@ impl SubagentManager {
         let works_in = launch.works_in.clone();
         let conversation = ChildConversation::FollowUp {
             session,
-            title: entry.handle.status().title,
             previous: entry.handle.artifact_writer(),
         };
         let (events, followed) = child_events(self.observer.as_ref());
