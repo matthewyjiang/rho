@@ -22,7 +22,9 @@ pub(super) fn fits_its_title(info: &NotificationInfo) -> bool {
     info.urgency == NotificationUrgency::Routine
         && matches!(
             info.subject,
-            NotificationSubject::Answer | NotificationSubject::Other
+            NotificationSubject::Answer
+                | NotificationSubject::Reminder
+                | NotificationSubject::Other
         )
 }
 

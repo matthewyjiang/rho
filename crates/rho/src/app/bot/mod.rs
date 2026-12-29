@@ -80,6 +80,8 @@ pub(crate) use approvals::{
     approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, Target, There, Work,
     WorkSession,
 };
+#[cfg(test)]
+pub(crate) use chat::REMINDER;
 pub(crate) use chat::{BotSession, ChatSession};
 pub(crate) use ids::ChannelId;
 pub(crate) use lent::{Lent, NotLent};
@@ -88,6 +90,7 @@ pub(crate) use owed::TurnWas;
 pub(crate) use post::LONGEST;
 pub(crate) use record::{canonical_id, Ask};
 pub(crate) use registry::BotRegistry;
+pub(crate) use reminder::card as reminder_card;
 pub(crate) use removal::{Part, Removal};
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};
 pub(crate) use session::{Asker, ChannelSession, WorkTarget, POSTS};

@@ -119,7 +119,7 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         let link = result.unwrap();
         assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
         let session = BotSession::Chat(chat.clone());
-        assert!(session.reminder().is_some() && session.may_end());
+        assert!(session.reminder().is_some());
         refused_without_asking(&host, proposal()).await;
     }
     assert_eq!(fake.said(), ["<@3> <@8> @everyone hi"]);
@@ -228,7 +228,8 @@ fn id(session: &str) -> SessionId {
 }
 
 // Covers: a turn that ends in silence unnoticed, one that is reminded again
-// and again or after its answer, and a count of them that is wrong
+// and again or after its answer, and silence after a reminder taken for the
+// answer to what its owner wrote since
 // Owner: runtime contract
 #[tokio::test]
 async fn a_silent_turn_is_reminded_once() {
@@ -236,11 +237,7 @@ async fn a_silent_turn_is_reminded_once() {
     let bots = fake.in_channel().await;
     let chat = bots.chat_session(&id("chat"));
     let session = BotSession::Chat(chat.clone());
-    let count = || {
-        let tally = &bots.0.reminded.chat;
-        let count = |count: &std::sync::atomic::AtomicU64| count.load(Ordering::Relaxed);
-        (count(&tally.needed), count(&tally.failed))
-    };
+    let count = || bots.0.reminded.chat.load(Ordering::Relaxed);
 
     chat.owner_joined();
     assert!(chat.say(" \n").is_err());
@@ -248,15 +245,21 @@ async fn a_silent_turn_is_reminded_once() {
     chat.reminded();
     chat.say("Hello").unwrap();
     assert!(chat.reminder().is_none());
-    assert_eq!(count(), (1, 0));
+    assert_eq!(count(), 1);
 
     session.turn_began(Asker::Owner);
     chat.owner_joined();
     assert!(session.reminder().is_some());
     session.reminded();
-    assert_eq!(count(), (2, 0));
-    assert!(session.reminder().is_none() && session.reminder().is_none());
-    assert_eq!(count(), (2, 1));
+    assert!(session.reminder().is_none());
+    assert_eq!(count(), 2);
+
+    // They wrote again while the reminder was on its way.
+    chat.owner_joined();
+    assert!(session.reminder().is_some());
+    chat.owner_joined();
+    session.reminded();
+    assert!(session.reminder().is_some());
 }
 
 // Covers: a chat that can't be opened again after its session was deleted,

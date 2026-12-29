@@ -14,6 +14,10 @@ use crate::{
 const IDLE: &str = "Message Pip";
 /// The bot's text in the turn that the ended task began.
 const NOTE: &str = "fixture response: [process";
+/// The card of the reminder that the turn sent nothing.
+const REMINDER: &str = "Reminded";
+/// The bot's text after it.
+const AFTER_REMINDER: &str = "fixture response: [Rho]";
 const UNSENT: &str = "not sent as a message";
 
 /// Saves a bot as the daemon does, for the chat to open.
@@ -36,9 +40,18 @@ fn wait_for_note(harness: &mut PtyHarness) -> Result<()> {
     })
 }
 
+/// The turn whose bot was reminded is over, and it shows, with the details.
+fn wait_for_silence(harness: &mut PtyHarness) -> Result<()> {
+    harness.wait_for_screen("the reminded turn, with its text", STREAM, |screen| {
+        [REMINDER, AFTER_REMINDER, IDLE]
+            .iter()
+            .all(|text| screen.contains_text(text))
+    })
+}
+
 // Covers: the bot's text in a turn that a finished task began shown among the
-// messages of its chat, or lost from the details; and its unsent answer to the
-// person no longer shown.
+// messages of its chat, or lost from the details; and the reminder that it
+// sent nothing, or what it wrote after that, shown to the person.
 // Owner: interactive TUI
 pub(super) const SCENARIO: Scenario = Scenario::new(
     "bot_chat_silent_turns",
@@ -75,12 +88,18 @@ pub(super) const SCENARIO: Scenario = Scenario::new(
             timeout: STREAM,
         },
         Step::AssertTextGone(UNSENT),
-        Step::Phase("not_answered"),
-        Step::SubmitText("hello"),
-        Step::WaitText {
-            text: UNSENT,
+        Step::Phase("silent_after_reminder_with_details"),
+        Step::Key(Key::Ctrl('o')),
+        Step::SubmitText("ok, thanks"),
+        Step::Custom(wait_for_silence),
+        Step::Phase("silent_after_reminder"),
+        Step::Key(Key::Ctrl('o')),
+        Step::WaitTextGone {
+            text: AFTER_REMINDER,
             timeout: STREAM,
         },
+        Step::AssertTextGone(REMINDER),
+        Step::AssertTextGone(UNSENT),
         Step::ExitCommand,
     ],
     /*smoke*/ false,
