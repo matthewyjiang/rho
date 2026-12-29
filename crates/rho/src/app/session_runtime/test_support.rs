@@ -14,10 +14,10 @@ use super::{
     OpenedSession, QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission,
     SessionRole, SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
 };
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
-        AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
-        ToolPolicy,
+        AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolPolicy,
     },
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},

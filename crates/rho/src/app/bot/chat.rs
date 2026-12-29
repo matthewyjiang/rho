@@ -23,10 +23,10 @@ use super::{
     session::{Asker, ChannelSession},
 };
 use crate::{
-    agent::PromptPolicy,
     app::prompt_content::PromptContext,
     paths::BotPlace,
     prompt::{HostPrompt, HostPromptMode},
+    prompt_policy::PromptPolicy,
 };
 
 /// A session of the bot, by where it talks.

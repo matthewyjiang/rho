@@ -1,11 +1,10 @@
 use pretty_assertions::assert_eq;
 
 use super::{reopened, Instructions};
+use crate::prompt_policy::PromptPolicy;
 use crate::{
-    agent::{AgentDefinition, PromptPolicy},
-    app::subagent_messaging::CHILD_COMMUNICATION_CONTRACT,
-    prompt::agent_instructions::section,
-    session::SavedAgent,
+    agent::AgentDefinition, app::subagent_messaging::CHILD_COMMUNICATION_CONTRACT,
+    prompt::agent_instructions::section, session::SavedAgent,
 };
 
 /// Where a saved session's instructions come from, in [`reopened`].

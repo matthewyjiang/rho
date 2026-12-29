@@ -3,11 +3,12 @@ use std::sync::Arc;
 use rho_providers::credentials::CredentialStore;
 
 use crate::agent_runtime::AgentRuntime;
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         on_runtime, AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId,
-        AgentRuntimeSpec, ModelPolicy, OnRuntime, PromptPolicy, ReasoningLevel, RhoTools,
-        SessionAge, StarterHears, ToolCapability, ToolPolicy,
+        AgentRuntimeSpec, ModelPolicy, OnRuntime, ReasoningLevel, RhoTools, SessionAge,
+        StarterHears, ToolCapability, ToolPolicy,
     },
     config::{provider_auths_with_credentials, AuthOrigin, Config, ConversationModel},
     runtime_options::RuntimeOptions,

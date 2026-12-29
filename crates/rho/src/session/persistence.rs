@@ -389,7 +389,7 @@ pub(super) enum SessionEntry {
         /// definition changes; `None` in a file written before they were
         /// kept, or one an external runtime's agent runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        agent_prompt: Option<crate::agent::PromptPolicy>,
+        agent_prompt: Option<crate::prompt_policy::PromptPolicy>,
         #[serde(default, skip_serializing_if = "SessionAgentRole::is_root")]
         agent_role: SessionAgentRole,
         /// The root agent a `Delegated` session was rebound from, whose

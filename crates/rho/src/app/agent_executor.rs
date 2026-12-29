@@ -907,9 +907,9 @@ struct BoundLaunchRequest {
 }
 
 /// External runtimes receive the same child contract as delegated Rho sessions.
-fn append_child_communication_contract(prompt: &mut crate::agent::PromptPolicy) {
-    let (crate::agent::PromptPolicy::Extend(text) | crate::agent::PromptPolicy::Replace(text)) =
-        prompt;
+fn append_child_communication_contract(prompt: &mut crate::prompt_policy::PromptPolicy) {
+    let (crate::prompt_policy::PromptPolicy::Extend(text)
+    | crate::prompt_policy::PromptPolicy::Replace(text)) = prompt;
     if !text.is_empty() {
         text.push_str("\n\n");
     }

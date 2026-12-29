@@ -8,7 +8,6 @@ use rho_sdk::ReasoningLevel;
 use super::{BoundAgent, BoundRuntime};
 use crate::{
     acp_runtime::person::Attendance,
-    agent::PromptPolicy,
     antigravity_runtime::fence::AntigravityFence,
     claude_runtime::fence::ClaudeFence,
     kiro_runtime::fence::KiroFence,
@@ -20,6 +19,7 @@ use crate::{
         },
         UnreadInstructions,
     },
+    prompt_policy::PromptPolicy,
 };
 
 /// Only [`BoundAgent::into_external`] makes an [`ExternalAgent`].

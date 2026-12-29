@@ -8,12 +8,12 @@ use rho_tools::cancellation::RunCancellation;
 
 use crate::{
     acp_runtime::{self, AcpSessionRequest},
-    agent::PromptPolicy,
     cli_runtime::{
         parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliPrompt,
         CliSessionOverrides,
     },
     permission::PermissionMode,
+    prompt_policy::PromptPolicy,
     run_artifacts::RunArtifactIdentity,
     subagent::RunStatus,
 };

@@ -1,9 +1,9 @@
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         configured_model::{self, check_override_change, OverrideChange, OverrideState},
         internal_agent_requires_model, AgentAccess, AgentCatalog, AgentCatalogEntry,
         AgentCatalogError, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ModelSelection,
-        PromptPolicy,
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
 };

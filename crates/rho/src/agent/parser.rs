@@ -7,10 +7,11 @@ use super::{
     definition::{
         AgentDefinition, AgentId, AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig,
         ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection,
-        PromptPolicy, SessionModel, StarterHears, ToolPolicy,
+        SessionModel, StarterHears, ToolPolicy,
     },
 };
 use crate::agent_runtime::AgentRuntime;
+use crate::prompt_policy::PromptPolicy;
 
 use crate::runtime_options::RuntimeOptions;
 

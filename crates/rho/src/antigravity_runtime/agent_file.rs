@@ -34,7 +34,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::agent::AntigravityTool;
+use crate::antigravity_runtime::tools::AntigravityTool;
 
 /// One run's agent: the workspace root for `--add-dir` and the name for
 /// `--agent`.

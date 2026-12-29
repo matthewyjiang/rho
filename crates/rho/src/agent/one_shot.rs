@@ -8,7 +8,8 @@ use rho_sdk::{
 };
 use tokio::sync::watch;
 
-use super::{AgentDefinition, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ToolPolicy};
+use super::{AgentDefinition, AgentRuntimeSpec, ModelPolicy, ToolPolicy};
+use crate::prompt_policy::PromptPolicy;
 
 pub(crate) struct OneShotAgentRequest<'a> {
     pub definition: &'a AgentDefinition,

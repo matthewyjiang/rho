@@ -7,10 +7,11 @@ use rho_providers::credentials::{
 };
 
 use super::super::{AgentBinder, AgentInvocation, AgentRole, ModelOverride};
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection,
-        PromptPolicy, ToolCapability, ToolPolicy,
+        ToolCapability, ToolPolicy,
     },
     config::Config,
     permission::PermissionMode,
@@ -216,7 +217,7 @@ fn model_override_rejects_unavailable_selections_and_external_runtimes() {
         }),
         AgentRuntimeSpec::Antigravity(crate::agent::AntigravityAgentConfig {
             options: Default::default(),
-            tools: vec![crate::agent::AntigravityTool::ReadFile],
+            tools: vec![crate::antigravity_runtime::tools::AntigravityTool::ReadFile],
             model: None,
         }),
     ] {

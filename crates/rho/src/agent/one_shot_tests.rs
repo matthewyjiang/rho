@@ -13,9 +13,8 @@ use rho_sdk::{
 use serde_json::json;
 
 use super::*;
-use crate::agent::{
-    AgentId, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ToolCapability, ToolPolicy,
-};
+use crate::agent::{AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy};
+use crate::prompt_policy::PromptPolicy;
 
 #[derive(Clone, Default)]
 struct CapturingRecorder(Arc<Mutex<Vec<ProviderRequestUsageEvent>>>);

@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use rho_sdk::{model::ModelUsage, CancellationToken};
 use tokio::sync::watch;
 
+use crate::prompt_policy::PromptPolicy;
 use crate::{
     acp_runtime::one_shot::{self, OneShotError, OneShotProgress},
-    agent::{OneShotPhase, OneShotUpdate, PromptPolicy},
+    agent::{OneShotPhase, OneShotUpdate},
     session_environment::Ambient,
 };
 

@@ -5,8 +5,8 @@ use rho_sdk::{
 };
 
 use crate::{
-    agent::PromptPolicy,
     display_transcript::{DisplayRow, DisplayTranscript},
+    prompt_policy::PromptPolicy,
     session::{tree::NodeId, SavedAgent, SavedRoot, Session, SessionOrigin},
 };
 

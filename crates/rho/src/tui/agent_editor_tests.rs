@@ -5,10 +5,12 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::agent::{
     AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, AntigravityAgentConfig,
-    AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection,
-    PromptPolicy, ToolCapability, ToolCapabilitySet, ToolPolicy,
+    ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection, ToolCapability,
+    ToolCapabilitySet, ToolPolicy,
 };
+use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::model_aliases::ModelAliases;
+use crate::prompt_policy::PromptPolicy;
 use crate::tui::text_input::{AgentField, TextInput};
 
 fn rho_draft() -> AgentDefinition {

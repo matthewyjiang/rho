@@ -23,8 +23,9 @@ use rho_sdk::{model::Message, SessionSnapshot, SystemPrompt};
 
 use super::SessionRuntime;
 use crate::agent_runtime::AgentRuntime;
+use crate::prompt_policy::PromptPolicy;
 use crate::{
-    agent::{AgentCatalog, PromptPolicy},
+    agent::AgentCatalog,
     app::{
         active_prompt::ActivePrompt,
         agent_binding::{AgentRole, BoundAgent},

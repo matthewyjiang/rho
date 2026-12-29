@@ -1,13 +1,13 @@
 use std::{borrow::Cow, collections::BTreeSet, fmt, str::FromStr};
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use rho_providers::reasoning::ReasoningLevel;
 
-use super::AntigravityTool;
 use crate::agent_runtime::AgentRuntime;
+use crate::antigravity_runtime::tools::AntigravityTool;
+use crate::prompt_policy::PromptPolicy;
 use crate::runtime_options::RuntimeOptions;
 
 macro_rules! define_tool_capabilities {
@@ -207,26 +207,6 @@ fn validate_agent_id(value: &str) -> Result<(), AgentIdError> {
         ));
     }
     Ok(())
-}
-
-/// How an agent's own instructions combine with Rho's prompt. Saved on a
-/// session's header as `{"extend": text}` or `{"replace": text}`, so the
-/// session keeps its instructions after the definition changes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptPolicy {
-    Extend(String),
-    Replace(String),
-}
-
-impl PromptPolicy {
-    /// The same text without Rho's prompt, which brings the person's own
-    /// `AGENTS.md`: for a session that answers in a Discord channel.
-    pub(crate) fn alone(self) -> Self {
-        match self {
-            Self::Extend(text) | Self::Replace(text) => Self::Replace(text),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -6,8 +6,9 @@ use super::{
     super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
     served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
+use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::{
-    agent::{AgentCapabilities, AntigravityTool, ToolCapability},
+    agent::{AgentCapabilities, ToolCapability},
     app::{
         peer_sessions::PeerInbox,
         pull_requests::{PullRequests, ScriptedForge},

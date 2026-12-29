@@ -9,8 +9,9 @@ use rho_sdk::{
 };
 use tokio::{sync::mpsc, time::timeout};
 
+use crate::prompt_policy::PromptPolicy;
 use crate::{
-    agent::{AgentCapabilities, AgentCatalog, PromptPolicy, ToolCapability},
+    agent::{AgentCapabilities, AgentCatalog, ToolCapability},
     app::{
         active_prompt::ActivePrompt,
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},

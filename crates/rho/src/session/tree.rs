@@ -160,7 +160,7 @@ pub(crate) struct StoredCompactionFacts {
     /// compaction moved it to them (see `session/instructions.rs`). An older
     /// rho ignores them and runs on the header's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) instructions: Option<crate::agent::PromptPolicy>,
+    pub(crate) instructions: Option<crate::prompt_policy::PromptPolicy>,
     /// Whether Rho compacted the quiet session by itself, which is no
     /// activity of it ([`SessionNode::active_at`]). An older rho ignores it
     /// and counts it as one.

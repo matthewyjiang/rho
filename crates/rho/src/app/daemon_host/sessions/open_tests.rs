@@ -144,8 +144,9 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
 // Owner: daemon session open (agent binding).
 #[test]
 fn a_saved_lead_is_the_built_in_one_by_its_agents_origin() {
+    use crate::prompt_policy::PromptPolicy;
     use crate::{
-        agent::{AgentCapabilities, PromptPolicy},
+        agent::AgentCapabilities,
         session::{SavedAgent, Session, SessionOrigin},
         session_environment::SessionEnvironment,
         workspace::{ProjectTrust, ProjectTrusts},

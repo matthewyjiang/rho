@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use rho_sdk::SystemPrompt;
 use tracing::Instrument;
 
+use crate::prompt_policy::PromptPolicy;
 use {
-    crate::agent::{PromptPolicy, ToolCapability},
+    crate::agent::ToolCapability,
     crate::config::Config,
     crate::diagnostics::RuntimeDiagnostics,
     crate::prompt::{self, model_prompts::ModelPromptProblem, HostPrompt},
