@@ -117,6 +117,14 @@ pub(crate) async fn read_async(path: &Path) -> io::Result<Option<String>> {
     reading.finish()
 }
 
+/// [`read`], if nobody wrote the file since the last one; else `None`, and
+/// never waits.
+pub(crate) fn read_unchanged(path: &Path) -> Option<io::Result<Option<String>>> {
+    let reading = Reading::start(path, ModeBefore::Unknown).ok()?;
+    let unchanged = reading.quiet.is_zero();
+    unchanged.then(|| text(reading.look.text))
+}
+
 /// Whether the `config.toml` at `path` was changed too recently to be read
 /// yet, by its times. Never waits; when it answers no, the next [`read`]
 /// waits only for text that lost something, and only [`QUIET`].

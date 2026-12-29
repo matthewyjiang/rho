@@ -43,6 +43,11 @@ impl Contents {
         Self::settled(crate::settled_file::read_client(path))
     }
 
+    /// [`Self::read`], if the file is as rho last read it; never waits.
+    pub(super) fn read_unchanged(path: &Path) -> Option<Self> {
+        crate::settled_file::read_unchanged(path).map(Self::settled)
+    }
+
     /// [`Self::read`], waiting out a save without blocking the thread.
     pub(super) async fn read_async(path: &Path) -> Self {
         Self::settled(crate::settled_file::read_async(path).await)
