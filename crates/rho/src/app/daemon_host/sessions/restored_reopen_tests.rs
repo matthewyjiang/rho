@@ -16,7 +16,7 @@ use super::{
     Sessions,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         daemon_host::{
             jobs::{JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},

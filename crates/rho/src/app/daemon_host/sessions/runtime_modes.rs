@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     acp_runtime::person::Attendance,
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::session_runtime::config_in_mode,
     config::Config,
     permission::PermissionMode,

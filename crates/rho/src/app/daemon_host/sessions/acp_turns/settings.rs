@@ -10,7 +10,7 @@ use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::super::{started_agent::ClaudeModel, LoadedSession};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         agent_binding::ExternalAgent,
         session_events::{external_options, runtime_model},

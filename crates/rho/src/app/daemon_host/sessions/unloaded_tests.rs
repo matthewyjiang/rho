@@ -13,8 +13,9 @@ use super::{
     },
     Unloaded,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{AgentRuntime, DEFAULT_AGENT_ID},
+    agent::DEFAULT_AGENT_ID,
     app::{
         daemon_host::{
             jobs::{JobRegistry, JobStore},

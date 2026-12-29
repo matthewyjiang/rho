@@ -442,7 +442,7 @@ fn identity_line_handles_partial_model_fields() {
         resolved_identity_line(
             Some(&RunStatus {
                 provider: Some("claude-code".into()),
-                runtime: Some(crate::agent::AgentRuntime::ClaudeCli.into()),
+                runtime: Some(crate::agent_runtime::AgentRuntime::ClaudeCli.into()),
                 turns: 2,
                 ..RunStatus::default()
             }),
@@ -471,7 +471,7 @@ fn identity_line_omits_reasoning_when_the_model_cannot_use_it() {
                 Some(&RunStatus {
                     provider: Some("github-copilot".into()),
                     model: Some("gpt-4o".into()),
-                    runtime: Some(crate::agent::AgentRuntime::Rho.into()),
+                    runtime: Some(crate::agent_runtime::AgentRuntime::Rho.into()),
                     reasoning: Some(rho_sdk::ReasoningLevel::High),
                     turns: 1,
                     ..RunStatus::default()
@@ -485,7 +485,7 @@ fn identity_line_omits_reasoning_when_the_model_cannot_use_it() {
             resolved_identity_line(
                 Some(&RunStatus {
                     provider: Some("claude-code".into()),
-                    runtime: Some(crate::agent::AgentRuntime::ClaudeCli.into()),
+                    runtime: Some(crate::agent_runtime::AgentRuntime::ClaudeCli.into()),
                     reasoning: Some(rho_sdk::ReasoningLevel::High),
                     turns: 2,
                     ..RunStatus::default()

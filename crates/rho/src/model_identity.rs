@@ -18,7 +18,7 @@ use rho_providers::model::display_name::{model_display_name, model_reference_wit
 use rho_sdk::model::ModelIdentity;
 
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     claude_runtime::models::CLAUDE_CODE_SOURCE_LABEL,
     config::{ConversationModel, InternalAgentModelConfig, InternalAgentTarget},
     subagent::{RecordedRuntime, RunStatus},

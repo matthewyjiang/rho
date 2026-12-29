@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, Weak};
 use rho_sdk::{ReasoningLevel, SessionSnapshot};
 
 use super::{SessionRuntime, SettingChangeError};
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{configured_model, configured_model::ConfiguredModel, AgentRuntime, ModelPolicy},
+    agent::{configured_model, configured_model::ConfiguredModel, ModelPolicy},
     blocking,
     permission::PermissionMode,
     session::Session as StoredSession,

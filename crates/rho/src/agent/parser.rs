@@ -5,11 +5,12 @@ use rho_providers::reasoning::ReasoningLevel;
 use super::{
     catalog::AgentCatalogError,
     definition::{
-        AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec, AntigravityAgentConfig,
-        ClaudeAgentConfig, ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy,
-        ModelSelection, PromptPolicy, SessionModel, StarterHears, ToolPolicy,
+        AgentDefinition, AgentId, AgentRuntimeSpec, AntigravityAgentConfig, ClaudeAgentConfig,
+        ClaudeToolPolicy, DevinAgentConfig, KiroAgentConfig, ModelPolicy, ModelSelection,
+        PromptPolicy, SessionModel, StarterHears, ToolPolicy,
     },
 };
+use crate::agent_runtime::AgentRuntime;
 
 use crate::runtime_options::RuntimeOptions;
 

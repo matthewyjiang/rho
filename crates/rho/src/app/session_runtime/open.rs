@@ -487,7 +487,7 @@ pub(super) fn session_options_for_id(id: SessionId) -> SessionOptions {
 fn require_rho_turns(stored: &StoredSession) -> anyhow::Result<()> {
     let runtime = match stored.handed_off_runtime()? {
         None | Some(rho_protocol::AgentRuntime::Rho) => return Ok(()),
-        Some(runtime) => crate::agent::AgentRuntime::try_from(runtime),
+        Some(runtime) => crate::agent_runtime::AgentRuntime::try_from(runtime),
     };
     match runtime {
         Ok(runtime) => anyhow::bail!(

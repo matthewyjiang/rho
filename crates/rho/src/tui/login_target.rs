@@ -2,7 +2,7 @@
 
 use rho_providers::provider::OpenAiCompatibleApi;
 
-use crate::agent::AgentRuntime;
+use crate::agent_runtime::AgentRuntime;
 
 use super::claude_login::CLAUDE_CODE_TARGET;
 

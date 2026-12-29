@@ -27,7 +27,7 @@ use super::{
     tree::{DisplayMarks, MessageKey},
     unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
-use crate::{added_dirs::AddedDirs, agent::AgentRuntime};
+use crate::{added_dirs::AddedDirs, agent_runtime::AgentRuntime};
 
 /// What runs a session's turns, as its header records it. A header with
 /// none is a session of Rho's own loop.

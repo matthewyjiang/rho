@@ -11,7 +11,7 @@ use super::{
     workspace::git_branch,
     App,
 };
-use crate::agent::AgentRuntime;
+use crate::agent_runtime::AgentRuntime;
 use crate::app::compaction_report::CompactionReport;
 use crate::claude_runtime::auth;
 use crate::commands::SessionEngine;

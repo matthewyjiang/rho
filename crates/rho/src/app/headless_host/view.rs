@@ -353,7 +353,7 @@ impl<'a> WireView<'a> {
                 let _ = host.send(ChildEvent::Opened {
                     options: Box::new(options),
                     agent: runtime.agent_id().to_string(),
-                    runtime: crate::agent::AgentRuntime::Rho,
+                    runtime: crate::agent_runtime::AgentRuntime::Rho,
                     hooks: Some(runtime.hooks_watch().clone()),
                 });
             }

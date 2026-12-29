@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 
 use super::{format_snapshot, SnapshotFormat};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     session::SessionPersistence,
     subagent::{RecordedRuntime, RetiredRuntime, RunState, RunStatus},
     tools::agent::SubagentSnapshot,

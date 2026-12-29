@@ -7,7 +7,7 @@ use rho_sdk::{CompactionState, Revision, SessionId, SessionSnapshot};
 
 use super::{read_saved_tree, with_tree_at, KeptByAgent, TreeReader};
 use crate::{
-    agent::AgentRuntime as Runtime,
+    agent_runtime::AgentRuntime as Runtime,
     session::{
         lease::{self, LeasePurpose},
         persistence::SessionEntry,

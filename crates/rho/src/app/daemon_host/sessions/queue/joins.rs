@@ -17,7 +17,7 @@ use rho_protocol::{ErrorCode, MessageId, RpcError, SessionEvent, SteerId, TurnId
 
 use super::{Message, Queue, State};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::daemon_host::sessions::{
         peer_hops::Tally,
         prompt_keys::{row_key, KeyDigest, SentBefore},

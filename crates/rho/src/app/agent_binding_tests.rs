@@ -1094,7 +1094,7 @@ fn bound_claude_agent_prompt_model_is_the_pass_through_value() {
         pretty_assertions::assert_eq!(
             bound.prompt_model().unwrap(),
             PromptModel::ExternalCli {
-                runtime: crate::agent::AgentRuntime::ClaudeCli,
+                runtime: crate::agent_runtime::AgentRuntime::ClaudeCli,
                 requested: model,
                 resolved: None,
             }

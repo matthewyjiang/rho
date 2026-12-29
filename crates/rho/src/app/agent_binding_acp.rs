@@ -7,11 +7,11 @@
 //! daemon session's open checks the mode instead (`acp_turns`), since the
 //! session may keep another.
 
+use crate::agent_runtime::AgentRuntime;
 use crate::{
     acp_runtime::person::Attendance,
     agent::{
-        AgentDefinition, AgentRuntime, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig,
-        KiroAgentConfig,
+        AgentDefinition, AntigravityAgentConfig, AntigravityTool, DevinAgentConfig, KiroAgentConfig,
     },
     antigravity_runtime::fence::AntigravityFence,
     config::Config,

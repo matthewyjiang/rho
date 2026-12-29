@@ -4,10 +4,11 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::agent::{
-    parse_definition, AgentDefinition, AgentId, AgentRuntime, AgentRuntimeSpec,
-    AntigravityAgentConfig, AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy,
-    ModelSelection, PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
+    parse_definition, AgentDefinition, AgentId, AgentRuntimeSpec, AntigravityAgentConfig,
+    AntigravityTool, ClaudeAgentConfig, ClaudeToolPolicy, ModelPolicy, ModelSelection,
+    PromptPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
 };
+use crate::agent_runtime::AgentRuntime;
 
 fn rho_draft() -> AgentDefinition {
     AgentDefinition {

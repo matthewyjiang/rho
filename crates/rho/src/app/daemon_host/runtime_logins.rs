@@ -46,7 +46,7 @@ use super::{
     sessions::session_environment,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     antigravity_runtime::{self, auth::AntigravityProbeError},
     claude_runtime,
     cli_runtime::{CliExecutable, OwnedChild},

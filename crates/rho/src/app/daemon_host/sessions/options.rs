@@ -158,7 +158,7 @@ pub(super) fn started_session_defaults(started: &StartedSessions) -> wire::Start
             StartedMode::Unknown(_) => wire::PermissionMode::Unknown,
         }),
         // Rho's loop is reported as no runtime.
-        runtime: (*runtime != crate::agent::AgentRuntime::Rho).then(|| (*runtime).into()),
+        runtime: (*runtime != crate::agent_runtime::AgentRuntime::Rho).then(|| (*runtime).into()),
         model: model
             .as_ref()
             .map(|StartedModel { provider, model }| wire::ModelRef {

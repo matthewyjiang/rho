@@ -58,7 +58,7 @@ pub(crate) struct RunArtifactIdentity {
     pub(crate) provider: String,
     /// Requested model id. `None` for a Claude run that pinned none.
     pub(crate) model: Option<String>,
-    pub(crate) runtime: crate::agent::AgentRuntime,
+    pub(crate) runtime: crate::agent_runtime::AgentRuntime,
     /// Reasoning bind settled on. `None` when a Claude run inherits default effort.
     pub(crate) reasoning: Option<crate::agent::ReasoningLevel>,
 }

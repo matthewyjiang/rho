@@ -7,7 +7,7 @@ use rho_providers::model::{
 };
 
 use super::*;
-use crate::{agent::AgentRuntime, config::InternalAgentModelConfig, subagent::RunStatus};
+use crate::{agent_runtime::AgentRuntime, config::InternalAgentModelConfig, subagent::RunStatus};
 
 /// Runs `f` with empty catalog caches, then the given catalog names written in.
 fn with_named_models<T>(names: &[(&str, &str, &str)], f: impl FnOnce() -> T) -> T {

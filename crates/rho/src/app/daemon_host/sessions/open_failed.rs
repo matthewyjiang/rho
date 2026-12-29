@@ -2,8 +2,9 @@
 
 use rho_protocol::{ErrorCode, RpcError};
 
+use crate::agent_runtime::AgentRuntime;
 use crate::{
-    agent::{AgentRuntime, CannotRun, CannotRunOn},
+    agent::{CannotRun, CannotRunOn},
     app::{agent_binding::ExternalAgent, session_runtime::CredentialFailure},
     permission::PermissionMode,
 };

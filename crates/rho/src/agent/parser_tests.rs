@@ -587,7 +587,7 @@ fn removed_cursor_runtime_says_it_was_removed() {
     assert_eq!(error.field.as_deref(), Some("runtime"));
     assert_eq!(
         error.message,
-        crate::agent::AgentRuntimeError::Removed {
+        crate::agent_runtime::AgentRuntimeError::Removed {
             value: "cursor".into()
         }
         .to_string()

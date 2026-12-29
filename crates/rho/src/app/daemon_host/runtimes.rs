@@ -32,7 +32,7 @@ use crate::{
         adapters::{AdapterFacts, ADAPTERS},
         seen_options::{SeenOptions, SeenOptionsCache},
     },
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::session_events::runtime_model,
     claude_runtime::{auth::ClaudeAuthError, models::offered_models},
     cli_runtime::CliExecutable,

@@ -3,7 +3,7 @@ use rho_protocol as wire;
 
 use super::super::tests::{idle_feed, notice, saved, shown};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         daemon_host::sessions::feed::Feed, session_events::FeedEvent,
         session_runtime::IMPLEMENT_PLAN,

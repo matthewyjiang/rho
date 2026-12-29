@@ -49,7 +49,7 @@ fn test_identity() -> RunArtifactIdentity {
         agent_fingerprint: "fingerprint".into(),
         provider: "test".into(),
         model: Some("test-model".into()),
-        runtime: crate::agent::AgentRuntime::Rho,
+        runtime: crate::agent_runtime::AgentRuntime::Rho,
         reasoning: None,
     }
 }

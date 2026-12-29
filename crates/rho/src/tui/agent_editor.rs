@@ -18,9 +18,10 @@ use super::{
 };
 
 use crate::agent::{
-    AgentDefinition, AgentOrigin, AgentRuntime, AgentRuntimeSpec, ModelPolicy, PromptPolicy,
-    ReasoningLevel, ToolCapabilitySet, ToolsAllToggle,
+    AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, PromptPolicy, ReasoningLevel,
+    ToolCapabilitySet, ToolsAllToggle,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::claude_runtime::models as claude_models;
 use crate::model_aliases::ModelAliases;
 use rho_providers::model::{models_dev, ReasoningCapabilities};

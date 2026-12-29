@@ -4,7 +4,8 @@ use rho_sdk::model::{Message, ModelIdentity};
 use std::path::PathBuf;
 
 use super::{PromptRow, RunArtifacts, SessionEngine};
-use crate::agent::{AgentRuntime, PromptPolicy};
+use crate::agent::PromptPolicy;
+use crate::agent_runtime::AgentRuntime;
 use crate::session::{
     agent_identity, SavedAgent, Session, SessionOrigin, SessionProvenance, SessionTarget,
 };

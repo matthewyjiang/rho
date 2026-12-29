@@ -25,14 +25,14 @@ pub(super) fn session_from_wire(
     rho_sdk::SessionId::from_string(id.as_str())
 }
 
-impl From<crate::agent::AgentRuntime> for wire::AgentRuntime {
-    fn from(runtime: crate::agent::AgentRuntime) -> Self {
+impl From<crate::agent_runtime::AgentRuntime> for wire::AgentRuntime {
+    fn from(runtime: crate::agent_runtime::AgentRuntime) -> Self {
         match runtime {
-            crate::agent::AgentRuntime::Rho => Self::Rho,
-            crate::agent::AgentRuntime::ClaudeCli => Self::ClaudeCli,
-            crate::agent::AgentRuntime::Antigravity => Self::Antigravity,
-            crate::agent::AgentRuntime::Devin => Self::Devin,
-            crate::agent::AgentRuntime::Kiro => Self::Kiro,
+            crate::agent_runtime::AgentRuntime::Rho => Self::Rho,
+            crate::agent_runtime::AgentRuntime::ClaudeCli => Self::ClaudeCli,
+            crate::agent_runtime::AgentRuntime::Antigravity => Self::Antigravity,
+            crate::agent_runtime::AgentRuntime::Devin => Self::Devin,
+            crate::agent_runtime::AgentRuntime::Kiro => Self::Kiro,
         }
     }
 }
@@ -45,7 +45,7 @@ impl From<wire::ModelRef> for crate::app::session_runtime::StartedModel {
 }
 
 /// A runtime this daemon knows; a wire value it does not is the error.
-impl TryFrom<wire::AgentRuntime> for crate::agent::AgentRuntime {
+impl TryFrom<wire::AgentRuntime> for crate::agent_runtime::AgentRuntime {
     type Error = wire::AgentRuntime;
 
     fn try_from(runtime: wire::AgentRuntime) -> Result<Self, Self::Error> {

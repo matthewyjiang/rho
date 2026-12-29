@@ -5,7 +5,7 @@ use crate::permission::PermissionMode;
 use super::{save, ChildChoice};
 use crate::session::child_choice::SavedChoice;
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::session_runtime::{StartedMode, StartedSessionDefaults, StartedSessions},
 };
 

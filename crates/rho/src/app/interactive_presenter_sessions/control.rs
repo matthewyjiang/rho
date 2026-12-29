@@ -14,7 +14,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
 use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
-use crate::agent::{agent_display_name_on, AgentRuntime};
+use crate::agent::agent_display_name_on;
+use crate::agent_runtime::AgentRuntime;
 use crate::app::session_control::{
     Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
     ReadResult, SteerResult, Titled, WaitResult,

@@ -236,7 +236,7 @@ impl ExternalAgent {
     }
 
     /// The runtime the agent runs on.
-    pub(crate) fn runtime(&self) -> crate::agent::AgentRuntime {
+    pub(crate) fn runtime(&self) -> crate::agent_runtime::AgentRuntime {
         self.agent.runtime.runtime()
     }
 

@@ -21,7 +21,7 @@ use super::{
     Session, SessionEngine,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     subagent::{self, RecordedRuntime, RESULT_FILE_NAME},
 };
 

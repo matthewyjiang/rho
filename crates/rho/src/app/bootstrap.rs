@@ -335,10 +335,10 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
             provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
         };
         let kiro = |provider: &str| {
-            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Kiro.as_str())
+            provider.eq_ignore_ascii_case(crate::agent_runtime::AgentRuntime::Kiro.as_str())
         };
         let devin = |provider: &str| {
-            provider.eq_ignore_ascii_case(crate::agent::AgentRuntime::Devin.as_str())
+            provider.eq_ignore_ascii_case(crate::agent_runtime::AgentRuntime::Devin.as_str())
         };
         match command {
             login::LoginCommand::Cli {

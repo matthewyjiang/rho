@@ -6,7 +6,7 @@ use super::{
     AcpSessionRequest,
 };
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     cli_runtime::{
         parent_messages::ParentMessageInbox, status_sink::RuntimeLabel, CliExecutable,
         CliSessionOverrides,

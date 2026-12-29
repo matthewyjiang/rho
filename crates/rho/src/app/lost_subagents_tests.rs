@@ -3,7 +3,7 @@ use rho_sdk::SessionId;
 
 use super::{cut_off_prompt, LostSubagent, SavedRun, SubagentEnd};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     subagent::{RecordedRuntime, RunState, RunStatus},
     tools::notification_format::MODEL_NOTIFICATION_BYTES,
 };

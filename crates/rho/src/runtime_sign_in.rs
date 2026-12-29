@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use crate::{
-    agent::AgentRuntime, antigravity_runtime, claude_runtime, cli_runtime::CliExecutable,
+    agent_runtime::AgentRuntime, antigravity_runtime, claude_runtime, cli_runtime::CliExecutable,
     kiro_runtime, session_environment::Ambient,
 };
 

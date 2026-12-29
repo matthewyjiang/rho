@@ -30,7 +30,8 @@ use super::{
     router::{MachineError, Reached, Routed, Sender, Target},
     Caller, ControlError, DaemonError, SessionControl,
 };
-use crate::agent::{session_agent_runtime, AgentRuntime};
+use crate::agent::session_agent_runtime;
+use crate::agent_runtime::AgentRuntime;
 use crate::app::{
     mesh::{
         children::{ChildStarter, RemoteChild},

@@ -16,7 +16,7 @@ use super::super::{
 };
 use super::{invalid, setting_error, Change};
 use crate::{
-    agent::AgentRuntime,
+    agent_runtime::AgentRuntime,
     app::{
         daemon_host::runtimes,
         session_options::reasoning_from_wire,

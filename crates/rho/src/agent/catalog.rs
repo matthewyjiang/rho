@@ -7,10 +7,11 @@ use std::{
 use thiserror::Error;
 
 use super::{
-    definition::{AgentDefinition, AgentFingerprint, AgentId, AgentRuntime},
+    definition::{AgentDefinition, AgentFingerprint, AgentId},
     internal::{internal_definitions, is_internal_agent_id},
     parser::parse_definition,
 };
+use crate::agent_runtime::AgentRuntime;
 use crate::plugins::{PluginAgentFiles, PluginAgentTiers};
 use crate::workspace::{ProjectTrust, ProjectTrusts};
 
