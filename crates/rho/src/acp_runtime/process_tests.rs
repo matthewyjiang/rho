@@ -1,10 +1,20 @@
 //! Unix process boundary only; protocol lifecycle lives in Channel tests.
 
-use super::{run_session, test_support::*};
+use super::test_support::*;
 use crate::{cli_runtime::CliExecutable, run_artifacts::AttachmentEvent, subagent::RunState};
 use pretty_assertions::assert_eq;
 use std::{io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 use tokio::io::unix::AsyncFd;
+
+async fn run_session(
+    mut request: super::AcpSessionRequest,
+    policy: TestPolicy,
+) -> anyhow::Result<()> {
+    let writer = watch_writer(&mut request);
+    super::run_session(request, policy).await?;
+    crate::run_artifacts::test_support::wait_for_writer(writer).await;
+    Ok(())
+}
 
 fn shell_request(dir: &Path, body: &str) -> (super::AcpSessionRequest, TestPolicy) {
     let mut request = request(dir, None);

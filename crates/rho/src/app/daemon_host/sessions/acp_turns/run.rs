@@ -31,6 +31,15 @@ use crate::{
 };
 
 impl AcpTurns {
+    /// The sink keeps a sender until its last write, even when it detached.
+    pub(in crate::app::daemon_host::sessions) fn writer(
+        &self,
+    ) -> Option<&tokio::sync::watch::Receiver<RunStatus>> {
+        self.writer
+            .as_ref()
+            .filter(|status| status.has_changed().is_ok())
+    }
+
     /// Runs the agent once on `prompt`, which its journal records as
     /// `record` says, delivering `background` into the run, showing what it
     /// records and putting what it asks to the person who attends the
@@ -53,6 +62,7 @@ impl AcpTurns {
         };
         let started = self.started();
         let (status_tx, status) = tokio::sync::watch::channel(started.clone());
+        self.writer = Some(status.clone());
         let cancellation = RunCancellation::new();
         let search_path = environment.path();
         let (news, mut heard) = mpsc::unbounded_channel();
@@ -218,3 +228,7 @@ pub(super) struct RunEnd {
     /// agent took); or why it failed to run.
     pub(super) ended: Result<(RunStatus, Vec<Message>), wire::TurnError>,
 }
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;

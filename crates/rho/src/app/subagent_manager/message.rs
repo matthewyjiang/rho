@@ -62,7 +62,7 @@ impl SubagentManager {
     /// in the daemon hold its session (see `session::lease`), and while the
     /// run's result has not reached the parent, since the new run would
     /// replace it. Runs under the registry lock, so two follow-ups of a run never
-    /// both launch; the lock is held through the run's status write.
+    /// both launch. The executor waits for prior writers outside the lock.
     fn follow_up(
         &self,
         id: &str,
@@ -122,6 +122,7 @@ impl SubagentManager {
         let conversation = ChildConversation::FollowUp {
             session,
             title: entry.handle.status().title,
+            previous: entry.handle.artifact_writer(),
         };
         let (events, followed) = child_events(self.observer.as_ref());
         let request = launch.request(id, message.as_str(), events, conversation);

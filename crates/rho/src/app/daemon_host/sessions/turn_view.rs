@@ -315,6 +315,17 @@ impl DaemonView {
         }
     }
 
+    /// Until the previous writer finishes, even a cancelled prompt cannot
+    /// be recorded in the journal. Keep it in the saved queue instead.
+    pub(in crate::app::daemon_host::sessions) fn accept_while_saving(
+        &mut self,
+    ) -> Result<(), NotAccepted> {
+        if let Some(message) = &mut self.prompt {
+            Arc::make_mut(message).kept = true;
+        }
+        self.accept()
+    }
+
     /// Tells the request that sent the prompt that the turn began, though
     /// it only waits for capacity: it has run nothing, so the job does not
     /// record it begun until it does ([`Self::began`]), and its prompt waits

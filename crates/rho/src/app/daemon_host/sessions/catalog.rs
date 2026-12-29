@@ -482,6 +482,12 @@ impl Sessions {
             wire::DeleteWork::Refuse => runtime.has_background_work(CountedWork::Results),
             wire::DeleteWork::Stop => false,
         };
+        if matches!(&runtime, Engine::Acp(turns) if turns.writer().is_some()) {
+            *slot = Some(runtime);
+            return Err(busy(
+                "the agent is still saving its last turn; try again once it finishes",
+            ));
+        }
         if refused {
             *slot = Some(runtime);
             return Err(busy(BACKGROUND_WORK));

@@ -192,6 +192,14 @@ pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessi
     }
 }
 
+pub(super) fn watch_writer(
+    request: &mut AcpSessionRequest,
+) -> tokio::sync::watch::Receiver<RunStatus> {
+    let (tx, rx) = tokio::sync::watch::channel(request.identity.starting_status());
+    request.status_tx = Some(tx);
+    rx
+}
+
 pub(super) fn read_artifacts(dir: &Path) -> (RunStatus, Vec<AttachmentEvent>) {
     let status =
         serde_json::from_str(&std::fs::read_to_string(dir.join("result.json")).unwrap()).unwrap();

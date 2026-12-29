@@ -475,6 +475,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
     adapter: Option<Adapter<'_>>,
     mut connect: impl FnMut() -> agent_client_protocol::Channel,
 ) -> anyhow::Result<()> {
+    let writer = super::test_support::watch_writer(&mut request);
     let mut sink = open_sink(&mut request, &policy)?;
     let mut renderer = EventRenderer::new(request.cwd.clone());
     let outcome = match prepare(&request, &mut policy) {
@@ -524,6 +525,7 @@ pub(super) async fn run_on_channels<P: AcpAgentPolicy>(
         inbox.seal();
     }
     settle(sink, outcome).await;
+    crate::run_artifacts::test_support::wait_for_writer(writer).await;
     Ok(())
 }
 
