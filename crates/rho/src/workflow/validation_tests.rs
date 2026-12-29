@@ -3,8 +3,29 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::workflow::{
     test_support::{agent_node, id, workflow},
-    AgentNode, ObjectFieldSchema, OutputPath, OutputSchema, Template,
+    AgentNode, ObjectFieldSchema, OutputPath, OutputSchema, ResolvedNode, Template,
 };
+
+// Covers: read-only plans can use rho but must reject unclassified tools.
+// Owner: frozen workflow validation.
+#[test]
+fn read_only_plan_rejects_unknown_capability() {
+    let validate = |capability: &str| {
+        let mut frozen = workflow(vec![agent_node("inspect", &[], WorkspaceAccess::ReadOnly)]);
+        let ResolvedNode::Agent(agent) = frozen.resolved_nodes.get_mut(&id("inspect")).unwrap()
+        else {
+            unreachable!()
+        };
+        agent.capabilities.insert(capability.into());
+        validate_workflow(&frozen)
+    };
+    validate("rho").unwrap();
+    assert!(matches!(
+        validate("unknown_tool"),
+        Err(WorkflowError::InvalidAccess { node, reason })
+            if node == id("inspect") && reason.contains("unknown_tool")
+    ));
+}
 
 // Covers: persisted bindings cannot bypass export validation; missing values must
 // not become null or successful partial outputs at scope closure.

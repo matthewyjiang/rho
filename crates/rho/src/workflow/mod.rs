@@ -83,7 +83,9 @@ pub(crate) use transition::{
     scope_result, validate_lifecycle_transition, validate_reset_transition, validate_transition,
     LifecycleTransition,
 };
-pub(crate) use validation::{validate_runtime_budgets, validate_workflow};
+pub(crate) use validation::{
+    canonical_tool_is_mutating, validate_runtime_budgets, validate_workflow,
+};
 pub(crate) use value::WorkflowValue;
 pub(crate) use wire::*;
 

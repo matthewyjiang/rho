@@ -20,7 +20,6 @@ async fn advertises_valid_actions_and_rejects_unsupported_ones() {
             "agents"
         ])
     );
-    assert_eq!(super::super::canonical_tool_is_mutating("rho"), Some(false));
 
     let error = tool
         .call(
