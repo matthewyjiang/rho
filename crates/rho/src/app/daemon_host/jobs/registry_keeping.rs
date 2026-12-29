@@ -14,6 +14,7 @@ use crate::app::daemon_host::jobs::{JobId, JobRecord, JobStore, Keeping};
 /// The disk has it only a moment later. Before anyone is told what it promises,
 /// let go of the jobs' lock and call [`JobRegistry::wait_saved`].
 pub(super) fn persist(store: &JobStore, record: &mut JobRecord) {
+    store.tell(record);
     match record.keeping {
         Keeping::MemoryOnly => return,
         Keeping::OnceUsed => record.keeping = Keeping::Stored,

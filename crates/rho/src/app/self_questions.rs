@@ -33,6 +33,7 @@ use tokio::sync::{mpsc, Notify};
 
 use super::peer_sessions::Receipt;
 use crate::display_transcript::NotificationRow;
+use crate::questionnaire::{answer_text, QuestionnaireResponse};
 
 /// Names one question a session asked of itself, across daemons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -169,6 +170,35 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
+    fn body(&self) -> String {
+        let mut lines = Vec::new();
+        for answer in &self.given.answers {
+            let question = answer.question.as_deref().unwrap_or(&self.title);
+            lines.push(format!("{question} → {}", answer.reply));
+        }
+        if lines.is_empty() {
+            // A saved reply may outlive the form that supplied its labels.
+            let Ok(response) = serde_json::from_str::<QuestionnaireResponse>(&self.content) else {
+                return self.content.clone(); // Declined or dismissed.
+            };
+            for answer in response.answers {
+                let reply = answer_text(&answer.answer);
+                if !reply.is_empty() {
+                    lines.push(format!("{} → {reply}", answer.id));
+                }
+            }
+            if lines.is_empty() {
+                return "no answer".into();
+            }
+        }
+        match self.given.resolution {
+            Some(Resolution::TimedOut) => lines.push("no answer in time".into()),
+            Some(_) => lines.push("answered by another agent".into()),
+            None => {}
+        }
+        lines.join("\n")
+    }
+
     /// The answer as a card, which its question titles. It is finished work, as
     /// a subagent's is, where an answer on a surface is routine.
     pub(crate) fn row(&self) -> NotificationRow {
@@ -182,7 +212,7 @@ impl Answer {
             visibility: NotificationVisibility::Conversation,
             reference: None,
             subtitle: None,
-            body: self.content.clone(),
+            body: self.body(),
             output: None,
             details: Vec::new(),
         };

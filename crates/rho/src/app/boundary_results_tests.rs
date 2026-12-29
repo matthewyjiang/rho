@@ -207,8 +207,7 @@ fn a_workflow_results_card_is_about_its_run() {
 
 // Covers: the answer to a session's own question is a card of that kind,
 // titled by its question, and tells each question with its reply, and that no
-// person gave it. Untyped, a client can only show its text, the JSON the
-// model reads.
+// person gave it, even for clients that show only the card body.
 // Owner: boundary result rendering.
 #[test]
 fn an_answers_card_is_titled_by_its_question() {
@@ -216,7 +215,7 @@ fn an_answers_card_is_titled_by_its_question() {
     inbox.answered(
         Answer {
             title: "Which color?".into(),
-            content: "Green".into(),
+            content: r#"{"answers":[{"id":"color","answer":"Green"}],"source":"session"}"#.into(),
             given: FormAnswers {
                 answers: vec![NotificationAnswer::new(
                     Some("Which color?".into()),
@@ -251,7 +250,7 @@ fn an_answers_card_is_titled_by_its_question() {
                 Some(Resolution::AnsweredBySession),
             )),
             "Which color?".to_owned(),
-            "Green".to_owned()
+            "Which color? → Green\nanswered by another agent".to_owned()
         )]
     );
 }

@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.39.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.38.0...rho-protocol-v1.39.0) (2026-12-29)
+
+
+### Features
+
+* **daemon:** keep a shell running across device disconnects ([#3325](https://github.com/matthewyjiang/rho/issues/3325)) ([27074b2](https://github.com/matthewyjiang/rho/commit/27074b2da4e586ca0d0247cf54b62b2e7c4124d4))
+* **protocol:** list only the worktrees named, so deleting one checks no other ([#3295](https://github.com/matthewyjiang/rho/issues/3295)) ([3d96c95](https://github.com/matthewyjiang/rho/commit/3d96c953964c5814952082ac77babdad42955b20))
+* **protocol:** send answers as data, question and reply apart ([#3324](https://github.com/matthewyjiang/rho/issues/3324)) ([2659680](https://github.com/matthewyjiang/rho/commit/2659680a43bfd3e0c35b4559635e4f195118b535))
+* **sessions:** keep steers in the queue until the turn read them ([#3291](https://github.com/matthewyjiang/rho/issues/3291)) ([fd3a8d4](https://github.com/matthewyjiang/rho/commit/fd3a8d4e92b1b3be1b81d4deb426b1013f003e77))
+
+
+### Bug Fixes
+
+* **bot:** don't mark a silent turn of your Rho chat as unread ([#3330](https://github.com/matthewyjiang/rho/issues/3330)) ([217d899](https://github.com/matthewyjiang/rho/commit/217d8998404143fc82f842507221195d10294ce6))
+* **bot:** let the bot stay silent after its reminder in your Rho chat ([#3329](https://github.com/matthewyjiang/rho/issues/3329)) ([f0361ee](https://github.com/matthewyjiang/rho/commit/f0361ee2758f548430015f932c40102718792100))
+* **daemon:** don't open sessions a stop refuses anyway ([#3323](https://github.com/matthewyjiang/rho/issues/3323)) ([630733a](https://github.com/matthewyjiang/rho/commit/630733a85383dd5ce5dad7cbd419daa4fe7d4a3e))
+
+
+### Performance Improvements
+
+* **sessions:** acknowledge prompts once the target saves them ([#3313](https://github.com/matthewyjiang/rho/issues/3313)) ([ff992b8](https://github.com/matthewyjiang/rho/commit/ff992b8f372b685d49500ccc9a9089e2646577b2))
+
 ## [1.38.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.37.0...rho-protocol-v1.38.0) (2026-12-28)
 
 

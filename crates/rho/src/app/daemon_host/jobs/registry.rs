@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
     },
 };
 
@@ -265,6 +265,7 @@ impl JobRegistry {
         if record.state.in_progress() {
             self.started.fetch_add(1, Ordering::Relaxed);
         }
+        self.store.tell(&record);
         jobs.insert(record.id.clone(), record);
         self.forget_ended_runs(&mut jobs);
         self.changed.notify_waiters();
@@ -295,6 +296,12 @@ impl JobRegistry {
     /// change in between is not missed.
     pub(in crate::app::daemon_host) fn changed(&self) -> tokio::sync::futures::Notified<'_> {
         self.changed.notified()
+    }
+
+    /// Woken after every change of job `id` and of each it started, on which
+    /// [`Self::runs_alone`] depends.
+    pub(in crate::app::daemon_host) fn follow(&self, id: &JobId) -> Arc<tokio::sync::Notify> {
+        self.store.follow(id)
     }
 
     /// Whether job `id` runs a turn alone: `running`, with no job it

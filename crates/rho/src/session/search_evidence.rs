@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use rho_protocol::SearchLocation;
 use rho_providers::model::{ContentBlock, Message};
-use rusqlite::{params, Row, Transaction};
+use rusqlite::{params, Transaction};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -50,51 +50,33 @@ impl Evidence {
             Some(_) | None => (None, None),
         }
     }
-
-    /// Whether `row`, a [`write`] select's, holds this evidence.
-    fn is_stored_as(&self, row: &Row<'_>) -> rusqlite::Result<bool> {
-        let (at_kind, at_id) = self.at_columns();
-        Ok(row.get_ref("anchor")?.as_str()? == self.anchor
-            && row.get_ref("role")?.as_str()? == self.role
-            && row.get_ref("text")?.as_str()? == self.text
-            && row.get::<_, usize>("omitted")? == self.omitted_blocks
-            && row.get_ref("at_kind")?.as_str_or_null()? == at_kind
-            && row.get_ref("at_id")?.as_str_or_null()? == at_id
-            && row.get::<_, Option<u64>>("saved_at")? == self.saved_at)
-    }
 }
+
+/// The stored anchors of a session. An index holds them, so this reads no
+/// text. Not in order, as for that SQLite would read the rows themselves.
+pub(super) const STORED_SQL: &str = "select rowid,anchor from evidence where session=?1";
 
 /// Makes `evidence`, in transcript order, all the index holds of `session`.
 ///
 /// Rows are read in rowid order, so rowids must follow transcript order: the
 /// rows before the first that differs stay, and every one after it is
-/// written again, never patched in place.
+/// written again, never patched in place. An anchor tells whether a row
+/// differs: it hashes the text, and `at` and `saved_at` follow from the saved
+/// rows up to it. So a build that computes those two anew needs a new schema
+/// version.
 pub(super) fn write(
     transaction: &Transaction<'_>,
     session: &str,
     evidence: &[Evidence],
 ) -> rusqlite::Result<()> {
-    let mut kept = 0;
-    let mut differs_from: Option<i64> = None;
-    {
-        let mut stored = transaction.prepare(
-            "select rowid,anchor,role,text,omitted,at_kind,at_id,saved_at
-             from evidence where session=?1 order by rowid",
-        )?;
-        let mut rows = stored.query([session])?;
-        while let Some(row) = rows.next()? {
-            let same = match evidence.get(kept) {
-                Some(evidence) => evidence.is_stored_as(row)?,
-                None => false,
-            };
-            if !same {
-                differs_from = Some(row.get(0)?);
-                break;
-            }
-            kept += 1;
-        }
-    }
-    if let Some(rowid) = differs_from {
+    let mut stored = transaction
+        .prepare(STORED_SQL)?
+        .query_map([session], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
+    stored.sort_unstable();
+    let same = |((_, anchor), evidence): &(&(i64, String), &Evidence)| *anchor == evidence.anchor;
+    let kept = stored.iter().zip(evidence).take_while(same).count();
+    if let Some((rowid, _)) = stored.get(kept) {
         transaction.execute(
             "delete from evidence where session=?1 and rowid>=?2",
             params![session, rowid],

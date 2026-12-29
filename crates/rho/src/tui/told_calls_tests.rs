@@ -47,9 +47,26 @@ fn one_tui_claims_a_call() {
     };
     let (waits, another) = (board(1), board(2));
     let (also_ended, last_ended) = (failed("b", 8), failed("b", 9));
+    let chat = Calling {
+        counted: false,
+        call: Call::Done {
+            ended_at_ms: 10,
+            for_person: true,
+        },
+        ..asks("chat", &[])
+    };
+    let unread = [chat.clone()];
     // What is due, all that call, and what this claims.
     type Case<'a> = (&'a str, &'a [&'a Calling], &'a [Calling], &'a [&'a Calling]);
-    let claims: [Case; 12] = [
+    let claims: [Case; 15] = [
+        ("bot message", &[&chat], &unread, &[&chat]),
+        (
+            "another call during a silent turn",
+            &[&returned],
+            &both,
+            &[&returned],
+        ),
+        ("same unread message", &[&chat], &unread, &[]),
         ("first", &[&a], &both, &[&a]),
         ("another TUI, with one more", &[&a, &b], &both, &[&b]),
         ("a newer request", &[&newer], &both, &[&newer]),
