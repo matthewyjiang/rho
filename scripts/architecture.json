@@ -18,6 +18,7 @@
       "modules": ["model"],
       "reason": "keep credentials independent from model runtime metadata"
     },
+    { "path": "crates/rho/src/claude_runtime", "modules": ["config"], "reason": "settings use the Claude adapter's runtime key and effort mapping, not the other way around" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },
     { "path": "crates/rho/src/devin_runtime", "modules": ["prompt"], "reason": "the application puts rho's instructions in the prompt; the adapter sends what it is given" },
     { "path": "crates/rho/src/kiro_runtime", "modules": ["prompt"], "reason": "the application decides which instruction files rho sends; the adapter sends what it is given" },
