@@ -440,6 +440,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `crates/rho/src/workflow` and `crates/rho/src/app/workflow_runtime/runner.rs` must not import the application's `tools` module. Workflow validation owns the read-only capability policy. It uses the separate `rho_tools` crate to identify edit tools.
 - The same workflow and runner files must not import application `paths` or `executable`. Workflow owns the storage layout and frozen path format. Callers supply interpreter lookup on the execution environment’s `PATH`.
 - `app/workflow_runtime.rs` and its submodules, including tests, dispatch through `WorkflowNodeExecutor`. Concrete agent and command executors and permission policy belong to the application host.
+- The workflow driver records observations before notifying the host. Only the host may depend on `hooks` or `HookEngine` to deliver them.
 - `crates/rho/src/workflow`, tests included, must not name `runtime_options`. A frozen plan holds the options as plain values, and `app` converts them where it plans and binds agents (`forbidden_dependencies`).
 - Hand-written production Rust files under workspace crate `src/` directories, plus crate `build.rs` files, have a 1,000-line default budget (`default_production_line_budget`).
 - Dedicated test files, including files under a `tests/` directory and `*_test.rs`, `*_tests.rs`, or `tests.rs`, are excluded. Inline tests still count toward their production file's budget.

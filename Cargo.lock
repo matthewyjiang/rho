@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "rho-agent-tools"
-version = "2.37.0"
+version = "2.38.0"
 dependencies = [
  "base64 0.23.1",
  "calamine",
@@ -5148,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "rho-coding-agent"
-version = "3.38.0"
+version = "3.39.0"
 dependencies = [
  "agent-client-protocol",
  "anstream",

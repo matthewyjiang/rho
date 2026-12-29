@@ -243,16 +243,19 @@ impl Disk {
     /// Puts all that is not on the disk in place without a flush.
     fn put_unflushed(&self) {
         let mut unflushed = self.unflushed();
-        *unflushed = true;
+        let was_told = std::mem::replace(&mut *unflushed, true);
         let mut queue = self.queue();
         let writing = std::mem::take(&mut queue.writing);
         let mut files = Files::clone(&writing);
         files.append(&mut queue.waiting);
-        tracing::warn!(
-            what = self.what,
-            files = files.len(),
-            "the disk is slow; stopping without waiting until it has these records"
-        );
+        // Everyone who waited gets here.
+        if !was_told {
+            tracing::warn!(
+                what = self.what,
+                files = files.len(),
+                "the disk is slow; stopping without waiting until it has these records"
+            );
+        }
         for (name, contents) in files {
             let staged = self.stage(&name, contents.as_ref(), WriteDurability::Replaceable);
             if let Err(error) = staged.and_then(|staged| self.place(&name, staged)) {

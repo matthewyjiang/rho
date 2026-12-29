@@ -1,6 +1,8 @@
 //! The connection's outgoing queue, the one writer that drains it, and the
 //! duty to answer each request handed to the service through it.
 
+use std::time::Duration;
+
 use serde_json::Value;
 use tokio::{
     io::AsyncWrite,
@@ -18,6 +20,10 @@ use crate::server_in_flight::Unanswered;
 use crate::{
     jsonrpc, DaemonEnding, FrameError, Message, MessageWriter, RequestId, Response, RpcError,
 };
+
+/// How often a client that stopped sending is checked to still read. Chosen,
+/// not measured: a check is one system call.
+const GONE_CHECK: Duration = Duration::from_secs(1);
 
 /// Messages queued for the connection's writer, written in queue order.
 ///
@@ -217,15 +223,18 @@ impl Drop for Responder {
 
 /// Writes queued messages in order until every sender is gone or a write
 /// fails, or, once `closing` is set, a write does not finish within
-/// [`CLOSE_GRACE`]. Returning drops `inbox`, which tells the reader to stop.
+/// [`CLOSE_GRACE`], or, once `left` is set, the client is gone. Returning
+/// drops `inbox`, which tells the reader and the calls that only read to
+/// stop.
 pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
     mut writer: MessageWriter<W>,
     mut inbox: mpsc::UnboundedReceiver<Outgoing>,
     closing: watch::Receiver<bool>,
+    left: watch::Receiver<bool>,
 ) -> Result<(), FrameError> {
     // The connection's compression slot, held while it compresses.
     let mut _compressed = None;
-    while let Some(outgoing) = inbox.recv().await {
+    while let Some(outgoing) = next(&mut writer, &mut inbox, &left).await? {
         // The permit returns to the queue once the line is written.
         let mut _permit = None;
         let _credits;
@@ -287,4 +296,27 @@ pub(crate) async fn write_messages<W: AsyncWrite + Unpin>(
         }
     }
     Ok(())
+}
+
+/// The next message to write. While it waits for a client that `left`, it
+/// checks every [`GONE_CHECK`] that the client still reads, and fails once
+/// it is gone.
+async fn next<W: AsyncWrite + Unpin>(
+    writer: &mut MessageWriter<W>,
+    inbox: &mut mpsc::UnboundedReceiver<Outgoing>,
+    left: &watch::Receiver<bool>,
+) -> Result<Option<Outgoing>, FrameError> {
+    loop {
+        let mut left = left.clone();
+        let due = async {
+            // The sender outlives the writer, so this only waits.
+            let _ = left.wait_for(|left| *left).await;
+            tokio::time::sleep(GONE_CHECK).await;
+        };
+        tokio::select! {
+            biased;
+            outgoing = inbox.recv() => return Ok(outgoing),
+            () = due => writer.check_peer().await?,
+        }
+    }
 }

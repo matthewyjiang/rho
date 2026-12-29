@@ -34,7 +34,7 @@ pub(crate) use checkout_gate::CheckoutGate;
 pub(super) use prepared::AgentSession;
 pub(crate) use prepared::{AgentInvocation, CommandInvocation};
 pub(crate) use recovery::{preview_recovery, AttemptRecovery, ResetReason};
-pub(crate) use runner::{RecoveryDecision, WorkflowRunner};
+pub(crate) use runner::{RecoveryDecision, WorkflowObservation, WorkflowRunner};
 pub(crate) use types::{
     CleanupCause, NodeExecutionRequest, NodeExecutionResult, NodeProgressReporter,
     NodeProgressUpdate, RuntimeError, RuntimeEvent, RuntimeSecurity, WorkflowActivitySnapshot,
