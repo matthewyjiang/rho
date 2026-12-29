@@ -18,7 +18,7 @@ fn open_view(
     target: &SubagentAttachTarget,
     display: AttachmentDisplaySettings,
 ) -> anyhow::Result<AttachmentApp> {
-    let directory = crate::subagent::resolve_run_directory(&target.run_id)?;
+    let directory = crate::subagent_storage::resolve_run_directory(&target.run_id)?;
     Ok(AttachmentApp::new(&target.run_id, directory, display))
 }
 

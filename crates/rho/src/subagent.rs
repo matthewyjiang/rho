@@ -13,12 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentRuntime, ReasoningLevel};
 
-mod storage;
-pub(crate) use storage::{
-    is_trusted_directory, list_workspace_runs, release_run_directory, reserve_run_directory,
-    resolve_run_directory, resolve_run_directory_in, RunIndexCleanup, RunPlacement, RunningRun,
-};
-
 pub const RESULT_FILE_NAME: &str = "result.json";
 pub const LOG_FILE_NAME: &str = "log.txt";
 pub const ATTACHMENT_FILE_NAME: &str = "events.jsonl";

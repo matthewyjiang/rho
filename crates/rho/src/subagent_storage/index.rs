@@ -15,8 +15,8 @@ use crate::sqlite_support::{
     is_lock_contention, set_private_file_permissions, set_sidecar_permissions, BUSY_TIMEOUT,
 };
 
-use super::super::create_private_file;
 use super::paths::prepare_private_directory;
+use crate::subagent::create_private_file;
 
 pub(super) const INDEX_FILE_NAME: &str = "index.sqlite3";
 const INDEX_SCHEMA_VERSION: i64 = 4;

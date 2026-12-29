@@ -8,7 +8,7 @@ use crate::{
     acp_runtime::runtime_children::RuntimeChildren,
     app::runtime_child_host::{Announce, RecordedChildren},
     permission::PermissionMode,
-    subagent::RunPlacement,
+    subagent_storage::RunPlacement,
 };
 
 /// What records the children the agent of `turns`'s session starts on its
