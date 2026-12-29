@@ -241,7 +241,7 @@ impl AppWorkflowToolService {
     }
 
     fn planner_process_request(&self, executable: &Path) -> anyhow::Result<ProcessExecution> {
-        let limits = super::planning_limits().map_err(anyhow::Error::from)?;
+        let limits = crate::workflow::planning_limits().map_err(anyhow::Error::from)?;
         Ok(ProcessExecution::new(
             &self.cwd,
             ProcessInvocation::executable(
@@ -293,7 +293,8 @@ impl AppWorkflowToolService {
                     .map_err(model_workflow_tool_error)?;
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
                 let stored = ops
-                    .store_plan(&prepared)
+                    .service
+                    .store_plan(&ops.workspace, &prepared)
                     .map_err(model_workflow_tool_error)?;
                 Ok(WorkflowToolResult::Plan {
                     plan_id: stored.manifest.plan_id.to_string(),
@@ -329,13 +330,21 @@ impl AppWorkflowToolService {
             }
             WorkflowToolRequest::Status { run_id } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 observe_if_terminal(&self.tracker, &run);
                 run_result(run)
             }
             WorkflowToolRequest::Cancel { run_id } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 let outcome = ops
                     .cancel(run.manifest.run_id, run.state.state.lifecycle)
                     .await
@@ -368,7 +377,11 @@ impl AppWorkflowToolService {
                 recover_uncertain,
             } => {
                 let ops = self.ops(&environment).map_err(model_workflow_tool_error)?;
-                let run = ops.load_run_id(run_id).map_err(model_workflow_tool_error)?;
+                let run = ops
+                    .service
+                    .store()
+                    .load_run(run_id)
+                    .map_err(|error| model_workflow_tool_error(error.into()))?;
                 let recovery = ops
                     .prepare_resume(&run, recover_uncertain)
                     .map_err(|error| {
@@ -434,7 +447,7 @@ impl AppWorkflowToolService {
         inputs: BTreeMap<String, serde_json::Value>,
         environment: &SessionEnvironment,
         context: &ToolContext,
-    ) -> anyhow::Result<super::PreparedPlan> {
+    ) -> anyhow::Result<crate::workflow::PreparedPlan> {
         let catalog = self
             .authorized_agent_catalog(context, file, environment.project_trust())
             .await?;
@@ -445,7 +458,7 @@ impl AppWorkflowToolService {
             .into_iter()
             .map(|(name, value)| Ok((InputName::new(name)?, WorkflowValue::from_json(value)?)))
             .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
-        let limits = super::planning_limits()?;
+        let limits = crate::workflow::planning_limits()?;
         let sources = self.collect_sources(file, &limits, context).await?;
         let planned =
             super::planner_worker::run_supervised_planner(&sources, supplied_inputs, &limits)
@@ -474,7 +487,12 @@ impl AppWorkflowToolService {
             credentials.as_ref(),
         );
         let resolved_nodes = super::plan_host::resolve_nodes_with_host(launchable, &host)?;
-        super::freeze_planned_workflow(sources, planned, resolved_nodes, &limits)
+        Ok(crate::workflow::freeze_planned_workflow(
+            sources,
+            planned,
+            resolved_nodes,
+            &limits,
+        )?)
     }
 
     async fn collect_sources(

@@ -16,10 +16,10 @@ use crate::{
     cli::{Cli, WorkflowCommand, WorkflowDocumentFormat, WorkflowRunFormat},
     session_environment::SessionEnvironment,
     workflow::{
-        CollectedSources, Diagnostic, InputName, PlanInventory, PlanInventoryItem,
-        PlanningLimitValues, PlanningLimits, RunInventory, RunInventoryItem, SourceManifest,
-        StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowService, WorkflowStore,
-        WorkflowValue,
+        planning_limits, CollectedSources, Diagnostic, InputName, PlanInventory, PlanInventoryItem,
+        PlanningLimitValues, PlanningLimits, PreparedPlan, RunInventory, RunInventoryItem,
+        SourceManifest, StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowService,
+        WorkflowStore, WorkflowValue,
     },
 };
 
@@ -60,7 +60,7 @@ use cancel::run_cancel;
 use cancel::{cancellation_state, wait_for_cancellation_ack};
 pub(super) use cancel::{request_cancellation, CancellationState};
 use documents::{run_status, write_plan};
-pub(crate) use ops::{freeze_planned_workflow, PreparedPlan, WorkflowOps};
+pub(crate) use ops::WorkflowOps;
 #[cfg(test)]
 pub(super) use plan_host::{resolve_nodes_with_host, AuthorizedPlanHost};
 pub(crate) use runtime::{spawn_background_run, BackgroundRun};
@@ -78,9 +78,6 @@ const PLANNER_STDERR_BYTES: usize = 64 * 1024;
 #[cfg(any(all(unix, not(target_os = "macos")), windows))]
 const PLANNER_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const WORKFLOW_WIRE_VERSION: u32 = 2;
-// The workflow freeze-policy test keeps this identity aligned with Cargo.toml.
-const STARLARK_VERSION: &str = "0.14.3";
-
 pub(super) fn planner_worker_requested(cli: &Cli) -> bool {
     matches!(
         &cli.command,
@@ -157,12 +154,12 @@ fn run_list(
     let include_plans = plans_only || !runs_only;
     let include_runs = runs_only || !plans_only;
     let plan_inventory = if include_plans {
-        ops.list_workspace_plans()?
+        ops.service.list_workspace_plans(&ops.workspace)?
     } else {
         PlanInventory::default()
     };
     let run_inventory = if include_runs {
-        ops.list_workspace_runs()?
+        ops.service.list_workspace_runs(&ops.workspace)?
     } else {
         RunInventory::default()
     };
@@ -340,15 +337,11 @@ async fn run_plan(
         cli.config.clone(),
         &SessionEnvironment::default(),
     )?;
-    let stored = ops.store_plan(&prepared)?;
+    let stored = ops.service.store_plan(&ops.workspace, &prepared)?;
     write_plan(&stored, output)
 }
 
-async fn prepare_plan(
-    file: &Path,
-    inputs: &[String],
-    cli: &Cli,
-) -> anyhow::Result<ops::PreparedPlan> {
+async fn prepare_plan(file: &Path, inputs: &[String], cli: &Cli) -> anyhow::Result<PreparedPlan> {
     let workspace = std::env::current_dir()?.canonicalize()?;
     let supplied_inputs = parse_inputs(inputs)?;
     let config_repository = ConfigRepository::new(cli.config.clone());
@@ -407,7 +400,6 @@ fn parse_inputs(values: &[String]) -> anyhow::Result<BTreeMap<InputName, Workflo
 
 mod planner_worker;
 
-pub(crate) use planner_worker::planning_limits;
 #[cfg(test)]
 use planner_worker::read_frame_sync;
 pub(crate) use planner_worker::run_planner_worker;
@@ -500,7 +492,7 @@ async fn run_resume(
         config_path.clone(),
         &SessionEnvironment::default(),
     )?;
-    let run = ops.load_run_prefix(prefix)?;
+    let run = ops.service.load_run_prefix(prefix)?;
     let recovery = ops.prepare_resume(&run, recover_uncertain)?;
     confirm_exact_plan(
         yes,
@@ -522,7 +514,7 @@ fn print_recovery_preview(
         config_path,
         &SessionEnvironment::default(),
     )?;
-    let run_id = ops.load_run_prefix(prefix)?.manifest.run_id;
+    let run_id = ops.service.load_run_prefix(prefix)?.manifest.run_id;
     let preview =
         crate::app::workflow_runtime::preview_recovery(&crate::paths::rho_dir()?, run_id)?;
     match output {

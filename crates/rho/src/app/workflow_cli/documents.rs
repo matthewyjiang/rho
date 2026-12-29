@@ -48,7 +48,7 @@ pub(super) fn run_status(prefix: &str, output: WorkflowDocumentFormat) -> anyhow
         /*config_path*/ None,
         &crate::session_environment::SessionEnvironment::default(),
     )?;
-    let run = ops.load_run_prefix(prefix)?;
+    let run = ops.service.load_run_prefix(prefix)?;
     let state = &run.state.state;
     let outcome = state.outcome();
     match output {

@@ -134,7 +134,9 @@ impl SessionRuntime {
                 recover_uncertain,
             } => {
                 let run = ops
-                    .load_run_id(run)
+                    .service
+                    .store()
+                    .load_run(run)
                     .map_err(|error| anyhow::anyhow!("could not load run: {error:#}"))?;
                 starting();
                 let recovery = ops

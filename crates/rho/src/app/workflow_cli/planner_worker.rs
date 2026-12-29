@@ -2,10 +2,7 @@
 
 use super::*;
 
-pub(crate) fn planning_limits() -> WorkflowResult<PlanningLimits> {
-    PlanningLimits::from_values(PlanningLimitValues::STANDARD)
-}
-
+use crate::workflow::EvaluatedPlan;
 #[derive(Serialize, Deserialize)]
 struct PlannerWorkerRequest {
     token: String,
@@ -16,16 +13,8 @@ struct PlannerWorkerRequest {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct PlannerWorkerPlan {
-    pub(super) program: crate::workflow::WorkflowProgram,
-    pub(super) inputs: BTreeMap<InputName, WorkflowValue>,
-    pub(super) evaluator_ticks: u64,
-    pub(super) evaluator_peak_heap_bytes: u64,
-}
-
-#[derive(Serialize, Deserialize)]
 struct PlannerWorkerResponse {
-    plan: Option<PlannerWorkerPlan>,
+    plan: Option<EvaluatedPlan>,
     error: Option<String>,
 }
 
@@ -41,7 +30,7 @@ pub(super) async fn run_supervised_planner(
     sources: &CollectedSources,
     inputs: BTreeMap<InputName, WorkflowValue>,
     limits: &PlanningLimits,
-) -> anyhow::Result<PlannerWorkerPlan> {
+) -> anyhow::Result<EvaluatedPlan> {
     let request = PlannerWorkerRequest {
         token: planner_token(),
         entry_label: sources.entry_label.clone(),
@@ -137,7 +126,7 @@ pub(crate) async fn run_planner_worker() -> anyhow::Result<()> {
         Arc::new(AtomicBool::new(false)),
     ) {
         Ok(planned) => PlannerWorkerResponse {
-            plan: Some(PlannerWorkerPlan {
+            plan: Some(EvaluatedPlan {
                 program: planned.program,
                 inputs: planned.inputs,
                 evaluator_ticks: planned.ticks,
