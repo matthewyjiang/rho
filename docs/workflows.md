@@ -237,6 +237,23 @@ Rho asks for confirmation when a terminal can answer. Non-interactive use must
 pass `--yes`. Consent applies only to the exact program digest and new run. It is
 not capability approval.
 
+`run` and `resume` stay in the foreground until the run ends, and their exit
+code follows the run's saved
+[outcome](/workflows/runtime#workflow-outcomes):
+
+| How the run ended | Exit code |
+| --- | ---: |
+| `success`, including when only nodes with `allow_failure = True` failed | `0` |
+| `failure`, `denial`, or `blocked` | `1` |
+| `cancellation`, requested with `rho workflow cancel` or in the workflow screen | `0` |
+| Interrupted with Ctrl+C or SIGTERM in text or JSONL output | `1` |
+| The run could not be driven, such as after a workspace change | `1` |
+
+The last line of text output says how the run ended, such as `workflow failed`.
+With `--output jsonl`, the last event is `completed` and its `outcome` field
+holds the outcome. Errors go to stderr. Resuming a run that already ended
+prints no events, and its exit code follows the same table.
+
 ### Status
 
 `status` reads one durable snapshot. It does not take execution ownership.

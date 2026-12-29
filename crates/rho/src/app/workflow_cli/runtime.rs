@@ -34,7 +34,7 @@ use crate::{
 };
 
 use super::{
-    runtime_present::{drive_with_stream, RuntimePresentation},
+    runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation},
     runtime_tui::RunnerTuiAdapter,
 };
 
@@ -243,6 +243,8 @@ impl CommandHostFactory for WorkflowCommandHosts {
     }
 }
 
+/// Drives `run` in the foreground until it ends. A run that didn't succeed is
+/// an error, so the shell sees it; one cancelled from elsewhere is not.
 pub(crate) async fn execute_run(
     run: StoredRun,
     recovery: RecoveryDecision,
@@ -291,7 +293,10 @@ pub(crate) async fn execute_run(
             let execution = if use_tui {
                 let adapter =
                     RunnerTuiAdapter::start(Arc::clone(&runner), rho_home, run.clone(), recovery)?;
-                adapter.show().await.map(|()| false)
+                adapter
+                    .show()
+                    .await
+                    .map(|run| ForegroundEnd::Ended(Box::new(run)))
             } else {
                 drive_with_stream(Arc::clone(&runner), &run, recovery, presentation).await
             };
@@ -299,14 +304,18 @@ pub(crate) async fn execute_run(
             runtime.shutdown().await;
             // What its agents missed since.
             crate::hooks::warn_on_stderr(&watch, said);
-            let interrupted = execution?;
-            if interrupted {
-                anyhow::bail!(
-                "workflow was cancelled by an interrupt; resume it with `rho workflow resume {}`",
-                run.manifest.run_id
-            );
+            let run_id = run.manifest.run_id;
+            match execution? {
+                ForegroundEnd::Interrupted => anyhow::bail!(
+                    "workflow was cancelled by an interrupt; resume it with `rho workflow resume {run_id}`"
+                ),
+                ForegroundEnd::Ended(run) => match run_end(&run) {
+                    WorkflowEnd::Completed | WorkflowEnd::Cancelled => Ok(()),
+                    WorkflowEnd::Failed(reason) => {
+                        anyhow::bail!("{reason}; inspect it with `rho workflow status {run_id}`")
+                    }
+                },
             }
-            Ok(())
         },
     )
     .await
@@ -429,10 +438,14 @@ fn log_drive_end(run_id: RunId, end: &WorkflowEnd) {
 
 /// How a drive that returned `result` ended, for the host following it.
 fn drive_end(result: &Result<StoredRun, RuntimeError>) -> WorkflowEnd {
-    let run = match result {
-        Ok(run) => run,
-        Err(error) => return WorkflowEnd::Failed(error.to_string()),
-    };
+    match result {
+        Ok(run) => run_end(run),
+        Err(error) => WorkflowEnd::Failed(error.to_string()),
+    }
+}
+
+/// How `run` ended, by the outcome it saved.
+fn run_end(run: &StoredRun) -> WorkflowEnd {
     let state = &run.state.state;
     match state.outcome() {
         Some(WorkflowOutcome::Success) => WorkflowEnd::Completed,

@@ -5,7 +5,7 @@ use super::super::WORKFLOW_WIRE_VERSION;
 use super::runtime_event_json;
 use crate::{
     app::workflow_runtime::RuntimeEvent,
-    workflow::{AttemptNumber, NodeId, NodeTerminalState, RunId},
+    workflow::{AttemptNumber, NodeId, NodeTerminalState, RunId, WorkflowOutcome},
 };
 
 // Covers: RuntimeEvent wire body comes from Serialize, with envelope fields layered on.
@@ -92,9 +92,16 @@ fn runtime_event_json_matches_wire_shape() {
         })
     );
     assert_eq!(
-        runtime_event_json(5, run_id, &RuntimeEvent::Completed),
+        runtime_event_json(
+            5,
+            run_id,
+            &RuntimeEvent::Completed {
+                outcome: WorkflowOutcome::Failure
+            }
+        ),
         json!({
             "type": "completed",
+            "outcome": "failure",
             "version": WORKFLOW_WIRE_VERSION,
             "sequence": 5,
             "run_id": run_id.to_string(),
