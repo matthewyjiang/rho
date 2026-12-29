@@ -382,11 +382,16 @@ impl PullRequestInbox {
         })
     }
 
+    /// Fail before looking up shared folders, which may be offline.
+    pub(crate) fn check_store(&self) -> Result<(), PullRequestError> {
+        self.shared.store().map(|_| ())
+    }
+
     /// Watches `target` for the session, linking it first, at `now` (unix
     /// milliseconds). Reads the PR once as the watch's baseline, which is
     /// not news. A PR watched already keeps its watch as it is.
     pub(crate) async fn watch(&self, target: &str, now: u64) -> Result<Watched, PullRequestError> {
-        self.shared.store()?;
+        self.check_store()?;
         let Named { pr, .. } = self.resolve(target).await?;
         let known = {
             let state = self.shared.state();
@@ -440,7 +445,7 @@ impl PullRequestInbox {
 
     /// Stops watching `target`; it stays linked.
     pub(crate) async fn unwatch(&self, target: &str) -> Result<Unwatched, PullRequestError> {
-        self.shared.store()?;
+        self.check_store()?;
         let Named { pr, .. } = self.resolve(target).await?;
         let was_watched = self.shared.update(|state| {
             let Some(entry) = state.sessions.get_mut(&self.session) else {

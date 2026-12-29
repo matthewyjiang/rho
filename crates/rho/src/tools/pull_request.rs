@@ -151,6 +151,7 @@ impl Tool for PullRequestTool {
                     let watcher = channel.map(ChannelSession::watcher).transpose();
                     let watcher = watcher.map_err(failed)?;
                     let target = target(arguments)?;
+                    self.inbox.check_store().map_err(refused)?;
                     let inbox = for_call(&self.inbox, channel).await;
                     let watched = inbox.watch(target, now).await;
                     let watched = watched.map_err(refused)?;
@@ -163,6 +164,7 @@ impl Tool for PullRequestTool {
                 }
                 Action::Unwatch => {
                     let target = target(arguments)?;
+                    self.inbox.check_store().map_err(refused)?;
                     let inbox = for_call(&self.inbox, self.channel.as_ref()).await;
                     let unwatched = inbox.unwatch(target).await;
                     let unwatched = unwatched.map_err(refused)?;
