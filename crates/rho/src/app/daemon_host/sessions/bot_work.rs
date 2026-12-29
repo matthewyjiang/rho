@@ -46,7 +46,7 @@ use crate::{
     },
     hooks::{discover_for_cwd, HookConfigError, Presence},
     paths::BotPlace,
-    permission::Away,
+    permission_policy::Away,
     workspace::{ProjectTrust, ProjectTrusts},
 };
 

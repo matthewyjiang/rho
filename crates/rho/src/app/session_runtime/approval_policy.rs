@@ -16,8 +16,9 @@ use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
 use crate::{
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
-    permission::{remember_allowed_workspace_writes, Away, PermissionMode, SessionWriteLog},
+    permission::PermissionMode,
     permission_classifier_handler::ClassifierApprovalHandler,
+    permission_policy::{remember_allowed_workspace_writes, Away, SessionWriteLog},
 };
 
 /// Who answers a session's approval requests. Kept with the session's
@@ -213,7 +214,7 @@ fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -
         (Some(handler), PermissionMode::AllowEdits) => Some(remember_allowed_workspace_writes(
             handler,
             options.session_writes,
-            crate::permission::WriteAuthority::Human,
+            crate::permission_policy::WriteAuthority::Human,
         )),
         (other, _) => other,
     };

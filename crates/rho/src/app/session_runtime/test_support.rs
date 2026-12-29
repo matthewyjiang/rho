@@ -27,7 +27,7 @@ use crate::{
     },
     config::Config,
     diagnostics::RuntimeDiagnostics,
-    permission::Away,
+    permission_policy::Away,
     session::Session as StoredSession,
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };

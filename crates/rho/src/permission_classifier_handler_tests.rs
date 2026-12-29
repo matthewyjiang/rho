@@ -17,7 +17,7 @@ use super::{
     ClassificationInput, ClassifierApprovalHandler, ClassifyFn, CONSECUTIVE_DENY_ESCALATION,
     NOBODY_THERE, TOTAL_DENY_ESCALATION,
 };
-use crate::{permission::Away, permission_classifier::ClassifierVerdict};
+use crate::{permission_classifier::ClassifierVerdict, permission_policy::Away};
 
 fn request() -> ApprovalRequest {
     ApprovalRequest::new(

@@ -34,8 +34,11 @@ use super::{
     },
 };
 use crate::{
-    config::Config, diagnostics::RuntimeDiagnostics, permission::SessionWriteLog,
-    sdk_config::SdkBootstrapOptions, tools::sdk_registry::AppToolSet,
+    config::Config,
+    diagnostics::RuntimeDiagnostics,
+    permission_policy::{tool_workspace, SessionWriteLog},
+    sdk_config::SdkBootstrapOptions,
+    tools::sdk_registry::AppToolSet,
 };
 
 /// Everything a caller must supply to assemble a session, including the three
@@ -322,9 +325,10 @@ where
     };
     let live_provider = Arc::clone(&provider);
     let workspace_root = sdk_options.workspace.root.clone();
-    let workspace = config
-        .permission_mode
-        .tool_workspace(sdk_options.workspace.build_workspace(added_dirs)?);
+    let workspace = tool_workspace(
+        config.permission_mode,
+        sdk_options.workspace.build_workspace(added_dirs)?,
+    );
     let ToolsAndPrompt {
         tools: tool_set,
         prompt,

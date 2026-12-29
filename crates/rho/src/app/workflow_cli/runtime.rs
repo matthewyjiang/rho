@@ -22,8 +22,9 @@ use crate::{
     },
     cli::WorkflowRunFormat,
     config::Config,
-    permission::{remember_allowed_workspace_writes, PermissionMode, SessionWriteLog},
+    permission::PermissionMode,
     permission_classifier_handler::ClassifierApprovalHandler,
+    permission_policy::{remember_allowed_workspace_writes, tool_workspace, SessionWriteLog},
     session_environment::SessionEnvironment,
     tools::workflow_tracker::WorkflowRunTracker,
 };
@@ -216,7 +217,7 @@ fn workflow_approval_channel(
         PermissionMode::AllowEdits => remember_allowed_workspace_writes(
             handler,
             session_writes,
-            crate::permission::WriteAuthority::Human,
+            crate::permission_policy::WriteAuthority::Human,
         ),
         _ => handler,
     };
@@ -528,8 +529,10 @@ impl WorkflowRuntime {
         if needs_provider_credentials {
             crate::credential_store::initialize_from_config(&mut config, &config_path)?;
         }
-        let workspace =
-            permission_mode.tool_workspace(Workspace::new(&cwd)?.with_unrestricted_file_access());
+        let workspace = tool_workspace(
+            permission_mode,
+            Workspace::new(&cwd)?.with_unrestricted_file_access(),
+        );
         let hooks = crate::hooks::start_for_cwd(&cwd, environment.clone())?;
         let hook_engine = hooks.as_ref().map(|pipeline| Arc::clone(pipeline.engine()));
         let command_classifier = approvals

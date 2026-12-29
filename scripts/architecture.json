@@ -25,6 +25,7 @@
     { "path": "crates/rho/src/kiro_runtime", "modules": ["agent"], "reason": "Kiro consumes launch inputs without agent catalog policy" },
     { "path": "crates/rho/src/subagent.rs", "modules": ["subagent_storage", "session"], "reason": "adapters report run status without choosing run directories or loading sessions" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["agent"], "reason": "the Claude adapter publishes one-shot progress without importing the agent catalog" },
+    { "path": "crates/rho/src/permission.rs", "modules": ["app", "git", "paths", "permission_policy", "workspace", "worktree"], "reason": "adapters use permission modes without host enforcement" },
     { "path": "crates/rho/src/ambient.rs", "modules": ["agent", "app", "child_env", "config", "credential_store", "daemon", "hooks", "session", "session_environment", "session_secrets", "workspace"], "reason": "process and client variables do not decide session policy" },
     { "path": "crates/rho/src/acp_runtime", "modules": ["session_environment", "tools"], "reason": "adapters must not depend on session policy or host tools" },
     { "path": "crates/rho/src/antigravity_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
