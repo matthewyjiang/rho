@@ -1,3 +1,6 @@
+mod antigravity;
+mod claude_probe;
+mod claude_report;
 pub(crate) mod cliproxyapi;
 mod collector;
 pub(crate) mod probe;

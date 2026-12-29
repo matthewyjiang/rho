@@ -34,6 +34,8 @@
     { "path": "crates/rho/src/devin_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
     { "path": "crates/rho/src/kiro_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
     { "path": "crates/rho/src/one_shot_progress.rs", "modules": ["agent", "title"], "reason": "one-shot snapshots are independent of agent execution and host labels" },
+    { "path": "crates/rho/src/antigravity_runtime", "modules": ["usage_limits"], "reason": "the host collector owns Antigravity quota reads" },
+    { "path": "crates/rho/src/claude_runtime", "modules": ["usage_limits"], "reason": "the host collector owns Claude usage reads" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["config"], "reason": "settings use the Claude adapter's runtime key and effort mapping, not the other way around" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },
     { "path": "crates/rho/src/devin_runtime", "modules": ["prompt"], "reason": "the application puts rho's instructions in the prompt; the adapter sends what it is given" },

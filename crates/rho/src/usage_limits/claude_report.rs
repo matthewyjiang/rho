@@ -10,7 +10,7 @@
 
 use serde::Deserialize;
 
-use super::window_kind::WindowKind;
+use crate::claude_runtime::window_kind::WindowKind;
 use crate::cli_runtime::stream_effect::RateLimitInfo;
 
 /// `usage_report.rate_limits`.
