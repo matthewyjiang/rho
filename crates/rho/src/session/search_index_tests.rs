@@ -748,11 +748,11 @@ fn stored_rows(connection: &Connection) -> Vec<Columns> {
         .unwrap()
 }
 
-// Covers: an update must keep the rows whose anchors match and no other, and
-// rowids must stay in transcript order, which a read's next and previous
-// anchors follow. Owner: search index evidence rows.
+// Covers: an update must keep the rows whose anchors match, those after one that
+// is gone too, and no other, and rowids must stay in transcript order, which a
+// read's next and previous anchors follow. Owner: search index evidence rows.
 #[test]
-fn an_update_rewrites_evidence_from_the_first_difference() {
+fn an_update_keeps_the_evidence_that_stays_in_order() {
     let root = TempDir::new().unwrap();
     let row = |text: &str| Evidence {
         anchor: format!("anchor {text}"),
@@ -768,6 +768,7 @@ fn an_update_rewrites_evidence_from_the_first_difference() {
     let cases = [
         ("unchanged", before.to_vec(), &[][..]),
         ("shorter", before[..2].to_vec(), &["-c"][..]),
+        ("one gone", vec![row("a"), row("c")], &["-b"][..]),
         (
             "inserted",
             vec![row("a"), row("x"), row("b"), row("c")],
