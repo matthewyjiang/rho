@@ -19,6 +19,24 @@ fn files(path: &Path) -> usize {
     fs::read_dir(path.parent().unwrap()).unwrap().count()
 }
 
+// Covers: a file Windows refuses to open just as rho replaces it reads as one
+// the user may not read; and one they may not read is waited for without end.
+// Owner: atomic file on Windows
+#[test]
+fn a_refused_read_counts_once_it_lasts() {
+    for (refusals, text) in [(2, Some("text")), (u32::MAX, None)] {
+        let left = Cell::new(refusals);
+        let read = read_past_refusals(|| {
+            if left.get() == 0 {
+                return Ok("text".into());
+            }
+            left.set(left.get() - 1);
+            Err(io::ErrorKind::PermissionDenied.into())
+        });
+        assert_eq!(read.ok().as_deref(), text, "{refusals} refusals");
+    }
+}
+
 // Covers: a replaced file is open to more people than before, for good or
 // while its new text waits beside it, or follows its folder's list when it
 // did not.

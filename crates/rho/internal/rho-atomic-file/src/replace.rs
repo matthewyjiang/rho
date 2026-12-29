@@ -350,6 +350,19 @@ pub fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The text of the file at `path`, which rho may be replacing just now.
+#[cfg(not(windows))]
+pub fn read_replaceable(path: &Path) -> io::Result<String> {
+    fs::read_to_string(path)
+}
+
+/// The text of the file at `path`, which rho may be replacing just now: Windows
+/// can refuse to open it at that instant, as if the user were not allowed to.
+#[cfg(windows)]
+pub fn read_replaceable(path: &Path) -> io::Result<String> {
+    windows::read_past_refusals(|| fs::read_to_string(path))
+}
+
 /// Removes a file of rho's own, if it is still there.
 fn discard(path: &Path) {
     if let Err(error) = fs::remove_file(path) {
