@@ -20,7 +20,7 @@ fn identities(
     (
         crate::workflow::freeze_executable_identity(
             execution.invocation().executable_path(),
-            /*search_path*/ None,
+            |_| None,
         )
         .unwrap(),
         crate::workflow::freeze_directory_identity(execution.working_directory()).unwrap(),
@@ -208,11 +208,10 @@ async fn launches_all_identity_paths_from_verified_handles() {
         rho_sdk::ProcessEnvironment::Empty,
         rho_sdk::ProcessOutputLimits::new(64, None),
     );
-    let identity =
-        crate::workflow::freeze_executable_identity(&executable, /*search_path*/ None).unwrap();
+    let identity = crate::workflow::freeze_executable_identity(&executable, |_| None).unwrap();
     let cwd_identity = crate::workflow::freeze_directory_identity(&cwd).unwrap();
     let verified_executable =
-        crate::workflow::verify_executable_identity(&identity, /*search_path*/ None).unwrap();
+        crate::workflow::verify_executable_identity(&identity, |_| None).unwrap();
     let verified_cwd = crate::workflow::verify_directory_identity(&cwd_identity).unwrap();
 
     std::fs::rename(&executable, directory.path().join("old-command")).unwrap();
@@ -256,7 +255,7 @@ async fn accepts_a_stable_symlinked_shebang_interpreter() {
     let script = directory.path().join("script");
     crate::executable::write_program(&script, "#!/bin/sh\nprintf stable");
     let executable_identity =
-        crate::workflow::freeze_executable_identity(&script, /*search_path*/ None).unwrap();
+        crate::workflow::freeze_executable_identity(&script, |_| None).unwrap();
     let cwd_identity = crate::workflow::freeze_directory_identity(directory.path()).unwrap();
     let execution = ProcessExecution::new(
         directory.path(),

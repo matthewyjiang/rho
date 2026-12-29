@@ -3,7 +3,6 @@
 //! (#1659).
 
 use std::{
-    ffi::OsStr,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -63,20 +62,18 @@ pub(super) fn interpreter_request(
 }
 
 /// The interpreter `file`'s shebang names, an `env` target found on
-/// `search_path`.
+/// the caller’s `PATH`.
 pub(super) fn shebang_interpreter(
     file: &File,
-    search_path: Option<&OsStr>,
+    find_interpreter: &impl Fn(&str) -> Option<PathBuf>,
 ) -> WorkflowResult<Option<Shebang>> {
     let Some((request, arguments)) = interpreter_request(file)? else {
         return Ok(None);
     };
     let path = match request {
         ExecutableInterpreterRequest::Absolute(path) => path,
-        // `find_on` yields only absolute paths: it skips relative `PATH`
-        // entries.
         ExecutableInterpreterRequest::Search(target) => {
-            crate::executable::find_on(&target, search_path).ok_or_else(|| {
+            find_interpreter(&target).ok_or_else(|| {
                 identity_drift(
                     Path::new(&target),
                     "env shebang interpreter was not found on PATH",

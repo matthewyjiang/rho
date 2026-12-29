@@ -408,11 +408,6 @@ pub(crate) fn bot_channel(cwd: &Path, rho_home: &Path) -> Option<u64> {
     }
 }
 
-/// Durable workflow plans and runs: `$RHO_HOME/workflows` or `~/.rho/workflows`.
-pub(crate) fn user_workflows_dir(rho_home: &Path) -> PathBuf {
-    rho_home.join("workflows")
-}
-
 /// Rho's own copy of Claude Code's adapter, an npm prefix:
 /// `$RHO_HOME/runtimes/claude-agent-acp` or `~/.rho/runtimes/claude-agent-acp`.
 pub(crate) fn claude_adapter_dir(rho_home: &Path) -> PathBuf {
@@ -557,7 +552,12 @@ impl HostOwnedSurfaces {
         let mut directories = Vec::new();
         if let Some(rho_home) = rho_home {
             files.push(snapshot_path(user_config_toml(rho_home), rho_home));
-            directories.push(snapshot_path(user_workflows_dir(rho_home), rho_home));
+            directories.push(snapshot_path(
+                crate::workflow::WorkflowLayout::new(rho_home)
+                    .root()
+                    .to_owned(),
+                rho_home,
+            ));
             directories.push(snapshot_path(claude_adapter_dir(rho_home), rho_home));
         }
         if let Some(path_var) = path_var {
@@ -945,7 +945,7 @@ mod tests {
         let opt_bin = PathBuf::from("/opt/bin");
         let path_var = std::env::join_paths([&usr_bin, &opt_bin]).expect("path dirs are valid");
         let surfaces = HostOwnedSurfaces::from_env(Some(rho_home), Some(path_var));
-        assert!(surfaces.contains(&user_workflows_dir(rho_home).join("runs/1")));
+        assert!(surfaces.contains(&rho_home.join("workflows/runs/1")));
         assert!(surfaces.contains(&user_config_toml(rho_home)));
         assert!(surfaces.contains(&claude_adapter_dir(rho_home).join("lib/index.js")));
         assert!(surfaces.contains(&usr_bin.join("git")));

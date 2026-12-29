@@ -105,7 +105,9 @@ impl PlanHost for DiscoveringPlanHost<'_> {
         executable: &str,
     ) -> anyhow::Result<(PathBuf, ExecutableIdentity)> {
         let path = resolve_executable_path(executable, self.workspace, self.search_path)?;
-        let identity = freeze_executable_identity(&path, self.search_path)?;
+        let identity = freeze_executable_identity(&path, |name| {
+            crate::executable::find_on(name, self.search_path)
+        })?;
         Ok((path, identity))
     }
 }
@@ -260,9 +262,9 @@ pub(crate) fn resolve_nodes_with_host(
                         host.resolve_executable(executable)?;
                     ResolvedNode::Command(Box::new(ResolvedCommand {
                         executable_identity,
-                        executable: crate::paths::display(&executable_path),
+                        executable: crate::workflow::frozen_path(&executable_path),
                         exact_path: true,
-                        cwd: crate::paths::display(&cwd_path),
+                        cwd: crate::workflow::frozen_path(&cwd_path),
                         cwd_identity: freeze_directory_identity(&cwd_path)?,
                         environment_policy: "inherit-current-process".to_owned(),
                     }))
@@ -280,7 +282,7 @@ fn resolve_agent(
 ) -> anyhow::Result<ResolvedAgent> {
     let source_origin = entry.metadata.origin.as_str();
     let source_origin = match &entry.metadata.path {
-        Some(path) => format!("{source_origin}:{}", crate::paths::display(path)),
+        Some(path) => format!("{source_origin}:{}", crate::workflow::frozen_path(path)),
         None => source_origin.to_owned(),
     };
     let prompt_policy = match &entry.definition.prompt {
@@ -377,7 +379,7 @@ fn resolve_agent(
                 reasoning: reasoning.map(|level| level.to_string()),
                 step_limit: *max_turns,
                 capabilities: tools.iter().cloned().collect(),
-                executable: Some(crate::paths::display(&executable)),
+                executable: Some(crate::workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // The adapter takes no arguments; the session carries identity.
                 arguments: Vec::new(),
@@ -402,7 +404,7 @@ fn resolve_agent(
                     .iter()
                     .map(|tool| tool.as_name().to_owned())
                     .collect(),
-                executable: Some(crate::paths::display(&executable)),
+                executable: Some(crate::workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv and adds the
                 // run's own agent flags); recorded so the plan shows what will
@@ -425,7 +427,7 @@ fn resolve_agent(
             crate::devin_runtime::fence::admit(*permission_mode)?;
             ResolvedAgent {
                 model: model.clone(),
-                executable: Some(crate::paths::display(&executable)),
+                executable: Some(crate::workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv); recorded so
                 // the plan shows what will run.
@@ -450,7 +452,7 @@ fn resolve_agent(
             )?;
             ResolvedAgent {
                 model: model.clone(),
-                executable: Some(crate::paths::display(&executable)),
+                executable: Some(crate::workflow::frozen_path(&executable)),
                 executable_identity: Some(executable_identity),
                 // Unused at launch (the policy rebuilds argv and adds the
                 // mode's own flag); recorded so the plan shows what will run.

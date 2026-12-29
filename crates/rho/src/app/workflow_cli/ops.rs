@@ -378,7 +378,7 @@ fn retain_workspace<T, Id>(
 mod tests;
 
 pub(crate) fn workspace_identity(path: &Path) -> anyhow::Result<String> {
-    Ok(crate::paths::display(&path.canonicalize()?))
+    Ok(crate::workflow::frozen_path(&path.canonicalize()?))
 }
 
 /// Refuses a plan with an agent frozen for a runtime rho no longer ships,
@@ -416,7 +416,9 @@ fn recheck_frozen_graph(
     for resolved in graph.resolved_nodes.values() {
         let agent = match resolved {
             ResolvedNode::Command(command) => {
-                verify_executable_identity(&command.executable_identity, search_path)?;
+                verify_executable_identity(&command.executable_identity, |name| {
+                    crate::executable::find_on(name, search_path)
+                })?;
                 verify_directory_identity(&command.cwd_identity)?;
                 continue;
             }
@@ -424,7 +426,9 @@ fn recheck_frozen_graph(
         };
         match (&agent.executable, &agent.executable_identity) {
             (Some(_), Some(identity)) => {
-                verify_executable_identity(identity, search_path)?;
+                verify_executable_identity(identity, |name| {
+                    crate::executable::find_on(name, search_path)
+                })?;
             }
             (Some(path), None) => anyhow::bail!(
                 "frozen agent '{}' records executable '{}' without a frozen identity",

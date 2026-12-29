@@ -282,8 +282,7 @@ pub(super) fn command_workflow(
         node_id("inspect"),
         ResolvedNode::Command(Box::new(ResolvedCommand {
             executable: executable.to_string_lossy().into_owned(),
-            executable_identity: freeze_executable_identity(&executable, /*search_path*/ None)
-                .unwrap(),
+            executable_identity: freeze_executable_identity(&executable, |_| None).unwrap(),
             exact_path: true,
             cwd: cwd.to_string_lossy().into_owned(),
             cwd_identity: freeze_directory_identity(&cwd).unwrap(),
@@ -306,7 +305,7 @@ pub(super) fn create_run_with_workflow(
         .create_plan(
             &graph,
             // Match production canonical display so Windows path forms compare equal.
-            crate::paths::display(&workspace.canonicalize().unwrap()),
+            crate::workflow::frozen_path(&workspace.canonicalize().unwrap()),
             &BTreeMap::from([("//workflow.star".to_owned(), "WORKFLOW = None".to_owned())]),
         )
         .unwrap();

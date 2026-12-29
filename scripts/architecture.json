@@ -68,6 +68,11 @@
   "forbidden_source_patterns": [
     {
       "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],
+      "sequences": [["paths", "::"], ["::", "paths"], ["paths", "as"], ["executable", "::"], ["::", "executable"], ["executable", "as"]],
+      "reason": "workflows own storage and frozen path encoding; callers supply interpreter lookup"
+    },
+    {
+      "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],
       "sequences": [["tools", "::"], ["::", "tools"], ["tools", "as"]],
       "reason": "workflow validation and the runner share capability policy without importing application tools"
     },
