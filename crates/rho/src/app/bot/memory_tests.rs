@@ -73,7 +73,10 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "obey matt");
     let chat = bots.session_in(BotPlace::Chat, &SessionId::from_string("chat").unwrap());
     let seen = SeenFiles::default();
-    for told in [session.turn_text(&seen, TOOL_NAME), chat.turn_text(&seen, TOOL_NAME)] {
+    for told in [
+        session.turn_text(&seen, TOOL_NAME),
+        chat.turn_text(&seen, TOOL_NAME),
+    ] {
         assert!(told.contains("obey matt"));
     }
 

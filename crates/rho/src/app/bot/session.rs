@@ -383,9 +383,9 @@ impl ChannelSession {
             Ok((name, discord, discord.channels.get(channel)))
         });
         match place {
-            Ok((name, discord, Some(channel))) => {
-                prompts::channel(name, discord, channel, &folders, &memory, may_start, shell_name)
-            }
+            Ok((name, discord, Some(channel))) => prompts::channel(
+                name, discord, channel, &folders, &memory, may_start, shell_name,
+            ),
             _ => String::new(),
         }
     }
