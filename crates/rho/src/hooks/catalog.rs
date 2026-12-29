@@ -317,11 +317,7 @@ fn read_definitions(
     source: HookSource,
     project_root: Option<&Path>,
 ) -> Result<Option<ParsedHooks>, HookConfigError> {
-    #[cfg(windows)]
-    let read = read_during_save(path, || std::fs::read_to_string(path));
-    #[cfg(not(windows))]
-    let read = std::fs::read_to_string(path);
-    let contents = match read {
+    let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -360,27 +356,6 @@ pub(super) fn spawn_contract(hook: &HookDefinition) -> HookSpawnContract {
     }
 }
 
-/// Where Windows needs ReplaceFileW (for example, to keep a named stream),
-/// the file can disappear briefly. Only a file just seen merits a second look.
-#[cfg(windows)]
-fn read_during_save(
-    path: &Path,
-    mut read: impl FnMut() -> std::io::Result<String>,
-) -> std::io::Result<String> {
-    let present = path.is_file();
-    match read() {
-        Err(error) if present && error.kind() == std::io::ErrorKind::NotFound => {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            read()
-        }
-        result => result,
-    }
-}
-
 #[cfg(test)]
 #[path = "catalog_tests.rs"]
 mod tests;
-
-#[cfg(all(test, windows))]
-#[path = "catalog_windows_tests.rs"]
-mod windows_tests;
