@@ -1,12 +1,12 @@
 use super::{
     handover::SilenceNotice,
-    platform::ProcessTree,
     record::{Record, SharedRecord},
     supervisor::{reader, supervise},
     types::{terminal, KeepWarm, ProcessLimits},
     ProcessRole, Snapshot, State, Stream,
 };
 use crate::app::lost_work::Got;
+use crate::cli_runtime::process_tree::{prepare_child_command, ProcessTree};
 use rho_sdk::{ProcessExecution, ProcessInvocation, ProcessOutputLimits};
 use std::{
     collections::HashMap,
@@ -171,7 +171,7 @@ impl ProcessManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        super::prepare_child_command(&mut cmd);
+        prepare_child_command(&mut cmd);
         rho_tools::apply_process_environment(&mut cmd, execution.environment())?;
         if is_login_bash(&execution) {
             if let Some(path) = rho_tools::parent_path_for(execution.environment()) {

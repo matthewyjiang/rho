@@ -15,7 +15,8 @@ use rmcp::{
     ErrorData as McpError,
 };
 
-use super::{elicitation_form::ElicitationForm, inflight::McpInFlightCalls};
+use super::inflight::McpInFlightCalls;
+use crate::acp_runtime::elicitation_form::ElicitationForm;
 
 /// Whether this run can put a question in front of a person.
 ///

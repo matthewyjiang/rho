@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
-use crate::tools::process::{prepare_child_command, ProcessTree};
+use super::process_tree::{prepare_child_command, ProcessTree};
 
 /// Give the child a short grace period to exit before force-killing its process tree.
 pub(crate) const TERMINATION_GRACE_PERIOD: Duration = Duration::from_millis(200);

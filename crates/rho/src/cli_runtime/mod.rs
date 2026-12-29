@@ -18,6 +18,7 @@ mod log_tail;
 mod overrides;
 pub(crate) mod parent_messages;
 mod probe;
+pub(crate) mod process_tree;
 mod prompt;
 pub(crate) mod signed_out;
 pub(crate) mod status_sink;

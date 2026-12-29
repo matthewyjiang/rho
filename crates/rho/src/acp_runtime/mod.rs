@@ -11,6 +11,7 @@ mod connection;
 mod deciders;
 mod driver;
 mod elicitation;
+pub(crate) mod elicitation_form;
 mod handshake;
 mod latest_options;
 pub(crate) mod one_shot;
