@@ -28,12 +28,13 @@ struct Told {
     requests: Vec<u64>,
     newest_at_ms: Option<u64>,
     ended_at_ms: Option<u64>,
+    bot_chat: bool,
 }
 
 /// Claims `due` for this TUI: those that no other told, and only the ask when
 /// a session's turn also ended. Forgets the sessions that are not among
-/// `calling`, but for what was told on their surfaces: something acted on may
-/// wait again. A file that cannot be used claims them all: twice is better
+/// `calling`, except for surface items and bot messages that may return.
+/// A file that cannot be used claims them all: twice is better
 /// than never.
 pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
     let claimed = crate::paths::rho_dir()
@@ -58,10 +59,11 @@ fn claim_in(path: &Path, due: &[Calling], calling: &[Calling]) -> io::Result<Vec
     told.retain(|session, told| {
         let mut calling = calling.iter();
         if !calling.any(|calling| calling.session.as_str() == session) {
-            *told = Told {
-                newest_at_ms: told.newest_at_ms,
-                ..Told::default()
-            };
+            told.requests.clear();
+            // A silent bot turn restores the earlier unread end (registry_seen).
+            if !told.bot_chat {
+                told.ended_at_ms = None;
+            }
         }
         *told != Told::default()
     });
@@ -99,6 +101,7 @@ impl Told {
                 let new = self.ended_at_ms.is_none_or(|last| last < *ended_at_ms);
                 if new {
                     self.ended_at_ms = Some(*ended_at_ms);
+                    self.bot_chat = !calling.counted;
                 }
                 new
             }
