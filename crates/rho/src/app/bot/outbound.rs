@@ -1,18 +1,15 @@
 //! A linked message prepared for one send, which its owner confirms unless they
 //! turned that off for the channel. Never a channel turn.
 
+use rho_gateways::discord::api::{Api, ApiError, Audience};
+use rho_gateways::discord::ids::{ChannelId, ServerId};
+use rho_gateways::discord::post::{id, Place, Post};
 use std::{
     fmt::Write as _,
     sync::{Arc, Weak},
 };
 
-use super::{
-    discord::api::{Api, ApiError, Audience},
-    discord::post::{id, Place, Post},
-    ids::{ChannelId, ServerId},
-    record::Approval,
-    Bots,
-};
+use super::{record::Approval, Bots};
 
 pub(super) struct Outbound {
     bots: Bots,

@@ -3,6 +3,7 @@
 //! is for which @, so that the one who asked hears how it ended, also after a
 //! restart (see `daemon_host::sessions::bot_work`).
 
+use rho_gateways::discord::ids::{AccountId, ChannelId, MessageId};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -18,7 +19,6 @@ use super::{
     answering::AskedTurn,
     approvals::{shown, stopped_line, Had, Target, There, Work, WorkSession},
     folders,
-    ids::{AccountId, ChannelId, MessageId},
     modes::Modes,
     owed::{Answering, Say, Sentence},
     record::{Ask, Channel, Discord, Level},

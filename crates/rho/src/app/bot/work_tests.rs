@@ -1,4 +1,6 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::ids::MessageId;
+use rho_gateways::discord::post::{Place, Post};
 use rho_protocol::BotLevel;
 use rho_tools::SeenFiles;
 use serde_json::json;
@@ -7,8 +9,6 @@ use crate::git::test_git::git;
 
 use super::{
     super::{
-        discord::post::{Place, Post},
-        ids::MessageId,
         session::tests::{call, obeying},
         test_support::{Fake, CHANNEL, JOHN, OWNER},
         Part, TurnWas,

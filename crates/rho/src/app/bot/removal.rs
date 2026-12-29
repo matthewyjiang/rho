@@ -7,6 +7,7 @@
 //! would take along. The note names sessions and channels and no path, so
 //! nothing in it can lead out of the bot's folder.
 
+use rho_gateways::discord::ids::{ApplicationId, ChannelId};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -19,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::MutexGuard;
 
 use super::{
-    ids::{ApplicationId, ChannelId},
     memory,
     record::{Channel, Record},
     service::{Bots, Live, Refused},

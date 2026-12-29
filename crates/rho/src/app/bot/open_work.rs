@@ -3,11 +3,11 @@
 //! work, so no other session is in reach, nor what one says or why it failed.
 
 use super::{
-    ids::ChannelId,
     record::Ask,
     service::{Bots, Refused},
     work::Told,
 };
+use rho_gateways::discord::ids::ChannelId;
 
 /// The most characters of a task that tell one work from another.
 const TASK_CHARS: usize = 100;

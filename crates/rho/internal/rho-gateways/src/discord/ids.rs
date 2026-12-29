@@ -11,7 +11,7 @@ macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub(crate) struct $name(pub(super) u64);
+        pub struct $name(pub u64);
 
         impl fmt::Display for $name {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -59,7 +59,7 @@ const EPOCH_MS: u64 = 1_420_070_400_000;
 
 impl MessageId {
     /// When it was written, in Unix milliseconds.
-    pub(super) fn at_ms(self) -> i64 {
+    pub fn at_ms(self) -> i64 {
         i64::try_from((self.0 >> 22) + EPOCH_MS).unwrap_or(i64::MAX)
     }
 }

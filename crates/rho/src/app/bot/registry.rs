@@ -1,6 +1,7 @@
 //! A machine's bot addresses. Each record commits independently; a named
 //! record (even a tombstone) means old, unqualified callers must never choose.
 
+use rho_gateways::discord::ids::ApplicationId;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -12,7 +13,6 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::{
-    ids::ApplicationId,
     record::{self, Identity, Record},
     service::{Bots, Refused},
 };

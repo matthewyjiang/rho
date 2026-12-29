@@ -1,14 +1,12 @@
 //! Reading what no connection brought: the messages written while Rho was
 //! off or its session lost, from the channel's history and its threads'.
 
+use rho_gateways::discord::ids::ChannelId;
+use rho_gateways::discord::{addressed::by_person, api::Api, wire::Message};
 use rho_protocol::BotConnection;
 use tokio::sync::MutexGuard;
 
-use super::{
-    discord::{addressed::by_person, api::Api, wire::Message},
-    ids::ChannelId,
-    service::{Bots, Refused, State},
-};
+use super::service::{Bots, Refused, State};
 
 impl Bots {
     /// Reads every message of `channel` since the last one noticed, and
@@ -37,7 +35,7 @@ impl Bots {
             (added.server.id, added.noticed)
         };
         let threads = api.public_threads(server, channel, from).await?;
-        self.state().live.learn(&threads);
+        self.state().live.threads.learn(&threads);
         let found = api.since(channel, &threads, from).await?;
         self.take_history(channel, &found)
     }

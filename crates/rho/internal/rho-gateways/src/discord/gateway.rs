@@ -1,5 +1,5 @@
 //! The live connection: signing in or resuming, its heartbeat, and what it
-//! brings. It ends with why, and [`super::super::connection`] opens the
+//! brings. It ends with why, and the bot opens the
 //! next.
 
 use std::time::Duration;
@@ -19,9 +19,9 @@ use tokio_tungstenite::{
 };
 
 use super::{
-    super::ids::{ChannelId, ServerId},
     api::{why, Api, ApiError},
-    wire::{Channel, Guild, Threads},
+    ids::{ChannelId, ServerId},
+    wire::{Channel, Guild, Message, Threads},
     ANSWER_WITHIN, MAX_ANSWER_BYTES,
 };
 
@@ -30,7 +30,7 @@ use super::{
 const INTENTS: u64 = 1 << 0 | 1 << 9 | 1 << 15;
 
 /// What resuming takes.
-pub(in crate::app::bot) struct Session {
+pub struct Session {
     id: String,
     /// Checked to be one of Discord's.
     url: String,
@@ -38,7 +38,7 @@ pub(in crate::app::bot) struct Session {
 }
 
 /// What the connection brings, as far as the bot follows it.
-pub(in crate::app::bot) enum Event {
+pub enum Event {
     /// A new session: what came before it must be read from the history.
     Ready,
     /// The last session goes on, and nothing was missed.
@@ -53,13 +53,57 @@ pub(in crate::app::bot) enum Event {
     /// A message in `channel`, unread, as nobody may have added that.
     Message {
         channel: ChannelId,
-        message: Value,
+        message: Incoming,
     },
+}
+
+/// The public threads known to this connection and their parent channels.
+#[derive(Default)]
+pub struct Routes(std::collections::HashMap<ChannelId, ChannelId>);
+
+impl Routes {
+    pub fn route(&self, at: ChannelId) -> (ChannelId, Option<ChannelId>) {
+        match self.0.get(&at) {
+            Some(of) => (*of, Some(at)),
+            None => (at, None),
+        }
+    }
+
+    pub fn forget(&mut self, thread: ChannelId) {
+        self.0.remove(&thread);
+    }
+
+    /// Keeps which channel each public thread in `threads` is of.
+    pub fn learn(&mut self, threads: &[Channel]) {
+        let public = threads
+            .iter()
+            .filter_map(|thread| Some((thread.id, thread.thread_of()?)));
+        self.0.extend(public);
+    }
+}
+
+/// Only decode the body once the bot knows it follows the channel.
+pub struct Incoming(Value);
+
+impl Incoming {
+    pub fn decode(self) -> Option<Message> {
+        parse(self.0)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fake(body: Value) -> Self {
+        Self(body)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn body_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
 }
 
 /// Why a connection ended.
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::app::bot) enum Ended {
+pub enum Ended {
     /// Discord won't serve the bot, however often it is asked.
     Refused(String),
     /// Discord asks not to try before then.
@@ -114,11 +158,7 @@ enum Next {
 
 /// Opens a connection, resuming `session` if there is one, and hands `hear`
 /// what it brings until it ends. `session` is then what may be resumed.
-pub(in crate::app::bot) async fn run(
-    api: &Api,
-    session: &mut Option<Session>,
-    mut hear: impl FnMut(Event),
-) -> Ended {
+pub async fn run(api: &Api, session: &mut Option<Session>, mut hear: impl FnMut(Event)) -> Ended {
     let (mut socket, beat_every) = match open(api, session).await {
         Ok(opened) => opened,
         Err(ended) => return ended,
@@ -330,7 +370,7 @@ fn event(kind: &str, data: Value) -> Option<Event> {
         "RESUMED" => Some(Event::Resumed),
         "MESSAGE_CREATE" => Some(Event::Message {
             channel: ChannelId(id("channel_id")?),
-            message: data,
+            message: Incoming(data),
         }),
         "GUILD_CREATE" => parse(data).map(Event::Server),
         // One in an outage comes back by itself.

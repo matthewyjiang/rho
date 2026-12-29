@@ -1,13 +1,14 @@
 //! Discord: its HTTP API ([`api`]) and the live connection ([`gateway`]),
 //! reached only at its own hosts ([`Hosts`]).
 
-pub(super) mod addressed;
-pub(super) mod api;
-pub(super) mod gateway;
-pub(super) mod history;
-pub(super) mod position;
-pub(super) mod post;
-pub(super) mod wire;
+pub mod addressed;
+pub mod api;
+pub mod gateway;
+pub mod history;
+pub mod ids;
+pub mod position;
+pub mod post;
+pub mod wire;
 
 use std::time::Duration;
 
@@ -42,25 +43,25 @@ fn is_plain(url: &Url, scheme: &str) -> bool {
 
 /// Where the token may go. Nothing a person can set changes it.
 #[derive(Clone, Debug)]
-pub(super) struct Hosts {
+pub struct Hosts {
     /// The HTTP API, with no slash at its end.
     api: String,
     /// Stands in for [`FILES`].
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     fake_files: Option<std::net::SocketAddr>,
 }
 
 impl Hosts {
-    pub(super) fn discord() -> Self {
+    pub fn discord() -> Self {
         Self {
             api: "https://discord.com/api/v10".to_owned(),
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             fake_files: None,
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn fake(address: std::net::SocketAddr) -> Self {
+    #[cfg(feature = "test-support")]
+    pub fn fake(address: std::net::SocketAddr) -> Self {
         Self {
             api: format!("http://{address}/api/v10"),
             fake_files: Some(address),
@@ -74,7 +75,7 @@ impl Hosts {
         if !is_plain(&url, "https") || !FILES.contains(&url.host_str()?) {
             return None;
         }
-        #[cfg(test)]
+        #[cfg(feature = "test-support")]
         if let Some(address) = self.fake_files {
             return Url::parse(&format!("http://{address}{}", url.path())).ok();
         }

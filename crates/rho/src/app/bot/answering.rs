@@ -1,19 +1,19 @@
 //! The record and Discord as the daemon's turns use them: which @ is next,
 //! what its turn reads, and what Rho itself says.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::post::{Place, Post};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    history::Window,
+    wire::Message,
+};
 use rho_protocol::{ContentBlock, MessageOrigin};
 use tokio::sync::MutexGuard;
 
 use super::{
     backlog::{Asked, Backlog, MemberAvatars},
-    discord::post::{Place, Post},
-    discord::{
-        api::{Api, ApiError},
-        history::Window,
-        wire::Message,
-    },
     files::Files,
-    ids::{AccountId, ChannelId},
     modes::Modes,
     news::{Brings, CHAT_MOVED},
     owed::{Say, Sentence, Talk, TurnWas},

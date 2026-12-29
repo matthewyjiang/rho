@@ -7,13 +7,13 @@ use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE},
     Method, RequestBuilder, Response, StatusCode,
 };
-use rho_protocol::{BotFace, SecretValue};
+use rho_protocol::SecretValue;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::json;
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    super::ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
+    ids::{AccountId, ApplicationId, ChannelId, MessageId, ServerId},
     post::{Place, Post, FILE},
     wire::{Application, Attachment, Channel, Guild, Message, Threads, User},
     Hosts, ANSWER_WITHIN, MAX_ANSWER_BYTES,
@@ -51,7 +51,7 @@ const TRIES: u32 = 3;
 
 /// Why Discord gave no answer to use.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum ApiError {
+pub enum ApiError {
     #[error("Discord refused the token")]
     BadToken,
     /// Discord says so for what isn't there and for what the bot can't see.
@@ -72,26 +72,26 @@ pub(crate) enum ApiError {
 }
 
 #[derive(PartialEq, Eq)]
-pub(in crate::app::bot) struct Audience {
-    pub(in crate::app::bot) application: ApplicationId,
-    pub(in crate::app::bot) owner: AccountId,
-    pub(in crate::app::bot) bot: AccountId,
-    pub(in crate::app::bot) username: String,
-    pub(in crate::app::bot) server: String,
-    pub(in crate::app::bot) channel: String,
-    pub(in crate::app::bot) members: Vec<Member>,
+pub struct Audience {
+    pub application: ApplicationId,
+    pub owner: AccountId,
+    pub bot: AccountId,
+    pub username: String,
+    pub server: String,
+    pub channel: String,
+    pub members: Vec<Member>,
 }
 
 /// A person or a bot on the server.
 #[derive(PartialEq, Eq)]
-pub(in crate::app::bot) struct Member {
-    pub(in crate::app::bot) id: AccountId,
-    pub(in crate::app::bot) name: String,
-    pub(in crate::app::bot) bot: bool,
+pub struct Member {
+    pub id: AccountId,
+    pub name: String,
+    pub bot: bool,
 }
 
 /// The API as the bot of one token.
-pub(in crate::app::bot) struct Api {
+pub struct Api {
     /// Opens the live connection too, so that one set of proxy and
     /// certificate rules holds for both.
     pub(super) http: reqwest::Client,
@@ -128,17 +128,21 @@ struct SlowDown {
 const EVERY_ROUTE: &str = "";
 
 impl Api {
-    pub(in crate::app::bot) fn new(hosts: Hosts, token: SecretValue) -> Result<Self, ApiError> {
+    pub fn new(
+        hosts: Hosts,
+        token: SecretValue,
+        upgrade: fn() -> reqwest::ClientBuilder,
+        version: &str,
+    ) -> Result<Self, ApiError> {
         let mut signed = HeaderValue::from_str(&format!("Bot {}", token.expose()))
             .map_err(|_| ApiError::BadToken)?;
         // So that no library logs it.
         signed.set_sensitive(true);
         let client = || {
-            crate::web_client::upgrade_builder()
-                .user_agent(concat!(
-                    "DiscordBot (https://github.com/matthewyjiang/rho, ",
-                    env!("CARGO_PKG_VERSION"),
-                    ")"
+            upgrade()
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(format!(
+                    "DiscordBot (https://github.com/matthewyjiang/rho, {version})"
                 ))
                 // Of an answer; a connection that was upgraded has none.
                 .timeout(ANSWER_WITHIN)
@@ -159,18 +163,13 @@ impl Api {
     }
 
     /// The app the token is of.
-    pub(in crate::app::bot) async fn application(&self) -> Result<Application, ApiError> {
+    pub async fn application(&self) -> Result<Application, ApiError> {
         self.get("/applications/@me", "").await
     }
 
     /// Best effort after setup. Unlike a message author, the profile must
     /// explicitly say the bot has no picture before we may give it one.
-    pub(in crate::app::bot) async fn fill_picture(
-        &self,
-        account: AccountId,
-        face: BotFace,
-        current: Current<'_>,
-    ) {
+    pub async fn fill_picture(&self, account: AccountId, png: Option<&[u8]>, current: Current<'_>) {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
 
         #[derive(Deserialize)]
@@ -192,15 +191,7 @@ impl Api {
         if !profile.bot || profile.id != account.to_string() || !profile.avatar.is_null() {
             return;
         }
-        let png: &[u8] = match face {
-            BotFace::Chat => include_bytes!("faces/chat.png"),
-            BotFace::Cat => include_bytes!("faces/cat.png"),
-            BotFace::Bunny => include_bytes!("faces/bunny.png"),
-            BotFace::Cloud => include_bytes!("faces/cloud.png"),
-            BotFace::Shield => include_bytes!("faces/shield.png"),
-            BotFace::Sprout => include_bytes!("faces/sprout.png"),
-            _ => return,
-        };
+        let Some(png) = png else { return };
         let avatar = format!("data:image/png;base64,{}", STANDARD.encode(png));
         let request = self
             .request(Method::PATCH, "/users/@me", "")
@@ -211,10 +202,7 @@ impl Api {
     }
 
     /// Turns on that the bot reads what messages say, unless `app` has it.
-    pub(in crate::app::bot) async fn turn_on_text(
-        &self,
-        app: &Application,
-    ) -> Result<(), ApiError> {
+    pub async fn turn_on_text(&self, app: &Application) -> Result<(), ApiError> {
         if app.flags & (READS_TEXT | READS_TEXT_GRANTED) != 0 {
             return Ok(());
         }
@@ -230,35 +218,29 @@ impl Api {
     //
     // All of them: an answer has up to 200, and a bot on 100 needs Discord's
     // review to read what messages say.
-    pub(in crate::app::bot) async fn servers(&self) -> Result<Vec<Guild>, ApiError> {
+    pub async fn servers(&self) -> Result<Vec<Guild>, ApiError> {
         self.get("/users/@me/guilds", "").await
     }
 
     /// The text channels of `server` the bot can see.
-    pub(in crate::app::bot) async fn channels(
-        &self,
-        server: ServerId,
-    ) -> Result<Vec<Channel>, ApiError> {
+    pub async fn channels(&self, server: ServerId) -> Result<Vec<Channel>, ApiError> {
         let mut channels: Vec<Channel> =
             self.get(&format!("/guilds/{server}/channels"), "").await?;
         channels.retain(Channel::is_text);
         Ok(channels)
     }
 
-    pub(in crate::app::bot) async fn channel(
-        &self,
-        channel: ChannelId,
-    ) -> Result<Channel, ApiError> {
+    pub async fn channel(&self, channel: ChannelId) -> Result<Channel, ApiError> {
         self.get(&format!("/channels/{channel}"), "").await
     }
 
-    pub(in crate::app::bot) async fn account(&self, account: AccountId) -> Result<User, ApiError> {
+    pub async fn account(&self, account: AccountId) -> Result<User, ApiError> {
         let request = self.request(Method::GET, &format!("/users/{account}"), "");
         self.send("GET /users", request).await
     }
 
     /// Read the identities for one decision without waiting or retrying.
-    pub(in crate::app::bot) async fn audience(
+    pub async fn audience(
         &self,
         server: ServerId,
         channel: ChannelId,
@@ -324,10 +306,7 @@ impl Api {
         }
     }
 
-    pub(in crate::app::bot) async fn recent(
-        &self,
-        channel: ChannelId,
-    ) -> Result<Vec<Message>, ApiError> {
+    pub async fn recent(&self, channel: ChannelId) -> Result<Vec<Message>, ApiError> {
         self.messages(channel, /*before*/ None).await
     }
 
@@ -346,7 +325,7 @@ impl Api {
         .await
     }
 
-    pub(in crate::app::bot) async fn message(
+    pub async fn message(
         &self,
         channel: ChannelId,
         message: MessageId,
@@ -356,17 +335,13 @@ impl Api {
         self.send("GET /channels/messages", request).await
     }
 
-    pub(in crate::app::bot) async fn post(
-        &self,
-        place: Place,
-        post: &Post,
-    ) -> Result<(), ApiError> {
+    pub async fn post(&self, place: Place, post: &Post) -> Result<(), ApiError> {
         self.post_message(place, post, Policy::Ordinary)
             .await
             .map(drop)
     }
 
-    pub(in crate::app::bot) async fn post_once(
+    pub async fn post_once(
         &self,
         place: Place,
         post: &Post,
@@ -416,7 +391,7 @@ impl Api {
     }
 
     /// Reacts to `message` in `place` with `emoji`.
-    pub(in crate::app::bot) async fn react(
+    pub async fn react(
         &self,
         place: ChannelId,
         message: MessageId,
@@ -436,7 +411,7 @@ impl Api {
     }
 
     /// Shows for about ten seconds that the bot is writing in `channel`.
-    pub(in crate::app::bot) async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
+    pub async fn typing(&self, channel: ChannelId) -> Result<(), ApiError> {
         let route = format!("/channels/{channel}/typing");
         let request = self.bodiless(Method::POST, &route);
         self.write(&format!("POST {route}"), request, Policy::Ordinary)
@@ -445,11 +420,7 @@ impl Api {
     }
 
     /// What `attachment` says, if it is text of at most `room` bytes.
-    pub(in crate::app::bot) async fn text_of(
-        &self,
-        attachment: &Attachment,
-        room: usize,
-    ) -> Option<String> {
+    pub async fn text_of(&self, attachment: &Attachment, room: usize) -> Option<String> {
         const NO_TEXT: [&str; 3] = ["image/", "video/", "audio/"];
         let kind = attachment.content_type.as_deref().unwrap_or_default();
         let is_small = usize::try_from(attachment.size).is_ok_and(|size| size <= room);
@@ -461,11 +432,7 @@ impl Api {
 
     /// The bytes of `attachment`, if there are at most `room`. Asked of
     /// Discord's own file hosts, without the token.
-    pub(in crate::app::bot) async fn download(
-        &self,
-        attachment: &Attachment,
-        room: usize,
-    ) -> Option<Vec<u8>> {
+    pub async fn download(&self, attachment: &Attachment, room: usize) -> Option<Vec<u8>> {
         let url = self.hosts.file(&attachment.url)?;
         let mut response = self.http.get(url).send().await.ok()?;
         if !response.status().is_success() {

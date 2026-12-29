@@ -1,11 +1,11 @@
 use pretty_assertions::assert_eq;
+use rho_gateways::discord::gateway::{Ended, Event};
+use rho_gateways::discord::ids::{ChannelId, ServerId};
 use rho_protocol::{BotConnection, BotLevel};
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use super::super::{
-    discord::gateway::{Ended, Event},
-    ids::{ChannelId, ServerId},
     owed::TurnWas,
     record::Level,
     service::Refused,

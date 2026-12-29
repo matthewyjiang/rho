@@ -1,6 +1,6 @@
 //! Whether a message @s the bot.
 
-use super::super::ids::{AccountId, RoleId};
+use super::ids::{AccountId, RoleId};
 use super::wire::Message;
 
 /// An ordinary message, and a reply. The other types are Discord's own
@@ -8,7 +8,7 @@ use super::wire::Message;
 const WRITTEN: [u8; 2] = [0, 19];
 
 /// Whether a person wrote `message`, by a hand and not a webhook.
-pub(in crate::app::bot) fn by_person(message: &Message) -> bool {
+pub fn by_person(message: &Message) -> bool {
     !message.author.bot && message.webhook_id.is_none() && WRITTEN.contains(&message.kind)
 }
 
@@ -18,11 +18,7 @@ pub(in crate::app::bot) fn by_person(message: &Message) -> bool {
 /// Discord offers the bot's role under the same name, so a person's counts
 /// too; for who may not @ roles, `mention_roles` stays empty, so by the text.
 /// An edit never comes here, and a webhook can take any name.
-pub(in crate::app::bot) fn addresses(
-    message: &Message,
-    me: AccountId,
-    role: Option<RoleId>,
-) -> bool {
+pub fn addresses(message: &Message, me: AccountId, role: Option<RoleId>) -> bool {
     if message.author.id == me || message.webhook_id.is_some() || !WRITTEN.contains(&message.kind) {
         return false;
     }

@@ -1,6 +1,8 @@
 //! Channel work is provisional until the answering turn finishes. All destinations
 //! use the same revocable request ID through preparation and final admission.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::wire::Message;
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -14,9 +16,7 @@ use rho_protocol::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    discord::wire::Message,
     handoff::{quoted, Handed},
-    ids::{AccountId, ChannelId},
     owed::Sentence,
     record::{Ask as AtAsk, Channel, Discord},
     service::{Bots, Refused},

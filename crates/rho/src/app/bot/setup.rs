@@ -1,6 +1,11 @@
 //! Adding a bot, signing in as one on Discord, and choosing its channels, who may ask in them and
 //! what it may read for them.
 
+use rho_gateways::discord::ids::{AccountId, ChannelId};
+use rho_gateways::discord::{
+    api::{Api, ApiError},
+    wire::{Application, User},
+};
 use std::{collections::BTreeMap, path::Path, str::FromStr, sync::Arc};
 
 use rho_protocol::{
@@ -8,12 +13,7 @@ use rho_protocol::{
 };
 
 use super::{
-    discord::{
-        api::{Api, ApiError},
-        wire::{Application, User},
-    },
     folders,
-    ids::{AccountId, ChannelId},
     modes::DefaultMode,
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
@@ -59,6 +59,15 @@ fn known(face: BotFace) -> Result<BotFace, Refused> {
 }
 
 impl Bots {
+    fn discord_api(&self, token: SecretValue) -> Result<Api, ApiError> {
+        Api::new(
+            self.0.hosts.clone(),
+            token,
+            crate::web_client::upgrade_builder,
+            env!("CARGO_PKG_VERSION"),
+        )
+    }
+
     pub(super) fn token_key(&self) -> String {
         match self.root() {
             crate::paths::BotRoot::Legacy => TOKEN.to_owned(),
@@ -138,7 +147,7 @@ impl Bots {
             return Err(Refused::NotAToken);
         }
         let token = SecretValue::new(token);
-        let api = Api::new(self.0.hosts.clone(), token.clone())?;
+        let api = self.discord_api(token.clone())?;
         let app = api.application().await?;
         let (account, owner) = of_one_person(&app)?;
         if let Some(Bot {
@@ -198,7 +207,16 @@ impl Bots {
                     .as_ref()
                     .is_some_and(|bot| bot.face == face)
             };
-            let picture = api.fill_picture(account.id, face, &current);
+            let png: Option<&[u8]> = match face {
+                BotFace::Chat => Some(include_bytes!("faces/chat.png")),
+                BotFace::Cat => Some(include_bytes!("faces/cat.png")),
+                BotFace::Bunny => Some(include_bytes!("faces/bunny.png")),
+                BotFace::Cloud => Some(include_bytes!("faces/cloud.png")),
+                BotFace::Shield => Some(include_bytes!("faces/shield.png")),
+                BotFace::Sprout => Some(include_bytes!("faces/sprout.png")),
+                _ => None,
+            };
+            let picture = api.fill_picture(account.id, png, &current);
             // Five seconds total, not two 30-second request timeouts
             // holding up removal for a cosmetic change.
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), picture).await;
@@ -237,7 +255,7 @@ impl Bots {
             .and_then(|read| read)
             .map_err(|error| Refused::TokenNotRead(error.to_string()))?;
         let token = SecretValue::new(token.ok_or(Refused::BadToken)?);
-        let api = Arc::new(Api::new(self.0.hosts.clone(), token)?);
+        let api = Arc::new(self.discord_api(token)?);
         let live = &mut self.state().live;
         Ok(Arc::clone(live.api.get_or_insert(api)))
     }

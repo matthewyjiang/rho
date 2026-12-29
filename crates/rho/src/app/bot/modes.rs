@@ -1,12 +1,10 @@
 //! What mode work from a channel runs in: what the owner chose for the channel,
 //! who asked, and what the machine can run.
 
+use rho_gateways::discord::ids::AccountId;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    ids::AccountId,
-    record::{Channel, Discord},
-};
+use super::record::{Channel, Discord};
 use crate::caller_context::ModeCap;
 use rho_other_agents::permission::PermissionMode;
 
