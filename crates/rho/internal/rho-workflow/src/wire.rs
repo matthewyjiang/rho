@@ -9,8 +9,8 @@ use super::{
 };
 
 pub(crate) const PLAN_MANIFEST_VERSION: u32 = 2;
-pub const RUN_MANIFEST_VERSION: u32 = 2;
-pub const RUN_STATE_VERSION: u32 = 4;
+pub(crate) const RUN_MANIFEST_VERSION: u32 = 2;
+pub(crate) const RUN_STATE_VERSION: u32 = 4;
 pub(crate) const EVENT_VERSION: u32 = 5;
 pub(crate) const ATTEMPT_VERSION: u32 = 2;
 
