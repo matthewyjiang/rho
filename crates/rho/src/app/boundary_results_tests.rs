@@ -1,8 +1,12 @@
 use std::time::Duration;
 
 use pretty_assertions::assert_eq;
-use rho_protocol::display::{
-    NotificationOutcome, NotificationSubject, NotificationTone, NotificationUrgency,
+use rho_protocol::{
+    display::{
+        NotificationAnswer, NotificationOutcome, NotificationSubject, NotificationTone,
+        NotificationUrgency,
+    },
+    Resolution,
 };
 
 use super::BoundaryResults;
@@ -10,7 +14,7 @@ use crate::{
     app::{
         boundary_sources::Reserved,
         peer_sessions::Receipt,
-        self_questions::{Answer, AnswerInbox},
+        self_questions::{Answer, AnswerInbox, FormAnswers},
         subagent_manager::SubagentSnapshot,
     },
     display_transcript::{DisplayRow, NotificationRow},
@@ -202,7 +206,9 @@ fn a_workflow_results_card_is_about_its_run() {
 }
 
 // Covers: the answer to a session's own question is a card of that kind,
-// titled by its question. Untyped, a client can only show its text.
+// titled by its question, and tells each question with its reply, and that no
+// person gave it. Untyped, a client can only show its text, the JSON the
+// model reads.
 // Owner: boundary result rendering.
 #[test]
 fn an_answers_card_is_titled_by_its_question() {
@@ -211,6 +217,13 @@ fn an_answers_card_is_titled_by_its_question() {
         Answer {
             title: "Which color?".into(),
             content: "Green".into(),
+            given: FormAnswers {
+                answers: vec![NotificationAnswer::new(
+                    Some("Which color?".into()),
+                    "Green",
+                )],
+                resolution: Some(Resolution::AnsweredBySession),
+            },
         },
         Receipt::new(|| {}),
     );
@@ -219,7 +232,8 @@ fn an_answers_card_is_titled_by_its_question() {
         .into_iter()
         .map(|row| {
             (
-                row.info.map(|info| info.subject),
+                row.info
+                    .map(|info| (info.subject, info.answers, info.resolution)),
                 row.card.title,
                 row.card.body,
             )
@@ -228,7 +242,14 @@ fn an_answers_card_is_titled_by_its_question() {
     assert_eq!(
         read,
         [(
-            Some(NotificationSubject::Answer),
+            Some((
+                NotificationSubject::Answer,
+                vec![NotificationAnswer::new(
+                    Some("Which color?".into()),
+                    "Green"
+                )],
+                Some(Resolution::AnsweredBySession),
+            )),
             "Which color?".to_owned(),
             "Green".to_owned()
         )]

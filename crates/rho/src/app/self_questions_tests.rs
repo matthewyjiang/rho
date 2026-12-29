@@ -13,6 +13,7 @@ fn answer(title: &str) -> Answer {
     Answer {
         title: title.into(),
         content: format!("{title}: Blue"),
+        given: Default::default(),
     }
 }
 

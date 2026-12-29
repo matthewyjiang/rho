@@ -1,5 +1,5 @@
 use pretty_assertions::assert_eq;
-use rho_protocol::display::NotificationUrgency;
+use rho_protocol::display::{NotificationAnswer, NotificationUrgency};
 use serde_json::Value;
 
 use super::answered_row;
@@ -88,4 +88,29 @@ fn a_turns_answers_are_one_line_that_opens_to_each_question() {
             "{case}"
         );
     }
+}
+
+// Covers: a client gets each question and reply apart, in order over all the
+// actions, whole and as typed, where the row's own texts shorten and escape
+// them. A miss makes a client guess them from Markdown.
+// Owner: surface answer row
+#[test]
+fn a_client_gets_each_question_and_reply_apart() {
+    let long = "word ".repeat(40);
+    let row = answered_row(&[
+        action("s", &[(Some("a_b"), "*x*\n\n# no"), (None, "Email me")]),
+        action("t", &[(None, &long)]),
+    ]);
+    let info = row.info.unwrap();
+    assert_eq!(
+        (info.answers, info.resolution),
+        (
+            vec![
+                NotificationAnswer::new(Some("a_b".into()), "*x*\n\n# no"),
+                NotificationAnswer::new(None, "Email me"),
+                NotificationAnswer::new(None, long),
+            ],
+            None
+        )
+    );
 }

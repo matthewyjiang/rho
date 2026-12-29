@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::NotificationTone;
-use crate::methods::{DaemonId, PullRequestId, SessionId};
+use crate::methods::{DaemonId, PullRequestId, Resolution, SessionId};
 
 /// Identifies one notification card within a session's conversation: the
 /// same on every replay of it, live, after a reattach, and after a daemon
@@ -42,7 +42,7 @@ impl fmt::Display for NotificationId {
 ///
 /// # Next major
 ///
-/// NEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject and items into NotificationCard and remove SessionEventEnvelope::notification.
+/// NEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventEnvelope::notification.
 ///
 /// `NotificationCard` has only public fields and is not
 /// `#[non_exhaustive]`, so a field is a major change; until then this rides
@@ -60,10 +60,27 @@ pub struct NotificationInfo {
     /// One per event the card tells of, in the card's order. Rho sends at
     /// least one.
     pub items: Vec<NotificationItem>,
+    /// What was answered, on a [`NotificationSubject::Answer`] card, in the
+    /// order to show it. Several may share a question, as the controls in
+    /// one section of a surface do, so it is no key. Empty on every other
+    /// card, for a question that was declined, dismissed or left blank, and
+    /// on a card from, or saved by, a daemon built before cards had it: show
+    /// the card's title and body then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<NotificationAnswer>,
+    /// How the question closed, when [`Self::answers`] are not a person's:
+    /// another session's ([`Resolution::AnsweredBySession`]), an outside
+    /// agent's ([`Resolution::AnsweredByAgent`]), or the fallback the asker
+    /// gave ([`Resolution::TimedOut`]). Absent beside a person's answers.
+    /// Show answers with any value here, an unknown one too, as not the
+    /// person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
 }
 
 impl NotificationInfo {
-    /// Builds it from each of its fields.
+    /// Builds it from its fields, without [`Self::answers`] and
+    /// [`Self::resolution`].
     pub fn new(
         id: NotificationId,
         urgency: NotificationUrgency,
@@ -75,6 +92,47 @@ impl NotificationInfo {
             urgency,
             subject,
             items,
+            answers: Vec::new(),
+            resolution: None,
+        }
+    }
+
+    /// The same, telling of `answers`.
+    pub fn with_answers(mut self, answers: Vec<NotificationAnswer>) -> Self {
+        self.answers = answers;
+        self
+    }
+
+    /// The same, whose question closed as `resolution` says; `None` when a
+    /// person answered it.
+    pub fn with_resolution(mut self, resolution: Option<Resolution>) -> Self {
+        self.resolution = resolution;
+        self
+    }
+}
+
+/// One answer a notification card tells of. Both texts are plain text, not
+/// Markdown, and whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct NotificationAnswer {
+    /// What was asked; absent when nothing says, as for a button that stands
+    /// alone on a surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// What was chosen or typed, as text to show, which may run to several
+    /// lines. Several choices are joined with `, `. On a surface it may start
+    /// with the control's own label, `Version: 3.4`, and says of a password
+    /// only that it was filled in.
+    pub reply: String,
+}
+
+impl NotificationAnswer {
+    /// Builds it from each of its fields.
+    pub fn new(question: Option<String>, reply: impl Into<String>) -> Self {
+        Self {
+            question,
+            reply: reply.into(),
         }
     }
 }
@@ -175,7 +233,8 @@ pub enum NotificationSubject {
         machine: Option<DaemonId>,
     },
     /// The answer to something the session asked without waiting: a question
-    /// of its own, or a surface it showed. The card's title says what.
+    /// of its own, or a surface it showed. The card's title says what,
+    /// and [`NotificationInfo::answers`] each question with its reply.
     Answer,
     /// Something none of the other kinds names.
     Other,

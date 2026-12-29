@@ -17172,6 +17172,26 @@
         }
       ]
     },
+    "NotificationAnswer": {
+      "description": "One answer a notification card tells of. Both texts are plain text, not\nMarkdown, and whole.",
+      "properties": {
+        "question": {
+          "description": "What was asked; absent when nothing says, as for a button that stands\nalone on a surface.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply": {
+          "description": "What was chosen or typed, as text to show, which may run to several\nlines. Several choices are joined with `, `. On a surface it may start\nwith the control's own label, `Version: 3.4`, and says of a password\nonly that it was filled in.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply"
+      ],
+      "type": "object"
+    },
     "NotificationCard": {
       "description": "Something that arrived for the reader: an agent message, a delegated-run\nresult, or a finished background process. Sources supply the data; the\nrenderer stays source-agnostic.\n\nFields added after the first saved journals read as their defaults when\nabsent, and are left out when they hold them.",
       "properties": {
@@ -17260,8 +17280,15 @@
       "type": "string"
     },
     "NotificationInfo": {
-      "description": "The typed side of one notification card.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject and items into NotificationCard and remove SessionEventEnvelope::notification.\n\n`NotificationCard` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change; until then this rides\nbeside the card's event. Saved cards already store these fields flat\nbeside the card's own, as `NotificationCard` will hold them.",
+      "description": "The typed side of one notification card.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold NotificationInfo's id, urgency, subject, items, answers and resolution into NotificationCard and remove SessionEventEnvelope::notification.\n\n`NotificationCard` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change; until then this rides\nbeside the card's event. Saved cards already store these fields flat\nbeside the card's own, as `NotificationCard` will hold them.",
       "properties": {
+        "answers": {
+          "description": "What was answered, on a [`NotificationSubject::Answer`] card, in the\norder to show it. Several may share a question, as the controls in\none section of a surface do, so it is no key. Empty on every other\ncard, for a question that was declined, dismissed or left blank, and\non a card from, or saved by, a daemon built before cards had it: show\nthe card's title and body then.",
+          "items": {
+            "$ref": "#/$defs/NotificationAnswer"
+          },
+          "type": "array"
+        },
         "id": {
           "$ref": "#/$defs/NotificationId"
         },
@@ -17271,6 +17298,17 @@
             "$ref": "#/$defs/NotificationItem"
           },
           "type": "array"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the question closed, when [`Self::answers`] are not a person's:\nanother session's ([`Resolution::AnsweredBySession`]), an outside\nagent's ([`Resolution::AnsweredByAgent`]), or the fallback the asker\ngave ([`Resolution::TimedOut`]). Absent beside a person's answers.\nShow answers with any value here, an unknown one too, as not the\nperson's."
         },
         "subject": {
           "$ref": "#/$defs/NotificationSubject",
@@ -17654,7 +17692,7 @@
           "type": "object"
         },
         {
-          "description": "The answer to something the session asked without waiting: a question\nof its own, or a surface it showed. The card's title says what.",
+          "description": "The answer to something the session asked without waiting: a question\nof its own, or a surface it showed. The card's title says what,\nand [`NotificationInfo::answers`] each question with its reply.",
           "properties": {
             "kind": {
               "const": "answer",

@@ -1,8 +1,8 @@
 //! The transcript row for what the user answered on surfaces.
 
 use rho_protocol::display::{
-    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
-    NotificationSubject, NotificationTone, NotificationVisibility,
+    NotificationAnswer, NotificationCard, NotificationDelivery, NotificationOutcome,
+    NotificationPreview, NotificationSubject, NotificationTone, NotificationVisibility,
 };
 
 use super::{SurfaceAction, SurfaceAnswer};
@@ -42,6 +42,13 @@ pub(crate) fn answered_row(actions: &[SurfaceAction]) -> NotificationRow {
         card,
         NotificationSubject::Answer,
         NotificationOutcome::Update,
+    )
+    .with_answers(
+        answers
+            .iter()
+            .map(|answer| NotificationAnswer::new(answer.question.clone(), &answer.reply))
+            .collect(),
+        /*resolution*/ None,
     )
 }
 

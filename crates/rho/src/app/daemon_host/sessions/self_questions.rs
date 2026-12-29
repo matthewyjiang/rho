@@ -27,7 +27,7 @@ use std::{
 };
 
 use rho_protocol as wire;
-use rho_sdk::{hooks::HookDispatcher, CancellationToken, HostInputId, HostInputRefusal};
+use rho_sdk::{hooks::HookDispatcher, CancellationToken, HostInputRefusal};
 use tokio::sync::mpsc;
 
 use super::{
@@ -43,7 +43,7 @@ use crate::{
         self_questions::{Answer, AnswerInbox, Asked, Form, QuestionId, SelfQuestions},
         session_runtime::{SessionRuntime, TurnControl},
     },
-    tools::questionnaire_tool::{answer_content, form},
+    tools::questionnaire_tool::{answer_content, form, form_answers},
 };
 
 /// A session's side of its watcher.
@@ -97,9 +97,9 @@ impl Drop for OwnQuestions {
 pub(super) struct Reopening(Vec<(QuestionId, Form, Option<HeldBy>)>);
 
 /// The session's questions open in this daemon: the id their requests'
-/// answers name, the question, and what it asks.
+/// answers name is its form's.
 #[derive(Default)]
-struct Opened(Vec<(HostInputId, QuestionId, String)>);
+struct Opened(Vec<(QuestionId, Form)>);
 
 impl Sessions {
     /// Takes back the questions `session` asked without waiting that its
@@ -125,6 +125,9 @@ impl Sessions {
                     let receipt = closes(session, id);
                     let answer = Answer {
                         title: ask,
+                        given: form(arguments)
+                            .map(|form| form_answers(&form.request, &answer))
+                            .unwrap_or_default(),
                         content: answer,
                     };
                     answers.restore_answer(answer, receipt);
@@ -162,7 +165,7 @@ impl Sessions {
         let (control, answers) = mpsc::unbounded_channel();
         let mut opened = Opened::default();
         for (id, form, held_by) in reopening.0 {
-            let request = open(session, &control, &mut opened, id, &form);
+            let request = open(session, &control, &mut opened, id, form);
             self.restore_holder(session, request, held_by);
         }
         let watcher = take_questions(
@@ -241,14 +244,12 @@ fn open(
     control: &mpsc::UnboundedSender<TurnControl>,
     opened: &mut Opened,
     id: QuestionId,
-    form: &Form,
+    form: Form,
 ) -> wire::InputRequestId {
-    opened
-        .0
-        .push((form.request.id().clone(), id.clone(), form.ask.clone()));
-    session.change_inputs(|inputs| {
-        inputs.open_own_question(id, control, &form.request, SystemTime::now())
-    })
+    let request = form.request.clone();
+    opened.0.push((id.clone(), form));
+    session
+        .change_inputs(|inputs| inputs.open_own_question(id, control, &request, SystemTime::now()))
 }
 
 /// What runs once a turn of `session` took the answer to its question
@@ -298,8 +299,9 @@ async fn take_questions(
                     ask: form.ask.clone(),
                     state: QuestionState::Open { held_by: None },
                 });
-                open(&session, &control, &mut opened, id, &form);
-                hooks.question_requested(&session.id, &form.request);
+                let request = form.request.clone();
+                open(&session, &control, &mut opened, id, form);
+                hooks.question_requested(&session.id, &request);
             }
             answer = answers.recv() => {
                 let (Some(answer), Some(session)) = (answer, session.upgrade()) else {
@@ -327,10 +329,14 @@ fn answered(
         | TurnControl::AnswerSecret { .. }
         | TurnControl::HostFailed { .. } => return,
     };
-    let Some(at) = opened.0.iter().position(|(open, ..)| *open == id) else {
+    let Some(at) = opened
+        .0
+        .iter()
+        .position(|(_, form)| *form.request.id() == id)
+    else {
         return;
     };
-    let (_, question, ask) = opened.0.remove(at);
+    let (question, form) = opened.0.remove(at);
     let content = match answer {
         Ok(response) => answer_content(&response),
         Err(refusal) => refused(refusal).to_owned(),
@@ -340,7 +346,8 @@ fn answered(
         .answer_saved_question(&session.job, &question, content.clone());
     inbox.answered(
         Answer {
-            title: ask,
+            title: form.ask,
+            given: form_answers(&form.request, &content),
             content,
         },
         closes(session, question),

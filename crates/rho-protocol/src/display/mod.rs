@@ -21,8 +21,8 @@ pub use notification::{
     NotificationVisibility,
 };
 pub use notification_info::{
-    NotificationId, NotificationInfo, NotificationItem, NotificationOutcome, NotificationSubject,
-    NotificationUrgency,
+    NotificationAnswer, NotificationId, NotificationInfo, NotificationItem, NotificationOutcome,
+    NotificationSubject, NotificationUrgency,
 };
 
 /// A transcript row has exactly one presentation.
