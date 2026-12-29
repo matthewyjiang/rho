@@ -11,16 +11,15 @@ use crate::{
     },
 };
 
-use super::{
+use crate::app::workflow_runtime::{
     artifacts::{write_artifact, write_artifact_with_observation, write_json},
-    prepared::CommandInvocation,
-    NodeExecutionRequest, NodeExecutionResult, RuntimeError, WorkflowExecutionFuture,
-    WorkflowNodeExecutor,
+    CommandInvocation, NodeExecutionRequest, NodeExecutionResult, RuntimeError,
+    WorkflowExecutionFuture, WorkflowNodeExecutor,
 };
 
 /// Composition seam that registers each exact command tool in a configured
 /// SDK ToolHost. The host supplied here owns current policy, hooks, and approval.
-pub(crate) trait CommandHostFactory: Send + Sync {
+pub(super) trait CommandHostFactory: Send + Sync {
     fn create(
         &self,
         tool: WorkflowCommandTool,
@@ -28,7 +27,7 @@ pub(crate) trait CommandHostFactory: Send + Sync {
     ) -> Result<ToolHost, RuntimeError>;
 }
 
-pub(crate) struct WorkflowCommandExecutor {
+pub(super) struct WorkflowCommandExecutor {
     /// The environment each command starts with, read when its node
     /// starts: a run's own handle, fixed for the run (#1659).
     environment: SharedProcessEnvironment,
@@ -36,7 +35,7 @@ pub(crate) struct WorkflowCommandExecutor {
 }
 
 impl WorkflowCommandExecutor {
-    pub(crate) fn new(
+    pub(super) fn new(
         environment: SharedProcessEnvironment,
         hosts: Arc<dyn CommandHostFactory>,
     ) -> Self {
@@ -323,3 +322,7 @@ fn command_progress_message(executable: &Path, invocation: &rho_sdk::ProcessInvo
 #[cfg(test)]
 #[path = "command_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix, any(target_os = "linux", target_os = "android")))]
+#[path = "command_cancellation_tests.rs"]
+mod cancellation_tests;

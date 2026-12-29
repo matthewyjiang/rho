@@ -2,7 +2,7 @@ use super::{test_support::*, *};
 use crate::workflow::*;
 use pretty_assertions::assert_eq;
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
     Arc,
 };
 
@@ -334,23 +334,6 @@ async fn concurrent_cancellation_requests_share_the_active_receipt() {
 // Owner: durable workflow agent cancellation cleanup.
 #[tokio::test(flavor = "current_thread")]
 async fn uncertain_agent_cleanup_is_durable_recoverable_and_keeps_locks() {
-    for (reason, expected_cause) in [
-        (
-            agent::AgentStopReason::Cancellation,
-            CleanupCause::Cancellation,
-        ),
-        (agent::AgentStopReason::Timeout, CleanupCause::Timeout),
-    ] {
-        let mut never_completes = NeverCompletingAgentExecutor {
-            cancelled: AtomicBool::new(false),
-        };
-        let cleanup =
-            agent::stop_agent(&mut never_completes, reason, std::time::Duration::ZERO).await;
-        assert!(
-            matches!(cleanup, Err(RuntimeError::CleanupUncertain { cause }) if cause == expected_cause)
-        );
-        assert!(never_completes.cancelled.load(Ordering::SeqCst));
-    }
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let run = create_run(home.path(), workspace.path());
@@ -525,129 +508,6 @@ async fn uncertain_timeout_cleanup_does_not_become_cancellation() {
     );
 }
 
-// Covers: real process cancellation retains both streams and typed result across resume.
-// Owner: durable workflow command runtime. Frozen handle launch is Linux/Android-only.
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn real_command_cancellation_loads_and_resumes_with_complete_result() {
-    let home = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let ready = workspace.path().join("ready");
-    let marker = workspace.path().join("first-attempt");
-    let run = create_run_with_workflow(
-        home.path(),
-        workspace.path(),
-        command_workflow(workspace.path(), &ready, &marker),
-    );
-    let command_executor: Arc<dyn WorkflowNodeExecutor<CommandInvocation>> =
-        Arc::new(WorkflowCommandExecutor::new(
-            rho_sdk::ProcessEnvironment::Empty.into(),
-            Arc::new(AllowCommandHosts),
-        ));
-    let active_runner = Arc::new(WorkflowRunner::new(
-        home.path().to_owned(),
-        workspace.path().to_owned(),
-        RuntimeSecurity {
-            project_trusted: true,
-            project_plugins_trusted: true,
-            permission_mode: crate::permission::PermissionMode::Auto,
-        },
-        Arc::new(SuccessfulExecutor),
-        Arc::clone(&command_executor),
-    ));
-    let worker_runner = Arc::clone(&active_runner);
-    let run_id = run.manifest.run_id;
-    let worker = tokio::spawn(async move {
-        worker_runner
-            .drive(run_id, RecoveryDecision::NormalResume, None)
-            .await
-    });
-    // Early exit must not leave a detached drive holding run/checkout locks.
-    struct AbortOnDrop(Option<tokio::task::JoinHandle<Result<StoredRun, RuntimeError>>>);
-    impl Drop for AbortOnDrop {
-        fn drop(&mut self) {
-            if let Some(handle) = self.0.take() {
-                handle.abort();
-            }
-        }
-    }
-    let mut worker = AbortOnDrop(Some(worker));
-    within_budget("command ready signal", async {
-        loop {
-            if tokio::fs::try_exists(&ready).await.unwrap_or(false) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    active_runner
-        .cancellation_request(run_id)
-        .request()
-        .unwrap();
-    let cancelled = join_within_budget(
-        "real command cancellation",
-        worker.0.take().expect("worker handle"),
-    )
-    .await
-    .unwrap();
-    let loaded = WorkflowStore::new(home.path())
-        .unwrap()
-        .load_run(run_id)
-        .unwrap();
-    assert_eq!(loaded.state, cancelled.state);
-    let completion = completion(&loaded, "inspect");
-    assert_eq!(completion.command_exit, Some(CommandExit::Cancellation));
-    assert_eq!(completion.outcome, NodeTerminalState::Cancellation);
-    let stdout = completion.artifacts.stdout.as_ref().unwrap();
-    let stderr = completion.artifacts.stderr.as_ref().unwrap();
-    assert!(stdout.retained_bytes <= 4);
-    assert!(stderr.retained_bytes <= 4);
-    let directory = WorkflowLayout::new(home.path()).run(run_id);
-    let command_outcome: CommandOutcome = serde_json::from_slice(
-        &std::fs::read(
-            directory.join(
-                &completion
-                    .artifacts
-                    .command_outcome
-                    .as_ref()
-                    .unwrap()
-                    .relative_path,
-            ),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(command_outcome.exit, CommandExit::Cancellation);
-    assert_eq!(command_outcome.stdout, *stdout);
-    assert_eq!(command_outcome.stderr, *stderr);
-    let resumed_runner = WorkflowRunner::new(
-        home.path().to_owned(),
-        workspace.path().to_owned(),
-        RuntimeSecurity {
-            project_trusted: true,
-            project_plugins_trusted: true,
-            permission_mode: crate::permission::PermissionMode::Auto,
-        },
-        Arc::new(SuccessfulExecutor),
-        command_executor,
-    );
-    let resumed = within_budget(
-        "command resume",
-        resumed_runner.drive(run_id, RecoveryDecision::NormalResume, None),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        resumed.state.state.outcome(),
-        Some(WorkflowOutcome::Success)
-    );
-    assert_eq!(
-        resumed.state.state.root_scope().command_exits[&node_id("inspect")],
-        CommandExit::Code { code: 0 }
-    );
-}
-
 // Covers: attacker-controlled checkout lock symlinks must not be opened/replaced.
 // Owner: checkout gate filesystem lock boundary.
 #[cfg(unix)]
@@ -753,7 +613,6 @@ async fn frozen_agent_trust_is_rechecked_per_trust_kind() {
             RuntimeSecurity {
                 project_trusted,
                 project_plugins_trusted: plugins_trusted,
-                permission_mode: crate::permission::PermissionMode::Auto,
             },
             Arc::new(SuccessfulExecutor),
             Arc::new(SuccessfulExecutor),

@@ -67,6 +67,11 @@
   ],
   "forbidden_source_patterns": [
     {
+      "roots": ["crates/rho/src/app/workflow_runtime*"],
+      "sequences": [["workflow_cli"], ["WorkflowAgentExecutor"], ["WorkflowCommandExecutor"], ["CommandHostFactory"], ["agent_executor"], ["WorkflowCommandTool"], ["permission"], ["PermissionMode"], ["policy"], ["AppPolicy"]],
+      "reason": "the workflow driver dispatches through WorkflowNodeExecutor; the host supplies executors and enforces permission policy"
+    },
+    {
       "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],
       "sequences": [["paths", "::"], ["::", "paths"], ["paths", "as"], ["executable", "::"], ["::", "executable"], ["executable", "as"]],
       "reason": "workflows own storage and frozen path encoding; callers supply interpreter lookup"

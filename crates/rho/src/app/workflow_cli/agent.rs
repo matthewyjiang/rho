@@ -11,22 +11,21 @@ use crate::{
     workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue},
 };
 
-use super::{
+use crate::app::workflow_runtime::{
     artifacts::{write_artifact, write_artifact_with_observation},
-    cancellation::AGENT_CANCELLATION_CLEANUP_MILLIS,
-    prepared::{AgentInvocation, AgentSession},
-    CleanupCause, NodeExecutionRequest, NodeExecutionResult, NodeProgressUpdate, RuntimeError,
-    WorkflowExecutionFuture, WorkflowNodeExecutor,
+    AgentInvocation, AgentSession, CleanupCause, NodeExecutionRequest, NodeExecutionResult,
+    NodeProgressReporter, NodeProgressUpdate, RuntimeError, WorkflowExecutionFuture,
+    WorkflowNodeExecutor,
 };
 
-pub(crate) struct WorkflowAgentExecutor {
+pub(super) struct WorkflowAgentExecutor {
     executor: Arc<AgentExecutor>,
     /// Hears of each node's run, when the host shares its pool.
     observer: Option<Arc<dyn ChildObserver>>,
 }
 
 impl WorkflowAgentExecutor {
-    pub(crate) fn new(
+    pub(super) fn new(
         executor: Arc<AgentExecutor>,
         observer: Option<Arc<dyn ChildObserver>>,
     ) -> Self {
@@ -238,11 +237,11 @@ impl WorkflowAgentExecutor {
 }
 
 fn agent_cleanup_limit() -> Duration {
-    Duration::from_millis(AGENT_CANCELLATION_CLEANUP_MILLIS)
+    Duration::from_millis(2_500)
 }
 
 fn report_agent_progress(
-    progress: &super::NodeProgressReporter,
+    progress: &NodeProgressReporter,
     status: &crate::subagent::RunStatus,
     last_report: &mut String,
 ) {
@@ -294,11 +293,10 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-pub(super) type AgentCleanupFuture<'a> =
-    Pin<Box<dyn Future<Output = crate::subagent::RunStatus> + Send + 'a>>;
+type AgentCleanupFuture<'a> = Pin<Box<dyn Future<Output = crate::subagent::RunStatus> + Send + 'a>>;
 
 /// A cancelled agent execution whose terminal state can be confirmed.
-pub(super) trait AgentCleanupHandle {
+trait AgentCleanupHandle {
     fn cancel(&self);
     fn wait(&mut self) -> AgentCleanupFuture<'_>;
 }
@@ -314,12 +312,12 @@ impl AgentCleanupHandle for crate::app::agent_executor::AgentRunHandle {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum AgentStopReason {
+enum AgentStopReason {
     Cancellation,
     Timeout,
 }
 
-pub(super) async fn stop_agent(
+async fn stop_agent(
     handle: &mut impl AgentCleanupHandle,
     reason: AgentStopReason,
     limit: Duration,
@@ -340,3 +338,7 @@ pub(super) async fn stop_agent(
         }),
     }
 }
+
+#[cfg(test)]
+#[path = "agent_tests.rs"]
+mod tests;

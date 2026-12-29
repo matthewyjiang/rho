@@ -13,9 +13,6 @@ use super::{journal::RunJournal, RuntimeError};
 pub(super) const CROSS_PROCESS_CANCEL_POLL: std::time::Duration =
     std::time::Duration::from_millis(100);
 
-// Bound cleanup after cancelling a workflow's agent task.
-pub(super) const AGENT_CANCELLATION_CLEANUP_MILLIS: u64 = 2_500;
-
 #[derive(Clone)]
 pub(crate) struct CancellationRequest {
     pub(super) rho_home: PathBuf,
