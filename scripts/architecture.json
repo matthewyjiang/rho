@@ -227,6 +227,12 @@
     },
     {
       "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["machines_cli"]],
+      "production_only": true,
+      "reason": "the bot uses shared path labels, not the machines command"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
       "sequences": [
         ["tools", "::"], ["::", "tools"], ["tools", "as"],
         ["HostPrompt"], ["HostPromptMode"], ["display_transcript"], ["NotificationRow"], ["PromptContext"]
