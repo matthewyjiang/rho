@@ -389,6 +389,53 @@ async fn stopping_a_turn_holds_its_unread_peer_message() {
     check_held(&sandbox, &target, &notices).await;
 }
 
+// Covers: retrying a held agent prompt keeps its turn id and runs it once,
+// whether the session is still loaded or has to reopen after a restart.
+// Owner: daemon queue admission.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retrying_a_held_agent_prompt_resumes_its_turn() {
+    for restart_first in [false, true] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let client = sandbox.start_daemon("tool-call").await;
+        let host = stdio_server(&sandbox, "tool-call", &[], &[]).await;
+        let target = sandbox.new_session(&client).await;
+        sandbox.prompt_tool_call(&client, &target, &blocked()).await;
+        blocks(&sandbox, &sandbox.workspace).await;
+        let command = bash_call("touch retried").to_string();
+        let mut query = crate::queue::keyed(&sandbox, &target, &command).steering();
+        query.params.grant = Some(rho_protocol::SessionGrant {
+            depth: 1,
+            access: rho_protocol::GrantAccess::Write,
+            workspaces: rho_protocol::GrantWorkspaces::Only(vec![sandbox.workspace.clone()]),
+            origin: None,
+            max_permission_mode: None,
+        });
+        let (saved, queued) = crate::queue::send(&client, query.clone()).await;
+        assert!(queued);
+        call(&host, "cancel", json!({"session": target}))
+            .await
+            .unwrap();
+        settled_job(&sandbox, &client, &target).await;
+        assert!(queue_of(&sandbox, &target).await.unwrap().held);
+        let client = if restart_first {
+            restart(&sandbox).await
+        } else {
+            client
+        };
+        let (retried, _) = crate::queue::send(&client, query).await;
+        assert_eq!(retried, saved);
+        sandbox
+            .poll_until("the original queued prompt to run", async || {
+                sandbox.workspace.join("retried").exists().then_some(())
+            })
+            .await;
+        settled_job(&sandbox, &client, &target).await;
+        assert_eq!(times(&sandbox, &target, "touch retried"), 1);
+        assert!(queue_of(&sandbox, &target).await.is_none());
+    }
+}
+
 // Covers: a prompt to a session that waits for an answer to its question
 // queues without answering it, and says the session waits.
 // Owner: session control's `prompt`.
