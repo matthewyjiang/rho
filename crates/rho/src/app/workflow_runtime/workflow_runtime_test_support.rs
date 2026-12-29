@@ -344,3 +344,10 @@ pub(in crate::app) async fn join_within_budget<T: 'static>(
         }
     }
 }
+
+pub(in crate::app) fn set_agent_executor(
+    runner: &mut WorkflowRunner,
+    executor: impl WorkflowNodeExecutor<AgentInvocation> + 'static,
+) {
+    runner.agents = Arc::new(executor);
+}
