@@ -139,6 +139,9 @@ pub enum DaemonFeature {
     HostStreamQueuedReads,
     /// It accepts session attachment batches via [`super::HOST_UPLOAD_BEGIN`].
     SessionUploads,
+    /// It accepts a suggested basename per uploaded file.
+    /// NEXT_MAJOR(rho-protocol): drop the UploadNames gate once every upload receiver accepts names.
+    UploadNames,
     /// Direct frontends can download saved transcripts via [`super::SESSION_EXPORT_BEGIN`].
     SessionExport,
     /// It serves [`super::HOST_SHELL_FOREGROUND`]. A daemon that does not

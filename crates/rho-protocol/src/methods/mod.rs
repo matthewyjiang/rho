@@ -814,7 +814,7 @@ protocol! {
         BrowserClose = BROWSER_CLOSE: BrowserCloseParams => BrowserCloseResponse,
         HostInfoMethod = HOST_INFO: HostInfoParams => HostInfo,
         HostStreamRead = HOST_STREAM_READ: HostStreamReadParams => HostStreamReadResponse,
-        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams => UploadBeginResponse,
+        UploadBegin = HOST_UPLOAD_BEGIN: UploadBeginParams as NamedUploadBeginParams => UploadBeginResponse,
         UploadWrite = HOST_UPLOAD_WRITE: UploadWriteParams => UploadWriteResponse,
         UploadFinish = HOST_UPLOAD_FINISH: UploadFinishParams => UploadFinishResponse,
         UploadAbort = HOST_UPLOAD_ABORT: UploadAbortParams => UploadAbortResponse,
