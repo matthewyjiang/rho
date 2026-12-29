@@ -16,6 +16,12 @@ fn a_card_says_when_the_user_did_not_answer() {
             "choices": ["nextest", "cargo"],
         }],
     });
+    let asked = card(&arguments, Some("Asked."), ToolCardStatus::Ok);
+    assert_eq!(
+        asked.facts,
+        ["1. Which runner?", "  • nextest", "  • cargo"]
+            .map(|text| ToolFact::Text { text: text.into() })
+    );
     for (source, given_by) in [
         ("user", None),
         ("timeout_fallback", Some("no answer in time")),

@@ -173,6 +173,19 @@ pub struct QuestionnaireAnswer {
     pub answer: Value,
 }
 
+/// A reply as shown on questionnaire and answer cards.
+pub(crate) fn answer_text(answer: &Value) -> String {
+    match answer {
+        Value::String(answer) => answer.clone(),
+        Value::Array(answers) => answers
+            .iter()
+            .map(answer_text)
+            .collect::<Vec<_>>()
+            .join(", "),
+        answer => answer.to_string(),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawQuestionnaireRequest {

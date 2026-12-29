@@ -1,4 +1,13 @@
-use std::{sync::mpsc, time::Duration};
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    task::{Context, Wake},
+    time::Duration,
+};
 
 use futures_util::FutureExt;
 use pretty_assertions::assert_eq;
@@ -7,7 +16,11 @@ use super::{
     test_support::{answer, Turn},
     Lending, ModelSlot,
 };
-use crate::acp_runtime::agent_tools::{AgentRequest, Readied};
+use crate::{
+    acp_runtime::agent_tools::{AgentRequest, Readied},
+    app::daemon_host::jobs::{JobEvent, JobId, JobRecord, TurnRecord},
+    caller_context::CallerContext,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Runtime {
@@ -447,4 +460,107 @@ async fn a_turn_over_the_budget_answers_at_once_until_it_gets_a_slot_again() {
     }
 
     assert_eq!(seen, cases);
+}
+
+/// Whether a future asked to be polled again.
+#[derive(Default)]
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn add_session(turn: &Turn, parent: Option<&JobId>) -> JobId {
+    let mut record = JobRecord::new_session(
+        JobId::generate(),
+        PathBuf::from("/work"),
+        rho_sdk::SessionId::new(),
+    );
+    record.parent = parent.cloned();
+    let job = record.id.clone();
+    turn.jobs.register(record).unwrap();
+    job
+}
+
+fn start_turn(turn: &Turn, job: &JobId) {
+    let record = TurnRecord::starting(/*key*/ None);
+    turn.jobs
+        .start_turn(job, record, CallerContext::ROOT)
+        .unwrap();
+}
+
+// Covers: every way a turn's jobs keep it from running alone wakes its
+// lending, which then lends the slot: a turn that slept through one would
+// hold its slot while what it waits on needs one. Another turn's jobs do not
+// wake it: with hundreds of turns, each looking through every job whenever
+// any of them changed, they queued for the registry's lock.
+// Owner: daemon shared agent budget, started-session turns.
+#[tokio::test(flavor = "current_thread")]
+async fn a_turn_looks_again_only_as_its_own_jobs_change() {
+    /// What happens beside the turn, given a session it started and one
+    /// nobody started, both idle.
+    type Change = fn(&Turn, &JobId, &JobId);
+    // Whether the turn woke, and whether it then lent its slot.
+    let (lends, sleeps) = ((true, true), (false, false));
+    let cases: [(&str, Change, (bool, bool)); 6] = [
+        (
+            "it asks",
+            |turn, _, _| {
+                turn.jobs.record(&turn.job, JobEvent::InputOpened).unwrap();
+            },
+            lends,
+        ),
+        ("it starts a run", |turn, _, _| turn.start_child(), lends),
+        (
+            "a session it started takes a turn",
+            |turn, child, _| start_turn(turn, child),
+            lends,
+        ),
+        (
+            "its session is deleted",
+            |turn, _, _| {
+                let record = turn.jobs.get(&turn.job).unwrap();
+                let session = record.subject.session().unwrap();
+                turn.jobs.forget_sessions(&[session]).unwrap();
+            },
+            lends,
+        ),
+        (
+            "another session takes a turn",
+            |turn, _, other| start_turn(turn, other),
+            sleeps,
+        ),
+        (
+            "another session starts one",
+            |turn, _, other| {
+                let started = add_session(turn, Some(other));
+                start_turn(turn, &started);
+            },
+            sleeps,
+        ),
+    ];
+
+    let mut seen = Vec::new();
+    for (what, change, _) in cases {
+        let (turn, budgeted) = Turn::admitted().await;
+        let child = add_session(&turn, Some(&turn.job));
+        let other = add_session(&turn, None);
+        let running = turn.run(budgeted, Lending::WhileWaiting);
+        tokio::pin!(running);
+        let woken = Arc::new(Woken::default());
+        let waker = Arc::clone(&woken).into();
+        let polled = running.as_mut().poll(&mut Context::from_waker(&waker));
+        assert!(polled.is_pending());
+
+        change(&turn, &child, &other);
+        let woke = woken.0.load(Ordering::Relaxed);
+        if woke {
+            assert!(running.as_mut().now_or_never().is_none());
+        }
+        seen.push((what, (woke, turn.slot_free())));
+    }
+
+    assert_eq!(seen, cases.map(|(what, _, expected)| (what, expected)));
 }

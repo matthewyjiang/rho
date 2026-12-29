@@ -15,7 +15,7 @@ use std::{
 
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 
-use crate::{server_effect::Effect, ErrorCode, RpcError};
+use crate::{server_effect::Effect, server_outbox::Outbox, ErrorCode, RpcError};
 
 /// How long a connection the daemon's shutdown closes waits for its calls
 /// that only read, before it answers them [`ErrorCode::DaemonStopping`].
@@ -84,22 +84,31 @@ impl InFlight {
     }
 
     /// `call`, dropped part-way if it only reads and the connection waits
-    /// for it no more. One that may change something always runs to its end.
+    /// for it no more, or `outbox` has no writer left to send its answer. One
+    /// that may change something always runs to its end.
     pub(crate) fn run(
         self: &Arc<Self>,
         effect: Effect,
+        outbox: &Outbox,
         call: impl Future<Output = ()> + Send,
     ) -> impl Future<Output = ()> + Send {
         let in_flight = Arc::clone(self);
+        let outbox = outbox.clone();
         async move {
             match effect {
-                Effect::Changes => call.await,
+                Effect::Changes => {
+                    // It may go on after its answer, which alone the writer
+                    // waits for.
+                    drop(outbox);
+                    call.await;
+                }
                 Effect::Reads => {
                     let mut abandoned = in_flight.reads_abandoned.subscribe();
                     tokio::select! {
                         biased;
                         () = call => {}
                         _ = abandoned.wait_for(|abandoned| *abandoned) => {}
+                        () = outbox.closed() => {}
                     }
                 }
             }

@@ -96,7 +96,8 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 ///
 /// When the peer stops sending, a write fails, or `shutdown` resolves, the
 /// connection stops reading, lets the requests it has already read run to
-/// completion, writes the responses it still can, and closes. Once
+/// completion, writes the responses it still can, and closes. One that only
+/// reads is dropped once the peer is gone and nobody can hear it. Once
 /// `shutdown` resolved, also on a connection that stopped reading before,
 /// a request that only reads has one more second: one still running then is
 /// dropped where it waits and answered [`crate::ErrorCode::DaemonStopping`],
@@ -139,6 +140,7 @@ where
     let in_flight = Arc::clone(&calls.in_flight);
     let forwarders = Arc::new(Forwarders::new());
     let closing = watch::Sender::new(false);
+    let left = watch::Sender::new(false);
     let shut_down = watch::Sender::new(false);
     let mut shutting_down = shut_down.subscribe();
     let host = Arc::clone(&service);
@@ -172,6 +174,8 @@ where
                 )
                 .await;
                 closing.send_replace(true);
+                // Not at a shutdown, whose client may still send.
+                left.send_replace(matches!(read, Ok(Stopped::Left) | Err(FrameError::Io(_))));
                 // Unlike calls, forwarders end with the connection. A
                 // forwarder waiting for queue room is freed once the writer
                 // gives up, which drops the queued messages and their
@@ -188,7 +192,12 @@ where
                 drop(outbox);
                 read.map(drop)
             },
-            server_outbox::write_messages(MessageWriter::new(writer), inbox, closing.subscribe()),
+            server_outbox::write_messages(
+                MessageWriter::new(writer),
+                inbox,
+                closing.subscribe(),
+                left.subscribe(),
+            ),
         );
         // After a failed write, calls may still be running; their answers go
         // nowhere, but they finish, or are abandoned.
