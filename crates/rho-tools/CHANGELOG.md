@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.38.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.37.0...rho-agent-tools-v2.38.0) (2026-12-29)
+
+
+### Features
+
+* **protocol:** list only the worktrees named, so deleting one checks no other ([#3295](https://github.com/matthewyjiang/rho/issues/3295)) ([3d96c95](https://github.com/matthewyjiang/rho/commit/3d96c953964c5814952082ac77babdad42955b20))
+
 ## [2.37.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.36.0...rho-agent-tools-v2.37.0) (2026-12-28)
 
 
