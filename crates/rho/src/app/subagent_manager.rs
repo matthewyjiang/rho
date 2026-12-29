@@ -27,6 +27,7 @@ use {
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
     crate::subagent::{self, RunStatus},
+    crate::subagent_storage,
     crate::workspace::ProjectTrust,
 };
 
@@ -121,9 +122,9 @@ struct RunLaunch {
     works_in: PathBuf,
     /// Where the parent's subagents' runs go, which the children the run's
     /// agent starts on its own share.
-    placement: subagent::RunPlacement,
+    placement: subagent_storage::RunPlacement,
     /// The workspace the run index files those children's runs under
-    /// (`subagent::reserve_run_directory`): the parent's own, as for its
+    /// (`subagent_storage::reserve_run_directory`): the parent's own, as for its
     /// subagents', even for a run in a worktree.
     indexed_under: PathBuf,
 }
@@ -267,7 +268,7 @@ pub struct SubagentManager {
 #[derive(Clone)]
 struct ParentBinding {
     /// Where the subagents' run artifacts go.
-    placement: subagent::RunPlacement,
+    placement: subagent_storage::RunPlacement,
     /// The workspace the parent is saved in, `None` while it has no file.
     /// Each subagent's session records it with the parent's id.
     workspace: Option<PathBuf>,
@@ -301,7 +302,7 @@ impl SubagentManager {
             started: Arc::new(tokio::sync::Notify::new()),
             told: Arc::default(),
             parent: Arc::new(Mutex::new(ParentBinding {
-                placement: subagent::RunPlacement::parentless(),
+                placement: subagent_storage::RunPlacement::parentless(),
                 workspace: None,
                 persistence: SessionPersistence::Saved,
             })),
@@ -361,7 +362,7 @@ impl SubagentManager {
         persistence: SessionPersistence,
     ) {
         *self.parent.lock().expect("delegated session lock") = ParentBinding {
-            placement: subagent::RunPlacement::for_parent_session(
+            placement: subagent_storage::RunPlacement::for_parent_session(
                 session_id,
                 storage.and_then(crate::session::Session::subagents_dir),
             ),
@@ -481,7 +482,7 @@ impl SubagentManager {
         let run_cwd = cwd.to_path_buf();
         let reserving = placement.clone();
         let (id, directory) = tokio::task::spawn_blocking(move || {
-            subagent::reserve_run_directory(&reserving, &run_cwd)
+            subagent_storage::reserve_run_directory(&reserving, &run_cwd)
         })
         .await??;
         let launch = RunLaunch {
@@ -505,7 +506,7 @@ impl SubagentManager {
                 let cleanup_id = id.clone();
                 let cleanup_directory = directory.clone();
                 let cleanup = tokio::task::spawn_blocking(move || {
-                    subagent::release_run_directory(&cleanup_id, &cleanup_directory)
+                    subagent_storage::release_run_directory(&cleanup_id, &cleanup_directory)
                 })
                 .await?;
                 if let Err(cleanup_error) = cleanup {

@@ -15,7 +15,7 @@ use std::{
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use super::{create_private_directory, normalize_id, secure_directory};
+use crate::subagent::{self, create_private_directory, normalize_id, secure_directory};
 use index::{
     acquire_parent_lock, clear_parent_index_rows, ensure_parent_not_locked, initialize_index,
     set_index_permissions, unix_timestamp_secs, unlock_parent, INDEX_FILE_NAME,
@@ -42,7 +42,7 @@ pub(crate) struct RunningRun {
     pub id: String,
     pub agent_id: String,
     pub elapsed_seconds: u64,
-    pub status: super::RunStatus,
+    pub status: subagent::RunStatus,
     /// Task the run was launched with, from the attachment journal.
     pub prompt: Option<String>,
 }
@@ -98,13 +98,14 @@ pub(crate) fn list_workspace_runs(cwd: &Path) -> anyhow::Result<Vec<RunningRun>>
 }
 
 fn list_workspace_runs_in_root(rho_root: &Path, cwd: &Path) -> anyhow::Result<Vec<RunningRun>> {
-    let now = super::unix_now_secs();
+    let now = subagent::unix_now_secs();
     let Some(workspace_key) = run_workspace_key(cwd) else {
         return Ok(Vec::new());
     };
     let mut runs = Vec::new();
     for indexed in list_indexed_runs_in_root(rho_root, &workspace_key)? {
-        let Some(status) = super::read_status(&indexed.directory.join(super::RESULT_FILE_NAME))
+        let Some(status) =
+            subagent::read_status(&indexed.directory.join(subagent::RESULT_FILE_NAME))
         else {
             continue;
         };
