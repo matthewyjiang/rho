@@ -17710,6 +17710,19 @@
           "type": "object"
         },
         {
+          "description": "Rho reminded the machine's bot that it sent nothing in its turn. The\ncard is about the bot's work: a person need not see it. In the bot's\nRho chat, silence after it is the bot's decision, so a client shows no\nunsent text of that turn, unless the person joined it later.",
+          "properties": {
+            "kind": {
+              "const": "reminder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Something none of the other kinds names.",
           "properties": {
             "kind": {

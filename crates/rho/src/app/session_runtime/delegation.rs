@@ -48,7 +48,7 @@ use tokio::sync::mpsc;
 use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
-        bot::BotSession,
+        bot::{reminder_card, BotSession},
         boundary_sources::BoundarySource,
         starter_report::StarterReport,
     },
@@ -145,7 +145,7 @@ impl Delegation {
     }
 
     /// Reminds the prompt, before it ends, of an answer it owes as `bot`, and
-    /// lets its model end without a word once it did something for that.
+    /// lets its model end without a word where [`BotSession::may_end`] says.
     pub(super) fn answering(mut self, bot: Option<BotSession>) -> Self {
         self.bot = bot;
         self
@@ -204,13 +204,23 @@ impl Delegation {
             return None;
         }
         if boundary == InputBoundary::BeforeCompletion {
-            let owing = self.bot.as_ref();
-            let owing = owing.and_then(|bot| Some((bot, bot.reminder()?)));
-            if let Some((bot, reminder)) = owing {
-                let input = UserInput::text(reminder);
+            let owing = self.bot.clone();
+            let owing = owing.and_then(|bot| Some((bot.reminder()?, bot)));
+            // In the chat a result that is ready goes first: it may be what the
+            // owner did on a surface. Asked after `reminder`, so that nothing
+            // they do in between counts as reminded of.
+            let owing = owing.filter(|(_, bot)| match bot {
+                BotSession::Chat(_) => {
+                    let delivery = crate::app::notification_delivery::lock();
+                    let batch = self.delivery.collect(&delivery);
+                    !batch.has_results()
+                }
+                BotSession::Channel(_) => true,
+            });
+            if let Some((text, bot)) = owing {
+                let input = UserInput::text(text);
                 if let Some(sink) = &self.displays {
-                    let shown =
-                        DisplayRow::Notice("Reminded to answer with message_channel".to_owned());
+                    let shown = DisplayRow::Notification(Box::new(reminder_card()));
                     let _ = sink.send((input.clone(), DisplayTranscript(vec![shown])));
                 }
                 if request.respond(Some(input)).await {
