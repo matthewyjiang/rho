@@ -14,10 +14,8 @@ use std::{
     time::Instant,
 };
 
-use crate::{
-    blocking::in_place,
-    config_writer::{is_staged, StagedAccess, StagedFile, WriteDurability},
-};
+use crate::blocking::in_place;
+use rho_atomic_file::{is_staged, StagedAccess, StagedFile, WriteDurability};
 
 /// The record files of one directory, and the thread that writes them.
 #[derive(Clone)]

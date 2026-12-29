@@ -53,7 +53,7 @@ impl UnsentPrompt {
         let written = match save {
             PromptSave::First(..) => serde_json::to_vec(sent)
                 .map_err(std::io::Error::other)
-                .and_then(|bytes| crate::config_writer::write_bytes_atomically(&self.path, &bytes))
+                .and_then(|bytes| rho_atomic_file::write_bytes_atomically(&self.path, &bytes))
                 .and_then(|()| remove_if_present(&self.legacy_path)),
             PromptSave::OnceSent(_) => self.clear(),
             PromptSave::Saved => Ok(()),

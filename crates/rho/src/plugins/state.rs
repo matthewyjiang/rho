@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config_writer, toml_text};
+use crate::toml_text;
 
 const STATE_VERSION: u32 = 1;
 
@@ -472,7 +472,7 @@ impl PluginStateStore {
             }
         }
         let serialized = toml::to_string_pretty(&file)?;
-        config_writer::write_atomically(path, &serialized)
+        rho_atomic_file::write_atomically(path, &serialized)
     }
 }
 

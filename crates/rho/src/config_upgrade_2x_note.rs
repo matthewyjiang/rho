@@ -16,7 +16,7 @@ use std::path::Path;
 use anyhow::Context;
 
 use super::upgrade_2x::{Severity, Upgraded};
-use crate::config_writer::write_bytes_atomically;
+use rho_atomic_file::write_bytes_atomically;
 
 /// The note's file in the rho home, until a TUI takes it.
 const NOTE_FILE: &str = "config-2x-upgrade-note.txt";

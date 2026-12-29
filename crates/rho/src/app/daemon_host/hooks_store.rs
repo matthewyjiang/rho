@@ -24,10 +24,8 @@ use std::{
 use rho_protocol::{ConfigRevision, ErrorCode, RpcError};
 
 use super::text_file;
-use crate::{
-    config_writer::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess},
-    hooks::{EditedHooks, HookConfigError, HooksSave},
-};
+use crate::hooks::{EditedHooks, HookConfigError, HooksSave};
+use rho_atomic_file::{replace_if_unchanged, replace_regular_if_unchanged, ReplacedAccess};
 
 /// The hooks files the daemon writes: the user's, and any project's a
 /// client names.
@@ -129,7 +127,7 @@ impl HooksStore {
     ) -> Result<ConfigRevision, RpcError> {
         let path = target.path();
         let _editing = self.edits.lock().await;
-        let _locked = crate::config_writer::edit_lock::acquire_edit_lock(path)
+        let _locked = crate::edit_lock::acquire_edit_lock(path)
             .map_err(|error| text_file::not_locked(path, &error))?;
         let current = Snapshot::read(path)?;
         if current.revision != *expected {

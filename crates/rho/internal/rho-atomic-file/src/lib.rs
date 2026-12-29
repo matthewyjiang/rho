@@ -5,12 +5,11 @@ use std::{
 };
 
 mod access;
-pub(crate) mod edit_lock;
 mod replace;
 
-#[cfg(test)]
-pub(crate) use replace::meanwhile;
-pub(crate) use replace::{
+#[cfg(feature = "test-support")]
+pub use replace::meanwhile;
+pub use replace::{
     move_to_free_path, remove_if_unchanged, replace_if_unchanged, replace_regular_if_unchanged,
     ReplaceError, ReplacedAccess, Replacement,
 };
@@ -22,7 +21,7 @@ pub(crate) use replace::{
 /// file. The variants differ only in whether the temp file is flushed to the
 /// storage device before the rename.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WriteDurability {
+pub enum WriteDurability {
     /// `fsync` the temp file before renaming. Use for state a later run must
     /// trust: configuration, credentials, and terminal run results.
     Durable,
@@ -40,7 +39,7 @@ pub(crate) enum WriteDurability {
 /// a lock keeps it out. The file there gets its folder's access control list,
 /// not the replaced file's, and the write fails, keeping the old file, while a
 /// program has that open without sharing its deletion.
-pub(crate) fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+pub fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_bytes_atomically_with_durability(path, contents, WriteDurability::Durable)
 }
 
@@ -48,7 +47,7 @@ pub(crate) fn write_bytes_atomically(path: &Path, contents: &[u8]) -> std::io::R
 ///
 /// See [`WriteDurability`]; the rename-based atomicity readers rely on is the
 /// same either way.
-pub(crate) fn write_bytes_atomically_with_durability(
+pub fn write_bytes_atomically_with_durability(
     path: &Path,
     contents: &[u8],
     durability: WriteDurability,
@@ -61,7 +60,7 @@ pub(crate) fn write_bytes_atomically_with_durability(
 
 /// The file a write to `path` reaches: its own path, or where the link there
 /// leads through every link, also when nothing is there yet.
-pub(crate) fn link_destination(path: &Path) -> PathBuf {
+pub fn link_destination(path: &Path) -> PathBuf {
     /// As many links as Linux follows; a longer chain is a loop.
     const MAX_LINKS: usize = 40;
     if let Ok(target) = path.canonicalize() {
@@ -79,7 +78,7 @@ pub(crate) fn link_destination(path: &Path) -> PathBuf {
 
 /// Fails when the permissions of the file at `path` refuse a write, which
 /// replacing it through its writable folder would get around.
-pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
+pub fn ensure_writable(path: &Path) -> std::io::Result<()> {
     if fs::metadata(path)?.permissions().readonly() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -91,7 +90,7 @@ pub(crate) fn ensure_writable(path: &Path) -> std::io::Result<()> {
 }
 
 /// Who may use a [`StagedFile`], and so the file it becomes.
-pub(crate) enum StagedAccess<'a> {
+pub enum StagedAccess<'a> {
     /// Its user alone.
     Private,
     /// Whom the umask lets, as for any file a program makes.
@@ -113,10 +112,10 @@ pub(crate) enum StagedAccess<'a> {
 /// A file's whole new contents in a temp file in the same folder, which a
 /// rename then makes the file, so a reader never sees half of them. Dropped
 /// before that, it removes the temp file.
-pub(crate) struct StagedFile(tempfile::TempPath);
+pub struct StagedFile(tempfile::TempPath);
 
 impl StagedFile {
-    pub(crate) fn beside(
+    pub fn beside(
         path: &Path,
         contents: &[u8],
         access: StagedAccess<'_>,
@@ -149,7 +148,7 @@ impl StagedFile {
         Ok(staged)
     }
 
-    pub(crate) fn metadata(&self) -> std::io::Result<fs::Metadata> {
+    pub fn metadata(&self) -> std::io::Result<fs::Metadata> {
         fs::metadata(&self.0)
     }
 
@@ -161,25 +160,25 @@ impl StagedFile {
     /// Makes it the file at `path`, in place of any there, whose access
     /// control list it keeps on Windows. Reading `path` can fail there
     /// meanwhile.
-    pub(crate) fn replace(self, path: &Path) -> std::io::Result<()> {
+    pub fn replace(self, path: &Path) -> std::io::Result<()> {
         replace_file(&self.0, path)
     }
 
     /// Makes it the file at `path`, in place of any there, which every reader
     /// finds whole: [`Self::replace`] refuses readers for a moment on Windows,
     /// and for another leaves nothing at `path`.
-    pub(crate) fn rename_over(self, path: &Path) -> std::io::Result<()> {
+    pub fn rename_over(self, path: &Path) -> std::io::Result<()> {
         fs::rename(&self.0, path)
     }
 
     /// Makes it the file at `path`, failing with `AlreadyExists` when
     /// anything is there.
-    pub(crate) fn create(self, path: &Path) -> std::io::Result<()> {
+    pub fn create(self, path: &Path) -> std::io::Result<()> {
         self.0.persist_noclobber(path).map_err(|error| error.error)
     }
 }
 
-pub(super) fn write_atomically(path: &Path, contents: &str) -> anyhow::Result<()> {
+pub fn write_atomically(path: &Path, contents: &str) -> anyhow::Result<()> {
     write_bytes_atomically(path, contents.as_bytes()).map_err(Into::into)
 }
 
@@ -198,7 +197,7 @@ const STAGED_SUFFIX: &str = ".tmp";
 /// Whether `path` is named as a [`StagedFile`] is: a write under way, or
 /// what one left behind when its process was killed. Only a folder's sole
 /// writer can tell which.
-pub(crate) fn is_staged(path: &Path) -> bool {
+pub fn is_staged(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| {
             name.to_str()?
@@ -304,5 +303,4 @@ fn set_private_file_permissions(_file: &File) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "config_writer_tests.rs"]
 mod tests;

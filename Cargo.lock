@@ -5126,6 +5126,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rho-atomic-file"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "pretty_assertions",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rho-browser"
 version = "0.8.0"
 dependencies = [
@@ -5193,6 +5207,7 @@ dependencies = [
  "reqwest",
  "rho-a2ui",
  "rho-agent-tools",
+ "rho-atomic-file",
  "rho-browser",
  "rho-git",
  "rho-protocol",

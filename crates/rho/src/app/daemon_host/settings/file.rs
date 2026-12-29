@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::{ConfigDocument, SaveError, SavedChange},
-    config_writer::edit_lock::{acquire_edit_lock, EditFileLock},
+    edit_lock::{acquire_edit_lock, EditFileLock},
     toml_text::TomlProblem,
 };
 

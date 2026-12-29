@@ -17,8 +17,8 @@ use rho_protocol::{ConfigRevision, ErrorCode, RpcError, MAX_LINE_BYTES};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::config_writer::{
-    self, remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
+use rho_atomic_file::{
+    remove_if_unchanged, replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
 /// The most bytes an answer's result may take: a message less what wraps
@@ -232,5 +232,5 @@ pub(super) fn ensure_removable(path: &Path) -> io::Result<()> {
     if path.is_symlink() {
         return Ok(());
     }
-    config_writer::ensure_writable(path)
+    rho_atomic_file::ensure_writable(path)
 }

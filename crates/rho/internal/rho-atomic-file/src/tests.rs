@@ -18,7 +18,7 @@ fn repeated_atomic_updates_replace_existing_contents() {
 // Covers: a file that replaces one with an access control list keeps the
 // list, whose mask the mode's group bits show: copied alone, they would let
 // the whole group read what only one user might.
-// Owner: config writer on Linux.
+// Owner: atomic file on Linux.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_replaced_file_keeps_its_access_control_list() {

@@ -31,10 +31,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::{
-    config::{permission_mode_in, FileMode},
-    config_writer::{replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement},
-};
+use crate::config::{permission_mode_in, FileMode};
+use rho_atomic_file::{replace_if_unchanged, ReplaceError, ReplacedAccess, Replacement};
 
 /// How long a file must stay the same. The longest a half-written file was
 /// measured to stay as it was, over saves by vim, nano, a shell, Node.js and
@@ -320,7 +318,7 @@ impl Look {
 
 /// The directory the file at `path` is in, past any links, or would be.
 fn directory(path: &Path) -> Option<PathBuf> {
-    let destination = crate::config_writer::link_destination(path);
+    let destination = rho_atomic_file::link_destination(path);
     parent(&destination).map(Path::to_owned)
 }
 

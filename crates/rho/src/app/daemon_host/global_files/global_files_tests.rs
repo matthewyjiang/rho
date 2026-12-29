@@ -10,10 +10,10 @@ use tempfile::TempDir;
 
 use super::{super::text_file::revision, *};
 use crate::{
-    config_writer::meanwhile::before_next,
     prompt::agents_md::{append_instruction, lock_instructions},
     prompt_templates::{self, PromptTemplates},
 };
+use rho_atomic_file::meanwhile::before_next;
 
 /// A temporary home, never the process's own.
 struct Home {
@@ -256,7 +256,7 @@ fn a_write_conflicts_with_another_rho_holding_the_lock() {
         drop(held);
     }
 
-    let held = crate::config_writer::edit_lock::acquire_edit_lock(&home.folder).unwrap();
+    let held = crate::edit_lock::acquire_edit_lock(&home.folder).unwrap();
     assert_eq!(
         home.edit("a.md", "a", "new"),
         Err(ErrorCode::ConfigConflict)

@@ -114,7 +114,7 @@ fn read(file: &Path) -> std::io::Result<PromptContext> {
 }
 
 fn write(file: &Path, context: &PromptContext) -> std::io::Result<()> {
-    crate::config_writer::write_bytes_atomically(file, &serde_json::to_vec(context)?)
+    rho_atomic_file::write_bytes_atomically(file, &serde_json::to_vec(context)?)
 }
 
 fn remove(file: &Path) -> std::io::Result<()> {

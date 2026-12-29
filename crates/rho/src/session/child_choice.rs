@@ -238,7 +238,7 @@ impl SavedChoice {
         crate::subagent::ensure_private_directory(dir)?;
         let write = |name: &str, bytes: &[u8]| {
             let path = dir.join(name);
-            crate::config_writer::write_bytes_atomically(&path, bytes)
+            rho_atomic_file::write_bytes_atomically(&path, bytes)
                 .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
         };
         let old = match Self::read_copy(dir) {

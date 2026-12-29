@@ -60,7 +60,7 @@ impl AgentCommands {
         self.named = commands;
         let written = serde_json::to_vec(&self.named)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::config_writer::write_bytes_atomically(&self.path, &bytes));
+            .and_then(|bytes| rho_atomic_file::write_bytes_atomically(&self.path, &bytes));
         if let Err(error) = written {
             tracing::warn!(path = %self.path.display(), %error, "could not keep the agent's commands");
         }

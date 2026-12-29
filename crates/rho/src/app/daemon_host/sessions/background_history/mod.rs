@@ -54,10 +54,10 @@ use crate::{
         lost_work::LostInbox,
         session_files::SessionFiles,
     },
-    config_writer::{write_bytes_atomically, WriteDurability},
     session::Session as StoredSession,
     subagent, subagent_storage,
 };
+use rho_atomic_file::{write_bytes_atomically, WriteDurability};
 
 /// The format of a record file. A change to [`Record`]'s shape that an
 /// older rho would misread bumps it.

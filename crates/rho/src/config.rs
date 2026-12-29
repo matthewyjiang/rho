@@ -628,7 +628,7 @@ impl Config {
     pub(crate) fn edit<T>(path: &Path, edit: impl FnOnce(&mut Config) -> T) -> anyhow::Result<T> {
         // Waits out a save under way before the lock, which refuses others.
         ConfigDocument::read(path)?;
-        let _lock = crate::config_writer::edit_lock::acquire_edit_lock(path)
+        let _lock = crate::edit_lock::acquire_edit_lock(path)
             .with_context(|| format!("could not save config file {}", path.display()))?;
         let mut doc = ConfigDocument::read(path)?;
         let (value, _) = apply_config_edit(&mut doc, edit).map_err(|error| match error {

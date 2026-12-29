@@ -19,11 +19,9 @@ use crate::config::{
     any_value, load_settings, unknown_keys, write_changes, AnySetting, Apply, ConfigDocument,
     ConfigError, IconMode, IntegerSpec, Setting, SettingMeta, StreamingMode,
 };
-use crate::config_writer::{
-    edit_lock::acquire_edit_lock, link_destination, replace_if_unchanged, ReplacedAccess,
-    Replacement,
-};
+use crate::edit_lock::acquire_edit_lock;
 use crate::keybindings::{EditingMode, Keybindings};
+use rho_atomic_file::{link_destination, replace_if_unchanged, ReplacedAccess, Replacement};
 
 /// Sent composer prompts kept by default.
 pub(crate) const DEFAULT_PROMPT_HISTORY_LIMIT: usize = 1000;

@@ -26,10 +26,8 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::{
-    app::mcp_server::{token_store::Accounts, tokens::TokenSet},
-    config_writer::{write_bytes_atomically_with_durability, WriteDurability},
-};
+use crate::app::mcp_server::{token_store::Accounts, tokens::TokenSet};
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 const FILE: &str = "token-uses.json";
 const LOCK: &str = "token-uses.lock";

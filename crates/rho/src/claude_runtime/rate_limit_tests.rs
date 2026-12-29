@@ -38,7 +38,7 @@ fn sample_info_window(status: &str, window: &str) -> RateLimitInfo {
 
 fn write_state_unlocked(path: &Path, observation: &RateLimitObservation) {
     let contents = serde_json::to_vec_pretty(observation).unwrap();
-    crate::config_writer::write_bytes_atomically(path, &contents).unwrap();
+    rho_atomic_file::write_bytes_atomically(path, &contents).unwrap();
 }
 
 fn store_observation(path: &Path, observation: RateLimitObservation) -> anyhow::Result<()> {

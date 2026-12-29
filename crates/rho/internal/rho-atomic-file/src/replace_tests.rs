@@ -3,7 +3,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 
 // Covers: a file someone else saved since it was read is never replaced.
-// Owner: config writer
+// Owner: atomic file
 #[test]
 fn only_a_file_that_still_holds_what_was_read_is_replaced() {
     struct Case {
@@ -83,7 +83,7 @@ fn only_a_file_that_still_holds_what_was_read_is_replaced() {
 // Covers: a file kept elsewhere behind a link, as in a dotfiles folder, is
 // changed there and the link stays; a replaced file is private, and one left
 // alone keeps its mode.
-// Owner: config writer
+// Owner: atomic file
 #[cfg(unix)]
 #[test]
 fn a_link_stays_and_only_a_replaced_file_becomes_private() {
@@ -124,7 +124,7 @@ fn a_link_stays_and_only_a_replaced_file_becomes_private() {
 
 // Covers: for a file that must not be a link, one that takes its place after the
 // writer looked is a change: it stays, and nothing is written behind it.
-// Owner: config writer
+// Owner: atomic file
 #[cfg(unix)]
 #[test]
 fn a_link_that_takes_a_files_place_is_not_followed() {
@@ -159,7 +159,7 @@ fn a_link_that_takes_a_files_place_is_not_followed() {
 
 // Covers: a link that takes the file's place just before the swap goes back,
 // also one that leads nowhere or to the same text.
-// Owner: config writer
+// Owner: atomic file
 #[cfg(unix)]
 #[test]
 fn a_link_saved_just_before_the_swap_goes_back() {
@@ -208,7 +208,7 @@ fn a_link_saved_just_before_the_swap_goes_back() {
 
 // Covers: when a linked file cannot be saved because of the folder it is in,
 // the error names that file, and the link stays.
-// Owner: config writer
+// Owner: atomic file
 #[cfg(unix)]
 #[test]
 fn an_error_names_the_file_behind_a_link() {
@@ -236,7 +236,7 @@ fn an_error_names_the_file_behind_a_link() {
 // lands meanwhile is the one that stays; a file system that cannot swap
 // still saves and still keeps a finished edit; and when an edit cannot be
 // put back, the error says where it is.
-// Owner: config writer
+// Owner: atomic file
 #[test]
 fn someone_elses_save_survives_every_step() {
     struct Case {
@@ -365,7 +365,7 @@ fn someone_elses_save_survives_every_step() {
 
 // Covers: saving works while another program has the file open, as a virus
 // scanner or an editor does, and an edit saved meanwhile goes back in place.
-// Owner: config writer, Windows only
+// Owner: atomic file, Windows only
 #[cfg(windows)]
 #[test]
 fn a_file_another_program_has_open_is_replaced() {
@@ -424,7 +424,7 @@ fn a_file_another_program_has_open_is_replaced() {
 // Covers: a file others may use, or run, stays so when it is replaced, and a
 // new one is as its owner asks; one its user made read-only is refused, which
 // replacing it through its folder would get around.
-// Owner: config writer
+// Owner: atomic file
 #[cfg(unix)]
 #[test]
 fn a_replaced_file_keeps_who_may_use_it() {
@@ -465,7 +465,7 @@ fn a_replaced_file_keeps_who_may_use_it() {
 
 // Covers: a file is removed only while it holds what was read; an edit saved
 // just before goes back, one saved meanwhile stays, and nothing else is left.
-// Owner: config writer
+// Owner: atomic file
 #[test]
 fn only_a_file_that_still_holds_what_was_read_is_removed() {
     struct Case {

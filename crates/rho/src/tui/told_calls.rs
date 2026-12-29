@@ -8,7 +8,7 @@ use rho_providers::file_lock::FileLock;
 use serde::{Deserialize, Serialize};
 
 use super::session_states::{asking, Call, Calling};
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The file, under the rho home.
 const FILE: &str = "tui/told-calls.json";

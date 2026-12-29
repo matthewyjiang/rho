@@ -7,7 +7,6 @@ use super::{
     super::{replace_if_unchanged, replace_with, ReplacedAccess, Replacement},
     *,
 };
-use crate::{hooks::HookCatalog, workspace::ProjectTrust};
 
 /// The access control list of the file at `path`, with whether it is
 /// protected from its folder's and which entries came from there.
@@ -20,53 +19,10 @@ fn files(path: &Path) -> usize {
     fs::read_dir(path.parent().unwrap()).unwrap().count()
 }
 
-// Covers: a session that starts while the hooks file is saved finds no hooks,
-// and so runs without the one that blocks a tool.
-// Owner: config writer on Windows
-#[test]
-fn hooks_are_there_while_their_file_is_saved() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("hooks.toml");
-    let texts = ["1s", "10s"].map(|timeout| {
-        format!(
-            "version = 1\n[[hook]]\nid = \"guard\"\non = \"before_tool_use\"\ntools = [\"bash\"]\ncommand = [\"git\"]\ntimeout = \"{timeout}\"\n"
-        )
-    });
-    fs::write(&path, &texts[0]).unwrap();
-    // A new file has neither attribute.
-    let marked = Command::new("attrib")
-        .args(["+h", "+i"])
-        .arg(&path)
-        .status();
-    assert!(marked.unwrap().success());
-
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(|| {
-            for save in 0..200 {
-                let (old, new) = (&texts[save % 2], &texts[(save + 1) % 2]);
-                let replaced = replace_if_unchanged(
-                    &path,
-                    Some(old.as_bytes()),
-                    new.as_bytes(),
-                    ReplacedAccess::KeptOrPrivate,
-                );
-                assert_eq!(replaced.unwrap(), Replacement::Done);
-            }
-        });
-        while !writer.is_finished() {
-            let hooks = HookCatalog::discover(Some(home.path()), None, ProjectTrust::Trusted);
-            assert_eq!(
-                (hooks.has_blocking_hooks(), hooks.problems()),
-                (true, &[][..])
-            );
-        }
-    });
-}
-
 // Covers: a replaced file is open to more people than before, for good or
 // while its new text waits beside it, or follows its folder's list when it
 // did not.
-// Owner: config writer on Windows
+// Owner: atomic file on Windows
 #[test]
 fn a_replaced_file_keeps_its_access_control_list() {
     // `S-1-1-0` is everyone.
@@ -106,7 +62,7 @@ fn a_replaced_file_keeps_its_access_control_list() {
 }
 
 // Covers: replacing a file discards metadata held in a named stream.
-// Owner: config writer on Windows
+// Owner: atomic file on Windows
 #[test]
 fn a_save_preserves_named_streams() {
     let folder = tempfile::tempdir().unwrap();
@@ -122,7 +78,7 @@ fn a_save_preserves_named_streams() {
 }
 
 // Covers: a save fails where the file system makes no second name, as FAT.
-// Owner: config writer on Windows
+// Owner: atomic file on Windows
 #[test]
 fn a_file_that_cannot_be_linked_is_still_replaced() {
     let folder = tempfile::tempdir().unwrap();
@@ -141,7 +97,7 @@ fn a_file_that_cannot_be_linked_is_still_replaced() {
 
 // Covers: text a program writes into the file it has open, while rho puts a
 // new one there, is lost silently.
-// Owner: config writer on Windows
+// Owner: atomic file on Windows
 #[test]
 fn text_written_into_the_open_file_during_the_swap_goes_back() {
     let folder = tempfile::tempdir().unwrap();
@@ -173,7 +129,7 @@ fn text_written_into_the_open_file_during_the_swap_goes_back() {
 
 // Covers: a save Windows refuses leaves the old file cut or gone, or a second
 // name of it behind.
-// Owner: config writer on Windows
+// Owner: atomic file on Windows
 #[test]
 fn a_refused_save_leaves_only_the_old_file() {
     for (name, code) in [("read-only", 5), ("open without shared deletion", 32)] {

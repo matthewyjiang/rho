@@ -92,7 +92,7 @@ pub(super) use copy as copy_where_possible;
 /// which of them came from its folder, and whether it takes its folder's.
 #[cfg(windows)]
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct AccessList(
+pub struct AccessList(
     /// A security descriptor with nothing but the list, aligned as one.
     Vec<usize>,
 );
@@ -215,7 +215,7 @@ pub(super) mod acl {
 
     /// The list of `file`; `None` when it has none or its filesystem keeps
     /// none.
-    pub(in crate::config_writer) fn get(file: &File) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn get(file: &File) -> io::Result<Option<Vec<u8>>> {
         // SAFETY: a size of 0 asks for the length and writes nothing.
         let length =
             unsafe { libc::fgetxattr(file.as_raw_fd(), NAME.as_ptr(), ptr::null_mut(), 0) };
@@ -241,7 +241,7 @@ pub(super) mod acl {
         Ok(Some(list))
     }
 
-    pub(in crate::config_writer) fn set(file: &File, list: &[u8]) -> io::Result<()> {
+    pub(crate) fn set(file: &File, list: &[u8]) -> io::Result<()> {
         // SAFETY: `list` is readable for its length.
         let set = unsafe {
             libc::fsetxattr(

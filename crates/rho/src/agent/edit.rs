@@ -6,8 +6,8 @@
 
 use std::{fs, io, path::Path, str::FromStr};
 
-use crate::config_writer::{
-    edit_lock::{acquire_edit_lock, EditFileLock},
+use crate::edit_lock::{acquire_edit_lock, EditFileLock};
+use rho_atomic_file::{
     remove_if_unchanged, replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 

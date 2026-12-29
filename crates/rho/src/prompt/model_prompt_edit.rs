@@ -11,10 +11,8 @@ use serde::Serialize;
 use tempfile::{NamedTempFile, TempDir};
 
 use super::model_prompts::{self, ModelPromptCatalog, ModelPromptMode, NamedModel};
-use crate::config_writer::{
-    edit_lock::{acquire_lock_file, EditFileLock},
-    ensure_writable, replace_if_unchanged, ReplacedAccess, Replacement,
-};
+use crate::edit_lock::{acquire_lock_file, EditFileLock};
+use rho_atomic_file::{ensure_writable, replace_if_unchanged, ReplacedAccess, Replacement};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EditOutcome {
