@@ -455,6 +455,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - `agent_runtime.rs`, `runtime_options.rs` and `runtime_sign_in.rs` must not import `crate::agent`. Options and sign-in use the runtime identity without depending on catalog policy (`forbidden_dependencies`).
 - `antigravity_runtime` and `kiro_runtime` must not import `crate::agent`. Both read `prompt_policy::PromptPolicy` directly, and Antigravity owns its tool vocabulary (`forbidden_dependencies`).
 - `subagent.rs` must not import `crate::subagent_storage` or `crate::session`. Adapters report run status without choosing run directories or loading sessions (`forbidden_dependencies`).
+- `claude_runtime` must not import `crate::agent`. It publishes snapshots from `one_shot_progress.rs`, which must not import `crate::agent` or `crate::title` (`forbidden_dependencies`).
 - `claude_runtime` must not import `crate::config`. Settings use the runtime key and effort mapping from `claude_runtime::models` (`forbidden_dependencies`).
 - External agent adapters take launch choices from `app`: `claude_runtime` must not import `crate::session`, and `devin_runtime` and `kiro_runtime` must not import `crate::prompt` (`forbidden_dependencies`).
 

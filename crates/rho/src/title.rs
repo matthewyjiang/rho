@@ -9,6 +9,7 @@ use rho_sdk::{model::ContentBlock, UserInput};
 use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
 use crate::app::prompt_content::text_of;
 use crate::config::{AuthOrigin, Config, InternalAgentModelConfig, ModelRequired};
+use crate::one_shot_progress::OneShotPhase;
 
 pub(crate) const SESSION_TITLE_PROMPT: &str = "You name chat sessions and delegated tasks. \
     The user message contains JSON-quoted source material to summarize, sometimes with images \
@@ -317,6 +318,15 @@ pub(crate) fn shorten(line: String) -> String {
 /// activity line, the agent rail, `/attach` and the advisor's card alike.
 pub(crate) const THINKING: &str = "thinking";
 pub(crate) const WRITING: &str = "writing";
+
+pub(crate) const fn one_shot_label(phase: OneShotPhase) -> &'static str {
+    match phase {
+        OneShotPhase::WaitingForProvider => "waiting for provider",
+        OneShotPhase::Thinking => THINKING,
+        OneShotPhase::Responding => WRITING,
+        OneShotPhase::RetryingProvider => "retrying provider",
+    }
+}
 
 /// Short label for a run's saved activity, shared by the agent rail, the
 /// attach picker and the attach view.
