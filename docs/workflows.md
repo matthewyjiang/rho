@@ -251,8 +251,11 @@ code follows the run's saved
 
 The last line of text output says how the run ended, such as `workflow failed`.
 With `--output jsonl`, the last event is `completed` and its `outcome` field
-holds the outcome. Errors go to stderr. Resuming a run that already ended
-prints no events, and its exit code follows the same table.
+holds the outcome. Errors go to stderr.
+
+Resuming a run that already ended in `success`, `failure`, `denial`, or
+`blocked` runs nothing and prints no events; the exit code is that outcome's. A
+cancelled run continues instead, and exits by its new outcome.
 
 ### Status
 
