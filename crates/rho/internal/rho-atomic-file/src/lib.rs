@@ -10,8 +10,8 @@ mod replace;
 #[cfg(feature = "test-support")]
 pub use replace::meanwhile;
 pub use replace::{
-    move_to_free_path, remove_if_unchanged, replace_if_unchanged, replace_regular_if_unchanged,
-    ReplaceError, ReplacedAccess, Replacement,
+    move_to_free_path, read_replaceable, remove_if_unchanged, replace_if_unchanged,
+    replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
 /// How hard an atomic write works to survive a power loss.

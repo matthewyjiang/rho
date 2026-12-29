@@ -22,6 +22,11 @@ use super::{
     super::access::AccessList, discard, move_to_free_path, unique_temp_path, ReplaceError,
 };
 
+/// How often a read is tried again while it is refused, and after how long. A
+/// file the user may not read is refused every time.
+const REFUSED_READS: u32 = 20;
+const REFUSED_READ_WAIT: Duration = Duration::from_millis(1);
+
 pub(super) fn access_list(path: &Path) -> io::Result<AccessList> {
     AccessList::of(&open_to_describe(path, READ_CONTROL)?)
 }
@@ -87,6 +92,7 @@ pub(super) fn displace_if_unchanged(
 ///
 /// A reader finds the old file or the new one, never none, unless the file
 /// or its file system requires `ReplaceFileW`, which can leave a brief gap.
+/// Opening it can be refused for an instant ([`read_past_refusals`]).
 pub(super) fn displace(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
     displace_by(|from, to| fs::hard_link(from, to), new, path)
 }
@@ -158,6 +164,19 @@ fn rename_over(
             _ => error,
         })?;
     Ok(old)
+}
+
+/// What `read` returns once it is not refused, or its refusal when that lasts.
+pub(super) fn read_past_refusals(read: impl Fn() -> io::Result<String>) -> io::Result<String> {
+    for _ in 0..REFUSED_READS {
+        match read() {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(REFUSED_READ_WAIT);
+            }
+            done => return done,
+        }
+    }
+    read()
 }
 
 /// Only `ReplaceFileW` carries named streams over. Leave it any list that
