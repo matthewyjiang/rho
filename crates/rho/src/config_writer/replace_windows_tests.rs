@@ -27,7 +27,10 @@ fn files(path: &Path) -> usize {
 fn hooks_are_there_while_their_file_is_saved() {
     let mut passed = true;
     let mut failed_catalog = None;
-    for method in [Method::Standard, Method::Posix] {
+    for _ in 0..20 {
+        passed &= trial(Method::Standard, Mode::Transient, &mut failed_catalog).valid;
+    }
+    for method in [Method::Standard, Method::Posix, Method::NamedStream] {
         passed &= trial(method, Mode::Control, &mut failed_catalog).valid;
         let mut exposed = 0;
         let mut losses = 0;
@@ -58,6 +61,7 @@ fn hooks_are_there_while_their_file_is_saved() {
 enum Method {
     Standard,
     Posix,
+    NamedStream,
 }
 
 pub(super) fn rename(new: &Path, path: &Path) -> io::Result<()> {
@@ -68,7 +72,7 @@ pub(super) fn rename(new: &Path, path: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{
         FileRenameInfoEx, SetFileInformationByHandle, DELETE, FILE_RENAME_INFO,
     };
-    if METHOD.get() == Method::Standard {
+    if METHOD.get() != Method::Posix {
         stage("rename");
         return fs::rename(new, path);
     }
@@ -110,6 +114,7 @@ use std::{cell::RefCell, collections::BTreeMap, sync::mpsc, time::Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
+    Transient,
     Control,
     Single,
     Stress,
@@ -125,13 +130,13 @@ struct Swap {
 thread_local! {
     static METHOD: Cell<Method> = const { Cell::new(Method::Standard) };
     static SWAP: RefCell<Swap> = RefCell::default();
-    static READY: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
+    static READY: RefCell<Option<mpsc::Sender<Instant>>> = const { RefCell::new(None) };
 }
 
 pub(super) fn stage(name: &'static str) {
     if name == "rename" || name == "ReplaceFileW" {
         if let Some(ready) = READY.take() {
-            ready.send(()).unwrap();
+            ready.send(Instant::now()).unwrap();
         }
     }
     SWAP.with_borrow_mut(|swap| {
@@ -183,6 +188,10 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
         )
     });
     fs::write(&path, &texts[0]).unwrap();
+    let stream = home.path().join("hooks.toml:origin");
+    if method == Method::NamedStream {
+        fs::write(&stream, "source").unwrap();
+    }
     // A new file has neither attribute.
     let marked = Command::new("attrib")
         .args(["+h", "+i"])
@@ -228,13 +237,11 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
         let blocking = hooks.has_blocking_hooks();
         let problems = hooks.problems().len();
         let valid = loaded && blocking && problems == 0 && matches!(state.as_str(), "1s" | "10s");
-        *reads
-            .entry(format!(
-                "{state} loaded={loaded} blocking={blocking} problems={problems}"
-            ))
-            .or_insert(0usize) += 1;
+        let detail = format!("{state} loaded={loaded} blocking={blocking} problems={problems}");
+        let failure = (!valid).then(|| detail.clone());
+        *reads.entry(detail).or_insert(0usize) += 1;
         failures += usize::from(!valid);
-        observations.push((start, end, valid));
+        observations.push((start, end, valid, failure));
         if (!blocking || problems != 0) && failed_catalog.is_none() {
             *failed_catalog = Some(hooks);
         }
@@ -242,6 +249,17 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
     if mode == Mode::Control {
         discover();
     }
+    let held = (mode == Mode::Transient).then(|| {
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+        (file, Instant::now())
+    });
+    const TRANSIENT_LIMIT: usize = 8192;
+    let mut recovered = true;
+    let mut expected_result = true;
     let mut saves = Vec::new();
     let count = if mode == Mode::Stress { 200 } else { 1 };
     let (ready, wait) = mpsc::channel();
@@ -249,7 +267,7 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
         std::thread::scope(|scope| {
             let writer = scope.spawn(|| {
                 METHOD.set(method);
-                if mode == Mode::Single {
+                if matches!(mode, Mode::Single | Mode::Transient) {
                     READY.replace(Some(ready));
                 }
                 for save in 0..count {
@@ -267,6 +285,17 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
                         SWAP.take(),
                         matches!(&replaced, Ok(Replacement::Done)),
                     ));
+                    if mode == Mode::Transient {
+                        if let Err(ReplaceError::Io(error)) = &replaced {
+                            report(&format!(
+                                "Transient refused {:?} {:?}",
+                                error.kind(),
+                                error.raw_os_error()
+                            ));
+                            expected_result = matches!(error.raw_os_error(), Some(5 | 32));
+                            continue;
+                        }
+                    }
                     assert_eq!(replaced.unwrap(), Replacement::Done);
                 }
             });
@@ -279,6 +308,34 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
                     wait.recv().unwrap();
                     discover();
                 }
+                Mode::Transient => {
+                    let (file, acquired) = held.unwrap();
+                    let target = &path;
+                    let holder = scope.spawn(move || {
+                        let signal = wait.recv().unwrap();
+                        // timing-ok: model a 3 ms competing open from the swap signal; measure actual release.
+                        std::thread::sleep(
+                            std::time::Duration::from_millis(3).saturating_sub(signal.elapsed()),
+                        );
+                        drop(file);
+                        let released = Instant::now();
+                        let probe = OpenOptions::new()
+                            .access_mode(windows_sys::Win32::Storage::FileSystem::DELETE)
+                            .open(target);
+                        let checked = Instant::now();
+                        (signal, released, checked, probe.map(drop))
+                    });
+                    // One short hold should need fewer reads than the previous 200-save run.
+                    for _ in 0..TRANSIENT_LIMIT {
+                        if writer.is_finished() && holder.is_finished() {
+                            break;
+                        }
+                        discover();
+                    }
+                    let (signal, released, checked, probe) = holder.join().unwrap();
+                    report(&format!("Transient acquired={acquired:?} signal={signal:?} released={released:?} delete_access_checked={checked:?} result={probe:?}"));
+                    recovered = probe.is_ok();
+                }
                 Mode::Stress => {
                     while !writer.is_finished() {
                         discover();
@@ -287,6 +344,14 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
             }
         });
     }));
+    if mode == Mode::Transient {
+        for (start, end, swap, done) in &saves {
+            report(&format!(
+                "Transient save={start:?}..{end:?} done={done} calls={:?}",
+                swap.calls
+            ));
+        }
+    }
     let mut branches = BTreeMap::new();
     for (_, _, swap, _) in &saves {
         *branches
@@ -297,7 +362,8 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
     let mut exposed_saves = std::collections::BTreeSet::new();
     let mut affected_saves = std::collections::BTreeSet::new();
     let mut overlaps = BTreeMap::new();
-    for (start, end, valid) in &observations {
+    let mut samples = 0;
+    for (start, end, valid, failure) in &observations {
         let mut during = false;
         for (index, (before, after, swap, _)) in saves.iter().enumerate() {
             if start >= after || end <= before {
@@ -305,9 +371,13 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
             }
             during = true;
             exposed_saves.insert(index + 1);
-            if !valid && affected_saves.insert(index + 1) {
+            if !valid {
+                affected_saves.insert(index + 1);
+            }
+            if !valid && samples < 3 {
+                samples += 1;
                 report(&format!(
-                    "{method:?} {mode:?} failed read {start:?}..{end:?} overlaps save {} {:?} {:?}",
+                    "{method:?} {mode:?} failed read {failure:?} {start:?}..{end:?} overlaps save {} {:?} {:?}",
                     index + 1,
                     swap.fallback,
                     swap.calls
@@ -319,18 +389,38 @@ fn trial(method: Method, mode: Mode, failed_catalog: &mut Option<HookCatalog>) -
                 }
             }
         }
+        if !valid && !during && samples < 3 {
+            samples += 1;
+            report(&format!(
+                "{method:?} {mode:?} failed read {failure:?} {start:?}..{end:?} outside saves"
+            ));
+        }
         concurrent += usize::from(during);
+    }
+    if mode == Mode::Transient && observations.len() == TRANSIENT_LIMIT {
+        report(&format!("Transient read cap reached: {TRANSIENT_LIMIT}"));
     }
     let done = saves.iter().filter(|s| s.3).count();
     let exposed = exposed_saves.len();
-    report(&format!("{method:?} {mode:?} exposed_saves={exposed} saves_overlapping_failed_reads={affected_saves:?} attempts={} done={done} branches={branches:?} observations={} concurrent={concurrent} failures={failures} reads={reads:?} call_overlaps_by_valid={overlaps:?}", saves.len(), observations.len()));
+    let affected = affected_saves.len();
+    report(&format!("{method:?} {mode:?} exposed_saves={exposed} saves_overlapping_failed_reads={affected} attempts={} done={done} branches={branches:?} observations={} concurrent={concurrent} failures={failures} reads={reads:?} call_overlaps_by_valid={overlaps:?}", saves.len(), observations.len()));
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
     assert_eq!(original, list(&path));
+    assert_eq!(fs::read_to_string(&path).unwrap(), texts[done % 2]);
+    if mode == Mode::Transient {
+        assert_eq!(files(&path), 1);
+    }
+    if method == Method::NamedStream {
+        assert_eq!(fs::read_to_string(&stream).unwrap(), "source");
+        assert!(saves.iter().all(|(_, _, swap, _)| swap.stage == "replaced"));
+    }
     Trial {
         call_overlap: !overlaps.is_empty(),
-        valid: failures == 0
+        valid: recovered
+            && expected_result
+            && failures == 0
             && !observations.is_empty()
             && (mode != Mode::Control || reads.len() == 2),
     }
