@@ -20,8 +20,7 @@ use crate::{
         subagent_host_input::SubagentHostInputBridge,
         subagent_pool::{StartedWorkflow, SubagentPool, WorkflowEnd},
         workflow_runtime::{
-            CommandHostFactory, RecoveryDecision, RuntimeError, RuntimeSecurity,
-            WorkflowAgentExecutor, WorkflowCommandExecutor, WorkflowNodeExecutor, WorkflowRunner,
+            RecoveryDecision, RuntimeError, RuntimeSecurity, WorkflowNodeExecutor, WorkflowRunner,
         },
     },
     cli::WorkflowRunFormat,
@@ -33,6 +32,15 @@ use crate::{
     workflow::{ResolvedNode, RunId, StoredRun, WorkflowOutcome},
 };
 
+#[path = "agent.rs"]
+mod agent;
+#[path = "command.rs"]
+mod command;
+
+use self::{
+    agent::WorkflowAgentExecutor,
+    command::{CommandHostFactory, WorkflowCommandExecutor},
+};
 use super::{
     runtime_present::{drive_with_stream, ForegroundEnd, RuntimePresentation},
     runtime_tui::RunnerTuiAdapter,
@@ -573,7 +581,6 @@ impl WorkflowRuntime {
         let security = RuntimeSecurity {
             project_trusted: environment.project_trust().agents.is_trusted(),
             project_plugins_trusted: environment.project_trust().plugins.is_trusted(),
-            permission_mode,
         };
         let mut runner = WorkflowRunner::new(
             crate::paths::rho_dir()?,

@@ -3,13 +3,13 @@ use crate::workflow::*;
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc,
     },
 };
 
 #[derive(Default)]
-pub(super) struct SuccessfulExecutor;
+pub(in crate::app) struct SuccessfulExecutor;
 impl<I: Send + 'static> WorkflowNodeExecutor<I> for SuccessfulExecutor {
     fn execute<'a>(&'a self, _request: NodeExecutionRequest<I>) -> WorkflowExecutionFuture<'a> {
         Box::pin(async { Ok(NodeExecutionResult::terminal(NodeTerminalState::Success)) })
@@ -36,17 +36,6 @@ impl<I: Send + 'static> WorkflowNodeExecutor<I> for CancellationExecutor {
                 NodeTerminalState::Cancellation,
             ))
         })
-    }
-}
-pub(super) struct NeverCompletingAgentExecutor {
-    pub(super) cancelled: AtomicBool,
-}
-impl super::agent::AgentCleanupHandle for NeverCompletingAgentExecutor {
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-    }
-    fn wait(&mut self) -> super::agent::AgentCleanupFuture<'_> {
-        Box::pin(std::future::pending())
     }
 }
 pub(super) struct UncertainCleanupExecutor {
@@ -101,24 +90,7 @@ impl<I: Send + 'static> WorkflowNodeExecutor<I> for TimeoutCleanupExecutor {
         })
     }
 }
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-pub(super) struct AllowCommandHosts;
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-impl CommandHostFactory for AllowCommandHosts {
-    fn create(
-        &self,
-        tool: crate::tools::process::WorkflowCommandTool,
-        labels: rho_sdk::hooks::HookHostLabels,
-    ) -> Result<rho_sdk::ToolHost, RuntimeError> {
-        rho_sdk::ToolHost::builder()
-            .tool(tool)
-            .workspace_policy(crate::app::policy::AppPolicy::Allow)
-            .hook_host_labels(labels)
-            .build()
-            .map_err(|error| RuntimeError::Executor(error.to_string()))
-    }
-}
-pub(super) fn node_id(value: &str) -> NodeId {
+pub(in crate::app) fn node_id(value: &str) -> NodeId {
     NodeId::new(value).unwrap()
 }
 pub(super) fn task_id(value: &str) -> TaskInstanceId {
@@ -127,13 +99,13 @@ pub(super) fn task_id(value: &str) -> TaskInstanceId {
 pub(super) fn terminal(run: &StoredRun, node: &str) -> Option<NodeTerminalState> {
     run.state.state.task(&task_id(node)).unwrap().terminal()
 }
-pub(super) fn completion<'a>(run: &'a StoredRun, node: &str) -> &'a NodeCompletion {
+pub(in crate::app) fn completion<'a>(run: &'a StoredRun, node: &str) -> &'a NodeCompletion {
     run.state.state.completion(&task_id(node)).unwrap()
 }
 pub(super) fn root_output<'a>(run: &'a StoredRun, node: &str) -> &'a WorkflowValue {
     &run.state.state.root_scope().outputs[&node_id(node)]
 }
-pub(super) fn test_workflow() -> FrozenWorkflow {
+pub(in crate::app) fn test_workflow() -> FrozenWorkflow {
     let node = Node {
         id: node_id("inspect"),
         display_name: "inspect".into(),
@@ -251,51 +223,10 @@ pub(super) fn cancellation_workflow() -> FrozenWorkflow {
     workflow.program_digest = program_digest(&workflow).unwrap();
     workflow
 }
-// Frozen handle-based command launch is Linux/Android-only.
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-pub(super) fn command_workflow(
-    workspace: &std::path::Path,
-    ready: &std::path::Path,
-    marker: &std::path::Path,
-) -> FrozenWorkflow {
-    let mut workflow = test_workflow();
-    let executable = std::path::Path::new("/bin/sh").canonicalize().unwrap();
-    let cwd = workspace.canonicalize().unwrap();
-    let quote = |path: &std::path::Path| shell_words::quote(&path.to_string_lossy()).into_owned();
-    // Park on sleep until cancellation; regular-file readiness avoids blocking FIFO opens.
-    let script = format!("if test -f {marker}; then printf resumed; printf done >&2; exit 0; fi; : > {marker}; printf first; printf err >&2; : > {ready}; exec sleep 1000", marker = quote(marker), ready = quote(ready));
-    let node = workflow
-        .program
-        .root
-        .nodes
-        .get_mut(&node_id("inspect"))
-        .unwrap();
-    node.execution = NodeExecution::Command(CommandNode::Shell {
-        executable: executable.to_string_lossy().into_owned(),
-        arguments: vec!["-c".into()],
-        command: script,
-        cwd: ".".into(),
-        output: None,
-    });
-    node.max_output_bytes = 4;
-    workflow.resolved_nodes.insert(
-        node_id("inspect"),
-        ResolvedNode::Command(Box::new(ResolvedCommand {
-            executable: executable.to_string_lossy().into_owned(),
-            executable_identity: freeze_executable_identity(&executable, |_| None).unwrap(),
-            exact_path: true,
-            cwd: cwd.to_string_lossy().into_owned(),
-            cwd_identity: freeze_directory_identity(&cwd).unwrap(),
-            environment_policy: "empty".into(),
-        })),
-    );
-    workflow.program_digest = program_digest(&workflow).unwrap();
-    workflow
-}
 pub(super) fn create_run(home: &std::path::Path, workspace: &std::path::Path) -> StoredRun {
     create_run_with_workflow(home, workspace, test_workflow())
 }
-pub(super) fn create_run_with_workflow(
+pub(in crate::app) fn create_run_with_workflow(
     home: &std::path::Path,
     workspace: &std::path::Path,
     graph: FrozenWorkflow,
@@ -337,7 +268,6 @@ pub(super) fn runner<
         RuntimeSecurity {
             project_trusted: true,
             project_plugins_trusted: true,
-            permission_mode: crate::permission::PermissionMode::Auto,
         },
         executor.clone(),
         executor,
@@ -390,7 +320,7 @@ pub(super) fn assert_replay(home: &std::path::Path, run: &StoredRun) {
 // Receipt: Ubuntu lib tests ~14s; Windows suite hit 5s (~204s suite total).
 // A generous failure tripwire around event-driven completion, never synchronization.
 const WORKER_COMPLETION_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
-pub(super) async fn within_budget<T>(
+pub(in crate::app) async fn within_budget<T>(
     label: &str,
     future: impl std::future::Future<Output = T>,
 ) -> T {
@@ -401,7 +331,7 @@ pub(super) async fn within_budget<T>(
         })
 }
 /// Abort on timeout so detached tasks cannot retain run/checkout locks after failure.
-pub(super) async fn join_within_budget<T: 'static>(
+pub(in crate::app) async fn join_within_budget<T: 'static>(
     label: &str,
     mut handle: tokio::task::JoinHandle<T>,
 ) -> T {

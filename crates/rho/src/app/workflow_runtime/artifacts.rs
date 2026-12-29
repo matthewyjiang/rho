@@ -23,7 +23,7 @@ pub(super) fn ensure_private_directory(path: &Path) -> Result<(), RuntimeError> 
     Ok(())
 }
 
-pub(super) fn write_artifact(
+pub(in crate::app) fn write_artifact(
     run_directory: &Path,
     path: &Path,
     bytes: &[u8],
@@ -38,7 +38,7 @@ pub(super) fn write_artifact(
     )
 }
 
-pub(super) fn write_artifact_with_observation(
+pub(in crate::app) fn write_artifact_with_observation(
     run_directory: &Path,
     path: &Path,
     bytes: &[u8],
@@ -63,7 +63,7 @@ pub(super) fn write_artifact_with_observation(
     })
 }
 
-pub(super) fn write_json(
+pub(in crate::app) fn write_json(
     run_directory: &Path,
     path: &Path,
     value: &impl serde::Serialize,
