@@ -4,9 +4,10 @@ use std::sync::{
 };
 
 use pretty_assertions::assert_eq;
+use rho_protocol::display::NotificationAnswer;
 use serde_json::json;
 
-use super::{Answer, Asked, Form, SelfQuestions};
+use super::{Answer, Asked, Form, FormAnswers, SelfQuestions};
 use crate::app::{boundary_sources::BoundarySource, peer_sessions::Receipt};
 
 fn answer(title: &str) -> Answer {
@@ -150,4 +151,28 @@ fn answers_put_back_go_ahead_of_newer_ones() {
 
     let taken: Vec<_> = inbox.take().answers().cloned().collect();
     assert_eq!(taken, [answer("first"), answer("second")]);
+}
+
+// Covers: a question or a reply that holds Markdown is shown on the answer's
+// card with the characters as written, also where a line of it would start a
+// heading, and not as formatting without them.
+// Owner: the answer's card.
+#[test]
+fn an_answers_card_shows_markdown_as_it_was_written() {
+    let answer = Answer {
+        title: "Pick".into(),
+        content: String::new(),
+        given: FormAnswers {
+            answers: vec![NotificationAnswer::new(
+                Some("Which *main* color?".into()),
+                "*teal*\n# or so",
+            )],
+            resolution: None,
+        },
+    };
+
+    assert_eq!(
+        answer.row().card.body,
+        "Which \\*main\\* color? → \\*teal\\*\n\\# or so"
+    );
 }
