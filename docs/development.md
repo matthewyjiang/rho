@@ -459,6 +459,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - Adapters use `PermissionMode` and its capability table from `permission.rs`. Keep workspace paths, Git checks, worktree trust and session approvals in `permission_policy.rs` (`forbidden_dependencies`).
 - Host tools use `cli_runtime::process_tree` for child supervision and `acp_runtime::elicitation_form` for form translation. Neither runtime imports `tools` (`forbidden_dependencies`).
 - `claude_runtime` must not import `crate::agent`. It publishes snapshots from `one_shot_progress.rs`, which must not import `crate::agent` or `crate::title` (`forbidden_dependencies`).
+- `antigravity_runtime` and `claude_runtime` must not import `crate::usage_limits`. The host collector owns `/limits` reads and controls access to the machine PATH (`forbidden_dependencies`).
 - `claude_runtime` must not import `crate::config`. Settings use the runtime key and effort mapping from `claude_runtime::models` (`forbidden_dependencies`).
 - External agent adapters take launch choices from `app`: `claude_runtime` must not import `crate::session`, and `devin_runtime` and `kiro_runtime` must not import `crate::prompt` (`forbidden_dependencies`).
 
