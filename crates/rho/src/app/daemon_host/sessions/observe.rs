@@ -23,6 +23,7 @@ use super::{
     unloaded::Unloaded,
     ResumeFrom, Sessions,
 };
+use crate::app::pull_requests::unix_ms;
 
 impl Sessions {
     /// Subscribes a client to a session's events without loading it: a
@@ -34,6 +35,7 @@ impl Sessions {
     ) -> Result<(SessionAttachAnswer, Subscription), RpcError> {
         self.refuse_when_stopping()?;
         let id = parse_session(&query.params.session)?;
+        self.pull_request_service().opened(&id, unix_ms());
         let after = query.params.after.as_ref();
         let from = ResumeFrom {
             after,

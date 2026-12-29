@@ -29,7 +29,7 @@ use rho_sdk::SessionId;
 
 use super::{
     checkout::{Checkout, Worktree},
-    due::{self, Due},
+    due::{self, Due, Reading},
     gh::ReadError,
     line::Want,
     model::{BranchId, Budget, FetchPlan, Found, PrDetail, PrId, PrSummary},
@@ -61,7 +61,9 @@ pub(crate) const WATCH_POLL: Duration = Duration::from_secs(60);
 /// a host costs 12 points an hour together, 0.24% of GitHub's 5,000, and
 /// 12 more for each further 100, which `reads::read_into` logs. A new link
 /// is read at the next tick, the host's others with it: one more query. A
-/// merge is marked at most this long after it happens.
+/// merge is marked at most this long after it happens, but for one that has
+/// not changed for a day on an adapter's host, which is read once an hour
+/// ([`due::quiet`]).
 pub(crate) const LINKED_POLL: Duration = Duration::from_secs(300);
 
 /// The rate-limit points rho leaves a host's account: at or below this, it
@@ -145,12 +147,12 @@ impl Shared {
     /// host is read, and what it answered applied, on its own, so one that
     /// hangs holds up no other.
     pub(super) async fn tick(self: &Arc<Self>, now: u64) {
-        let hosts: Vec<String> = due::due(&self.state(), now).into_keys().collect();
+        let hosts = due::due(&self.state(), Reading::Together, now);
         // What reads outside a tick left to tell, and what no one asks for
         // any more: neither waits on a host.
         let applied = self.update(|state| self.apply(state, &Reads::default(), now));
         self.tell(applied);
-        join_all(hosts.iter().map(|host| self.poll(host, now))).await;
+        join_all(hosts.keys().map(|host| self.poll(host, now))).await;
     }
 
     /// Reads what is due at `now` of `reader`'s host, applies it and tells
@@ -160,8 +162,12 @@ impl Shared {
         if reader.paused(now).is_some() {
             return;
         }
+        let reading = match self.forges.adapter(host).await {
+            Some(_) => Reading::OneByOne,
+            None => Reading::Together,
+        };
         // Asked only now: a read this one waited on may have answered it.
-        let Some(mut due) = due::due(&self.state(), now).remove(host) else {
+        let Some(mut due) = due::due(&self.state(), reading, now).remove(host) else {
             return;
         };
         let mut reads = Reads::default();
@@ -173,7 +179,7 @@ impl Shared {
                 Ok(true) => {
                     let by_branch = self.update(|state| {
                         state.interest.go_by_branch(host);
-                        due::due(state, now).remove(host)
+                        due::due(state, reading, now).remove(host)
                     });
                     let Some(by_branch) = by_branch else {
                         return;

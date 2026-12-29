@@ -37,11 +37,11 @@ use super::{
     due::{self, ShowOf},
     gh::ReadError,
     inbox::{refusal, PullRequestError, PullRequestInbox},
-    interest::{Interest, Lease, Shown},
+    interest::{Cadence, Interest, Lease, Shown},
     line::Lines,
     model::{BranchId, Found, Head, PrDetail, PrId, PrSummary, RepoId},
     poller::Budgets,
-    record::SessionRecord,
+    record::{SessionRecord, Stood},
     registry::ForgeRegistry,
     state::News,
     store::PullRequestStore,
@@ -749,6 +749,32 @@ impl PullRequests {
     pub(crate) fn list(&self, session: &SessionId, look: impl Into<Looked>, now: u64) {
         let lease = self.0.look(|interest| interest.list(session, look, now));
         self.0.leased(lease);
+    }
+
+    /// A client opened `session` at `now` (unix milliseconds): its unmerged
+    /// links that wait for their hour as [`due::quiet`] ones are due now,
+    /// unless they were read within [`super::poller::LINKED_POLL`].
+    pub(crate) fn opened(&self, session: &SessionId, now: u64) {
+        let mut state = self.0.state();
+        let State {
+            sessions,
+            snapshots,
+            ..
+        } = &mut *state;
+        let links = sessions
+            .get(session)
+            .map_or(&[][..], |entry| entry.record.links());
+        for link in links
+            .iter()
+            .filter(|link| link.stood != Some(Stood::Merged))
+        {
+            if let Some(read) = snapshots.get_mut(&link.pr) {
+                if due::quiet(read) && Cadence::Linked.due(read.asked_at, now) {
+                    read.asked_at = None;
+                    self.0.poke.notify_one();
+                }
+            }
+        }
     }
 
     /// A client shows `target` of `session` at `now` (unix milliseconds);

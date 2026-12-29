@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, time::Duration};
 use pretty_assertions::assert_eq;
 use rho_sdk::SessionId;
 
-use super::{due, show_reads, tick_period, Due, ShowOf, QUIET_REREAD};
+use super::{due, show_reads, tick_period, Due, Reading, ShowOf, QUIET_REREAD};
 use crate::app::pull_requests::{
     checkout::{Checkout, Worktree},
     gh::ReadError,
@@ -531,10 +531,115 @@ fn a_lease_decides_what_a_tick_reads() {
             .map(|due| ("github.com".to_owned(), due))
             .collect();
         assert_eq!(
-            (due(&state, NOW), tick_period(&state, NOW)),
+            (
+                due(&state, Reading::Together, NOW),
+                tick_period(&state, NOW)
+            ),
             (expected, period),
             "{name}"
         );
+    }
+}
+
+/// PR `number`'s summary was read at `at`, a day after its last change.
+fn read_unchanged(state: &mut State, number: u32, at: u64) {
+    read_summary(state, number, at);
+    let day_before = i64::try_from(at).unwrap() - 24 * 60 * 60 * 1000;
+    let changed = chrono::DateTime::from_timestamp_millis(day_before).unwrap();
+    let snapshot = state.snapshots.get_mut(&pr(number)).unwrap();
+    snapshot.summary.as_mut().unwrap().change.updated_at = changed.to_rfc3339();
+}
+
+// Covers: on an adapter's host, where each read is a run of a program, a PR
+// unchanged for a day is read once an hour, listed or only linked, and
+// neither goes along with the host's other linked reads nor brings them on;
+// one that changed later, failed to read, is linked anew, still works out its
+// merge, or is watched or shown waits no longer than before; and on a host
+// that answers for many in one query nothing waits.
+// Owner: pure unit (due.rs)
+#[test]
+fn an_unchanged_pull_request_of_an_adapter_is_read_once_an_hour() {
+    type Given = fn(&mut State);
+    let everything: Given = |state| {
+        for number in 12..=19 {
+            link_read(state, number, Stood::Open);
+            read_unchanged(state, number, ago(290));
+        }
+        read_unchanged(state, 13, ago(3600));
+        read_summary(state, 14, ago(290));
+        let changed = state.snapshots.get_mut(&pr(14)).unwrap();
+        // A second less than a day before it was read.
+        changed.summary.as_mut().unwrap().change.updated_at = "2023-11-13T22:08:31Z".into();
+        let failed = state.snapshots.get_mut(&pr(15)).unwrap();
+        failed.trouble = Some(Trouble::Failed(ReadError::Failed("timed out".into())));
+        let undetermined = state.snapshots.get_mut(&pr(16)).unwrap();
+        undetermined.summary.as_mut().unwrap().mergeable = Some(Mergeable::Unknown);
+        let anew = state.entry(&session()).record.link_mut(&pr(17)).unwrap();
+        (anew.stood, anew.linked_at) = (None, ago(50) / 1000);
+        watch(state, 18);
+        state
+            .interest
+            .show(&session(), Checkout::NotGit, Shown::Linked(pr(19)), NOW);
+    };
+    let cases: [(&str, Reading, Given, Option<Due>); 5] = [
+        (
+            "linked: all but 12",
+            Reading::OneByOne,
+            everything,
+            asks(&[], &[13, 14, 15, 16, 17], &[18, 19], &[18, 19], &[]),
+        ),
+        (
+            "linked, many in one query: all",
+            Reading::Together,
+            everything,
+            asks(&[], &[12, 13, 14, 15, 16, 17], &[18, 19], &[18, 19], &[]),
+        ),
+        (
+            "linked, an hour old: alone",
+            Reading::OneByOne,
+            |state| {
+                for number in 12..=14 {
+                    link_read(state, number, Stood::Open);
+                }
+                read_unchanged(state, 12, ago(290));
+                read_unchanged(state, 13, ago(3600));
+                read_summary(state, 14, ago(100));
+            },
+            asks(&[], &[13], &[], &[], &[]),
+        ),
+        (
+            "listed: all but 12",
+            Reading::OneByOne,
+            |state| {
+                for number in 12..=14 {
+                    link_read(state, number, Stood::Open);
+                }
+                read_unchanged(state, 12, ago(290));
+                read_unchanged(state, 13, ago(3600));
+                read_summary(state, 14, ago(290));
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+            },
+            asks(&[], &[13, 14], &[], &[], &[]),
+        ),
+        (
+            "listed, many in one query: all",
+            Reading::Together,
+            |state| {
+                link_read(state, 12, Stood::Open);
+                read_unchanged(state, 12, ago(290));
+                state.interest.list(&session(), Checkout::NotGit, ago(10));
+            },
+            asks(&[], &[12], &[], &[], &[]),
+        ),
+    ];
+    for (name, reading, given, asked) in cases {
+        let mut state = State::default();
+        given(&mut state);
+        let expected: BTreeMap<String, Due> = asked
+            .into_iter()
+            .map(|due| ("github.com".to_owned(), due))
+            .collect();
+        assert_eq!(due(&state, reading, NOW), expected, "{name}");
     }
 }
 
