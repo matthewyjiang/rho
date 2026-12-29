@@ -5,7 +5,8 @@
 use super::super::session_tabs;
 use crate::browser::config::BrowserConfig;
 use crate::browser::Browsers;
-use crate::permission::{PermissionMode, SessionWriteLog};
+use crate::permission::PermissionMode;
+use crate::permission_policy::{ModePolicy, SessionWriteLog};
 use crate::session_temp_dir::{temp_root, SessionTempDir};
 use crate::tools::sdk_registry::ToolBundle;
 use pretty_assertions::assert_eq;
@@ -97,9 +98,12 @@ async fn replies_say_where_downloads_were_saved() {
     let tabs = session_tabs(browser);
     let bundle = tabs.agent_bundle(/*max_output_bytes*/ 50_000, &config);
     let host_of = |bundle: &dyn ToolBundle| {
-        let policy = PermissionMode::Supervised
-            .workspace_policy(SessionWriteLog::default(), None)
-            .expect("a checked mode");
+        let policy = ModePolicy::for_mode(
+            PermissionMode::Supervised,
+            SessionWriteLog::default(),
+            /*search_path*/ None,
+        )
+        .expect("a checked mode");
         let mut host = ToolHost::builder()
             .workspace(Workspace::new(home.path()).unwrap())
             .workspace_policy(policy);

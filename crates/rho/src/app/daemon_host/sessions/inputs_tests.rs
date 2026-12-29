@@ -21,7 +21,8 @@ use crate::{
         },
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::{Away, PermissionMode},
+    permission::PermissionMode,
+    permission_policy::Away,
     tools::{plan_exit::PlanExitDecision, request_secret::SecretOutcome},
 };
 

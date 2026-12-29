@@ -46,7 +46,8 @@ use crate::{
         self_questions::QuestionId,
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::{Away, PermissionMode, DENIED_BY_USER},
+    permission::PermissionMode,
+    permission_policy::{Away, DENIED_BY_USER},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretTarget},

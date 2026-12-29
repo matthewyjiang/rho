@@ -95,7 +95,8 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     hooks::{BlockingHookMissing, HookPipeline},
-    permission::{Away, PermissionMode},
+    permission::PermissionMode,
+    permission_policy::{tool_workspace, Away},
     prompt::agent_session::{QuestionWait, ServedToolGuide},
     run_artifacts::AttachmentEvent,
     sdk_config::WorkspaceOptions,
@@ -659,7 +660,7 @@ impl ServedTools {
         };
         let permission = &wired.permission;
         let mut builder = ToolHost::builder()
-            .workspace(permission.mode.tool_workspace(workspace))
+            .workspace(tool_workspace(permission.mode, workspace))
             .workspace_policy(AppPolicy::for_mode(
                 permission.mode,
                 permission.writes.clone(),

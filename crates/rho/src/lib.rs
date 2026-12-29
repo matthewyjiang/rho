@@ -62,6 +62,7 @@ mod paths;
 mod permission;
 mod permission_classifier;
 mod permission_classifier_handler;
+mod permission_policy;
 mod plugins;
 mod presentation;
 mod process_cwds;
