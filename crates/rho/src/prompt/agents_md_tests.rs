@@ -1,10 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{append_instruction, appended_contents, instruction_lock_path};
-use crate::{
-    config_writer::{self, edit_lock::acquire_lock_file},
-    settled_file::clock,
-};
+use crate::{edit_lock::acquire_lock_file, settled_file::clock};
 
 // Covers: competing sessions cannot replace instructions, including first-file creation.
 // Owner: instruction-file transaction; independent handles exercise the OS advisory lock.
@@ -24,7 +21,7 @@ fn append_rejects_a_contender_and_rereads_after_unlock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested/AGENTS.md");
         if let Some(initial) = initial {
-            config_writer::write_atomically(&path, initial).unwrap();
+            rho_atomic_file::write_atomically(&path, initial).unwrap();
         }
         let locks = dir.path().join("locks");
         // Key the lock the way `append_instruction` does: after the parent
@@ -38,7 +35,7 @@ fn append_rejects_a_contender_and_rereads_after_unlock() {
         // The holder saves before the contender retries. A first-file creator
         // and an existing-file writer must both retain this committed content.
         let saved = appended_contents(initial, "instruction from other session");
-        config_writer::write_atomically(&path, &saved).unwrap();
+        rho_atomic_file::write_atomically(&path, &saved).unwrap();
         drop(held);
         append_instruction(&path, &locks, "contending instruction").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
@@ -156,7 +153,7 @@ fn a_line_goes_after_an_edit_saved_meanwhile() {
             std::fs::write(&path, before).unwrap();
         }
         let theirs = path.clone();
-        config_writer::meanwhile::before_next(move || {
+        rho_atomic_file::meanwhile::before_next(move || {
             std::fs::write(theirs, "- theirs\n").unwrap()
         });
 

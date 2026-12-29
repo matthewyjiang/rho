@@ -112,10 +112,10 @@ impl SeenOptionsCache {
         // Losing it to a crash only lists the options as unseen again.
         let written = self.path().and_then(|path| {
             let bytes = serde_json::to_vec(&seen)?;
-            crate::config_writer::write_bytes_atomically_with_durability(
+            rho_atomic_file::write_bytes_atomically_with_durability(
                 &path,
                 &bytes,
-                crate::config_writer::WriteDurability::Replaceable,
+                rho_atomic_file::WriteDurability::Replaceable,
             )?;
             Ok(())
         });

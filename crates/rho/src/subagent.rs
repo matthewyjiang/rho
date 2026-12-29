@@ -338,11 +338,11 @@ fn write_status_locked(path: &Path, status: &RunStatus, force: bool) -> std::io:
     // starves the attachment journal behind it. Run boundaries and terminal
     // states are the states a later attach view must still find after a crash.
     let durability = if force || status.state.is_terminal() {
-        crate::config_writer::WriteDurability::Durable
+        rho_atomic_file::WriteDurability::Durable
     } else {
-        crate::config_writer::WriteDurability::Replaceable
+        rho_atomic_file::WriteDurability::Replaceable
     };
-    crate::config_writer::write_bytes_atomically_with_durability(path, &contents, durability)
+    rho_atomic_file::write_bytes_atomically_with_durability(path, &contents, durability)
 }
 
 /// The runtime a run's status recorded.

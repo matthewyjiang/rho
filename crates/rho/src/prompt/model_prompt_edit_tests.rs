@@ -1,6 +1,6 @@
 use super::*;
-use crate::config_writer::meanwhile::before_next;
 use pretty_assertions::assert_eq;
+use rho_atomic_file::meanwhile::before_next;
 
 fn document(provider: &str, model: &str, body: &str) -> Vec<u8> {
     let fields = serde_yaml_ng::to_string(&serde_json::json!({

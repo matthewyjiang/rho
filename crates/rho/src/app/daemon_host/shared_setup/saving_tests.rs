@@ -196,11 +196,11 @@ pub(in crate::app::daemon_host) fn replace(
     path: &Path,
     read: Option<&str>,
     text: &str,
-) -> Result<crate::config_writer::Replacement, crate::config_writer::ReplaceError> {
+) -> Result<rho_atomic_file::Replacement, rho_atomic_file::ReplaceError> {
     if STRAND.replace(false) {
         let kept = path.with_extension("backup");
         fs::rename(path, &kept).unwrap();
-        return Err(crate::config_writer::ReplaceError::Stranded {
+        return Err(rho_atomic_file::ReplaceError::Stranded {
             kept,
             error: std::io::Error::other("could not put it back"),
         });

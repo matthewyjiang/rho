@@ -16,15 +16,15 @@ use rho_protocol::{
 
 use super::super::text_file::{self, invalid, unreadable};
 use crate::{
-    config_writer::{
-        edit_lock::{acquire_edit_lock, EditFileLock},
-        link_destination, move_to_free_path, remove_if_unchanged, replace_if_unchanged,
-        replace_regular_if_unchanged, ReplacedAccess, Replacement,
-    },
+    edit_lock::{acquire_edit_lock, EditFileLock},
     prompt_templates::{
         file_template_name, validate_entry, Contents, Definition, Definitions, Origin,
         PromptTemplates, Standing,
     },
+};
+use rho_atomic_file::{
+    link_destination, move_to_free_path, remove_if_unchanged, replace_if_unchanged,
+    replace_regular_if_unchanged, ReplacedAccess, Replacement,
 };
 
 /// Answers `rho/prompt_templates/list` for a session in `workspace`, or in

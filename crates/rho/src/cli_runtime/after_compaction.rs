@@ -55,7 +55,7 @@ impl AfterCompaction {
 
     /// Marks the message owed, as a compaction completes.
     pub(crate) fn owe(&self) {
-        if let Err(error) = crate::config_writer::write_bytes_atomically(&self.owed, b"") {
+        if let Err(error) = rho_atomic_file::write_bytes_atomically(&self.owed, b"") {
             tracing::warn!(
                 path = %self.owed.display(),
                 %error,

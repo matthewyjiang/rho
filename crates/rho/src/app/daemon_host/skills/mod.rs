@@ -27,11 +27,11 @@ use super::{
     text_file::{fitting, invalid, shown, unreadable},
 };
 use crate::{
-    config_writer::link_destination,
     paths::without_verbatim_prefix,
     plugins::PluginScope,
     skills::{Candidate, Found, Origin, Standing, Unusable, UserFolder, SKILL_FILE},
 };
+use rho_atomic_file::link_destination;
 
 mod folder;
 mod store;

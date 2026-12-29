@@ -13,6 +13,7 @@ name = "rho"
 path = "src/main.rs"
 
 [dependencies]
+rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-git = { path = "internal/rho-git" }
 rho-workflow = { path = "internal/rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
@@ -171,6 +172,7 @@ bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 
 [dev-dependencies]
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
+rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }
 pretty_assertions = "1"
 # The fake APNs server push tests send to over HTTP/2 (`app/push`).

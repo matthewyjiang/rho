@@ -118,7 +118,7 @@ fn a_legacy_choice_stays_until_the_default_config_has_one() {
             )
         };
         fs::write(&legacy_path, "file\n").unwrap();
-        let locked = crate::config_writer::edit_lock::acquire_edit_lock(&default).unwrap();
+        let locked = crate::edit_lock::acquire_edit_lock(&default).unwrap();
         assert_eq!(start(&default), (Some(File), None, true));
         assert_eq!(saved_policy_backend(None).unwrap(), Some(File));
         drop(locked);

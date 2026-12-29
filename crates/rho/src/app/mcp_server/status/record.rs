@@ -18,7 +18,7 @@ use anyhow::Context;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-use crate::config_writer::{write_bytes_atomically_with_durability, WriteDurability};
+use rho_atomic_file::{write_bytes_atomically_with_durability, WriteDurability};
 
 /// The records' directory, under `<rho home>/mcp-serve`.
 const SERVERS: &str = "servers";

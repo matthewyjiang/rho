@@ -23,10 +23,8 @@ use rho_tools::{lock_for_rewrite, locked_path_identity_matches};
 use sha2::{Digest as _, Sha256};
 
 use super::{failed, modified_ns, not_a_folder};
-use crate::{
-    config_writer::{self, StagedAccess, StagedFile, WriteDurability},
-    git::is_missing,
-};
+use crate::git::is_missing;
+use rho_atomic_file::{StagedAccess, StagedFile, WriteDurability};
 
 /// How often a write looks again at what is there after another writer
 /// moved it meanwhile, before it answers [`FsWrite::Changed`].
@@ -120,7 +118,7 @@ impl Write<'_> {
     /// Replaces the file there if it holds what the client read.
     fn replace(&self) -> io::Result<Tried> {
         let target = self.path.canonicalize()?;
-        config_writer::ensure_writable(&target)?;
+        rho_atomic_file::ensure_writable(&target)?;
         let file = lock_for_rewrite(&target, "the file", "")?;
         if !self.leads_to(&target, &file)? {
             return Ok(Tried::Moved);
@@ -159,7 +157,7 @@ impl Write<'_> {
     /// meanwhile.
     fn create(&self) -> io::Result<Tried> {
         let folders = MissingFolders::make(self.folder, &self.path)?;
-        let mut target = config_writer::link_destination(&self.path);
+        let mut target = rho_atomic_file::link_destination(&self.path);
         // A canonical path may be longer than the 260 characters Windows
         // takes otherwise. It is also taken literally, so what Windows trims
         // from a name, such as a last dot, is trimmed first.

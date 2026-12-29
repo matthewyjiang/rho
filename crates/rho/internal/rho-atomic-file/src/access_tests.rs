@@ -6,7 +6,7 @@ use super::mode_for;
 // group, and to everyone, only for what both could do before, and one it may
 // not give to the original's owner still lets the group write, as in a shared
 // checkout.
-// Owner: config writer
+// Owner: atomic file
 #[test]
 fn a_file_that_changes_hands_is_no_more_open() {
     let cases = [

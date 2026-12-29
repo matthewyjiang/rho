@@ -76,7 +76,7 @@ pub(super) fn write(artifacts: &Path, agent: &ExternalAgent) -> anyhow::Result<(
     };
     subagent::ensure_private_directory(artifacts)?;
     let path = artifacts.join(AGENT_SETTINGS_FILE);
-    crate::config_writer::write_bytes_atomically(&path, &serde_json::to_vec(&settings)?)
+    rho_atomic_file::write_bytes_atomically(&path, &serde_json::to_vec(&settings)?)
         .map_err(|error| anyhow::anyhow!("could not save {}: {error}", path.display()))
 }
 

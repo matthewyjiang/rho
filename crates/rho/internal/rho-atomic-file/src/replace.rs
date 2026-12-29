@@ -33,7 +33,7 @@ use super::{
 
 /// Who may use the file [`replace_if_unchanged`] leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReplacedAccess {
+pub enum ReplacedAccess {
     /// Its user alone, also when others may use the file it replaces.
     Private,
     /// Whoever may use the file it replaces, as far as rho may say so. The
@@ -46,7 +46,7 @@ pub(crate) enum ReplacedAccess {
 /// What became of [`replace_if_unchanged`] or [`remove_if_unchanged`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a file that changed was left alone"]
-pub(crate) enum Replacement {
+pub enum Replacement {
     Done,
     /// The file no longer held what was expected, and is as it was.
     Changed,
@@ -54,7 +54,7 @@ pub(crate) enum Replacement {
 
 /// Why a file was not replaced or removed.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ReplaceError {
+pub enum ReplaceError {
     /// The file is as it was.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -66,7 +66,7 @@ pub(crate) enum ReplaceError {
 
 /// Atomically replaces the file at `path`, or the one it links to, with
 /// `contents` if it still holds `expected`; `None` expects no file there.
-pub(crate) fn replace_if_unchanged(
+pub fn replace_if_unchanged(
     path: &Path,
     expected: Option<&[u8]>,
     contents: &[u8],
@@ -77,7 +77,7 @@ pub(crate) fn replace_if_unchanged(
 
 /// [`replace_if_unchanged`] for a file its writer refuses as a link: one that
 /// takes its place meanwhile counts as a change and is not followed.
-pub(crate) fn replace_regular_if_unchanged(
+pub fn replace_regular_if_unchanged(
     path: &Path,
     expected: Option<&[u8]>,
     contents: &[u8],
@@ -102,7 +102,7 @@ fn replace(
     contents: &[u8],
     access: ReplacedAccess,
 ) -> Result<Replacement, ReplaceError> {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     meanwhile::save();
     let target = match links {
         Links::Follow => link_destination(path),
@@ -117,18 +117,18 @@ fn replace(
         }
         error => error,
     });
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     let replaced = meanwhile::strand(path, replaced);
     replaced
 }
 
 /// Removes the file at `path` if it still holds `expected`. A link there is
 /// removed and not its target, whatever that holds; `None` expects a link.
-pub(crate) fn remove_if_unchanged(
+pub fn remove_if_unchanged(
     path: &Path,
     expected: Option<&[u8]>,
 ) -> Result<Replacement, ReplaceError> {
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     meanwhile::save();
     remove_with(|from, to| fs::rename(from, to), path, expected)
 }
@@ -172,9 +172,9 @@ fn remove_with(
     failed.map_or(Ok(Replacement::Changed), |error| Err(error.into()))
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 #[path = "replace_meanwhile.rs"]
-pub(crate) mod meanwhile;
+pub mod meanwhile;
 
 /// [`replace`] of the entry at `path` itself, through `displace`, which a test
 /// wraps to have someone save between two of its steps.
@@ -325,7 +325,7 @@ fn create(temp: &Path, path: &Path) -> Result<Replacement, ReplaceError> {
 
 /// Moves `from` to `to` unless a file is there; `from` stays when it fails.
 #[cfg(not(windows))]
-pub(crate) fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
+pub fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
     let mut from = tempfile::TempPath::try_from_path(from)?;
     // `from` can be the only copy of someone's file.
     from.disable_cleanup(true);
@@ -335,7 +335,7 @@ pub(crate) fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
 /// Not tempfile's rename, which is made for its own files: it changes the
 /// file's attributes.
 #[cfg(windows)]
-pub(crate) fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
+pub fn move_to_free_path(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
 
     let (from, to) = (super::wide(from), super::wide(to));

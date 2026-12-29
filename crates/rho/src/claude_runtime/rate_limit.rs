@@ -404,7 +404,7 @@ fn commit_state(
             .retain(|window| reported_keys.iter().any(|key| key == window.window_key()));
     }
     let contents = serde_json::to_vec_pretty(&state)?;
-    crate::config_writer::write_bytes_atomically(path, &contents)?;
+    rho_atomic_file::write_bytes_atomically(path, &contents)?;
     if writing_default {
         if let Ok(legacy) = legacy_state_path() {
             let _ = fs::remove_file(&legacy);

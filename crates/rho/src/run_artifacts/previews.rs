@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use rho_protocol::display::ToolCard;
 
 use super::AttachmentEvent;
-use crate::config_writer;
 
 const FILE_NAME: &str = "tool-previews.json";
 
@@ -38,10 +37,10 @@ impl ToolPreviews {
     }
 
     pub(super) fn write(&self, journal_path: &Path) -> anyhow::Result<()> {
-        config_writer::write_bytes_atomically_with_durability(
+        rho_atomic_file::write_bytes_atomically_with_durability(
             &journal_path.with_file_name(FILE_NAME),
             &serde_json::to_vec(self)?,
-            config_writer::WriteDurability::Replaceable,
+            rho_atomic_file::WriteDurability::Replaceable,
         )?;
         Ok(())
     }

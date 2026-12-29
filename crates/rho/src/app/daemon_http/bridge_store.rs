@@ -256,14 +256,12 @@ fn write(
         listening,
     };
     let path = path(state_dir);
-    crate::config_writer::write_atomically(&path, &serde_json::to_string(&record)?).with_context(
-        || {
-            format!(
-                "could not record the bridge's credential store in {}",
-                path.display()
-            )
-        },
-    )
+    rho_atomic_file::write_atomically(&path, &serde_json::to_string(&record)?).with_context(|| {
+        format!(
+            "could not record the bridge's credential store in {}",
+            path.display()
+        )
+    })
 }
 
 /// What the bridge recorded, whether or not it still runs; `None` when no

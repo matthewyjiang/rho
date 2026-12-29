@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use super::super::text_file::{self, invalid, shown};
 use crate::{
-    config_writer::{edit_lock::EditFileLock, link_destination},
+    edit_lock::EditFileLock,
     frontmatter,
     prompt::{
         model_prompt_edit::{available_path, compose, lock_catalog},
@@ -26,6 +26,7 @@ use crate::{
         },
     },
 };
+use rho_atomic_file::link_destination;
 
 /// Answers `rho/model_prompts/list`.
 pub(super) fn list(home: &Path) -> Result<ModelPromptsListResponse, RpcError> {

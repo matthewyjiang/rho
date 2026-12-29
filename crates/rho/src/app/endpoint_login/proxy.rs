@@ -87,11 +87,11 @@ impl ProxyLogin {
 
     pub(crate) fn lock(
         repository: &ConfigRepository,
-    ) -> anyhow::Result<crate::config_writer::edit_lock::EditFileLock> {
+    ) -> anyhow::Result<crate::edit_lock::EditFileLock> {
         let path = repository
             .configured_path()?
             .with_file_name(".cliproxyapi-login.lock");
-        crate::config_writer::edit_lock::acquire_lock_file(&path)
+        crate::edit_lock::acquire_lock_file(&path)
             .context("could not start CLIProxyAPI login; check for another login in progress")
     }
 
@@ -102,7 +102,7 @@ impl ProxyLogin {
         repository: &ConfigRepository,
         key: &str,
         daemon_store: &rho_protocol::CredentialStoreStatus,
-    ) -> anyhow::Result<(LoginTarget, crate::config_writer::edit_lock::EditFileLock)> {
+    ) -> anyhow::Result<(LoginTarget, crate::edit_lock::EditFileLock)> {
         let lock = Self::lock(repository)?;
         let mut target = self.target.clone();
         if key.is_empty() {

@@ -14,14 +14,14 @@ thread_local! {
 
 /// Runs `save` as this thread next replaces or removes a file, after rho read
 /// it.
-pub(crate) fn before_next(save: impl FnOnce() + 'static) {
+pub fn before_next(save: impl FnOnce() + 'static) {
     BEFORE.set(Some(Box::new(save)));
 }
 
 /// Makes this thread's next replacement that is done fail as
 /// [`ReplaceError::Stranded`], with the new contents in place, after `save`
 /// changed the file.
-pub(crate) fn strand_next(save: impl FnOnce(&Path) + 'static) {
+pub fn strand_next(save: impl FnOnce(&Path) + 'static) {
     STRAND.set(Some(Box::new(save)));
 }
 

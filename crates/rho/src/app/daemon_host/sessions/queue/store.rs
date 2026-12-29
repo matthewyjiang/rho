@@ -14,7 +14,7 @@ use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
 use super::{aside, Message};
-use crate::config_writer::{is_staged, write_bytes_atomically_with_durability, WriteDurability};
+use rho_atomic_file::{is_staged, write_bytes_atomically_with_durability, WriteDurability};
 
 /// A queue as its file holds it.
 #[derive(Clone, Default, Serialize, Deserialize)]

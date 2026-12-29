@@ -93,7 +93,7 @@ pub(super) fn instruct(
 
 /// Writes `text` to `path`, in the session's folder.
 fn write(path: &Path, text: &str) {
-    if let Err(error) = crate::config_writer::write_bytes_atomically(path, text.as_bytes()) {
+    if let Err(error) = rho_atomic_file::write_bytes_atomically(path, text.as_bytes()) {
         tracing::warn!(
             path = %path.display(),
             %error,

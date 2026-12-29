@@ -4,11 +4,8 @@
 use rho_protocol::{ErrorCode, RpcError};
 
 use super::{being_saved, file, AgentFile, ConfigStore, ConfigUnloaded, Contents, WriterRun};
-use crate::{
-    config::ConfigDocument,
-    config_writer::{ReplaceError, Replacement},
-    settled_file,
-};
+use crate::{config::ConfigDocument, settled_file};
+use rho_atomic_file::{ReplaceError, Replacement};
 
 /// A failed replacement may have displaced a hand edit. Only a fresh
 /// read can tell whether our change landed in that case.
