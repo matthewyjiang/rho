@@ -251,6 +251,9 @@ mod tests;
 /// Byte positions in a kept shell are absolute, including on a new stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KeptShell {
+    /// Enabled private modes at `first` when attachment misses a prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes: Option<Vec<u16>>,
     pub id: String,
     pub first: u64,
     pub next: u64,

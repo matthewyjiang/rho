@@ -12665,6 +12665,19 @@
         "id": {
           "type": "string"
         },
+        "modes": {
+          "description": "Enabled private modes at `first` when attachment misses a prefix.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "next": {
           "format": "uint64",
           "minimum": 0,
@@ -13597,6 +13610,19 @@
         },
         "id": {
           "type": "string"
+        },
+        "modes": {
+          "description": "Enabled private modes at `first` when attachment misses a prefix.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "next": {
           "format": "uint64",

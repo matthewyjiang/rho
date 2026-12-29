@@ -140,3 +140,23 @@ async fn replay_reports_the_first_byte_still_available() {
     );
     assert_eq!(read.end, Some(HostStreamEnd::exited(0)));
 }
+
+// Covers: split mode changes and resets before the retained window, not
+// modes set by later bytes that the terminal will replay itself.
+// Owner: the daemon's retained output boundary.
+#[test]
+fn lost_prefix_restores_only_known_modes() {
+    let entry = shell();
+    let prefix = b"\x1b[?1h\x1bc\x1b[?25l\x1b[?1049;1000;1004h\x1b[?1003;2004;9999h";
+    entry.history.append(prefix);
+    entry.history.append(b"\x1b[?2004l");
+    entry.history.append(&vec![b'x'; BYTES - 8 - prefix.len()]);
+    for _ in prefix {
+        entry.history.append(b"x");
+    }
+    assert_eq!(
+        entry.window(Some(0)).modes,
+        Some(vec![1003, 1004, 1049, 2004])
+    );
+    assert_eq!(entry.window(Some(prefix.len() as u64)).modes, None);
+}

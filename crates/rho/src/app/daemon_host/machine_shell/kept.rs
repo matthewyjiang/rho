@@ -59,6 +59,7 @@ impl Machine {
 
 #[derive(Default)]
 struct Tail {
+    modes: super::modes::Modes,
     bytes: VecDeque<u8>,
     next: u64,
     end: Option<HostStreamEnd>,
@@ -70,6 +71,10 @@ impl Tail {
     }
     fn append(&mut self, bytes: &[u8]) {
         let discard = (self.bytes.len() + bytes.len()).saturating_sub(BYTES);
+        let (first, second) = self.bytes.as_slices();
+        let left = discard.min(first.len());
+        self.modes.advance(&first[..left]);
+        self.modes.advance(&second[..discard - left]);
         self.bytes.drain(..discard);
         self.bytes.extend(bytes);
         self.next += bytes.len() as u64;
@@ -147,7 +152,7 @@ impl Drop for Shell {
 }
 
 impl Shell {
-    fn window(&self) -> KeptShell {
+    fn window(&self, offset: Option<u64>) -> KeptShell {
         let tail = self.history.lock();
         let (columns, rows) = self
             .handle
@@ -156,6 +161,9 @@ impl Shell {
         KeptShell {
             id: self.id.clone(),
             first: tail.first(),
+            modes: offset
+                .filter(|&at| at < tail.first())
+                .map(|_| tail.modes.enabled()),
             next: tail.next,
             columns,
             rows,
@@ -178,7 +186,7 @@ impl Shell {
         caller: Caller,
         offset: u64,
     ) -> Result<HostShellOpenResponse, RpcError> {
-        let window = self.window();
+        let window = self.window(Some(offset));
         if offset > window.next {
             return Err(RpcError::new(
                 ErrorCode::InvalidParams,
@@ -450,7 +458,7 @@ impl Registry {
                 (
                     s.handle.clone(),
                     ListedShell {
-                        shell: s.window(),
+                        shell: s.window(None),
                         cwd: s.cwd.clone(),
                         opened_at: s.opened_at,
                         attached: s.attached.is_some(),

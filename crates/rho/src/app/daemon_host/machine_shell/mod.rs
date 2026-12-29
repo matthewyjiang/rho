@@ -29,6 +29,7 @@ use super::machine::{absolute, blocking, failed, log_call, Machine};
 use crate::client_variables;
 
 mod kept;
+mod modes;
 mod terminal;
 
 use terminal::{Ending, Handle, InputFull, Spawn, Terminal};
