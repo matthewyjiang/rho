@@ -160,3 +160,56 @@ fn lost_prefix_restores_only_known_modes() {
     );
     assert_eq!(entry.window(Some(prefix.len() as u64)).modes, None);
 }
+
+// Covers: an outage detaches rather than destroying output or extending the
+// deadline. A readable set without the credential still ends the shell.
+// Owner: the kept-shell credential sweep.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_store_is_not_revocation() {
+    let registry = Registry::default();
+    let mut tokens = DaemonTokenSet::default();
+    let mut entry = shell();
+    tokens.rotate(&entry.device.name).unwrap();
+    Arc::get_mut(&mut entry.device).unwrap().generation =
+        crate::app::http_guard::sha256_hex(tokens.secret_hash("phone").unwrap());
+    let owners = [entry.device.clone()];
+    let history = entry.history.clone();
+    let params = HostShellAttachParams {
+        id: entry.id.clone(),
+        offset: 0,
+    };
+    registry.lock().push(entry);
+    let caller = caller_on(1);
+    let old = registry
+        .attach(owners[0].clone(), caller.clone(), params.clone())
+        .unwrap();
+    history.append(b"x");
+    for _ in 0..3 {
+        registry.sweep(&owners, None);
+        tokio::time::advance(Duration::from_secs(4)).await;
+    }
+    assert!(!history.stop.is_cancelled());
+    assert!(registry
+        .with_handle(caller.connection, &old.shell, Handle::clone)
+        .is_none());
+    assert_eq!(
+        registry.lock()[0].expires.unwrap() - Instant::now(),
+        LIFETIME - Duration::from_secs(12)
+    );
+    registry.sweep(&owners, Some(&tokens));
+    let resumed = registry
+        .attach(owners[0].clone(), caller.clone(), params)
+        .unwrap();
+    let output = caller
+        .read_stream(HostStreamReadParams::new(
+            resumed.shell,
+            0,
+            1u32.try_into().unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(output.data, "eA==");
+    tokens.revoke("phone");
+    registry.sweep(&owners, Some(&tokens));
+    assert!(history.stop.is_cancelled());
+}

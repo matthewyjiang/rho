@@ -17,6 +17,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::app::daemon_http::tokens::DaemonTokenSet;
+
 use super::{
     super::{
         device_credential::Device,
@@ -170,6 +172,12 @@ impl Shell {
         }
     }
 
+    fn detach(&mut self) {
+        self.attached = None;
+        self.expires
+            .get_or_insert_with(|| Instant::now() + LIFETIME);
+    }
+
     fn expired(&self) -> bool {
         self.expires
             .is_some_and(|deadline| Instant::now() >= deadline)
@@ -231,10 +239,7 @@ impl Shell {
                 return;
             }
             let shell = &mut shells[index];
-            shell.attached = None;
-            shell
-                .expires
-                .get_or_insert_with(|| Instant::now() + LIFETIME);
+            shell.detach();
             tracing::info!(id=%shell.id,?connection,"kept shell detached");
         });
         Ok(response)
@@ -275,7 +280,7 @@ impl Registry {
     async fn credentials(
         checking: &Arc<tokio::sync::Mutex<()>>,
         device: Arc<Device>,
-    ) -> Option<crate::app::daemon_http::tokens::DaemonTokenSet> {
+    ) -> Option<DaemonTokenSet> {
         timeout(Duration::from_secs(2), async {
             let guard = checking.clone().lock_owned().await;
             let owner = device.clone();
@@ -390,8 +395,7 @@ impl Registry {
             .as_ref()
             .is_some_and(|a| a.disconnected.is_cancelled())
         {
-            shell.attached = None;
-            shell.expires = Some(Instant::now() + LIFETIME);
+            shell.detach();
         }
         if shells.len() == LIMIT {
             let oldest = shells
@@ -420,15 +424,29 @@ impl Registry {
                         continue;
                     };
                     let set = Self::credentials(&sweep, first).await;
-                    registry.lock().retain(|s| {
-                        !s.expired()
-                            && (!owners.contains(&s.device)
-                                || set.as_ref().is_some_and(|tokens| s.device.current(tokens)))
-                    });
+                    registry.sweep(&owners, set.as_ref());
                 }
             });
         });
         Ok(response)
+    }
+
+    fn sweep(&self, owners: &[Arc<Device>], set: Option<&DaemonTokenSet>) {
+        self.lock().retain_mut(|shell| {
+            if shell.expired() {
+                return false;
+            }
+            if !owners.contains(&shell.device) {
+                return true;
+            }
+            if let Some(tokens) = set {
+                return shell.device.current(tokens);
+            }
+            // The bridge can still have its backend open when its record
+            // disappears. Close the stream, not the PTY, until verified.
+            shell.detach();
+            true
+        });
     }
 
     pub(super) fn attach(

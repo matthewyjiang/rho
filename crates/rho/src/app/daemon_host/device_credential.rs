@@ -2,6 +2,7 @@
 use crate::app::{
     daemon_http::{bridge_store, tokens::DaemonTokenSet},
     http_guard::sha256_hex,
+    mcp_server::token_store,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -22,7 +23,7 @@ impl Device {
 
     pub(super) fn load(&self) -> Option<DaemonTokenSet> {
         let store = bridge_store::open_recorded(&self.home).ok()??;
-        DaemonTokenSet::load(store.as_ref()).ok()
+        token_store::load_if_present(store.as_ref()).ok().flatten()
     }
 
     pub(super) fn current(&self, set: &DaemonTokenSet) -> bool {
