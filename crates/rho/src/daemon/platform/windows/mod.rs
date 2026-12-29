@@ -5,15 +5,13 @@
 //!
 //! The daemon's files live in the rho home, under the user's profile, and
 //! ordinarily protected by the profile ACL. Uploads and pipes additionally
-//! carry their own protected security descriptors (see `security`).
+//! carry their own protected security descriptors.
 
 mod account;
 mod endpoint;
 mod files;
-mod local;
 mod memory;
 mod open_files;
-mod pipe;
 mod process;
 mod restart;
 mod security;
@@ -30,7 +28,6 @@ pub(crate) use files::{
     FileIdentity, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
-pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::{limit_memory_arenas, release_freed_memory};
 pub(crate) use open_files::raise_open_file_limit;
 pub(crate) use process::{
@@ -40,7 +37,7 @@ pub(crate) use process::{
 pub(in crate::daemon) use process::{is_variable, request_stop, spawn_detached, MACHINE_VARIABLES};
 pub(crate) use restart::wait_for_exit;
 pub(in crate::daemon) use restart::{relaunch, take_handoff};
-pub(crate) use security::current_user_sid;
+pub(crate) use rho_local_ipc::current_user_sid;
 pub(crate) use service::keep_user_services_running;
 pub(in crate::daemon) use service::{reload_services, start_service, stop_service};
 

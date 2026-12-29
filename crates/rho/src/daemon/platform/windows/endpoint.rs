@@ -1,15 +1,13 @@
 //! The daemon's endpoint: the named pipe `\\.\pipe\rho-daemon-<home id>`,
-//! private by its security descriptor (see `security`).
+//! private by its security descriptor.
 
 use std::{io, time::Duration};
 
+use rho_local_ipc::pipe::{self, Opened, PipeServer};
 use rho_protocol::CloseOnShutdown;
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer};
 
-use super::{
-    files::DaemonPathError,
-    pipe::{self, Opened, PipeServer},
-};
+use super::files::DaemonPathError;
 use crate::daemon::paths::{DaemonPaths, SocketFound};
 
 /// Interval between connection attempts while a daemon restarts. Each

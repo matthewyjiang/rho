@@ -14,7 +14,7 @@
 //!
 //! Only the agent's own relay may connect:
 //! - The endpoint is private to the user (see
-//!   [`crate::daemon::LocalListener`]), at a fresh address for each run, and
+//!   [`rho_local_ipc::LocalListener`]), at a fresh address for each run, and
 //!   gone once the run's calls end.
 //! - A connection must first present the run's token, 256 random bits the
 //!   declaration hands the relay in its environment ([`TOKEN_ENV`]), as one
@@ -34,6 +34,7 @@ use std::{
 };
 
 use agent_client_protocol::v1::schema::{EnvVariable, McpServerStdio, SessionUpdate};
+use rho_local_ipc::{Listen, LocalConnected, LocalListener};
 use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
@@ -53,10 +54,7 @@ use super::{
     parked::{Parked, ANSWER_BY},
     ToolCalls, SERVER_NAME,
 };
-use crate::{
-    accept::{Accepting, Listen},
-    daemon::{LocalConnected, LocalListener},
-};
+use crate::accept::Accepting;
 
 /// The hidden subcommand that relays the agent's stdio to the run.
 pub(crate) const RELAY_COMMAND: &str = "__session-tools";
@@ -372,7 +370,7 @@ impl ServerHandler for BridgeServer {
 /// Connects to the run's endpoint at `address`, presenting `token`: what
 /// the relay does before it relays.
 pub(crate) async fn connect(address: &OsStr, token: &str) -> std::io::Result<LocalConnected> {
-    let mut stream = crate::daemon::connect_local(address).await?;
+    let mut stream = rho_local_ipc::connect_local(address).await?;
     stream.write_all(format!("{token}\n").as_bytes()).await?;
     Ok(stream)
 }

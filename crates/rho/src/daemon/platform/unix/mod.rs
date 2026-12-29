@@ -8,7 +8,6 @@ mod gui_login;
 mod handoff;
 #[cfg(any(target_os = "macos", test))]
 mod launch_agent;
-mod local;
 mod memory;
 mod open_files;
 mod process;
@@ -29,7 +28,6 @@ pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identit
 pub(crate) use gui_login::{login_session, session_of_new_daemon};
 pub(crate) use handoff::{adopt, reap_exited_children, set_close_on_exec};
 pub(in crate::daemon) use handoff::{relaunch, take_handoff};
-pub(crate) use local::{connect_local, LocalConnected, LocalListener};
 pub(crate) use memory::{limit_memory_arenas, release_freed_memory};
 pub(crate) use open_files::raise_open_file_limit;
 pub(crate) use process::end_process;

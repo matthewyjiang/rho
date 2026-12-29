@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rho_local_ipc::pipe::{self, Opened, PipeServer};
 use tokio::signal::windows::{ctrl_break, ctrl_c, CtrlBreak, CtrlC};
 use windows_sys::Win32::{
     Foundation::{
@@ -28,7 +29,6 @@ use windows_sys::Win32::{
     },
 };
 
-use super::pipe::{self, Opened, PipeServer};
 use crate::daemon::{login_session::LoginSession, paths::DaemonPaths};
 
 /// Where the daemon's files are, who it runs as, and its locale. `RHO_HOME`

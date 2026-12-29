@@ -1,7 +1,4 @@
-//! Private local endpoints of the daemon's own besides the one clients
-//! reach: a socket file in a fresh 0700 directory, for what lasts one run
-//! (one turn's served tools, see `acp_runtime::agent_tools::bridge`).
-//!
+//! A private socket in a fresh 0700 directory.
 //! The directory is in the system's temporary folder, not beside the run's
 //! other files: a socket path must fit `sun_path` (107 bytes on Linux, 103
 //! on macOS, see `rho_protocol`'s endpoint), and a daemon session's folder,
@@ -21,16 +18,15 @@ use std::{
 
 use tokio::net::{UnixListener, UnixStream};
 
-use super::{endpoint::peer_is_owner, files::current_uid};
-use crate::accept::Listen;
+use crate::Listen;
 
 /// The listener's end of a connection.
-pub(crate) type LocalAccepted = UnixStream;
+type LocalAccepted = UnixStream;
 /// The connecting end.
-pub(crate) type LocalConnected = UnixStream;
+pub type LocalConnected = UnixStream;
 
 /// A listening endpoint only this user can reach, removed as it drops.
-pub(crate) struct LocalListener {
+pub struct LocalListener {
     socket: UnixListener,
     /// The 0700 directory that holds the socket, which only this listener
     /// uses, removed as it drops.
@@ -41,7 +37,7 @@ pub(crate) struct LocalListener {
 impl LocalListener {
     /// Listens on a new endpoint named after `prefix`, and returns it with
     /// the address [`connect_local`] reaches it at.
-    pub(crate) fn bind_private(prefix: &str) -> io::Result<(Self, OsString)> {
+    pub fn bind_private(prefix: &str) -> io::Result<(Self, OsString)> {
         let dir = tempfile::Builder::new()
             .prefix(&format!("{prefix}-"))
             .permissions(fs::Permissions::from_mode(0o700))
@@ -78,7 +74,7 @@ impl Listen for LocalListener {
 /// Connects to the endpoint of a [`LocalListener`] at `address`, once it
 /// proved to be this user's, so what the caller sends next, such as a
 /// token, reaches no other user's listener.
-pub(crate) async fn connect_local(address: &OsStr) -> io::Result<LocalConnected> {
+pub async fn connect_local(address: &OsStr) -> io::Result<LocalConnected> {
     connect_owned_by(address, current_uid()).await
 }
 
@@ -95,6 +91,35 @@ async fn connect_owned_by(address: &OsStr, uid: u32) -> io::Result<LocalConnecte
         ));
     }
     Ok(stream)
+}
+
+/// The effective uid of this process.
+pub fn current_uid() -> u32 {
+    // SAFETY: `geteuid` takes no pointers, has no preconditions, and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Only the user who owns the daemon may connect. The socket's 0600 mode
+/// already enforces this; the peer check keeps it true if the mode is ever
+/// loosened.
+pub fn peer_is_owner(stream: &UnixStream, uid: u32) -> bool {
+    // Keep existing RHO_LOG filters for rejected connections working.
+    const TARGET: &str = "rho_coding_agent::daemon::platform::unix::endpoint";
+    match stream.peer_cred() {
+        Ok(credentials) if credentials.uid() == uid => true,
+        Ok(credentials) => {
+            tracing::warn!(
+                target: TARGET,
+                peer_uid = credentials.uid(),
+                "rejected connection from another user"
+            );
+            false
+        }
+        Err(error) => {
+            tracing::warn!(target: TARGET, %error, "rejected connection without peer credentials");
+            false
+        }
+    }
 }
 
 #[cfg(test)]
