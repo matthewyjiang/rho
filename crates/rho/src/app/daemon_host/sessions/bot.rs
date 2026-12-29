@@ -55,7 +55,7 @@ fn open(rho_home: &Path, jobs: &Arc<JobRegistry>) -> Bots {
         of_folder.filter_map(|job| job.title).next_back()
     };
     Bots::open(
-        &rho_home.join("daemon"),
+        &crate::paths::daemon_state_dir(rho_home),
         rho_home,
         Arc::new(UntrackedCredentialStore),
         Box::new(lead_name),
