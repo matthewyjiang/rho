@@ -6,7 +6,8 @@ use std::sync::{
     Arc,
 };
 
-// Change the stored run after planning to exercise the runner's own security check.
+// Covers: an unknown capability added after planning must not reach execution.
+// Owner: the runner's security check on the stored run.
 #[test]
 fn read_only_runner_rejects_unknown_capability() {
     let home = tempfile::tempdir().unwrap();

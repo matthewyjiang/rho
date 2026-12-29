@@ -6,6 +6,8 @@ use crate::workflow::{
     AgentNode, ObjectFieldSchema, OutputPath, OutputSchema, ResolvedNode, Template,
 };
 
+// Covers: read-only plans can use rho but must reject unclassified tools.
+// Owner: frozen workflow validation.
 #[test]
 fn read_only_plan_rejects_unknown_capability() {
     let validate = |capability: &str| {
