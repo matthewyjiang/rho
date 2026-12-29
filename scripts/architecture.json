@@ -24,6 +24,8 @@
     { "path": "crates/rho/src/antigravity_runtime", "modules": ["agent"], "reason": "Antigravity consumes launch inputs without agent catalog policy" },
     { "path": "crates/rho/src/kiro_runtime", "modules": ["agent"], "reason": "Kiro consumes launch inputs without agent catalog policy" },
     { "path": "crates/rho/src/subagent.rs", "modules": ["subagent_storage", "session"], "reason": "adapters report run status without choosing run directories or loading sessions" },
+    { "path": "crates/rho/src/claude_runtime", "modules": ["agent"], "reason": "the Claude adapter publishes one-shot progress without importing the agent catalog" },
+    { "path": "crates/rho/src/one_shot_progress.rs", "modules": ["agent", "title"], "reason": "one-shot snapshots are independent of agent execution and host labels" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["config"], "reason": "settings use the Claude adapter's runtime key and effort mapping, not the other way around" },
     { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },
     { "path": "crates/rho/src/devin_runtime", "modules": ["prompt"], "reason": "the application puts rho's instructions in the prompt; the adapter sends what it is given" },

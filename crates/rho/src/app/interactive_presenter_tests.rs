@@ -1,4 +1,5 @@
 use super::*;
+use crate::one_shot_progress::OneShotPhase;
 
 // Covers: split items/statuses must not erase preceding checklist items;
 // completion and resume preserve accepted lists but show rejected calls as errors.
@@ -356,7 +357,7 @@ fn advisor_cards_use_status_first_headers() {
         start.header,
         ToolHeader::status_first(
             "advisor",
-            crate::agent::OneShotPhase::WaitingForProvider.label()
+            crate::title::one_shot_label(OneShotPhase::WaitingForProvider)
         )
     );
 
@@ -382,7 +383,7 @@ fn advisor_cards_use_status_first_headers() {
         progress_fallback.header,
         ToolHeader::status_first(
             "advisor",
-            crate::agent::OneShotPhase::WaitingForProvider.label()
+            crate::title::one_shot_label(OneShotPhase::WaitingForProvider)
         )
     );
 

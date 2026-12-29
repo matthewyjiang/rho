@@ -26,11 +26,11 @@ use tokio::sync::watch;
 use crate::{
     agent::{
         effective_internal_agent_reasoning, internal_agent_requires_model, internal_definition,
-        run_one_shot_with_provider, OneShotAgentRequest, OneShotPhase, OneShotUpdate,
-        ADVISOR_AGENT_ID,
+        run_one_shot_with_provider, OneShotAgentRequest, ADVISOR_AGENT_ID,
     },
     config::{Config, InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs},
     credential_store::build_provider,
+    one_shot_progress::{OneShotPhase, OneShotUpdate},
     session_environment::{Ambient, SessionEnvironment},
 };
 
@@ -470,8 +470,9 @@ async fn send_advisor_progress(progress: &ToolProgressSender, update: &OneShotUp
 }
 
 fn advisor_progress_message(update: &OneShotUpdate) -> ToolProgress {
-    ToolProgress::new(update.text.to_string())
-        .with_metadata(ToolMetadata::new().command_summary(update.phase.label()))
+    ToolProgress::new(update.text.to_string()).with_metadata(
+        ToolMetadata::new().command_summary(crate::title::one_shot_label(update.phase)),
+    )
 }
 
 fn execution_error(message: impl Into<String>) -> ToolError {

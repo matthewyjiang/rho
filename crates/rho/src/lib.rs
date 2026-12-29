@@ -56,6 +56,7 @@ mod login_prompt_print;
 mod model_aliases;
 mod model_identity;
 mod notification_info;
+mod one_shot_progress;
 mod paths;
 mod permission;
 mod permission_classifier;
