@@ -312,12 +312,56 @@ pub(crate) fn project_hooks_path(root: &Path) -> PathBuf {
     root.join(".rho").join("hooks.toml")
 }
 
+#[cfg(all(test, windows))]
+mod save_probe {
+    use super::*;
+    use std::{cell::RefCell, time::Instant};
+
+    type Read = (
+        Instant,
+        Instant,
+        Result<String, (std::io::ErrorKind, Option<i32>)>,
+    );
+    thread_local! {
+        static TARGET: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static RESULT: RefCell<Option<Read>> = const { RefCell::new(None) };
+    }
+
+    impl HookCatalog {
+        pub(crate) fn observe_user_read(
+            path: &Path,
+            discover: impl FnOnce() -> Self,
+        ) -> (Self, Read) {
+            TARGET.replace(Some(path.to_owned()));
+            let catalog = discover();
+            TARGET.take();
+            (catalog, RESULT.take().expect("expected a user hooks read"))
+        }
+    }
+
+    pub(super) fn record(path: &Path, start: Instant, result: &std::io::Result<String>) {
+        let end = Instant::now();
+        if TARGET.with_borrow(|target| target.as_deref() == Some(path)) {
+            let read = match result {
+                Ok(text) => Ok(text.clone()),
+                Err(error) => Err((error.kind(), error.raw_os_error())),
+            };
+            assert!(RESULT.replace(Some((start, end, read))).is_none());
+        }
+    }
+}
+
 fn read_definitions(
     path: &Path,
     source: HookSource,
     project_root: Option<&Path>,
 ) -> Result<Option<ParsedHooks>, HookConfigError> {
-    let contents = match std::fs::read_to_string(path) {
+    #[cfg(all(test, windows))]
+    let start = std::time::Instant::now();
+    let read = std::fs::read_to_string(path);
+    #[cfg(all(test, windows))]
+    save_probe::record(path, start, &read);
+    let contents = match read {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {

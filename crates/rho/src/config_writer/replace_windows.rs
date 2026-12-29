@@ -44,6 +44,8 @@ fn displace_by(
     match rename_over(link, new, path) {
         Ok(old) => Ok(old),
         Err(error) => {
+            #[cfg(test)]
+            tests::fallback(&error);
             tracing::debug!(path = %path.display(), "could not replace a file in one step: {error}");
             replace_in_two_steps(new, path)
         }
@@ -58,26 +60,54 @@ fn rename_over(
     new: &Path,
     path: &Path,
 ) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    tests::stage("open old");
     let replaced = open_to_describe(path, READ_CONTROL)?;
+    #[cfg(test)]
+    tests::stage("open new");
     let file = open_to_describe(new, READ_CONTROL | WRITE_DAC | FILE_WRITE_ATTRIBUTES)?;
+    #[cfg(test)]
+    tests::stage("metadata");
     let before = replaced.metadata()?;
+    #[cfg(test)]
+    tests::stage("attributes");
     let not_renamed = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT;
     if before.file_attributes() & not_renamed != 0 {
         return Err(unsupported("it is read-only or a link"));
     }
+    #[cfg(test)]
+    tests::stage("streams");
     require_single_stream(&replaced)?;
+    #[cfg(test)]
+    tests::stage("acl");
     AccessList::of(&replaced)?.give_to(&file)?;
     // All its attributes, such as hidden. One that cannot be set this way, such
     // as encrypted, is for `ReplaceFileW` to keep.
+    #[cfg(test)]
+    tests::stage("permissions");
     file.set_permissions(before.permissions())?;
+    #[cfg(test)]
+    tests::stage("verify attributes");
     if file.metadata()?.file_attributes() != before.file_attributes() {
         return Err(unsupported("a new file cannot have its attributes"));
     }
+    #[cfg(test)]
+    tests::stage("times");
     file.set_times(FileTimes::new().set_created(before.created()?))?;
     drop(file);
     let old = unique_temp_path(path);
+    #[cfg(test)]
+    tests::stage("link");
     link(path, &old)?;
-    fs::rename(new, path).inspect_err(|_| discard(&old))?;
+    #[cfg(test)]
+    let renamed = tests::rename(new, path);
+    #[cfg(not(test))]
+    let renamed = fs::rename(new, path);
+    #[cfg(test)]
+    tests::end_call();
+    renamed.inspect_err(|_| discard(&old))?;
+    #[cfg(test)]
+    tests::stage("renamed");
     Ok(old)
 }
 
@@ -123,7 +153,14 @@ fn unsupported(why: &str) -> io::Error {
 /// a moment nothing is at `path`, and for another it cannot be read.
 fn replace_in_two_steps(new: &Path, path: &Path) -> Result<PathBuf, ReplaceError> {
     let old = unique_temp_path(path);
-    let Err(error) = super::super::replace_file_w(new, path, Some(&old)) else {
+    #[cfg(test)]
+    tests::stage("ReplaceFileW");
+    let result = super::super::replace_file_w(new, path, Some(&old));
+    #[cfg(test)]
+    tests::end_call();
+    let Err(error) = result else {
+        #[cfg(test)]
+        tests::stage("replaced");
         return Ok(old);
     };
     // It can fail after it moved the file at `path` away.
