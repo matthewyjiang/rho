@@ -59,11 +59,6 @@ pub(crate) enum SocketFound {
     Private,
 }
 
-/// `<rho home>/daemon`, the daemon's [`DaemonPaths::state_dir`].
-pub(crate) fn state_dir(rho_home: &Path) -> PathBuf {
-    rho_home.join("daemon")
-}
-
 impl DaemonPaths {
     /// A nested rho uses the serving daemon's runtime root without changing
     /// XDG_RUNTIME_DIR for the rest of the command. Empty selects the home
@@ -83,7 +78,7 @@ impl DaemonPaths {
     ) -> Result<Self, DaemonPathError> {
         let xdg_runtime_dir = Self::runtime_root(env).map(PathBuf::from);
         let endpoint = DaemonEndpoint::locate(rho_home, xdg_runtime_dir.as_deref())?;
-        let state_dir = state_dir(rho_home);
+        let state_dir = crate::paths::daemon_state_dir(rho_home);
         Ok(Self {
             lock: state_dir.join("daemon.lock"),
             info_file: state_dir.join("daemon.json"),

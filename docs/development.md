@@ -453,6 +453,8 @@ The script uses only the Python standard library and reads policy from `scripts/
 - The pull request tools ask the channel which projects it shares on each call. The inbox checks the target against those projects without depending on the bot.
 - Pull request news supplies the card and ordered events. The turn boundary builds the transcript row and uses the shared notification policy for urgency and IDs.
 - Pull request code must not depend on `daemon`. Forge commands also run standalone, so both callers use `user_login` for account and shell discovery. The daemon still owns account locks.
+- The bot can read saved state without the daemon. Both use `paths::daemon_state_dir` to locate that state under the supplied Rho home.
+- Bot approvals and a session's own questions share `question_id::QuestionId` across restarts. The bot manages approvals without depending on `self_questions`.
 - The bot and the session prompt parser both use `context_fence` to quote text for the model. The bot must not depend on `prompt_content`.
 - The bot does not depend on the machines command. Both use `paths::shown_folder` with the home directory each caller supplies.
 - The bot writes turn text and decides when to remind the model. The session host supplies the registered shell tool name, appends the text to the prompt and builds the reminder transcript row. The bot supplies individual chat news lines. Only the session host turns them into model context for a private turn.

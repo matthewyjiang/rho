@@ -63,6 +63,7 @@ mod prompt_history;
 mod prompt_templates;
 #[doc(hidden)]
 pub mod pty;
+mod question_id;
 mod questionnaire;
 mod quiet_compaction;
 mod sdk_config;

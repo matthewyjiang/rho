@@ -42,11 +42,9 @@ use rho_sdk::{
 use tokio::sync::mpsc;
 
 use crate::{
-    app::{
-        self_questions::QuestionId,
-        session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
-    },
+    app::session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     permission_policy::{Away, DENIED_BY_USER},
+    question_id::QuestionId,
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretTarget},

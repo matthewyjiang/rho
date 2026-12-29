@@ -19,6 +19,11 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(path).map(without_verbatim_prefix)
 }
 
+/// The daemon's state directory under `rho_home`.
+pub(crate) fn daemon_state_dir(rho_home: &Path) -> PathBuf {
+    rho_home.join("daemon")
+}
+
 /// The last component of `path`, which names a workspace well enough.
 pub(crate) fn dir_name(path: &Path) -> String {
     path.file_name()
