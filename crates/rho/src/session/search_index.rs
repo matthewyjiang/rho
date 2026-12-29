@@ -197,8 +197,14 @@ pub(crate) fn open(root: &Path) -> anyhow::Result<Connection> {
     let database = OwnerOnlySqlite::open(path, ParentDirectoryPrivacy::EnforcePrivate, migrate)?;
     // `migrate` enabled the connection-local foreign_keys pragma on this
     // same connection.
-    Ok(database.into_connection())
+    let connection = database.into_connection();
+    connection.pragma_update(None, "journal_size_limit", LOG_LIMIT)?;
+    Ok(connection)
 }
+
+/// The most bytes the write-ahead log keeps once it is in the index. SQLite
+/// writes over a longer one in place, first reading what memory no longer holds.
+const LOG_LIMIT: u64 = 16 * 1024 * 1024;
 
 const SCHEMA_VERSION: u32 = 10;
 
