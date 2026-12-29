@@ -104,32 +104,6 @@ pub(crate) fn is_browser_tool(name: &str) -> bool {
     }
 }
 
-/// Returns whether a canonical built-in tool can mutate workspace or run state.
-pub(crate) fn canonical_tool_is_mutating(name: &str) -> Option<bool> {
-    match name {
-        "agent" | "agents" | "bash" | "codemode" | "powershell" | "process" | "trigger"
-        | "workflow" | "workflow_command" | "write" => Some(true),
-        name if rho_tools::EditFormat::is_edit_tool_name(name) => Some(true),
-        "advisor"
-        | "exit_plan_mode"
-        | "fetch_content"
-        | "get_search_content"
-        | "glob"
-        | "grep"
-        | "list_dir"
-        | "message_parent"
-        | "questionnaire"
-        | "read_file"
-        | "request_parent_action"
-        | "rho"
-        | "sessions"
-        | "skill"
-        | "todo"
-        | "web_search" => Some(false),
-        _ => None,
-    }
-}
-
 /// Function tools advertised as async on Responses when the model allows it.
 ///
 /// v1: the `agent` tool is the only async tool. The provider stamps `"async":

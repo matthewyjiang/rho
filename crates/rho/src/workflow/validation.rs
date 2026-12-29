@@ -140,6 +140,32 @@ fn checked_add(budget: &super::Budget, left: u64, right: u64) -> WorkflowResult<
     Ok(actual)
 }
 
+/// Returns whether a canonical built-in tool can mutate workspace or run state.
+pub(crate) fn canonical_tool_is_mutating(name: &str) -> Option<bool> {
+    match name {
+        "agent" | "agents" | "bash" | "codemode" | "powershell" | "process" | "trigger"
+        | "workflow" | "workflow_command" | "write" => Some(true),
+        name if rho_tools::EditFormat::is_edit_tool_name(name) => Some(true),
+        "advisor"
+        | "exit_plan_mode"
+        | "fetch_content"
+        | "get_search_content"
+        | "glob"
+        | "grep"
+        | "list_dir"
+        | "message_parent"
+        | "questionnaire"
+        | "read_file"
+        | "request_parent_action"
+        | "rho"
+        | "sessions"
+        | "skill"
+        | "todo"
+        | "web_search" => Some(false),
+        _ => None,
+    }
+}
+
 fn validate_node_shape(node: &Node, workflow: &FrozenWorkflow) -> WorkflowResult<()> {
     if node.timeout_seconds == 0
         || node.timeout_seconds > workflow.runtime_limits.node_timeout_seconds
@@ -241,7 +267,7 @@ fn validate_node_shape(node: &Node, workflow: &FrozenWorkflow) -> WorkflowResult
         }
         if node.access == WorkspaceAccess::ReadOnly {
             for capability in &agent.capabilities {
-                match crate::tools::canonical_tool_is_mutating(capability) {
+                match canonical_tool_is_mutating(capability) {
                     Some(false) => {}
                     Some(true) => {
                         return Err(WorkflowError::InvalidAccess {
