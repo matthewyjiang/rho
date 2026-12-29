@@ -38,13 +38,21 @@ impl AppendCursor {
     /// parsed from, or loads it. An unchanged one goes back with
     /// [`Self::keep_tree`].
     pub(super) fn take_tree(&mut self, path: &Path) -> anyhow::Result<SessionTree> {
+        self.take_tree_or(path, SessionTree::load)
+    }
+
+    fn take_tree_or(
+        &mut self,
+        path: &Path,
+        load: impl FnOnce(&Path) -> anyhow::Result<SessionTree>,
+    ) -> anyhow::Result<SessionTree> {
         let stamp = CacheStamp::of(path);
         let cached = self.tree.take();
         match cached.filter(|_| self.cached_stamp == Some(stamp)) {
             Some(tree) => Ok(tree),
             None => {
                 self.cached_stamp = Some(stamp);
-                SessionTree::load(path)
+                load(path)
             }
         }
     }
@@ -135,3 +143,7 @@ fn file_ends_with_newline(path: &Path) -> bool {
     let mut last = [0u8; 1];
     matches!(file.read_exact(&mut last), Ok(())) && last[0] == b'\n'
 }
+
+#[cfg(test)]
+#[path = "append_cursor_tests.rs"]
+mod tests;

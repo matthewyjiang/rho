@@ -17,10 +17,10 @@ use crate::sqlite_support::is_lock_contention;
 
 /// How long a search waits before it answers from what the index holds.
 #[cfg(not(test))]
-const PATIENCE: Duration = Duration::from_secs(3);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(3);
 /// Tests expect what they just saved, however busy the machine is.
 #[cfg(test)]
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 /// The same for one that asks for a reconcile, which looks at every file.
 const RECONCILE_PATIENCE: Duration = Duration::from_secs(60);
 
@@ -46,7 +46,8 @@ pub(crate) fn up_to_date(
     up_to_date_within(patience, root, reconcile, locate, cancellation)
 }
 
-fn up_to_date_within(
+/// [`up_to_date`], which waits up to `patience` in any case.
+pub(crate) fn up_to_date_within(
     patience: Duration,
     root: &Path,
     reconcile: bool,
