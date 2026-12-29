@@ -32,8 +32,10 @@ use crate::{
     credential_store::UntrackedCredentialStore,
     hooks::{Presence, Watch},
     paths::{bot_address, bot_place, BotPlace, BotRoot},
+    prompt::{HostPrompt, HostPromptMode},
     quiet_compaction::AGENT_LIFETIME,
     session::SessionOrigin,
+    tools::channel_shell,
     workspace::{HooksSaid, ProjectTrust},
 };
 
@@ -118,8 +120,11 @@ impl LoadedSession {
                 chat.owner_joined();
             }
         }
-        let prompt = bot.host_prompt(runtime.seen_files());
-        runtime.set_host_prompt(prompt)
+        let text = bot.turn_text(runtime.seen_files(), channel_shell::TOOL_NAME);
+        runtime.set_host_prompt(HostPrompt {
+            mode: HostPromptMode::Append,
+            text,
+        })
     }
 }
 

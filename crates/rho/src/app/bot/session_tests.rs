@@ -172,8 +172,7 @@ async fn it_reads_the_channels_folders_and_nothing_else() {
     }
     write(bots.folder(CHANNEL).join("AGENTS.md"), "be loud");
     assert!(!session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("be loud"));
     bots.set_can_read(CHANNEL, &shared, /*allowed*/ false)
         .unwrap();

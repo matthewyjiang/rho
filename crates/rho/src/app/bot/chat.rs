@@ -22,11 +22,7 @@ use super::{
     service::{Bots, Refused},
     session::{Asker, ChannelSession},
 };
-use crate::{
-    app::prompt_content::PromptContext,
-    paths::BotPlace,
-    prompt::{HostPrompt, HostPromptMode},
-};
+use crate::{app::prompt_content::PromptContext, paths::BotPlace};
 use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A session of the bot, by where it talks.
@@ -107,10 +103,10 @@ impl BotSession {
 
     /// What its turns are told of the place, as it is now. What it is told of
     /// files, its agent has `seen`.
-    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    pub(crate) fn turn_text(&self, seen: &SeenFiles, shell_name: &str) -> String {
         match self {
-            Self::Chat(chat) => chat.host_prompt(seen),
-            Self::Channel(channel) => channel.host_prompt(seen),
+            Self::Chat(chat) => chat.turn_text(seen),
+            Self::Channel(channel) => channel.turn_text(seen, shell_name),
         }
     }
 }
@@ -360,17 +356,14 @@ impl ChatSession {
         }
     }
 
-    fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    fn turn_text(&self, seen: &SeenFiles) -> String {
         let bots = &self.0.bots;
         let memory = memory::read(&bots.chat_folder(), seen);
         let state = bots.state();
         let bot = state.record.bot.as_ref();
-        HostPrompt {
-            mode: HostPromptMode::Append,
-            text: bot.map_or_else(String::new, |bot| {
-                prompts::chat(&bot.name, bot.discord.as_ref(), &memory)
-            }),
-        }
+        bot.map_or_else(String::new, |bot| {
+            prompts::chat(&bot.name, bot.discord.as_ref(), &memory)
+        })
     }
 }
 
