@@ -232,6 +232,12 @@
     },
     {
       "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["self_questions"]],
+      "production_only": true,
+      "reason": "bot approvals share QuestionId, not the session question lifecycle"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
       "sequences": [["prompt_content"]],
       "production_only": true,
       "reason": "the bot uses context_fence, not the session prompt parser"
