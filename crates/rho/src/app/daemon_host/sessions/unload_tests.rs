@@ -105,6 +105,37 @@ async fn a_session_idle_for_the_grace_leaves_and_no_other() {
     );
 }
 
+// Covers: a session something else works on, as a delete that waits for the
+// disk, holds up no other session's unload, and leaves at a later sweep once
+// it is free.
+// Owner: daemon idle session unload.
+#[tokio::test]
+async fn a_session_locked_by_other_work_holds_up_no_other_unload() {
+    let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let jobs = Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap()));
+    let sessions = Sessions::new(jobs, home.path(), ScriptedForge::new());
+    let locked = load(&sessions, &root, Load::Saved).await;
+    load(&sessions, &root, Load::Saved).await;
+    sessions.sweep(GRACE).await;
+    tokio::time::pause();
+    tokio::time::advance(GRACE).await;
+    tokio::time::resume();
+
+    let deleting = sessions.reopening.lock(&locked.id).await;
+    // A failure bound: a sweep that waits for the lock never ends.
+    tokio::time::timeout(Duration::from_secs(30), sessions.sweep(GRACE))
+        .await
+        .expect("the sweep waits for no session's lock");
+    let while_locked = jobs_of(sessions.loaded().values());
+    drop(deleting);
+    sessions.sweep(GRACE).await;
+
+    assert_eq!(
+        (while_locked, sessions.loaded().len()),
+        (jobs_of([&locked]), 0)
+    );
+}
+
 // Covers: the idle unload keeps the opening of a saved session, so pull
 // request news or a trigger can reopen it, only when it watches a pull
 // request or a trigger runs in it, and its client asked for daemon turns:
