@@ -34,6 +34,7 @@ use tokio::sync::{mpsc, Notify};
 use super::peer_sessions::Receipt;
 use crate::display_transcript::NotificationRow;
 use crate::questionnaire::{answer_text, QuestionnaireResponse};
+use crate::tools::ui::escaped;
 
 /// Names one question a session asked of itself, across daemons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -170,6 +171,8 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
+    /// The card's text: Markdown that shows each question and reply as it was
+    /// written.
     fn body(&self) -> String {
         let mut lines = Vec::new();
         for answer in &self.given.answers {
@@ -196,7 +199,8 @@ impl Answer {
             Some(_) => lines.push("answered by another agent".into()),
             None => {}
         }
-        lines.join("\n")
+        let lines = lines.iter().flat_map(|line| line.lines());
+        lines.map(escaped).collect::<Vec<_>>().join("\n")
     }
 
     /// The answer as a card, which its question titles. It is finished work, as
