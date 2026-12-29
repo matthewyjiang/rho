@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.7.0...rho-browser-v0.8.0) (2026-12-29)
+
+
+### Features
+
+* **browser:** run frames from other sites in processes of their own ([#3049](https://github.com/matthewyjiang/rho/issues/3049)) ([926b19d](https://github.com/matthewyjiang/rho/commit/926b19d2218485d944189b17a8721d3057a46e0e))
+
 ## [0.7.0](https://github.com/matthewyjiang/rho/compare/rho-browser-v0.6.0...rho-browser-v0.7.0) (2026-12-26)
 
 
