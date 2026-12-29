@@ -11189,6 +11189,7 @@
           "type": "string"
         },
         "offset": {
+          "description": "Absolute offset of the next byte wanted. Replay starts at `first` if older.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -12663,6 +12664,7 @@
           "type": "integer"
         },
         "first": {
+          "description": "Absolute offset of the oldest retained output byte, or `next` if empty.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -12684,6 +12686,7 @@
           ]
         },
         "next": {
+          "description": "Absolute offset just past the output produced so far.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -13579,6 +13582,7 @@
       "description": "Byte positions in a kept shell are absolute, including on a new stream.",
       "properties": {
         "attached": {
+          "description": "Whether a stream currently owns the shell. Attaching replaces that stream.",
           "type": "boolean"
         },
         "columns": {
@@ -13598,9 +13602,11 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Final stream status if the shell has ended but output remains available."
         },
         "expires_at": {
+          "description": "Unix seconds when detached retention ends, absent while attached.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -13609,6 +13615,7 @@
           ]
         },
         "first": {
+          "description": "Absolute offset of the oldest retained output byte, or `next` if empty.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -13630,6 +13637,7 @@
           ]
         },
         "next": {
+          "description": "Absolute offset just past the output produced so far.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -17910,6 +17918,19 @@
           "properties": {
             "kind": {
               "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Rho reminded the machine's bot that it sent nothing in its turn. The\ncard is about the bot's work: a person need not see it. In the bot's\nRho chat, silence after it is the bot's decision, so a client shows no\nunsent text of that turn, unless the person joined it later.",
+          "properties": {
+            "kind": {
+              "const": "reminder",
               "type": "string"
             }
           },

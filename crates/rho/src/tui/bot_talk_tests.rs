@@ -183,7 +183,7 @@ fn a_turn_that_sent_nothing_ends_with_what_the_model_wrote() {
 // Covers: the bot's notes to itself, in a turn that another session, Rho or
 // news of its work began, shown to the person as unsent messages; or its
 // answer to them lost since something else began the turn, or they acted on a
-// surface
+// surface; or its note that nothing is needed, once it was reminded
 // Owner: tui bot talk
 #[test]
 fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
@@ -199,12 +199,15 @@ fn only_a_turn_the_person_had_a_part_in_says_that_it_sent_nothing() {
     let process = NotificationSubject::Process { id: "p1".into() };
     let news = (card(), None, Some(process));
     let answer = (card(), None, Some(NotificationSubject::Answer));
+    let reminder = (card(), None, Some(NotificationSubject::Reminder));
     let from_session = (prompt(), Some(session), None);
     let from_person = (prompt(), None, None);
     let mut talk = BotTalk::with(SavedTalk::chat_with("Pip"));
     for (heard, joined) in [
         (vec![news.clone()], false),
-        (vec![from_person], true),
+        (vec![from_person.clone()], true),
+        (vec![from_person.clone(), reminder.clone()], false),
+        (vec![from_person.clone(), reminder, from_person], true),
         // The turn before was theirs, this one isn't.
         (vec![from_session.clone()], false),
         (vec![(prompt(), Some(restart), None)], false),

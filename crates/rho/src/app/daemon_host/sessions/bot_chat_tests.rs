@@ -1,9 +1,9 @@
 use pretty_assertions::assert_eq;
 use rho_protocol::methods::SessionSteerQueried;
 use rho_sdk::{
-    model::{ContentBlock, ModelIdentity, ModelRequest, ModelResponse},
+    model::{ContentBlock, Message as ModelMessage, ModelIdentity, ModelRequest, ModelResponse},
     provider::{ModelProvider, ProviderFuture},
-    UserInput,
+    ProviderError, UserInput,
 };
 use serde_json::json;
 use tempfile::TempDir;
@@ -19,9 +19,9 @@ use std::{
 
 use super::*;
 use crate::app::{
-    bot::{test_support::Fake, Asker, BotSession, Part},
+    bot::{test_support::Fake, Asker, BotSession, Part, REMINDER},
     daemon_host::{
-        jobs::{JobEvent, JobRegistry, JobStore, TurnEnd, TurnRecord},
+        jobs::{JobEvent, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
         sessions::{
             prompt_keys::KeyDigest,
             queue::{tests::message, Message, Owner},
@@ -177,7 +177,7 @@ async fn an_unwritten_chat_is_saved_but_not_listed() {
 }
 
 /// Writes the same text, which nobody is sent, to each request, the first
-/// once it may.
+/// once it may, and nothing at all once it is reminded.
 struct Silent {
     requests: AtomicUsize,
     may: Semaphore,
@@ -188,11 +188,16 @@ impl ModelProvider for Silent {
         ModelIdentity::new("test", "test", "model")
     }
 
-    fn send_turn<'a>(&'a self, _: ModelRequest<'a>) -> ProviderFuture<'a> {
+    fn send_turn<'a>(&'a self, request: ModelRequest<'a>) -> ProviderFuture<'a> {
         Box::pin(async move {
             self.requests.fetch_add(1, Ordering::SeqCst);
             // Open from then on.
             drop(self.may.acquire().await.unwrap());
+            if let Some(ModelMessage::BoundaryInput(input)) = request.messages.last() {
+                if format!("{input:?}").contains(&format!("{REMINDER:?}")) {
+                    return Err(ProviderError::empty_response("nothing"));
+                }
+            }
             let text = ContentBlock::Text("nothing new".to_owned());
             Ok(ModelResponse::Assistant(vec![text]))
         })
@@ -218,6 +223,7 @@ enum Then {
     AgentSteers,
     OwnerSteers,
     AnsweredThenOwnerSteers,
+    OwnerActs,
 }
 
 /// Presses the button of a surface that the `ui` tool showed in `session`.
@@ -249,14 +255,16 @@ async fn act(sessions: &Sessions, session: &LoadedSession) {
 
 // Covers: the bot told at each end of a turn its owner had no part in that it
 // owes an answer, so that it writes to them all night; or not told so once the
-// owner started, joined or acted before the turn
+// owner started, joined or acted before the turn; and its silence after that
+// asked for again, or taken for a failure
 // Owner: daemon bot chat
 #[tokio::test]
 async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
     use {Starts::*, Then::*};
     let owner: fn() -> Owner = || Owner::Person;
     let agent: fn() -> Owner = || Owner::Agent;
-    // The requests made: one more for each steer, and one for a reminder.
+    // The requests made: one more for each steer or action, and one for a
+    // reminder, which waits for what they did.
     for (starts, then, requests) in [
         (Notice, Nothing, 1),
         (Prompt(agent), Nothing, 1),
@@ -266,6 +274,7 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         (OwnerActedAsTurnEnded, Nothing, 2),
         (Notice, OwnerSteers, 3),
         (Prompt(owner), AnsweredThenOwnerSteers, 3),
+        (Prompt(owner), OwnerActs, 3),
     ] {
         let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
         let fake = Fake::start().await;
@@ -326,6 +335,7 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         });
         match then {
             Nothing => {}
+            OwnerActs => act(&sessions, &session).await,
             AgentSteers => drop(sessions.steer(steer).await.unwrap()),
             OwnerSteers | AnsweredThenOwnerSteers => {
                 let person = connect_person(&sessions).await;
@@ -336,5 +346,11 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         model.may.add_permits(1);
         until(|| session.turn().active.is_none(), "the turn didn't end").await;
         assert_eq!(asked(), requests, "{starts:?}, {then:?}");
+        let state = jobs.get(&session.job).unwrap().state;
+        assert_eq!(
+            state,
+            JobState::Ended(TurnEnd::Completed),
+            "{starts:?}, {then:?}"
+        );
     }
 }

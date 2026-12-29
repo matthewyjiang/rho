@@ -19,7 +19,6 @@ use super::{
     memory,
     outbound::Outbound,
     prompts,
-    reminder::Reminder,
     service::{Bots, Refused},
     session::{Asker, ChannelSession},
 };
@@ -96,14 +95,12 @@ impl BotSession {
         }
     }
 
-    /// Whether the turn did something its people see, or owes its owner
-    /// nothing, so that a model with no more to say may just end it.
+    /// Whether a model with no more to say may just end the turn: in the chat
+    /// always, as one that owes its owner something is reminded first, and in
+    /// a channel once it did something people see.
     pub(crate) fn may_end(&self) -> bool {
         match self {
-            Self::Chat(chat) => {
-                let turn = chat.turn();
-                !turn.owed || turn.posted
-            }
+            Self::Chat(_) => true,
             Self::Channel(channel) => channel.may_end(),
         }
     }
@@ -133,11 +130,11 @@ struct Inner {
 #[derive(Default)]
 struct Turn {
     /// Whether its owner wrote or acted in it, and it has since neither sent
-    /// them a message nor shown a surface.
+    /// them a message, nor shown a surface, nor been reminded that it didn't:
+    /// silence after that is its answer.
     owed: bool,
-    /// Whether it posted in a channel, which is no answer to its owner.
-    posted: bool,
-    reminder: Reminder,
+    /// Whether its owner did nothing since the reminder on its way was due.
+    reminding: bool,
     proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     steered: bool,
 }
@@ -281,8 +278,7 @@ impl ChatSession {
     pub(crate) fn owner_joined(&self) {
         let mut turn = self.turn();
         turn.owed = true;
-        turn.posted = false;
-        turn.reminder = Reminder::default();
+        turn.reminding = false;
     }
 
     /// The owner acts on a surface, which may change what they asked for as a
@@ -332,23 +328,22 @@ impl ChatSession {
         if !current() {
             return Err(EXPIRED.into());
         }
-        let link = post.send(current).await?;
-        self.turn().posted = true;
-        Ok(link)
+        post.send(current).await
     }
 
     fn reminder(&self) -> Option<String> {
         let mut turn = self.turn();
-        let due = turn.owed && turn.reminder.due(&self.0.bots.0.reminded.chat, "chat");
-        due.then(|| {
-            "[Rho] You haven't answered your owner yet. Send your answer with message_channel."
-                .to_owned()
-        })
+        turn.reminding = turn.owed;
+        turn.owed.then(|| REMINDER.to_owned())
     }
 
     fn reminded(&self) {
-        let tally = &self.0.bots.0.reminded.chat;
-        self.turn().reminder.given(tally, "chat");
+        self.0.bots.0.reminded.count_chat();
+        let mut turn = self.turn();
+        // What they did while it was on its way is owed a word of its own.
+        if std::mem::take(&mut turn.reminding) {
+            turn.owed = false;
+        }
     }
 
     fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
@@ -364,6 +359,9 @@ impl ChatSession {
         }
     }
 }
+
+/// Leaves it to the model whether an answer is needed.
+pub(crate) const REMINDER: &str = "[Rho] You have sent your owner nothing since their last message. If they asked for or need something, send it with message_channel. If there is nothing to answer, such as after \"ok, thanks\", end the turn without a message.";
 
 const EXPIRED: &str = "That turn ended. Do not retry.";
 

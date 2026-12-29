@@ -1,8 +1,39 @@
-//! What tells a model, once in a turn, that nobody has its answer yet. The
-//! daemon's log keeps how often that was needed and how often it didn't
-//! help, for the private chat and for channels, with no word of anyone's.
+//! What tells a model, once in a turn, that nobody has its answer yet. In the
+//! private chat it may then decide that none is needed. The daemon's log keeps
+//! how often that was needed and, for channels, how often it didn't help, with
+//! no word of anyone's.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use rho_protocol::display::{
+    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+    NotificationSubject, NotificationTone, NotificationVisibility,
+};
+
+use crate::display_transcript::NotificationRow;
+
+/// What clients are told of a reminder, by whose subject they know it.
+pub(crate) fn card() -> NotificationRow {
+    let card = NotificationCard {
+        title: "Reminded about message_channel".to_owned(),
+        sender: "rho".to_owned(),
+        recipient: "bot".to_owned(),
+        delivery: NotificationDelivery::Queued,
+        tone: NotificationTone::Neutral,
+        preview: NotificationPreview::Truncated,
+        visibility: NotificationVisibility::Activity,
+        reference: None,
+        subtitle: None,
+        body: String::new(),
+        output: None,
+        details: Vec::new(),
+    };
+    NotificationRow::single(
+        card,
+        NotificationSubject::Reminder,
+        NotificationOutcome::Update,
+    )
+}
 
 /// How a turn that may owe an answer stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,8 +66,16 @@ impl Reminder {
 /// Since Rho started.
 #[derive(Debug, Default)]
 pub(super) struct Tallies {
-    pub(super) chat: Tally,
+    /// The reminders given in the private chat.
+    pub(super) chat: AtomicU64,
     pub(super) channels: Tally,
+}
+
+impl Tallies {
+    pub(super) fn count_chat(&self) {
+        let needed = self.chat.fetch_add(1, Ordering::Relaxed) + 1;
+        tracing::info!(needed, "reminded the bot in its Rho chat");
+    }
 }
 
 #[derive(Debug, Default)]

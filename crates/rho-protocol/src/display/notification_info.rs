@@ -236,6 +236,11 @@ pub enum NotificationSubject {
     /// of its own, or a surface it showed. The card's title says what,
     /// and [`NotificationInfo::answers`] each question with its reply.
     Answer,
+    /// Rho reminded the machine's bot that it sent nothing in its turn. The
+    /// card is about the bot's work: a person need not see it. In the bot's
+    /// Rho chat, silence after it is the bot's decision, so a client shows no
+    /// unsent text of that turn, unless the person joined it later.
+    Reminder,
     /// Something none of the other kinds names.
     Other,
     /// A kind a newer daemon sends.

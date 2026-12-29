@@ -61,7 +61,8 @@ fn answering(session: &Session, bot: BotSession) -> Delegation {
 #[tokio::test]
 async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
     for (place, by_owner, did, requests) in [
-        (BotPlace::Chat, true, Did::Nothing, Err(1)),
+        // Reminded once, and then its silence is the answer.
+        (BotPlace::Chat, true, Did::Nothing, Ok(2)),
         (BotPlace::Chat, true, Did::Posted, Ok(1)),
         // Nobody waits for an answer.
         (BotPlace::Chat, false, Did::Nothing, Ok(1)),

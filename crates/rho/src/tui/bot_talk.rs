@@ -96,7 +96,8 @@ pub(super) struct BotTalk {
     /// The `message_channel` and `react` calls under way, with what each says.
     calls: HashMap<ToolCallId, Pending>,
     /// Whether the person here wrote in the turn under way or acted on a
-    /// surface that it heard of.
+    /// surface that it heard of, and the bot was not reminded of it since: it
+    /// then sends nothing because nothing is needed.
     joined: bool,
     /// Whether the turn under way sent a message or a reaction here, or showed
     /// a surface.
@@ -142,11 +143,12 @@ impl BotTalk {
         origin: Option<&MessageOrigin>,
         about: Option<&NotificationSubject>,
     ) {
-        self.joined |= match event {
-            SessionEvent::UserMessage { .. } => origin.is_none(),
-            SessionEvent::Card { .. } => matches!(about, Some(NotificationSubject::Answer)),
-            _ => false,
-        };
+        match (event, about) {
+            (SessionEvent::UserMessage { .. }, _) => self.joined |= origin.is_none(),
+            (SessionEvent::Card { .. }, Some(NotificationSubject::Answer)) => self.joined = true,
+            (SessionEvent::Card { .. }, Some(NotificationSubject::Reminder)) => self.joined = false,
+            _ => {}
+        }
     }
 
     /// What `update` shows, if it is of a call that sends a message or a
@@ -276,8 +278,8 @@ pub(super) fn from_discord(origin: Option<&MessageOrigin>) -> Option<Vec<DaemonV
     Some(left_out.into_iter().chain(said).collect())
 }
 
-/// The card of what Rho told the bot's model without one, such as a reminder
-/// to answer: work, where a notice of its own would stand among the messages.
+/// The card of what Rho told the bot's model without one: work, where a notice
+/// of its own would stand among the messages.
 pub(super) fn told(title: String, plain: String) -> NotificationCard {
     NotificationCard {
         title,
