@@ -369,9 +369,9 @@ guaranteed. Use `read` or `wait` to check what happened.
 
 If a turn finishes normally without reading the message, it stays queued for
 a later turn. After a failure, stop or crash, Rho holds saved, unread messages
-instead of running them automatically. A new agent prompt releases
-held messages only when they all came from that same session. Otherwise the new
-message waits with them until the person writes there again.
+instead of running them automatically. If any held message is from a person,
+agent prompts wait until the person writes there again. Otherwise the next
+agent prompt resumes the queue, and the older messages run first.
 
 A prompt to a linked machine still waits for the turn to start or joins its running turn.
 An older local daemon also returns `started` or `joined`. At the running-session limit,

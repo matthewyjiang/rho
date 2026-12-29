@@ -88,13 +88,12 @@ impl LoadedSession {
 
     /// Message `turn`, which waits, was sent again by `owner`, who may not
     /// know that it was kept, as when the daemon was killed before it
-    /// answered. In a held queue it counts as any message sent now: it runs
-    /// first and sets the rest going, if `owner` may. Call under the turn
-    /// lock.
+    /// answered. A retry may release the queue just like a new message.
+    /// Call under the turn lock.
     pub(super) fn queue_sent_again(&self, turn: &TurnId, owner: &Owner) {
         self.queued_by(owner);
-        if self.queue.lock().held && self.queue.releases(owner) {
-            self.change_queue(|queue| queue.release_first(turn));
+        if self.queue.lock().held {
+            self.change_queue(|queue| queue.edit(|state| state.resume(owner, turn)));
         }
     }
 
@@ -127,13 +126,7 @@ impl LoadedSession {
         if self.queue.is_empty() {
             return;
         }
-        let releases = self.queue.releases(&message.owner);
-        self.change_queue(|queue| {
-            queue.starts(&message.turn);
-            if releases {
-                queue.release();
-            }
-        });
+        self.change_queue(|queue| queue.starts(message));
     }
 
     /// Takes out turn `turn`'s message, if it waited here: the turn began, so

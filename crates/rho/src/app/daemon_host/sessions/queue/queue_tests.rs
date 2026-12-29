@@ -68,25 +68,30 @@ pub(super) fn queue(queues: &Queues) -> Arc<Queue> {
     queues.of(&id, SessionPersistence::Saved)
 }
 
-// Covers: a held queue goes on only for a person, or for a session whose own
-// messages are all that waits, so no agent sets off what a person wrote.
+// Covers: agents resume an agent-only queue in send order. Only a person
+// can release a person's held message and put the new instruction first.
 // Owner: the queue's rules.
 #[test]
 fn who_sets_a_held_queue_going() {
     let mine = || Owner::Session(here("mine"));
     let cases = [
-        (vec![mine(), Owner::Person], Owner::Person, true),
-        (vec![mine(), mine()], mine(), true),
-        (vec![mine(), Owner::Person], mine(), false),
-        (vec![mine()], Owner::Session(here("other")), false),
-        (vec![Owner::Agent], Owner::Agent, false),
+        (vec![mine(), Owner::Person], Owner::Person, Some("new")),
+        (vec![mine()], mine(), Some("old")),
+        (vec![mine(), Owner::Person], mine(), None),
+        (vec![Owner::Person], Owner::Agent, None),
+        (vec![mine()], Owner::Session(here("other")), Some("old")),
+        (vec![Owner::Agent], Owner::Agent, Some("old")),
+        (vec![Owner::Agent], mine(), Some("old")),
     ];
-    for (held, sender, goes) in cases {
+    for (held, sender, first) in cases {
         let queue = Queue::detached();
         for owner in &held {
-            queue.add(&message("held", owner.clone())).unwrap();
+            queue.add(&message("old", owner.clone())).unwrap();
         }
-        assert_eq!(queue.releases(&sender), goes, "{held:?} for {sender:?}");
+        queue.hold(/*problem*/ None);
+        queue.add(&message("new", sender.clone())).unwrap();
+        let next = queue.next().map(|message| message.listed().text);
+        assert_eq!(next.as_deref(), first, "{held:?} for {sender:?}");
     }
 }
 
@@ -154,7 +159,7 @@ fn each_change_outlives_the_daemon() {
     queues.leave_running();
     assert_eq!(of_next_daemon(), (waits(&["first", "second"]), false));
 
-    queue.starts(&first.turn);
+    queue.starts(&first);
     queue.left(&first.turn);
     assert_eq!(of_next_daemon(), (waits(&["second"]), false));
 
@@ -355,7 +360,7 @@ async fn starts_count_while_unloaded_and_run_in_order_after_restart() {
     for sent in messages {
         let next = after.next().unwrap();
         assert_eq!(next.turn, sent.turn);
-        after.starts(&next.turn);
+        after.starts(&next);
         after.left(&next.turn);
     }
     assert!(restart().of(id, SessionPersistence::Saved).is_empty());
