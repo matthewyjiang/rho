@@ -19,6 +19,9 @@ impl UploadSource for Source {
             extension: Some("bin".to_owned()),
         }
     }
+    fn name(&self) -> Option<&str> {
+        Some("Küste.bin")
+    }
     async fn open(self) -> std::io::Result<Self::Reader> {
         Ok(Cursor::new(self.0))
     }
@@ -90,6 +93,8 @@ async fn deliver(sandbox: &Sandbox, client: &Client) {
         panic!("expected both files")
     };
     let path = Path::new(first.path.as_str());
+    assert!(path.ends_with("Küste.bin"));
+    assert!(Path::new(last.path.as_str()).ends_with("00000001.bin"));
     assert!(fs::read(path).unwrap() == bytes);
     assert!(fs::read(last.path.as_str()).unwrap().is_empty());
     let link = |file: &rho_protocol::UploadedAttachment| ContentBlock::ResourceLink {

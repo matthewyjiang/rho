@@ -114,7 +114,7 @@ impl Dir {
     }
 
     fn child(&self, name: &str, kind: Kind, action: Action) -> io::Result<(File, u64)> {
-        component(name)?;
+        crate::daemon::upload_component(name)?;
         acquire(Some(&self.file), name, kind, action)
     }
 
@@ -154,7 +154,7 @@ impl Dir {
     }
 
     fn rename(&self, from: &str, to: &str, kind: Kind) -> io::Result<()> {
-        component(to)?;
+        crate::daemon::upload_component(to)?;
         if from.eq_ignore_ascii_case(to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -375,31 +375,6 @@ fn check(status: i32) -> io::Result<()> {
         // SAFETY: status came from the synchronous NT call.
         let code = unsafe { RtlNtStatusToDosError(status) };
         return Err(io::Error::from_raw_os_error(code as i32));
-    }
-    Ok(())
-}
-
-fn component(name: &str) -> io::Result<()> {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    let device = matches!(
-        stem.as_str(),
-        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        stem.strip_prefix(*prefix)
-            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
-    });
-    if name.is_empty()
-        || name.ends_with(['.', ' '])
-        || device
-        || name.chars().any(|c| c < ' ' || r#"\/:*?"<>|"#.contains(c))
-        || name.encode_utf16().count() > 255
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(())
 }
