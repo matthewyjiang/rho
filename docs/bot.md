@@ -46,6 +46,8 @@ The chat is where you work with the bot without adding noise to a channel. It is
 - In a channel only your @ brings the line, nobody else's. The bot is told not to bring this chat up there by itself, but nothing enforces that.
 - It holds over a restart, and each bot has its own.
 
+When what you ask takes work, the bot is told to say first what it understood and what it will do, here and in its channels, and to send the result after.
+
 You see what the bot sent you, and the [forms, choices and cards](/tools-workspace#surfaces) it shows. It can show one when you have a real choice to make or several questions to answer at once. Take your time: the bot never holds a turn open for it, and what you do there reaches it in the turn under way or starts a new one, also after Rho restarted. In the terminal, `Ctrl+O` shows and hides the rest of its work. A turn you had a part in that sent and showed you nothing, though it may have posted in a channel, shows its last text, marked "not sent as a message". The text of any other such turn, or of one where the bot stayed silent after the reminder, is among the rest of the bot's work.
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
@@ -361,7 +363,9 @@ The bot has one memory, `~/.rho/bot/MEMORY.md`, for your Rho chat and all its ch
 
 The file should stay under 4,096 bytes, about 75 short lines. When it is longer, Rho tells the bot to shorten it. Over 64 KiB, the bot is told only its size.
 
-- **What anyone writes in the channel can be read by the bot and end up in its memory.** From there it counts in every channel and in your Rho chat. Look into the file when the bot behaves oddly.
+Beside it, `log.md` is the bot's index of what you talked over: one line for each thing decided, finished or dropped, with its day. Long conversations are summarized and details fade, so the bot is told to look there first and then find the full conversation by that day. It writes the lines itself, from your Rho chat and its channels. The log has no size limit, and the bot opens it only when it needs it. You can edit it too.
+
+- **What anyone writes in the channel can be read by the bot and end up in its memory or log.** From there it counts in every channel and in your Rho chat. Look into the files when the bot behaves oddly.
 - **Whoever can ask can have the bot tell what it remembers.** The bot is told not to note passwords, keys or other secrets. Nothing enforces that.
 
 ## Delete it

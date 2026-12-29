@@ -285,7 +285,8 @@ impl Bots {
                     list_files(&folder, &base, &mut files);
                 }
             }
-            let has_memory = whole && files.remove(Path::new(memory::FILE));
+            let mut is_there = |file| files.remove(Path::new(file));
+            let has_memory = whole && (is_there(memory::FILE) | is_there(memory::LOG));
             Ok((has_memory, files))
         });
         let looked = looking.await.map_err(|error| error.to_string());

@@ -129,13 +129,14 @@ async fn only_the_files_of_the_part_go() {
     let bots = talking(&fake).await;
     let (channel, other) = (bots.folder(CHANNEL), bots.folder(OTHER));
     let memory = bots.chat_folder().join(memory::FILE);
+    let log = bots.chat_folder().join(memory::LOG);
     let outside = fake.home().join("outside/kept.txt");
     let files = [
         channel.join("a.txt"),
         channel.join("deep/b.txt"),
         other.join("c.txt"),
     ];
-    for file in files.iter().chain([&memory, &outside]) {
+    for file in files.iter().chain([&memory, &log, &outside]) {
         write(file);
     }
     #[cfg(unix)]
@@ -162,7 +163,7 @@ async fn only_the_files_of_the_part_go() {
     bots.begin_removal(Part::Channel(CHANNEL)).await.unwrap();
     bots.delete_folders(&bots.removal().unwrap()).await.unwrap();
     assert!(!channel.exists());
-    assert!(files[2].exists() && memory.exists() && outside.exists());
+    assert!(files[2].exists() && memory.exists() && log.exists() && outside.exists());
 
     bots.begin_removal(Part::Whole).await.unwrap();
     let removal = bots.removal().unwrap();

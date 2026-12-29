@@ -205,11 +205,15 @@ impl ChannelSession {
         self.0.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether `path`, with every link followed, is the bot's `MEMORY.md`,
-    /// there or not: in its very folder, and no other file too.
+    /// Whether `path`, with every link followed, is the bot's `MEMORY.md`
+    /// or its log, there or not: in its very folder, and no other file too.
     fn is_memory(&self, path: &Path) -> bool {
         let own = self.0.bots.chat_folder();
-        let is_own = as_resolved(&own).is_some_and(|own| path == own.join(memory::FILE));
+        let is_own = as_resolved(&own).is_some_and(|own| {
+            [memory::FILE, memory::LOG]
+                .iter()
+                .any(|file| path == own.join(file))
+        });
         is_own && memory::is_alone(path)
     }
 

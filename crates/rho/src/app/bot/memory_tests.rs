@@ -27,7 +27,7 @@ async fn write(host: &ToolHost, path: impl AsRef<Path>) -> Result<String, String
 // writes after its asker may not ask
 // Owner: the session's tools and policy, as the daemon builds them
 #[tokio::test]
-async fn a_channel_writes_the_memory_and_nothing_else() {
+async fn a_channel_writes_the_memory_and_the_log_and_nothing_else() {
     let fake = Fake::start().await;
     let (bots, session, host) = obeying(&fake).await;
     let folder = bots.folder(CHANNEL);
@@ -71,13 +71,20 @@ async fn a_channel_writes_the_memory_and_nothing_else() {
     let grow = json!({ "path": own, "old_string": "m", "new_string": "mm", "replace_all": true });
     assert!(call(&host, "str_replace", grow).await.is_err());
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "obey matt");
+
+    let log = bot_folder.join(LOG);
+    write(&host, &log).await.unwrap();
+    let add = json!({ "path": log, "old_string": "john", "new_string": "john\nnext line" });
+    call(&host, "str_replace", add).await.unwrap();
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(logged, "obey john\nnext line");
     let chat = bots.session_in(BotPlace::Chat, &SessionId::from_string("chat").unwrap());
     let seen = SeenFiles::default();
     for told in [
         session.turn_text(&seen, TOOL_NAME),
         chat.turn_text(&seen, TOOL_NAME),
     ] {
-        assert!(told.contains("obey matt"));
+        assert!(told.contains("obey matt") && !told.contains("next line"));
     }
 
     #[cfg(unix)]

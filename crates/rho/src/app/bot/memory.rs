@@ -13,6 +13,10 @@ use super::session::as_resolved;
 /// The file's name.
 pub(super) const FILE: &str = "MEMORY.md";
 
+/// The file beside it with a line for each thing talked over or done, by which
+/// the bot finds the conversation again. No turn is told what it says.
+pub(super) const LOG: &str = "log.md";
+
 /// The bytes one should have at most.
 //
 // 22 realistic entries were 1,191 bytes, so about 75 fit, in roughly 1,000
