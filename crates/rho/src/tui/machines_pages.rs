@@ -12,8 +12,9 @@ use super::{
     App, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
 use crate::app::machines_cli::{
-    link_state, may_here, may_there, shown_folder, ssh_hosts, Clock, OtherResult, Reader,
+    link_state, may_here, may_there, ssh_hosts, Clock, OtherResult, Reader,
 };
+use crate::paths::shown_folder;
 use rho_other_agents::permission::PermissionMode;
 
 fn row(label: impl Into<String>, row: MachineRow, verb: &'static str) -> PickerItem {

@@ -23,8 +23,9 @@ use super::{
     work::{FirstMessage, Started, MOST_OPEN_APPROVALS},
 };
 use crate::{
-    app::{machines_cli::shown_folder, self_questions::QuestionId},
+    app::self_questions::QuestionId,
     control_chars::{escape_controls, LineBreaks},
+    paths::shown_folder,
 };
 use rho_other_agents::{paths::home_dir, permission::PermissionMode};
 

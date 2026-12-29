@@ -22,10 +22,10 @@ use crate::{
             jobs::JobId,
             machine_git::{Found, SEARCH_LIMIT},
         },
-        machines_cli::shown_folder,
         pull_requests::checkout::CutShort,
     },
     control_chars::{escape_controls, LineBreaks},
+    paths::shown_folder,
     worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError},
 };
 use rho_other_agents::paths::home_dir;

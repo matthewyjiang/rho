@@ -22,8 +22,8 @@ use super::{
     there::PATIENCE,
 };
 use crate::{
-    app::machines_cli::shown_folder, caller_context::Workspaces, paths::canonicalize,
-    paths::is_plain_absolute,
+    caller_context::Workspaces,
+    paths::{canonicalize, is_plain_absolute, shown_folder},
 };
 use rho_other_agents::paths::home_dir;
 

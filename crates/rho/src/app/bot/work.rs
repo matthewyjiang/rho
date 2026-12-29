@@ -26,13 +26,10 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::{
-        machines_cli::shown_folder, prompt_content::fence_context, pull_requests::unix_ms,
-        self_questions::QuestionId,
-    },
+    app::{prompt_content::fence_context, pull_requests::unix_ms, self_questions::QuestionId},
     control_chars::{escape_controls, LineBreaks},
     notification_format::MODEL_NOTIFICATION_BYTES,
-    paths::is_within,
+    paths::{is_within, shown_folder},
     worktree::is_whole_project,
 };
 use rho_other_agents::{paths::home_dir, permission::PermissionMode};

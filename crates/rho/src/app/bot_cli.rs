@@ -24,13 +24,13 @@ use super::{
     bot::Refused,
     daemon_cli::{self, Reach},
     inline_rows::{choose, Turn},
-    machines_cli::shown_folder,
     secret_input,
 };
 use crate::{
     caller_context::SESSION_ID_ENV,
     cli::{BotChannelCommand, BotCommand, BotFaceName, BotLevelName, BotServiceName},
     daemon::{ConnectAs, Connection},
+    paths::shown_folder,
     presentation::label::plural,
     stdio::stdin_is_terminal,
 };
