@@ -95,9 +95,7 @@ impl Sessions {
             return Ok(Some(Entered::SentAgain(sent)));
         }
         if let Some(turn) = session.queue.waits_with(&message.key) {
-            if !message.kept || message.owner == super::Owner::Person {
-                session.queue_sent_again(&turn, &message.owner);
-            }
+            session.queue_sent_again(&turn, &message.owner);
             return Ok(Some(Entered::Queued {
                 turn,
                 sent_again: true,

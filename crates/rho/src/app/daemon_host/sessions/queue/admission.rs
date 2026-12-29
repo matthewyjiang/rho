@@ -39,9 +39,13 @@ impl Sessions {
                 };
                 self.admits(&session, &turn, &message, /*limit*/ None)?;
                 if let Some(known) = self.check_prompt(&session, &turn, &message)? {
+                    drop(turn);
                     let turn = match known {
                         Entered::SentAgain(sent) => sent.id,
-                        Entered::Queued { turn, .. } => turn,
+                        Entered::Queued { turn, .. } => {
+                            self.go_on_interrupted(&session);
+                            turn
+                        }
                         Entered::Started(_) | Entered::BehindWakeWait => unreachable!(),
                     };
                     return Ok(queued(turn, /*sent_again*/ true));
@@ -98,13 +102,17 @@ impl Sessions {
                     .map_err(|_| super::super::stopping())?;
             }
             let queue = self.queues.of(&id, SessionPersistence::Saved);
-            if let Some(turn) = queue.waits_with(&message.key) {
-                return Ok(queued(turn, /*sent_again*/ true));
-            }
             let open = !queue.runs_on() || self.restart_resumes.waits(&id);
-            message.steers = !command && queue.can_join();
-            let message = Arc::new(message);
-            queue.enqueue(&message, pending).map_err(save_error)?;
+            let answer = if let Some(turn) = queue.waits_with(&message.key) {
+                queue.edit(|state| state.resume(&message.owner, &turn));
+                queued(turn, /*sent_again*/ true)
+            } else {
+                message.steers = !command && queue.can_join();
+                queue
+                    .enqueue(&Arc::new(message), pending)
+                    .map_err(save_error)?;
+                answer
+            };
             drop(loaded);
             if open && queue.runs_on() {
                 queue.open_for_prompt(id, with);
