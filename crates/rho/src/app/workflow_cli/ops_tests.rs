@@ -17,15 +17,17 @@ fn saved_checks_precede_live_refusal_and_recovery_approval() {
     config
         .update(|config| config.permission_mode = crate::permission::PermissionMode::Auto)
         .unwrap();
-    let mut ops = WorkflowOps::open(
-        home.path().to_owned(),
-        Some(config.configured_path().unwrap()),
-        &crate::session_environment::SessionEnvironment::default(),
-    )
-    .unwrap();
+    let environment = crate::session_environment::SessionEnvironment::default();
+    let ops = WorkflowOps {
+        service: super::WorkflowService::new(WorkflowStore::new(home.path()).unwrap()),
+        workspace: home.path().canonicalize().unwrap(),
+        config_path: Some(config.configured_path().unwrap()),
+        search_path: environment.current().path(),
+        project_trust: environment.project_trust(),
+        credentials: environment.credentials(),
+    };
     let workspace = workspace_identity(&ops.workspace).unwrap();
     let graph = workflow(vec![agent_node("review", &[], WorkspaceAccess::ReadOnly)]);
-    ops.service = super::WorkflowService::new(WorkflowStore::new(home.path()).unwrap());
     let mut plan = ops
         .service
         .store()
