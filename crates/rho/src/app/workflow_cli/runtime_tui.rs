@@ -91,10 +91,13 @@ impl RunnerTuiAdapter {
         })
     }
 
-    /// Shows the run on the workflow screen until it ends or is left.
-    pub(super) async fn show(self) -> anyhow::Result<()> {
+    /// Shows the run on the workflow screen until it ends or is left, then
+    /// returns it as saved.
+    pub(super) async fn show(self) -> anyhow::Result<StoredRun> {
+        let store = WorkflowStore::new(&self.rho_home)?;
+        let run_id = self.run_id;
         workflow::run(Box::new(self)).await?;
-        Ok(())
+        Ok(store.load_run(run_id)?)
     }
 
     fn load_snapshot(&self) -> anyhow::Result<WorkflowSnapshot> {

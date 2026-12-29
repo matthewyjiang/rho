@@ -209,7 +209,10 @@ pub(crate) enum RuntimeEvent {
     NeedsRecovery {
         nodes: Vec<TaskInstanceId>,
     },
-    Completed,
+    /// The run ended, whatever its outcome.
+    Completed {
+        outcome: WorkflowOutcome,
+    },
 }
 
 impl RuntimeEvent {
@@ -248,7 +251,14 @@ impl RuntimeEvent {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Completed => "workflow completed".into(),
+            Self::Completed { outcome } => match outcome {
+                WorkflowOutcome::Success => "workflow completed",
+                WorkflowOutcome::Failure => "workflow failed",
+                WorkflowOutcome::Denial => "workflow denied",
+                WorkflowOutcome::Cancellation => "workflow cancelled",
+                WorkflowOutcome::Blocked => "workflow blocked",
+            }
+            .into(),
         }
     }
 }

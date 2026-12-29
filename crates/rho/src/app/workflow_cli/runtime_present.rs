@@ -15,12 +15,20 @@ pub(super) enum RuntimePresentation {
     Jsonl,
 }
 
+/// How a foreground drive that ran into no error stopped.
+pub(super) enum ForegroundEnd {
+    /// The run ended, with the outcome it saved.
+    Ended(Box<StoredRun>),
+    /// A signal to this process cancelled the run.
+    Interrupted,
+}
+
 pub(super) async fn drive_with_stream(
     runner: Arc<WorkflowRunner>,
     run: &StoredRun,
     recovery: RecoveryDecision,
     presentation: RuntimePresentation,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<ForegroundEnd> {
     let cancellation = runner.cancellation_request(run.manifest.run_id);
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let presenter = tokio::spawn(present_runtime_events(
@@ -30,26 +38,23 @@ pub(super) async fn drive_with_stream(
     ));
     // Before driving, so no workflow output precedes the handlers.
     let mut shutdown = crate::app::shutdown_signal::ShutdownSignals::install()?;
-    let interrupted = {
+    let end = {
         let drive = runner.drive(run.manifest.run_id, recovery, Some(event_tx));
         tokio::pin!(drive);
         tokio::select! {
-            result = drive.as_mut() => {
-                result?;
-                false
-            }
+            result = drive.as_mut() => ForegroundEnd::Ended(Box::new(result?)),
             result = shutdown.recv() => {
                 result?;
                 cancellation.request()?;
                 drive.as_mut().await?;
-                true
+                ForegroundEnd::Interrupted
             }
         }
     };
     presenter
         .await
         .map_err(|error| anyhow::anyhow!("workflow event presenter failed: {error}"))??;
-    Ok(interrupted)
+    Ok(end)
 }
 
 async fn present_runtime_events(

@@ -545,11 +545,18 @@ impl<'a> DriveSession<'a> {
                     })?,
                 })?;
         }
-        if self.journal.run.state.state.run_result().is_none() {
+        let Some(outcome) = self
+            .journal
+            .run
+            .state
+            .state
+            .run_result()
+            .map(|result| result.outcome)
+        else {
             return Err(RuntimeError::Data(
                 "scheduler stopped before root scope finished".into(),
             ));
-        }
+        };
         self.journal.commit(WorkflowEvent::RunLifecycle {
             lifecycle: RunLifecycle::Completed,
         })?;
@@ -558,7 +565,7 @@ impl<'a> DriveSession<'a> {
             &mut self.journal,
             self.drive_started_at.elapsed(),
         )?;
-        send_event(&self.events, RuntimeEvent::Completed);
+        send_event(&self.events, RuntimeEvent::Completed { outcome });
         Ok(self.journal.run)
     }
 }
