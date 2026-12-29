@@ -1,6 +1,6 @@
 //! The fake agent as `kiro-cli acp` answers on its V3 engine
 //! ([`super::Script::kiro`]). What it sends, and in which order, follows the
-//! shapes other clients recorded (`tests/fixtures/kiro_acp/README.md`).
+//! shapes other clients recorded (`crates/rho/tests/fixtures/kiro_acp/README.md`).
 
 use std::{
     collections::VecDeque,
