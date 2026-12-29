@@ -27,7 +27,7 @@ use std::{
 
 use rho_protocol::SessionSeen;
 
-use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry};
+use super::{finished::Work, persist, starter::latest_session_jobs, JobRegistry, Presence};
 use crate::app::{
     daemon_host::jobs::{unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, TurnEnd},
     mesh::addressed::Addressed,
@@ -165,6 +165,20 @@ impl JobRegistry {
             .values()
             .find(|job| removed_from(job).is_some_and(|path| workspace.starts_with(path)))?;
         Some((owner.id.clone(), owner.subject.session()?.clone()))
+    }
+
+    /// Whether `path` is in the folder of a job whose worktrees were removed
+    /// and aren't all back, and whose session is still there to get them back.
+    /// Every open asks this, so it copies no record.
+    pub(in crate::app::daemon_host) fn is_half_back(&self, path: &Path) -> bool {
+        self.lock().values().any(|job| {
+            !job.worktrees_removed.is_empty()
+                && job.presence != Presence::Deleted
+                && job
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|worktree| path.starts_with(&worktree.path))
+        })
     }
 
     /// What the latest job of the turns of each session `ids` names says
