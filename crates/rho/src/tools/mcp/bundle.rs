@@ -10,7 +10,6 @@ use std::{
 use rho_sdk::tool::Tool;
 
 use super::{
-    config::{McpConfig, McpServerConfig},
     report::{self, McpLiveServerState},
     session::{self, ConnectResult, ConnectedServer, McpLaunch, McpSession, SessionMaintenance},
     stdio_watch::McpStdio,
@@ -18,6 +17,7 @@ use super::{
     McpCatalog, McpConnectOutcome, McpLoadMode, McpServerReport, McpSessionOptions,
     McpSessionReport, McpToolReport, McpTransportSummary,
 };
+use crate::config::mcp::{McpConfig, McpServerConfig};
 use crate::session_environment::SessionEnvironment;
 
 /// The connected servers of a session, by identity, and the tools they

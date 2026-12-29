@@ -27,6 +27,7 @@ use crate::{
     added_dirs::AddedDirs,
     agent::AgentCatalog,
     app::{agent_binding::BoundAgent, tools_prompt::ModelSettles},
+    config::mcp::McpConfig,
     config::Config,
     credential_store::AppCredentialStore,
     permission::PermissionMode,
@@ -35,7 +36,6 @@ use crate::{
         Session as StoredSession, SessionOrigin, SessionPersistence, SessionProvenance,
         SessionTarget,
     },
-    tools::mcp::config::McpConfig,
 };
 
 /// Where and how a host opens one session.

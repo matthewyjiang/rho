@@ -11,7 +11,8 @@ use rho_protocol::{
     SessionMcpStatus,
 };
 
-use crate::tools::mcp::{config::McpConfig, McpCompletionSupport};
+use crate::config::mcp::McpConfig;
+use crate::tools::mcp::McpCompletionSupport;
 use crate::tools::mcp::{McpCatalog, McpLoadMode, McpServerStatus, McpSessionReport};
 
 use super::session_runtime::SessionRuntime;

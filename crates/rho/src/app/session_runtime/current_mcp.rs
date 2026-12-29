@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::{config::Config, tools::mcp::config::McpConfig};
+use crate::{config::mcp::McpConfig, config::Config};
 
 /// The `[mcp]` servers a config file names now.
 pub(crate) struct CurrentMcp {

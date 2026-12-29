@@ -9,8 +9,8 @@ use std::{
 };
 
 use {
-    crate::model_aliases::ModelAliases, crate::paths, crate::permission::PermissionMode,
-    crate::tools::mcp::config::McpConfig, rho_providers::credentials::CredentialStoreBackend,
+    crate::config::mcp::McpConfig, crate::model_aliases::ModelAliases, crate::paths,
+    crate::permission::PermissionMode, rho_providers::credentials::CredentialStoreBackend,
     rho_providers::model::catalog, rho_providers::provider,
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -64,6 +64,11 @@ pub(crate) use file_mode::{permission_mode_in, FileMode};
 #[path = "config_forges.rs"]
 mod forges;
 pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+
+#[path = "config_mcp.rs"]
+pub(crate) mod mcp;
+#[path = "config_openapi.rs"]
+pub(crate) mod openapi;
 
 #[path = "config_mcp_servers.rs"]
 mod mcp_servers;
@@ -292,7 +297,7 @@ pub struct Config {
     pub prompt_templates: crate::prompt_templates::PromptTemplates,
     pub(crate) providers: ProviderConfigs,
     pub(crate) mcp: McpConfig,
-    pub(crate) openapi: crate::tools::openapi::config::OpenApiConfig,
+    pub(crate) openapi: crate::config::openapi::OpenApiConfig,
     pub(crate) browser: crate::browser::config::BrowserConfig,
     pub(crate) forges: ForgesConfig,
 }

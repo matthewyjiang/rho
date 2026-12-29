@@ -9,10 +9,8 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
-use super::{
-    config::{McpConfig, McpServerConfig, McpTransport},
-    exported_name::{McpToolIdentity, McpToolNames},
-};
+use super::exported_name::{McpToolIdentity, McpToolNames};
+use crate::config::mcp::{McpConfig, McpServerConfig, McpTransport};
 
 /// Facts about a connected server that only exist after startup.
 ///

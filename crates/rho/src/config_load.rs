@@ -11,7 +11,7 @@ use serde::Deserialize;
 use toml_edit::{Array, Item, Value};
 
 use {
-    crate::{model_aliases::ModelAliases, tools::mcp::config::McpConfig},
+    crate::{config::mcp::McpConfig, model_aliases::ModelAliases},
     rho_providers::model::favorites::{favorite_model_values, normalized_favorite_models},
     rho_providers::reasoning::ReasoningLevel,
 };
@@ -126,7 +126,7 @@ const FILE_ONLY: [FileOnly; 9] = [
         encode: |config| {
             non_empty(
                 &config.openapi,
-                crate::tools::openapi::config::OpenApiConfig::is_empty,
+                crate::config::openapi::OpenApiConfig::is_empty,
             )
         },
     },
@@ -417,7 +417,7 @@ fn place_invalid_servers(doc: &ConfigDocument, mcp: &mut McpConfig) {
     let mut misnamed = 0;
     for server in &mut mcp.invalid_servers {
         let path = ["mcp", "servers", &server.identity];
-        if crate::tools::mcp::validate_identity(&server.identity).is_err() {
+        if crate::config::mcp::validate::validate_identity(&server.identity).is_err() {
             misnamed += 1;
             server.error = doc.placed_name(&path, &server.error);
             server.identity = format!("(misnamed {misnamed})");

@@ -39,10 +39,10 @@ use rho_providers::model::models_dev;
 use crate::{
     added_dirs::AddedDirs,
     app::{agent_binding::BoundAgent, session_assembly::BuiltSession},
+    config::mcp::McpConfig,
     config::{Config, ConversationModel},
     display_transcript::NotificationRow,
     permission::PermissionMode,
-    tools::mcp::config::McpConfig,
 };
 
 mod added_dirs;

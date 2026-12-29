@@ -21,10 +21,8 @@ use rmcp::transport::auth::{
     AuthClient, AuthorizationManager, AuthorizationMetadata, AuthorizationMetadataSource,
 };
 
-use super::{
-    config::{McpOAuth, McpOAuthConfig},
-    validate,
-};
+use crate::config::mcp::validate;
+use crate::config::mcp::{McpOAuth, McpOAuthConfig};
 
 pub(crate) mod callback;
 pub(crate) mod login;

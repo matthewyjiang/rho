@@ -29,9 +29,9 @@ use rmcp::{
 };
 
 use super::{
-    config::McpTransport, definition::McpToolDefinition, inflight::McpInFlightCalls,
-    progress::McpProgressRouter, result,
+    definition::McpToolDefinition, inflight::McpInFlightCalls, progress::McpProgressRouter, result,
 };
+use crate::config::mcp::McpTransport;
 use crate::{caller_context::CallerContext, session_environment::SessionEnvironment};
 
 // Bound in-flight tool calls so an unresponsive server cannot hang a turn.

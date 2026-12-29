@@ -6,10 +6,10 @@ use std::{
 use {
     crate::agent::{AgentCapabilities, AgentDefinition},
     crate::claude_runtime::session::SessionPersistence as ClaudePersistence,
+    crate::config::mcp::McpConfig,
     crate::config::{AuthOrigin, Config, ConversationModel},
     crate::session::SessionPersistence,
     crate::subagent::{self, RunState, RunStatus},
-    crate::tools::mcp::config::McpConfig,
     rho_tools::cancellation::RunCancellation,
 };
 

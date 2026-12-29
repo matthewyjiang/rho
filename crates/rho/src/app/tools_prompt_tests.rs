@@ -266,10 +266,10 @@ async fn await_catalog_names_decides_whether_assembly_waits_for_a_hydrate() {
 async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
     use std::collections::BTreeMap;
 
-    use crate::tools::mcp::{
-        config::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
-        McpServerStatus,
+    use crate::config::mcp::{
+        McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
     };
+    use crate::tools::mcp::McpServerStatus;
 
     let cwd = tempfile::tempdir().unwrap();
     let config = Config {
@@ -328,7 +328,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
 async fn invalid_openapi_source_alone_still_reports_through_the_deferred_load() {
     use std::collections::BTreeMap;
 
-    use crate::tools::openapi::config::{OpenApiConfig, OpenApiSourceConfig};
+    use crate::config::openapi::{OpenApiConfig, OpenApiSourceConfig};
 
     let cwd = tempfile::tempdir().unwrap();
     let source: OpenApiSourceConfig = toml::from_str(
@@ -422,10 +422,8 @@ fn deferred_mcp_catalog_replaces_startup_status() {
     );
 }
 
-fn stdio_server(command: &str, args: Vec<String>) -> crate::tools::mcp::config::McpServerConfig {
-    use crate::tools::mcp::config::{
-        McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
-    };
+fn stdio_server(command: &str, args: Vec<String>) -> crate::config::mcp::McpServerConfig {
+    use crate::config::mcp::{McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport};
     use std::collections::BTreeMap;
 
     McpServerConfig {
@@ -452,7 +450,7 @@ fn stdio_server(command: &str, args: Vec<String>) -> crate::tools::mcp::config::
 fn mcp_attach_none_drops_user_and_plugin_servers() {
     use std::collections::BTreeMap;
 
-    use crate::tools::mcp::config::McpConfig;
+    use crate::config::mcp::McpConfig;
 
     use super::{mcp_config_for_attach, ToolSourceAttach};
 

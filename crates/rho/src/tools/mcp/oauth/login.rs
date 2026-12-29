@@ -23,7 +23,7 @@ use super::{
     callback::{redirect_state, LoopbackRedirect},
     discover_server, Discovery, Lookup, DISCOVERY_BUDGET,
 };
-use crate::tools::mcp::config::McpOAuthConfig;
+use crate::config::mcp::McpOAuthConfig;
 
 /// Client name offered during dynamic client registration.
 const CLIENT_NAME: &str = "Rho";

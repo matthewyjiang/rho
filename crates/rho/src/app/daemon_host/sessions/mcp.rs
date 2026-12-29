@@ -12,9 +12,10 @@ use rho_protocol::{
 };
 
 use super::Sessions;
+use crate::config::mcp::McpConfig;
 use crate::{
     app::session_mcp::SessionMcp,
-    tools::mcp::{config::McpConfig, McpCatalogError, McpResourceContent},
+    tools::mcp::{McpCatalogError, McpResourceContent},
 };
 
 /// Room left on a response's line for what wraps its result: the JSON-RPC

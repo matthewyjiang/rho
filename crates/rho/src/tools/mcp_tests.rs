@@ -5,15 +5,8 @@ use std::fs;
 use pretty_assertions::assert_eq;
 
 use super::{
-    config::{
-        McpConfig, McpFilesystemPolicy, McpSamplingPolicy, McpServerConfig, McpToolFilter,
-        McpTransport,
-    },
-    exported_name::namespaced_tool_name,
-    parse_remote_url, parse_remote_url_with,
-    validate::McpHttpSecurity,
-    McpBundle, McpRoots, McpServerStatus, McpSessionOptions, MCP_CONNECT_TEST_LOCK,
-    MCP_RUNTIME_CONSTRUCTIONS,
+    exported_name::namespaced_tool_name, McpBundle, McpRoots, McpServerStatus, McpSessionOptions,
+    MCP_CONNECT_TEST_LOCK, MCP_RUNTIME_CONSTRUCTIONS,
 };
 #[cfg(unix)]
 use super::{
@@ -21,6 +14,11 @@ use super::{
     result::ResultExpectation,
     session::prepare_server_filesystem,
     tool::{call_remote_tool, CallBudget, McpCall, MCP_TOOL_CALL_BUDGET},
+};
+use crate::config::mcp::{
+    validate::{parse_remote_url, parse_remote_url_with, McpHttpSecurity},
+    McpConfig, McpFilesystemPolicy, McpSamplingPolicy, McpServerConfig, McpToolFilter,
+    McpTransport,
 };
 use crate::{config::CodemodeMode, tools::sdk_registry::AppToolSet};
 #[cfg(unix)]
@@ -475,7 +473,7 @@ async fn streamable_http_discovery() {
                     headers: BTreeMap::new(),
                     headers_from_env: BTreeMap::new(),
                     headers_from_secret: Vec::new(),
-                    oauth: crate::tools::mcp::config::McpOAuth::Off,
+                    oauth: crate::config::mcp::McpOAuth::Off,
                     allow_insecure_http: false,
                 },
                 filesystem: None,
@@ -751,7 +749,7 @@ for line in sys.stdin:
             McpServerConfig {
                 enabled: true,
                 tools: McpToolFilter::default(),
-                log_level: Some(crate::tools::mcp::config::McpLogLevel::Info),
+                log_level: Some(crate::config::mcp::McpLogLevel::Info),
                 sampling: McpSamplingPolicy::Deny,
                 transport: McpTransport::Stdio {
                     command: "python3".into(),

@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Arc};
 use anyhow::{bail, Context};
 use rho_sdk::Workspace;
 use rmcp::{
-    model::SetLevelRequestParams,
+    model::{LoggingLevel, SetLevelRequestParams},
     service::{PeerRequestOptions, RunningService},
     transport::{
         streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
@@ -26,7 +26,6 @@ use rmcp::{
 use super::{
     catalog::{self, McpCatalogHandle},
     client::{McpClientHandler, McpClientServices, McpEventReceiver, McpServerEvent},
-    config::{McpServerConfig, McpToolFilter, McpTransport},
     definition::McpToolDefinition,
     elicitation::{McpElicitationService, McpElicitationSupport},
     http_client::McpTransportClient,
@@ -37,8 +36,10 @@ use super::{
     secrets::StoredSecrets,
     stdio_watch::McpStdio,
     tool::McpToolSlot,
-    validate, McpSessionOptions,
+    McpSessionOptions,
 };
+use crate::config::mcp::validate;
+use crate::config::mcp::{McpLogLevel, McpServerConfig, McpToolFilter, McpTransport};
 use crate::{caller_context::SESSION_ID_ENV, session_environment::Ambient};
 
 mod access;
@@ -241,7 +242,10 @@ pub(super) async fn connect_server_bounded(
     let secrets = match stored_secrets(options, identity, server.transport.secret_names()).await {
         Ok(StoredSecrets::Ready(values)) => values,
         Ok(StoredSecrets::Missing(names)) => {
-            let kind = server.transport.secret_kind();
+            let kind = match &server.transport {
+                McpTransport::Stdio { .. } => rho_protocol::McpSecretKind::Env,
+                McpTransport::StreamableHttp { .. } => rho_protocol::McpSecretKind::Header,
+            };
             return ConnectResult::NeedsSecrets {
                 missing: names
                     .into_iter()
@@ -427,9 +431,17 @@ async fn apply_log_level(
         );
         return;
     }
-    let set_level = session
-        .peer()
-        .set_level(SetLevelRequestParams::new(level.into()));
+    let level = match level {
+        McpLogLevel::Debug => LoggingLevel::Debug,
+        McpLogLevel::Info => LoggingLevel::Info,
+        McpLogLevel::Notice => LoggingLevel::Notice,
+        McpLogLevel::Warning => LoggingLevel::Warning,
+        McpLogLevel::Error => LoggingLevel::Error,
+        McpLogLevel::Critical => LoggingLevel::Critical,
+        McpLogLevel::Alert => LoggingLevel::Alert,
+        McpLogLevel::Emergency => LoggingLevel::Emergency,
+    };
+    let set_level = session.peer().set_level(SetLevelRequestParams::new(level));
     match tokio::time::timeout_at(deadline, set_level).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {

@@ -20,13 +20,14 @@ use super::{
     },
     tools_prompt::{ModelSettles, ToolSourceAttach, ToolSourceLoad},
 };
+use crate::config::mcp::McpConfig;
 use crate::{
     added_dirs::AddedDirs,
     agent::{read_only_tools, AgentCapabilities},
     diagnostics::RuntimeDiagnostics,
     permission::PermissionMode,
     session_environment::SessionEnvironment,
-    tools::mcp::{config::McpConfig, McpAuthorizationMode, McpElicitationSupport},
+    tools::mcp::{McpAuthorizationMode, McpElicitationSupport},
 };
 
 /// What one read-only session is built from.

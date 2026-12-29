@@ -15,7 +15,8 @@ use rho_sdk::{
 };
 use rmcp::model::{Tool as RemoteTool, ToolAnnotations};
 
-use super::{config::McpTransport, exported_name::namespaced_tool_name, result::ResultExpectation};
+use super::{exported_name::namespaced_tool_name, result::ResultExpectation};
+use crate::config::mcp::McpTransport;
 
 /// Everything one exported MCP tool derives from its current declaration.
 #[derive(Clone, Debug, PartialEq)]

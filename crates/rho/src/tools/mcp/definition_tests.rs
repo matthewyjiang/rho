@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rmcp::model::{Tool as RemoteTool, ToolAnnotations};
 
 use super::{McpToolDefinition, McpTransport};
-use crate::tools::mcp::config::McpOAuth;
+use crate::config::mcp::McpOAuth;
 
 fn remote(annotations: Option<ToolAnnotations>, output_schema: bool) -> RemoteTool {
     let schema = serde_json::from_value(serde_json::json!({"type": "object"})).unwrap();

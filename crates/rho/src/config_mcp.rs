@@ -1,3 +1,6 @@
+#[path = "config_mcp_validate.rs"]
+pub(crate) mod validate;
+
 use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -45,7 +48,7 @@ impl<'de> Deserialize<'de> for McpConfig {
         let raw = RawConfig::deserialize(deserializer)?;
         let mut config = McpConfig::default();
         for (identity, value) in raw.servers {
-            if let Err(error) = super::validate_identity(&identity) {
+            if let Err(error) = validate::validate_identity(&identity) {
                 config.invalid_servers.push(InvalidMcpServer {
                     identity,
                     error: error.to_string(),
@@ -97,24 +100,6 @@ pub(crate) enum McpLogLevel {
     Critical,
     Alert,
     Emergency,
-}
-
-// `logging` carries a SEP-2577 deprecation marker in rmcp while every
-// shipping server still uses it. Rho implements the current wire protocol.
-#[expect(deprecated)]
-impl From<McpLogLevel> for rmcp::model::LoggingLevel {
-    fn from(level: McpLogLevel) -> Self {
-        match level {
-            McpLogLevel::Debug => Self::Debug,
-            McpLogLevel::Info => Self::Info,
-            McpLogLevel::Notice => Self::Notice,
-            McpLogLevel::Warning => Self::Warning,
-            McpLogLevel::Error => Self::Error,
-            McpLogLevel::Critical => Self::Critical,
-            McpLogLevel::Alert => Self::Alert,
-            McpLogLevel::Emergency => Self::Emergency,
-        }
-    }
 }
 
 /// Whether a server may ask Rho's model for a completion through
@@ -283,7 +268,7 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     if command.trim().is_empty() {
                         return Err(serde::de::Error::custom("stdio command must not be empty"));
                     }
-                    super::validate_stdio_environment(&env, &env_from_env, &env_from_secret)
+                    validate::validate_stdio_environment(&env, &env_from_env, &env_from_secret)
                         .map_err(serde::de::Error::custom)?;
                     (
                         enabled,
@@ -312,22 +297,23 @@ impl<'de> Deserialize<'de> for McpServerConfig {
                     oauth,
                     allow_insecure_http,
                 } => {
-                    super::parse_remote_url_with(
+                    validate::parse_remote_url_with(
                         &url,
-                        super::McpHttpSecurity::from_allow_insecure_http(allow_insecure_http),
+                        validate::McpHttpSecurity::from_allow_insecure_http(allow_insecure_http),
                     )
                     .map_err(serde::de::Error::custom)?;
-                    super::validate_literal_headers(&headers).map_err(serde::de::Error::custom)?;
-                    super::validate_environment_header_names(&headers_from_env)
+                    validate::validate_literal_headers(&headers)
                         .map_err(serde::de::Error::custom)?;
-                    super::validate_secret_header_names(
+                    validate::validate_environment_header_names(&headers_from_env)
+                        .map_err(serde::de::Error::custom)?;
+                    validate::validate_secret_header_names(
                         &headers,
                         &headers_from_env,
                         &headers_from_secret,
                     )
                     .map_err(serde::de::Error::custom)?;
                     if let Some(oauth) = &oauth {
-                        super::validate_oauth_client(oauth.client_id.as_deref(), &oauth.scopes)
+                        validate::validate_oauth_client(oauth.client_id.as_deref(), &oauth.scopes)
                             .map_err(serde::de::Error::custom)?;
                     }
                     let oauth = oauth.map_or(McpOAuth::Discover, McpOAuth::Configured);
@@ -372,8 +358,8 @@ pub(crate) enum McpTransport {
         env: BTreeMap<String, String>,
         /// Child variable names mapped to ambient variable names.
         env_from_env: BTreeMap<String, String>,
-        /// Child variables read from this server's stored secrets
-        /// ([`super::secrets`]), each under its own name.
+        /// Child variables read from this server's stored secrets,
+        /// each under its own name.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         env_from_secret: Vec<String>,
     },
@@ -385,8 +371,8 @@ pub(crate) enum McpTransport {
         headers: BTreeMap<String, String>,
         /// Header names mapped to environment variable names. Values never live in config.
         headers_from_env: BTreeMap<String, String>,
-        /// Headers read from this server's stored secrets
-        /// ([`super::secrets`]), each under its own name.
+        /// Headers read from this server's stored secrets,
+        /// each under its own name.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         headers_from_secret: Vec<String>,
         /// OAuth 2.1 authorization. A configured `Authorization` header
@@ -460,7 +446,7 @@ impl McpTransport {
         })
     }
 
-    /// The stored secrets ([`super::secrets`]) the server reads when it
+    /// The stored secrets the server reads when it
     /// connects: a stdio server's `env_from_secret`, a Streamable HTTP
     /// server's `headers_from_secret`.
     pub(crate) fn secret_names(&self) -> &[String] {
@@ -493,15 +479,6 @@ impl McpTransport {
             Self::StreamableHttp {
                 headers_from_env, ..
             } => headers_from_env,
-        }
-    }
-
-    /// Where each of [`Self::secret_names`] goes: a stdio server's
-    /// variables, a Streamable HTTP server's headers.
-    pub(crate) const fn secret_kind(&self) -> rho_protocol::McpSecretKind {
-        match self {
-            Self::Stdio { .. } => rho_protocol::McpSecretKind::Env,
-            Self::StreamableHttp { .. } => rho_protocol::McpSecretKind::Header,
         }
     }
 }
@@ -545,5 +522,5 @@ impl McpServerConfig {
 }
 
 #[cfg(test)]
-#[path = "config_tests.rs"]
+#[path = "config_mcp_tests.rs"]
 mod tests;
