@@ -5,7 +5,6 @@
 //!
 //! - [`ids`]: Discord's ids.
 //! - [`record`]: what is kept of the bot, and what each account may do.
-//! - [`addressed`]: which messages @ the bot.
 //! - [`folders`]: which folders it may be let read.
 //! - [`there`]: those of them on linked machines, and [`lent`]: this
 //!   machine's, for the bot of a linked one.
@@ -39,7 +38,6 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
-mod addressed;
 mod answering;
 mod approvals;
 mod backlog;
@@ -98,3 +96,9 @@ pub(crate) use setup::id;
 pub(crate) use there::{link_for_work, link_to, refused, NoAnswer, NoStart};
 pub(crate) use work::{FirstMessage, OverWork, Told, FOLDER_ELSE, LONGEST_TASK};
 pub(crate) use work_stop::WorkStop;
+
+impl From<ChannelId> for crate::paths::BotPlace {
+    fn from(channel: ChannelId) -> Self {
+        Self::Channel(channel.0)
+    }
+}

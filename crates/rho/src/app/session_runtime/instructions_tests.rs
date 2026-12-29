@@ -697,7 +697,7 @@ async fn a_channels_session_moves_to_the_text_of_an_extending_agent() {
     let provider = scripted("model", [says("summary")]);
     let mut runtime = session(root.path(), &provider, Shape::default()).await;
     let bots = Fake::start().await.in_channel().await;
-    runtime.build.host.bot = Some(bots.session_in(CHANNEL.place(), runtime.session_id()));
+    runtime.build.host.bot = Some(bots.session_in(CHANNEL.into(), runtime.session_id()));
     define(root.path(), "prompt: extend\n", "new");
 
     assert!(compact(&mut runtime).await.unwrap());

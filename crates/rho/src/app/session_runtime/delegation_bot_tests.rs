@@ -66,11 +66,11 @@ async fn an_empty_answer_ends_a_turn_of_the_bot_that_did_something() {
         (BotPlace::Chat, true, Did::Posted, Ok(1)),
         // Nobody waits for an answer.
         (BotPlace::Chat, false, Did::Nothing, Ok(1)),
-        (CHANNEL.place(), false, Did::Nothing, Err(1)),
-        (CHANNEL.place(), false, Did::Posted, Ok(1)),
-        (CHANNEL.place(), false, Did::Reacted, Ok(1)),
+        (CHANNEL.into(), false, Did::Nothing, Err(1)),
+        (CHANNEL.into(), false, Did::Posted, Ok(1)),
+        (CHANNEL.into(), false, Did::Reacted, Ok(1)),
         // Whoever asked has no answer yet, so it is reminded once.
-        (CHANNEL.place(), false, Did::AskedForWork, Ok(2)),
+        (CHANNEL.into(), false, Did::AskedForWork, Ok(2)),
     ] {
         let fake = Fake::start().await;
         let bots = fake.in_channel().await;

@@ -6,8 +6,8 @@ use rho_protocol::BotConnection;
 use serde_json::Value;
 
 use super::{
-    addressed::{addresses, by_person},
     discord::{
+        addressed::{addresses, by_person},
         api::{Api, ApiError},
         gateway::{self, Ended, Event, Session},
         wire::{Channel, Guild, Message},

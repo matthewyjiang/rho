@@ -1,6 +1,7 @@
 //! Discord: its HTTP API ([`api`]) and the live connection ([`gateway`]),
 //! reached only at its own hosts ([`Hosts`]).
 
+pub(super) mod addressed;
 pub(super) mod api;
 pub(super) mod gateway;
 pub(super) mod wire;

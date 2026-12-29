@@ -5,8 +5,6 @@ use std::{fmt, str::FromStr};
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::paths::BotPlace;
-
 /// An id's type: written as a string, as Discord does, since JSON readers
 /// lose digits of a number that long.
 macro_rules! ids {
@@ -56,9 +54,12 @@ ids! {
     RoleId,
 }
 
-impl ChannelId {
-    /// The bot's place there.
-    pub(crate) fn place(self) -> BotPlace {
-        BotPlace::Channel(self.0)
+/// The first message of Unix time 0 for Discord, 2015, in milliseconds.
+const EPOCH_MS: u64 = 1_420_070_400_000;
+
+impl MessageId {
+    /// When it was written, in Unix milliseconds.
+    pub(super) fn at_ms(self) -> i64 {
+        i64::try_from((self.0 >> 22) + EPOCH_MS).unwrap_or(i64::MAX)
     }
 }

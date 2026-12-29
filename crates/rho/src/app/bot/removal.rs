@@ -92,11 +92,7 @@ impl Removal {
         match self.whole {
             // The channels' are in it.
             true => vec![BotPlace::Chat],
-            false => self
-                .channels
-                .keys()
-                .map(|channel| channel.place())
-                .collect(),
+            false => self.channels.keys().copied().map(BotPlace::from).collect(),
         }
     }
 }
