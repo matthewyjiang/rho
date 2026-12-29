@@ -14,10 +14,10 @@ use std::time::Duration;
 use super::policy::AntigravityAcpPolicy;
 use crate::{
     acp_runtime::{config_probe::probe_session_config, seen_options::SeenOptionsCache},
+    ambient::Ambient,
     antigravity_runtime::tools::AntigravityTool,
     permission::PermissionMode,
     prompt_policy::PromptPolicy,
-    session_environment::Ambient,
 };
 
 /// agy's model select option id.

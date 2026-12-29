@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
+use crate::ambient::Ambient;
 use crate::git::published::{self, Checkout, Published, Unpublished};
-use crate::session_environment::Ambient;
 
 /// What a run is told about its workspace, and the repository it opens on.
 pub(super) struct Workspace {

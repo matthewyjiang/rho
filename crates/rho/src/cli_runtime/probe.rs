@@ -10,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::{CliExecutable, CliExecutableError, OwnedChild};
-use crate::session_environment::Ambient;
+use crate::ambient::Ambient;
 
 /// Hard cap for each of stdout and stderr on a probe.
 pub(crate) const PROBE_OUTPUT_CAP_BYTES: usize = 64 * 1024;

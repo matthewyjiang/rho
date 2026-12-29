@@ -11,6 +11,7 @@ use super::{
     AcpSpawnPlan,
 };
 use crate::{
+    ambient::Ambient,
     cli_runtime::{
         after_compaction::AfterCompaction,
         agent_event::{render::EventRenderer, AgentEvent},
@@ -21,7 +22,6 @@ use crate::{
         BeforeSpawn, CliExecutable, CliPrompt, CliSessionOverrides, OwnedChild, PromptKind,
     },
     run_artifacts::RunArtifactIdentity,
-    session_environment::Ambient,
     subagent::RunStatus,
 };
 use rho_tools::cancellation::RunCancellation;

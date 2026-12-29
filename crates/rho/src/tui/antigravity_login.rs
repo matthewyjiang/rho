@@ -4,7 +4,7 @@
 //! accepts a pasted code so it also works over SSH. Rho's credential store
 //! is never touched; agy keeps the token, shared with the agy CLI.
 
-use crate::session_environment::Ambient;
+use crate::ambient::Ambient;
 use crate::tui::DefaultTerminal;
 
 use crate::antigravity_runtime::{

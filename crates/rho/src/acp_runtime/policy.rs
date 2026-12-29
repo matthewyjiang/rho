@@ -4,6 +4,7 @@ use super::{
     handshake::HANDSHAKE_STEP_BUDGET, permission::PermissionDecision, person::AskedCall, steering,
 };
 use crate::{
+    ambient::Ambient,
     cli_runtime::{
         agent_event::AgentEvent,
         status_sink::{RateLimitRecorder, RuntimeLabel},
@@ -11,7 +12,6 @@ use crate::{
         CliExecutable,
     },
     runtime_sign_in::SignIn,
-    session_environment::Ambient,
 };
 use agent_client_protocol::{
     v1::schema::{

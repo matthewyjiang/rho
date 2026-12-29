@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::ambient::Ambient;
 use crate::cli_runtime::{
     run_bounded_probe, run_bounded_probe_in, signed_out::SignedOutHints, CliExecutable, ProbeError,
 };
-use crate::session_environment::Ambient;
 
 use super::executable::{self, DevinExecutableError, LoginFlow, DEVIN_PROGRAM};
 

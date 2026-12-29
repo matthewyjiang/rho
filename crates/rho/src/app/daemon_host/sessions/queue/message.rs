@@ -13,9 +13,9 @@ use super::super::{
     grant::OpenWith, limit::SessionLimit, marks::Sender, prompt_keys::KeyDigest, LoadedSession,
 };
 use crate::{
+    ambient::Ambient,
     app::{bot, daemon_host::wire::session_to_wire, mesh::addressed::Addressed},
     caller_context::CallerContext,
-    session_environment::Ambient,
     workspace::HooksSaid,
 };
 

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::executable::ADAPTER_PROGRAM;
-use crate::{executable::write_program, session_environment::Ambient};
+use crate::{ambient::Ambient, executable::write_program};
 
 /// An adapter that runs, and one that does not start, as without the Node.js
 /// it needs.

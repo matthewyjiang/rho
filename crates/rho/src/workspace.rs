@@ -119,6 +119,12 @@ impl ProjectTrusts {
         openapi: ProjectTrust::Untrusted,
     };
 
+    /// The project trust this environment's `RHO_TRUST_PROJECT_*` variables
+    /// grant.
+    pub(crate) fn from_ambient(ambient: &crate::ambient::Ambient) -> Self {
+        Self::read(|name| ambient.read(name))
+    }
+
     /// The trust the variables `read` reads grant. Whether a session's hooks
     /// are trusted without one is [`HooksSaid::decide`]'s to say.
     pub fn read(read: impl Fn(&str) -> Option<String>) -> Self {

@@ -16,9 +16,9 @@ use std::time::Duration;
 use agent_client_protocol::{Error, ErrorCode};
 
 use crate::{
+    ambient::Ambient,
     cli_runtime::{run_bounded_probe_in, signed_out::SignedOutHints, CliExecutable},
     runtime_sign_in::SignInState,
-    session_environment::Ambient,
 };
 
 use super::executable::{self, KiroExecutableError, KIRO_PROGRAM};

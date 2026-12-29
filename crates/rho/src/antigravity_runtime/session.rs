@@ -40,7 +40,7 @@ pub(crate) struct AntigravitySessionRequest {
     pub(crate) overrides: CliSessionOverrides,
     /// The environment the agent runs in: its session's when the run
     /// launched (#1659).
-    pub(crate) environment: crate::session_environment::Ambient,
+    pub(crate) environment: crate::ambient::Ambient,
 }
 
 /// Run one Antigravity session to completion, writing the subagent contract.

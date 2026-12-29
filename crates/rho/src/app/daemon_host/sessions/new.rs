@@ -124,7 +124,7 @@ fn worktree_agent(
         (runtime, SessionAge::New),
         root_host_tools(config, LaunchTools::All),
         config,
-        with.environment.credentials().as_ref(),
+        crate::credential_store::credentials(&with.environment).as_ref(),
     )?
     .into_external()
     .map_err(|_| anyhow::anyhow!("{runtime}'s session agent runs on rho's own loop"))
@@ -432,7 +432,7 @@ impl Sessions {
                 let request = StartRequest {
                     workspace: workspace.path(),
                     agent: agent.as_deref(),
-                    trust: with.environment.project_trusts(),
+                    trust: crate::workspace::ProjectTrusts::from_ambient(&with.environment),
                     choosing: &choosing.id,
                     chosen: chosen.runtime,
                     names: match (&with.setup.model, &runtime) {

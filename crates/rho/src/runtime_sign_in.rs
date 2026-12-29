@@ -11,8 +11,8 @@
 use std::path::Path;
 
 use crate::{
-    agent_runtime::AgentRuntime, antigravity_runtime, claude_runtime, cli_runtime::CliExecutable,
-    kiro_runtime, session_environment::Ambient,
+    agent_runtime::AgentRuntime, ambient::Ambient, antigravity_runtime, claude_runtime,
+    cli_runtime::CliExecutable, kiro_runtime,
 };
 
 /// An agent that keeps its own sign-in.

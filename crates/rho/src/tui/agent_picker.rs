@@ -446,10 +446,7 @@ pub(super) fn prompt_policy_parts(prompt: &PromptPolicy) -> (&'static str, &str)
 /// move the failure to the first advisor call.
 fn claude_code_rows_for(access: AgentAccess, id: &str) -> ClaudeCodeRows {
     if check_override_change(access, id, OverrideChange::ClaudeCli).is_ok()
-        && crate::claude_runtime::executable::resolve(
-            &crate::session_environment::Ambient::ThisProcess,
-        )
-        .is_ok()
+        && crate::claude_runtime::executable::resolve(&crate::ambient::Ambient::ThisProcess).is_ok()
     {
         ClaudeCodeRows::Offered
     } else {

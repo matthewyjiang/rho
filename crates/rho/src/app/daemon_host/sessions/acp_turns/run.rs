@@ -22,11 +22,11 @@ use super::{
 };
 use crate::{
     acp_runtime::person::{Attendance, Heard, Person},
+    ambient::Ambient,
     app::{agent_binding::CliRunInputs, session_events::ExternalEvents},
     cli_runtime::{status_sink::RunObserver, CliPrompt, PromptKind},
     permission::PermissionMode,
     run_artifacts::{JournalStart, PromptRecord},
-    session_environment::Ambient,
     subagent::{RunState, RunStatus, ATTACHMENT_FILE_NAME, RESULT_FILE_NAME},
 };
 

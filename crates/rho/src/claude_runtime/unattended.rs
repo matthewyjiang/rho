@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::session_environment::Ambient;
+use crate::ambient::Ambient;
 
 /// Where an administrator manages Claude Code's settings.
 #[derive(Default)]

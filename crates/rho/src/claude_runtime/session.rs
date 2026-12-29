@@ -71,7 +71,7 @@ pub(crate) struct ClaudeSessionRequest {
     pub(crate) persistence: SessionPersistence,
     /// The environment the agent runs in: its session's when the run
     /// launched (#1659).
-    pub(crate) environment: crate::session_environment::Ambient,
+    pub(crate) environment: crate::ambient::Ambient,
 }
 
 impl ClaudeSessionRequest {

@@ -3,7 +3,7 @@ use std::{ffi::OsString, path::Path};
 use pretty_assertions::assert_eq;
 
 use super::{resolve, server_args};
-use crate::{antigravity_runtime::agent_file::RunAgent, session_environment::Ambient};
+use crate::{ambient::Ambient, antigravity_runtime::agent_file::RunAgent};
 
 // Covers: a daemon finds agy on the PATH a Windows client sent, which
 // Windows names `Path`, as a child started with it would.

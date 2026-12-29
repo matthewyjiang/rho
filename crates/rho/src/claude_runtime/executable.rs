@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{cli_runtime::CliExecutable, session_environment::Ambient};
+use crate::{ambient::Ambient, cli_runtime::CliExecutable};
 
 use super::auth::ClaudeAuthError;
 

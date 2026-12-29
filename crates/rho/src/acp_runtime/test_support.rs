@@ -94,7 +94,7 @@ impl AcpAgentPolicy for TestPolicy {
     }
     fn resolve_executable(
         &self,
-        _environment: &crate::session_environment::Ambient,
+        _environment: &crate::ambient::Ambient,
     ) -> Result<CliExecutable, String> {
         Err("test must inject executable".into())
     }
@@ -188,7 +188,7 @@ pub(super) fn request(dir: &Path, inbox: Option<ParentMessageInbox>) -> AcpSessi
         started_status: None,
         parent_messages: inbox,
         overrides: CliSessionOverrides::default(),
-        environment: crate::session_environment::Ambient::ThisProcess,
+        environment: crate::ambient::Ambient::ThisProcess,
     }
 }
 

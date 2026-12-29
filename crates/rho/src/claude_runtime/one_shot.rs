@@ -13,8 +13,8 @@ use tokio::sync::watch;
 use crate::prompt_policy::PromptPolicy;
 use crate::{
     acp_runtime::one_shot::{self, OneShotError, OneShotProgress},
+    ambient::Ambient,
     one_shot_progress::{OneShotPhase, OneShotUpdate},
-    session_environment::Ambient,
 };
 
 use super::{

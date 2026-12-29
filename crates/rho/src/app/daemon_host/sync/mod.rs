@@ -253,8 +253,8 @@ impl SecretSync {
             StoreSource::Daemon => {
                 let environment = session_environment(&ClientEnvironment::default())?;
                 (
-                    environment.credentials(),
-                    environment.untracked_credentials(),
+                    crate::credential_store::credentials(&environment),
+                    crate::credential_store::untracked_credentials(&environment),
                     true,
                 )
             }

@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientEnvironment, ErrorCode};
 
 use super::session_environment;
-use crate::session_environment::Ambient;
+use crate::ambient::Ambient;
 
 fn client(variables: &[(&str, &str)]) -> ClientEnvironment {
     variables

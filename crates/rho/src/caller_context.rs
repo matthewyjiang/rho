@@ -361,7 +361,7 @@ impl CallerContext {
     /// without its limits.
     pub(crate) fn to_send(
         capabilities: &rmcp::model::ServerCapabilities,
-        environment: &crate::session_environment::Ambient,
+        environment: &crate::ambient::Ambient,
     ) -> anyhow::Result<Option<Self>> {
         if !Self::accepted_by(capabilities) {
             return Ok(None);

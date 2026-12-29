@@ -34,6 +34,7 @@ use super::{
 };
 use crate::{
     agent::AgentCatalog,
+    ambient::Ambient,
     app::triggers::{
         Destination, HeldTrigger, NewSession, Opened, Opening, Refused, Rights, TriggerHost,
         Triggers, Undelivered, CLOCK_LOOK, START_GAP,
@@ -41,7 +42,7 @@ use crate::{
     caller_context::{CallerContext, ModeCap, Scope},
     daemon::user_login::UserLogin,
     hooks::run_for_held_trigger,
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
 };
 
 /// How long a run waits before its session, which another process has open,
@@ -166,7 +167,10 @@ impl TriggerHost for Host {
                 |why: String| format!("could not read the agents in {}: {why}", folder.display());
             let login = untrusting(self.login.environment().await);
             let ambient = session_environment(&login).map_err(|error| error.message)?;
-            let (cwd, trust) = (folder.to_path_buf(), ambient.project_trusts());
+            let (cwd, trust) = (
+                folder.to_path_buf(),
+                crate::workspace::ProjectTrusts::from_ambient(&ambient),
+            );
             let catalog =
                 tokio::task::spawn_blocking(move || AgentCatalog::discover(&cwd, trust)).await;
             let catalog = catalog

@@ -15,11 +15,11 @@ use std::{path::Path, time::Duration};
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::ambient::{Ambient, PathOwner};
 use crate::cli_runtime::{
     run_bounded_probe, run_bounded_probe_in, BoundedOutput, CliExecutable, ProbeError,
 };
 use crate::runtime_sign_in::SignInState;
-use crate::session_environment::{Ambient, PathOwner};
 
 #[cfg(all(test, unix))]
 pub(crate) use crate::cli_runtime::{run_bounded_command_with_timeout, PROBE_OUTPUT_CAP_BYTES};

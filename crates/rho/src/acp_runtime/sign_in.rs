@@ -6,9 +6,9 @@ use rho_tools::cancellation::RunCancellation;
 
 use super::{driver::DriverOutcome, turn::TurnClassification};
 use crate::{
+    ambient::Ambient,
     cli_runtime::{status_sink::StatusSink, CliExecutable},
     runtime_sign_in::SignIn,
-    session_environment::Ambient,
 };
 
 /// `outcome`, said in Rho's words and typed in `sink` if the run failed

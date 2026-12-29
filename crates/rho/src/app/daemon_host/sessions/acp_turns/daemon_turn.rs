@@ -35,13 +35,13 @@ use super::{
     prompt_of, AcpTurns, PromptSave, TurnPrompt, UnsentPrompt,
 };
 use crate::{
+    ambient::Ambient,
     app::{
         prompt_content::PromptContext,
         session_runtime::{Turn, TurnStart},
     },
     cli_runtime::{CliPrompt, PromptKind},
     run_artifacts::PromptRecord,
-    session_environment::Ambient,
 };
 
 /// What the agent reads after the results a delivery turn's prompt carries:

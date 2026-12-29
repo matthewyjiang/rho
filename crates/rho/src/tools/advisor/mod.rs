@@ -28,10 +28,11 @@ use crate::{
         effective_internal_agent_reasoning, internal_agent_requires_model, internal_definition,
         run_one_shot_with_provider, OneShotAgentRequest, ADVISOR_AGENT_ID,
     },
+    ambient::Ambient,
     config::{Config, InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs},
     credential_store::build_provider,
     one_shot_progress::{OneShotPhase, OneShotUpdate},
-    session_environment::{Ambient, SessionEnvironment},
+    session_environment::SessionEnvironment,
 };
 
 use transcript::{TranscriptBudget, DEFAULT_TRANSCRIPT_BUDGET};

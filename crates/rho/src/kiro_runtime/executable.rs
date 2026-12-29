@@ -3,8 +3,8 @@
 use std::ffi::OsString;
 
 use crate::{
+    ambient::{Ambient, PathOwner},
     cli_runtime::CliExecutable,
-    session_environment::{Ambient, PathOwner},
 };
 
 use super::fence::WorkspaceTrust;

@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::ambient::Ambient;
 use crate::cli_runtime::{run_bounded_probe_in, CliExecutable, ProbeError};
 use crate::runtime_sign_in::SignInState;
-use crate::session_environment::Ambient;
 
 use super::executable::{self, AntigravityExecutableError, AGY_PROGRAM};
 

@@ -27,7 +27,6 @@
 //! it is. No client can: the variable it sent is dropped.
 
 use std::{
-    ffi::OsString,
     fmt,
     sync::{Arc, OnceLock, PoisonError, RwLock},
 };
@@ -37,10 +36,10 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
+    ambient::Ambient,
     caller_context::SESSION_ID_ENV,
-    client_variables::{self, ClientVariables},
     config::Config,
-    credential_store::{AppCredentialStore, ClientCredentialStore},
+    credential_store,
     daemon::DaemonPaths,
     hooks::{Presence, Watch},
     session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
@@ -49,232 +48,71 @@ use crate::{
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_HOOKS_ENV},
 };
 
-/// The environment a session's children see (#1659): this process's own,
-/// or a daemon client's variables.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum Ambient {
-    /// This process's environment, read when a child starts.
-    ThisProcess,
-    /// A daemon client's variables, all of them, provider credentials
-    /// included.
-    Client(Arc<ClientVariables>),
+/// This environment, with `opened`'s `RHO_TRUST_PROJECT_HOOKS` where it
+/// sends none.
+fn keeping_hooks_variable_of(ambient: Ambient, opened: &Ambient) -> Ambient {
+    let said = |ambient: &Ambient| {
+        ambient
+            .read(TRUST_PROJECT_HOOKS_ENV)
+            .filter(|value| !value.is_empty())
+    };
+    match (said(&ambient), said(opened)) {
+        (None, Some(opened)) => {
+            ambient.edited(|variables| variables.insert(TRUST_PROJECT_HOOKS_ENV.into(), opened))
+        }
+        (Some(_), _) | (None, None) => ambient,
+    }
 }
 
-impl Ambient {
-    /// Variable `name`, for a list of names the user configured, such as a
-    /// hook's `env` or an MCP server's `env_from_env`. Provider credentials
-    /// are included: the user named them deliberately.
-    pub(crate) fn read(&self, name: &str) -> Option<String> {
-        match self {
-            Self::ThisProcess => std::env::var(name).ok(),
-            Self::Client(variables) => variables.get(name).map(str::to_owned),
+/// This environment naming `session`, or none, whatever it named.
+fn naming_session(ambient: Ambient, session: Option<&str>) -> Ambient {
+    if session.is_none() && ambient.read_os(SESSION_ID_ENV).is_none() {
+        return ambient;
+    }
+    ambient.edited(|variables| match session {
+        Some(session) => variables.insert(SESSION_ID_ENV.into(), session.to_owned()),
+        None => variables.remove(SESSION_ID_ENV),
+    })
+}
+
+/// The environment tools' processes start with: this one without
+/// provider credentials, so commands cannot read API keys, with
+/// `dirs` set by the serving daemon, and with `secrets`, the session's
+/// secrets for this turn, over all of it. This process's credential
+/// names are the ones set when this is called.
+fn process_environment(
+    ambient: &Ambient,
+    dirs: Option<&CommandDirs>,
+    secrets: Vec<(String, String)>,
+) -> ProcessEnvironment {
+    match ambient {
+        // Only a daemon session has command directories or secrets
+        // (`SessionEnvironment::give_secret` refuses them here), and each
+        // runs in a client's variables.
+        Ambient::ThisProcess => {
+            ProcessEnvironment::inherit_except(rho_providers::credential_env_vars())
         }
-    }
-
-    /// The project trust this environment's `RHO_TRUST_PROJECT_*` variables
-    /// grant.
-    pub(crate) fn project_trusts(&self) -> ProjectTrusts {
-        ProjectTrusts::read(|name| self.read(name))
-    }
-
-    /// This environment with its variables changed by `edit`; this
-    /// process's own is never a daemon session's, and stays as it is.
-    pub(crate) fn edited(&self, edit: impl FnOnce(&mut ClientVariables)) -> Self {
-        match self {
-            Self::ThisProcess => Self::ThisProcess,
-            Self::Client(variables) => {
-                let mut variables = ClientVariables::clone(variables);
-                edit(&mut variables);
-                Self::Client(Arc::new(variables))
-            }
-        }
-    }
-
-    /// This environment, with `opened`'s `RHO_TRUST_PROJECT_HOOKS` where it
-    /// sends none.
-    fn keeping_hooks_variable_of(self, opened: &Self) -> Self {
-        let said = |ambient: &Self| {
-            ambient
-                .read(TRUST_PROJECT_HOOKS_ENV)
-                .filter(|value| !value.is_empty())
-        };
-        match (said(&self), said(opened)) {
-            (None, Some(opened)) => {
-                self.edited(|variables| variables.insert(TRUST_PROJECT_HOOKS_ENV.into(), opened))
-            }
-            (Some(_), _) | (None, None) => self,
-        }
-    }
-
-    /// This environment naming `session`, or none, whatever it named.
-    fn naming(self, session: Option<&str>) -> Self {
-        if session.is_none() && self.read_os(SESSION_ID_ENV).is_none() {
-            return self;
-        }
-        self.edited(|variables| match session {
-            Some(session) => variables.insert(SESSION_ID_ENV.into(), session.to_owned()),
-            None => variables.remove(SESSION_ID_ENV),
-        })
-    }
-
-    /// Clears `command`'s environment and installs the sanitized base set of
-    /// [`crate::child_env`], read from this environment, with `rho_home` as
-    /// the daemon's home (see [`crate::child_env::apply_base`]).
-    pub(crate) fn apply_base(
-        &self,
-        command: &mut tokio::process::Command,
-        rho_home: Option<&std::path::Path>,
-    ) {
-        crate::child_env::apply_base(command, rho_home, |name| self.read_os(name));
-    }
-
-    /// Gives `command` this whole environment, provider credentials
-    /// included, for CLI agents such as Claude Code that sign in and run
-    /// commands themselves: a local rho gives them its own environment, and
-    /// a daemon session gives them its client's (#1659). This process's is
-    /// inherited as is; a client's replaces it. Overrides set afterwards
-    /// still apply.
-    pub(crate) fn apply_full(&self, command: &mut tokio::process::Command) {
-        match self {
-            Self::ThisProcess => {}
-            Self::Client(variables) => {
-                command.env_clear().envs(variables.iter());
-            }
-        }
-    }
-
-    /// The credentials of whoever this environment belongs to: this
-    /// process's own, or a daemon client's, which never include a variable
-    /// or a store choice of the daemon's (see [`ClientCredentialStore`]).
-    pub(crate) fn credentials(&self) -> Arc<dyn CredentialStore> {
-        match self {
-            Self::ThisProcess => Arc::new(AppCredentialStore),
-            Self::Client(variables) => Arc::new(ClientCredentialStore::new(Arc::clone(variables))),
-        }
-    }
-
-    /// [`Self::credentials`] for secrets no provider reads, such as an MCP
-    /// server's OAuth tokens, whose writes rebuild no session's provider.
-    pub(crate) fn untracked_credentials(&self) -> Arc<dyn CredentialStore> {
-        match self {
-            Self::ThisProcess => Arc::new(crate::credential_store::UntrackedCredentialStore),
-            Self::Client(variables) => {
-                Arc::new(ClientCredentialStore::new(Arc::clone(variables)).untracked())
-            }
-        }
-    }
-
-    /// The `PATH` executables are looked up on.
-    pub(crate) fn path(&self) -> Option<OsString> {
-        self.read_os("PATH")
-    }
-
-    /// Whose [`Self::path`] it is, for an error saying a program is not on
-    /// it: a daemon client's may differ from the one its user's terminal
-    /// has, as a desktop app's does.
-    pub(crate) fn path_owner(&self) -> PathOwner {
-        match self {
-            Self::ThisProcess => PathOwner::ThisProcess,
-            Self::Client(_) => PathOwner::Client,
-        }
-    }
-
-    /// The environment tools' processes start with: this one without
-    /// provider credentials, so commands cannot read API keys, with
-    /// `dirs` set by the serving daemon, and with `secrets`, the session's
-    /// secrets for this turn, over all of it. This process's credential
-    /// names are the ones set when this is called.
-    fn process_environment(
-        &self,
-        dirs: Option<&CommandDirs>,
-        secrets: Vec<(String, String)>,
-    ) -> ProcessEnvironment {
-        match self {
-            // Only a daemon session has command directories or secrets
-            // (`SessionEnvironment::give_secret` refuses them here), and each
-            // runs in a client's variables.
-            Self::ThisProcess => {
-                ProcessEnvironment::inherit_except(rho_providers::credential_env_vars())
-            }
-            Self::Client(variables) => ProcessEnvironment::Explicit {
-                variables: variables
-                    .iter()
-                    .filter(|(name, _)| !client_variables::is_credential(name))
-                    .filter(|(name, _)| dirs.is_none() || !CommandDirs::replaces(name))
-                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                    // Later pairs win.
-                    .chain(dirs.into_iter().flat_map(CommandDirs::variables))
-                    .chain(secrets)
-                    .collect(),
-            },
-        }
-    }
-
-    /// This environment as a daemon client sends it, the inverse of how the
-    /// daemon takes one (`daemon_host::sessions::open`): what the sessions
-    /// a session starts through session control run with.
-    pub(crate) fn to_client(&self) -> rho_protocol::ClientEnvironment {
-        match self {
-            Self::ThisProcess => rho_protocol::ClientEnvironment::of_this_process(),
-            Self::Client(variables) => variables
+        Ambient::Client(variables) => ProcessEnvironment::Explicit {
+            variables: variables
                 .iter()
+                .filter(|(name, _)| !is_credential(name))
+                .filter(|(name, _)| dirs.is_none() || !CommandDirs::replaces(name))
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                // Later pairs win.
+                .chain(dirs.into_iter().flat_map(CommandDirs::variables))
+                .chain(secrets)
                 .collect(),
-        }
-    }
-
-    /// Variable `name` as [`Self::read`] reads it, keeping a value of this
-    /// process's that is not UTF-8, for passing straight to a child.
-    pub(crate) fn read_os(&self, name: &str) -> Option<OsString> {
-        match self {
-            Self::ThisProcess => std::env::var_os(name),
-            Self::Client(variables) => variables.get(name).map(OsString::from),
-        }
-    }
-
-    /// A client environment of exactly `variables`, for tests that stand in
-    /// for a daemon client.
-    #[cfg(test)]
-    pub(crate) fn client(variables: &[(&str, &str)]) -> Self {
-        Self::Client(Arc::new(
-            variables
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-                .collect(),
-        ))
+        },
     }
 }
 
-/// Whose `PATH` a program was looked up on ([`Ambient::path_owner`]), as
-/// an error about a missing program names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PathOwner {
-    /// This process's own.
-    ThisProcess,
-    /// The one a daemon client sent, which the daemon searched in its place.
-    Client,
-}
-
-impl fmt::Display for PathOwner {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::ThisProcess => "PATH",
-            Self::Client => "the PATH the client sent",
-        })
-    }
-}
-
-/// Shows how many variables a client sent, never their values.
-impl fmt::Debug for Ambient {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ThisProcess => formatter.write_str("ThisProcess"),
-            Self::Client(variables) => formatter
-                .debug_struct("Client")
-                .field("len", &variables.len())
-                .finish_non_exhaustive(),
-        }
-    }
+/// Whether the variable `name` is a provider credential, its name matched
+/// as [`crate::client_variables::find`] matches it: on Windows `openai_api_key` is the
+/// `OPENAI_API_KEY` a child there reads. Every credential name rho reads is
+/// uppercase.
+fn is_credential(name: &str) -> bool {
+    rho_providers::is_credential_env_var(name)
+        || (cfg!(windows) && rho_providers::is_credential_env_var(&name.to_ascii_uppercase()))
 }
 
 /// Only local commands get the serving daemon's directories. Keep them out
@@ -355,12 +193,12 @@ impl SessionEnvironment {
     /// there until [`Self::watched`] says otherwise.
     pub(crate) fn new(ambient: Ambient) -> Self {
         // Whatever a client sent: only the daemon names it.
-        let ambient = ambient.naming(/*session*/ None);
+        let ambient = naming_session(ambient, /*session*/ None);
         Self {
             session: Arc::default(),
-            process: ambient.process_environment(None, Vec::new()).into(),
+            process: process_environment(&ambient, /*dirs*/ None, Vec::new()).into(),
             dirs: Arc::default(),
-            project_trust: ambient.project_trusts(),
+            project_trust: ProjectTrusts::from_ambient(&ambient),
             hooks_withheld: false,
             watch: Watch::new(Presence::NobodyThere),
             opened_with: ambient.clone(),
@@ -456,7 +294,7 @@ impl SessionEnvironment {
     pub(crate) fn name_session(&self, id: &str) {
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
         if self.session.set(id.to_owned()).is_ok() {
-            *current = current.clone().naming(Some(id));
+            *current = naming_session(current.clone(), Some(id));
             self.process.replace(self.process_environment_now(&current));
         }
     }
@@ -547,7 +385,7 @@ impl SessionEnvironment {
         ambient: &Ambient,
         secrets: Vec<(String, String)>,
     ) -> ProcessEnvironment {
-        ambient.process_environment(self.dirs.get(), secrets)
+        process_environment(ambient, self.dirs.get(), secrets)
     }
 
     /// The environment of a session opened only to read what it saved: no
@@ -573,14 +411,14 @@ impl SessionEnvironment {
     /// here, so a daemon session never uses a key from the daemon's own
     /// environment or from another client's.
     pub(crate) fn credentials(&self) -> Arc<dyn CredentialStore> {
-        self.opened_with.credentials()
+        credential_store::credentials(&self.opened_with)
     }
 
     /// [`Self::credentials`] for secrets no provider reads, such as an MCP
     /// server's OAuth tokens: saving or refreshing one rebuilds no session's
     /// provider (#1662).
     pub(crate) fn untracked_credentials(&self) -> Arc<dyn CredentialStore> {
-        self.opened_with.untracked_credentials()
+        credential_store::untracked_credentials(&self.opened_with)
     }
 
     /// The environment a child started now sees.
@@ -628,7 +466,7 @@ impl SessionEnvironment {
         };
         let theirs = ProjectTrusts {
             hooks: hooks.decide(self.project_trust.hooks),
-            ..ambient.project_trusts()
+            ..ProjectTrusts::from_ambient(ambient)
         };
         (theirs != self.project_trust).then(|| TrustMismatch {
             session_only: self.project_trust.variables_beyond(theirs),
@@ -648,9 +486,9 @@ impl SessionEnvironment {
         if self.hooks_withheld {
             ambient = ambient.edited(|variables| self.project_trust.set_in(variables));
         }
-        let ambient = ambient.keeping_hooks_variable_of(&self.opened_with);
+        let ambient = keeping_hooks_variable_of(ambient, &self.opened_with);
         let mut current = self.ambient.write().unwrap_or_else(PoisonError::into_inner);
-        let ambient = ambient.naming(self.session.get().map(String::as_str));
+        let ambient = naming_session(ambient, self.session.get().map(String::as_str));
         self.process.replace(self.process_environment_now(&ambient));
         *current = ambient;
     }

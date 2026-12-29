@@ -25,10 +25,10 @@ use rho_protocol::{ClientEnvironment, ErrorCode, RpcError, SessionGrant, Session
 
 use super::{open::session_environment, LoadedSession};
 use crate::{
+    ambient::Ambient,
     caller_context::{CallerContext, ENV_NAMES},
     client_variables,
     hooks::{Presence, Watch},
-    session_environment::Ambient,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts},
 };
 

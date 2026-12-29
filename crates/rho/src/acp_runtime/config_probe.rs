@@ -18,7 +18,7 @@ use super::{
     session::spawn_agent,
     transport::child_transport,
 };
-use crate::{cli_runtime::StderrTail, session_environment::Ambient};
+use crate::{ambient::Ambient, cli_runtime::StderrTail};
 
 /// Opens a new session of `policy`'s agent, spawned in `environment` as its
 /// runs are, so that `policy` sees the select options it offers. `policy`
