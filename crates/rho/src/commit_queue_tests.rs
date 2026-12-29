@@ -258,3 +258,28 @@ fn writes_go_on_after_a_panic_on_the_connection_they_wait_for() {
         [("a", 1), ("b", 1), ("later", 1)].map(|(id, count)| (id.to_owned(), count))
     );
 }
+
+// Covers: once a write returned, a reader finds a read mark at the end of the
+// log, so it writes none itself and can't wait for the disk to do that.
+// Owner: commit queue (what it leaves readers to do).
+#[cfg(unix)]
+#[test]
+fn a_write_leaves_readers_no_mark_to_move() {
+    let store = Store::new();
+    // SQLite's index of its log has the last frame at 16 and five marks at 100.
+    let last_and_marks = || {
+        let index = std::fs::read(store.path.with_extension("sqlite3-shm")).unwrap();
+        let number = |at: usize| u32::from_ne_bytes(index[at..at + 4].try_into().unwrap());
+        (number(16), [100, 104, 108, 112, 116].map(number))
+    };
+
+    store.queue.write(&store.db, ("a", 1), write).unwrap();
+    let (last_of_one, marks_of_one) = last_and_marks();
+    let _joined = store.join([("a", 2), ("b", 1)]);
+    store.queue.write_waiting(&store.db, write);
+    let (last_of_two, marks_of_two) = last_and_marks();
+
+    assert!(last_of_one < last_of_two);
+    assert!(marks_of_one.contains(&last_of_one), "{marks_of_one:?}");
+    assert!(marks_of_two.contains(&last_of_two), "{marks_of_two:?}");
+}

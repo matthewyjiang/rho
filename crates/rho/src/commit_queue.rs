@@ -78,6 +78,10 @@ impl<R, T> CommitQueue<R, T> {
                 .map(|_| Err(anyhow::Error::msg(Arc::clone(&error))))
                 .collect()
         });
+        // The first read after a commit moves SQLite's read mark, a write to a
+        // mapped file that can wait for the disk. Done here, it holds up no
+        // reader.
+        let _ = connection.query_row("select 1 from sqlite_schema", [], |_| Ok(()));
         drop(connection);
         for (waiting, result) in waiting.into_iter().zip(results) {
             let _ = waiting.done.send(result);
