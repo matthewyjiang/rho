@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use {
     crate::{
+        claude_runtime::models::claude_effort,
         config::{AuthOrigin, ProviderConfigs},
         model_aliases::ModelAliases,
     },
@@ -236,19 +237,6 @@ impl InternalAgentModelConfig {
         (target.model == selection.model
             && target.provider.as_deref().unwrap_or(&selection.provider) == selection.provider)
             .then_some(name)
-    }
-}
-
-/// Claude effort for a Rho `reasoning:` level. Claude accepts `low`,
-/// `medium`, `high`, `xhigh`, and `max`; `off` and `minimal` have none.
-pub(crate) fn claude_effort(level: ReasoningLevel) -> Option<&'static str> {
-    match level {
-        ReasoningLevel::Off | ReasoningLevel::Minimal => None,
-        ReasoningLevel::Low => Some("low"),
-        ReasoningLevel::Medium => Some("medium"),
-        ReasoningLevel::High => Some("high"),
-        ReasoningLevel::Xhigh => Some("xhigh"),
-        ReasoningLevel::Max => Some("max"),
     }
 }
 

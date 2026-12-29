@@ -45,7 +45,7 @@ pub use icons::IconMode;
 
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
-pub(crate) use internal_agent::{claude_effort, searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
+pub(crate) use internal_agent::{searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
 pub use internal_agent::{
     InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
 };
@@ -118,9 +118,6 @@ pub(crate) use upgrade_2x::upgrade_2x;
 mod upgrade_2x_note;
 pub(crate) use upgrade_2x_note::take_upgrade_note;
 
-/// `runtime` value that selects the Claude Code CLI for an internal agent.
-/// Matches the agent frontmatter vocabulary (`runtime: claude-cli`).
-pub(crate) const CLAUDE_CLI_RUNTIME_KEY: &str = "claude-cli";
 pub(crate) const RHO_RUNTIME_KEY: &str = "rho";
 
 #[cfg(test)]
