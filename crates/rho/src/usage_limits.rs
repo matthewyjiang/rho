@@ -164,7 +164,7 @@ async fn decode_usage_payload<T: serde::de::DeserializeOwned>(
         .await
         .map_err(UsageLimitsError::request(provider))?
     {
-        if bytes.len() + chunk.len() > crate::cli_runtime::PROBE_OUTPUT_CAP_BYTES {
+        if bytes.len() + chunk.len() > rho_other_agents::cli_runtime::PROBE_OUTPUT_CAP_BYTES {
             return Err(UsageLimitsError::InvalidReport);
         }
         bytes.extend_from_slice(&chunk);

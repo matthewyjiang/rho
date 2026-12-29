@@ -10,10 +10,8 @@ use super::{
     code_mode::{CodeModeSurface, CODEMODE_TOOL_NAME},
     sdk_registry::ToolBundle,
 };
-use crate::{
-    config::Config,
-    subagent::{RunState, RunStatus},
-};
+use crate::config::Config;
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 // Covers: combined delegated-run data obeys the configured output budget.
 // Owner: delegated-agent producer output contract.

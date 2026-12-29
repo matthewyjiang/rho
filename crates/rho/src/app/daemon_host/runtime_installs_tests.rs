@@ -6,11 +6,11 @@ use rho_protocol::{AgentRuntime, HostService as _, RuntimeInstallParams};
 use super::*;
 use crate::{
     app::daemon_host::{machine::Machine, machine_test_support::caller},
-    claude_runtime::{
-        executable::{resolve_in, Missing},
-        install::test_support::{Login, RUNS},
-    },
     daemon::Ending,
+};
+use rho_other_agents::claude_runtime::{
+    executable::{resolve_in, Missing},
+    install::test_support::{Login, RUNS},
 };
 
 /// An install whose npm says its pid, then waits for the test.
@@ -22,7 +22,7 @@ struct Held {
 
 impl Held {
     fn new() -> Self {
-        let login = Login::new();
+        let login = Login::isolated();
         let gate = login.path("gate");
         let path = CString::new(gate.as_os_str().as_bytes()).unwrap();
         // SAFETY: `path` is a live, NUL-terminated C string.
@@ -118,7 +118,7 @@ async fn a_stopping_daemon_leaves_no_npm_and_no_adapter() {
     let failed = |answer: Result<(), RpcError>| answer.unwrap_err().error_code();
     assert_eq!(
         (
-            crate::process_tree::process_is_running(pid),
+            rho_tui_pty::process_is_running(pid),
             failed(asked.await.unwrap()),
             failed(held.installs.claude(held.login()).await),
             held.login.own_copy().exists(),
@@ -139,7 +139,7 @@ async fn a_stopping_daemon_leaves_no_npm_and_no_adapter() {
 // Owner: `rho/runtime/install` (machine.rs).
 #[tokio::test]
 async fn an_adapter_only_the_login_has_is_installed_for_the_client_too() {
-    let login = Login::new().with_npm(RUNS, "");
+    let login = Login::isolated().with_npm(RUNS, "");
     login.program("claude-agent-acp", RUNS);
     let client_bin = login.path("client-bin");
     std::fs::create_dir(&client_bin).unwrap();

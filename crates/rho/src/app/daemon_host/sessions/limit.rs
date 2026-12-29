@@ -15,8 +15,8 @@ use super::{
 use crate::{
     app::{bot::Modes, mesh::addressed::Addressed},
     caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// The most a linked machine's call may reach.
 #[derive(Clone, Debug)]

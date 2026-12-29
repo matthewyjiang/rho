@@ -897,15 +897,16 @@ impl AppToolSet {
 
     pub(crate) fn set_plan_exit_registered(
         &mut self,
-        mode: crate::permission::PermissionMode,
+        mode: rho_other_agents::permission::PermissionMode,
     ) -> bool {
         let Some(plan_exit) = self.plan_exit.as_mut() else {
             return false;
         };
         self.inventory.mutate(|tools| {
-            plan_exit
-                .registration
-                .set_registered(tools, mode == crate::permission::PermissionMode::Plan)
+            plan_exit.registration.set_registered(
+                tools,
+                mode == rho_other_agents::permission::PermissionMode::Plan,
+            )
         })
     }
 

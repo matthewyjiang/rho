@@ -1,7 +1,8 @@
 //! Whether a person attends a session an agent runs, from who opens it and
 //! what started it.
 
-use crate::{acp_runtime::person::Attendance, agent::StarterHears};
+use crate::agent::StarterHears;
+use rho_other_agents::acp_runtime::person::Attendance;
 
 /// Who opens a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

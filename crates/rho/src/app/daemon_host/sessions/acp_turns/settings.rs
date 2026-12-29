@@ -9,16 +9,13 @@ use rho_protocol as wire;
 use rho_sdk::{model::ModelIdentity, ReasoningLevel};
 
 use super::super::{started_agent::ClaudeModel, LoadedSession};
-use crate::{
-    agent_runtime::AgentRuntime,
-    app::{
-        agent_binding::ExternalAgent,
-        session_events::{external_options, runtime_model},
-    },
-    claude_runtime::models::EFFORT_CONFIG_ID,
-    permission::PermissionMode,
-    runtime_options::RuntimeOptions,
-    subagent,
+use crate::app::{
+    agent_binding::ExternalAgent,
+    session_events::{external_options, runtime_model},
+};
+use rho_other_agents::{
+    agent_runtime::AgentRuntime, claude_runtime::models::EFFORT_CONFIG_ID,
+    permission::PermissionMode, runtime_options::RuntimeOptions, subagent,
 };
 
 /// The settings a session an agent runs keeps in its folder, which its

@@ -452,16 +452,7 @@ The script uses only the Python standard library and reads policy from `scripts/
 - Git (`crates/rho/internal/rho-git`), workspace and worktree code (`workspace*` and `worktree*` in `crates/rho/src`), tests included, must not import `config`. Callers pass it the setting values it needs (`forbidden_source_patterns`).
 - `forbidden_source_patterns` match sequences of tokens. The scanner returns only identifiers, `::`, `{`, `}`, `;` and `,`, so a sequence that names anything else, such as `<`, `.` or `(`, could never match and is an error.
 - Package dependency boundaries are also declared in `forbidden_package_dependencies` so lower-level crates cannot depend on the application or reverse the intended layering. `crates/rho-protocol` depends on no other rho crate, so an SDK or application major release cannot break frontends that only speak the daemon protocol. `crates/rho-a2ui` depends on no other rho crate either, so clients such as Rho UI can use the A2UI core without the rest of rho. `crates/rho-browser` depends on no other rho crate, so the browser driver stays generic: tools, permissions and sessions build on it.
-- `agent_runtime.rs`, `runtime_options.rs` and `runtime_sign_in.rs` must not import `crate::agent`. Options and sign-in use the runtime identity without depending on catalog policy (`forbidden_dependencies`).
-- `antigravity_runtime` and `kiro_runtime` must not import `crate::agent`. Both read `prompt_policy::PromptPolicy` directly, and Antigravity owns its tool vocabulary (`forbidden_dependencies`).
-- `subagent.rs` must not import `crate::subagent_storage` or `crate::session`. Adapters report run status without choosing run directories or loading sessions (`forbidden_dependencies`).
-- ACP, CLI, Antigravity, Claude, Devin and Kiro adapters take `ambient::Ambient`, not `session_environment`. Keep session, credential, trust and filtered child policy out of `ambient.rs` (`forbidden_dependencies`).
-- Adapters use `PermissionMode` and its capability table from `permission.rs`. Keep workspace paths, Git checks, worktree trust and session approvals in `permission_policy.rs` (`forbidden_dependencies`).
-- Host tools use `cli_runtime::process_tree` for child supervision and `acp_runtime::elicitation_form` for form translation. Neither runtime imports `tools` (`forbidden_dependencies`).
-- `claude_runtime` must not import `crate::agent`. It publishes snapshots from `one_shot_progress.rs`, which must not import `crate::agent` or `crate::title` (`forbidden_dependencies`).
-- `antigravity_runtime` and `claude_runtime` must not import `crate::usage_limits`. The host collector owns `/limits` reads and controls access to the machine PATH (`forbidden_dependencies`).
-- `claude_runtime` must not import `crate::config`. Settings use the runtime key and effort mapping from `claude_runtime::models` (`forbidden_dependencies`).
-- External agent adapters take launch choices from `app`: `claude_runtime` must not import `crate::session`, and `devin_runtime` and `kiro_runtime` must not import `crate::prompt` (`forbidden_dependencies`).
+- The private `rho-other-agents` crate owns outbound ACP and CLI runtimes, their launch inputs, and delegated run records. The application chooses the session, instructions, credentials, and approvals. It also owns usage probes and supervised commands. Host tools share `cli_runtime::child_termination` and `acp_runtime::elicitation_form` with the adapters.
 
 Current legacy file budgets are: none.
 

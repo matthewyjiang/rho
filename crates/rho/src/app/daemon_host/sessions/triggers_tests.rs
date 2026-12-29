@@ -13,9 +13,9 @@ use crate::{
         pull_requests::ScriptedForge,
         triggers::By,
     },
-    permission::PermissionMode,
     workspace::ProjectTrusts,
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a run opening its closed session before the clients are back, which
 // takes the session from the one that had it; one never opened after that; and

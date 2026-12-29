@@ -1,6 +1,6 @@
 //! The daemon's side of `rho/runtime/install`: installing the program a
 //! runtime's sessions run, for a person's frontend. Today only Claude Code's
-//! adapter ([`crate::claude_runtime::install`]).
+//! adapter ([`rho_other_agents::claude_runtime::install`]).
 //! Only one runs at a time; a call meanwhile joins it
 //! ([`super::installs::Installs`]). A daemon's stop kills npm.
 
@@ -10,14 +10,14 @@ use rho_protocol::{self as wire, ErrorCode, RpcError};
 use rho_sdk::CancellationToken;
 
 use super::{installs::Installs, machine::failed};
-use crate::{
+use crate::daemon::Shutdown;
+use rho_other_agents::{
     agent_runtime::AgentRuntime,
     ambient::Ambient,
     claude_runtime::{
         executable::INSTALL_COMMAND,
         install::{install, InstallError},
     },
-    daemon::Shutdown,
 };
 
 /// How an install ended: why it failed is for the client only, as it may

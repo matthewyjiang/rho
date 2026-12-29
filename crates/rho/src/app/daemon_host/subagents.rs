@@ -55,8 +55,8 @@ use crate::{
         },
     },
     config::DEFAULT_AGENT_CONCURRENCY,
-    subagent::{RunFailure, RunState, RunStatus},
 };
+use rho_other_agents::subagent::{RunFailure, RunState, RunStatus};
 
 /// The daemon-wide budget and the jobs of the runs it admits.
 pub(super) struct Subagents {
@@ -192,7 +192,7 @@ impl Drop for Listing {
 /// names the same directory. A run names the directory as its tools
 /// resolved it, which on Windows has the verbatim prefix.
 fn listed_workspace(workspace: PathBuf) -> PathBuf {
-    crate::paths::without_verbatim_prefix(workspace)
+    rho_other_agents::paths::without_verbatim_prefix(workspace)
 }
 
 /// Records the runs a session, workflow run or subagent run starts as
@@ -629,10 +629,12 @@ fn lock(queues: &Queues) -> MutexGuard<'_, HashMap<JobId, QueueWatch>> {
 /// The agent a run's `status` says it runs as, and what runs it. The
 /// executor's first status always names both; a retired runtime reads as
 /// unknown.
-fn run_agent(status: &crate::subagent::RunStatus) -> Option<JobAgent> {
+fn run_agent(status: &rho_other_agents::subagent::RunStatus) -> Option<JobAgent> {
     let engine = match status.runtime? {
-        crate::subagent::RecordedRuntime::Known(runtime) => runtime.into(),
-        crate::subagent::RecordedRuntime::Retired(_) => rho_protocol::AgentRuntime::Unknown,
+        rho_other_agents::subagent::RecordedRuntime::Known(runtime) => runtime.into(),
+        rho_other_agents::subagent::RecordedRuntime::Retired(_) => {
+            rho_protocol::AgentRuntime::Unknown
+        }
     };
     Some(JobAgent {
         id: status.agent_id.clone()?,

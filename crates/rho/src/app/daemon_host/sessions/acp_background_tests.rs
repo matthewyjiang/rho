@@ -14,7 +14,6 @@ use super::{
     idle_delivery, of_sources, TurnDelivery,
 };
 use crate::{
-    acp_runtime::agent_tools::Readied,
     app::{
         agent_concurrency::RuntimePermits,
         background_delivery::{BackgroundDelivery, BackgroundSources},
@@ -23,8 +22,11 @@ use crate::{
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
     },
-    cli_runtime::{parent_messages::Delivered, PromptKind},
     tools::workflow_tracker::{WorkflowFinishedSnapshot, WorkflowRunTracker},
+};
+use rho_other_agents::{
+    acp_runtime::agent_tools::Readied,
+    cli_runtime::{parent_messages::Delivered, PromptKind},
 };
 
 const SESSION_ID: &str = "acp-background-fixture";

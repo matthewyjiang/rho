@@ -3,7 +3,8 @@ use pretty_assertions::assert_eq;
 use super::{
     drive_end, effective_permission_mode_for, log_drive_end, WorkflowApprovalMode, WorkflowRuntime,
 };
-use crate::{app::subagent_pool::WorkflowEnd, logging::journal_lines, permission::PermissionMode};
+use crate::{app::subagent_pool::WorkflowEnd, logging::journal_lines};
+use rho_other_agents::permission::PermissionMode;
 use rho_workflow::driver::RuntimeError;
 use rho_workflow::{
     test_support::stored_run, RunLifecycle, ScopeResult, StoredRun, WorkflowOutcome,

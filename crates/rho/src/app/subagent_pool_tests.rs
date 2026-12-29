@@ -3,12 +3,12 @@ use rho_protocol::{ModelRef, PermissionMode as WireMode};
 use tokio::sync::mpsc;
 
 use super::{ChildEvent, ExternalRun, ExternalRunFeed};
-use crate::{
+use crate::session::{SessionOrigin, SessionPersistence};
+use rho_other_agents::{
     agent_runtime::AgentRuntime,
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
-    session::{SessionOrigin, SessionPersistence},
 };
 
 // Covers: an external run's feed opens its session once, before the

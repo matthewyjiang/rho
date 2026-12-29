@@ -14,7 +14,6 @@ use super::{
     OpenedSession, QuestionSupport, RunShape, SessionBuild, SessionLaunch, SessionPermission,
     SessionRole, SessionRuntime, SessionStorage, StartedSessions, UnattendedApprovals,
 };
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolPolicy,
@@ -31,6 +30,7 @@ use crate::{
     session::Session as StoredSession,
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// A plain root agent, `rho`, with every host tool, bound on `config`.
 pub(super) fn root_agent(config: &Config) -> BoundAgent {

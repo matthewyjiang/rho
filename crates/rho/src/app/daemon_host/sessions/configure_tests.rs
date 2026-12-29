@@ -375,7 +375,10 @@ async fn an_added_directory_joins_the_sessions_scope() {
             Err(invalid),
             Err(invalid),
             Ok(vec![dir.clone()]),
-            vec![format!("added directory {}", crate::paths::display(&dir))],
+            vec![format!(
+                "added directory {}",
+                rho_other_agents::paths::display(&dir)
+            )],
             1,
         )
     );

@@ -21,9 +21,10 @@ use crate::app::pull_requests::{
 use crate::{
     app::pull_requests::service::{PullRequests, ShowRead, ShowTarget},
     daemon::user_login::UserLogin,
-    executable::write_program,
 };
 use crate::{config::ForgesConfig, git::test_git::git};
+#[cfg(unix)]
+use rho_tui_pty::write_program;
 
 /// How a test's workspace is made.
 enum Given {

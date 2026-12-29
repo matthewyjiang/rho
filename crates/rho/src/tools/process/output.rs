@@ -250,7 +250,7 @@ pub(super) fn render_stop(
 fn format_stop_end(end: &StopEnd) -> String {
     let mut facts = vec![format!(
         "ran: {}",
-        crate::subagent::format_elapsed_secs(end.snapshot.runtime_seconds as u64)
+        rho_other_agents::subagent::format_elapsed_secs(end.snapshot.runtime_seconds as u64)
     )];
     if let Some(signal) = end.signal {
         facts.push(format!("signal: {signal}"));

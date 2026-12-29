@@ -20,8 +20,8 @@ async fn queued_work_expires_without_starting_another_process() {
 #[cfg(unix)]
 mod processes {
     use super::*;
-    use crate::executable::write_program;
     use pretty_assertions::assert_eq;
+    use rho_tui_pty::write_program;
     use tempfile::TempDir;
 
     fn glab(dir: &TempDir, user: &str) -> GitLab {

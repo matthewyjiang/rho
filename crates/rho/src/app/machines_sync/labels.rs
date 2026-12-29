@@ -9,9 +9,9 @@ use rho_protocol::{
 use crate::{
     config::{setting_value_text, unset_value},
     control_chars::{escape_controls, LineBreaks},
-    permission::PermissionMode,
     permission_classifier::DECISION_SCREEN_ID,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// The setting that says what agents may do without asking.
 pub(super) const MODE: &str = "behavior.permission_mode";

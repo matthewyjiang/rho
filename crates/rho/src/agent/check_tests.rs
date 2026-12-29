@@ -10,14 +10,14 @@ fn write_agent(dir: &Path, name: &str, contents: &str) -> String {
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, contents).unwrap();
-    crate::paths::display(&path)
+    rho_other_agents::paths::display(&path)
 }
 
 fn dirs(home: &Path) -> AgentDirs {
     let [agents_home, rho_home] = crate::paths::user_agent_dirs(home);
     AgentDirs {
-        agents_home: Some(crate::paths::display(&agents_home)),
-        rho_home: Some(crate::paths::display(&rho_home)),
+        agents_home: Some(rho_other_agents::paths::display(&agents_home)),
+        rho_home: Some(rho_other_agents::paths::display(&rho_home)),
         project: None,
     }
 }

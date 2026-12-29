@@ -150,11 +150,12 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
 // Owner: daemon session admission, shared by both kinds of engine.
 #[tokio::test]
 async fn admission_rechecks_the_mode_before_registering_a_follower() {
-    use crate::{caller_context::ModeCap, permission::PermissionMode::Supervised};
+    use crate::caller_context::ModeCap;
+    use rho_other_agents::permission::PermissionMode::Supervised;
 
     let refused = Err(Some(wire::ErrorCode::SessionOpenFailed));
     let supervised = r#"{"permission_mode":"supervised"}"#;
-    let explicit = Some(crate::permission::PermissionMode::Bypass);
+    let explicit = Some(rho_other_agents::permission::PermissionMode::Bypass);
     for (record, asked, cap, expected) in [
         (supervised, None, None, refused),
         ("{}", None, None, refused),
@@ -175,7 +176,7 @@ async fn admission_rechecks_the_mode_before_registering_a_follower() {
         )
         .await;
         job.grant.scope.max_mode = cap;
-        opened.config.permission_mode = crate::permission::PermissionMode::Bypass;
+        opened.config.permission_mode = rho_other_agents::permission::PermissionMode::Bypass;
         if asked.is_some() {
             opened.local_starter = Some(super::super::choices::LocalStarter::Explicit(
                 lead.id.clone(),

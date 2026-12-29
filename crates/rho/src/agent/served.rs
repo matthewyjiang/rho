@@ -2,7 +2,7 @@
 //! runtime, given what the agent's own tools already let it reach.
 
 use super::ToolCapability;
-use crate::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 
 /// What a definition's own tools let its agent reach beyond the session,
 /// which bounds what rho serves it.

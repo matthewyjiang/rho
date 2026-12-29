@@ -37,7 +37,6 @@ use super::{
     worktree_repos::{self, needs_programs, NotOpened, ReadOn},
     Admission, JobId, JobRecord, Keeping, SessionJob, SessionJobRecord, Sessions,
 };
-use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::SessionAge,
     app::{
@@ -49,12 +48,13 @@ use crate::{
     },
     display_transcript::NotificationRow,
     paths::BotPlace,
-    permission::PermissionMode,
     session::{Session as StoredSession, SessionTarget},
     session_environment::SessionEnvironment,
     workspace::{HooksSaid, ProjectTrust},
     worktree::Allowed,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::permission::PermissionMode;
 
 /// The agent a new session runs as and what runs it, given the `runtime`
 /// and `agent` its client named. On rho's loop the agent may not be another
@@ -228,11 +228,11 @@ enum AskedMode {
     /// it.
     Unasked,
     /// It opens in this one, as its client may change its mode.
-    OpensIn(crate::permission::PermissionMode),
+    OpensIn(rho_other_agents::permission::PermissionMode),
     /// It opens as unasked, then is put in this one, which may be no more
     /// permissive than that ([`Sessions::hold_to_asked`]), as a linked
     /// machine changes no session's mode.
-    HeldTo(crate::permission::PermissionMode),
+    HeldTo(rho_other_agents::permission::PermissionMode),
 }
 
 /// What on a linked machine starts a session it opens here.
@@ -352,7 +352,8 @@ impl Sessions {
             )
             .into());
         }
-        let runtime_options = crate::runtime_options::RuntimeOptions::from(runtime_options);
+        let runtime_options =
+            rho_other_agents::runtime_options::RuntimeOptions::from(runtime_options);
         let permission_mode = permission_mode.map(parse_permission_mode).transpose()?;
         let asked = match (permission_mode, &opener) {
             (None, _) => AskedMode::Unasked,
@@ -899,8 +900,8 @@ fn owning_session(parent: SessionId) -> anyhow::Result<Choosing> {
 fn open_with(
     turns: &mut super::acp_turns::AcpTurns,
     model: Option<&wire::ModelRef>,
-    options: crate::runtime_options::RuntimeOptions,
-    asked: Option<crate::permission::PermissionMode>,
+    options: rho_other_agents::runtime_options::RuntimeOptions,
+    asked: Option<rho_other_agents::permission::PermissionMode>,
 ) -> Result<(), RpcError> {
     let on_model = match model {
         Some(model) => turns.set_model(model.model.clone()),

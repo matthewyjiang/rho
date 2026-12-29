@@ -23,10 +23,8 @@ use super::{
     super::{failed, gh_command, supervised_output},
     listed::{self, ListedFile},
 };
-use crate::{
-    app::pull_requests::{gh_failure, is_http_refusal, Changes, Cutter},
-    process_tree::supervised_feed,
-};
+use crate::app::pull_requests::{gh_failure, is_http_refusal, Changes, Cutter};
+use crate::supervised_command::supervised_feed;
 
 /// The most files GitHub gives on one page of a list.
 const PER_PAGE: usize = 100;

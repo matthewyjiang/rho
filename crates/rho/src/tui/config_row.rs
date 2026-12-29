@@ -12,7 +12,7 @@ use super::{
     child_sessions, daemon_settings::SettingsNamespace, machines::MachineRow,
     sync_machines::SyncRow, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "row", rename_all = "snake_case")]

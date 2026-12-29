@@ -101,7 +101,7 @@ impl DaemonPaths {
     pub(crate) fn of_this_process() -> anyhow::Result<Self> {
         use anyhow::Context;
 
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         let rho_home = real_home(&rho_home)
             .with_context(|| format!("could not resolve rho home {}", rho_home.display()))?;
         Ok(Self::resolve(&rho_home, |name| std::env::var_os(name))?)

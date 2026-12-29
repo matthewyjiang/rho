@@ -26,7 +26,7 @@ use super::{
     App, ComposerMode, Entry, PickerBadge, PickerBadgeTone, PickerItem, PickerKeyHints,
     PickerLayout, TabKey, UiPicker,
 };
-use crate::presentation::diff::row_stats;
+use rho_other_agents::presentation::diff::row_stats;
 
 /// Open viewer state kept beside its picker.
 #[derive(Debug)]

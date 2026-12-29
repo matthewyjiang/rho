@@ -7,17 +7,19 @@ use rho_providers::{
 
 use super::*;
 use crate::{
+    plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
+    tools::mcp::{
+        report::{ConnectedServerReport, McpLiveServerState},
+        McpServerReport, McpSessionReport, McpTransportSummary,
+    },
+};
+use rho_other_agents::{
     ambient::PathOwner,
     antigravity_runtime::{
         auth::{AntigravityProbeError, AntigravityStatus},
         executable::AntigravityExecutableError,
     },
     claude_runtime::auth::ClaudeProbeSnapshot,
-    plugins::{PluginOrigin, PluginReportEntry, PluginScope, PluginStatus},
-    tools::mcp::{
-        report::{ConnectedServerReport, McpLiveServerState},
-        McpServerReport, McpSessionReport, McpTransportSummary,
-    },
 };
 
 fn auth_check<'a>(checks: &'a [DoctorCheck], auth_mode: &str) -> Option<&'a DoctorCheck> {

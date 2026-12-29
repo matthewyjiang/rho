@@ -12,7 +12,8 @@ use rho_sdk::{
     PolicyDecision, Workspace, WorkspacePolicy,
 };
 
-use crate::{git::Reader, permission::PermissionMode, workspace::ProjectTrust, worktree::Allowed};
+use crate::{git::Reader, workspace::ProjectTrust, worktree::Allowed};
+use rho_other_agents::permission::PermissionMode;
 
 /// What a tool learns when a person denies its approval without a reason.
 pub(crate) const DENIED_BY_USER: &str = "denied by user";

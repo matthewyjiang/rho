@@ -24,7 +24,7 @@ use crate::app::mesh::{
     reach::MeshReach,
     supervisor::{LinkUnavailable, Links, PeerLink},
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// How long a linked machine may take to answer.
 //

@@ -14,8 +14,8 @@ use serde_json::json;
 
 use super::*;
 use crate::agent::{AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy};
-use crate::one_shot_progress::{OneShotPhase, OneShotUpdate};
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::one_shot_progress::{OneShotPhase, OneShotUpdate};
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 #[derive(Clone, Default)]
 struct CapturingRecorder(Arc<Mutex<Vec<ProviderRequestUsageEvent>>>);

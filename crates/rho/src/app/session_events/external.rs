@@ -20,10 +20,11 @@ use super::{
     status_update, CallIds,
 };
 use crate::{
-    cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS,
     display_transcript::{DisplayRow, NotificationRow},
     presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
-    run_artifacts::AttachmentEvent,
+};
+use rho_other_agents::{
+    cli_runtime::agent_event::render::MAX_ACTIVE_TOOLS, run_artifacts::AttachmentEvent,
 };
 
 /// The model an external run shows when its agent pins none: the runtime
@@ -199,7 +200,7 @@ impl ExternalEvents {
         std::mem::take(&mut self.open)
             .into_iter()
             .map(|(id, mut card)| {
-                crate::presentation::close_running_card(&mut card, status);
+                rho_other_agents::presentation::close_running_card(&mut card, status);
                 WireEvent::tool_call(ToolCallUpdate {
                     display: Some(Presentation::Card(card)),
                     ..status_update(id, tool_status(status))

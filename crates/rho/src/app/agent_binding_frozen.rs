@@ -6,7 +6,6 @@ use super::{
     acp::{frozen_antigravity_runtime, frozen_devin_runtime, frozen_kiro_runtime},
     remove_tools_beyond, AgentBinder, AgentRole, BoundAgent, BoundRuntime,
 };
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentFingerprint, AgentId, AgentRuntimeSpec, RhoTools,
@@ -14,6 +13,7 @@ use crate::{
     },
     config::Config,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 impl AgentBinder {
     /// Rebuilds a launch object only from metadata stored in a frozen graph.
@@ -92,8 +92,10 @@ impl AgentBinder {
                     inherit_claude_config: false,
                     permission_mode,
                     max_turns: frozen.step_limit,
-                    reasoning: crate::claude_runtime::fence::require_claude_reasoning(reasoning)
-                        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?,
+                    reasoning: rho_other_agents::claude_runtime::fence::require_claude_reasoning(
+                        reasoning,
+                    )
+                    .map_err(|error| anyhow::anyhow!("agent '{}': {error}", frozen.agent_id))?,
                     options: frozen.options.clone().into(),
                 }
             }
@@ -137,16 +139,18 @@ fn frozen_capabilities(
     capabilities
 }
 
-fn parse_permission_mode(value: &str) -> anyhow::Result<crate::permission::PermissionMode> {
+fn parse_permission_mode(
+    value: &str,
+) -> anyhow::Result<rho_other_agents::permission::PermissionMode> {
     value
         .parse()
         .map_err(|error| anyhow::anyhow!("frozen permission ceiling is invalid: {error}"))
 }
 
 pub(crate) fn narrower_permission_mode(
-    frozen: crate::permission::PermissionMode,
-    current: crate::permission::PermissionMode,
-) -> crate::permission::PermissionMode {
+    frozen: rho_other_agents::permission::PermissionMode,
+    current: rho_other_agents::permission::PermissionMode,
+) -> rho_other_agents::permission::PermissionMode {
     if current.restrictiveness_rank() < frozen.restrictiveness_rank() {
         current
     } else {

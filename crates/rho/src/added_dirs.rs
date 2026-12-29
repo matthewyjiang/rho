@@ -136,7 +136,7 @@ pub(crate) fn saved_dirs(encoded: Option<&str>) -> Vec<PathBuf> {
 /// of silently narrowing the scope the user asked for.
 pub(crate) fn launch_added_dirs(raw_dirs: &[PathBuf], cwd: &Path) -> anyhow::Result<AddedDirs> {
     let workspace_root = std::fs::canonicalize(cwd)?;
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let mut added = AddedDirs::default();
     for raw in raw_dirs {
         let dir = resolve(raw, cwd, home.as_deref())

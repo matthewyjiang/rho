@@ -6,20 +6,18 @@ use super::{
     super::{next::tests::answered, tests::message, Asker, Message, Owner},
     *,
 };
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::TurnEnd,
-            sessions::{
-                test_sessions::{insert, load, opened, Load, TEST_BUDGET},
-                Entered, Sessions,
-            },
-            wire::session_to_wire,
+use crate::app::{
+    daemon_host::{
+        jobs::TurnEnd,
+        sessions::{
+            test_sessions::{insert, load, opened, Load, TEST_BUDGET},
+            Entered, Sessions,
         },
-        session_runtime::HangUntilCancel,
+        wire::session_to_wire,
     },
-    cli_runtime::parent_messages::message_channel,
+    session_runtime::HangUntilCancel,
 };
+use rho_other_agents::cli_runtime::parent_messages::message_channel;
 
 /// Puts a message for the turn under way in `session`'s queue, offered to it
 /// and not taken yet.

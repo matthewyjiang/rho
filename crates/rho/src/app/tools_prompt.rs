@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use rho_sdk::SystemPrompt;
 use tracing::Instrument;
 
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 use {
     crate::agent::ToolCapability,
     crate::config::Config,
@@ -241,7 +241,7 @@ pub(crate) async fn assemble_tools_and_prompt(
     let project_trust = options.environment.project_trust();
     let plugin_discovery = crate::plugins::discover(
         options.cwd,
-        crate::paths::home_dir().as_deref(),
+        rho_other_agents::paths::home_dir().as_deref(),
         project_trust,
     );
     crate::plugins::log(&plugin_discovery.report);

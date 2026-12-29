@@ -60,7 +60,7 @@ impl WakeSignal {
     /// A fresh signal, with the parent's lock on it held by the returned
     /// file. Creates the directory, private to the user, when missing.
     pub(super) fn create(dir: &WakeDir) -> io::Result<(Self, File)> {
-        crate::subagent::ensure_private_directory(dir.path())?;
+        rho_other_agents::subagent::ensure_private_directory(dir.path())?;
         let signal = Self {
             dir: dir.clone(),
             token: uuid::Uuid::new_v4().to_string(),

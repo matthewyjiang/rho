@@ -3,7 +3,7 @@ use rho_sdk::{tool::tool_progress_channel, CancellationToken};
 
 use super::*;
 use crate::agent::{AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolPolicy};
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn context() -> ToolContext {
     let (progress, _receiver) = tool_progress_channel(std::num::NonZeroUsize::MIN);

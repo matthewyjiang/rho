@@ -3,7 +3,7 @@ use super::{
     record::{RetainedChunk, SharedRecord},
     types::{Chunk, ProcessLimits, State, Stream},
 };
-use crate::cli_runtime::process_tree::ProcessTree;
+use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 use std::{
     sync::Arc,
     time::{Duration, Instant},

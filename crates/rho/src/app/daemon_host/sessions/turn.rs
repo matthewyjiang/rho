@@ -680,7 +680,7 @@ async fn run_turn(
         }
         WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
     };
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     let command = if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
         // What people write there is no command.
         Ok(PromptCommand::Turn {

@@ -60,7 +60,7 @@ fn standalone_requires_only_whitespace_around_the_image() {
 fn resolves_paths_against_cwd_absolute_and_home() {
     let cwd = Path::new("/work/project");
     let share = Path::new("//server/share/project");
-    let home = crate::paths::home_dir().map(|home| home.join("pic.png"));
+    let home = rho_other_agents::paths::home_dir().map(|home| home.join("pic.png"));
 
     for (written, cwd, expected) in [
         (

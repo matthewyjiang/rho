@@ -26,9 +26,9 @@ use {
         subagent_pool::{child_events, ChildObserver, StartedSubagent, SubagentPool},
     },
     crate::session::{tree::SubagentLink, SessionPersistence},
-    crate::subagent::{self, RunStatus},
     crate::subagent_storage,
     crate::workspace::ProjectTrust,
+    rho_other_agents::subagent::{self, RunStatus},
 };
 
 pub(crate) use super::subagent_messaging::ValidatedMessage;
@@ -381,7 +381,10 @@ impl SubagentManager {
 
     /// Updates the policy snapshot used by future launches. Already-spawned
     /// agents retain the mode captured when they were launched.
-    pub(crate) fn update_permission_mode(&self, mode: crate::permission::PermissionMode) {
+    pub(crate) fn update_permission_mode(
+        &self,
+        mode: rho_other_agents::permission::PermissionMode,
+    ) {
         self.executor.update_permission_mode(mode);
     }
 
@@ -417,7 +420,7 @@ impl SubagentManager {
         AddingWorktree(Some(tokio::spawn(async move {
             let root = match root {
                 Some(root) => root,
-                None => crate::worktree::root(&crate::paths::rho_dir()?),
+                None => crate::worktree::root(&rho_other_agents::paths::rho_dir()?),
             };
             let workspace = crate::paths::canonicalize(executor.cwd())?;
             let start = executor.worktree_start();
@@ -571,10 +574,10 @@ impl SubagentManager {
         self.insert_completed_status_for_test(
             id,
             session_id,
-            crate::subagent::RunStatus {
-                state: crate::subagent::RunState::Ok,
+            rho_other_agents::subagent::RunStatus {
+                state: rho_other_agents::subagent::RunState::Ok,
                 total_cost_usd,
-                ..crate::subagent::RunStatus::default()
+                ..rho_other_agents::subagent::RunStatus::default()
             },
         );
     }
@@ -584,7 +587,7 @@ impl SubagentManager {
         &self,
         id: &str,
         session_id: &str,
-        status: crate::subagent::RunStatus,
+        status: rho_other_agents::subagent::RunStatus,
     ) {
         self.insert_handle_for_test(id, session_id, AgentRunHandle::completed_for_test(status));
     }
@@ -673,7 +676,7 @@ impl SubagentManager {
 
     /// Read launch metadata without acknowledging a completion notification.
     pub(crate) fn status(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         self.inner
             .lock()
             .expect("delegated registry lock")
@@ -693,7 +696,7 @@ impl SubagentManager {
 
     /// Display identity without marking a run's result as observed.
     pub(crate) fn task_identity(&self, id: &str) -> Option<SubagentTaskIdentity> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let entries = self.inner.lock().expect("delegated registry lock");
         let entry = entries.get(&id)?;
         let task = entry.display_title(entry.handle.status().title);
@@ -864,7 +867,7 @@ impl SubagentManager {
     /// automatic notification will not repeat a result the parent already
     /// read through `status` or `stop`.
     pub fn observe(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let _delivery = super::notification_delivery::lock();
         let mut entries = self.inner.lock().expect("delegated registry lock");
         let entry = entries.get_mut(&id)?;
@@ -888,7 +891,7 @@ impl SubagentManager {
 
     #[cfg(test)]
     pub async fn wait_done(&self, id: &str) -> Option<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id).ok()?;
+        let id = rho_other_agents::subagent::normalize_id(id).ok()?;
         let mut handle = self
             .inner
             .lock()
@@ -901,7 +904,7 @@ impl SubagentManager {
     }
 
     pub async fn stop(&self, id: &str) -> anyhow::Result<SubagentSnapshot> {
-        let id = crate::subagent::normalize_id(id)?;
+        let id = rho_other_agents::subagent::normalize_id(id)?;
         let mut handle = {
             let mut entries = self.inner.lock().expect("delegated registry lock");
             let entry = entries

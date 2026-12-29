@@ -20,8 +20,8 @@ use crate::{
 
 pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let home = crate::paths::home_dir();
-    let rho_home = crate::paths::rho_dir().ok();
+    let home = rho_other_agents::paths::home_dir();
+    let rho_home = rho_other_agents::paths::rho_dir().ok();
     let trust = crate::workspace::ProjectTrusts::of_this_process().plugins;
 
     match command {
@@ -57,7 +57,7 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                         "installed {} ({}) to {}",
                         package.name,
                         package.scope.as_str(),
-                        crate::paths::display(&package.path)
+                        rho_other_agents::paths::display(&package.path)
                     );
                 }
                 InstallSource::Git(git) => {
@@ -75,7 +75,7 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                         "installed {} ({}) to {} from {} at {}",
                         installed.package.name,
                         installed.package.scope.as_str(),
-                        crate::paths::display(&installed.package.path),
+                        rho_other_agents::paths::display(&installed.package.path),
                         git.url(),
                         short_commit(&installed.commit)
                     );
@@ -98,12 +98,12 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                 "linked {} ({}) at {} -> {}",
                 package.name,
                 package.scope.as_str(),
-                crate::paths::display(&package.path),
+                rho_other_agents::paths::display(&package.path),
                 package
                     .link_target
                     .as_ref()
-                    .map(|path| crate::paths::display(path))
-                    .unwrap_or_else(|| crate::paths::display(path))
+                    .map(|path| rho_other_agents::paths::display(path))
+                    .unwrap_or_else(|| rho_other_agents::paths::display(path))
             );
             Ok(())
         }
@@ -135,7 +135,7 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                 "enabled {} ({}) at {}",
                 package.name,
                 package.scope.as_str(),
-                crate::paths::display(&package.path)
+                rho_other_agents::paths::display(&package.path)
             );
             if package.scope == PluginScope::Project && !trust.is_trusted() {
                 println!(
@@ -156,7 +156,7 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                 "disabled {} ({}) at {}",
                 package.name,
                 package.scope.as_str(),
-                crate::paths::display(&package.path)
+                rho_other_agents::paths::display(&package.path)
             );
             println!("package files kept; components inactive in new sessions");
             Ok(())
@@ -176,7 +176,7 @@ pub(super) fn run(command: &PluginsCommand, _cli: &Cli) -> anyhow::Result<()> {
                 "removed {} ({}) from {}",
                 package.name,
                 package.scope.as_str(),
-                crate::paths::display(&package.path)
+                rho_other_agents::paths::display(&package.path)
             );
             println!("plugin data directories were left in place");
             Ok(())

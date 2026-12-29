@@ -15,9 +15,9 @@ use crate::{
         subagent_messaging::{NoticeDelivery, SubagentNotice},
     },
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
-    subagent::RunState,
     tools::agent::{SubagentManager, SubagentNotification},
 };
+use rho_other_agents::subagent::RunState;
 use rho_protocol::{
     display::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,

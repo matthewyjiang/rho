@@ -1,14 +1,12 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
-use crate::{
-    app::{
-        agent_concurrency::QueuePlace,
-        agent_executor::{AgentExecutor, FrozenAgentLaunchRequest},
-        headless_host::ChildSession,
-        subagent_pool::{child_events, ChildObserver, StartedSubagent},
-    },
-    subagent::RunState,
+use crate::app::{
+    agent_concurrency::QueuePlace,
+    agent_executor::{AgentExecutor, FrozenAgentLaunchRequest},
+    headless_host::ChildSession,
+    subagent_pool::{child_events, ChildObserver, StartedSubagent},
 };
+use rho_other_agents::subagent::RunState;
 use rho_workflow::{ArtifactObservation, NodeTerminalState, ValidatedOutputRef, WorkflowValue};
 
 use rho_workflow::driver::{
@@ -87,7 +85,7 @@ impl WorkflowAgentExecutor {
                 .strip_prefix(run_directory)
                 .map_err(|_| RuntimeError::UnsafeArtifact(agent_directory.clone()))?,
         )?;
-        let output_file = agent_directory.join(crate::subagent::RESULT_FILE_NAME);
+        let output_file = agent_directory.join(rho_other_agents::subagent::RESULT_FILE_NAME);
         let run_id = format!(
             "workflow:{}:{}:{}",
             request.run_id, request.node, request.attempt
@@ -253,7 +251,7 @@ fn agent_cleanup_limit() -> Duration {
 
 fn report_agent_progress(
     progress: &NodeProgressReporter,
-    status: &crate::subagent::RunStatus,
+    status: &rho_other_agents::subagent::RunStatus,
     last_report: &mut String,
 ) {
     let message = status
@@ -304,7 +302,8 @@ pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
-type AgentCleanupFuture<'a> = Pin<Box<dyn Future<Output = crate::subagent::RunStatus> + Send + 'a>>;
+type AgentCleanupFuture<'a> =
+    Pin<Box<dyn Future<Output = rho_other_agents::subagent::RunStatus> + Send + 'a>>;
 
 /// A cancelled agent execution whose terminal state can be confirmed.
 trait AgentCleanupHandle {

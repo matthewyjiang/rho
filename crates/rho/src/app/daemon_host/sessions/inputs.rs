@@ -46,13 +46,13 @@ use crate::{
         self_questions::QuestionId,
         session_runtime::{ApprovalId, PlanApprovalId, SecretAskId, SessionEvent, TurnControl},
     },
-    permission::PermissionMode,
     permission_policy::{Away, DENIED_BY_USER},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretTarget},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 use super::{
     super::jobs::{HeldBy, JobEvent, PersonWaits},

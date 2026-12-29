@@ -6,11 +6,8 @@ use rho_sdk::model::{ContentBlock, ImageContent, Message};
 use tokio::sync::mpsc;
 
 use super::{super::turn::DaemonView, commands::AgentCommands, unsent::UnsentPrompt};
-use crate::{
-    app::{session_events::ExternalEvents, starter_report::StarterReport},
-    cli_runtime::status_sink::RunObserver,
-    run_artifacts::AttachmentEvent,
-};
+use crate::app::{session_events::ExternalEvents, starter_report::StarterReport};
+use rho_other_agents::{cli_runtime::status_sink::RunObserver, run_artifacts::AttachmentEvent};
 
 /// The user message a steer the agent took saves as, if `event` shows one:
 /// its text and images, the only blocks a steer's content holds.

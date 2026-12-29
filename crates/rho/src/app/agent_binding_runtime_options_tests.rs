@@ -3,16 +3,15 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 
 use super::{AgentBinder, AgentInvocation, AgentRole};
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentCapabilities, AgentDefinition, AgentId, AgentRuntimeSpec, DevinAgentConfig,
         SessionModel, StarterHears,
     },
     config::Config,
-    permission::PermissionMode,
-    runtime_options::RuntimeOptions,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_other_agents::{permission::PermissionMode, runtime_options::RuntimeOptions};
 use rho_workflow::{AgentRuntime, ResolvedAgent};
 
 fn macos() -> RuntimeOptions {
@@ -38,7 +37,7 @@ fn frozen(options: RuntimeOptions) -> ResolvedAgent {
         fast: false,
         executable: None,
         executable_identity: None,
-        arguments: crate::devin_runtime::executable::SERVER_ARGS
+        arguments: rho_other_agents::devin_runtime::executable::SERVER_ARGS
             .iter()
             .map(|arg| (*arg).to_owned())
             .collect(),

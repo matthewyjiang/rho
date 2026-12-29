@@ -1,11 +1,9 @@
 //! Result-side ToolCard builders for interactive tool presentation.
 
-use crate::presentation::{
-    diff::{
-        compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
-        DiffCardFile,
-    },
-    tool_output::{stream_lines, strip_escapes},
+use crate::presentation::tool_output::{stream_lines, strip_escapes};
+use rho_other_agents::presentation::diff::{
+    compact_diff_rows, compact_diff_rows_from_card_files, parse_unified_diff, DiffCardChange,
+    DiffCardFile,
 };
 use rho_protocol::display::{
     DiffRow, DiffRowKind, ToolBody, ToolCard, ToolCardStatus, ToolFact, ToolFamily, ToolHeader,

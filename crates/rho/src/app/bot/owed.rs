@@ -12,7 +12,7 @@ use super::{
     news::Unread,
     record::{Ask, Channel, Discord, Level},
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// The most turns in a row that bots start with no person writing between.
 //

@@ -26,7 +26,7 @@ use super::{
     service::Bots,
     setup::TOKEN as ACCOUNT,
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 pub(super) const TOKEN: &str = "fake-token";
 pub(in crate::app) const CHANNEL: ChannelId = ChannelId(100);

@@ -12,14 +12,12 @@ use rho_protocol as wire;
 use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    app::{
-        lost_processes::{LostEnd, LostKind, LostProcess},
-        lost_subagents::{LostSubagent, SubagentEnd},
-        lost_work::LostWork,
-    },
-    subagent::RunState,
+use crate::app::{
+    lost_processes::{LostEnd, LostKind, LostProcess},
+    lost_subagents::{LostSubagent, SubagentEnd},
+    lost_work::LostWork,
 };
+use rho_other_agents::subagent::RunState;
 
 /// How many ended pieces of background work the daemon keeps per session.
 ///

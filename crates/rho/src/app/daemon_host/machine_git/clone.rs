@@ -24,13 +24,11 @@ use super::{
     absolute, blocking, canonical, check_name, failed, git_answer, host_path, log_call, make_root,
     spawn_stream, toplevel, Machine, PIPE_READ_BYTES,
 };
-use crate::{
-    client_variables,
-    git::{
-        forbid_prompts, git_failure, host_command, output_within, Reader, SshCommand,
-        SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
-    },
+use crate::git::{
+    forbid_prompts, git_failure, host_command, output_within, Reader, SshCommand,
+    SSH_COMMAND_CONFIG, SSH_COMMAND_ENV,
 };
+use rho_other_agents::client_variables;
 
 /// How a clone ended.
 enum Ended {

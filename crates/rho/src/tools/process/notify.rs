@@ -120,7 +120,7 @@ impl ProcessNotification {
                 } else {
                     "ran"
                 },
-                crate::subagent::format_elapsed_secs(self.elapsed.as_secs())
+                rho_other_agents::subagent::format_elapsed_secs(self.elapsed.as_secs())
             )),
             body: if self.is_of_silence() {
                 format!("printed nothing for {}", silence_in_words())

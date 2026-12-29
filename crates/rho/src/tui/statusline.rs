@@ -15,7 +15,7 @@ use super::{
 use crate::presentation::number::{format_token_count, format_usd};
 use {
     crate::cache_warm::WarmProgress,
-    crate::permission::PermissionMode,
+    rho_other_agents::permission::PermissionMode,
     rho_providers::model::{
         ContextUsage, ContextUsageSource, ModelMetadata, ReasoningCapabilities,
     },

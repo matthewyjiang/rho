@@ -13,10 +13,8 @@ use super::{
     settings_screen::ConfigPage,
     App, CommandInvocation, ComposerMode, Entry, UiPicker,
 };
-use crate::{
-    app::{reasoning_from_wire, OfferedModels},
-    permission::PermissionMode,
-};
+use crate::app::{reasoning_from_wire, OfferedModels};
+use rho_other_agents::permission::PermissionMode;
 
 /// Resolve only advertised identities (or their unique labels). Local aliases,
 /// credentials and catalog capabilities are not the daemon's choices; a

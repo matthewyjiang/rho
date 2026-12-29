@@ -180,7 +180,10 @@ impl SessionRuntime {
             // Back in plan mode, as `Kept` says; the unsaved switch needs
             // no save undone.
             let restored = self
-                .set_permission_mode(crate::permission::PermissionMode::Plan, process_config)
+                .set_permission_mode(
+                    rho_other_agents::permission::PermissionMode::Plan,
+                    process_config,
+                )
                 .await;
             let notice = match restored {
                 Ok(_) => format!("could not execute approved plan: {error:#}"),

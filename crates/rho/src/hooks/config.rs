@@ -599,7 +599,7 @@ fn resolve_command(
         ));
     }
     let mut display_command = command;
-    display_command[0] = crate::paths::display(&executable);
+    display_command[0] = rho_other_agents::paths::display(&executable);
     Ok((executable, display_command))
 }
 

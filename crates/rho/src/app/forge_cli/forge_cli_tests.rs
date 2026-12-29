@@ -4,7 +4,7 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::executable::write_program;
+use rho_tui_pty::write_program;
 
 const URL: &str = "https://git.example.com/team/app/pulls/12";
 const HEAD: &str = "8f2c1d7b0e6a4c539d1f7e2a6b8c0d4e5f6a7b8c";

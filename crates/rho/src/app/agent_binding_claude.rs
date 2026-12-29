@@ -41,8 +41,9 @@ set a Claude model name or alias (for example opus), not '{model}'",
             );
         }
     }
-    let reasoning = crate::claude_runtime::fence::require_claude_reasoning(config.reasoning)
-        .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
+    let reasoning =
+        rho_other_agents::claude_runtime::fence::require_claude_reasoning(config.reasoning)
+            .map_err(|error| anyhow::anyhow!("agent '{}': {error}", definition.id))?;
 
     // Binder snapshots host permission mode and the shared step budget.
     Ok(BoundRuntime::ClaudeCli {

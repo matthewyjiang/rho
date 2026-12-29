@@ -194,7 +194,7 @@ async fn launches_all_identity_paths_from_verified_handles() {
     let interpreter = directory.path().join("interpreter");
     rho_tui_pty::copy_program(Path::new("/bin/sh"), &interpreter);
     let executable = directory.path().join("command");
-    crate::executable::write_program(
+    rho_tui_pty::write_program(
         &executable,
         &format!("#!{}\nprintf original:; cat marker", interpreter.display()),
     );
@@ -252,7 +252,7 @@ async fn launches_all_identity_paths_from_verified_handles() {
 async fn accepts_a_stable_symlinked_shebang_interpreter() {
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("script");
-    crate::executable::write_program(&script, "#!/bin/sh\nprintf stable");
+    rho_tui_pty::write_program(&script, "#!/bin/sh\nprintf stable");
     let executable_identity = rho_workflow::freeze_executable_identity(&script, |_| None).unwrap();
     let cwd_identity = rho_workflow::freeze_directory_identity(directory.path()).unwrap();
     let execution = ProcessExecution::new(

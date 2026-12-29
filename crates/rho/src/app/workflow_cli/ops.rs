@@ -51,7 +51,9 @@ impl WorkflowOps {
     ) -> anyhow::Result<Self> {
         let workspace = workspace.canonicalize()?;
         Ok(Self {
-            service: WorkflowService::new(WorkflowStore::new(&crate::paths::rho_dir()?)?),
+            service: WorkflowService::new(
+                WorkflowStore::new(&rho_other_agents::paths::rho_dir()?)?,
+            ),
             workspace,
             config_path,
             search_path: environment.current().path(),
@@ -219,7 +221,7 @@ impl WorkflowOps {
         run_id: RunId,
         lifecycle: RunLifecycle,
     ) -> anyhow::Result<CancellationOutcome> {
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         Ok(super::request_cancellation(&rho_home, run_id, lifecycle).await?)
     }
 }
@@ -264,7 +266,7 @@ fn recheck_frozen_graph(
         let agent = match resolved {
             ResolvedNode::Command(command) => {
                 verify_executable_identity(&command.executable_identity, |name| {
-                    crate::executable::find_on(name, search_path)
+                    rho_other_agents::executable::find_on(name, search_path)
                 })?;
                 verify_directory_identity(&command.cwd_identity)?;
                 continue;
@@ -274,7 +276,7 @@ fn recheck_frozen_graph(
         match (&agent.executable, &agent.executable_identity) {
             (Some(_), Some(identity)) => {
                 verify_executable_identity(identity, |name| {
-                    crate::executable::find_on(name, search_path)
+                    rho_other_agents::executable::find_on(name, search_path)
                 })?;
             }
             (Some(path), None) => anyhow::bail!(
@@ -323,7 +325,7 @@ fn recheck_frozen_graph(
 
 fn permission_rank(value: &str) -> Option<u8> {
     value
-        .parse::<crate::permission::PermissionMode>()
+        .parse::<rho_other_agents::permission::PermissionMode>()
         .ok()
-        .map(crate::permission::PermissionMode::restrictiveness_rank)
+        .map(rho_other_agents::permission::PermissionMode::restrictiveness_rank)
 }

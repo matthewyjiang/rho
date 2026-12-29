@@ -7,7 +7,7 @@ use super::{
     resume_argv, HerdrResumeKey, HerdrSync, HerdrSyncStep, ResumeLaunchOptions, ResumeSelection,
 };
 use crate::herdr::HerdrSession;
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 fn selection(
     (provider, model, auth): (&str, &str, &str),
@@ -312,7 +312,7 @@ fn agent_bound_model_is_not_drift() {
     use crate::agent::{
         AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection, ToolPolicy,
     };
-    use crate::prompt_policy::PromptPolicy;
+    use rho_other_agents::prompt_policy::PromptPolicy;
 
     let definition = AgentDefinition {
         id: AgentId::new("local").unwrap(),

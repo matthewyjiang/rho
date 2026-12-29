@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rho_protocol::SessionCommand;
 
-use crate::cli_runtime::{CliPrompt, PromptBlock, PromptKind};
+use rho_other_agents::cli_runtime::{CliPrompt, PromptBlock, PromptKind};
 
 /// Where in the session's folder the list is kept.
 const COMMANDS_FILE: &str = "commands.json";

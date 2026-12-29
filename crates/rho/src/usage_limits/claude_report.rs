@@ -10,8 +10,8 @@
 
 use serde::Deserialize;
 
-use crate::claude_runtime::window_kind::WindowKind;
-use crate::cli_runtime::stream_effect::RateLimitInfo;
+use rho_other_agents::claude_runtime::window_kind::WindowKind;
+use rho_other_agents::cli_runtime::stream_effect::RateLimitInfo;
 
 /// `usage_report.rate_limits`.
 #[derive(Debug, Deserialize)]

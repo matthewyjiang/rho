@@ -1,6 +1,6 @@
 use super::*;
-use crate::cli_runtime::parent_messages::{message_channel, Delivered};
 use pretty_assertions::assert_eq;
+use rho_other_agents::cli_runtime::parent_messages::{message_channel, Delivered};
 
 // Covers: a steer outside a turn, or into a run that takes no more
 // messages, reaches no turn; one in a turn is recorded as clients see it,

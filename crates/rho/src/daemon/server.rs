@@ -32,7 +32,7 @@ use super::{
     served_here::ServedHere,
     shutdown::{Ending, Shutdown},
 };
-use crate::accept::Accepting;
+use rho_other_agents::accept::Accepting;
 
 /// A daemon that owns its socket and is ready to serve.
 pub(crate) struct BoundDaemon {

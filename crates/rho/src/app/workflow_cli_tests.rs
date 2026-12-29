@@ -249,7 +249,9 @@ async fn resume_preflight_is_self_contained_after_plan_deletion() {
     std::fs::remove_file(source.path()).unwrap();
     let config = super::ConfigRepository::temporary_for_tests().unwrap();
     config
-        .update(|config| config.permission_mode = crate::permission::PermissionMode::Auto)
+        .update(|config| {
+            config.permission_mode = rho_other_agents::permission::PermissionMode::Auto
+        })
         .unwrap();
 
     // recheck_run validates the in-memory run graph and workspace identity; it does not

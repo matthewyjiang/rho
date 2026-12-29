@@ -14,7 +14,8 @@ use rho_sdk::{
 use tempfile::TempDir;
 
 use super::{catalog::ProjectTrust, *};
-use crate::{ambient::Ambient, session_environment::SessionEnvironment};
+use crate::session_environment::SessionEnvironment;
+use rho_other_agents::ambient::Ambient;
 
 /// Fixture workspace whose trusted project hook denies `bash` and whose post
 /// hook records every successful edit.

@@ -231,7 +231,7 @@ fn missing_catalog_is_optional_but_invalid_directory_is_an_io_error() {
     let error = load(Some(home.path()), &target).unwrap_err();
     assert!(error.downcast_ref::<std::io::Error>().is_some());
     let external = PromptModel::ExternalCli {
-        runtime: crate::agent_runtime::AgentRuntime::ClaudeCli,
+        runtime: rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli,
         requested: None,
         resolved: None,
     };

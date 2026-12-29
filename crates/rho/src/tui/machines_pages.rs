@@ -11,12 +11,10 @@ use super::{
     sync_machines::SyncRows,
     App, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
-use crate::{
-    app::machines_cli::{
-        link_state, may_here, may_there, shown_folder, ssh_hosts, Clock, OtherResult, Reader,
-    },
-    permission::PermissionMode,
+use crate::app::machines_cli::{
+    link_state, may_here, may_there, shown_folder, ssh_hosts, Clock, OtherResult, Reader,
 };
+use rho_other_agents::permission::PermissionMode;
 
 fn row(label: impl Into<String>, row: MachineRow, verb: &'static str) -> PickerItem {
     PickerItem {
@@ -50,7 +48,7 @@ fn picker(title: impl Into<String>, mut items: Vec<PickerItem>) -> UiPicker {
 fn reader() -> Reader {
     Reader {
         clock: Clock::local(),
-        home: crate::paths::home_dir(),
+        home: rho_other_agents::paths::home_dir(),
     }
 }
 
@@ -197,7 +195,8 @@ impl App {
     }
 
     pub(super) fn link_machine_picker(&self) -> Option<UiPicker> {
-        let hosts = crate::paths::home_dir().map_or_else(Vec::new, |home| ssh_hosts(&home));
+        let hosts =
+            rho_other_agents::paths::home_dir().map_or_else(Vec::new, |home| ssh_hosts(&home));
         let mut items: Vec<_> = (hosts.into_iter())
             .map(|host| PickerItem {
                 section: Some("SSH hosts".into()),

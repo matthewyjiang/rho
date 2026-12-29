@@ -9,8 +9,8 @@ use rho_sdk::{
 use tokio::sync::watch;
 
 use super::{AgentDefinition, AgentRuntimeSpec, ModelPolicy, ToolPolicy};
-use crate::one_shot_progress::{OneShotPhase, OneShotUpdate};
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::one_shot_progress::{OneShotPhase, OneShotUpdate};
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 pub(crate) struct OneShotAgentRequest<'a> {
     pub definition: &'a AgentDefinition,

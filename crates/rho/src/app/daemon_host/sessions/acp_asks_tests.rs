@@ -18,7 +18,6 @@ use tempfile::TempDir;
 use tokio::sync::oneshot;
 
 use super::{AllowedForSession, TurnAsks};
-use crate::acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk};
 use crate::app::{
     daemon_host::{
         jobs::{JobRegistry, JobStore},
@@ -32,6 +31,7 @@ use crate::app::{
     pull_requests::ScriptedForge,
     session_runtime::{ApprovalId, TurnControl},
 };
+use rho_other_agents::acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk};
 
 /// Asks the host one question and returns the choice picked. It claims no
 /// shared resource, so two calls can wait on the person at once.

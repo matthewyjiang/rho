@@ -48,7 +48,7 @@ pub(super) fn isolated_delete_home() -> Option<PathBuf> {
     let thread = std::thread::current();
     let name = thread.name().expect("named test thread");
     if std::env::var(CHILD).as_deref() == Ok(name) {
-        return Some(crate::paths::rho_dir().unwrap());
+        return Some(rho_other_agents::paths::rho_dir().unwrap());
     }
     let home = TempDir::new().unwrap();
     let status = Command::new(std::env::current_exe().unwrap())

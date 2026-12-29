@@ -10,7 +10,7 @@ use std::{
 /// stdin; `xclip` reads stdin into the primary selection), so executing them to
 /// probe availability would mutate the clipboard.
 pub(super) fn command_available(command: &str) -> bool {
-    crate::executable::find_on_path(command).is_some()
+    rho_other_agents::executable::find_on_path(command).is_some()
 }
 
 pub(super) fn command_output(command: &str, args: &[&str]) -> Option<Vec<u8>> {

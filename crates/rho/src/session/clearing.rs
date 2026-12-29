@@ -26,9 +26,8 @@ use rusqlite::{params, Connection, Transaction};
 use super::{
     delete, index, layout::SessionUnit, lease, persistence::ResolvedSession, search_index,
 };
-use crate::{
-    git::is_missing, paths::drafts_database_path, sqlite_support, subagent::unix_now_secs,
-};
+use crate::{git::is_missing, paths::drafts_database_path, sqlite_support};
+use rho_other_agents::subagent::unix_now_secs;
 
 /// Makes the tables, and the trigger that names every row that leaves the
 /// index. An entry whose text is cleared no longer needs its id: a row that

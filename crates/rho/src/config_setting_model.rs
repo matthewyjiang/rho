@@ -7,8 +7,8 @@ use rho_protocol::{ModelRuntime, SettingKind, SettingValue};
 use toml_edit::Value;
 
 use super::{path_starts_with, read_string, takes, SettingType};
-use crate::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
 use crate::{config::document::ConfigDocument, model_aliases::ModelAliases};
+use rho_other_agents::claude_runtime::models::CLAUDE_CLI_RUNTIME_KEY;
 
 /// The runtimes a model setting may pick.
 pub(crate) struct ModelSpec {

@@ -13,7 +13,7 @@ use rho_providers::credentials::{CredentialResult, CredentialStore};
 use super::{
     selected_store, selection, tracked_delete, tracked_set, under_way, RenewalGate, ENV_BACKEND,
 };
-use crate::client_variables::ClientVariables;
+use rho_other_agents::client_variables::ClientVariables;
 
 /// Whether a write through a store moves the credential generation (see
 /// [`super::AppCredentialStore`]), which makes every session rebuild its

@@ -178,7 +178,7 @@ impl ConfigStore {
     /// `config.toml` as a person reads it: on Windows, without the verbatim
     /// prefix the daemon's canonical home carries.
     fn shown_path(&self) -> String {
-        crate::paths::without_verbatim_prefix(self.agent_path.clone())
+        rho_other_agents::paths::without_verbatim_prefix(self.agent_path.clone())
             .display()
             .to_string()
     }

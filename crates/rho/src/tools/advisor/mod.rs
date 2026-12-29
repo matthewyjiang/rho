@@ -28,11 +28,13 @@ use crate::{
         effective_internal_agent_reasoning, internal_agent_requires_model, internal_definition,
         run_one_shot_with_provider, OneShotAgentRequest, ADVISOR_AGENT_ID,
     },
-    ambient::Ambient,
     config::{Config, InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs},
     credential_store::build_provider,
-    one_shot_progress::{OneShotPhase, OneShotUpdate},
     session_environment::SessionEnvironment,
+};
+use rho_other_agents::{
+    ambient::Ambient,
+    one_shot_progress::{OneShotPhase, OneShotUpdate},
 };
 
 use transcript::{TranscriptBudget, DEFAULT_TRANSCRIPT_BUDGET};
@@ -387,8 +389,8 @@ async fn consult_advisor_with_claude_cli(
 ) -> Result<(String, ModelUsage), ToolError> {
     let (updates_tx, updates_rx) =
         watch::channel(OneShotUpdate::new(OneShotPhase::WaitingForProvider, ""));
-    let started = crate::claude_runtime::one_shot::run_one_shot(
-        crate::claude_runtime::one_shot::ClaudeOneShotRequest {
+    let started = rho_other_agents::claude_runtime::one_shot::run_one_shot(
+        rho_other_agents::claude_runtime::one_shot::ClaudeOneShotRequest {
             system_prompt: crate::agent::ADVISOR_PROMPT,
             input: transcript,
             model,
@@ -402,10 +404,10 @@ async fn consult_advisor_with_claude_cli(
     let forward_progress = forward_advisor_progress(updates_rx, progress);
     let (result, ()) = tokio::join!(started, forward_progress);
     let result = result.map_err(|error| match error {
-        crate::acp_runtime::one_shot::OneShotError::Cancelled => {
+        rho_other_agents::acp_runtime::one_shot::OneShotError::Cancelled => {
             execution_error("the advisor request was cancelled")
         }
-        crate::acp_runtime::one_shot::OneShotError::Failed(detail) => {
+        rho_other_agents::acp_runtime::one_shot::OneShotError::Failed(detail) => {
             execution_error(format!("the advisor request failed: {detail}"))
         }
     })?;

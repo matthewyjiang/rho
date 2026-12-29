@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::{ClientEnvironment, ErrorCode};
 
 use super::session_environment;
-use crate::ambient::Ambient;
+use rho_other_agents::ambient::Ambient;
 
 fn client(variables: &[(&str, &str)]) -> ClientEnvironment {
     variables
@@ -144,13 +144,13 @@ fn a_saved_session_reopens_as_the_agent_its_latest_handoff_moved_it_to() {
 // Owner: daemon session open (agent binding).
 #[test]
 fn a_saved_lead_is_the_built_in_one_by_its_agents_origin() {
-    use crate::prompt_policy::PromptPolicy;
     use crate::{
         agent::AgentCapabilities,
         session::{SavedAgent, Session, SessionOrigin},
         session_environment::SessionEnvironment,
         workspace::{ProjectTrust, ProjectTrusts},
     };
+    use rho_other_agents::prompt_policy::PromptPolicy;
 
     let mut config = crate::config::Config::default();
     config.set_conversation_model(

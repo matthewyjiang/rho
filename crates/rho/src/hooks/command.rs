@@ -8,12 +8,9 @@ use std::{process::Stdio, time::Duration};
 
 use tokio::io::AsyncWriteExt;
 
-use crate::{
-    ambient::Ambient,
-    cli_runtime::StderrTail,
-    daemon::DaemonPaths,
-    process_tree::{ProcessTree, SupervisedTree},
-};
+use crate::daemon::DaemonPaths;
+use crate::supervised_command::{ProcessTree, SupervisedTree};
+use rho_other_agents::{ambient::Ambient, cli_runtime::StderrTail};
 
 use super::{config::HookDefinition, protocol::MAX_DECISION_BYTES};
 

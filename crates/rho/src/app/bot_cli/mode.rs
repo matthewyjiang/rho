@@ -4,7 +4,8 @@ use anyhow::Context as _;
 use rho_protocol::{methods, BotChannel, BotChannelDefaultModeParams, PermissionMode as Wire};
 
 use super::{added, Selected, RESTART};
-use crate::{cli::BotModeName, permission::PermissionMode};
+use crate::cli::BotModeName;
+use rho_other_agents::permission::PermissionMode;
 
 impl From<BotModeName> for Wire {
     fn from(mode: BotModeName) -> Self {

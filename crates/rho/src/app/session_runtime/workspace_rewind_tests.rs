@@ -8,12 +8,12 @@ use super::{RewindError, RewindPreview, RewoundConversation};
 use crate::{
     app::session_runtime::{test_support::idle_runtime, PromptScope, SessionRuntime},
     config::Config,
-    permission::PermissionMode,
     session::{
         tree::NodeId,
         workspace_checkpoint::{CheckpointOutcome, RestoreClassification},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 fn leaf(runtime: &SessionRuntime) -> NodeId {
     let stored = runtime.storage.file().expect("the session is saved");

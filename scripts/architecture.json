@@ -18,28 +18,6 @@
       "modules": ["model"],
       "reason": "keep credentials independent from model runtime metadata"
     },
-    { "path": "crates/rho/src/agent_runtime.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
-    { "path": "crates/rho/src/runtime_options.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
-    { "path": "crates/rho/src/runtime_sign_in.rs", "modules": ["agent"], "reason": "runtime identity, options and sign-in do not depend on agent catalog policy" },
-    { "path": "crates/rho/src/antigravity_runtime", "modules": ["agent"], "reason": "Antigravity consumes launch inputs without agent catalog policy" },
-    { "path": "crates/rho/src/kiro_runtime", "modules": ["agent"], "reason": "Kiro consumes launch inputs without agent catalog policy" },
-    { "path": "crates/rho/src/subagent.rs", "modules": ["subagent_storage", "session"], "reason": "adapters report run status without choosing run directories or loading sessions" },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["agent"], "reason": "the Claude adapter publishes one-shot progress without importing the agent catalog" },
-    { "path": "crates/rho/src/permission.rs", "modules": ["app", "git", "paths", "permission_policy", "workspace", "worktree"], "reason": "adapters use permission modes without host enforcement" },
-    { "path": "crates/rho/src/ambient.rs", "modules": ["agent", "app", "child_env", "config", "credential_store", "daemon", "hooks", "session", "session_environment", "session_secrets", "workspace"], "reason": "process and client variables do not decide session policy" },
-    { "path": "crates/rho/src/acp_runtime", "modules": ["session_environment", "tools"], "reason": "adapters must not depend on session policy or host tools" },
-    { "path": "crates/rho/src/antigravity_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
-    { "path": "crates/rho/src/cli_runtime", "modules": ["session_environment", "tools"], "reason": "adapters must not depend on session policy or host tools" },
-    { "path": "crates/rho/src/devin_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
-    { "path": "crates/rho/src/kiro_runtime", "modules": ["session_environment"], "reason": "adapters take ambient variables, not session policy" },
-    { "path": "crates/rho/src/one_shot_progress.rs", "modules": ["agent", "title"], "reason": "one-shot snapshots are independent of agent execution and host labels" },
-    { "path": "crates/rho/src/antigravity_runtime", "modules": ["usage_limits"], "reason": "the host collector owns Antigravity quota reads" },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["usage_limits"], "reason": "the host collector owns Claude usage reads" },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["config"], "reason": "settings use the Claude adapter's runtime key and effort mapping, not the other way around" },
-    { "path": "crates/rho/src/claude_runtime", "modules": ["session"], "reason": "the application says whether a run keeps its Claude session; the adapter does not read rho's saved sessions" },
-    { "path": "crates/rho/src/devin_runtime", "modules": ["prompt"], "reason": "the application puts rho's instructions in the prompt; the adapter sends what it is given" },
-    { "path": "crates/rho/src/kiro_runtime", "modules": ["prompt"], "reason": "the application decides which instruction files rho sends; the adapter sends what it is given" },
     {
       "path": "crates/rho/src/daemon",
       "modules": ["app", "session", "tui"],
@@ -96,7 +74,7 @@
     },
     { "roots": ["crates/rho/src/config*", "crates/rho/src/credential_*", "crates/rho/src/provider_config*", "crates/rho/src/sdk_config*"], "sequences": [["session_environment"]], "reason": "settings and credentials exist before any session; read the variables they are given" },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src", "crates/rho-providers/src"],
       "sequences": [
         ["reqwest", "::", "Client", "::", "new"],
         ["reqwest", "::", "Client", "::", "builder"],
@@ -121,7 +99,7 @@
       "reason": "the daemon is generic transport; reaching the crate root through super would bypass the forbidden-module rule above"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["ratatui", "::", "init"],
         ["ratatui", "::", "try_init"],
@@ -143,7 +121,7 @@
       "reason": "a daemon client's error names the protocol method and error code; ask with Link::ask, Daemon::ask, Daemon::reach and Daemon::reach_running, whose DaemonFailure a person can read"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["Command", "::", "new", "\"git\""]],
       "allow": [
         "crates/rho/internal/rho-git/src/git/reading.rs",
@@ -157,7 +135,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["host_command"]],
       "allow": [
         "crates/rho/internal/rho-git/src/git.rs",
@@ -168,7 +146,7 @@
       "reason": "rho ignores helper programs from a folder's own git settings when reading; run git through git::Reader. Only a command that changes something is allowed here"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [["stdin", "is_terminal"]],
       "allow": ["crates/rho/src/stdio.rs"],
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
@@ -190,7 +168,7 @@
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"
     },
     {
-      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-workflow/src"],
+      "roots": ["crates/rho/src", "crates/rho/internal/rho-atomic-file/src", "crates/rho/internal/rho-git/src", "crates/rho/internal/rho-local-ipc/src", "crates/rho/internal/rho-other-agents/src", "crates/rho/internal/rho-workflow/src"],
       "sequences": [
         ["toml", "::", "from_str"],
         ["toml", "::", "de"],

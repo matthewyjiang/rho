@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// Built-in skill the init turn loads.
 pub(crate) const SKILL: &str = "rho-init";

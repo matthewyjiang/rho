@@ -66,10 +66,10 @@ use super::{
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
     caller_context::{CallerContext, ModeCap},
-    permission::PermissionMode,
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Allowed,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// What a session's job keeps of its last opening, to open it again with no
 /// client. No field can hold a variable, a server or a credential. A field

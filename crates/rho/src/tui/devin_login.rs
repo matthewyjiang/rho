@@ -5,12 +5,12 @@
 //! SSH. Rho's credential store is never touched; the Devin CLI keeps the
 //! token, which `devin acp --cloud` uses.
 
-use crate::ambient::Ambient;
-use crate::devin_runtime::{
+use crate::tui::DefaultTerminal;
+use rho_other_agents::ambient::Ambient;
+use rho_other_agents::devin_runtime::{
     auth::{self, DevinProbeError, DevinStatus},
     executable::{self, LoginFlow},
 };
-use crate::tui::DefaultTerminal;
 use rho_providers::auth::browser::BrowserAvailability;
 
 use super::{

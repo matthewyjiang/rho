@@ -25,38 +25,10 @@ pub(super) fn session_from_wire(
     rho_sdk::SessionId::from_string(id.as_str())
 }
 
-impl From<crate::agent_runtime::AgentRuntime> for wire::AgentRuntime {
-    fn from(runtime: crate::agent_runtime::AgentRuntime) -> Self {
-        match runtime {
-            crate::agent_runtime::AgentRuntime::Rho => Self::Rho,
-            crate::agent_runtime::AgentRuntime::ClaudeCli => Self::ClaudeCli,
-            crate::agent_runtime::AgentRuntime::Antigravity => Self::Antigravity,
-            crate::agent_runtime::AgentRuntime::Devin => Self::Devin,
-            crate::agent_runtime::AgentRuntime::Kiro => Self::Kiro,
-        }
-    }
-}
-
 /// A model chosen for the sessions a session starts, as its file keeps it.
 impl From<wire::ModelRef> for crate::app::session_runtime::StartedModel {
     fn from(wire::ModelRef { provider, model }: wire::ModelRef) -> Self {
         Self { provider, model }
-    }
-}
-
-/// A runtime this daemon knows; a wire value it does not is the error.
-impl TryFrom<wire::AgentRuntime> for crate::agent_runtime::AgentRuntime {
-    type Error = wire::AgentRuntime;
-
-    fn try_from(runtime: wire::AgentRuntime) -> Result<Self, Self::Error> {
-        match runtime {
-            wire::AgentRuntime::Rho => Ok(Self::Rho),
-            wire::AgentRuntime::ClaudeCli => Ok(Self::ClaudeCli),
-            wire::AgentRuntime::Antigravity => Ok(Self::Antigravity),
-            wire::AgentRuntime::Devin => Ok(Self::Devin),
-            wire::AgentRuntime::Kiro => Ok(Self::Kiro),
-            unknown => Err(unknown),
-        }
     }
 }
 
@@ -194,7 +166,7 @@ pub(super) fn job_summary(
         JobSubject::Subagent { .. } | JobSubject::Workflow { .. } => (None, None),
     };
     let (agent, engine) = agent.map(|agent| (agent.id, agent.engine)).unzip();
-    let bot_channel = crate::paths::rho_dir()
+    let bot_channel = rho_other_agents::paths::rho_dir()
         .ok()
         .and_then(|rho_home| crate::paths::bot_channel(&workspace, &rho_home))
         .map(|channel| channel.to_string());

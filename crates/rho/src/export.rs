@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use clap::ValueEnum;
@@ -227,7 +226,7 @@ fn path_extension_str(path: &Path) -> Option<&str> {
 }
 
 fn default_export_dir() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join("exports"))
+    Ok(rho_other_agents::paths::rho_dir()?.join("exports"))
 }
 
 fn default_file_name(export: &SessionExport, format: ExportFormat) -> String {
@@ -333,11 +332,4 @@ fn format_clock(unix_secs: u64) -> String {
 fn local_datetime(unix_secs: u64) -> Option<chrono::DateTime<chrono::Local>> {
     let timestamp = i64::try_from(unix_secs).ok()?;
     Some(chrono::DateTime::from_timestamp(timestamp, 0)?.with_timezone(&chrono::Local))
-}
-
-pub(crate) fn now_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default()
 }

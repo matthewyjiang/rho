@@ -149,7 +149,7 @@ impl Node {
         let secs = match (self.state, self.turn) {
             (SessionState::Working, Some(turn)) => turn.as_secs(),
             _ if self.since == 0 => return String::new(),
-            _ => crate::subagent::unix_now_secs().saturating_sub(self.since),
+            _ => rho_other_agents::subagent::unix_now_secs().saturating_sub(self.since),
         };
         match secs {
             0..60 => format!("{secs}s"),

@@ -16,7 +16,7 @@ use crate::sqlite_support::{
 };
 
 use super::paths::prepare_private_directory;
-use crate::subagent::create_private_file;
+use rho_other_agents::subagent::create_private_file;
 
 pub(super) const INDEX_FILE_NAME: &str = "index.sqlite3";
 const INDEX_SCHEMA_VERSION: i64 = 4;

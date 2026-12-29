@@ -111,7 +111,7 @@ impl App {
     /// Whether the external Claude Code binary currently reports signed in.
     pub(super) async fn claude_signed_in() -> bool {
         matches!(
-            crate::claude_runtime::auth::query().await,
+            rho_other_agents::claude_runtime::auth::query().await,
             Ok(status) if status.logged_in
         )
     }

@@ -28,11 +28,9 @@ use super::{
     gh_query,
     model::{Batch, FetchPlan},
 };
-use crate::{
-    config::ForgeProgram,
-    executable::{find_on, is_executable_file},
-    process_tree::{supervised_output, supervised_status},
-};
+use crate::config::ForgeProgram;
+use crate::supervised_command::{supervised_output, supervised_status};
+use rho_other_agents::executable::{find_on, is_executable_file};
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
 /// OS, GitHub or an adapter.
@@ -289,7 +287,7 @@ impl GhCli {
         let var = |name: &str| var(name).filter(|value| !value.is_empty());
         Self {
             program,
-            home: crate::paths::home_dir_from_env(var),
+            home: rho_other_agents::paths::home_dir_from_env(var),
             path: var("PATH"),
             shell: var("SHELL"),
             mise_shims: mise_shims_dir(&var),
@@ -474,11 +472,11 @@ fn default_mise_data(var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
         Some(dir) => PathBuf::from(dir),
         None if cfg!(windows) => match var("LOCALAPPDATA") {
             Some(dir) => PathBuf::from(dir),
-            None => crate::paths::home_dir_from_env(var)?
+            None => rho_other_agents::paths::home_dir_from_env(var)?
                 .join("AppData")
                 .join("Local"),
         },
-        None => crate::paths::home_dir_from_env(var)?
+        None => rho_other_agents::paths::home_dir_from_env(var)?
             .join(".local")
             .join("share"),
     };

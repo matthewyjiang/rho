@@ -31,9 +31,7 @@ use super::{
     setup::{Base, Setup},
     stopping, Held, LoadedSession, Sessions,
 };
-use crate::agent_runtime::AgentRuntime;
 use crate::{
-    acp_runtime::person::Attendance,
     agent::StarterHears,
     app::{
         agent_binding::ExternalAgent,
@@ -44,8 +42,9 @@ use crate::{
     caller_context::CallerContext,
     display_transcript::side_label,
     hooks::Presence,
-    permission::PermissionMode,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::{acp_runtime::person::Attendance, permission::PermissionMode};
 
 /// What a session an agent of another runtime can run brings to the
 /// switch, once [`Sessions::switchable`] found nothing refuses it.

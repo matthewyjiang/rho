@@ -19,7 +19,8 @@ use super::{
     service::{Bots, Live, Refused},
     shown::{cleaned, shown_account, NAME_CHARS},
 };
-use crate::{credential_store::read_off_workers, permission::PermissionMode};
+use crate::credential_store::read_off_workers;
+use rho_other_agents::permission::PermissionMode;
 
 /// The credential-store account that holds the bot's token.
 pub(super) const TOKEN: &str = "discord:bot-token";

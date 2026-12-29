@@ -162,9 +162,9 @@ pub(crate) enum SelectNodeError {
 
 /// A runtime as a refusal names it.
 fn runtime_name(runtime: rho_protocol::AgentRuntime) -> &'static str {
-    crate::agent_runtime::AgentRuntime::try_from(runtime).map_or(
+    rho_other_agents::agent_runtime::AgentRuntime::try_from(runtime).map_or(
         "another runtime",
-        crate::agent_runtime::AgentRuntime::display_name,
+        rho_other_agents::agent_runtime::AgentRuntime::display_name,
     )
 }
 

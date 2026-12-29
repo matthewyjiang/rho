@@ -4,11 +4,10 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    presentation::compaction::{
-        compaction_call_id, completed_card, running_card, CompactionDisplayFacts,
-        CompactionUiOutcome,
-    },
+use crate::presentation::compaction::{
+    compaction_call_id, completed_card, running_card, CompactionDisplayFacts, CompactionUiOutcome,
+};
+use rho_other_agents::{
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent,
 };

@@ -23,9 +23,9 @@ use crate::{
         server_log::ServerLog,
     },
     caller_context::outside_sessions,
-    client_variables::same_name,
     workspace::ProjectTrusts,
 };
+use rho_other_agents::client_variables::same_name;
 
 /// What runs behind the addresses.
 pub(super) struct Hosted {

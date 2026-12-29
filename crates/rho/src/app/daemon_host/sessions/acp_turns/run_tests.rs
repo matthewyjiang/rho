@@ -2,14 +2,14 @@ use std::{sync::Arc, time::Duration};
 
 use tempfile::TempDir;
 
-use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRegistry, JobStore},
-            sessions::{engine::Engine, test_sessions::agent_session, Sessions},
-        },
-        pull_requests::ScriptedForge,
+use crate::app::{
+    daemon_host::{
+        jobs::{JobRegistry, JobStore},
+        sessions::{engine::Engine, test_sessions::agent_session, Sessions},
     },
+    pull_requests::ScriptedForge,
+};
+use rho_other_agents::{
     run_artifacts::{test_support::wait_for_writer, RunArtifactSink},
     subagent::RESULT_FILE_NAME,
 };

@@ -36,7 +36,6 @@ use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
 
 use crate::{
-    ambient::Ambient,
     caller_context::SESSION_ID_ENV,
     config::Config,
     credential_store,
@@ -47,6 +46,7 @@ use crate::{
     tools::mcp::McpAuthorizationMode,
     workspace::{HooksSaid, ProjectTrust, ProjectTrusts, TRUST_PROJECT_HOOKS_ENV},
 };
+use rho_other_agents::ambient::Ambient;
 
 /// This environment, with `opened`'s `RHO_TRUST_PROJECT_HOOKS` where it
 /// sends none.
@@ -107,7 +107,7 @@ fn process_environment(
 }
 
 /// Whether the variable `name` is a provider credential, its name matched
-/// as [`crate::client_variables::find`] matches it: on Windows `openai_api_key` is the
+/// as [`rho_other_agents::client_variables::find`] matches it: on Windows `openai_api_key` is the
 /// `OPENAI_API_KEY` a child there reads. Every credential name rho reads is
 /// uppercase.
 fn is_credential(name: &str) -> bool {

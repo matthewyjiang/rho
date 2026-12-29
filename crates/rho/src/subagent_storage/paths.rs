@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::subagent::ensure_private_directory;
+use rho_other_agents::subagent::ensure_private_directory;
 
 /// Validated `sessions/<workspace>/<unit>/subagents` path.
 #[derive(Clone, Debug)]

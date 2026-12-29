@@ -11,7 +11,8 @@ use super::{
     stacked_rail::{RailHit, RailItem, RailPointerPolicy, StackedRail},
     theme::Theme,
 };
-use crate::{subagent::format_elapsed_secs, tools::workflow_tracker::WorkflowRailSummary};
+use crate::tools::workflow_tracker::WorkflowRailSummary;
+use rho_other_agents::subagent::format_elapsed_secs;
 use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 #[derive(Clone)]

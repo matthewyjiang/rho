@@ -38,7 +38,7 @@ pub(super) async fn run_cancel(prefix: &str) -> anyhow::Result<()> {
     let service = workflow_service()?;
     let run_id = service.store().resolve_run(prefix)?;
     let run = service.store().load_run(run_id)?;
-    let rho_home = crate::paths::rho_dir()?;
+    let rho_home = rho_other_agents::paths::rho_dir()?;
     let outcome = request_cancellation(&rho_home, run_id, run.state.state.lifecycle).await?;
     write_json_document(&CancelDocument {
         run_id: run_id.to_string(),

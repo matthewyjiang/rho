@@ -14,7 +14,7 @@ use super::{
     steps::SyncError,
     view::{Setting, View},
 };
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 impl View {
     /// All that can be said of a restore: `None` where the mode can't loosen

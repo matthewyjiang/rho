@@ -26,8 +26,8 @@ use super::{
 use crate::{
     app::pull_requests::{login_shell_finds, GhCli, Sought},
     config::ForgeProgram,
-    executable::{find_on, is_executable_file},
 };
+use rho_other_agents::executable::{find_on, is_executable_file};
 
 /// What a `gh` too old for `gh auth status --json` is said to be.
 pub(super) const TOO_OLD: &str = "This gh can't list its accounts as JSON (gh auth status --json). Update it to a newer release.";
@@ -114,7 +114,9 @@ fn set_program(setting: &str, environment: &ClientEnvironment) -> PathBuf {
         Some(Component::Normal(first)) if first == "~" => parts.as_path(),
         _ => path,
     };
-    let home = crate::paths::home_dir_from_env(|name| var(environment, name).map(OsString::from));
+    let home = rho_other_agents::paths::home_dir_from_env(|name| {
+        var(environment, name).map(OsString::from)
+    });
     match home {
         Some(home) if rest.is_relative() => home.join(rest),
         _ => rest.to_path_buf(),

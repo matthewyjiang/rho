@@ -52,7 +52,7 @@ impl ReverseKey {
         use std::io::Write;
 
         // 256 bits from the OS's generator, as the bridge's tokens are.
-        let key = Self(crate::secrets::random_hex::<32>());
+        let key = Self(rho_other_agents::secrets::random_hex::<32>());
         let dir = path.parent().unwrap_or(Path::new("."));
         let mut staged = tempfile::NamedTempFile::new_in(dir)?;
         staged.write_all(key.0.as_bytes())?;
@@ -144,7 +144,7 @@ pub(crate) async fn sort<S: AsyncRead + Unpin>(
                 "not a reverse channel's opening line within MAX_OPENING_BYTES ({MAX_OPENING_BYTES})"
             ))
         })?;
-    if !crate::secrets::constant_time_eq(presented, key.0.as_bytes()) {
+    if !rho_other_agents::secrets::constant_time_eq(presented, key.0.as_bytes()) {
         // Denied, not invalid, so the daemon logs it where it is seen: a
         // bridge that read an older daemon's key, or a forged line.
         return Err(io::Error::new(

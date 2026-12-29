@@ -45,7 +45,7 @@ use super::{
     machine::failed,
     sessions::session_environment,
 };
-use crate::{
+use rho_other_agents::{
     agent_runtime::AgentRuntime,
     ambient::Ambient,
     antigravity_runtime::{self, auth::AntigravityProbeError},

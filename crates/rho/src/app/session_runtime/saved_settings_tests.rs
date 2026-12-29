@@ -8,9 +8,9 @@ use crate::{
         SessionRuntime, SessionStorage,
     },
     config::Config,
-    permission::PermissionMode,
     session::Session as StoredSession,
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a reopened session takes back the settings its file keeps,
 // including a fast-mode preference its model cannot use, which a model

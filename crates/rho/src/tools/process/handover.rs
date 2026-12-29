@@ -16,7 +16,7 @@ use super::{
     types::{KeepWarm, State, Stream},
     ProcessManager, ProcessRole,
 };
-use crate::cli_runtime::process_tree::ProcessTree;
+use rho_other_agents::cli_runtime::child_termination::ProcessTree;
 
 /// How long a shell call waits for its command. Prompt caches live 5 minutes
 /// at the least, counted from the last request, so the model's own time must

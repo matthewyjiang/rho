@@ -157,7 +157,7 @@ impl ChildStream {
         &self,
         options: wire::SessionOptions,
         agent: String,
-        runtime: crate::agent_runtime::AgentRuntime,
+        runtime: rho_other_agents::agent_runtime::AgentRuntime,
         hooks: Option<Watch>,
     ) {
         self.opened.send_if_modified(|opened| {
@@ -174,7 +174,7 @@ impl ChildStream {
             // A run on an agent runtime defers no tool output, and its
             // replay says the runtime, as a loaded session of it does; a
             // rho run's stream stays as a loaded rho session's.
-            if runtime != crate::agent_runtime::AgentRuntime::Rho {
+            if runtime != rho_other_agents::agent_runtime::AgentRuntime::Rho {
                 feed.seed_engine(runtime.into());
             }
             *opened = Some(Opened {

@@ -15,10 +15,10 @@ use crate::{
     },
     compaction::CompactionConfig,
     config::{AuthOrigin, CompactionLevels, CompactionPercents, ConversationModel},
-    permission::PermissionMode,
     prompt::{model_switch_context, ModelSwitchKind},
     tools::sdk_registry::AppToolSet,
 };
+use rho_other_agents::permission::PermissionMode;
 
 fn running_on() -> ConversationModel {
     ConversationModel::new("replacement", "next", "test-auth", AuthOrigin::Inferred)

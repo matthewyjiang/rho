@@ -512,7 +512,8 @@ fn print_recovery_preview(
         &SessionEnvironment::default(),
     )?;
     let run_id = ops.service.load_run_prefix(prefix)?.manifest.run_id;
-    let preview = rho_workflow::driver::preview_recovery(&crate::paths::rho_dir()?, run_id)?;
+    let preview =
+        rho_workflow::driver::preview_recovery(&rho_other_agents::paths::rho_dir()?, run_id)?;
     match output {
         Some(WorkflowRunFormat::Jsonl) => write_json_document(&preview),
         None | Some(WorkflowRunFormat::Text) => {
@@ -542,7 +543,7 @@ fn print_recovery_preview(
 
 pub(super) fn workflow_service() -> anyhow::Result<WorkflowService> {
     Ok(WorkflowService::new(WorkflowStore::new(
-        &crate::paths::rho_dir()?,
+        &rho_other_agents::paths::rho_dir()?,
     )?))
 }
 

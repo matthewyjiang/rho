@@ -34,7 +34,6 @@ use super::{
 };
 use crate::{
     agent::AgentCatalog,
-    ambient::Ambient,
     app::triggers::{
         Destination, HeldTrigger, NewSession, Opened, Opening, Refused, Rights, TriggerHost,
         Triggers, Undelivered, CLOCK_LOOK, START_GAP,
@@ -44,6 +43,7 @@ use crate::{
     hooks::run_for_held_trigger,
     session_environment::SessionEnvironment,
 };
+use rho_other_agents::ambient::Ambient;
 
 /// How long a run waits before its session, which another process has open,
 /// is tried again.

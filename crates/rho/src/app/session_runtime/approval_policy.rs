@@ -16,10 +16,10 @@ use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
 use crate::{
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
-    permission::PermissionMode,
     permission_classifier_handler::ClassifierApprovalHandler,
     permission_policy::{remember_allowed_workspace_writes, Away, SessionWriteLog},
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Who answers a session's approval requests. Kept with the session's
 /// build, so a permission mode change wires the new mode the same way.

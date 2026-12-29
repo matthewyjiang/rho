@@ -1,21 +1,22 @@
 //! Rho runtime attachment recording: SDK events to journal lines.
 //!
-//! Keeps [`crate::run_artifacts::AttachmentWriter`] free of SDK types.
+//! Keeps [`rho_other_agents::run_artifacts::AttachmentWriter`] free of SDK types.
 //!
 //! Production Rho runs translate events with [`translate_run_event`] and feed
-//! [`crate::run_artifacts::RunArtifactSink`]. [`SdkAttachmentWriter`] is a
+//! [`rho_other_agents::run_artifacts::RunArtifactSink`]. [`SdkAttachmentWriter`] is a
 //! test-only convenience that owns a journal writer for unit coverage.
 
 use super::event_adapter::{SdkEventAdapter, ViewEvent};
-use crate::{presentation::view_model_event::ViewModelEvent, run_artifacts::AttachmentEvent};
+use crate::presentation::view_model_event::ViewModelEvent;
+use rho_other_agents::run_artifacts::AttachmentEvent;
 use rho_protocol::display::ToolFact;
 
 /// Test-only helper that records Rho SDK run events into a journal writer.
 ///
-/// Production uses [`translate_run_event`] with [`crate::run_artifacts::RunArtifactSink`].
+/// Production uses [`translate_run_event`] with [`rho_other_agents::run_artifacts::RunArtifactSink`].
 #[cfg(test)]
 pub(super) struct SdkAttachmentWriter {
-    writer: crate::run_artifacts::AttachmentWriter,
+    writer: rho_other_agents::run_artifacts::AttachmentWriter,
     adapter: SdkEventAdapter,
 }
 
@@ -26,9 +27,9 @@ impl SdkAttachmentWriter {
         cwd: std::path::PathBuf,
         prompt: &str,
     ) -> anyhow::Result<Self> {
-        let mut writer = crate::run_artifacts::AttachmentWriter::open(
+        let mut writer = rho_other_agents::run_artifacts::AttachmentWriter::open(
             result_path,
-            crate::run_artifacts::JournalStart::New,
+            rho_other_agents::run_artifacts::JournalStart::New,
         )?;
         writer.write_event(&AttachmentEvent::Prompt(prompt.to_string()))?;
         Ok(Self {

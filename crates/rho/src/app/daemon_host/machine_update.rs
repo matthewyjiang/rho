@@ -31,12 +31,12 @@ use rho_protocol::{
 use tokio::sync::watch;
 
 use crate::{
-    cli_runtime::StderrTail,
     daemon::Shutdown,
     update::{
         check_unattended, update_unattended, InstallMethod, Lands, Report, Unattended, UpdateCheck,
     },
 };
+use rho_other_agents::cli_runtime::StderrTail;
 
 /// How long after an update is over the daemon waits for its client to ask
 /// for the result before it settles it unasked and moves as it asked.

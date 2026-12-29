@@ -14,9 +14,9 @@ use crate::{
         pull_requests::ScriptedForge,
         subagent_pool::SubagentPool,
     },
-    subagent::{RunState, RunStatus},
     tools::process::{KeepWarm, ProcessLimits, ProcessRole},
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 
 /// A command that outlives every wait here, in the shell of either platform.
 const LONG_RUNNING_COMMAND: &str = "sleep 300";

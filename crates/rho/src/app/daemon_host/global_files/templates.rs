@@ -44,7 +44,7 @@ pub(super) fn list(
         .filter_map(|(definition, standing)| listed(definition, standing))
         .collect();
     Ok(PromptTemplatesListResponse::new(
-        crate::paths::without_verbatim_prefix(folder),
+        rho_other_agents::paths::without_verbatim_prefix(folder),
         templates,
     ))
 }
@@ -59,7 +59,7 @@ fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTempl
     let source = match &definition.origin {
         Origin::Global(path) => PromptTemplateSource::File {
             file: text_file::name(path),
-            path: crate::paths::without_verbatim_prefix(path.clone()),
+            path: rho_other_agents::paths::without_verbatim_prefix(path.clone()),
             revision: text_file::revision(bytes),
         },
         Origin::Config => PromptTemplateSource::Config,
@@ -74,7 +74,7 @@ fn listed(definition: &Definition, standing: Standing<'_>) -> Option<PromptTempl
             by: match &winner.origin {
                 Origin::Config => PromptTemplateOverride::Config,
                 Origin::Project(path) => PromptTemplateOverride::Project {
-                    path: crate::paths::without_verbatim_prefix(path.clone()),
+                    path: rho_other_agents::paths::without_verbatim_prefix(path.clone()),
                 },
                 Origin::Global(path) => PromptTemplateOverride::File {
                     file: text_file::name(path),

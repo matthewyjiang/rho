@@ -11,7 +11,7 @@ const WATCHER_SESSION: &str = "5a7c9e1b-3d4f-4a6b-8c0d-2e4f6a8b0c1d";
 fn wake_dir() -> (tempfile::TempDir, WakeDir) {
     let home = tempfile::tempdir().unwrap();
     let dir = WakeDir::in_home(home.path());
-    crate::subagent::ensure_private_directory(dir.path()).unwrap();
+    rho_other_agents::subagent::ensure_private_directory(dir.path()).unwrap();
     (home, dir)
 }
 

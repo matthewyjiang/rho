@@ -207,7 +207,7 @@ fn is_legacy_transcript(path: &Path) -> bool {
 }
 
 pub(super) fn session_root() -> anyhow::Result<PathBuf> {
-    Ok(session_root_in(&crate::paths::rho_dir()?))
+    Ok(session_root_in(&rho_other_agents::paths::rho_dir()?))
 }
 
 /// Where the Rho home `rho_home` keeps its sessions.

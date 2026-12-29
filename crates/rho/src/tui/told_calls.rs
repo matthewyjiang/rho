@@ -37,7 +37,7 @@ struct Told {
 /// A file that cannot be used claims them all: twice is better
 /// than never.
 pub(super) fn claim(due: Vec<Calling>, calling: &[Calling]) -> Vec<Calling> {
-    let claimed = crate::paths::rho_dir()
+    let claimed = rho_other_agents::paths::rho_dir()
         .and_then(|rho_home| Ok(claim_in(&rho_home.join(FILE), &due, calling)?));
     match claimed {
         Ok(claimed) => claimed,

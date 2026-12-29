@@ -6,7 +6,7 @@ use std::{path::Path, process::Output, time::Duration};
 use rho_sdk::{ProcessEnvironment, ProcessExecution, ProcessOutputLimits};
 use rho_tools::{apply_process_environment, program_command, shell_invocation};
 
-use crate::process_tree::{supervised_output_capped, CappedError, OutputCaps};
+use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 
 /// How long a check may run: a minute, the shortest time between two runs,
 /// so a check that hangs never waits behind itself.

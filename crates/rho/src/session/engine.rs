@@ -27,7 +27,8 @@ use super::{
     tree::{DisplayMarks, MessageKey},
     unix_timestamp_secs, SavedAgent, Session, SessionProvenance, SessionStore,
 };
-use crate::{added_dirs::AddedDirs, agent_runtime::AgentRuntime};
+use crate::added_dirs::AddedDirs;
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// What runs a session's turns, as its header records it. A header with
 /// none is a session of Rho's own loop.
@@ -193,7 +194,7 @@ impl Session {
         provenance: SessionProvenance,
         permission_mode: rho_protocol::PermissionMode,
     ) -> anyhow::Result<(Self, PathBuf)> {
-        let rho_home = crate::paths::rho_dir()?;
+        let rho_home = rho_other_agents::paths::rho_dir()?;
         Self::create_on_agent_in(
             &rho_home,
             cwd,

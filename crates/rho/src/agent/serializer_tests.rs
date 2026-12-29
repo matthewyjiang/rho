@@ -7,7 +7,7 @@ use crate::agent::{
     parse_definition, AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ModelSelection,
     ReasoningLevel, ToolCapability, ToolCapabilitySet, ToolPolicy,
 };
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 fn parse(contents: &str) -> AgentDefinition {
     parse_definition(Path::new("agent.md"), "agent", contents).expect("fixture parses")

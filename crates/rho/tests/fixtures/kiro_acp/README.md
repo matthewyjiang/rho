@@ -3,7 +3,7 @@
 Inputs for the offline Kiro daemon-session tests in
 `tests/support/daemon_kiro_sessions.rs`. A `kiro-cli` shim on PATH execs the
 debug-only `rho __acp-fixture-agent`, whose Kiro side
-(`src/acp_runtime/scripted_agent/kiro.rs`) answers setup and steering and plays
+(`crates/rho/internal/rho-other-agents/src/acp_runtime/scripted_agent/kiro.rs`) answers setup and steering and plays
 the script's turns.
 
 **Nothing here was recorded by rho, and no part of it has run against real

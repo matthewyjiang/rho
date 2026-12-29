@@ -5,15 +5,13 @@ use super::{
     retire_departed_live_runs, run_target, visible_candidates, AttachCandidate, WorkspaceRunFilter,
     LATEST_EXCERPT_ROWS,
 };
-use crate::{
-    subagent::{RunState, RunStatus},
-    tui::{
-        agent_rail::{RailState, StartedSession, SubagentAttachTarget},
-        daemon_started::StartedSessions,
-        picker::{DetailBlock, DetailField, DetailTone, ExcerptAnchor},
-        PickerBadge, PickerBadgeTone,
-    },
+use crate::tui::{
+    agent_rail::{RailState, StartedSession, SubagentAttachTarget},
+    daemon_started::StartedSessions,
+    picker::{DetailBlock, DetailField, DetailTone, ExcerptAnchor},
+    PickerBadge, PickerBadgeTone,
 };
+use rho_other_agents::subagent::{RunState, RunStatus};
 use rho_protocol::SessionId;
 
 fn candidate(run_id: &str, state: RunState) -> AttachCandidate {
@@ -179,7 +177,7 @@ fn run_card_facts_use_reported_values_and_mute_unknowns() {
         model: Some("opus".into()),
         runtime_model: Some("claude-opus-5-5".into()),
         reasoning: Some(rho_sdk::ReasoningLevel::High),
-        runtime: Some(crate::agent_runtime::AgentRuntime::ClaudeCli.into()),
+        runtime: Some(rho_other_agents::agent_runtime::AgentRuntime::ClaudeCli.into()),
         finished_at: Some(1_000),
         input_tokens: Some(48_200),
         output_tokens: Some(3_100),

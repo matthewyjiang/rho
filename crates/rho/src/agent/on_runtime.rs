@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
-use crate::{
-    claude_runtime::fence::require_claude_reasoning, config::InternalAgentModelConfig,
-    runtime_options::RuntimeOptions,
+use crate::config::InternalAgentModelConfig;
+use rho_other_agents::{
+    claude_runtime::fence::require_claude_reasoning, runtime_options::RuntimeOptions,
 };
 
 use super::{
@@ -22,8 +22,8 @@ use super::{
     ClaudeToolPolicy, ModelPolicy, ReasoningLevel, ToolCapability, ToolPolicy,
     BUILTIN_TOOL_CAPABILITIES,
 };
-use crate::agent_runtime::AgentRuntime;
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// How a runtime runs an agent.
 #[derive(Clone, Debug, PartialEq, Eq)]

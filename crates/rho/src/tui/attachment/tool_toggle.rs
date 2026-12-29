@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use ratatui::text::Line;
 
-use crate::subagent::RunStatus;
+use rho_other_agents::subagent::RunStatus;
 
 use super::super::{
     feed_image::DEFAULT_IMAGE_HEIGHT,

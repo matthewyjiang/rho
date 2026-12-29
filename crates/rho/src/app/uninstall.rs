@@ -40,7 +40,7 @@ struct Found {
 pub(crate) async fn run(purge: bool, dry_run: bool) -> Result<()> {
     let paths = Paths {
         home: fs::canonicalize(
-            crate::paths::home_dir().context("could not determine home directory")?,
+            rho_other_agents::paths::home_dir().context("could not determine home directory")?,
         )
         .context("could not resolve home directory")?,
         executable: fs::canonicalize(

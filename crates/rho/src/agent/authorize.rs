@@ -117,7 +117,7 @@ fn inspect_existing_file(path: &Path) -> Result<(), AuthorizeAgentPathError> {
 
 fn inspect_error(path: &Path, error: io::Error) -> AuthorizeAgentPathError {
     AuthorizeAgentPathError::Inspect {
-        path: crate::paths::display(path),
+        path: rho_other_agents::paths::display(path),
         message: error.to_string(),
     }
 }

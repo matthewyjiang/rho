@@ -13,7 +13,7 @@ use rho_providers::reasoning::ReasoningLevel;
 
 use super::{App, RuntimeModelView};
 use crate::herdr::HerdrSession;
-use crate::permission::PermissionMode;
+use rho_other_agents::permission::PermissionMode;
 
 /// Launch-only CLI options a resumed session must repeat to behave the same.
 /// Everything else is either live runtime state or read from config.

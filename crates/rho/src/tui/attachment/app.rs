@@ -16,8 +16,8 @@ use ratatui::{
 use rho_protocol::display::ToolCard;
 use rho_sdk::model::ContextUsage;
 
-use crate::{
-    presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY},
+use crate::presentation::checklist::{plan_card, EXTERNAL_PLAN_KEY};
+use rho_other_agents::{
     run_artifacts::{AttachmentEvent, AttachmentReader},
     subagent::{self, RunStatus},
 };
@@ -257,8 +257,9 @@ impl AttachmentApp {
         match event {
             AttachmentEvent::Prompt(prompt) => self.transcript.push(Entry::User(prompt)),
             AttachmentEvent::PromptContent(content) | AttachmentEvent::Steered { content, .. } => {
-                self.transcript
-                    .push(Entry::User(crate::run_artifacts::prompt_summary(&content)))
+                self.transcript.push(Entry::User(
+                    rho_other_agents::run_artifacts::prompt_summary(&content),
+                ))
             }
             AttachmentEvent::Message(message) => {
                 // Finished entries survive retry resets, so their count stays

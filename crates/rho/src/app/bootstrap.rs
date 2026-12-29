@@ -73,7 +73,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     // Before config or anything else: the agent that started it speaks MCP
     // on its stdio, and the relay only passes that on.
     if let Some(Command::SessionTools(args)) = &cli.command {
-        use crate::acp_runtime::agent_tools::bridge::{relay, TOKEN_ENV};
+        use rho_other_agents::acp_runtime::agent_tools::bridge::{relay, TOKEN_ENV};
         let token =
             std::env::var(TOKEN_ENV).map_err(|_| anyhow::anyhow!("{TOKEN_ENV} is not set"))?;
         return relay(&args.endpoint, &token).await;
@@ -123,7 +123,7 @@ fn upgrade_2x_config(cli: &Cli) -> anyhow::Result<()> {
     let config_path = ConfigRepository::new(cli.config.clone()).configured_path()?;
     let upgraded = crate::config::upgrade_2x(
         &config_path,
-        &crate::paths::rho_dir()?,
+        &rho_other_agents::paths::rho_dir()?,
         crate::credential_store::save_migrated_web_search_keys,
     )
     .with_context(|| format!("could not update 2.x config {}", config_path.display()))?;
@@ -332,13 +332,16 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
         // agy, the Devin CLI and kiro-cli own their sign-ins; Rho config and the
         // credential store are not involved.
         let antigravity = |provider: &str| {
-            provider.eq_ignore_ascii_case(crate::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
+            provider
+                .eq_ignore_ascii_case(rho_other_agents::antigravity_runtime::ANTIGRAVITY_LABEL_NAME)
         };
         let kiro = |provider: &str| {
-            provider.eq_ignore_ascii_case(crate::agent_runtime::AgentRuntime::Kiro.as_str())
+            provider
+                .eq_ignore_ascii_case(rho_other_agents::agent_runtime::AgentRuntime::Kiro.as_str())
         };
         let devin = |provider: &str| {
-            provider.eq_ignore_ascii_case(crate::agent_runtime::AgentRuntime::Devin.as_str())
+            provider
+                .eq_ignore_ascii_case(rho_other_agents::agent_runtime::AgentRuntime::Devin.as_str())
         };
         match command {
             login::LoginCommand::Cli {
@@ -355,7 +358,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
                 if antigravity(provider) =>
             {
                 return Ok(EarlyDispatch::Handled(
-                    crate::antigravity_runtime::auth::login().await,
+                    rho_other_agents::antigravity_runtime::auth::login().await,
                 ));
             }
             login::LoginCommand::Cli {
@@ -372,14 +375,14 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
                 if kiro(provider) =>
             {
                 return Ok(EarlyDispatch::Handled(
-                    crate::kiro_runtime::auth::login().await,
+                    rho_other_agents::kiro_runtime::auth::login().await,
                 ));
             }
             login::LoginCommand::Cli { provider, .. }
             | login::LoginCommand::AcpTerminal { auth: provider }
                 if devin(provider) =>
             {
-                use crate::devin_runtime::executable::LoginFlow;
+                use rho_other_agents::devin_runtime::executable::LoginFlow;
                 // A device code is how `rho login` signs in without a
                 // browser here; the Devin CLI's way is a pasted token.
                 let flow = if matches!(
@@ -396,7 +399,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
                     )
                 };
                 return Ok(EarlyDispatch::Handled(
-                    crate::devin_runtime::auth::login(flow).await,
+                    rho_other_agents::devin_runtime::auth::login(flow).await,
                 ));
             }
             login::LoginCommand::Cli { .. } | login::LoginCommand::AcpTerminal { .. } => {}
@@ -471,7 +474,7 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
             Some(path) if path.is_relative() => ConfigRepository::new(Some(absolute_config)),
             Some(_) | None => config_repository,
         };
-        let root = crate::worktree::root(&crate::paths::rho_dir()?);
+        let root = crate::worktree::root(&rho_other_agents::paths::rho_dir()?);
         let start = crate::worktree::Start::of(config.worktree_from_remote);
         let added = {
             // The person asks for it themselves.
@@ -649,7 +652,7 @@ struct InteractiveStartup<'a> {
 }
 
 async fn run_interactive_startup(startup: InteractiveStartup<'_>) -> anyhow::Result<()> {
-    let settings = crate::tui::TuiSettings::load(&crate::paths::rho_dir()?)?;
+    let settings = crate::tui::TuiSettings::load(&rho_other_agents::paths::rho_dir()?)?;
     let pending_update_notice = settings
         .check_for_updates
         .then(|| tokio::spawn(update::update_notice(env!("CARGO_PKG_VERSION"))));

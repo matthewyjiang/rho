@@ -1,5 +1,5 @@
 #[cfg(unix)]
-use crate::process_tree::process_is_running as running;
+use rho_tui_pty::process_is_running as running;
 use std::{num::NonZeroU16, num::NonZeroU32, path::Path, time::Duration};
 
 use base64::Engine as _;

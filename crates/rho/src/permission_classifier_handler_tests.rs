@@ -585,9 +585,8 @@ async fn late_allow_after_concurrent_denials_spend_the_budget_escalates() {
 // Owner: permission classifier approval handler.
 #[tokio::test]
 async fn each_classification_names_the_secrets_commands_have_then() {
-    use crate::{
-        ambient::Ambient, session_environment::SessionEnvironment, session_secrets::EnvName,
-    };
+    use crate::{session_environment::SessionEnvironment, session_secrets::EnvName};
+    use rho_other_agents::ambient::Ambient;
     let names = Arc::new(Mutex::new(Vec::new()));
     let classify: ClassifyFn = {
         let names = Arc::clone(&names);

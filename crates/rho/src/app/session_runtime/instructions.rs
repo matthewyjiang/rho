@@ -22,8 +22,6 @@
 use rho_sdk::{model::Message, SessionSnapshot, SystemPrompt};
 
 use super::SessionRuntime;
-use crate::agent_runtime::AgentRuntime;
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::AgentCatalog,
     app::{
@@ -36,6 +34,8 @@ use crate::{
     session::{tree::NodeId, Session as StoredSession, SessionOrigin},
     tools::advisor::AdvisorSessionStore,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// What the session's next compaction does to its instructions.
 #[derive(Default)]

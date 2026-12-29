@@ -25,9 +25,8 @@ use super::{
 use crate::{
     app::{machines_cli::shown_folder, self_questions::QuestionId},
     control_chars::{escape_controls, LineBreaks},
-    paths::home_dir,
-    permission::PermissionMode,
 };
+use rho_other_agents::{paths::home_dir, permission::PermissionMode};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pending {

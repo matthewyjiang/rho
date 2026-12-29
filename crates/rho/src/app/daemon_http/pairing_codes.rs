@@ -211,7 +211,7 @@ impl PairingCodeSet {
         let code: PairingCode = format!(
             "{}{}",
             PairingCode::PREFIX,
-            crate::secrets::random_hex::<CODE_BYTES>()
+            rho_other_agents::secrets::random_hex::<CODE_BYTES>()
         )
         .parse()
         .context("minted a pairing code clients would refuse")?;

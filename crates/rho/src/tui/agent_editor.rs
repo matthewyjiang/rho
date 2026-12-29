@@ -21,10 +21,10 @@ use crate::agent::{
     AgentDefinition, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ReasoningLevel, ToolCapabilitySet,
     ToolsAllToggle,
 };
-use crate::agent_runtime::AgentRuntime;
-use crate::claude_runtime::models as claude_models;
 use crate::model_aliases::ModelAliases;
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::claude_runtime::models as claude_models;
+use rho_other_agents::prompt_policy::PromptPolicy;
 use rho_providers::model::{models_dev, ReasoningCapabilities};
 
 /// Stable field-picker values (choice/model phases dispatch by session phase).
@@ -224,7 +224,7 @@ fn authorize_editable_path(
         origin,
         path,
         cwd,
-        crate::paths::home_dir().as_deref(),
+        rho_other_agents::paths::home_dir().as_deref(),
     )
     .map_err(|error| anyhow!("{error}"))
 }

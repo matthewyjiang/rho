@@ -5,10 +5,10 @@ use thiserror::Error;
 
 use rho_providers::reasoning::ReasoningLevel;
 
-use crate::agent_runtime::AgentRuntime;
-use crate::antigravity_runtime::tools::AntigravityTool;
-use crate::prompt_policy::PromptPolicy;
-use crate::runtime_options::RuntimeOptions;
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
+use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_other_agents::runtime_options::RuntimeOptions;
 
 macro_rules! define_tool_capabilities {
     ($($variant:ident => $name:literal : $detail:literal),+ $(,)?) => {
@@ -412,7 +412,7 @@ impl AgentRuntimeSpec {
     }
 
     /// The options an external runtime's agent opens its session with
-    /// (front matter `options:`, [`crate::runtime_options`]); `None` for
+    /// (front matter `options:`, [`rho_other_agents::runtime_options`]); `None` for
     /// Rho, which takes none.
     pub fn runtime_options(&self) -> Option<&RuntimeOptions> {
         match self {

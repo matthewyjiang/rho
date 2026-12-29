@@ -9,9 +9,9 @@ use crate::{
     app::session_runtime::{
         ApprovalId, PlanApprovalId, PlanApprovalRequest, SecretAskId, SessionEvent,
     },
-    permission::PermissionMode,
     tools::request_secret::{SecretRequest, SecretTarget},
 };
+use rho_other_agents::permission::PermissionMode;
 
 pub(super) fn approval(n: u64) -> SessionEvent {
     SessionEvent::ApprovalRequested {

@@ -156,7 +156,7 @@ impl TuiSettings {
 /// it is.
 pub(super) fn save_theme(rho_dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = link_destination(&rho_dir.join("tui.toml"));
-    let shown = || crate::paths::display(&path);
+    let shown = || rho_other_agents::paths::display(&path);
     let _lock = acquire_edit_lock(&path).with_context(shown)?;
     // Asked first: a file deleted since is then not made again.
     let is_there = path.exists();

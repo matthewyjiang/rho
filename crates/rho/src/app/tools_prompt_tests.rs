@@ -3,7 +3,6 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rho_sdk::SystemPrompt;
 
-use crate::prompt_policy::PromptPolicy;
 use crate::{
     agent::{
         AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy,
@@ -13,6 +12,7 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
 };
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 use super::{assemble_tools_and_prompt, ModelSettles, ToolsAndPromptOptions};
 

@@ -110,7 +110,7 @@ impl AppWorkflowToolService {
         workflow_entry: &Path,
         trust: crate::workspace::ProjectTrusts,
     ) -> anyhow::Result<crate::agent::AgentCatalog> {
-        let home = crate::paths::home_dir();
+        let home = rho_other_agents::paths::home_dir();
         let mut sources = crate::agent::AgentCatalogSources::default();
         // Plugin agent files skip the permission gate; see
         // `PluginAgentFiles::read_sources`.
@@ -226,21 +226,26 @@ impl AppWorkflowToolService {
                     match &entry.definition.runtime {
                         crate::agent::AgentRuntimeSpec::ClaudeCli(_) => {
                             executables.insert(
-                                crate::claude_runtime::executable::ADAPTER_PROGRAM.to_owned(),
+                                rho_other_agents::claude_runtime::executable::ADAPTER_PROGRAM
+                                    .to_owned(),
                             );
                         }
                         crate::agent::AgentRuntimeSpec::Antigravity(_) => {
                             executables.insert(
-                                crate::antigravity_runtime::executable::AGY_PROGRAM.to_owned(),
+                                rho_other_agents::antigravity_runtime::executable::AGY_PROGRAM
+                                    .to_owned(),
                             );
                         }
                         crate::agent::AgentRuntimeSpec::Devin(_) => {
-                            executables
-                                .insert(crate::devin_runtime::executable::DEVIN_PROGRAM.to_owned());
+                            executables.insert(
+                                rho_other_agents::devin_runtime::executable::DEVIN_PROGRAM
+                                    .to_owned(),
+                            );
                         }
                         crate::agent::AgentRuntimeSpec::Kiro(_) => {
-                            executables
-                                .insert(crate::kiro_runtime::executable::KIRO_PROGRAM.to_owned());
+                            executables.insert(
+                                rho_other_agents::kiro_runtime::executable::KIRO_PROGRAM.to_owned(),
+                            );
                         }
                         crate::agent::AgentRuntimeSpec::Rho { .. } => {}
                     }

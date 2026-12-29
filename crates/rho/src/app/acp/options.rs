@@ -30,10 +30,8 @@ use super::{
     host_features::Toggles,
     permission::{mode_id, parse_mode_id},
 };
-use crate::{
-    app::session_options::{reasoning_from_wire, OfferedModels},
-    permission::PermissionMode,
-};
+use crate::app::session_options::{reasoning_from_wire, OfferedModels};
+use rho_other_agents::permission::PermissionMode;
 
 pub(super) const MODE_CONFIG_ID: &str = "mode";
 pub(super) const MODEL_CONFIG_ID: &str = "model";

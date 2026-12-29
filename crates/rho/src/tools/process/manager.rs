@@ -6,7 +6,7 @@ use super::{
     ProcessRole, Snapshot, State, Stream,
 };
 use crate::app::lost_work::Got;
-use crate::cli_runtime::process_tree::{prepare_child_command, ProcessTree};
+use rho_other_agents::cli_runtime::child_termination::{prepare_child_command, ProcessTree};
 use rho_sdk::{ProcessExecution, ProcessInvocation, ProcessOutputLimits};
 use std::{
     collections::HashMap,

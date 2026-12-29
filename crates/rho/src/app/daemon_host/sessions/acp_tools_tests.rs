@@ -6,7 +6,6 @@ use super::{
     super::acp_background, antigravity_reach, claude_reach, inbox_for, listed, served_capabilities,
     served_within, McpClient, Reach, CLAUDE_MCP_DESCRIPTION_LIMIT,
 };
-use crate::antigravity_runtime::tools::AntigravityTool;
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
@@ -25,6 +24,7 @@ use crate::{
         workflow_tracker::WorkflowRunTracker,
     },
 };
+use rho_other_agents::antigravity_runtime::tools::AntigravityTool;
 
 /// Every capability rho may serve an agent.
 fn every_served() -> AgentCapabilities {

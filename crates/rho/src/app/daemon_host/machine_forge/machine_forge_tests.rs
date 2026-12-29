@@ -11,8 +11,8 @@ use super::*;
 use crate::{
     app::{daemon_host::machine_test_support::*, pull_requests::GH_ACTIONS},
     config::ForgesConfig,
-    executable::write_program,
 };
+use rho_tui_pty::write_program;
 
 /// A `gh` at `path` that prints its version as a real one does, and, for
 /// `gh auth status --json hosts`, `auth`, which holds no `'`, exiting

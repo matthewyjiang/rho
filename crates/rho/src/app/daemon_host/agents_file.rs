@@ -47,11 +47,16 @@ fn read(place: &Place, id: &str) -> Result<AgentsFileGetResponse, RpcError> {
             .map_err(|error| {
                 RpcError::new(
                     ErrorCode::InternalError,
-                    format!("could not read {}: {error}", crate::paths::display(path)),
+                    format!(
+                        "could not read {}: {error}",
+                        rho_other_agents::paths::display(path)
+                    ),
                 )
             })?;
             (
-                Some(crate::paths::without_verbatim_prefix(path.clone())),
+                Some(rho_other_agents::paths::without_verbatim_prefix(
+                    path.clone(),
+                )),
                 text,
             )
         }
@@ -102,7 +107,7 @@ pub(super) async fn set(
         })
         .map_err(file_error)?;
         Ok(AgentsFileSetResponse::new(
-            crate::paths::without_verbatim_prefix(file.path),
+            rho_other_agents::paths::without_verbatim_prefix(file.path),
             revision(&params.text),
         ))
     })
@@ -146,7 +151,7 @@ fn remove(
             .map(|entry| wire_origin(entry.metadata.origin))
     });
     Ok(AgentsFileDeleteResponse::new(
-        crate::paths::without_verbatim_prefix(file.path),
+        rho_other_agents::paths::without_verbatim_prefix(file.path),
         revealed,
     ))
 }

@@ -43,7 +43,8 @@ pub(in crate::app) fn webhook(command: &McpWebhookCommand, cli: &Cli) -> anyhow:
         }
         McpWebhookCommand::List { json } => {
             let webhooks = WebhookSet::load(&UntrackedCredentialStore)?;
-            let watches = WatchStore::new(crate::paths::rho_dir()?.join(watch::DIR)).load()?;
+            let watches =
+                WatchStore::new(rho_other_agents::paths::rho_dir()?.join(watch::DIR)).load()?;
             let listing = list(&webhooks, &watches);
             if *json {
                 println!("{}", serde_json::to_string_pretty(&listing)?);

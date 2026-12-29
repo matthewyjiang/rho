@@ -1,6 +1,6 @@
 use pretty_assertions::assert_eq;
 
-use super::format_updated_ago;
+use rho_other_agents::presentation::format_updated_ago;
 
 // Covers: a row must not show a raw unix epoch as the recency signal
 // Owner: session labels, pure formatting

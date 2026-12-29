@@ -284,7 +284,7 @@ fn the_spawn_contract_shows_everything_that_decides_what_runs() {
     assert_eq!(
         entry.command,
         vec![
-            crate::paths::display(&project.path().join(".rho/hooks/fmt")),
+            rho_other_agents::paths::display(&project.path().join(".rho/hooks/fmt")),
             "--all".to_owned()
         ]
     );

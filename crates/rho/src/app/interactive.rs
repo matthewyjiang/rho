@@ -130,7 +130,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
     // Taken after this process's own upgrade and `daemon::open`, so an
     // upgrade this or any earlier rho process did (a daemon, `rho acp`)
     // shows here. An unknown home only means no note.
-    let config_upgrade_note = crate::paths::rho_dir()
+    let config_upgrade_note = rho_other_agents::paths::rho_dir()
         .ok()
         .and_then(|rho_dir| crate::config::take_upgrade_note(&rho_dir));
     // The TUI names no model, with empty strings, until its setup or the
@@ -169,7 +169,7 @@ async fn run_inner(startup: Startup<'_>) -> anyhow::Result<()> {
             icon_screen: crate::tui::IconScreen::FontDependent,
             keybindings: settings.keybindings.clone(),
             config_prompt_templates: config.prompt_templates,
-            prompt_template_home: crate::paths::home_dir(),
+            prompt_template_home: rho_other_agents::paths::home_dir(),
         },
         session: SessionBootstrap {
             no_save: cli.no_save,

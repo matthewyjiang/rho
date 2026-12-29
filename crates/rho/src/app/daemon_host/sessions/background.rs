@@ -37,13 +37,13 @@ use crate::{
         subagent_manager::{BackgroundChild, SubagentManager},
         triggers::{RunTurn, TriggerInbox},
     },
-    subagent::RunState,
     tools::{
         process::{LiveProcessSummary, ProcessManager, ProcessRole, State, STOP_GRACE},
         ui::SurfaceHost,
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
 };
+use rho_other_agents::subagent::RunState;
 use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 /// A loaded session's background work, read without its runtime's lock.
@@ -419,7 +419,8 @@ impl SessionBackground {
                     .find(|row| row.run_id == *run && row.is_live())
                     .ok_or_else(|| format!("no running workflow run '{run}'"))?;
                 let run_id = run.parse().map_err(|error| format!("{error}"))?;
-                let rho_home = crate::paths::rho_dir().map_err(|error| format!("{error:#}"))?;
+                let rho_home =
+                    rho_other_agents::paths::rho_dir().map_err(|error| format!("{error:#}"))?;
                 crate::app::workflow_cli::request_cancellation(&rho_home, run_id, row.lifecycle)
                     .await
                     .map(drop)

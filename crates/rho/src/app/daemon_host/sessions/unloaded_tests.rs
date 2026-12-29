@@ -13,7 +13,6 @@ use super::{
     },
     Unloaded,
 };
-use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::DEFAULT_AGENT_ID,
     app::{
@@ -24,8 +23,9 @@ use crate::{
         pull_requests::ScriptedForge,
     },
     session::{PromptRow, SavedAgent, Session, SessionOrigin, SessionProvenance},
-    subagent::{write_status, RunStatus, RESULT_FILE_NAME},
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_other_agents::subagent::{write_status, RunStatus, RESULT_FILE_NAME};
 
 fn sessions_in(home: &Path) -> Arc<Sessions> {
     let config = "[model]\nprovider = \"openai\"\nmodel = \"gpt-5\"\nauth = \"api-key\"\n";

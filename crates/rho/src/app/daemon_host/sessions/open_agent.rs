@@ -3,7 +3,6 @@
 
 use std::{path::Path, sync::Arc};
 
-use crate::agent_runtime::AgentRuntime;
 use crate::{
     agent::{session_agent_runtime, AgentCapabilities, AgentCatalog, SessionAge, DEFAULT_AGENT_ID},
     app::{
@@ -14,6 +13,7 @@ use crate::{
     session::{SavedAgent, SavedRoot, Session as StoredSession},
     session_environment::SessionEnvironment,
 };
+use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The root agent `stored` runs under, bound with `available_tools`: the
 /// agent it was saved as, refused when that agent is gone, so a reopen never

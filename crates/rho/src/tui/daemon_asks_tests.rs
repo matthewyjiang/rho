@@ -5,10 +5,8 @@ use rho_protocol::{
 use rho_sdk::HostInputResponse;
 
 use super::{plan_answer, DaemonPrompt};
-use crate::{
-    permission::PermissionMode,
-    tools::plan_exit::{DECISION_QUESTION_ID, FEEDBACK_QUESTION_ID},
-};
+use crate::tools::plan_exit::{DECISION_QUESTION_ID, FEEDBACK_QUESTION_ID};
+use rho_other_agents::permission::PermissionMode;
 
 fn plan_request(modes: Vec<WireMode>) -> InputRequest {
     InputRequest {

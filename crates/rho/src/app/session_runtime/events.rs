@@ -13,13 +13,13 @@ use rho_sdk::{
 use super::title::TitleJob;
 use crate::{
     display_transcript::{DisplayTranscript, NotificationRow},
-    permission::PermissionMode,
     session::tree::{DisplayRowOrigin, MessageKey},
     tools::{
         plan_exit::PlanExitDecision,
         request_secret::{SecretOutcome, SecretRequest},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// One tool approval a turn asked for, unique within the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -7,9 +7,9 @@ use crate::{
     config::Config,
     diagnostics::RuntimeDiagnostics,
     git::test_git::git,
-    permission::PermissionMode,
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
+use rho_other_agents::permission::PermissionMode;
 
 // Covers: a user's own session that can't read a pull request of another
 // repository, or in plan mode, or takes `#12` for another repository's; pays

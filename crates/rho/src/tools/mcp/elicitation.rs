@@ -16,7 +16,7 @@ use rmcp::{
 };
 
 use super::inflight::McpInFlightCalls;
-use crate::acp_runtime::elicitation_form::ElicitationForm;
+use rho_other_agents::acp_runtime::elicitation_form::ElicitationForm;
 
 /// Whether this run can put a question in front of a person.
 ///

@@ -7,7 +7,7 @@ use std::{
 use pretty_assertions::assert_eq;
 
 use super::{classify, find_rho, Asks, Remote};
-use crate::executable::write_program;
+use rho_tui_pty::write_program;
 
 const LINK: &str = "machines link --json";
 

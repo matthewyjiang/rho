@@ -21,8 +21,8 @@ use crate::{
         session_runtime::SessionRuntime,
     },
     caller_context::ModeCap,
-    permission::PermissionMode,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// `change`, if it is a setting a later daemon can apply: not one that ends
 /// with the loaded session or depends on its last turn, nor an edit to the

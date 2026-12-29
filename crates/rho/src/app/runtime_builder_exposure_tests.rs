@@ -19,12 +19,12 @@ use crate::{
     compaction::CompactionConfig,
     config::{CodemodeMode, Config},
     diagnostics::RuntimeDiagnostics,
-    permission::PermissionMode,
     tools::{
         code_mode::{ContextExposure, CODEMODE_TOOL_NAME, TOOL_SEARCH_NAME},
         sdk_registry::{AppToolSet, ToolBundle, ToolSetOptions},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Tools whose owner chose how they reach model context, whatever their
 /// names.

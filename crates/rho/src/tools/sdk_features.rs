@@ -68,7 +68,7 @@ impl SdkSkillTool {
             CapabilitySource::built_in_tool("skill"),
         );
         let access = ToolResourceAccess::shared(ToolResource::workspace_path(resolved.path()));
-        let directory_display = crate::paths::display(skill_directory);
+        let directory_display = rho_other_agents::paths::display(skill_directory);
         let max_output_bytes = self.max_output_bytes;
         let name = name.to_string();
         let metadata = skill_metadata();

@@ -1,7 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::RunReporter;
-use crate::{
+use rho_other_agents::{
     run_artifacts::{AttachmentEvent, AttachmentReader, RunArtifactIdentity},
     subagent::RunState,
 };
@@ -14,7 +14,7 @@ fn reporter(root: &std::path::Path) -> RunReporter {
             agent_fingerprint: "fingerprint".into(),
             provider: "test".into(),
             model: Some("test".into()),
-            runtime: crate::agent_runtime::AgentRuntime::Rho,
+            runtime: rho_other_agents::agent_runtime::AgentRuntime::Rho,
             reasoning: None,
         },
         root.to_path_buf(),
@@ -103,18 +103,18 @@ fn a_call_says_it_waits_exactly_while_its_question_is_open() {
         (one_open.as_str(), none_open.as_str()),
         ("waiting for questionnaire: First", "running")
     );
-    let cards: Vec<ToolCard> =
-        AttachmentReader::new(root.path().join(crate::subagent::ATTACHMENT_FILE_NAME))
-            .read_new()
-            .unwrap()
-            .into_iter()
-            .filter_map(|event| match event {
-                AttachmentEvent::ToolUpdated { key, card } if key.as_deref() == Some("one") => {
-                    Some(card)
-                }
-                _ => None,
-            })
-            .collect();
+    let cards: Vec<ToolCard> = AttachmentReader::new(
+        root.path()
+            .join(rho_other_agents::subagent::ATTACHMENT_FILE_NAME),
+    )
+    .read_new()
+    .unwrap()
+    .into_iter()
+    .filter_map(|event| match event {
+        AttachmentEvent::ToolUpdated { key, card } if key.as_deref() == Some("one") => Some(card),
+        _ => None,
+    })
+    .collect();
     let [step_1, step_1_open, step_2_open, step_2] = &cards[..] else {
         panic!("unexpected cards: {cards:?}");
     };

@@ -21,7 +21,7 @@ const WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Opens the workflow DAG screen in read-only watch mode for an existing run.
 pub(crate) async fn watch_run(run: StoredRun) -> anyhow::Result<()> {
-    let adapter = WatchAdapter::new(crate::paths::rho_dir()?, run)?;
+    let adapter = WatchAdapter::new(rho_other_agents::paths::rho_dir()?, run)?;
     workflow::run(Box::new(adapter)).await?;
     Ok(())
 }

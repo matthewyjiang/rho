@@ -20,10 +20,10 @@ use crate::{
     },
     compaction::CompactionConfig,
     config::Config,
-    permission::PermissionMode,
     permission_policy::{tool_workspace, SessionWriteLog},
     sdk_config::WorkspaceOptions,
 };
+use rho_other_agents::permission::PermissionMode;
 
 /// Permission state one session owns. Starts from the process config's
 /// mode; a host's mode change applies to this session only.

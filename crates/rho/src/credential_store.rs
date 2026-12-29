@@ -12,8 +12,8 @@ use rho_providers::credentials::{
     OsCredentialStore, WebSearchCredential,
 };
 
-use crate::ambient::Ambient;
 use crate::config::{AuthOrigin, Config, ConversationModel, ProviderConfigs};
+use rho_other_agents::ambient::Ambient;
 
 mod client;
 mod read_worker;
@@ -689,7 +689,7 @@ fn retire_legacy_policy(config_path: &Path) {
 }
 
 fn legacy_policy_path() -> anyhow::Result<PathBuf> {
-    Ok(crate::paths::rho_dir()?.join(LEGACY_POLICY_FILE))
+    Ok(rho_other_agents::paths::rho_dir()?.join(LEGACY_POLICY_FILE))
 }
 
 #[cfg(test)]

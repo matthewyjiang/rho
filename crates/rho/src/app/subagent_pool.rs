@@ -22,11 +22,11 @@ use super::{
     agent_executor::AgentRunHandle,
     session_events::{external_options, ExternalEvents},
 };
-use crate::{
+use crate::session::{SessionPersistence, SessionProvenance};
+use rho_other_agents::{
     cli_runtime::status_sink::RunObserver,
     permission::PermissionMode,
     run_artifacts::{AttachmentEvent, RunArtifactIdentity},
-    session::{SessionPersistence, SessionProvenance},
     subagent::RunStatus,
 };
 use rho_workflow::RunId;
@@ -139,7 +139,7 @@ pub(crate) enum ChildEvent {
     Opened {
         options: Box<SessionOptions>,
         agent: String,
-        runtime: crate::agent_runtime::AgentRuntime,
+        runtime: rho_other_agents::agent_runtime::AgentRuntime,
         hooks: Option<crate::hooks::Watch>,
     },
     /// One event of the run's session, as the daemon protocol's.

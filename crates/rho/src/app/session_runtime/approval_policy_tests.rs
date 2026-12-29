@@ -29,7 +29,6 @@ use crate::{
         },
     },
     config::{Config, InternalAgentModelConfig},
-    permission::PermissionMode,
     permission_classifier::ClassifierVerdict,
     permission_classifier_handler::{ClassifierApprovalHandler, CONSECUTIVE_DENY_ESCALATION},
     permission_policy::{Away, SessionWriteLog},
@@ -39,6 +38,7 @@ use crate::{
         sdk_registry::{AppToolSet, StaticToolBundle},
     },
 };
+use rho_other_agents::permission::PermissionMode;
 
 const PROBE: &str = "write_probe";
 

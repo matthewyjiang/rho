@@ -10,7 +10,7 @@ use super::{
     running_calls::{RunningCalls, StepKind},
     ToolEntry,
 };
-use crate::presentation::close_running_card;
+use rho_other_agents::presentation::close_running_card;
 
 #[derive(Clone)]
 pub(super) enum LiveToolKey {

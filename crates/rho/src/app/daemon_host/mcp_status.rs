@@ -37,7 +37,7 @@ impl McpStatusService for McpStatus {
         let network = now.and_then(|now| now.borrow().clone());
         let store = network.and_then(|network| network.mcp_store());
         off_workers(move || {
-            let dir = crate::paths::rho_dir()
+            let dir = rho_other_agents::paths::rho_dir()
                 .map_err(store_error)?
                 .join(watch::DIR);
             match store {

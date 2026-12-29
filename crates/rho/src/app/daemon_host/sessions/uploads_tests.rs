@@ -143,7 +143,8 @@ async fn publication_belongs_to_the_session_not_the_connection() {
         for (slot, expected) in files.iter().zip([&[][..], &binary, &[]]) {
             let path = Path::new(slot.path.as_str());
             assert!(path.starts_with(
-                crate::paths::without_verbatim_prefix(sessions.rho_home.clone()).join("uploads")
+                rho_other_agents::paths::without_verbatim_prefix(sessions.rho_home.clone())
+                    .join("uploads")
             ));
             assert_eq!(
                 url::Url::parse(&slot.uri).unwrap().to_file_path().unwrap(),

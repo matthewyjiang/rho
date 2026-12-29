@@ -3,7 +3,8 @@ use rho_protocol as wire;
 use rho_sdk::ReasoningLevel;
 
 use super::{build, CurrentModel};
-use crate::{config::Config, permission::PermissionMode};
+use crate::config::Config;
+use rho_other_agents::permission::PermissionMode;
 
 fn fast_mode_of(provider: &str, model: &str, auth: &str) -> Option<wire::FastModeOptions> {
     let current = CurrentModel {

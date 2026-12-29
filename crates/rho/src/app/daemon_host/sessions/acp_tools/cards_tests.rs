@@ -9,12 +9,14 @@ use tokio::sync::mpsc;
 
 use super::{CallCard, CardScope};
 use crate::{
-    acp_runtime::agent_tools::CallCards,
     app::{
         session_events::LinkSources, subagent_manager::SubagentManager, subagent_pool::SubagentPool,
     },
-    cli_runtime::agent_event::{AgentEvent, ServedCard},
     session::SessionPersistence,
+};
+use rho_other_agents::{
+    acp_runtime::agent_tools::CallCards,
+    cli_runtime::agent_event::{AgentEvent, ServedCard},
     subagent::{RunState, RunStatus},
 };
 

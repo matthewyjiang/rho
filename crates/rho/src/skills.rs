@@ -58,14 +58,14 @@ impl std::fmt::Display for SkillSource {
             Self::Filesystem {
                 skill_file,
                 owner: None,
-            } => formatter.write_str(&crate::paths::display(skill_file)),
+            } => formatter.write_str(&rho_other_agents::paths::display(skill_file)),
             Self::Filesystem {
                 skill_file,
                 owner: Some(owner),
             } => write!(
                 formatter,
                 "plugin {owner} ({})",
-                crate::paths::display(skill_file.parent().unwrap_or(skill_file))
+                rho_other_agents::paths::display(skill_file.parent().unwrap_or(skill_file))
             ),
         }
     }
@@ -90,7 +90,7 @@ const BUILTIN_SKILLS: &[&str] = &[
 /// The skills of `cwd`'s workspace and the user's. Project plugins' are
 /// included only under `trust`'s plugin trust.
 pub fn discover(cwd: &Path, trust: ProjectTrusts) -> Vec<Skill> {
-    let home = crate::paths::home_dir();
+    let home = rho_other_agents::paths::home_dir();
     discover_with_home(cwd, home.as_deref(), trust)
 }
 

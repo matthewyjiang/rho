@@ -8,10 +8,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::{
-    cli_runtime::CliExecutable,
-    usage_limits::{probe, ProviderUsageLimits, UsageLimitWindow, UsageLimitsError},
-};
+use crate::usage_limits::{probe, ProviderUsageLimits, UsageLimitWindow, UsageLimitsError};
+use rho_other_agents::cli_runtime::CliExecutable;
 
 /// `/limits` section label.
 pub(crate) const PROVIDER: &str = "Antigravity";
@@ -23,7 +21,7 @@ const USAGE_ARGS: &[&str] = &["usage", "--json"];
 
 /// Sign-in belongs to agy; discovery never launches it.
 pub(crate) fn installed() -> Option<CliExecutable> {
-    probe::installed(crate::antigravity_runtime::executable::AGY_PROGRAM)
+    probe::installed(rho_other_agents::antigravity_runtime::executable::AGY_PROGRAM)
 }
 
 pub(crate) async fn fetch_limits(

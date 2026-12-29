@@ -14,7 +14,7 @@ use rho_sdk::{
 };
 
 use crate::agent::{internal_definition, run_one_shot_with_provider, OneShotAgentRequest};
-use crate::prompt_policy::PromptPolicy;
+use rho_other_agents::prompt_policy::PromptPolicy;
 
 /// Each request is one one-shot call laid out as
 /// [`rho_sdk::decision::text`] describes, with the request's instructions in

@@ -225,7 +225,9 @@ impl Places {
     /// search is wider.
     pub fn searched(&self, scope: Scope, period: Option<Period>) -> Option<Searched> {
         let shown = |place: &Path| {
-            crate::paths::display(&crate::paths::without_verbatim_prefix(place.to_path_buf()))
+            rho_other_agents::paths::display(&rho_other_agents::paths::without_verbatim_prefix(
+                place.to_path_buf(),
+            ))
         };
         let (searched, hint) = match scope {
             Scope::Repo => (

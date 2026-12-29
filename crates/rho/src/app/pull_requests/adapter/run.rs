@@ -17,13 +17,15 @@ use rho_protocol::{
 use serde::{de::IgnoredAny, Serialize};
 use tokio::process::Command;
 
+use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use crate::{
-    ambient::Ambient,
-    client_variables::ClientVariables,
     config::{AdapterConfig, ForgeProgram},
     daemon::user_login::{Origin, UserLogin},
+};
+use rho_other_agents::{
+    ambient::Ambient,
+    client_variables::ClientVariables,
     executable::{find_on, is_executable_file},
-    process_tree::{supervised_output_capped, CappedError, OutputCaps},
 };
 
 /// How long one call may take, as the format says.
@@ -195,7 +197,7 @@ impl Adapter {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
         let environment = Ambient::Client(Arc::new(variables));
-        let home = crate::paths::home_dir_from_env(|name| environment.read_os(name))
+        let home = rho_other_agents::paths::home_dir_from_env(|name| environment.read_os(name))
             .filter(|home| home.is_absolute())
             .ok_or_else(|| {
                 let why = "Your login environment names no home folder (HOME).";

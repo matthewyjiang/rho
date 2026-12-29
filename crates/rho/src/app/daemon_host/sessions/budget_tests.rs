@@ -17,10 +17,10 @@ use super::{
     Lending, ModelSlot,
 };
 use crate::{
-    acp_runtime::agent_tools::{AgentRequest, Readied},
     app::daemon_host::jobs::{JobEvent, JobId, JobRecord, TurnRecord},
     caller_context::CallerContext,
 };
+use rho_other_agents::acp_runtime::agent_tools::{AgentRequest, Readied};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Runtime {
