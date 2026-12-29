@@ -13,12 +13,12 @@ use std::collections::BTreeMap;
 
 use rho_protocol::{McpServer, SecretMap};
 
-use crate::tools::mcp::{
-    config::{
-        InvalidMcpServer, McpConfig, McpOAuth, McpSamplingPolicy, McpServerConfig, McpToolFilter,
-        McpTransport,
+use crate::config::mcp::{
+    validate::{
+        parse_remote_url, validate_identity, validate_literal_headers, validate_stdio_environment,
     },
-    parse_remote_url, validate_identity, validate_literal_headers, validate_stdio_environment,
+    InvalidMcpServer, McpConfig, McpOAuth, McpSamplingPolicy, McpServerConfig, McpToolFilter,
+    McpTransport,
 };
 
 /// Builds the session's host MCP config. When a name repeats, the last entry

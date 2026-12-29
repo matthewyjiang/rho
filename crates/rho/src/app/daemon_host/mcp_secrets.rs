@@ -19,10 +19,11 @@ use super::{
     auth::{off_workers, repository},
     settings::ConfigStore,
 };
+use crate::config::mcp::validate::{validate_identity, validate_secret_name};
 use crate::{
     app::credential_writes,
     credential_store::UntrackedCredentialStore,
-    tools::mcp::{secrets, validate_identity, validate_secret_name, McpSightings},
+    tools::mcp::{secrets, McpSightings},
 };
 
 pub(super) async fn set(

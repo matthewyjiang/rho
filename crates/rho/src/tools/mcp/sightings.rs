@@ -25,7 +25,7 @@ use std::{
 
 use rho_protocol::{McpSeenOutcome, McpServerSeen};
 
-use super::config::McpServerConfig;
+use crate::config::mcp::McpServerConfig;
 
 /// The last start of each server, by identity. Clones share one book.
 #[derive(Clone, Default)]

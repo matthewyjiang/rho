@@ -6,14 +6,13 @@
 
 use std::sync::Arc;
 
+use crate::config::mcp::McpConfig;
 use crate::session_environment::SessionEnvironment;
-use config::McpConfig;
 
 pub(crate) mod bearer_client;
 mod bundle;
 pub(crate) mod catalog;
 pub(crate) mod client;
-pub(crate) mod config;
 pub(crate) mod definition;
 pub(crate) mod display;
 pub(crate) mod elicitation;
@@ -37,7 +36,6 @@ pub(crate) mod session;
 mod sightings;
 mod stdio_watch;
 mod tool;
-pub(crate) mod validate;
 
 pub(crate) use catalog::{
     McpCatalog, McpCatalogError, McpCompletionSupport, McpResource, McpResourceContent,
@@ -56,11 +54,6 @@ pub(crate) use report::{
 };
 pub(crate) use roots::McpRoots;
 pub(crate) use session::begin_login;
-pub(crate) use validate::{
-    parse_remote_url, parse_remote_url_with, validate_environment_header_names, validate_identity,
-    validate_literal_headers, validate_oauth_client, validate_secret_header_names,
-    validate_secret_name, validate_stdio_environment, McpHttpSecurity,
-};
 
 pub(crate) use bundle::{McpBundle, McpReload, McpReloadChanges};
 pub(crate) use host::{McpChanges, McpDiscovery, McpHost, McpReloadError};

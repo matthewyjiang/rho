@@ -9,9 +9,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use super::{
     list_tool_definitions, refresh_tools, McpServerOffers, McpToolSlot, SessionMaintenance,
 };
+use crate::config::mcp::McpToolFilter;
 use crate::tools::mcp::{
-    catalog::McpCatalog, config::McpToolFilter, inflight::McpInFlightCalls,
-    progress::McpProgressRouter, report::McpLiveServerState, tool::McpTool,
+    catalog::McpCatalog, inflight::McpInFlightCalls, progress::McpProgressRouter,
+    report::McpLiveServerState, tool::McpTool,
 };
 
 fn remote(schema: Value) -> RemoteTool {

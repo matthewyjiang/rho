@@ -118,7 +118,7 @@ impl ToolSourcesOutcome {
     /// Connect MCP servers and load OpenAPI sources concurrently.
     async fn load(
         mcp_plan: crate::tools::mcp::McpSessionPlan,
-        mcp_config: &crate::tools::mcp::config::McpConfig,
+        mcp_config: &crate::config::mcp::McpConfig,
         mcp_options: crate::tools::mcp::McpSessionOptions,
         openapi: crate::tools::openapi::config::SourcePlans,
         openapi_options: crate::tools::openapi::bundle::LoadOptions,
@@ -533,11 +533,11 @@ pub(crate) fn untemplated_prompt(
 
 pub(super) fn mcp_config_for_attach(
     config: &Config,
-    plugin_mcp: crate::tools::mcp::config::McpConfig,
+    plugin_mcp: crate::config::mcp::McpConfig,
     attach: ToolSourceAttach,
-) -> crate::tools::mcp::config::McpConfig {
+) -> crate::config::mcp::McpConfig {
     match attach {
-        ToolSourceAttach::None => crate::tools::mcp::config::McpConfig::default(),
+        ToolSourceAttach::None => crate::config::mcp::McpConfig::default(),
         ToolSourceAttach::Connect => {
             let mut mcp_config = config.mcp.clone();
             mcp_config.merge(plugin_mcp);

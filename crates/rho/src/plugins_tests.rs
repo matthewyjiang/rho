@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 use super::mcp_adapter::expand_placeholders;
 use super::{discover_with_trust, manifest, PluginScope, PluginStatus, ProjectTrust};
-use crate::tools::mcp::config::McpTransport;
+use crate::config::mcp::McpTransport;
 
 const SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
@@ -82,8 +82,8 @@ fn stdio_mcp(command: &str) -> String {
 
 struct PluginContributions<'a> {
     skills: Vec<&'a crate::skills::Skill>,
-    mcp_servers: Vec<(&'a str, &'a crate::tools::mcp::config::McpServerConfig)>,
-    invalid_mcp_servers: Vec<&'a crate::tools::mcp::config::InvalidMcpServer>,
+    mcp_servers: Vec<(&'a str, &'a crate::config::mcp::McpServerConfig)>,
+    invalid_mcp_servers: Vec<&'a crate::config::mcp::InvalidMcpServer>,
 }
 
 fn contributions<'a>(discovery: &'a super::PluginDiscovery, name: &str) -> PluginContributions<'a> {
@@ -933,7 +933,7 @@ fn translates_streamable_http_server_with_literal_headers() {
             headers,
             headers_from_env,
             headers_from_secret,
-            oauth: crate::tools::mcp::config::McpOAuth::Off,
+            oauth: crate::config::mcp::McpOAuth::Off,
             allow_insecure_http: false,
         } => {
             assert!(headers_from_secret.is_empty());

@@ -6,11 +6,12 @@ use rho_providers::credentials::MemoryCredentialStore;
 use rho_sdk::tool::Tool;
 
 use super::{McpBundle, McpReload, McpReloadChanges};
+use crate::config::mcp::{
+    McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
+};
 use crate::tools::mcp::{
-    config::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
-    exported_name::namespaced_tool_name,
-    secrets, McpAuthorizationMode, McpCatalog, McpRoots, McpServerStatus, McpSessionOptions,
-    MCP_CONNECT_TEST_LOCK,
+    exported_name::namespaced_tool_name, secrets, McpAuthorizationMode, McpCatalog, McpRoots,
+    McpServerStatus, McpSessionOptions, MCP_CONNECT_TEST_LOCK,
 };
 
 /// A stdio server that appends `<tool> <TOKEN>` to `log` when it starts,

@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use super::host_mcp_config;
 use crate::{
     app::session_runtime::session_config,
+    config::mcp::{McpConfig, McpSamplingPolicy, McpTransport},
     config::Config,
-    tools::mcp::config::{McpConfig, McpSamplingPolicy, McpTransport},
 };
 
 /// Projects a converted config onto what a host controls: each accepted

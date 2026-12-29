@@ -9,6 +9,7 @@ use rho_sdk::{hooks::HookHostLabels, provider::ModelProvider, SessionOptions};
 use super::{
     ensure_auto_classifier_model, ApprovalPolicy, LeftOut, SessionPermission, UnattendedApprovals,
 };
+use crate::config::mcp::McpConfig;
 use crate::{
     added_dirs::AddedDirs,
     app::{
@@ -26,10 +27,7 @@ use crate::{
     credential_store::AppCredentialStore,
     diagnostics::RuntimeDiagnostics,
     session::{SessionOrigin, SessionProvenance, SessionTarget},
-    tools::{
-        mcp::{config::McpConfig, McpAuthorizationMode},
-        sdk_registry::AppToolSet,
-    },
+    tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
 
 /// What a host gives every session build of one session: how it was

@@ -169,7 +169,7 @@ pub(super) async fn load_test_source(
 ) -> super::bundle::OpenApiLoadOutcome {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("spec.json"), spec.to_string()).unwrap();
-    let user: super::config::OpenApiConfig =
+    let user: crate::config::openapi::OpenApiConfig =
         crate::toml_text::from_str(&format!("[test]\nspec = \"spec.json\"\n{source}")).unwrap();
     let sources = super::config::OpenApiSources {
         user,

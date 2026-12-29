@@ -24,7 +24,7 @@ use super::{
     entries::{self, ChangeError},
     Config, ConfigDocument, ConfigError, ConfigWarning,
 };
-use crate::tools::mcp::{config::McpServerConfig, validate_identity};
+use crate::config::mcp::{validate::validate_identity, McpServerConfig};
 
 const SERVERS: [&str; 2] = ["mcp", "servers"];
 

@@ -9,6 +9,7 @@ use std::future::Future;
 use rho_sdk::SystemPrompt;
 
 use super::{model_scoped_config, SessionRuntime};
+use crate::config::mcp::McpConfig;
 use crate::{
     app::{
         conversation_switch::replace_system_prompt,
@@ -16,7 +17,7 @@ use crate::{
     },
     config::Config,
     model_identity::PromptModel,
-    tools::mcp::{config::McpConfig, McpConnectOutcome, McpReloadChanges, McpReloadError},
+    tools::mcp::{McpConnectOutcome, McpReloadChanges, McpReloadError},
 };
 
 /// Why a session's MCP servers were not reloaded.

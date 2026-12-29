@@ -390,7 +390,7 @@ impl SubagentManager {
     }
 
     /// Updates the MCP servers of the session's host future launches connect.
-    pub(crate) fn update_host_mcp(&self, host_mcp: crate::tools::mcp::config::McpConfig) {
+    pub(crate) fn update_host_mcp(&self, host_mcp: crate::config::mcp::McpConfig) {
         self.executor.update_host_mcp(host_mcp);
     }
 

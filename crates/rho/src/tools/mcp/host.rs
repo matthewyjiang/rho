@@ -17,9 +17,9 @@ use std::{
 use rho_sdk::tool::Tool;
 
 use super::{
-    config::McpConfig, McpBundle, McpCatalog, McpReload, McpReloadChanges, McpSessionOptions,
-    McpSessionReport,
+    McpBundle, McpCatalog, McpReload, McpReloadChanges, McpSessionOptions, McpSessionReport,
 };
+use crate::config::mcp::McpConfig;
 
 /// The servers of one session, shared by its tool set and its tools.
 #[derive(Clone, Default)]

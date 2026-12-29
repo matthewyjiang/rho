@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::McpSeenOutcome;
 
 use super::*;
-use crate::tools::mcp::config::{McpSamplingPolicy, McpToolFilter, McpTransport};
+use crate::config::mcp::{McpSamplingPolicy, McpToolFilter, McpTransport};
 
 fn server() -> McpServerConfig {
     McpServerConfig {

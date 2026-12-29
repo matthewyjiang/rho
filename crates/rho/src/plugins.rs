@@ -58,8 +58,8 @@ mod contain_tests;
 
 use std::path::{Path, PathBuf};
 
+use crate::config::mcp::{InvalidMcpServer, McpConfig, McpServerConfig};
 use crate::skills::{Candidate, Origin, Skill, SkillSource, Unusable, SKILL_FILE};
-use crate::tools::mcp::config::{InvalidMcpServer, McpConfig, McpServerConfig};
 
 pub(crate) use crate::workspace::{ProjectTrust, ProjectTrusts, TRUST_PROJECT_PLUGINS_ENV};
 pub(crate) use agents::{PluginAgentFiles, PluginAgentTiers};

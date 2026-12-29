@@ -5,10 +5,9 @@ use std::path::Path;
 
 use rho_protocol::{ConfiguredMcpServer, McpServerSource, McpTransport};
 
+use crate::config::mcp::McpConfig;
 use crate::{
-    tools::mcp::{
-        config::McpConfig, McpLoadMode, McpSessionReport, McpSightings, McpTransportSummary,
-    },
+    tools::mcp::{McpLoadMode, McpSessionReport, McpSightings, McpTransportSummary},
     workspace::ProjectTrusts,
 };
 

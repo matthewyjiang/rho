@@ -14,7 +14,7 @@ use anyhow::Context;
 use rho_providers::credentials::CredentialStore;
 use zeroize::Zeroizing;
 
-use super::{validate_identity, validate_secret_name};
+use crate::config::mcp::validate::{validate_identity, validate_secret_name};
 
 /// Namespace for stored MCP secrets inside Rho's credential-store account
 /// space, beside `mcp-oauth` ([`super::oauth`]).

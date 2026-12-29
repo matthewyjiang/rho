@@ -13,12 +13,10 @@ use crate::{
         test_support::{idle_built, idle_runtime, root_agent},
         CommandRejected, SessionPermission,
     },
+    config::mcp::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
     config::Config,
     permission::PermissionMode,
     session::Session as StoredSession,
-    tools::mcp::config::{
-        McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
-    },
 };
 
 fn launch_config() -> Config {

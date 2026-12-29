@@ -10,7 +10,7 @@ use super::{
     McpLoadMode, McpServerReport, McpServerStatus, McpSessionReport, McpSessionSummary,
     McpTransportSummary,
 };
-use crate::tools::mcp::config::{
+use crate::config::mcp::{
     McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
 };
 use crate::{app::session_mcp::session_mcp_inventory, tools::mcp::McpCatalog};

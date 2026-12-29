@@ -12,12 +12,13 @@ use rho_protocol::{
 };
 
 use super::{sessions::session_environment, settings::ConfigStore};
+use crate::config::mcp::validate::validate_identity;
+use crate::config::mcp::{McpConfig, McpServerConfig, McpTransport};
 use crate::{
     session_environment::SessionEnvironment,
     tools::mcp::{
-        config::{McpConfig, McpServerConfig, McpTransport},
-        validate_identity, McpAuthorizationMode, McpProbeSecrets, McpProbeStoredSecrets,
-        McpProbeTokens, McpRoots, McpSessionOptions,
+        McpAuthorizationMode, McpProbeSecrets, McpProbeStoredSecrets, McpProbeTokens, McpRoots,
+        McpSessionOptions,
     },
 };
 

@@ -12,7 +12,7 @@ use sha2::Digest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::tools::mcp::config::{McpOAuth, McpOAuthConfig};
+use crate::config::mcp::{McpOAuth, McpOAuthConfig};
 
 const IDENTITY: &str = "docs";
 
@@ -518,7 +518,7 @@ url = "https://mcp.example.com/mcp"
 client_id = "configured-client"
 scopes = ["mcp"]
 "#;
-    let server: crate::tools::mcp::config::McpServerConfig = toml::from_str(toml).unwrap();
+    let server: crate::config::mcp::McpServerConfig = toml::from_str(toml).unwrap();
     let report = crate::tools::mcp::McpServerReport::disabled(IDENTITY.to_string(), &server);
 
     let serialized = format!(
@@ -549,14 +549,13 @@ scopes = ["mcp"]
 #[test]
 fn the_oauth_table_is_parsed_strictly() {
     let parse = |table: &str| {
-        toml::from_str::<crate::tools::mcp::config::McpServerConfig>(&format!(
+        toml::from_str::<crate::config::mcp::McpServerConfig>(&format!(
             "transport = \"streamable_http\"\nurl = \"https://mcp.example.com/mcp\"\n{table}"
         ))
     };
 
     let accepted = parse("[oauth]\nclient_id = \"c\"\nscopes = [\"a\", \"b\"]\n").unwrap();
-    let crate::tools::mcp::config::McpTransport::StreamableHttp { oauth, .. } = accepted.transport
-    else {
+    let crate::config::mcp::McpTransport::StreamableHttp { oauth, .. } = accepted.transport else {
         panic!("expected a streamable-http transport");
     };
     assert_eq!(
@@ -572,7 +571,7 @@ fn the_oauth_table_is_parsed_strictly() {
     // No table at all leaves OAuth to discovery.
     assert!(matches!(
         parse("").unwrap().transport,
-        crate::tools::mcp::config::McpTransport::StreamableHttp {
+        crate::config::mcp::McpTransport::StreamableHttp {
             oauth: McpOAuth::Discover,
             ..
         }

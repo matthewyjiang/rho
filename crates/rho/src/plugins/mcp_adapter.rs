@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{contain, manifest::optional_non_null};
-use crate::tools::mcp::config::{
+use crate::config::mcp::{
     InvalidMcpServer, McpFilesystemPolicy, McpOAuth, McpServerConfig, McpToolFilter, McpTransport,
 };
 
@@ -150,7 +150,7 @@ fn translate_server(
         // Packages do not choose a server's log severity; the user's config does.
         log_level: None,
         // A package cannot opt itself into spending the user's model tokens.
-        sampling: crate::tools::mcp::config::McpSamplingPolicy::Deny,
+        sampling: crate::config::mcp::McpSamplingPolicy::Deny,
         transport,
         filesystem,
     })
@@ -291,7 +291,7 @@ fn translate_remote(
 ) -> Result<McpTransport, ServerRejection> {
     let invalid =
         |error: anyhow::Error| ServerRejection::Invalid(format!("server `{name}`: {error}"));
-    let parsed = crate::tools::mcp::parse_remote_url(&url).map_err(invalid)?;
+    let parsed = crate::config::mcp::validate::parse_remote_url(&url).map_err(invalid)?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(ServerRejection::Invalid(format!(
             "server `{name}` URL must not contain user information"
@@ -302,7 +302,7 @@ fn translate_remote(
             "server `{name}` URL must not contain a fragment"
         )));
     }
-    crate::tools::mcp::validate_literal_headers(&headers).map_err(invalid)?;
+    crate::config::mcp::validate::validate_literal_headers(&headers).map_err(invalid)?;
     Ok(McpTransport::StreamableHttp {
         url,
         headers,

@@ -8,8 +8,10 @@ use rho_sdk::{
 use serde_json::json;
 
 use super::{McpChanges, McpDiscovery, McpHost};
+use crate::config::mcp::{
+    McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport,
+};
 use crate::tools::mcp::{
-    config::{McpConfig, McpSamplingPolicy, McpServerConfig, McpToolFilter, McpTransport},
     McpAuthorizationMode, McpBundle, McpReloadChanges, McpRoots, McpSessionOptions,
     McpSessionReport, MCP_CONNECT_TEST_LOCK,
 };

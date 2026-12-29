@@ -38,9 +38,10 @@ use crate::{
         host_mcp::host_mcp_config,
         session_runtime::{saved_host_prompt, ChildAgents, IdleTurns, LeftOut, QuestionSupport},
     },
+    config::mcp::McpConfig,
     prompt::{HostPrompt, HostPromptMode},
     session::{Session as StoredSession, SessionPersistence},
-    tools::{mcp::config::McpConfig, request_secret::SessionSecretAsks, ui::SurfaceHost},
+    tools::{request_secret::SessionSecretAsks, ui::SurfaceHost},
 };
 
 /// What a session opens with.

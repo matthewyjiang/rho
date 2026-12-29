@@ -30,9 +30,9 @@ use crate::{
         subagent_pool::ChildEventSender,
         tools_prompt::ModelSettles,
     },
+    config::mcp::McpConfig,
     session::SessionPersistence,
     subagent::RunStatus,
-    tools::mcp::config::McpConfig,
 };
 
 /// The session a child runs in.

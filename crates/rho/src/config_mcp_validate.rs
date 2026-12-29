@@ -247,7 +247,7 @@ pub(crate) fn validate_secret_header_names(
     Ok(())
 }
 
-/// A stored secret's name ([`super::secrets`]): what config lists in
+/// A stored secret's name: what config lists in
 /// `env_from_secret` or `headers_from_secret`, and `rho mcp secret` takes.
 /// It is also the child variable or header the value is sent as.
 pub(crate) fn validate_secret_name(name: &str) -> anyhow::Result<()> {
@@ -293,5 +293,5 @@ fn validate_header_names<'a>(names: impl IntoIterator<Item = &'a String>) -> any
 }
 
 #[cfg(all(test, windows))]
-#[path = "validate_tests.rs"]
+#[path = "config_mcp_validate_tests.rs"]
 mod tests;

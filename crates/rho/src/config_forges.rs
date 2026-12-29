@@ -100,8 +100,12 @@ impl AdapterConfig {
         let program = words
             .next()
             .ok_or("`command` names no program; give it as the first of the list")?;
-        crate::tools::mcp::validate_stdio_environment(&BTreeMap::new(), &env_from_env, &[])
-            .map_err(|error| error.to_string())?;
+        crate::config::mcp::validate::validate_stdio_environment(
+            &BTreeMap::new(),
+            &env_from_env,
+            &[],
+        )
+        .map_err(|error| error.to_string())?;
         Ok(Self {
             program: ForgeProgram::try_from(program)?,
             args: words.collect(),
