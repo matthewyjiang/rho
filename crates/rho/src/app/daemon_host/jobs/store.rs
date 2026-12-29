@@ -9,9 +9,15 @@
 //! file that does not parse as a record named for its own id is logged and
 //! skipped: one bad file never hides the others or stops the daemon.
 
-#[cfg(test)]
-use std::sync::Mutex;
-use std::{fs, io, path::Path, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    time::Instant,
+};
+
+use tokio::sync::Notify;
 
 use super::{JobId, JobRecord};
 use crate::app::record_writer::RecordWriter;
@@ -22,6 +28,7 @@ use crate::app::record_writer::RecordWriter;
 #[derive(Clone)]
 pub(in crate::app::daemon_host) struct JobStore {
     pub(super) writer: RecordWriter,
+    followers: Arc<Mutex<HashMap<JobId, Weak<Notify>>>>,
     /// Told of each wait for a job's file.
     #[cfg(test)]
     pub(super) waits: Arc<Mutex<Option<OnWait>>>,
@@ -42,9 +49,37 @@ impl JobStore {
     pub(in crate::app::daemon_host) fn open(state_dir: &Path) -> io::Result<Self> {
         Ok(Self {
             writer: RecordWriter::open(state_dir.join("jobs"), "job-records")?,
+            followers: Arc::default(),
             #[cfg(test)]
             waits: Arc::default(),
         })
+    }
+
+    /// Woken by [`Self::tell`] for job `id` and each it started.
+    pub(super) fn follow(&self, id: &JobId) -> Arc<Notify> {
+        let mut followers = self.followers();
+        followers.retain(|_, follower| follower.strong_count() > 0);
+        let follower = followers.get(id).and_then(Weak::upgrade);
+        let follower = follower.unwrap_or_default();
+        followers.insert(id.clone(), Arc::downgrade(&follower));
+        follower
+    }
+
+    /// Wakes who follows `record`'s job or the one that started it. Every
+    /// change passes here, under the lock its follower then reads it under.
+    pub(super) fn tell(&self, record: &JobRecord) {
+        let followers = self.followers();
+        for id in std::iter::once(&record.id).chain(&record.parent) {
+            if let Some(follower) = followers.get(id).and_then(Weak::upgrade) {
+                follower.notify_waiters();
+            }
+        }
+    }
+
+    fn followers(&self) -> MutexGuard<'_, HashMap<JobId, Weak<Notify>>> {
+        self.followers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Has `record` written over its job's file.
