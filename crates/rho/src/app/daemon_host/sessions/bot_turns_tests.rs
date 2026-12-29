@@ -390,7 +390,7 @@ async fn news_of_a_pull_request_has_a_turn_that_may_post_nothing() {
     forge.set_open("acme/shop#12", &["lint"], &[]);
     let now = unix_ms();
     let inbox = sessions.pull_requests.inbox(id, &project);
-    let inbox = inbox.in_channel(channel.clone());
+    let inbox = inbox.restricted_to(channel.projects().await);
     let watched = inbox.watch("#12", now).await.unwrap();
     channel.watch(&ask, watched.pr).unwrap();
     channel.turn_began(Asker::At(ask));
