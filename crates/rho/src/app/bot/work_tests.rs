@@ -5,7 +5,7 @@ use rho_protocol::BotLevel;
 use rho_tools::SeenFiles;
 use serde_json::json;
 
-use crate::git::test_git::git;
+use crate::{git::test_git::git, tools::channel_shell::TOOL_NAME};
 
 use super::{
     super::{
@@ -82,16 +82,14 @@ async fn work_is_wanted_only_by_who_may_and_where_the_bot_reads() {
         .unwrap_err()
         .contains("can't start work"));
     assert!(!session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("start_work"));
     bots.turn_was(CHANNEL, TurnWas::Finished);
 
     let ask = fake.turn_on(&bots, fake.at(202, JOHN, CHANNEL), "session");
     session.turn_began(crate::app::bot::Asker::At(ask));
     assert!(session
-        .host_prompt(&SeenFiles::default())
-        .text
+        .turn_text(&SeenFiles::default(), TOOL_NAME)
         .contains("start_work"));
     let refused = [
         (elsewhere.path(), "x".to_owned(), "not in a folder allowed"),

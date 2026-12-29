@@ -25,12 +25,7 @@ use super::{
     shown::cleaned,
     work::LONGEST_TASK,
 };
-use crate::{
-    app::pull_requests::PrId,
-    paths::BotPlace,
-    prompt::{HostPrompt, HostPromptMode},
-    worktree::is_whole_project,
-};
+use crate::{app::pull_requests::PrId, paths::BotPlace, worktree::is_whole_project};
 
 /// The most messages of one turn.
 //
@@ -370,7 +365,7 @@ impl ChannelSession {
 
     /// What its turns are told of the channel, as it is now: nothing once it is
     /// gone, when the session can do nothing either.
-    pub(crate) fn host_prompt(&self, seen: &SeenFiles) -> HostPrompt {
+    pub(crate) fn turn_text(&self, seen: &SeenFiles, shell_name: &str) -> String {
         let Inner { bots, channel, .. } = &*self.0;
         // Both read files, so before the lock.
         let here = bots.folders(*channel).into_iter();
@@ -387,15 +382,11 @@ impl ChannelSession {
             let discord = state.record.discord()?;
             Ok((name, discord, discord.channels.get(channel)))
         });
-        let text = match place {
+        match place {
             Ok((name, discord, Some(channel))) => {
-                prompts::channel(name, discord, channel, &folders, &memory, may_start)
+                prompts::channel(name, discord, channel, &folders, &memory, may_start, shell_name)
             }
             _ => String::new(),
-        };
-        HostPrompt {
-            mode: HostPromptMode::Append,
-            text,
         }
     }
 

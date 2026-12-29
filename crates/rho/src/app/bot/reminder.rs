@@ -5,36 +5,6 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rho_protocol::display::{
-    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
-    NotificationSubject, NotificationTone, NotificationVisibility,
-};
-
-use crate::display_transcript::NotificationRow;
-
-/// What clients are told of a reminder, by whose subject they know it.
-pub(crate) fn card() -> NotificationRow {
-    let card = NotificationCard {
-        title: "Reminded about message_channel".to_owned(),
-        sender: "rho".to_owned(),
-        recipient: "bot".to_owned(),
-        delivery: NotificationDelivery::Queued,
-        tone: NotificationTone::Neutral,
-        preview: NotificationPreview::Truncated,
-        visibility: NotificationVisibility::Activity,
-        reference: None,
-        subtitle: None,
-        body: String::new(),
-        output: None,
-        details: Vec::new(),
-    };
-    NotificationRow::single(
-        card,
-        NotificationSubject::Reminder,
-        NotificationOutcome::Update,
-    )
-}
-
 /// How a turn that may owe an answer stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Reminder {

@@ -83,7 +83,6 @@ pub(crate) use modes::Modes;
 pub(crate) use owed::TurnWas;
 pub(crate) use record::{canonical_id, Ask};
 pub(crate) use registry::BotRegistry;
-pub(crate) use reminder::card as reminder_card;
 pub(crate) use removal::{Part, Removal};
 use rho_gateways::discord::ids::ChannelId;
 pub(crate) use service::{bot_sessions, is_saved_chat, saved_talk, Bots, Refused, SavedTalk};

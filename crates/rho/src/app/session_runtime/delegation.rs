@@ -42,17 +42,21 @@
 
 use std::time::Instant;
 
+use rho_protocol::display::{
+    NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
+    NotificationSubject, NotificationTone, NotificationVisibility,
+};
 use rho_sdk::{BoundaryInputRequest, InputBoundary, Session, UserInput};
 use tokio::sync::mpsc;
 
 use crate::{
     app::{
         background_delivery::{BackgroundDelivery, BackgroundSources, HeldNotices, Notices},
-        bot::{reminder_card, BotSession},
+        bot::BotSession,
         boundary_sources::BoundarySource,
         starter_report::StarterReport,
     },
-    display_transcript::{DisplayRow, DisplayTranscript},
+    display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
     session::SessionPersistence,
 };
 
@@ -355,6 +359,29 @@ impl OfferedDisplays {
         }
         None
     }
+}
+
+/// What clients are told of a reminder, by whose subject they know it.
+fn reminder_card() -> NotificationRow {
+    let card = NotificationCard {
+        title: "Reminded about message_channel".to_owned(),
+        sender: "rho".to_owned(),
+        recipient: "bot".to_owned(),
+        delivery: NotificationDelivery::Queued,
+        tone: NotificationTone::Neutral,
+        preview: NotificationPreview::Truncated,
+        visibility: NotificationVisibility::Activity,
+        reference: None,
+        subtitle: None,
+        body: String::new(),
+        output: None,
+        details: Vec::new(),
+    };
+    NotificationRow::single(
+        card,
+        NotificationSubject::Reminder,
+        NotificationOutcome::Update,
+    )
 }
 
 #[cfg(test)]
