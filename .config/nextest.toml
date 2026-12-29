@@ -8,3 +8,8 @@ threads-required = 2
 [[profile.ci-unix.overrides]]
 filter = 'binary(=daemon_cli)'
 threads-required = 1
+
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'test(=config_writer::replace::windows::tests::hooks_are_there_while_their_file_is_saved)'
+success-output = 'immediate'
