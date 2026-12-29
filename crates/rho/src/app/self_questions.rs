@@ -28,28 +28,13 @@ use rho_protocol::{
     },
     Resolution,
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, Notify};
 
 use super::peer_sessions::Receipt;
 use crate::display_transcript::NotificationRow;
+use crate::question_id::QuestionId;
 use crate::questionnaire::{answer_text, QuestionnaireResponse};
 use crate::tools::ui::escaped;
-
-/// Names one question a session asked of itself, across daemons.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct QuestionId(String);
-
-impl QuestionId {
-    pub(crate) fn generate() -> Self {
-        Self(uuid::Uuid::new_v4().to_string())
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
 
 /// A form a session asks: the `questionnaire` call's arguments, which open
 /// it again after a restart, the request they make, and what it asks in a

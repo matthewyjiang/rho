@@ -40,9 +40,10 @@ use super::{
 use crate::{
     app::{
         peer_sessions::{PassedUp, Receipt},
-        self_questions::{Answer, AnswerInbox, Asked, Form, QuestionId, SelfQuestions},
+        self_questions::{Answer, AnswerInbox, Asked, Form, SelfQuestions},
         session_runtime::{SessionRuntime, TurnControl},
     },
+    question_id::QuestionId,
     tools::questionnaire_tool::{answer_content, form, form_answers},
 };
 

@@ -26,7 +26,7 @@ use super::{
     shown::NAME_CHARS,
     work::MOST_OPEN_APPROVALS,
 };
-use crate::{app::self_questions::QuestionId, paths::BotRoot};
+use crate::{paths::BotRoot, question_id::QuestionId};
 
 pub(crate) use super::record::{bot_sessions, is_saved_chat, saved_talk, SavedTalk};
 
