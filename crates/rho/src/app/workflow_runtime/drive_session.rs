@@ -19,7 +19,7 @@ use super::{
         mark_attempt_uncertain, recover_completed_transitions, recover_state, replay_event_tail,
         ContinuedAttempt, ResumePlan,
     },
-    runner::{send_event, RecoveryDecision, WorkflowRunner},
+    runner::{send_event, RecoveryDecision, WorkflowObservation, WorkflowObserver, WorkflowRunner},
     CheckoutGate, CleanupCause, NodeExecutionRequest, NodeExecutionResult, NodeProgressReporter,
     RuntimeError, RuntimeEvent,
 };
@@ -113,15 +113,16 @@ impl<'a> DriveSession<'a> {
             &events,
         )?;
         if first_start {
-            if let Some(hooks) = &runner.hooks {
+            if let Some(observe) = &runner.observer {
                 journal.commit(WorkflowEvent::HookObserved {
                     event: "workflow_started".into(),
                     node: None,
                     attempt: None,
                 })?;
-                hooks.observe_workflow_started(
-                    &run_id.to_string(),
-                    &journal.run.manifest.program_digest.0,
+                observe(
+                    run_id,
+                    &journal.run.manifest.program_digest,
+                    WorkflowObservation::Started,
                 );
             }
         }
@@ -324,17 +325,19 @@ impl<'a> DriveSession<'a> {
     ) -> Result<(), RuntimeError> {
         let run_id = self.journal.run.manifest.run_id;
         self.attempt_started_at.insert(node.clone(), Instant::now());
-        if let Some(hooks) = &self.runner.hooks {
+        if let Some(observe) = &self.runner.observer {
             self.journal.commit(WorkflowEvent::HookObserved {
                 event: "workflow_node_started".into(),
                 node: Some(node.clone()),
                 attempt: Some(attempt),
             })?;
-            hooks.observe_workflow_node_started(
-                &run_id.to_string(),
-                &self.journal.run.manifest.program_digest.0,
-                &node.to_string(),
-                attempt.get(),
+            observe(
+                run_id,
+                &self.journal.run.manifest.program_digest,
+                WorkflowObservation::NodeStarted {
+                    node: &node,
+                    attempt,
+                },
             );
         }
         self.journal.notify(&self.events);
@@ -510,26 +513,28 @@ impl<'a> DriveSession<'a> {
             node: node.clone(),
             completion: Box::new(completion.clone()),
         })?;
-        if let Some(hooks) = &self.runner.hooks {
+        if let Some(observe) = &self.runner.observer {
             let artifacts = completion.artifacts.references();
             self.journal.commit(WorkflowEvent::HookObserved {
                 event: "workflow_node_finished".into(),
                 node: Some(node.clone()),
                 attempt: Some(attempt),
             })?;
-            hooks.observe_workflow_node_finished(crate::hooks::WorkflowNodeFinished {
-                workflow_run_id: &run_id.to_string(),
-                plan_digest: &self.journal.run.manifest.program_digest.0,
-                node_id: &node.to_string(),
-                attempt: attempt.get(),
-                outcome: &outcome,
-                duration: self
-                    .attempt_started_at
-                    .remove(&node)
-                    .map(|started| started.elapsed())
-                    .unwrap_or_default(),
-                artifacts: &artifacts,
-            });
+            observe(
+                run_id,
+                &self.journal.run.manifest.program_digest,
+                WorkflowObservation::NodeFinished {
+                    node: &node,
+                    attempt,
+                    outcome,
+                    duration: self
+                        .attempt_started_at
+                        .remove(&node)
+                        .map(|started| started.elapsed())
+                        .unwrap_or_default(),
+                    artifacts: &artifacts,
+                },
+            );
         }
         self.journal.notify(&self.events);
         send_event(&self.events, RuntimeEvent::NodeFinished { node, outcome });
@@ -561,7 +566,7 @@ impl<'a> DriveSession<'a> {
             lifecycle: RunLifecycle::Completed,
         })?;
         observe_workflow_completion(
-            &self.runner.hooks,
+            self.runner.observer.as_deref(),
             &mut self.journal,
             self.drive_started_at.elapsed(),
         )?;
@@ -571,11 +576,11 @@ impl<'a> DriveSession<'a> {
 }
 
 fn observe_workflow_completion(
-    hooks: &Option<Arc<crate::hooks::HookEngine>>,
+    observer: Option<&WorkflowObserver>,
     journal: &mut RunJournal,
     duration: std::time::Duration,
 ) -> Result<(), RuntimeError> {
-    let Some(hooks) = hooks else {
+    let Some(observe) = observer else {
         return Ok(());
     };
     let outcome = journal
@@ -584,33 +589,31 @@ fn observe_workflow_completion(
         .state
         .outcome()
         .ok_or_else(|| RuntimeError::Data("completed workflow has no outcome".into()))?;
-    let event = match outcome {
-        crate::workflow::WorkflowOutcome::Success => "workflow_completed",
-        crate::workflow::WorkflowOutcome::Cancellation => "workflow_cancelled",
-        crate::workflow::WorkflowOutcome::Failure
-        | crate::workflow::WorkflowOutcome::Denial
-        | crate::workflow::WorkflowOutcome::Blocked => "workflow_failed",
+    use crate::workflow::WorkflowOutcome;
+    let (event, observation) = match outcome {
+        WorkflowOutcome::Success => (
+            "workflow_completed",
+            WorkflowObservation::Completed { duration },
+        ),
+        WorkflowOutcome::Cancellation => (
+            "workflow_cancelled",
+            WorkflowObservation::Cancelled { duration },
+        ),
+        WorkflowOutcome::Failure | WorkflowOutcome::Denial | WorkflowOutcome::Blocked => (
+            "workflow_failed",
+            WorkflowObservation::Failed { outcome, duration },
+        ),
     };
     journal.commit(WorkflowEvent::HookObserved {
         event: event.into(),
         node: None,
         attempt: None,
     })?;
-    let run_id = journal.run.manifest.run_id.to_string();
-    let digest = &journal.run.manifest.program_digest.0;
-    match outcome {
-        crate::workflow::WorkflowOutcome::Success => {
-            hooks.observe_workflow_completed(&run_id, digest, duration, &[])
-        }
-        crate::workflow::WorkflowOutcome::Cancellation => {
-            hooks.observe_workflow_cancelled(&run_id, digest, duration, &[])
-        }
-        crate::workflow::WorkflowOutcome::Failure
-        | crate::workflow::WorkflowOutcome::Denial
-        | crate::workflow::WorkflowOutcome::Blocked => {
-            hooks.observe_workflow_failed(&run_id, digest, &outcome, duration, &[])
-        }
-    }
+    observe(
+        journal.run.manifest.run_id,
+        &journal.run.manifest.program_digest,
+        observation,
+    );
     Ok(())
 }
 
@@ -621,3 +624,7 @@ fn available_capacity(graph: &crate::workflow::FrozenWorkflow) -> SchedulerCapac
         commands: graph.scheduler.max_parallel_commands,
     }
 }
+
+#[cfg(test)]
+#[path = "observation_tests.rs"]
+mod observation_tests;
