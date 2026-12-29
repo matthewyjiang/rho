@@ -83,8 +83,8 @@
     },
     {
       "roots": ["crates/rho/src/app/workflow_runtime*"],
-      "sequences": [["workflow_cli"], ["WorkflowAgentExecutor"], ["WorkflowCommandExecutor"], ["CommandHostFactory"], ["agent_executor"], ["WorkflowCommandTool"], ["permission"], ["PermissionMode"], ["policy"], ["AppPolicy"]],
-      "reason": "the workflow driver dispatches through WorkflowNodeExecutor; the host supplies executors and enforces permission policy"
+      "sequences": [["rho_providers"], ["workflow_cli"], ["WorkflowAgentExecutor"], ["WorkflowCommandExecutor"], ["CommandHostFactory"], ["agent_executor"], ["WorkflowCommandTool"], ["permission"], ["PermissionMode"], ["policy"], ["AppPolicy"]],
+      "reason": "the workflow driver dispatches through WorkflowNodeExecutor; the host scopes providers, supplies executors and enforces permission policy"
     },
     {
       "roots": ["crates/rho/src/workflow", "crates/rho/src/app/workflow_runtime/runner.rs"],

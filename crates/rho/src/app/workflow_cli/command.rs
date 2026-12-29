@@ -32,14 +32,20 @@ pub(super) struct WorkflowCommandExecutor {
     /// starts: a run's own handle, fixed for the run (#1659).
     environment: SharedProcessEnvironment,
     hosts: Arc<dyn CommandHostFactory>,
+    custom_providers: Arc<[String]>,
 }
 
 impl WorkflowCommandExecutor {
     pub(super) fn new(
         environment: SharedProcessEnvironment,
         hosts: Arc<dyn CommandHostFactory>,
+        custom_providers: Arc<[String]>,
     ) -> Self {
-        Self { environment, hosts }
+        Self {
+            environment,
+            hosts,
+            custom_providers,
+        }
     }
 }
 
@@ -48,7 +54,12 @@ impl WorkflowNodeExecutor<CommandInvocation> for WorkflowCommandExecutor {
         &'a self,
         request: NodeExecutionRequest<CommandInvocation>,
     ) -> WorkflowExecutionFuture<'a> {
-        Box::pin(async move { self.execute_command(request).await })
+        Box::pin(
+            rho_providers::provider::scope_custom_openai_compatible_providers(
+                self.custom_providers.clone(),
+                self.execute_command(request),
+            ),
+        )
     }
 }
 
