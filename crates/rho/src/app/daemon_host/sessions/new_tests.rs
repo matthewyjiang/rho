@@ -150,7 +150,7 @@ async fn admission_refuses_a_starter_deleted_after_choice_resolution() {
 // Owner: daemon session admission, shared by both kinds of engine.
 #[tokio::test]
 async fn admission_rechecks_the_mode_before_registering_a_follower() {
-    use crate::caller_context::ModeCap;
+    use crate::grant_limits::ModeCap;
     use rho_other_agents::permission::PermissionMode::Supervised;
 
     let refused = Err(Some(wire::ErrorCode::SessionOpenFailed));

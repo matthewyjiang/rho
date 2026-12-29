@@ -22,7 +22,7 @@ use super::{
     there::PATIENCE,
 };
 use crate::{
-    caller_context::Workspaces,
+    grant_limits::Workspaces,
     paths::{canonicalize, is_plain_absolute, shown_folder},
 };
 use rho_other_agents::paths::home_dir;

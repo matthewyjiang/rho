@@ -5,7 +5,7 @@ use rho_gateways::discord::ids::AccountId;
 use serde::{Deserialize, Serialize};
 
 use super::record::{Channel, Discord};
-use crate::caller_context::ModeCap;
+use crate::grant_limits::ModeCap;
 use rho_other_agents::permission::PermissionMode;
 
 /// The mode the owner chose for work from a channel. Never Plan, in which none

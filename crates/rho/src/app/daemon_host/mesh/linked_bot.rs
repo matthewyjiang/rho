@@ -14,7 +14,7 @@ use crate::{
         bot::{Lent, NotLent},
         daemon_host::auth::off_workers,
     },
-    caller_context::Workspaces,
+    grant_limits::Workspaces,
     worktree::is_whole_project,
 };
 

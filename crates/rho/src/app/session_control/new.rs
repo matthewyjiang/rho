@@ -39,7 +39,8 @@ use crate::app::{
     pull_requests::unix_ms,
     session_options::OfferedModels,
 };
-use crate::caller_context::{ModeCap, Scope};
+use crate::caller_context::Scope;
+use crate::grant_limits::ModeCap;
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::permission::PermissionMode;
 

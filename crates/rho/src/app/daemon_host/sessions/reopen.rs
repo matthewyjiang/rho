@@ -46,7 +46,7 @@ use crate::{
         mesh::addressed::Addressed,
         session_runtime::kept_model,
     },
-    caller_context::ModeCap,
+    grant_limits::ModeCap,
     session::{
         InUseBy, SavedAgent, SavedRoot, Session as StoredSession, SessionEngine, SessionInUse,
         SessionOrigin,

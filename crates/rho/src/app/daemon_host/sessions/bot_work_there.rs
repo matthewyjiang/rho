@@ -42,7 +42,8 @@ use crate::{
         pull_requests::unix_ms,
         session_control::{look, Look, WaitResult},
     },
-    caller_context::{CallerContext, ModeCap, Scope},
+    caller_context::{CallerContext, Scope},
+    grant_limits::ModeCap,
 };
 use rho_other_agents::permission::PermissionMode;
 

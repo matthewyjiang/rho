@@ -9,7 +9,8 @@ use crate::{
         mesh::{addressed::Addressed, supervisor::LinkUnavailable},
         session_control::{ControlError, Grant, Holder, MachineReach},
     },
-    caller_context::{Access, Scope, Workspaces},
+    caller_context::{Access, Scope},
+    grant_limits::Workspaces,
 };
 
 // Covers: a session of another machine is shown qualified by that machine's

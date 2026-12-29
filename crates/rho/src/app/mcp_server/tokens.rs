@@ -22,7 +22,8 @@ use crate::{
         http_guard::{find_by_secret, new_secret, sha256_hex, validate_name},
         session_control::OutsideGrant,
     },
-    caller_context::{Access, Scope, Workspaces},
+    caller_context::{Access, Scope},
+    grant_limits::Workspaces,
 };
 
 /// The credential-store account that holds the token set.

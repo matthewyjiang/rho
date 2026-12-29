@@ -35,8 +35,9 @@ use crate::{
             unsaved_unattended_runtime_on, HangUntilCancel, QuestionSupport,
         },
     },
-    caller_context::{Access, CallerContext, Scope, Workspaces},
+    caller_context::{Access, CallerContext, Scope},
     config::Config,
+    grant_limits::Workspaces,
     session::{SessionOrigin, SessionProvenance},
     session_environment::SessionEnvironment,
 };

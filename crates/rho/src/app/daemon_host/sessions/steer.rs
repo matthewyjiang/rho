@@ -53,7 +53,7 @@ use crate::{
         session_events::{steer_to_wire, user_message_id},
         session_runtime::{stamp_origin, KeptSteer, SteerError},
     },
-    caller_context::ModeCap,
+    grant_limits::ModeCap,
 };
 use rho_other_agents::{agent_runtime::AgentRuntime, cli_runtime::CliPrompt};
 

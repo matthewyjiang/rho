@@ -1,6 +1,5 @@
-//! The JSON files the daemon keeps of its links' work in its state
-//! directory (`children`, `outbox`, `received`): each read whole, and
-//! rewritten whole, durably, so a crash leaves the old file or the new one.
+//! Durable JSON records for the bot, mesh and shared setup. Each file is
+//! read and replaced as a whole.
 
 use std::{fs, io, path::Path};
 

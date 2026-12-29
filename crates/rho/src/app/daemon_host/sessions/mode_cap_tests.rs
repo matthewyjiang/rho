@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use rho_protocol::PermissionMode as Wire;
 
 use super::{within_cap, Unoffered};
-use crate::caller_context::ModeCap;
+use crate::grant_limits::ModeCap;
 use rho_other_agents::permission::PermissionMode;
 
 /// A case's name, the mode the session opened in, the modes it offers, the

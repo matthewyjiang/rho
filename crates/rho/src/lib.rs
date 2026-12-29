@@ -36,6 +36,7 @@ mod error_causes;
 mod export;
 mod external_editor;
 mod frontmatter;
+mod grant_limits;
 mod herdr;
 mod history_message;
 mod hooks;

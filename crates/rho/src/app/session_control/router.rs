@@ -40,7 +40,7 @@ use crate::{
         reach::MeshReach,
         supervisor::{LinkUnavailable, PeerLink},
     },
-    caller_context::Workspaces,
+    grant_limits::Workspaces,
 };
 
 /// The longest session control waits for a linked machine to answer a

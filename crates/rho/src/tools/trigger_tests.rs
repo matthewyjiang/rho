@@ -8,7 +8,8 @@ use crate::{
         test_support::{triggers_in, triggers_under},
         Opened,
     },
-    caller_context::{Access, CallerContext, Scope, Workspaces},
+    caller_context::{Access, CallerContext, Scope},
+    grant_limits::Workspaces,
 };
 use rho_other_agents::{ambient::Ambient, permission::PermissionMode};
 

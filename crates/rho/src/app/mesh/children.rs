@@ -32,7 +32,7 @@ use tokio::sync::watch;
 
 #[path = "children_follow.rs"]
 mod follow;
-use super::state_file;
+use crate::app::state_file;
 pub(super) use follow::follow;
 
 use crate::app::pull_requests::unix_ms;

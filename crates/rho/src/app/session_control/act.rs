@@ -18,7 +18,8 @@ use serde_json::{Map, Value};
 
 use super::{shared, Action, Caller, ControlError, Grant, Holder, Limits, MachineReach};
 use crate::{
-    caller_context::{Access, CallerContext, Scope, Workspaces},
+    caller_context::{Access, CallerContext, Scope},
+    grant_limits::Workspaces,
     workspace::{HooksSaid, ProjectTrust, TRUST_PROJECT_HOOKS_ENV},
 };
 

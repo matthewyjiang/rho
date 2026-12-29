@@ -66,7 +66,8 @@ use crate::{
         },
         mesh::addressed::Addressed,
     },
-    caller_context::{CallerContext, ModeCap, Workspaces},
+    caller_context::CallerContext,
+    grant_limits::{ModeCap, Workspaces},
 };
 use rho_other_agents::permission::PermissionMode;
 

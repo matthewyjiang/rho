@@ -18,10 +18,11 @@ use crate::{
             watch, DaemonControl, HttpOptions, Settings,
         },
     },
-    caller_context::{Access, CallerContext, Workspaces},
+    caller_context::{Access, CallerContext},
     cli::{Cli, McpServeArgs, McpTokenCommand, McpTokenScope},
     credential_store::UntrackedCredentialStore,
     daemon::Executable,
+    grant_limits::Workspaces,
 };
 
 pub(in crate::app) async fn serve(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> {

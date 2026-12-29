@@ -33,8 +33,9 @@ use crate::{
         session_runtime::HangUntilCancel,
         triggers::By,
     },
-    caller_context::{CallerContext, ModeCap, Workspaces},
+    caller_context::CallerContext,
     git::test_git::git,
+    grant_limits::{ModeCap, Workspaces},
     session::Session as StoredSession,
     tools::process::{KeepWarm, ProcessRole},
 };

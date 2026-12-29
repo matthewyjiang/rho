@@ -24,7 +24,10 @@ use anyhow::Context;
 use rho_protocol::ClientEnvironment;
 use serde::{Deserialize, Serialize};
 
-use rho_other_agents::{client_variables, permission::PermissionMode};
+use crate::grant_limits::{ModeCap, Workspaces};
+use rho_other_agents::client_variables;
+#[cfg(test)]
+use rho_other_agents::permission::PermissionMode;
 
 /// The variable that carries a session's nesting depth to the processes it
 /// starts. A session a person starts has none, depth 0.
@@ -87,44 +90,7 @@ impl Access {
     }
 }
 
-/// The workspaces a grant reaches.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Workspaces {
-    Any,
-    /// These directories and everything under them, as canonical paths,
-    /// or, for a linked machine's, as named for it (`rho mcp token rotate
-    /// --machine NAME:PATH`), which that machine holds its resolved
-    /// workspaces to.
-    Only(Vec<PathBuf>),
-}
-
 impl Workspaces {
-    /// Whether `workspace`, a canonical path, is one the grant reaches,
-    /// however each is written: a Windows root and workspace, here or on a
-    /// linked machine, may differ by the verbatim prefix or by separators.
-    pub(crate) fn allows(&self, workspace: &std::path::Path) -> bool {
-        match self {
-            Self::Any => true,
-            Self::Only(allowed) => allowed
-                .iter()
-                .any(|root| crate::paths::is_within(workspace, root)),
-        }
-    }
-
-    /// The workspaces either reaches.
-    pub(crate) fn union(&self, other: &Self) -> Self {
-        match (self, other) {
-            (Self::Any, _) | (_, Self::Any) => Self::Any,
-            (Self::Only(left), Self::Only(right)) => {
-                let mut either: Vec<PathBuf> = left.iter().chain(right).cloned().collect();
-                either.sort();
-                either.dedup();
-                Self::Only(either)
-            }
-        }
-    }
-
     /// The workspaces both reach: of two nested roots, the deeper one.
     fn intersect(&self, other: &Self) -> Self {
         match (self, other) {
@@ -169,53 +135,6 @@ pub(crate) struct Scope {
     /// carried down the line it started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_mode: Option<ModeCap>,
-}
-
-/// The most permissive permission mode a scope lets the sessions it starts
-/// or prompts run in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub(crate) struct ModeCap(pub(crate) PermissionMode);
-
-impl ModeCap {
-    /// What stands in for a mode nobody knows.
-    pub(crate) const STRICTEST: Self = Self(PermissionMode::Plan);
-
-    /// Whether a session in `mode` runs within the cap.
-    pub(crate) fn allows(self, mode: PermissionMode) -> bool {
-        mode.restrictiveness_rank() <= self.0.restrictiveness_rank()
-    }
-
-    /// The cap a wire grant names, `mode`: one this rho does not know is
-    /// read as the most restrictive, never as no cap.
-    pub(crate) fn from_wire(mode: rho_protocol::PermissionMode) -> Self {
-        PermissionMode::try_from(mode).map_or(Self::STRICTEST, Self)
-    }
-
-    /// The more restrictive of two caps.
-    pub(crate) fn lower(self, other: Self) -> Self {
-        if other.0.restrictiveness_rank() < self.0.restrictiveness_rank() {
-            other
-        } else {
-            self
-        }
-    }
-}
-
-impl TryFrom<String> for ModeCap {
-    type Error = String;
-
-    fn try_from(mode: String) -> Result<Self, String> {
-        mode.parse()
-            .map(Self)
-            .map_err(|_| format!("{mode:?} is not a permission mode"))
-    }
-}
-
-impl From<ModeCap> for String {
-    fn from(cap: ModeCap) -> Self {
-        cap.0.as_str().to_owned()
-    }
 }
 
 impl Scope {

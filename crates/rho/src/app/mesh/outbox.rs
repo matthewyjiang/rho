@@ -57,9 +57,9 @@ use tokio::sync::Notify;
 
 use super::{
     peer_command::{OnceUnlinked, PeerCommand, COMMAND_TIMEOUT},
-    state_file,
     store::LinkId,
 };
+use crate::app::state_file;
 
 /// The file's name in the daemon's state directory.
 const FILE: &str = "mesh-outbox.json";

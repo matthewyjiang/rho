@@ -65,7 +65,8 @@ use super::{
 };
 use crate::{
     app::{mesh::addressed::Addressed, session_options, session_runtime::CurrentModel},
-    caller_context::{CallerContext, ModeCap},
+    caller_context::CallerContext,
+    grant_limits::ModeCap,
     workspace::{ProjectTrust, ProjectTrusts},
     worktree::Allowed,
 };

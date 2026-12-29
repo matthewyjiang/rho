@@ -48,7 +48,8 @@ use crate::{
         mesh::addressed,
         session_control::{wait_arguments, Action, Caller, ControlError, WaitResult},
     },
-    caller_context::{CallerContext, Scope, Workspaces},
+    caller_context::{CallerContext, Scope},
+    grant_limits::Workspaces,
 };
 
 mod client;

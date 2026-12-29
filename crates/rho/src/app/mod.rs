@@ -96,6 +96,7 @@ mod session_runtime;
 mod sessions_cli;
 mod shutdown_signal;
 pub(crate) mod starter_report;
+mod state_file;
 pub(crate) mod streamed_reply;
 pub(crate) mod subagent_host_input;
 pub(crate) mod subagent_manager;

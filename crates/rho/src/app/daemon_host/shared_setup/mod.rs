@@ -38,7 +38,7 @@ use super::{
     auth,
     settings::{ConfigStore, SnapshotError as ReadError, WriteOutcome},
 };
-use crate::app::mesh::state_file;
+use crate::app::state_file;
 pub(in crate::app) use incoming::{Came, Offer};
 use registry::{Before, Lines, Snapshot};
 use restore::planned_restore;

@@ -41,7 +41,8 @@ use crate::{
         session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
         starter_report::{ReportKind, StarterReport},
     },
-    caller_context::{CallerContext, Workspaces},
+    caller_context::CallerContext,
+    grant_limits::Workspaces,
 };
 
 /// What every prompt of these tests asks.

@@ -30,7 +30,8 @@ use crate::{
         pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
-    caller_context::{Access, Scope, Workspaces},
+    caller_context::{Access, Scope},
+    grant_limits::Workspaces,
     session::{SavedAgent, Session, SessionOrigin, SessionProvenance},
     workspace::{HooksSaid, ProjectTrust},
 };

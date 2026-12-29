@@ -14,7 +14,8 @@ use super::{
 };
 use crate::{
     app::{bot::Modes, mesh::addressed::Addressed},
-    caller_context::{Access, CallerContext, ModeCap, Scope, Workspaces},
+    caller_context::{Access, CallerContext, Scope},
+    grant_limits::{ModeCap, Workspaces},
 };
 use rho_other_agents::permission::PermissionMode;
 

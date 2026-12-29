@@ -4,7 +4,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::{
-    caller_context::{Access, Scope, Workspaces},
+    caller_context::{Access, Scope},
+    grant_limits::Workspaces,
     hooks::{Presence, Watch},
 };
 

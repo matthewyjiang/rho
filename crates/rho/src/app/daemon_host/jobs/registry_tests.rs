@@ -570,7 +570,8 @@ fn pruned_worktrees_are_those_a_reopen_adds_back() {
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_turns_grant_is_kept_on_its_jobs_record_across_daemons() {
-    use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+    use crate::caller_context::{Access, CallerContext, Scope};
+    use crate::grant_limits::Workspaces;
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let job = JobRecord::new_session(
@@ -642,7 +643,8 @@ fn a_sessions_next_input_id_is_kept_on_its_jobs_record_across_daemons() {
 // Owner: daemon job registry, session grants.
 #[test]
 fn a_jobs_grant_never_exceeds_its_limit() {
-    use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+    use crate::caller_context::{Access, CallerContext, Scope};
+    use crate::grant_limits::Workspaces;
     let only = |root: &str| Workspaces::Only(vec![PathBuf::from(root)]);
     let limit = CallerContext {
         depth: 2,
@@ -734,7 +736,8 @@ fn a_jobs_grant_never_exceeds_its_limit() {
 // Owner: daemon job registry, session grants and starters.
 #[test]
 fn a_run_runs_under_the_session_whose_turn_runs_it() {
-    use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+    use crate::caller_context::{Access, CallerContext, Scope};
+    use crate::grant_limits::Workspaces;
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let limited = CallerContext {
@@ -819,7 +822,8 @@ fn a_run_runs_under_the_session_whose_turn_runs_it() {
 #[test]
 fn only_the_starting_session_may_answer_with_write_access() {
     use super::AnswerRefused::{NoGrant, NotStarter, ReadOnly};
-    use crate::caller_context::{Access, CallerContext, Scope, Workspaces};
+    use crate::caller_context::{Access, CallerContext, Scope};
+    use crate::grant_limits::Workspaces;
     let home = TempDir::new().unwrap();
     let registry = JobRegistry::open(JobStore::open(home.path()).unwrap());
     let grant = |access| CallerContext {

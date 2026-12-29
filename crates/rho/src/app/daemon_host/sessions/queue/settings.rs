@@ -20,7 +20,7 @@ use crate::{
         },
         session_runtime::SessionRuntime,
     },
-    caller_context::ModeCap,
+    grant_limits::ModeCap,
 };
 use rho_other_agents::permission::PermissionMode;
 

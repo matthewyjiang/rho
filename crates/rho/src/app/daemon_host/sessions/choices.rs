@@ -22,7 +22,7 @@ use crate::{
         daemon_host::wire::session_to_wire,
         session_runtime::{ChildChoice, ChoiceEditor, ChoiceWrite, StartedMode, StartedSessions},
     },
-    caller_context::ModeCap,
+    grant_limits::ModeCap,
     session::{child_choice::SavedChoice, Session as StoredSession},
 };
 use rho_other_agents::permission::PermissionMode;

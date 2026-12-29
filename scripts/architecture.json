@@ -226,6 +226,18 @@
       "reason": "application code also runs without a terminal; only the files that open the TUI may name it"
     },
     {
+      "roots": ["crates/rho/src/app"],
+      "sequences": [["mesh", "::", "state_file"], ["mesh", "::", "{", "state_file"]],
+      "production_only": true,
+      "reason": "the bot, mesh and shared setup use app::state_file directly"
+    },
+    {
+      "roots": ["crates/rho/src/app/bot"],
+      "sequences": [["caller_context"]],
+      "production_only": true,
+      "reason": "the bot shares grant_limits without depending on session caller context"
+    },
+    {
       "roots": ["crates/rho/src/app/bot"],
       "sequences": [["daemon", "::"], ["::", "daemon"], ["daemon", "as"]],
       "reason": "the bot reads saved state offline; use crate::paths::daemon_state_dir without importing the daemon"

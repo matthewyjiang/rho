@@ -10,7 +10,7 @@ use rho_protocol::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::caller_context::ModeCap;
+use crate::grant_limits::ModeCap;
 
 use super::{
     due::{Look, Since},
