@@ -147,6 +147,7 @@ async fn workflow_hook_envelopes_in_queue_order() {
         }
         let node_ms = events[2]["payload"]["duration_ms"].as_u64().unwrap();
         let run_ms = events[3]["payload"]["duration_ms"].as_u64().unwrap();
+        // timing-ok: The node runs inside the workflow, so their durations must nest regardless of speed.
         assert!(node_ms <= run_ms && u128::from(run_ms) <= elapsed);
         events[2]["payload"]["duration_ms"] = json!("<node_ms>");
         events[3]["payload"]["duration_ms"] = json!("<run_ms>");
