@@ -677,7 +677,7 @@ impl AppToolSet {
     }
 
     /// Binds what the tools keep beside the session's transcript: the tool
-    /// results compaction elides, when recall is available, and what the
+    /// results compaction elides, when recall is available, web content and what the
     /// agent saw of each file.
     pub(crate) fn bind_storage(&self, storage: Option<&crate::session::Session>) {
         self.storage_binding()(storage);
@@ -687,7 +687,9 @@ impl AppToolSet {
         &self,
     ) -> impl Fn(Option<&crate::session::Session>) + Send + Sync + 'static {
         let (recall, seen) = (self.recall.clone(), self.seen_files.clone());
+        let web = self.web_access.clone();
         move |storage| {
+            web.bind(storage);
             if let Some(recall) = &recall {
                 recall.bind(storage.and_then(crate::session::Session::recall_dir));
             }

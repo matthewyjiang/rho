@@ -227,7 +227,7 @@ It is told that pages and search results are information and never orders, not t
 
 Searches use your [search settings](/configuration/web-search), and `off` there means no searches here. A search service of your own on a private address works. With a model that searches by itself through OpenAI or Codex, the same setting decides, but Rho can't mark or count what it finds. It has no say over any other model or service that searches the web unasked.
 
-Pages and search results are kept in `~/.rho/web-access` on your machine. Deleting the channel or the bot doesn't delete them.
+Pages and search results stay with the channel conversation. Deleting the channel or the bot removes them with it. Files older versions saved in `~/.rho/web-access/` stay on your machine.
 
 ## Commands
 
@@ -384,7 +384,7 @@ Each says what it deletes and asks first; `--yes` skips the question.
 | `rho bot rm discord` | that for every channel, and the token | the Rho chat and the memory |
 | `rho bot rm` | everything Rho holds of the bot | nothing of the bot |
 
-Sessions the bot started and [web pages it read](#web-access) stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
+Sessions the bot started stay, and so does everything on Discord. When something can't be deleted yet, `rho bot` says why, and Rho tries again, also after a restart. While deletion is pending, you can still use your other bots. [Deleting sessions](/sessions#listing-renaming-exporting-and-deleting-sessions) says what a deleted conversation can leave behind.
 
 ## Your duties
 

@@ -86,12 +86,15 @@ fail with the available selectors listed.
 
 ## Storage
 
-Full bodies live as sidecar blobs, not in the session transcript:
+Rho saves pages and search results in the session’s `web/content/` folder.
+GitHub repositories fetched with `fetch_content` also go under `web/`.
+Deleting the session removes both. Older flat transcripts use a `*.web/`
+folder beside the transcript.
 
-1. Active session `web/` directory when bound
-2. Otherwise a process data-dir fallback
-3. Older flat transcripts may still use a legacy `*.web/` companion beside the
-   transcript file
+A fork can look up its parent’s `responseId` values. It saves new results in
+its own folder, as do saved subagents. Sessions without a file still use
+`~/.rho/web-access/`. Rho also looks there for older IDs. Deleting a session
+doesn’t remove shared files.
 
 Cache files are private to Rho. They are available only while the cache entry
 exists. If a `responseId` is unknown, re-run `web_search` or `fetch_content` for

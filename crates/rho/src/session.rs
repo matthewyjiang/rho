@@ -827,7 +827,7 @@ impl Session {
     pub(crate) fn create_in_root_from(
         session_root: &Path,
         cwd: &Path,
-        origin: SessionOrigin,
+        origin: impl Into<SessionProvenance>,
     ) -> anyhow::Result<Self> {
         Self::create_with_id_in_root(
             session_root,
@@ -960,6 +960,20 @@ impl Session {
     /// Delegated run artifact directory owned by this folder-layout session.
     pub(crate) fn subagents_dir(&self) -> Option<PathBuf> {
         persistence::SessionUnit::from_path(&self.path)?.subagents_dir()
+    }
+
+    pub(crate) fn web_dir(&self) -> Option<PathBuf> {
+        Some(persistence::SessionUnit::from_path(&self.path)?.web_dir())
+    }
+
+    pub(crate) fn fork_source_web_dir(&self) -> anyhow::Result<Option<PathBuf>> {
+        let Some(parent) = self.forked_from()? else {
+            return Ok(None);
+        };
+        Ok(SessionStore::new(&self.session_root, &parent.cwd)
+            .resolve_exact_local(&parent.id)?
+            .and_then(|source| persistence::SessionUnit::from_path(&source.path))
+            .map(|unit| unit.web_dir()))
     }
 
     /// Elided tool-result originals owned by this folder-layout session.

@@ -212,3 +212,36 @@ fn stored_body(content: &str) -> StoredContent {
         }],
     }
 }
+
+// Covers: a new response belongs only to its session, even after a cache hit,
+// while a response saved before session binding stays readable.
+// Owner: web storage
+#[test]
+fn session_responses_are_private_but_shared_ids_still_work() {
+    use crate::session::{Session, SessionOrigin, SessionProvenance, SessionTarget};
+
+    let root = tempfile::tempdir().unwrap();
+    let session = || Session::create_in_root(root.path(), root.path()).unwrap();
+    let (first, second) = (session(), session());
+    let store = WebAccessStore::with_root(root.path().join("shared"));
+    let (old, new) = (new_response_id(), new_response_id());
+    store.store(old.clone(), stored_body("old")).unwrap();
+    store.bind(Some(&first));
+    store.store(new.clone(), stored_body("new")).unwrap();
+    store.bind(Some(&second));
+    assert!(store.load(&new).is_err());
+    assert_eq!(*store.load(&old).unwrap(), stored_body("old"));
+
+    let provenance = SessionProvenance {
+        origin: SessionOrigin::Fork,
+        parent: Some(SessionTarget::new(first.id(), first.cwd())),
+        started_by: None,
+    };
+    let fork = Session::create_in_root_from(root.path(), root.path(), provenance).unwrap();
+    store.bind(Some(&fork));
+    assert_eq!(*store.load(&new).unwrap(), stored_body("new"));
+    let private = new_response_id();
+    store.store(private.clone(), stored_body("fork")).unwrap();
+    store.bind(Some(&first));
+    assert!(store.load(&private).is_err());
+}

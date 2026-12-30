@@ -46,6 +46,7 @@ pub struct WebAccessStore {
 #[derive(Debug, Default)]
 struct WebAccessStoreState {
     session_root: Option<PathBuf>,
+    fork_source: Option<PathBuf>,
     /// Identity, not a wrapping counter: in-flight I/O keeps its old binding alive.
     binding: Arc<()>,
     memory: MemoryCache,
@@ -54,14 +55,18 @@ struct WebAccessStoreState {
 }
 
 impl WebAccessStoreState {
-    fn root(&self) -> PathBuf {
+    fn shared_root(&self) -> PathBuf {
         #[cfg(test)]
         if let Some(path) = self.override_root.clone() {
             return path;
         }
+        default_web_access_cache_root()
+    }
+
+    fn root(&self) -> PathBuf {
         self.session_root
             .clone()
-            .unwrap_or_else(default_web_access_cache_root)
+            .unwrap_or_else(|| self.shared_root())
     }
 }
 
@@ -196,13 +201,24 @@ impl WebAccessStore {
         Self::default()
     }
 
+    pub(crate) fn bind(&self, session: Option<&crate::session::Session>) {
+        let session_root = session.and_then(crate::session::Session::web_dir);
+        let fork_source = session.and_then(|session| {
+            session.fork_source_web_dir().unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not locate the fork's inherited web content");
+                None
+            })
+        });
+        let mut state = self.state.lock().expect("web access store lock poisoned");
+        if state.session_root != session_root || state.fork_source != fork_source {
+            state.session_root = session_root;
+            state.fork_source = fork_source;
+            state.binding = Arc::new(());
+            state.memory = MemoryCache::default();
+        }
+    }
+
     /// Durable sidecar root for web-access blobs and GitHub clones.
-    ///
-    /// Preference order:
-    /// 1. test override
-    /// 2. bound session `web/` directory
-    /// 3. process data-dir fallback
-    /// 4. temp dir when no Rho home is available
     pub fn root(&self) -> PathBuf {
         self.state
             .lock()
@@ -235,23 +251,20 @@ impl WebAccessStore {
 
     /// Shares immutable bodies so selecting one item never copies its siblings.
     pub(super) fn load(&self, response_id: &str) -> Result<Arc<StoredContent>, ToolError> {
-        self.load_with_reader(response_id, read_at)
-    }
-
-    fn load_with_reader(
-        &self,
-        response_id: &str,
-        read: impl FnOnce(&Path, &str) -> Result<StoredContent, ToolError>,
-    ) -> Result<Arc<StoredContent>, ToolError> {
         validate_response_id(response_id)?;
-        let (root, binding) = {
+        let (roots, binding) = {
             let mut state = self.state.lock().expect("web access store lock poisoned");
             if let Some(content) = state.memory.get(response_id) {
                 return Ok(content);
             }
-            (state.root(), Arc::clone(&state.binding))
+            let roots = [
+                state.session_root.clone(),
+                state.fork_source.clone(),
+                Some(state.shared_root()),
+            ];
+            (roots, Arc::clone(&state.binding))
         };
-        let content = Arc::new(read(&root, response_id)?);
+        let content = Arc::new(read_at(roots.into_iter().flatten(), response_id)?);
         self.cache_if_current(&binding, response_id.to_owned(), Arc::clone(&content));
         Ok(content)
     }
@@ -347,7 +360,6 @@ pub(super) fn available_selectors(stored: &StoredContent) -> String {
 }
 
 fn default_web_access_cache_root() -> PathBuf {
-    // Used only when no session is bound (tests, pre-session tool calls, automation).
     rho_other_agents::paths::rho_dir()
         .map(|dir| dir.join("web-access"))
         .unwrap_or_else(|_| std::env::temp_dir().join("rho-web-access"))
@@ -373,19 +385,24 @@ fn write_at(root: &Path, response_id: &str, content: &StoredContent) -> Result<(
     write_private_file(&path, serialized.as_bytes())
 }
 
-fn read_at(root: &Path, response_id: &str) -> Result<StoredContent, ToolError> {
-    let path = stored_content_path(root, response_id)?;
-    match fs::read_to_string(&path) {
-        Ok(content) => parse_stored_content(&content),
-        // Only a missing blob means the id may still live in the legacy location.
-        // Other failures describe a real problem with the current blob and are
-        // reported instead of being reduced to "unknown responseId".
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => read_legacy_temp(response_id),
-        Err(error) => Err(ToolError::Message(format!(
-            "failed to read stored web content {}: {error}",
-            path.display()
-        ))),
+fn read_at(
+    roots: impl Iterator<Item = PathBuf>,
+    response_id: &str,
+) -> Result<StoredContent, ToolError> {
+    for root in roots {
+        let path = stored_content_path(&root, response_id)?;
+        match fs::read_to_string(&path) {
+            Ok(content) => return parse_stored_content(&content),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(ToolError::Message(format!(
+                    "failed to read stored web content {}: {error}",
+                    path.display()
+                )))
+            }
+        }
     }
+    read_legacy_temp(response_id)
 }
 
 fn read_legacy_temp(response_id: &str) -> Result<StoredContent, ToolError> {

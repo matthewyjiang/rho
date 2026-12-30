@@ -275,6 +275,7 @@ impl ToolsSetup<'_> {
             // holds a turn open on a person.
             set.bind_self_questions(report.questions().clone());
         }
+        set.bind_storage(Some(file));
         set.bind_session_search(id.as_str());
         // Only a session the daemon wakes hears of the turns it starts in
         // other sessions, as a Rho session (see `peer_wake`).

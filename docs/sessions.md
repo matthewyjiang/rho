@@ -31,7 +31,7 @@ New sessions use one folder per session:
 ```text
 ~/.rho/sessions/<workspace-key>/<created-at>_<session-id>/
   session.jsonl    # append-only transcript
-  web/             # web-access sidecar blobs for this session
+  web/             # pages, search results and GitHub clones
   subagents/       # delegated run artifacts owned by this session
   recall/          # originals of tool results elided by compaction
   seen-files.jsonl # which version of each file the agent last saw
@@ -45,7 +45,9 @@ Rho still opens legacy flat transcripts directly:
 ~/.rho/sessions/<workspace-key>/<created-at>_<session-id>.jsonl
 ```
 
-For those legacy files, web-access blobs use a sibling companion directory named `<created-at>_<session-id>.web/` when needed. Session discovery accepts either the folder transcript path or the legacy `.jsonl` file path.
+For those legacy files, web tools use a sibling companion directory named `<created-at>_<session-id>.web/` when needed. Session discovery accepts either the folder transcript path or the legacy `.jsonl` file path.
+
+Deleting a session removes its `web/` folder. It leaves [web content](/tools-workspace/web-access#storage) that older versions saved in `~/.rho/web-access/` in place, so earlier `responseId` values still work.
 
 `~/.rho/sessions/index.sqlite3` is the session catalog behind listing, resume-by-id, and titles. It is an owner-only SQLite cache in WAL mode, so `index.sqlite3-wal` and `index.sqlite3-shm` appear beside it while Rho runs. Rho compares the catalog rows with the size and modification time of each transcript, so rows that lose their latest writes (for example, after a power loss) repair themselves. `rho sessions list`, `rho --resume`, `rho -c` and deletes do this first. The daemon's lists and searches do not wait for it: Rho UI's, and the lists `/resume`, `/sessions` and `Ctrl+T` open. The daemon compares them when it starts and then behind its lists and searches, at most once a minute, and less often on a slow disk, where it can take over an hour. Until then such a list or search can miss a session, or show an older state of it. Session titles live only in the catalog and are written durably, and so do the [marks](/protocol#session-marks) daemon clients such as Rho UI set on sessions (done, snoozed, pinned). To rebuild the catalog, stop every Rho process, then delete `index.sqlite3`, `index.sqlite3-wal`, and `index.sqlite3-shm` together; this drops titles and marks. Copy or move the three files together too, never `index.sqlite3` alone. If `index.sqlite3` is a symlink, SQLite keeps the `-wal` and `-shm` files beside its target instead. Like Rho's other SQLite stores, WAL requires `~/.rho` on a local filesystem, not a network home directory shared by several machines.
 
