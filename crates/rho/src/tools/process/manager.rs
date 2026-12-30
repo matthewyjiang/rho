@@ -348,6 +348,7 @@ impl ProcessManager {
             let mut record = record.lock().unwrap();
             if saved(&record) && !record.told {
                 record.told = true;
+                record.notify.notify_waiters();
                 any = true;
             }
         }

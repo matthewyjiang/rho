@@ -391,12 +391,8 @@ impl Client {
     ) -> io::Result<Option<UnixStream>> {
         match result {
             Ok(Some((stream, view))) => {
-                if self.apply(view) {
-                    Ok(Some(stream))
-                } else {
-                    let _ = stream.try_write(&[ACK]);
-                    Ok(None)
-                }
+                self.apply(view);
+                Ok(Some(stream))
             }
             Ok(None) => Ok(None),
             Err(error) => {
@@ -411,7 +407,7 @@ impl Client {
         if let Some(intent) = self.intent {
             write.write_u8(intent).await?;
         }
-        loop {
+        while self.record.lock().unwrap().state.is_live() {
             let next = frame(&mut read, &self.id);
             tokio::pin!(next);
             let view = loop {
@@ -426,14 +422,29 @@ impl Client {
                     }
                 }
             };
-            if !self.apply(view) {
-                let _ = write.write_u8(ACK).await;
-                return Ok(());
-            }
+            self.apply(view);
+        }
+        self.settled().await;
+        let _ = write.write_u8(ACK).await;
+        Ok(())
+    }
+
+    /// Resolves once nobody needs the helper's copy of the result: the saved
+    /// conversation has it, or the session's shutdown ended the command.
+    async fn settled(&self) {
+        loop {
+            let changed = {
+                let record = self.record.lock().unwrap();
+                if record.told || (self.intent.is_some() && !record.stop_asked) {
+                    return;
+                }
+                record.notify.clone().notified_owned()
+            };
+            changed.await;
         }
     }
 
-    fn apply(&self, view: Snapshot) -> bool {
+    fn apply(&self, view: Snapshot) {
         let live = view.state.is_live();
         if !live {
             if let Ok(Receipt { end: Some(end), .. }) = self.receipt() {
@@ -474,7 +485,6 @@ impl Client {
         if !live {
             self.exited.notify_waiters();
         }
-        live
     }
 
     fn apply_end(&self, end: &super::End) {
