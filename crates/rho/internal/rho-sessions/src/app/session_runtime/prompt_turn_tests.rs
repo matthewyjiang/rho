@@ -229,6 +229,7 @@ async fn the_plan_handoff_follows_the_decision_and_the_turn() {
         let input = UserInput::text("plan it");
         let turn = Turn {
             origin: None,
+            about: None,
             display: input.clone(),
             model: input,
             calls: Vec::new(),

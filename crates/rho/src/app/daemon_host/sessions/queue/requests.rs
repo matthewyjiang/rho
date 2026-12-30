@@ -124,6 +124,15 @@ impl Sessions {
         {
             session.require(SessionCapability::Attachments)?;
         }
+        if message.about.is_some()
+            && (message.owner != super::Owner::Person
+                || !matches!(session.bot, Some(rho_bot::BotSession::Chat(_))))
+        {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "You can only reply or react in a bot's private chat.",
+            ));
+        }
         session.check_bot_place()?;
         // Before anything of the session changes: its job, its feed, and
         // the clients attached to it stay as they were. The bot's trusts no
@@ -298,6 +307,9 @@ impl LoadedSession {
     /// finds it: after any context, and in either case. A `$skill` it
     /// mentions is part of a message like any other.
     fn lists_command(&self, message: &Message) -> bool {
+        if message.about.is_some() {
+            return false;
+        }
         let mut said = message
             .content
             .iter()

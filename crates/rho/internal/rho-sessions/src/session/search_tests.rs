@@ -801,6 +801,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
         .map(|(row, message)| tree::ProjectedMessage {
             in_turn: true,
             message_origin: None,
+            about: None,
             output: None,
             origin: Some(tree::DisplayRowOrigin {
                 node: node.clone(),
@@ -817,6 +818,7 @@ fn display_rows_preserve_roles_and_visible_omissions() {
     rows.push(tree::ProjectedMessage {
         in_turn: true,
         message_origin: None,
+        about: None,
         output: None,
         origin: None,
         message: Message::user_text("added by the load"),

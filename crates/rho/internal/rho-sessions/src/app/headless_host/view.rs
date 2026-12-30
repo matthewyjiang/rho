@@ -370,7 +370,7 @@ impl<'a> WireView<'a> {
     /// failed fails at once.
     fn open_turn(&mut self, control: &UnboundedSender<TurnControl>) {
         if let (Some(live), Some(input)) = (&mut self.live, self.prompt.take()) {
-            live.prompt(&input, /*origin*/ None);
+            live.prompt(&input, /*origin*/ None, /*about*/ None);
         }
         self.fail_turn_if_broken(control);
     }

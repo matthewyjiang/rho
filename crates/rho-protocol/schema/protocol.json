@@ -1,5 +1,85 @@
 {
   "$defs": {
+    "AboutAct": {
+      "anyOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "reply",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Replaces any earlier reaction by the person on this message.",
+          "properties": {
+            "emoji": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "reaction",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "emoji"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "emoji": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "reaction_removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "emoji"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object",
+          "x-rho-other": true
+        }
+      ],
+      "description": "What the person did with the quoted message."
+    },
+    "AboutAuthor": {
+      "anyOf": [
+        {
+          "enum": [
+            "person",
+            "bot"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Any other value: one a later protocol minor adds.",
+          "type": "string",
+          "x-rho-other": true
+        }
+      ],
+      "description": "Who wrote the quoted message."
+    },
     "AgentAccess": {
       "anyOf": [
         {
@@ -6801,6 +6881,11 @@
           "type": "string"
         },
         {
+          "const": "prompt_about",
+          "description": "Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.\nEarlier daemons ignore it, losing the quote or the reaction.\n\nNEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.",
+          "type": "string"
+        },
+        {
           "description": "Any other value: one a later protocol minor adds.",
           "type": "string",
           "x-rho-other": true
@@ -10243,6 +10328,17 @@
     "HistoryEvent": {
       "description": "One event of a [`SESSION_HISTORY`] page: what a\n[`super::SessionEventEnvelope`] carries of a replayed event, without the\nsession, which the request named, or a seq, which saved entries have\nnone of.",
       "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptAbout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the person replied or reacted to in a bot’s private chat."
+        },
         "after_entry": {
           "anyOf": [
             {
@@ -19719,6 +19815,33 @@
       ],
       "type": "object"
     },
+    "PromptAbout": {
+      "description": "What a person's message is about. The client supplies the quote so the\nbot can read it even after the conversation has been summarized.",
+      "properties": {
+        "act": {
+          "$ref": "#/$defs/AboutAct"
+        },
+        "author": {
+          "$ref": "#/$defs/AboutAuthor",
+          "description": "Who wrote the original."
+        },
+        "message": {
+          "$ref": "#/$defs/SearchLocation",
+          "description": "The original in this session. For a bot post, its tool call."
+        },
+        "text": {
+          "description": "The original's text, not the reply.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "author",
+        "text",
+        "act"
+      ],
+      "type": "object"
+    },
     "PromptAuthor": {
       "anyOf": [
         {
@@ -21455,6 +21578,17 @@
     "QueuedMessage": {
       "description": "A message that waits in a session's queue, as a list shows it.",
       "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptAbout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the person replied or reacted to in a bot’s private chat."
+        },
         "attachments": {
           "description": "How many blocks it carries besides text, such as images.",
           "format": "uint32",
@@ -25255,6 +25389,17 @@
     "SessionEventEnvelope": {
       "description": "What a [`SESSION_EVENT`] notification carries: [`SessionEventParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat reads only [`SessionEventParams`] ignores the rest.\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): add optional at, notification and after_entry fields to SessionEventParams and remove SessionEventEnvelope.\n\n`SessionEventParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`SESSION_EVENT`] with this type, and [`crate::Notifications`]\nyields [`SessionEventParams`] unless a client opts into this type with\n[`crate::Notifications::with_session_event_envelopes`].",
       "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptAbout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the person replied or reacted to in a bot’s private chat."
+        },
         "after_entry": {
           "anyOf": [
             {
@@ -27041,6 +27186,17 @@
     "SessionPromptQuery": {
       "description": "What [`super::SESSION_PROMPT`]'s params carry: [`SessionPromptParams`],\nflat, and what that struct cannot take in a protocol minor. A client\nthat sends only [`SessionPromptParams`] prompts as the person; one that\nsends this type asks with [`super::SessionPromptQueried`].\n\n# Next major\n\nNEXT_MAJOR(rho-protocol): fold SessionPromptQuery::from into PromptAuthor as Session { id }, add unattended to SessionPromptParams and remove SessionPromptQuery, SessionPromptQueried and Service::answer_prompt_query.\n\n`SessionPromptParams` has only public fields and is not\n`#[non_exhaustive]`, so a field is a major change. Until then the schema\npublishes [`super::SESSION_PROMPT`]'s params as this type.",
       "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptAbout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the person replied or reacted to in a bot’s private chat."
+        },
         "author": {
           "$ref": "#/$defs/PromptAuthor",
           "description": "Who the prompt speaks for, which decides whether the daemon saves\nand shows it as a user message; absent, the person. Which session\nsent a saved one is [`super::SessionPromptQuery::from`]."

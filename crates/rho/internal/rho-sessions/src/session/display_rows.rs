@@ -166,7 +166,10 @@ impl LoadedNode {
     /// message someone sent, whatever its text.
     pub(super) fn shown_rows(&self) -> impl Iterator<Item = (usize, &StoredDisplayMessage)> {
         self.display_messages.iter().enumerate().filter(|(_, row)| {
-            row.key.is_some() || row.message_origin.is_some() || !is_restatement(&row.message)
+            row.key.is_some()
+                || row.message_origin.is_some()
+                || row.about.is_some()
+                || !is_restatement(&row.message)
         })
     }
 }

@@ -485,6 +485,9 @@ pub struct HistoryEvent {
     /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<super::MessageOrigin>,
+    /// What the person replied or reacted to in a bot’s private chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Box<super::PromptAbout>>,
 }
 
 impl HistoryEvent {
@@ -496,6 +499,7 @@ impl HistoryEvent {
             notification: None,
             after_entry: None,
             origin: None,
+            about: None,
         }
     }
 }

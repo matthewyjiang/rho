@@ -38,6 +38,7 @@
 //! dropped unread, and those of one are kept only in the session that answers
 //! there: the record has an @ as its id.
 
+mod about;
 mod answering;
 mod approvals;
 mod backlog;
@@ -74,6 +75,7 @@ mod watching;
 mod work;
 mod work_stop;
 
+pub use about::{AboutText, CHAT_REACT};
 pub use answering::{AskedTurn, NextTurn};
 pub use approvals::{
     approval_ask, asked_by_bot, ended_line, said_there, Ended, Had, Target, There, Work,

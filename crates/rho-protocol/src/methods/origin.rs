@@ -286,6 +286,9 @@ pub struct SessionPromptQuery {
     /// that does not name [`super::DaemonFeature::LinkedBot`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_bot: Option<Box<super::BotWorkFor>>,
+    /// What the person replied or reacted to in a bot’s private chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Box<super::PromptAbout>>,
 }
 
 impl SessionPromptQuery {
@@ -315,9 +318,18 @@ impl SessionPromptQuery {
             steer: false,
             unattended: false,
             for_bot: None,
+            about: None,
             frontend: false,
             role: None,
         }
+    }
+
+    /// Send only to a daemon naming [`super::DaemonFeature::PromptAbout`].
+    /// For a reaction the daemon supplies the text, ignoring `content`.
+    #[must_use]
+    pub fn about(mut self, about: super::PromptAbout) -> Self {
+        self.about = Some(Box::new(about));
+        self
     }
 
     /// The prompt, kept while the session has a turn under way

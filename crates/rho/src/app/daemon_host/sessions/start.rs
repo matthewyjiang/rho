@@ -173,7 +173,7 @@ impl Sessions {
         let unattended = query.unattended;
         // Only a linked machine says that its person approved the work.
         let for_bot = query.for_bot.filter(|_| limit.is_some());
-        let params = query.params;
+        let mut params = query.params;
         self.refuse_when_stopping()?;
         let key = params.idempotency_key;
         if key.as_ref().is_some_and(|key| key.as_str().is_empty()) {
@@ -188,6 +188,24 @@ impl Sessions {
                 "the prompt's author is one this daemon does not know",
             ));
         }
+        let grant = grant::asked(params.grant, &params.environment)?;
+        if let Some(about) = query.about.as_deref() {
+            if !from_person
+                || !grant.is_root()
+                || limit.is_some()
+                || params.author != PromptAuthor::Person
+            {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    "Only a person can reply or react in a bot's private chat.",
+                ));
+            }
+            if let rho_bot::AboutText::Reaction { display, .. } = rho_bot::AboutText::of(about)
+                .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))?
+            {
+                params.content = vec![rho_protocol::ContentBlock::Text { text: display }];
+            }
+        }
         let prompt = Prompt::parse(&params.content).map_err(|error| {
             RpcError::new(
                 ErrorCode::InvalidParams,
@@ -196,11 +214,7 @@ impl Sessions {
         })?;
         // A client's prompt carries no setup, so it reopens a session with
         // only what its file keeps.
-        let mut with = OpenWith::under(
-            grant::asked(params.grant, &params.environment)?,
-            &params.environment,
-            SessionSetup::default(),
-        )?;
+        let mut with = OpenWith::under(grant, &params.environment, SessionSetup::default())?;
         let owner = match (with.grant.is_root(), limit) {
             // A person's prompt is theirs, whatever session it names.
             (true, _) if from_person => Owner::Person,
@@ -256,6 +270,7 @@ impl Sessions {
                 None => KeyDigest::random(),
             },
             content: params.content,
+            about: query.about,
             author: params.author,
             owner,
             shell_of: with.environment.read(SESSION_ID_ENV).map(SessionId::new),

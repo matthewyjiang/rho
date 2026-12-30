@@ -91,3 +91,57 @@ async fn it_knows_the_session_of_each_channel() {
     fake.remove(&bots, Part::Channel(CHANNEL)).await;
     assert!(!says("Lunar"));
 }
+
+// Covers: a reaction demands an answer or swallows one due for a message;
+// a bot reacts twice, to a surface, or to a previous turn.
+// Owner: private chat turn
+#[tokio::test]
+async fn reactions_answer_only_the_latest_written_message() {
+    use rho_protocol::{PromptAbout, SearchLocation, ToolCallId};
+    let fake = Fake::start().await;
+    let chat = fake.in_channel().await.chat_session(&id("chat"));
+    let reaction = PromptAbout::reaction(
+        SearchLocation::ToolCall {
+            id: ToolCallId::new("post"),
+        },
+        "Ready?",
+        "👍",
+    );
+    chat.owner_prompt(Some(&reaction));
+    assert!(chat.reminder().is_none());
+    chat.owner_joined();
+    assert!(chat.react("👍").is_err());
+    chat.owner_prompt(None);
+    chat.owner_prompt(Some(&reaction));
+    assert!(chat.react(":custom:123").is_err());
+    assert!(chat.reminder().is_some());
+    chat.react("👍").unwrap();
+    assert!(chat.take_told());
+    assert!(chat.reminder().is_none());
+    assert!(chat.react("😂").is_err());
+    chat.owner_prompt(None);
+    chat.react("😂").unwrap();
+    BotSession::Chat(chat.clone()).turn_began(Asker::Other);
+    assert!(chat.react("😂").is_err());
+}
+
+#[test]
+fn long_quotes_keep_whole_characters_and_name_the_original() {
+    use rho_protocol::{PromptAbout, SearchLocation, ToolCallId};
+    let original = "🦀".repeat(8_000);
+    let reaction = PromptAbout::reaction(
+        SearchLocation::ToolCall {
+            id: ToolCallId::new("call_123"),
+        },
+        format!("{original}oops"),
+        "👍",
+    );
+    let crate::AboutText::Reaction { model, display } = crate::AboutText::of(&reaction).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(display, format!("👍 to \"{}…\"", "🦀".repeat(80)));
+    assert!(model.contains(&original));
+    assert!(model.contains("call_123"));
+    assert!(!model.contains("oops"));
+}

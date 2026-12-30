@@ -110,6 +110,7 @@ impl LoadedSession {
         &self,
         runtime: &mut SessionRuntime,
         asker: Asker,
+        about: Option<&wire::PromptAbout>,
     ) -> anyhow::Result<()> {
         let Some(bot) = &self.bot else {
             return Ok(());
@@ -123,7 +124,10 @@ impl LoadedSession {
             // one that failed, was that turn's to the job, and waits for this.
             let prompted = self.jobs.prompted_by(&self.job) == Some(wire::PromptedBy::Person);
             let surfaces = self.background.surfaces();
-            if prompted || surfaces.is_some_and(|surfaces| surfaces.has_action()) {
+            if prompted {
+                chat.owner_prompt(about);
+            }
+            if surfaces.is_some_and(|surfaces| surfaces.has_action()) {
                 chat.owner_joined();
             }
         }

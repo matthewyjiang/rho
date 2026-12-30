@@ -290,17 +290,18 @@ impl DaemonView {
             .prompt
             .as_ref()
             .and_then(|prompt| prompt.written_by.clone());
-        // What people write in a channel is no command.
-        let is_message = matches!(written_by, Some(wire::MessageOrigin::Discord { .. }))
+        let about = self.prompt.as_ref().and_then(|prompt| prompt.about.clone());
+        let is_message = about.is_some()
+            || matches!(written_by, Some(wire::MessageOrigin::Discord { .. }))
             || session_commands::is_message(person, self.session.commands());
         if !self.owes_prompt() || !is_message {
             return;
         }
-        match runtime.keep_prompt(person, written_by.clone(), key) {
+        match runtime.keep_prompt(person, written_by.clone(), about.clone(), key) {
             Ok(inserted) => {
                 let shown = {
                     let mut live = self.session.live();
-                    live.prompt(person, written_by);
+                    live.prompt(person, written_by, about);
                     live.map(&SessionEvent::MessageInserted(inserted))
                 };
                 self.inserted(shown.iter().map(|shown| &shown.event));

@@ -25,9 +25,50 @@ pub fn output(tool: &str, said: Result<String, String>) -> Result<ToolOutput, To
     Ok(ToolOutput::text(said).metadata(metadata))
 }
 
-/// The tool of the bot's Rho chat.
+/// The tools of the bot's Rho chat.
 pub fn chat_bundle(chat: ChatSession) -> StaticToolBundle {
-    StaticToolBundle::alone(vec![Arc::new(MessageChat { chat })])
+    StaticToolBundle::alone(vec![
+        Arc::new(MessageChat { chat: chat.clone() }),
+        Arc::new(React { chat }),
+    ])
+}
+
+struct React {
+    chat: ChatSession,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reaction {
+    emoji: String,
+}
+
+impl Tool for React {
+    fn spec(&self) -> rho_sdk::model::ToolSpec {
+        rho_sdk::model::ToolSpec {
+            name: REACT.into(),
+            description: rho_bot::CHAT_REACT.into(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "emoji": {"type": "string", "description": "A standard emoji, such as 👍"}
+                },
+                "required": ["emoji"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn security(&self) -> ToolSecurity {
+        ToolSecurity::built_in([])
+    }
+
+    fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
+        Box::pin(async move {
+            let Reaction { emoji } = arguments(invocation)?;
+            output(REACT, self.chat.react(&emoji))
+        })
+    }
 }
 
 struct MessageChat {

@@ -88,6 +88,7 @@ pub struct FeedEvent {
     pub notification: Option<Box<NotificationInfo>>,
     pub after_entry: Option<rho_protocol::EntryId>,
     pub origin: Option<rho_protocol::MessageOrigin>,
+    pub about: Option<Box<rho_protocol::PromptAbout>>,
 }
 
 impl From<WireEvent> for FeedEvent {
@@ -98,6 +99,7 @@ impl From<WireEvent> for FeedEvent {
             notification: None,
             after_entry: None,
             origin: None,
+            about: None,
         }
     }
 }
@@ -111,12 +113,14 @@ impl FeedEvent {
             notification,
             after_entry,
             origin,
+            about,
         } = self;
         let mut sent = rho_protocol::StreamEvent::new(seq, event);
         sent.at = at;
         sent.notification = notification;
         sent.after_entry = after_entry;
         sent.origin = origin;
+        sent.about = about;
         sent
     }
 
@@ -131,7 +135,11 @@ impl FeedEvent {
             Some(origin) => encoded_len(origin)?,
             None => 0,
         };
-        Some(encoded_len(&self.event)? + notification + origin)
+        let about = match &self.about {
+            Some(about) => encoded_len(about)?,
+            None => 0,
+        };
+        Some(encoded_len(&self.event)? + notification + origin + about)
     }
 }
 
@@ -416,6 +424,7 @@ pub fn card(row: &DisplayRow) -> FeedEvent {
             display,
         },
         origin: None,
+        about: None,
         at: None,
         notification,
         after_entry: None,

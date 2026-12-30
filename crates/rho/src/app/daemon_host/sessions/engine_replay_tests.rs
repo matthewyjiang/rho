@@ -284,6 +284,7 @@ fn a_handed_off_sessions_replay_starts_with_what_rho_showed() {
     .map(|(row, message)| ProjectedMessage {
         in_turn: true,
         message_origin: None,
+        about: None,
         output: None,
         origin: Some(DisplayRowOrigin {
             node: node.clone(),

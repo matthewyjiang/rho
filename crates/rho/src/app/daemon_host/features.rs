@@ -53,6 +53,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::PromptQueue,
         DaemonFeature::PromptRetries,
         DaemonFeature::PromptSteers,
+        DaemonFeature::PromptAbout,
         DaemonFeature::PromptedBy,
         DaemonFeature::ReplayWindows,
         DaemonFeature::RepoWorktrees,

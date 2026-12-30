@@ -230,6 +230,7 @@ impl SessionRuntime {
         display: &UserInput,
         model: &UserInput,
         origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
     ) -> anyhow::Result<TurnCheckpoint> {
         let (stored, rollback) = match self.saved_start()? {
             Some((stored, base)) => {
@@ -249,6 +250,7 @@ impl SessionRuntime {
             Message::User(model.blocks().into()),
             self.built.session.history().len(),
             origin,
+            about,
         );
         self.install_checkpoint(stored, rollback, display)
     }
@@ -306,17 +308,17 @@ impl SessionRuntime {
         checkpoint: &TurnCheckpoint,
         prompt: &PromptScope,
     ) -> anyhow::Result<InsertedMessage> {
-        let (model, user, origin) = {
+        let (model, user, marks) = {
             let display = checkpoint.0.lock_display();
-            let (Some(user), Anchor::Input { message, .. }) =
+            let (Some((user, marks)), Anchor::Input { message, .. }) =
                 (display.unsaved_user.clone(), &display.anchor)
             else {
                 return Ok(InsertedMessage::Unreplayed);
             };
-            (Some(message.clone()), user, display.user_origin.clone())
+            (Some(message.clone()), user, marks)
         };
         let key = prompt.take_user_key();
-        let (inserted, []) = self.save_user_rows(UserRow::Prompt, model, user, origin, key, [])?;
+        let (inserted, []) = self.save_user_rows(UserRow::Prompt, model, user, marks, key, [])?;
         checkpoint.0.lock_display().mark_user_written();
         Ok(inserted)
     }
@@ -688,10 +690,9 @@ impl SessionStore for CheckpointStore {
 struct TurnDisplay {
     /// Where in the turn its next save is.
     next_save: TurnSave,
-    /// The user's message as sent, until a save writes it.
-    unsaved_user: Option<Message>,
-    /// Who wrote the user's message, when the person did not.
-    user_origin: Option<MessageOrigin>,
+    /// The initial user row with its origin and full quote, until saved.
+    /// Joined messages carry their own marks.
+    unsaved_user: Option<(Message, DisplayMarks)>,
     /// What the turn's rows follow in history.
     anchor: Anchor,
     followed: Followed,
@@ -756,11 +757,11 @@ impl TurnDisplay {
         input: Message,
         history_start: usize,
         user_origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
     ) -> Self {
         Self {
             next_save: TurnSave::Start,
-            unsaved_user: Some(user),
-            user_origin,
+            unsaved_user: Some((user, DisplayMarks::prompt(user_origin, about))),
             last: Some(input.clone()),
             anchor: Anchor::Input {
                 message: input,
@@ -779,14 +780,9 @@ impl TurnDisplay {
 
     /// Rows a save of `history` must add to the display transcript.
     fn pending_rows(&self, history: &[Message], scope: SaveScope) -> PendingRows {
-        let mut rows: Vec<Message> = self.unsaved_user.iter().cloned().collect();
-        // The user's message, while unsaved, is the save's first row.
-        let mut marks = DisplayMarks {
-            origins: match (&self.unsaved_user, &self.user_origin) {
-                (Some(_), Some(origin)) => vec![(0, origin.clone())],
-                _ => Vec::new(),
-            },
-            ..DisplayMarks::default()
+        let (mut rows, mut marks) = match &self.unsaved_user {
+            Some((user, marks)) => (vec![user.clone()], marks.clone()),
+            None => (Vec::new(), DisplayMarks::default()),
         };
         let mut applied = self.applied.iter().peekable();
         let mut steers_written = Vec::new();
@@ -835,19 +831,15 @@ impl TurnDisplay {
                 // writes it.
                 break;
             } else {
-                let shown = steered.map(|steered| &steered.shown);
-                if let Some(origin) = steered.and_then(|steered| steered.origin.clone()) {
-                    marks.origins.push((rows.len(), origin));
-                }
-                let key = match (shown, is_reply(row)) {
-                    (Some(_), _) => {
+                let key = match (steered, is_reply(row)) {
+                    (Some(steer), _) => {
                         counted.steers += 1;
                         steers_written.extend(new_steer);
-                        let kept = new_steer.and_then(|at| self.steered.at(at).kept.as_ref());
-                        Some(match kept {
-                            Some(kept) => kept.key.clone(),
-                            None => self.turn_keys.steer(counted.steers),
-                        })
+                        Some(
+                            steer
+                                .mark(&mut marks, rows.len())
+                                .unwrap_or_else(|| self.turn_keys.steer(counted.steers)),
+                        )
                     }
                     (None, true) => {
                         counted.replies += 1;
@@ -856,7 +848,7 @@ impl TurnDisplay {
                     (None, false) => None,
                 };
                 marks.keys.extend(key.map(|key| (rows.len(), key)));
-                rows.push(shown.unwrap_or(row).clone());
+                rows.push(steered.map_or(row, |steer| &steer.shown).clone());
             }
             taken += 1;
         }
@@ -884,7 +876,6 @@ impl TurnDisplay {
         Self {
             next_save: TurnSave::Start,
             unsaved_user: None,
-            user_origin: None,
             last: match &anchor {
                 Anchor::Input { message, .. } => Some(message.clone()),
                 Anchor::Empty { .. } => None,
@@ -911,8 +902,7 @@ impl TurnDisplay {
     /// the kept steers among them.
     #[must_use]
     fn mark_written(&mut self, pending: PendingRows) -> Vec<Receipt> {
-        self.next_save = TurnSave::Step;
-        self.unsaved_user = None;
+        self.mark_user_written();
         self.outputs
             .mark_written(&pending.rows, pending.outputs_recorded);
         self.applied.drain(..pending.applied_written);
@@ -990,7 +980,7 @@ fn is_reply(row: &Message) -> bool {
 
 #[path = "persist_steers.rs"]
 mod steers;
-pub use steers::KeptSteer;
+pub use steers::SteerSave;
 use steers::Steers;
 
 #[cfg(test)]

@@ -449,6 +449,7 @@ impl SessionRuntime {
     pub async fn answer_as_for_tests(&mut self, bot: rho_bot::BotSession) {
         use crate::tools::{message_channel::chat_bundle, sdk_registry::ToolBundle};
         if let rho_bot::BotSession::Chat(chat) = &bot {
+            self.build.host.questions = QuestionSupport::Available;
             let id = self.built.session.id().clone();
             self.built.runtime = rho_sdk::Rho::builder()
                 .provider_shared(self.built.provider.clone())

@@ -422,6 +422,7 @@ async fn turn(runtime: &mut SessionRuntime) -> Vec<SessionEvent> {
     let input = UserInput::text("go on");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),

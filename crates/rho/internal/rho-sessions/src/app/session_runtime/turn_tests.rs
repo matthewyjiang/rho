@@ -154,6 +154,7 @@ async fn persistent_turn_keeps_its_deadline_across_a_tool_and_automatic_compacti
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -307,6 +308,7 @@ async fn run_prompt(runtime: &mut SessionRuntime, config: &Config, text: &str) {
     let input = UserInput::text(text);
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -549,6 +551,7 @@ async fn the_stamp_after_an_interrupted_reply_is_only_its_own_time() {
     let input = UserInput::text("hello");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -644,6 +647,7 @@ async fn a_turns_final_save_records_how_the_turn_ended() {
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -720,6 +724,7 @@ async fn a_turn_its_host_died_in_loads_as_stopped() {
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -803,6 +808,7 @@ async fn a_failed_turn_saves_its_reason_without_the_sessions_secrets() {
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),

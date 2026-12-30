@@ -35,7 +35,10 @@ enum Block {
         status: Option<ToolStatus>,
     },
     /// What a bot's `message_channel` sent.
-    Posted(String),
+    Posted {
+        id: ToolCallId,
+        text: String,
+    },
     Note(String),
 }
 
@@ -80,7 +83,10 @@ impl Transcript {
                     // Only a post that was sent comes with its text.
                     let input = update.raw_input.as_ref().filter(|_| title == TOOL_NAME);
                     if let Some(text) = input.and_then(|input| input.get("text")?.as_str()) {
-                        self.blocks.push(Block::Posted(text.to_owned()));
+                        self.blocks.push(Block::Posted {
+                            id: update.id.clone(),
+                            text: text.to_owned(),
+                        });
                     }
                 }
             }
@@ -120,7 +126,8 @@ impl Transcript {
             Block::User { message, .. } | Block::Agent { message, .. } => {
                 message.as_str().ends_with(id)
             }
-            Block::Tool { .. } | Block::Posted(_) | Block::Note(_) => false,
+            Block::Posted { id: call, .. } => call.as_str().ends_with(id),
+            Block::Tool { .. } | Block::Note(_) => false,
         })?;
         let gap = if at == 0 { 0 } else { GAP.len() };
         Some(self.text_of(at).chars().count() + gap)
@@ -128,7 +135,7 @@ impl Transcript {
 
     pub(super) fn leave_out_posts(&mut self) {
         for block in &mut self.blocks {
-            if let Block::Posted(text) = block {
+            if let Block::Posted { text, .. } = block {
                 text.clear();
             }
         }
@@ -145,7 +152,7 @@ impl Transcript {
                     Some(status) => format!("[tool] {title} ({})", status_name(*status)),
                     None => format!("[tool] {title}"),
                 },
-                Block::Posted(text) => format!("[posted]\n{text}"),
+                Block::Posted { text, .. } => format!("[posted]\n{text}"),
                 Block::Note(text) => format!("[{text}]"),
             })
             .collect();

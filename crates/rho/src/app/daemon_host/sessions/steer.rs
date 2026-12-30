@@ -44,15 +44,14 @@ use super::{
     sent_by::speaker,
     steer_keys, KeyDigest, LoadedSession, SessionLimit, Sessions,
 };
-use rho_bot::BotSession;
 use rho_other_agents::grant_limits::ModeCap;
 use rho_other_agents::{agent_runtime::AgentRuntime, cli_runtime::CliPrompt};
 use rho_sessions::app::{
     peer_sessions::Receipt,
-    prompt_content::{steer_input, Prompt},
+    prompt_content::{steer_input, Prompt, PromptContext},
     session_address::Addressed,
     session_events::{steer_to_wire, user_message_id},
-    session_runtime::{stamp_origin, KeptSteer, SteerError},
+    session_runtime::{stamp_origin, SteerError, SteerSave},
 };
 
 impl Sessions {
@@ -296,17 +295,32 @@ impl LoadedSession {
         let session = Arc::downgrade(self);
         let (read, by) = (message.turn.clone(), turn.clone());
         let shown_as = user_message_id(&key);
-        let kept = KeptSteer {
+        let model = message
+            .about
+            .as_deref()
+            .map(|about| {
+                PromptContext::about(about, &input)
+                    .map_err(|error| RpcError::new(ErrorCode::InvalidParams, error))
+            })
+            .transpose()?;
+        // The checkpoint runs before the next model request. A withdrawn
+        // message never reaches it, so it cannot become a reaction target.
+        let owner = staging.owner_message(self, message.about.as_deref());
+        let save = SteerSave {
+            about: message.about.clone(),
             key: key.clone(),
             saved: Receipt::new(move || {
                 if let Some(session) = session.upgrade() {
+                    if let Some(chat) = &owner {
+                        chat.owner_prompt(/*about*/ None);
+                    }
                     session.queued_was_read(&read, &by, shown_as.clone());
                 }
             }),
         };
         let (receipt, _) = staging.enqueue(self, || {
             self.handle
-                .steer_kept(input.clone(), written_by.clone(), kept)
+                .steer_with_save(input.clone(), model, written_by.clone(), Some(save))
                 .map_err(|error| refused(error, "steer session"))
         })?;
         let id = receipt
@@ -315,7 +329,8 @@ impl LoadedSession {
         // First, so the turn can name the message as it shows it.
         self.queue_staged(&message.turn, &steer_to_wire(&id));
         self.handle.kept_accepted(&key, id.clone());
-        self.live().kept_steered(id, &input, written_by, key);
+        self.live()
+            .kept_steered(id, &input, written_by, message.about.clone(), key);
         Ok(())
     }
 }
@@ -342,16 +357,36 @@ async fn stage(
             return stage_acp(session, input, written_by, staging, undelivered, |_| {});
         }
     }
+    let save = staging
+        .owner_message(session, /*about*/ None)
+        .map(|chat| SteerSave {
+            key: rho_sessions::session::tree::MessageKey::new(format!(
+                "steer-{}",
+                uuid::Uuid::new_v4()
+            )),
+            about: None,
+            saved: Receipt::new(move || chat.owner_prompt(/*about*/ None)),
+        });
+    // A compaction can take the row before the first save. Match the applied
+    // steer by id then, just as for a queued message.
+    let key = save.as_ref().map(|save| save.key.clone());
     let (receipt, turn) = staging.enqueue(session, || {
         session
             .handle
-            .steer(input.clone(), written_by.clone())
+            .steer_with_save(input.clone(), /*model*/ None, written_by.clone(), save)
             .map_err(|error| refused(error, "steer session"))
     })?;
     let id = receipt
         .await
         .map_err(|error| refused(SteerError::from_sdk(error), "steer session"))?;
-    session.live().steered(id.clone(), &input, written_by);
+    if let Some(key) = key {
+        session.handle.kept_accepted(&key, id.clone());
+        session
+            .live()
+            .kept_steered(id.clone(), &input, written_by, /*about*/ None, key);
+    } else {
+        session.live().steered(id.clone(), &input, written_by);
+    }
     Ok(Staged {
         steer: SessionSteerResponse {
             id: steer_to_wire(&id),
@@ -410,6 +445,21 @@ struct Staging<'a> {
 }
 
 impl Staging<'_> {
+    fn owner_message(
+        &self,
+        session: &LoadedSession,
+        about: Option<&rho_protocol::PromptAbout>,
+    ) -> Option<rho_bot::ChatSession> {
+        match &session.bot {
+            Some(rho_bot::BotSession::Chat(chat))
+                if self.by_person && rho_bot::ChatSession::is_message(about) =>
+            {
+                Some(chat.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Holds the same lock as turn start and finish through the synchronous
     /// enqueue, never through the wait for a run's receipt. Neither the
     /// prompt gate nor the ACP inbox can switch to a later turn under this
@@ -436,10 +486,6 @@ impl Staging<'_> {
             session
                 .jobs
                 .person_joined(&session.job, PersonWaits::NextTurn);
-            // After the job knows, which a turn that begins just now asks.
-            if let Some(BotSession::Chat(chat)) = &session.bot {
-                chat.owner_joined();
-            }
         }
         Ok((staged, turn.active.clone()))
     }

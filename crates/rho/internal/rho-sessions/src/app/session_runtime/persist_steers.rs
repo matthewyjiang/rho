@@ -42,22 +42,22 @@ impl Steers {
 
     /// Has `change` change the one kept under `key`, unless a save wrote it.
     fn change_kept(&mut self, key: &MessageKey, change: impl FnOnce(&mut Steered)) {
-        let kept = self.offered.iter_mut().find(|steered| {
-            let kept = steered.kept.as_ref();
-            kept.is_some_and(|kept| kept.key == *key) && steered.row == SteerRow::Unwritten
+        let save = self.offered.iter_mut().find(|steered| {
+            let save = steered.save.as_ref();
+            save.is_some_and(|save| &save.key == key) && steered.row == SteerRow::Unwritten
         });
-        if let Some(steered) = kept {
+        if let Some(steered) = save {
             change(steered);
         }
     }
 
-    /// A save wrote those at `places`. Returns the receipts of the kept ones.
+    /// A save wrote those at `places`. Returns the receipts of those the host tracks.
     pub(super) fn mark_written(&mut self, places: &[usize]) -> Vec<Receipt> {
         let mut saved = Vec::new();
         for &at in places {
             let steered = &mut self.offered[at];
             steered.row = SteerRow::Written;
-            saved.extend(steered.kept.as_ref().map(|kept| kept.saved.clone()));
+            saved.extend(steered.save.as_ref().map(|save| save.saved.clone()));
         }
         saved
     }
@@ -72,8 +72,8 @@ pub(super) struct Steered {
     pub(super) shown: Message,
     /// Who wrote it, when the person did not.
     pub(super) origin: Option<MessageOrigin>,
-    pub(super) kept: Option<KeptSteer>,
-    /// The id the run accepted it under, once a [`KeptSteer`]'s host told.
+    pub(super) save: Option<SteerSave>,
+    /// The id the run accepted it under, once a [`SteerSave`]'s host told.
     pub(super) id: Option<SteeringId>,
     pub(super) row: SteerRow,
 }
@@ -83,13 +83,15 @@ pub(super) struct Steered {
 pub(super) enum SteerRow {
     Unwritten,
     Written,
-    /// Known only for a [`KeptSteer`].
+    /// Known only for a [`SteerSave`].
     Withdrawn,
 }
 
-/// A steer its host keeps until the session's file has it.
+/// What the host needs when a steer reaches the saved conversation.
 #[derive(Clone)]
-pub struct KeptSteer {
+pub struct SteerSave {
+    /// The full quote and action for a queued reply or reaction.
+    pub about: Option<Box<rho_protocol::PromptAbout>>,
     /// What its row is saved under, which tells a later load that the
     /// conversation has it.
     pub key: MessageKey,
@@ -97,14 +99,33 @@ pub struct KeptSteer {
     pub saved: Receipt,
 }
 
-impl std::fmt::Debug for KeptSteer {
+impl Steered {
+    pub(super) fn mark(&self, marks: &mut DisplayMarks, row: usize) -> Option<MessageKey> {
+        if let Some(origin) = &self.origin {
+            marks.origins.push((row, origin.clone()));
+        }
+        let save = self.save.as_ref()?;
+        save.mark_about(marks, row);
+        Some(save.key.clone())
+    }
+}
+
+impl SteerSave {
+    fn mark_about(&self, marks: &mut DisplayMarks, row: usize) {
+        if let Some(about) = &self.about {
+            marks.about.push((row, about.clone()));
+        }
+    }
+}
+
+impl std::fmt::Debug for SteerSave {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("KeptSteer").field(&self.key).finish()
+        f.debug_tuple("SteerSave").field(&self.key).finish()
     }
 }
 
 impl TurnDisplay {
-    /// Adds to a save's `rows` those of the kept steers the run read that
+    /// Adds to a save's `rows` those of the tracked steers the run read that
     /// neither it nor an earlier save writes in its place, nor a later one,
     /// which has the rows `later`: a compaction took that place. A row under
     /// its key is all that tells a steer's host that the conversation has it.
@@ -116,7 +137,7 @@ impl TurnDisplay {
         later: &[Message],
     ) {
         for (at, steered) in self.steered.offered.iter().enumerate() {
-            let (Some(id), Some(kept)) = (&steered.id, &steered.kept) else {
+            let (Some(id), Some(save)) = (&steered.id, &steered.save) else {
                 continue;
             };
             if steered.row == SteerRow::Unwritten
@@ -124,7 +145,8 @@ impl TurnDisplay {
                 && !written.contains(&at)
                 && !later.contains(&steered.model)
             {
-                marks.keys.push((rows.len(), kept.key.clone()));
+                save.mark_about(marks, rows.len());
+                marks.keys.push((rows.len(), save.key.clone()));
                 rows.push(steered.shown.clone());
                 written.push(at);
             }
@@ -141,13 +163,13 @@ impl TurnCheckpoint {
         model: &UserInput,
         shown: &UserInput,
         origin: Option<MessageOrigin>,
-        kept: Option<KeptSteer>,
+        save: Option<SteerSave>,
     ) {
         self.0.lock_display().steered.push(Steered {
             model: Message::User(model.blocks().into()),
             shown: Message::User(shown.blocks().into()),
             origin,
-            kept,
+            save,
             id: None,
             row: SteerRow::Unwritten,
         });

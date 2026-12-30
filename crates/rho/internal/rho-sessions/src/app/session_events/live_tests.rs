@@ -119,7 +119,11 @@ fn usage(tokens: u64) -> WireEvent {
 fn a_live_turn_streams_its_prompt_text_and_calls() {
     let tool_set = AppToolSet::disabled();
     let mut live = live(&tool_set);
-    live.prompt(&UserInput::text("list files"), /*origin*/ None);
+    live.prompt(
+        &UserInput::text("list files"),
+        /*origin*/ None,
+        /*about*/ None,
+    );
     let events = [
         SessionEvent::MessageInserted(InsertedMessage::Saved(origin(0))),
         SessionEvent::RunStarted {
@@ -657,7 +661,11 @@ fn live_user_messages_carry_who_wrote_them() {
         }));
     };
 
-    live.prompt(&UserInput::text("go"), Some(prompter.clone()));
+    live.prompt(
+        &UserInput::text("go"),
+        Some(prompter.clone()),
+        /*about*/ None,
+    );
     take(
         live.map(&SessionEvent::MessageInserted(InsertedMessage::Saved(
             origin(0),
@@ -1451,6 +1459,7 @@ fn background_cards_carry_plain_text_and_tone() {
         live.map(&applied),
         vec![FeedEvent {
             origin: None,
+            about: None,
             event: WireEvent::Card {
                 title: "Background process".into(),
                 markdown: "exited 1\nfailed\n\n```text\nboom\n```".into(),

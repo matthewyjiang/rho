@@ -529,12 +529,7 @@ impl ChannelSession {
     /// Reacts with `emoji` to the message that @ed the bot, once in a turn.
     /// Says what came of it, for the model.
     pub async fn react(&self, emoji: &str) -> Result<String, String> {
-        let emoji = emoji.trim();
-        // A server's own is `name:id`, and each standard one has more than
-        // ASCII in it.
-        if emoji.is_ascii() || emoji.contains(':') {
-            return Err("That is no standard emoji. Give one as it is, such as 👍.".to_owned());
-        }
+        let emoji = crate::about::standard_emoji(emoji)?;
         let asker = self.turn().asker.clone();
         self.may_post(&asker)?;
         let ask = asker.ask().ok_or("No message @ed you in this turn.")?;

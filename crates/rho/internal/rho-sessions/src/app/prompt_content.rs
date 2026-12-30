@@ -62,6 +62,16 @@ pub struct Prompt {
 pub struct PromptContext(Vec<String>);
 
 impl PromptContext {
+    pub fn about(
+        about: &rho_protocol::PromptAbout,
+        input: &UserInput,
+    ) -> Result<UserInput, String> {
+        Ok(match rho_bot::AboutText::of(about)? {
+            rho_bot::AboutText::Reply { before } => Self::of(before).before(input.clone()),
+            rho_bot::AboutText::Reaction { model, .. } => UserInput::text(model),
+        })
+    }
+
     /// Context of one block, `text`, which the daemon adds itself.
     pub fn of(text: impl Into<String>) -> Self {
         Self(vec![text.into()])

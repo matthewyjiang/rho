@@ -34,7 +34,7 @@ impl SessionRuntime {
             UserRow::Context,
             model,
             display,
-            /*origin*/ None,
+            DisplayMarks::default(),
             display_key,
             following,
         )
@@ -48,11 +48,24 @@ impl SessionRuntime {
         &mut self,
         prompt: &UserInput,
         origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
         key: Option<MessageKey>,
     ) -> anyhow::Result<InsertedMessage> {
-        let model = stamp_origin(prompt.clone(), origin.as_ref()).stamped(MessageTime::now());
+        let input = match about.as_deref() {
+            Some(about) => crate::app::prompt_content::PromptContext::about(about, prompt)
+                .map_err(anyhow::Error::msg)?,
+            None => prompt.clone(),
+        };
+        let model = stamp_origin(input, origin.as_ref()).stamped(MessageTime::now());
         let [model, display] = [&model, prompt].map(|input| Message::User(input.blocks().into()));
-        let (inserted, []) = self.append_user(UserRow::Prompt, model, display, origin, key, [])?;
+        let (inserted, []) = self.append_user(
+            UserRow::Prompt,
+            model,
+            display,
+            DisplayMarks::prompt(origin, about),
+            key,
+            [],
+        )?;
         Ok(inserted)
     }
 
@@ -61,23 +74,22 @@ impl SessionRuntime {
         row: UserRow,
         model: Message,
         display: Message,
-        origin: Option<MessageOrigin>,
+        marks: DisplayMarks,
         key: Option<MessageKey>,
         following: [Message; N],
     ) -> anyhow::Result<(InsertedMessage, [InsertedMessage; N])> {
         let session = self.built.session.clone();
         let before = session.history();
         session.append_message(model)?;
-        let saved = self.save_user_rows(row, /*coming*/ None, display, origin, key, following);
+        let saved = self.save_user_rows(row, /*coming*/ None, display, marks, key, following);
         if saved.is_err() {
             session.replace_history(before)?;
         }
         saved
     }
 
-    /// Saves `user`, which `row` says what it is and `origin` wrote when the
-    /// person did not, under `user_key` when the host named one (see
-    /// [`PromptScope::key_user_message`]), with the display rows `following`
+    /// Saves `user`, its `marks` and kind `row`, under `user_key` if the host
+    /// named one ([`PromptScope::key_user_message`]), with the rows `following`
     /// it as one node, and returns the rows a reload replays each message
     /// as, in order. `coming` is the model's copy, if the run has yet to add
     /// it to the live history: saved with the row, or a daemon killed before
@@ -90,7 +102,7 @@ impl SessionRuntime {
         row: UserRow,
         coming: Option<Message>,
         user: Message,
-        origin: Option<MessageOrigin>,
+        mut marks: DisplayMarks,
         user_key: Option<MessageKey>,
         following: [Message; N],
     ) -> anyhow::Result<(InsertedMessage, [InsertedMessage; N])> {
@@ -115,11 +127,9 @@ impl SessionRuntime {
             // the revision that has it.
             self.built.session.advance_revision()?;
         }
-        let marks = DisplayMarks {
-            keys: user_key.iter().map(|key| (0, key.clone())).collect(),
-            origins: origin.into_iter().map(|origin| (0, origin)).collect(),
-            ..DisplayMarks::default()
-        };
+        if let Some(key) = &user_key {
+            marks.keys.push((0, key.clone()));
+        }
         let node = self.started_sessions.commit(snapshot, |snapshot| {
             stored.save_snapshot_node(snapshot, &rows, marks, row)
         })?;

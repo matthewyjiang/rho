@@ -158,6 +158,7 @@ struct Noted {
     content: Vec<ContentBlock>,
     /// Who wrote it, when the person did not.
     origin: Option<MessageOrigin>,
+    about: Option<Box<rho_protocol::PromptAbout>>,
     /// What its row is saved under, for a steer its host keeps; its saves
     /// number any other.
     key: Option<MessageKey>,
@@ -168,6 +169,7 @@ impl Noted {
         Self {
             content: user_content(input.blocks()),
             origin,
+            about: None,
             key: None,
         }
     }
@@ -276,8 +278,16 @@ impl LiveEvents {
     /// (`Turn::display`), written by `origin` when the person did not.
     /// Runtime events name the user message a turn saved but do not carry
     /// it, so its [`SessionEvent::MessageInserted`] maps to this input.
-    pub fn prompt(&mut self, input: &UserInput, origin: Option<MessageOrigin>) {
-        self.prompt = Some(Noted::of(input, origin));
+    pub fn prompt(
+        &mut self,
+        input: &UserInput,
+        origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
+    ) {
+        self.prompt = Some(Noted {
+            about,
+            ..Noted::of(input, origin)
+        });
         self.call_ids.cover(&self.replayed_ids);
     }
 
@@ -481,10 +491,14 @@ impl LiveEvents {
     /// prompt was noted, since the event does not carry the message.
     fn user_message(&mut self, inserted: &InsertedMessage) -> Option<FeedEvent> {
         let Noted {
-            content, origin, ..
+            content,
+            origin,
+            about,
+            ..
         } = self.prompt.take()?;
         Some(FeedEvent {
             origin,
+            about,
             ..FeedEvent::from(WireEvent::UserMessage {
                 message: inserted_message_id(inserted),
                 content,
