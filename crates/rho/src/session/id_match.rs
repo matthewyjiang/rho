@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::layout::{session_id_from_path, SessionUnit};
+use super::layout::{session_id_from_path, unit_id, SessionUnit, SESSION_TRANSCRIPT_FILE_NAME};
 
 /// No saved session in any workspace matches the requested id or prefix.
 #[derive(Debug, thiserror::Error)]
@@ -72,10 +72,22 @@ pub(super) fn session_id(path: &Path) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("session file has invalid name: {}", path.display()))
 }
 
+/// Whether the directory entry `name` may be a session whose id `id_prefix`
+/// prefixes. Told without probing the disk, which would take each lookup
+/// longer the more sessions its directory holds.
+fn may_match(name: &str, id_prefix: &str) -> bool {
+    // A transcript right in the directory has its id from the directory's name.
+    name == SESSION_TRANSCRIPT_FILE_NAME
+        || unit_id(name).is_some_and(|id| id.starts_with(id_prefix))
+}
+
 pub(super) fn matching_session_files(dir: &Path, id_prefix: &str) -> anyhow::Result<Vec<PathBuf>> {
     let files = fs::read_dir(dir)?
         .filter_map(Result::ok)
         .filter_map(|entry| {
+            if !may_match(entry.file_name().to_str()?, id_prefix) {
+                return None;
+            }
             let unit = SessionUnit::from_path(&entry.path())?;
             let id = unit.id()?;
             id.starts_with(id_prefix).then(|| unit.transcript_path())
@@ -85,3 +97,7 @@ pub(super) fn matching_session_files(dir: &Path, id_prefix: &str) -> anyhow::Res
     files.sort();
     Ok(files)
 }
+
+#[cfg(test)]
+#[path = "id_match_tests.rs"]
+mod tests;
