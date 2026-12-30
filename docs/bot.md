@@ -52,9 +52,9 @@ You see what the bot sent you, and the [forms, choices and cards](/tools-workspa
 
 `rho bot chat` always opens it. The terminal's list of sessions has it only while it asks you something. A linked machine doesn't see it, neither in its list nor by its id. Over SSH or on a paired device it opens as usual, as that is you.
 
-A reply stays here unless you ask the bot to send a message to a linked channel. Give it the channel ID and, to notify a person or another bot on that server, their member ID. If a name could mean more than one member or channel, provide the IDs rather than guessing. In `message_channel`, `text` alone replies here. `destination` is the channel ID and `mentions` is an optional list of member IDs. Another Rho bot answers only if its owner [gave this bot access](#who-may-do-what) in that channel. People in a channel can't redirect a reply.
+A reply stays here unless you ask or allow the bot to post to a linked channel. The bot can send several messages in one turn, including after you click a card, add a follow-up or the bot gets a notification. Give it the channel ID and, to notify a person or another bot on that server, their member ID. If a name could mean more than one member or channel, provide the IDs rather than guessing. In `message_channel`, `text` alone replies here. `destination` is the channel ID and `mentions` is an optional list of member IDs. Another Rho bot answers only if its owner [gave this bot access](#who-may-do-what) in that channel. People in a channel can't redirect a reply.
 
-Check the external message before you choose **Send this message now**. Review the bot, server, channel, members to notify and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the members listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. The bot can propose only once per direct prompt.
+Check the external message before you choose **Send this message now**. Review the bot, server, channel, members to notify and IDs, and every word: anyone who can read that channel can see it. Decline if the bot misunderstood you, copied something private or took an example for a request. Only the members listed for notification can be pinged. An example, a quote, a previous answer or a permission mode never authorizes a send. You get a link after Discord confirms the post. If the outcome is unclear, check the channel before asking again. By default, you confirm each message separately.
 
 **Require approval for posts** is that question. It is on for each bot and channel until you turn it off for a channel you trust:
 
@@ -66,7 +66,7 @@ rho bot approval agents posts on
 
 **With it off, the message goes out before you see it.** The bot reads what other people write: recent channel messages, its shared memory, files and web pages. Any of it can mislead the bot, so it could post something wrong or private where you asked for something else. Everyone who can read the channel sees it, and Rho can't take it back. Leave it on for a channel with people you don't know.
 
-Only the question goes away. A post still needs a message you write in the Rho chat, one per prompt. Channel turns, queued messages, triggers, notifications and other sessions still can't post there, and Rho checks the channel and the members to notify as before. Changing the setting, either way, cancels a post that waits for your answer: ask again. It doesn't change [approval for work](#work).
+Only the question goes away. Only the bot in its own private chat can post this way. Rho still checks the channel and the members to notify. Changing the setting, either way, cancels a post that waits for your answer: ask again. It doesn't change [approval for work](#work).
 
 As with [other approvals](protocol.md), Rho trusts your frontend and operating system account. It blocks agent answers, not a program controlling your frontend or daemon socket.
 

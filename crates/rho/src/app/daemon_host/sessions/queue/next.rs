@@ -83,8 +83,7 @@ impl Sessions {
             };
             match tried {
                 Tried::Entered(Entered::Started(turn)) => {
-                    // A waiting chat message can be attended for hooks, but
-                    // only a direct owner prompt may propose a Discord post.
+                    // A queued chat message does not get channel news.
                     let asker = match &session.bot {
                         Some(BotSession::Chat(_)) => Asker::Other,
                         Some(BotSession::Channel(_)) | None => {

@@ -35,7 +35,7 @@ impl Sessions {
             .person_joined(&session.job, PersonWaits::NextTurn);
         // After the job knows, which a turn that begins just now asks.
         if let Some(BotSession::Chat(chat)) = &session.bot {
-            chat.acted_on();
+            chat.owner_joined();
         }
         drop(turn);
         self.jobs.wait_saved(&session.job);

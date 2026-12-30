@@ -24,8 +24,7 @@ async fn refused_without_asking(host: &ToolHost, proposal: ToolHostCall) {
 }
 
 // Covers: a private reply escaping the chat or a proposal reaching Discord
-// without its own live, explicit owner answer, including on replay, or a post
-// taken for the answer the owner is owed.
+// without its own live, explicit owner answer, including on replay or cancellation.
 // Owner: the private bot tool, through its host and the fake Discord API
 #[tokio::test]
 async fn only_the_confirmed_message_leaves_the_chat() {
@@ -33,15 +32,11 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     let bots = fake.in_channel().await;
     bots.set_chat(&id("chat")).unwrap();
     let chat = bots.chat_session(&id("chat"));
-    // One host serializes calls. Two can race for the same private turn.
-    let client = || {
-        ToolHost::builder()
-            .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
-            .invocation_source(ToolInvocationSource::Model)
-            .build()
-            .unwrap()
-    };
-    let (host, other) = (client(), client());
+    let host = ToolHost::builder()
+        .tool_shared(chat_bundle(chat.clone()).tools()[0].clone())
+        .invocation_source(ToolInvocationSource::Model)
+        .build()
+        .unwrap();
     let call = |args| ToolHostCall::new(TOOL_NAME, args);
     let proposal =
         || call(json!({"text":"@everyone hi", "destination":CHANNEL, "mentions":["3", ROBOT]}));
@@ -55,21 +50,9 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     ] {
         assert!(host.invoke(call(args)).await.is_err());
     }
-    refused_without_asking(&host, proposal()).await;
     let mut previous = None;
-    for decision in [
-        "no",
-        "agent",
-        "ended",
-        "steered",
-        "acted",
-        "forgotten",
-        "yes",
-    ] {
+    for decision in ["no", "agent", "cancelled", "forgotten", "yes"] {
         bots.set_chat(&id("chat")).unwrap();
-        BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
-        chat.owner_joined();
-        let mut owner = Some(chat.owner_turn(|| true));
         let mut run = host.start(proposal()).unwrap();
         while let Some(event) = run.next_event().await {
             let ToolHostEvent::HostInputRequested(mut pending) = event else {
@@ -87,24 +70,15 @@ async fn only_the_confirmed_message_leaves_the_chat() {
             if let Some(old) = previous.replace(yes.clone()) {
                 assert!(pending.respond(old).is_err());
             }
-            refused_without_asking(&other, proposal()).await;
             let answer = match decision {
                 "no" => no,
                 "agent" => yes.with_source(HostInputSource::Agent),
-                "steered" => {
-                    chat.steered();
-                    yes
-                }
-                "acted" => {
-                    chat.acted_on();
-                    yes
+                "cancelled" => {
+                    run.cancel();
+                    continue;
                 }
                 "forgotten" => {
                     bots.forget_session(&id("chat"));
-                    yes
-                }
-                "ended" => {
-                    drop(owner.take());
                     yes
                 }
                 _ => yes,
@@ -118,9 +92,6 @@ async fn only_the_confirmed_message_leaves_the_chat() {
         }
         let link = result.unwrap();
         assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
-        let session = BotSession::Chat(chat.clone());
-        assert!(session.reminder().is_some());
-        refused_without_asking(&host, proposal()).await;
     }
     assert_eq!(fake.said(), ["<@3> <@8> @everyone hi"]);
     let (channel, body) = fake.world().posted[0].clone();
@@ -133,9 +104,8 @@ async fn only_the_confirmed_message_leaves_the_chat() {
     assert_eq!(body["enforce_nonce"], true);
 }
 
-// Covers: turning the question off for one channel letting anything but the
-// owner's own turn post, a turn post twice, an unchecked mention or another
-// channel or bot go unasked.
+// Covers: skipping confirmation for a script, unchecked mention, another
+// channel or another bot when one channel has approval turned off.
 // Owner: the private bot tool, through its host and the fake Discord API
 #[tokio::test]
 async fn without_approval_only_the_question_is_skipped() {
@@ -171,27 +141,13 @@ async fn without_approval_only_the_question_is_skipped() {
             json!({"text":"@everyone hi", "destination":channel, "mentions":[mention]}),
         )
     };
-    let begin = |chat: &ChatSession| {
-        BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
-        chat.owner_turn(|| true)
-    };
-
     BotSession::Chat(chat.clone()).turn_began(Asker::Other);
-    refused_without_asking(&model, post(CHANNEL, "3")).await;
-    drop(begin(&chat));
-    refused_without_asking(&model, post(CHANNEL, "3")).await;
-    let turn = begin(&chat);
     let script = host(&chat, ToolInvocationSource::Host);
     refused_without_asking(&script, post(CHANNEL, "3")).await;
-    chat.steered();
-    refused_without_asking(&model, post(CHANNEL, "3")).await;
-    drop(turn);
     for (channel, mention) in [(CHANNEL, "4"), (ChannelId(999), "3")] {
-        let _turn = begin(&chat);
         refused_without_asking(&model, post(channel, mention)).await;
     }
     for (chat, channel) in [(&chat, OTHER), (&sibling, CHANNEL)] {
-        let _turn = begin(chat);
         let host = host(chat, ToolInvocationSource::Model);
         let mut run = host.start(post(channel, "3")).unwrap();
         let mut asked = false;
@@ -208,14 +164,12 @@ async fn without_approval_only_the_question_is_skipped() {
     }
     assert!(fake.said().is_empty());
 
-    let _turn = begin(&chat);
     let mut run = model.start(post(CHANNEL, "3")).unwrap();
     while let Some(event) = run.next_event().await {
         assert!(!matches!(event, ToolHostEvent::HostInputRequested(_)));
     }
     let link = run.outcome().await.unwrap();
     assert_eq!(link.content(), "https://discord.com/channels/50/100/1");
-    refused_without_asking(&model, post(CHANNEL, "3")).await;
     assert_eq!(fake.said(), ["<@3> @everyone hi"]);
     assert_eq!(
         fake.world().posted[0].1["allowed_mentions"],
@@ -334,7 +288,6 @@ async fn pending_confirmation_belongs_to_one_bot_and_link() {
         .unwrap();
     for change in ["rename", "relink", "sibling", "remove"] {
         BotSession::Chat(chat.clone()).turn_began(Asker::Owner);
-        let _turn = chat.owner_turn(|| true);
         let call = ToolHostCall::new(TOOL_NAME, json!({"destination":CHANNEL,"text":change}));
         let mut run = host.start(call).unwrap();
         let mut asked = false;

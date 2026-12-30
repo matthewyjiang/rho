@@ -759,17 +759,6 @@ async fn run_turn(
         model: context.send().before(turn.model),
         ..turn
     };
-    let _owner_turn = match &view.session.bot {
-        Some(BotSession::Chat(chat))
-            if private && turn.calls.is_empty() && turn.model == turn.display =>
-        {
-            let cancel = cancel.clone();
-            let stopping = stopping.clone();
-            Some(chat.owner_turn(move || !cancel.is_cancelled() && !stopping.is_cancelled()))
-        }
-        _ => None,
-    };
-    // After the check above, which refuses a client's context.
     if let (Some(BotSession::Chat(chat)), true) = (&view.session.bot, private) {
         let blocks = chat.news().into_iter().map(PromptContext::of);
         let news = blocks

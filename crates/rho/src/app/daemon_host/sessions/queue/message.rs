@@ -157,7 +157,7 @@ impl Message {
         self.unattended || self.brought.is_none()
     }
 
-    /// Only a direct prompt from the person can confirm a private chat action.
+    /// A direct prompt from the owner gets channel news in the private chat.
     pub(in crate::app::daemon_host::sessions) fn asker(
         &self,
         session: &LoadedSession,

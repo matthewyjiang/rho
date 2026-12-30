@@ -183,6 +183,7 @@ struct Silent {
     may: Semaphore,
     /// Whether its requests fail.
     fails: AtomicBool,
+    post_twice: AtomicBool,
 }
 
 impl ModelProvider for Silent {
@@ -206,6 +207,19 @@ impl ModelProvider for Silent {
                 if format!("{input:?}").contains(&format!("{REMINDER:?}")) {
                     return Err(ProviderError::empty_response("nothing"));
                 }
+            }
+            if self.post_twice.swap(false, Ordering::SeqCst) {
+                let posts = ["first", "second"]
+                    .into_iter()
+                    .map(|text| {
+                        ContentBlock::ToolCall(rho_sdk::model::ToolCall::new(
+                            text.into(),
+                            "message_channel".into(),
+                            json!({"destination":"100", "text":text}),
+                        ))
+                    })
+                    .collect();
+                return Ok(ModelResponse::Assistant(posts));
             }
             let text = ContentBlock::Text("nothing new".to_owned());
             Ok(ModelResponse::Assistant(vec![text]))
@@ -289,6 +303,7 @@ impl Chatting {
             requests: AtomicUsize::new(0),
             may: Semaphore::new(0),
             fails: AtomicBool::new(false),
+            post_twice: AtomicBool::new(false),
         });
         let parent = None;
         let mut session = opened(&sessions, &root, Load::Waking, model.clone(), parent).await;
@@ -298,7 +313,7 @@ impl Chatting {
             let mut engine = session.engine.lock().await;
             let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
             runtime.enable_host_prompt_for_tests(root.path());
-            runtime.answer_as_for_tests(bot.clone());
+            runtime.answer_as_for_tests(bot.clone()).await;
             session.background.refresh(runtime);
         }
         session.bot = Some(bot.clone());
@@ -338,7 +353,7 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         (Prompt(agent), Nothing, 1),
         (Notice, AgentSteers, 2),
         (Prompt(owner), Nothing, 2),
-        (OwnerActed, Nothing, 2),
+        (OwnerActed, Nothing, 3),
         (OwnerActedAsTurnEnded, Nothing, 2),
         (Notice, OwnerSteers, 3),
         (Prompt(owner), AnsweredThenOwnerSteers, 3),
@@ -354,7 +369,14 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         } = Chatting::on().await;
         match starts {
             Notice => notify(&session),
-            OwnerActed => act(&sessions, &session).await,
+            OwnerActed => {
+                // The two posts after the click still leave the owner owed a reply.
+                _kept
+                    .0
+                    .require_post_approval(bot.owner(), /*required*/ false);
+                model.post_twice.store(true, Ordering::SeqCst);
+                act(&sessions, &session).await;
+            }
             OwnerActedAsTurnEnded => {
                 let turn = TurnRecord::starting(/*key_digest*/ None);
                 let started = jobs.start_turn(&session.job, turn, CallerContext::ROOT);
@@ -390,6 +412,9 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         }
         model.may.add_permits(1);
         until(|| session.turn().active.is_none(), "the turn didn't end").await;
+        if matches!(starts, OwnerActed) {
+            assert_eq!(_kept.0.said(), ["first", "second"]);
+        }
         assert_eq!(asked(), requests, "{starts:?}, {then:?}");
         let state = jobs.get(&session.job).unwrap().state;
         assert_eq!(

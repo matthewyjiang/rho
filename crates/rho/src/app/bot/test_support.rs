@@ -389,7 +389,7 @@ impl Fake {
             .unwrap();
     }
 
-    pub(super) fn require_post_approval(&self, bots: &Bots, required: bool) {
+    pub(in crate::app) fn require_post_approval(&self, bots: &Bots, required: bool) {
         let revision = bots.state().record.discord().unwrap().channels[&CHANNEL]
             .post_approval
             .revision

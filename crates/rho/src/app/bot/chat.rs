@@ -1,7 +1,6 @@
 //! The bot's Rho chat with the machine's person: a session like any
 //! other of theirs, but that they see what the bot sends with
 //! `message_channel`, as people in a channel do, and the surfaces it shows.
-//! Only a direct turn can ask to post elsewhere.
 
 use rho_gateways::discord::ids::ChannelId;
 use std::{
@@ -133,8 +132,6 @@ struct Turn {
     told: bool,
     /// Whether its owner did nothing since the reminder on its way was due.
     reminding: bool,
-    proposal: Option<Box<dyn Fn() -> bool + Send + Sync>>,
-    steered: bool,
 }
 
 impl Bots {
@@ -273,15 +270,6 @@ impl ChatSession {
         std::mem::take(&mut self.turn().told)
     }
 
-    /// Only the daemon running a direct prompt holds the turn open. Neither
-    /// the tool nor a pending confirmation keeps that authority alive.
-    pub(crate) fn owner_turn(&self, active: impl Fn() -> bool + Send + Sync + 'static) -> Arc<()> {
-        let turn = Arc::new(());
-        let live = Arc::downgrade(&turn);
-        self.turn().proposal = Some(Box::new(move || live.upgrade().is_some() && active()));
-        turn
-    }
-
     /// The owner has a part in the turn: they started it, wrote in it or acted
     /// on a surface. They are owed an answer from here on, whatever they had
     /// before.
@@ -289,17 +277,6 @@ impl ChatSession {
         let mut turn = self.turn();
         turn.owed = true;
         turn.reminding = false;
-    }
-
-    /// The owner acts on a surface, which may change what they asked for as a
-    /// steer does.
-    pub(crate) fn acted_on(&self) {
-        self.steered();
-        self.owner_joined();
-    }
-
-    pub(crate) fn steered(&self) {
-        self.turn().steered = true;
     }
 
     pub(crate) async fn send(
@@ -310,20 +287,9 @@ impl ChatSession {
         context: &ToolContext,
     ) -> Result<String, String> {
         if context.invocation_source() != ToolInvocationSource::Model {
-            return Err("Only the bot in a direct turn of this chat can propose a message.".into());
+            return Err("Only the bot in this private chat can post to a channel.".into());
         }
-        // Consume before the first await. Even a lost response must not lead
-        // to a second attempt with a new nonce.
-        let current =
-            self.turn().proposal.take().ok_or(
-                "Ask your owner here. Only one proposal is possible per direct owner prompt.",
-            )?;
-        let current = || {
-            current()
-                && !context.cancellation().is_cancelled()
-                && !self.turn().steered
-                && self.is_current()
-        };
+        let current = || !context.cancellation().is_cancelled() && self.is_current();
         if !current() {
             return Err(EXPIRED.into());
         }
