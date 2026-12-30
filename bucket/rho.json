@@ -1,12 +1,12 @@
 {
-  "version": "3.39.0",
+  "version": "3.40.0",
   "description": "Lightning-fast coding agents, on all your machines, with any model.",
   "homepage": "https://github.com/matthewyjiang/rho",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/matthewyjiang/rho/releases/download/rho-coding-agent-v3.39.0/rho-x86_64-pc-windows-msvc.zip",
-      "hash": "ba6669300405527b58f1849279dc3e52740bf74159e64073b449f0d217a5d36e"
+      "url": "https://github.com/matthewyjiang/rho/releases/download/rho-coding-agent-v3.40.0/rho-x86_64-pc-windows-msvc.zip",
+      "hash": "657bdc71cf3e863996db896f69a8d9f0c3118c25b7b507fdff95b09f72f485e0"
     }
   },
   "bin": "rho.exe",
