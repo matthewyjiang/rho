@@ -24,7 +24,11 @@ use rho_sdk::CancellationToken;
 use rusqlite::{params, Connection, Transaction};
 
 use super::{
-    delete, index, layout::SessionUnit, lease, persistence::ResolvedSession, search_index,
+    delete, index,
+    layout::SessionUnit,
+    lease,
+    persistence::ResolvedSession,
+    search_index::{self, older},
 };
 use crate::{git::is_missing, paths::drafts_database_path, sqlite_support};
 use rho_other_agents::subagent::unix_now_secs;
@@ -211,10 +215,13 @@ pub fn clear_text(root: &Path, gone: &Gone) -> anyhow::Result<bool> {
             )?)
         })?;
     }
-    match search_index::open_existing(root)? {
-        Some(mut search) => Ok(search_index::forget(&mut search, &path, || gone.is_gone())?),
-        None => Ok(true),
+    if let Some(mut search) = search_index::open_existing(root)? {
+        if !search_index::forget(&mut search, &path, || gone.is_gone())? {
+            return Ok(false);
+        }
     }
+    older::forget(root, &path)?;
+    Ok(true)
 }
 
 /// Clears what was left unsent in session `id`, of which no copy is saved.
@@ -260,6 +267,7 @@ pub fn clear_words(root: &Path, stopping: &CancellationToken) -> anyhow::Result<
             std::thread::sleep(MERGE_PAUSE);
             Ok(())
         })?;
+        older::remove(root, &search)?;
     }
     sync_logs(root)?;
     with_index(root, |connection| {
@@ -287,7 +295,9 @@ const MERGE_PAUSE: Duration = Duration::from_millis(100);
 ///
 /// When the disk lacks the space, before anything is written.
 pub fn clear_leftovers(root: &Path, stopping: &CancellationToken) -> anyhow::Result<()> {
-    let databases = databases(root);
+    let mut databases = databases(root);
+    // It goes as a whole.
+    databases.retain(|database| *database != older::path(root));
     for database in &databases {
         sqlite_support::check_room_to_vacuum(database)?;
     }
@@ -346,6 +356,7 @@ fn databases(root: &Path) -> Vec<PathBuf> {
         .into_iter()
         .chain([
             index::database_path(root),
+            older::path(root),
             search_index::database_path(root),
         ])
         .filter(|path| path.is_file())

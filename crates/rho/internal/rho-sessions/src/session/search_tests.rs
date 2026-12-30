@@ -255,35 +255,6 @@ fn indexed_evidence_tracks_source_changes_without_mutating_transcripts() {
     );
 }
 
-// Covers: an existing derived cache must rebuild positional anchors once rather
-// than preserve unsafe handles through the unchanged-file shortcut.
-// Owner: session search cache migration.
-#[test]
-fn positional_anchor_cache_rebuilds_once() {
-    let root = TempDir::new().unwrap();
-    let cwd = TempDir::new().unwrap();
-    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
-    session
-        .append_message(&Message::user_text("migrationneedle"))
-        .unwrap();
-    let args = json!({"action":"search","query":"migrationneedle"});
-    let original = run(root.path(), cwd.path(), "current", args.clone());
-    {
-        let connection = Connection::open(root.path().join("search.sqlite3")).unwrap();
-        // The table layout is unchanged; v1 differs in its cached anchor format.
-        connection
-            .execute_batch("update evidence set anchor='10:0'; pragma user_version=1;")
-            .unwrap();
-    }
-    let migrated = run(root.path(), cwd.path(), "current", args.clone());
-    assert_eq!(migrated["sessions"], original["sessions"]);
-    assert_eq!(migrated["index"]["files_updated"], 1);
-    assert_eq!(migrated["index"]["reconciled"], true);
-    let warm = run(root.path(), cwd.path(), "current", args);
-    assert_eq!(warm["index"]["files_checked"], 0);
-    assert_eq!(warm["index"]["bytes_read"], 0);
-}
-
 // Covers: explicit refresh must repair scope after Git metadata changes without
 // rereading unchanged transcripts. Owner: session search integration.
 #[test]
@@ -415,7 +386,7 @@ fn refresh_preserves_scope_for_deleted_workspaces() {
             if !changed {
                 assert_eq!(result["index"]["bytes_read"], 0);
             }
-            let connection = Connection::open(root.path().join("search.sqlite3")).unwrap();
+            let connection = Connection::open(search_index::database_path(root.path())).unwrap();
             let stored = connection
                 .query_row("select worktree,repo from files", [], |row| {
                     Ok((
@@ -603,6 +574,52 @@ fn current_scope_pages_only_this_sessions_messages() {
     }
 }
 
+// Covers: a search of a long conversation of its own going on after it was
+// cancelled or its time was up, as it doesn't ask the index, whose queries end.
+// Owner: session search contract.
+#[test]
+fn a_cancel_ends_a_search_of_ones_own_session() {
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let current = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    for _ in 0..300 {
+        current
+            .append_message(&Message::user_text("noteword"))
+            .unwrap();
+    }
+    let caller = caller(cwd.path(), current.id());
+    let reader = Reader::of(root.path(), cwd.path());
+    let places = Places::resolve(root.path(), caller, reader, Scope::Current).unwrap();
+    let search = |cancellation: &CancellationToken| {
+        let asked = Asked {
+            places: &places,
+            current: current.id(),
+            times: Times::Shown,
+        };
+        let target = SearchTarget {
+            query: "noteword",
+            scope: Scope::Current,
+            period: None,
+            limit: 5,
+            offset: 0,
+        };
+        search_current(root.path(), asked, target, 10_000, cancellation)
+    };
+    let cancelled = CancellationToken::new();
+    // Not through `execute`, which asks for a cancel before it begins.
+    cancelled.cancel();
+
+    assert!(search(&CancellationToken::new()).is_ok());
+    let error = search(&cancelled).unwrap_err();
+    let code = error
+        .downcast_ref()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    assert_eq!(
+        code,
+        Some(rusqlite::ErrorCode::OperationInterrupted),
+        "{error}"
+    );
+}
+
 // Covers: a date limit must go by each message's own time in every scope, with
 // counts and paging that match; a message without a time must not vanish, a
 // text said again shows its later time, and an empty result says that the
@@ -630,27 +647,33 @@ fn dates_limit_a_search_by_each_messages_own_time() {
             .extend(args.as_object().unwrap().clone());
         run(root.path(), cwd.path(), current, all)
     };
-    search("other", json!({}));
-    let index = search_index::open(root.path()).unwrap();
-    for (which, text, day) in [
-        ("min", "dateword first", Some(18)),
-        ("min", "dateword second", Some(19)),
-        ("min", "dateword third", Some(20)),
-        ("min", "dateword undated", None),
-        ("min", "echoword", Some(18)),
-        ("max", "echoword", Some(20)),
-    ] {
-        let noon = day.map(|day| {
+    let path = session.path().to_owned();
+    let id = session.id().to_owned();
+    drop(session);
+    // Each message is a line of its own, and "echoword" is said twice.
+    let mut days = [Some(18), Some(19), Some(20), None, Some(18), Some(20)].into_iter();
+    let transcript = fs::read_to_string(&path).unwrap();
+    let redated = transcript.lines().map(|line| {
+        if !line.contains("dateword") && !line.contains("echoword") {
+            return format!("{line}\n");
+        }
+        let time = days.next().unwrap().map_or("undated".to_owned(), |day| {
             let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
             let noon = date.and_hms_opt(12, 0, 0).unwrap();
-            noon.and_local_timezone(Local).unwrap().timestamp()
+            let noon = noon.and_local_timezone(Local).unwrap();
+            noon.timestamp().to_string()
         });
-        let update = format!(
-            "update evidence set saved_at=?1
-             where rowid=(select {which}(rowid) from evidence where text=?2)"
-        );
-        index.execute(&update, params![noon, text]).unwrap();
-    }
+        let parts: Vec<_> = line.split("\"timestamp\":\"").collect();
+        let rest = parts[1..].iter().map(|part| {
+            let (_, rest) = part.split_once('"').unwrap();
+            format!("\"timestamp\":\"{time}\"{rest}")
+        });
+        format!("{}{}\n", parts[0], rest.collect::<String>())
+    });
+    let redated: String = redated.collect();
+    fs::write(&path, redated).unwrap();
+    assert_eq!(days.next(), None);
+    search("other", json!({"refresh":true}));
     let saved = |excerpts: &Value| {
         let mut saved = excerpts
             .as_array()
@@ -679,7 +702,7 @@ fn dates_limit_a_search_by_each_messages_own_time() {
     ] {
         let mut own = dates.clone();
         own["scope"] = json!("current");
-        let own = search(session.id(), own);
+        let own = search(&id, own);
         assert_eq!(own["total_matches"], expected.len(), "{dates}");
         assert_eq!(saved(&own["matches"]), expected, "{dates}");
         let prior = search("other", dates.clone());
@@ -689,15 +712,15 @@ fn dates_limit_a_search_by_each_messages_own_time() {
             "{dates}"
         );
     }
-    index
-        .execute("delete from evidence where saved_at is null", [])
-        .unwrap();
     // Said on the 18th and again on the 20th: it shows the later time.
     let again = search("other", json!({"query":"echoword"}));
     assert_eq!(saved(&again["sessions"][0]["excerpts"]), vec![noon(20)]);
     let past_the_end = search("other", json!({"since":"2026-12-19","offset":5}));
     assert_eq!(past_the_end["total_sessions"], 1);
-    let late = search("other", json!({"since":"2026-12-21","scope":"all"}));
+    let late = search(
+        "other",
+        json!({"query":"echoword","since":"2026-12-21","scope":"all"}),
+    );
     assert_eq!(late["total_sessions"], 0);
     assert!(late["hint"].is_string());
 }
@@ -935,12 +958,11 @@ fn a_session_is_found_once_through_either_name_of_the_home() {
     // the stored name, and no journal entry names it any more.
     for alone in [false, true] {
         for copy in [
-            "insert into files select 'older', ?1, id, cwd, worktree, repo, size, stamp,
+            "insert into files select null, 'older', ?1, id, cwd, worktree, repo, size, stamp,
                  omitted, person_facing, bot from files where path=?2",
-            "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
-                 select 'older', e.anchor, e.role, e.text, e.omitted, e.at_kind, e.at_id,
-                 e.saved_at from evidence e join files f on f.key=e.session
-                 where f.path=?2 and ?1<>?2",
+            "insert into evidence(rowid,text,anchor)
+                 select max(f.number)<<24, 'secondneedle', 'n:0:' from files f
+                 where ?1<>?2",
         ] {
             assert!(search.execute(copy, [linked, stored]).unwrap() > 0);
         }
@@ -1040,19 +1062,6 @@ fn private_chat_only_reads_its_own_copy_of_a_shared_channel() {
         assert!(linked(&read).is_err());
     }
     assert!(ids(&linked(&search).unwrap()).is_empty());
-
-    // A v8 cache would classify named workspaces as ordinary sessions. Even
-    // a linked request before the first local refresh must not see them.
-    let (chat, current, history) = &bots[1];
-    {
-        let connection = search_index::open(&root).unwrap();
-        connection
-            .execute("update files set bot=null where id=?1", [history])
-            .unwrap();
-        connection.pragma_update(None, "user_version", 8).unwrap();
-    }
-    assert!(ids(&linked(&search).unwrap()).is_empty());
-    assert_eq!(ids(&run(&root, chat, current, search)), [history.as_str()]);
 }
 
 // Covers: the bot's chat that can't find what was said in its channels, or

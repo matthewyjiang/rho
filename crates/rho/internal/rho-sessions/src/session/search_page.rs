@@ -13,14 +13,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_protocol::{ExcerptRole, MessageId, SearchExcerpt, SearchLocation, ToolCallId};
-use rusqlite::{params, Connection};
+use rho_protocol::{ExcerptRole, SearchExcerpt};
+use rho_sdk::CancellationToken;
+use rusqlite::Connection;
 
 use super::{
     catalog::{self, CatalogError},
     index::RootSpelling,
     search::{fts_query, LastTerm},
-    search_window::window,
+    search_evidence::{self, Evidence, Texts, MESSAGE_BITS},
+    search_index::older,
+    search_window::Window,
     SessionSummary,
 };
 
@@ -164,13 +167,13 @@ pub fn search(
     let connection = &connection.unchecked_transaction().map_err(store)?;
     let mut found = Vec::new();
     {
+        let or_older = older::or_matches(connection, "", "true").map_err(store)?;
         // Materialized so SQLite cannot flatten bm25() into the windows.
         let mut statement = connection
-            .prepare(
+            .prepare(&format!(
                 "with matches as materialized (
-                    select e.rowid, e.session, bm25(evidence_fts) as score
-                    from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
-                    where evidence_fts match ?1
+                    select rowid, rowid>>{MESSAGE_BITS} as session, bm25(evidence) as score
+                    from evidence where evidence match ?1 {or_older}
                  ), ranked as (
                     select rowid, session, count(*) over (partition by session) as matching,
                            min(score) over (partition by session) as best,
@@ -179,9 +182,9 @@ pub fn search(
                  ) select f.path, r.best, r.matching,
                           max(case when r.n=1 then r.rowid end),
                           max(case when r.n=2 then r.rowid end)
-                   from ranked r join files f on f.key=r.session
-                   where r.n<=2 group by r.session",
-            )
+                   from ranked r join files f on f.number=r.session
+                   where r.n<=2 group by r.session"
+            ))
             .map_err(store)?;
         let mut rows = statement.query([&query]).map_err(store)?;
         while let Some(row) = rows.next().map_err(store)? {
@@ -191,6 +194,7 @@ pub fn search(
             };
             found.push(Found {
                 summary,
+                path: PathBuf::from(path),
                 best: row.get(1).map_err(store)?,
                 matching: row.get(2).map_err(store)?,
                 rowids: [row.get(3).map_err(store)?, row.get(4).map_err(store)?],
@@ -216,38 +220,15 @@ pub fn search(
         page.truncate(limit.get());
         page.last().expect("a full page").place().encode()
     });
-    // One pass over the matches for the whole page: FTS5 serves a rowid
-    // constraint by running the match again per rowid, which for a short
-    // prefix costs ~40 ms each, so `+` keeps the rowids a filter instead.
-    let rowids: Vec<i64> = page
-        .iter()
-        .flat_map(|found| found.rowids.into_iter().flatten())
-        .collect();
-    let mut excerpts: HashMap<i64, SearchExcerpt> = connection
-        .prepare(
-            "select e.role, e.text, highlight(evidence_fts,0,char(30),char(31)),
-                    e.at_kind, e.at_id, e.saved_at, e.rowid
-             from evidence_fts join evidence e on e.rowid=evidence_fts.rowid
-             where evidence_fts match ?1
-               and +evidence_fts.rowid in (select value from json_each(?2))",
-        )
-        .map_err(store)?
-        .query_map(
-            params![query, serde_json::to_string(&rowids).expect("ids encode")],
-            |row| Ok((row.get(6)?, excerpt(row)?)),
-        )
-        .map_err(store)?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(store)?;
     let mut hits = Vec::with_capacity(page.len());
     for found in page {
         let mut shown: Vec<SearchExcerpt> = Vec::with_capacity(2);
-        for excerpt in found
-            .rowids
-            .into_iter()
-            .flatten()
-            .filter_map(|rowid| excerpts.remove(&rowid))
-        {
+        let messages =
+            search_evidence::matched(connection, &found.path, found.rowids).map_err(store)?;
+        let texts = Texts::of(&messages, &CancellationToken::new()).map_err(store)?;
+        for (place, message) in messages.iter().enumerate() {
+            let window = texts.window(place, &query).map_err(store)?;
+            let excerpt = excerpt(message, window);
             if !shown
                 .iter()
                 .any(|previous| previous.role == excerpt.role && previous.text == excerpt.text)
@@ -271,6 +252,8 @@ pub fn search(
 /// A matching session before its page is cut.
 struct Found {
     summary: SessionSummary,
+    /// As the index spells it.
+    path: PathBuf,
     /// Its best message's bm25 score: lower is more relevant.
     best: f64,
     matching: u64,
@@ -345,31 +328,16 @@ impl Cursor<'_> {
     }
 }
 
-/// A matching message as a hit shows it, from the excerpt query's row.
-fn excerpt(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchExcerpt> {
-    let role = match row.get_ref(0)?.as_str()? {
+/// `message` as a hit shows it: `shown` of it.
+fn excerpt(message: &Evidence, shown: Window) -> SearchExcerpt {
+    let role = match message.role {
         "user" => ExcerptRole::User,
         "assistant" | "assistant_aborted" => ExcerptRole::Agent,
         "tool_result" => ExcerptRole::ToolResult,
         "tool_error" => ExcerptRole::ToolError,
         _ => ExcerptRole::Unknown,
     };
-    let text: String = row.get(1)?;
-    let highlighted: String = row.get(2)?;
-    let shown = window(&text, &highlighted);
-    let at = match (
-        row.get_ref(3)?.as_str_or_null()?,
-        row.get::<_, Option<String>>(4)?,
-    ) {
-        (Some("message"), Some(id)) => Some(SearchLocation::Message {
-            id: MessageId::new(id),
-        }),
-        (Some("tool_call"), Some(id)) => Some(SearchLocation::ToolCall {
-            id: ToolCallId::new(id),
-        }),
-        _ => None,
-    };
-    Ok(SearchExcerpt::new(
+    SearchExcerpt::new(
         role,
         shown.text,
         shown
@@ -378,7 +346,7 @@ fn excerpt(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchExcerpt> {
             // A window is a few hundred bytes.
             .map(|range| range.start as u32..range.end as u32)
             .collect(),
-        at,
-        row.get(5)?,
-    ))
+        message.at.clone(),
+        message.saved_at,
+    )
 }

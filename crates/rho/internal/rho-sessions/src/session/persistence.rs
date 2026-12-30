@@ -689,7 +689,7 @@ fn find_indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>
 }
 
 /// The session indexed under exactly `id`, in whichever workspace it is.
-fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
+pub(super) fn indexed(root: &Path, id: &str) -> anyhow::Result<Option<ResolvedSession>> {
     let exact: Vec<_> = index::matching_sessions_any_workspace(root, id)?
         .into_iter()
         .filter(|(path, _)| session_id_from_path(path).as_deref() == Some(id))

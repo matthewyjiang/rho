@@ -24,9 +24,6 @@ use super::{
 };
 
 const METADATA_KEY: &str = "rho.todo.v1";
-/// The words every restatement opens with, for a full-text index to find the
-/// ones it holds.
-pub(crate) const RESTATEMENT_TITLE: &str = "task checklist restated after compaction";
 const RESTATEMENT_HEADER: &str = "[task checklist restated after compaction] Your current checklist, which later todo calls replace or change. This is context, not a new request.";
 /// The header of restatements in sessions saved before calls could change
 /// single items.

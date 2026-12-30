@@ -3,6 +3,7 @@ use std::{fs, path::Path};
 use pretty_assertions::assert_eq;
 use rho_providers::model::Message;
 use rho_sdk::CancellationToken;
+use rusqlite::params;
 
 use super::{
     clear_leftovers, clear_text, clear_words, empty_logs, leftovers_are_cleared, pending,
@@ -13,7 +14,10 @@ use crate::{
     drafts::{DraftMessage, DraftOwner, DraftStore},
     paths::drafts_database_path,
     session::{
-        delete::delete_target_in_roots, index, persistence::ResolvedSession, search_index,
+        delete::delete_target_in_roots,
+        index,
+        persistence::ResolvedSession,
+        search_index::{self, older},
         session_root_in, DeleteOptions, Session, SessionOrigin, SessionTarget,
     },
 };
@@ -180,12 +184,53 @@ fn a_cleared_delete_leaves_no_text() {
     let kept: usize = search_index::open(&home.sessions)
         .unwrap()
         .query_row(
-            "select count(*) from evidence_fts where evidence_fts match 'keptzq7'",
+            "select count(*) from evidence where evidence match 'keptzq7'",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(kept, 1);
+}
+
+// Covers: a deleted session's text left in the index of an older rho, which
+// searches still read while the new one is built, or words of it left once
+// that is done. Owner: clearing deleted sessions.
+#[test]
+fn a_cleared_delete_leaves_no_text_in_an_older_index() {
+    let home = Home::new();
+    for name in ["gone", "kept"] {
+        home.save(name);
+    }
+    older::tests::index_as_an_older_rho(&home.sessions);
+    let new = search_index::open(&home.sessions).unwrap();
+    let cursor: (String, i64) = new
+        .query_row("select * from cursor", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    new.execute("delete from cursor", []).unwrap();
+    let older = rusqlite::Connection::open(older::path(&home.sessions)).unwrap();
+
+    home.delete("gone");
+    assert_eq!(home.clear_texts(), [Some("gone".into())]);
+    let clear = || clear_leftovers(&home.sessions, &CancellationToken::new()).unwrap();
+    clear();
+    let left: String = older
+        .query_row("select group_concat(text) from evidence", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, needle("kept"), "searches still read it");
+    drop(older);
+    new.execute(
+        "insert into cursor values(?1,?2)",
+        params![cursor.0, cursor.1],
+    )
+    .unwrap();
+    clear();
+    empty_logs(&home.sessions).unwrap();
+
+    assert_eq!(home.holding(&needle("gone")), Vec::<String>::new());
 }
 
 /// `count` different words.

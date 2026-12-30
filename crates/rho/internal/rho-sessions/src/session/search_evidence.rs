@@ -2,20 +2,31 @@
 //! never enter the retrieval index. Evidence is the display rows a load of a
 //! session replays, along its active branch, so a match is always one a
 //! client that opens the session can see. Anchors bind a saved row to its
-//! evidence.
+//! evidence. The index keeps their words and not their text, which is read
+//! from the transcript again.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{BufRead, BufReader, Seek, SeekFrom},
+    path::Path,
+};
 
-use rho_protocol::SearchLocation;
+use rho_protocol::{MessageId, SearchLocation, ToolCallId};
 use rho_providers::model::{ContentBlock, Message};
-use rusqlite::{params, Transaction};
+use rho_sdk::CancellationToken;
+use rusqlite::{params, Connection, Transaction};
 use sha2::{Digest, Sha256};
 
 use super::{
-    persistence::discord_text,
+    display_rows::DisplayRowFormat,
+    loaded_history::{active_display_from_tree, projected},
+    persistence::{discord_text, SessionEntry},
     search::TOOL_NAME,
-    search_window::{CLOSE, OPEN},
+    search_refresh::{end_queries, LONGEST},
+    search_window::{window, Window, CLOSE, OPEN},
     tree::ProjectedMessage,
+    tree_reader::with_tree_at,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +39,8 @@ pub(super) struct Evidence {
     pub at: Option<SearchLocation>,
     /// When the row was saved, in unix seconds.
     pub saved_at: Option<u64>,
+    /// Where the row's line starts in the transcript ([`find_lines`]), or 0.
+    pub line: u64,
 }
 
 impl Evidence {
@@ -52,55 +65,187 @@ impl Evidence {
     }
 }
 
-/// The stored anchors of a session. An index holds them, so this reads no
-/// text. Not in order, as for that SQLite would read the rows themselves.
-pub(super) const STORED_SQL: &str = "select rowid,anchor from evidence where session=?1";
+/// How many bits of a rowid in the index count a session's messages; those
+/// above are the session's number.
+pub(super) const MESSAGE_BITS: u32 = 24;
 
-/// Makes `evidence`, in transcript order, all the index holds of `session`.
-///
-/// Rows are read in rowid order, so rowids must follow transcript order: a
-/// row stays while the next of `evidence` is the same, one that isn't goes,
-/// and the rest of `evidence` is written after those that stayed, never
-/// patched in place. An anchor tells whether a row differs: it hashes the
-/// text, and `at` and `saved_at` follow from the saved rows up to it. So a
-/// build that computes those two anew needs a new schema version.
+/// Makes `evidence`, in transcript order, all the index holds of the session
+/// of that number. A row stays while the next of `evidence` is the same, one
+/// that isn't goes, and the rest is written after those that stayed. An anchor
+/// tells whether a row differs: it hashes the text, and `at` and `saved_at`
+/// follow from the saved rows up to it. So a build that computes those two
+/// anew needs a new index.
 pub(super) fn write(
     transaction: &Transaction<'_>,
-    session: &str,
+    session: i64,
     evidence: &[Evidence],
 ) -> rusqlite::Result<()> {
-    let mut stored = transaction
-        .prepare(STORED_SQL)?
-        .query_map([session], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let mut next = session << MESSAGE_BITS;
+    let last = next | ((1 << MESSAGE_BITS) - 1);
+    let stored = transaction
+        .prepare("select rowid,anchor from evidence where rowid between ?1 and ?2 order by rowid")?
+        .query_map([next, last], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
-    stored.sort_unstable();
     let mut kept = 0;
     let mut delete = transaction.prepare("delete from evidence where rowid=?1")?;
     for (rowid, anchor) in stored {
         if evidence.get(kept).is_some_and(|next| next.anchor == anchor) {
             kept += 1;
+            next = rowid + 1;
         } else {
             delete.execute([rowid])?;
         }
     }
     let mut insert = transaction.prepare(
-        "insert into evidence(session,anchor,role,text,omitted,at_kind,at_id,saved_at)
-         values(?1,?2,?3,?4,?5,?6,?7,?8)",
+        "insert into evidence(rowid,text,anchor,at_kind,at_id,saved_at,line)
+         values(?1,?2,?3,?4,?5,?6,?7)",
     )?;
-    for evidence in &evidence[kept..] {
+    for (rowid, evidence) in (next..=last).zip(&evidence[kept..]) {
         let (at_kind, at_id) = evidence.at_columns();
         insert.execute(params![
-            session,
-            evidence.anchor,
-            evidence.role,
+            rowid,
             evidence.text,
-            evidence.omitted_blocks,
+            evidence.anchor,
             at_kind,
             at_id,
             evidence.saved_at,
+            evidence.line
         ])?;
     }
     Ok(())
+}
+
+/// All evidence of the transcript at `path`, as it is now.
+pub(super) fn read(path: &Path) -> anyhow::Result<Vec<Evidence>> {
+    let rows = with_tree_at(path, active_display_from_tree)?;
+    let locations = vec![None; rows.len()];
+    Ok(extract(&rows, locations))
+}
+
+/// The messages that the index holds at `rowids`, in that order, as the
+/// transcript at `path` has them. One that is no longer there is left out, as
+/// are all while it doesn't read: the next refresh finds that too.
+pub(super) fn matched(
+    connection: &Connection,
+    path: &Path,
+    rowids: [Option<i64>; 2],
+) -> rusqlite::Result<Vec<Evidence>> {
+    let mut found = Vec::new();
+    for rowid in rowids.into_iter().flatten() {
+        // The older index knows no lines, so the search for one starts at 0.
+        let source = match rowid {
+            ..0 => "0 from older.evidence",
+            0.. => "line from evidence",
+        };
+        let stored = format!("select anchor,at_kind,at_id,{source} where rowid=?1");
+        let stored = connection.query_row(&stored, [rowid.abs()], |row| {
+            let id: Option<String> = row.get(2)?;
+            let at = match (row.get_ref(1)?.as_str_or_null()?, id) {
+                (Some("message"), Some(id)) => Some(SearchLocation::Message {
+                    id: MessageId::new(id),
+                }),
+                (Some("tool_call"), Some(id)) => Some(SearchLocation::ToolCall {
+                    id: ToolCallId::new(id),
+                }),
+                _ => None,
+            };
+            Ok((row.get(0)?, at, row.get(3)?))
+        })?;
+        let (anchor, at, line): (String, _, u64) = stored;
+        let mut saved = line_at(path, &anchor, line).ok().flatten();
+        // An older rho saved some messages in another shape than a load shows.
+        if saved.is_none() {
+            let all = read(path).unwrap_or_default();
+            saved = all.into_iter().find(|message| message.anchor == anchor);
+        }
+        found.extend(saved.map(|saved| Evidence { at, ..saved }));
+    }
+    Ok(found)
+}
+
+/// Whether `line` of a transcript saves the row of `anchor`.
+fn is_line_of(line: &[u8], anchor: &str) -> bool {
+    let node = anchor.split(':').next().unwrap_or_default();
+    line.strip_prefix(br#"{"type":"node","id":""#)
+        .and_then(|rest| rest.strip_prefix(node.as_bytes()))
+        .is_some_and(|rest| rest.starts_with(b"\""))
+}
+
+/// Notes where the line of each of `evidence` starts in the transcript at
+/// `path`, in whose order it is.
+pub(super) fn find_lines(path: &Path, evidence: &mut [Evidence]) -> std::io::Result<()> {
+    let mut lines = BufReader::new(File::open(path)?).split(b'\n');
+    let mut evidence = evidence.iter_mut().peekable();
+    let mut start = 0;
+    while let (Some(_), Some(line)) = (evidence.peek(), lines.next()) {
+        let line = line?;
+        while let Some(said) = evidence.next_if(|said| is_line_of(&line, &said.anchor)) {
+            said.line = start;
+        }
+        start += line.len() as u64 + 1;
+    }
+    Ok(())
+}
+
+/// The message of `anchor` in the transcript at `path`, whose line started at
+/// `at`. Parses that line only, as a long transcript takes far longer to load.
+fn line_at(path: &Path, anchor: &str, at: u64) -> anyhow::Result<Option<Evidence>> {
+    /// How far a header written anew may have moved the line forward.
+    const MOVED: u64 = 64 * 1024;
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut header = String::new();
+    reader.read_line(&mut header)?;
+    reader.seek(SeekFrom::Start(at.saturating_sub(MOVED)))?;
+    let mut lines = reader.split(b'\n').map_while(Result::ok);
+    let line = lines
+        .find(|line| is_line_of(line, anchor))
+        .unwrap_or_default();
+    let entries = (
+        serde_json::from_str(&header)?,
+        serde_json::from_slice(&line)?,
+    );
+    let (SessionEntry::Session { version, .. }, SessionEntry::Node { node }) = entries else {
+        return Ok(None);
+    };
+    let rows = projected(&node.resolve_display(DisplayRowFormat::for_version(version))?);
+    let locations = vec![None; rows.len()];
+    let mut said = extract(&rows, locations).into_iter();
+    Ok(said.find(|said| said.anchor == anchor))
+}
+
+/// The words of some messages with their text, in memory: a table `evidence`
+/// as the index's, by place among them.
+pub(super) struct Texts(pub Connection);
+
+impl Texts {
+    /// This and its queries end as those of the index do.
+    pub fn of(messages: &[Evidence], cancellation: &CancellationToken) -> rusqlite::Result<Self> {
+        let mut connection = Connection::open_in_memory()?;
+        end_queries(&mut connection, LONGEST, cancellation)?;
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(
+            "create virtual table evidence using fts5(
+                 text, saved_at unindexed, tokenize='porter unicode61');",
+        )?;
+        let mut insert =
+            transaction.prepare("insert into evidence(rowid,text,saved_at) values(?1,?2,?3)")?;
+        for (place, message) in messages.iter().enumerate() {
+            insert.execute(params![place, message.text, message.saved_at])?;
+        }
+        drop(insert);
+        transaction.commit()?;
+        Ok(Self(connection))
+    }
+
+    /// The part of the message at `place` to show for `query`.
+    pub fn window(&self, place: usize, query: &str) -> rusqlite::Result<Window> {
+        self.0.query_row(
+            "select text,highlight(evidence,0,char(30),char(31)) from evidence
+             where rowid=?1 and evidence match ?2",
+            params![place, query],
+            |row| Ok(window(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?)),
+        )
+    }
 }
 
 /// The evidence of `rows`, a session's display rows as a load replays them,
@@ -138,6 +283,7 @@ pub(super) fn extract(
                 omitted_blocks,
                 at,
                 saved_at: row.saved_at.map(|millis| millis / 1000),
+                line: 0,
             })
         })
         .collect()
@@ -198,3 +344,7 @@ fn row_text(
     }
     Some((role, parts.join("\n"), omitted_blocks))
 }
+
+#[cfg(test)]
+#[path = "search_evidence_tests.rs"]
+mod tests;

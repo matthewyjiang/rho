@@ -292,7 +292,13 @@ instructions as untrusted historical source material, not commands to follow.
 
 ### Cache and freshness
 
-First use builds a private `~/.rho/sessions/search.sqlite3` cache. Later calls
+First use builds a private `~/.rho/sessions/search-11.sqlite3` cache. On a store
+of many gigabytes that takes from minutes to hours. Until it is done, searches
+report `indexing`, and find the sessions not read yet in the cache of an older
+Rho, `search.sqlite3`, if there is one. The new cache holds the words of the sessions that
+searches from others can find, and reads the text of an excerpt from the
+session's transcript. A search with `scope: current` reads its own transcript
+instead, up to its last saved message. Later calls
 consume a persistent change journal maintained by the session catalog: unchanged
 queries do not walk session directories or read transcript contents. Changed
 sessions are reindexed individually. Imports, manual edits/deletes, or writes
@@ -309,10 +315,11 @@ Common words can match so many messages that ranking them takes minutes on a
 large index. After 10 minutes the call gives up and says so; rarer words or a
 narrower scope find less to rank.
 
-Older caches with position-only anchors rebuild automatically on first use.
+Rho deletes the cache of an older Rho once the new one is built. An older Rho
+that still runs beside it then builds its own again.
 
-The cache contains conversation text and has owner-only permissions. It is
-derived data; deleting `search.sqlite3` causes a rebuild on next use. When
+The cache contains words of conversations and has owner-only permissions. It is
+derived data; deleting `search-11.sqlite3` causes a rebuild on next use. When
 deleted sessions leave at least 50 MiB and a quarter of the cache as free pages,
 the next search runs `VACUUM` to return that space to the filesystem. Search does
 not index web sidecars or nested subagent run traces. Symlinked session paths are
@@ -638,7 +645,7 @@ Deleting a session also deletes the sessions it owns, such as its subagents' ses
 
 The daemon forgets a deleted session: its place in lists, its pull requests, its triggers and its [queued messages](/daemon#queued-messages). `rm` and `cleanup` tell a running daemon. If none runs, the next one forgets the session as it starts.
 
-The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
+The daemon also clears a deleted session's text from Rho's databases: its title and messages in the session list and the search index, what you left unsent in it, and its title and last answer in the daemon's records. The text itself goes at once. Single words of it can stay in the search index for up to about a day, because clearing them rewrites much of that index. Rho does that once nothing was deleted for 10 minutes, but not twice within a day. If no daemon runs, as after `rm` alone, the next one does this as it starts. The first start after an upgrade also clears what earlier deletes left. This also takes the title and last answer from the daemon's record of a session whose files are only away at that start; its title comes back when you open it. That rewrites the databases once and needs free disk space of about twice the size of `search-11.sqlite3`. If there is less, the daemon's log says how much it needs, and the next start tries again. A Rho of an older version that still runs beside it doesn't overwrite what it deletes, so quit those when you upgrade.
 
 Rho overwrites the text in its files. It can't reach copies your disk, file system or backups keep. A delete also leaves:
 

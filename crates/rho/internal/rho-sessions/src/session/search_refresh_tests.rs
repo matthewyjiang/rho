@@ -52,6 +52,48 @@ fn a_search_leaves_a_long_refresh_running() {
     assert_eq!(messages, Ok(1));
 }
 
+// Covers: the first build ending once its search has left, at the first rest,
+// so that a large store is never indexed; or one that takes the disk without
+// a rest.
+// Owner: search index refresh.
+#[test]
+fn the_first_build_goes_on_when_its_search_has_left() {
+    static READING: Barrier = Barrier::new(2);
+    let (root, cwd) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let session = Session::create_in_root(root.path(), cwd.path()).unwrap();
+    session.append_message(&Message::user_text("kept")).unwrap();
+    let held: Locate = |rows| {
+        READING.wait();
+        READING.wait();
+        row_locations(rows)
+    };
+
+    let (connection, left) = up_to_date_within(
+        Duration::ZERO,
+        root.path(),
+        /*reconcile*/ false,
+        held,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    READING.wait();
+    assert!(left.indexing);
+    let reading = Instant::now();
+    // timing-ok: how long the file takes, which the rest is measured by.
+    std::thread::sleep(Duration::from_millis(50));
+    let (took, read) = (reading.elapsed(), Instant::now());
+    READING.wait();
+    drop(turns_of(RootSpelling::of(root.path()).stored_root()).lock());
+    // timing-ok: the rest itself is tested, by its least length only.
+    assert!(read.elapsed() >= took * 3);
+
+    let is_built = "select exists(select 1 from cursor)";
+    assert_eq!(
+        connection.query_row(is_built, [], |row| row.get(0)),
+        Ok(true)
+    );
+}
+
 // Covers: each search of an index that is first built, for hours on a large
 // store, waiting for that in vain; or one giving up on a short refresh.
 // Owner: search index refresh.
