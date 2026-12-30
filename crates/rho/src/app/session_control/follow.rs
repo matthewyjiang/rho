@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     app::{
-        daemon_cli::{self, Reach},
+        daemon_connect::{self, Reach},
         mesh::{
             routes::{Busy, Route},
             supervisor::PeerLink,
@@ -130,9 +130,11 @@ impl Attached {
             Via::Own(connect) => {
                 let connection = match connect {
                     Connect::Reach(reach) => {
-                        daemon_cli::connect_with(reach, ConnectAs::Agent).await?
+                        daemon_connect::connect_with(reach, ConnectAs::Agent).await?
                     }
-                    Connect::Restarted => daemon_cli::connect_restarted(ConnectAs::Agent).await?,
+                    Connect::Restarted => {
+                        daemon_connect::connect_restarted(ConnectAs::Agent).await?
+                    }
                 };
                 let response = connection.client.request::<SessionObserve>(&params).await?;
                 (Observer::Own(Box::new(connection)), response)

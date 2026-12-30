@@ -9,7 +9,7 @@ use rho_protocol::{
 };
 
 use crate::{
-    app::{daemon_cli, secret_input},
+    app::{daemon_connect, secret_input},
     cli::McpSecretCommand,
 };
 use rho_sessions::config::mcp::validate::{validate_identity, validate_secret_name};
@@ -21,7 +21,7 @@ pub(in crate::app) async fn secret(command: &McpSecretCommand) -> anyhow::Result
             validate_identity(id)?;
             validate_secret_name(name)?;
             let value = secret_input::read_or_stdin(&format!("{name} for {id}")).await?;
-            let connection = daemon_cli::connect().await?;
+            let connection = daemon_connect::connect().await?;
             connection
                 .client
                 .request::<McpSecretSet>(&McpSecretSetParams::new(id, name, value))
@@ -30,7 +30,7 @@ pub(in crate::app) async fn secret(command: &McpSecretCommand) -> anyhow::Result
             eprintln!("stored {name} for {id}; its servers use it when they next connect");
         }
         McpSecretCommand::Delete { id, name } => {
-            let connection = daemon_cli::connect().await?;
+            let connection = daemon_connect::connect().await?;
             let deleted = connection
                 .client
                 .request::<McpSecretDelete>(&McpSecretDeleteParams::new(id, name))

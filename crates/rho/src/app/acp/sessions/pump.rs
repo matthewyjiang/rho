@@ -47,8 +47,8 @@ use tokio::{
 };
 
 use super::{
-    busy, lock, output::Outputs, Attacher, Attachment, Control, Current, Inbound, Opening,
-    ReplayFrom, Replayed, Resync, Shared, Show, Waiter,
+    busy, herdr::HerdrStatus, lock, output::Outputs, Attacher, Attachment, Control, Current,
+    Inbound, Opening, ReplayFrom, Replayed, Resync, Shared, Show, Waiter,
 };
 use crate::{
     app::{
@@ -60,7 +60,7 @@ use crate::{
             updates::{self, Delivery, Updates},
             AcpClientPort, BackgroundChanged, Foreground, TurnEnd,
         },
-        daemon_client::{HerdrStatus, Part, Routed, StreamPosition},
+        daemon_client::{Part, Routed, StreamPosition},
     },
     herdr::HerdrReporter,
 };

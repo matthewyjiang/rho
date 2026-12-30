@@ -461,7 +461,7 @@ pub(crate) async fn pair(name: &str, cli: &Cli) -> anyhow::Result<()> {
 pub(crate) async fn store_to_name(
     store: Option<CredentialStoreBackend>,
 ) -> anyhow::Result<Option<CredentialStoreBackend>> {
-    let daemon = crate::app::daemon_cli::connect().await?;
+    let daemon = crate::app::daemon_connect::connect().await?;
     let running = daemon.hello.daemon.version;
     anyhow::ensure!(
         running == env!("CARGO_PKG_VERSION"),

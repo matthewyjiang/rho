@@ -9,7 +9,7 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 use super::serve;
 use crate::{
     app::{
-        daemon_cli,
+        daemon_connect,
         daemon_http::{
             setup::{mcp_service_note, service, store_to_name},
             PROBE_INTERVAL, PROBE_TIMEOUT,
@@ -71,7 +71,7 @@ pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> 
 async fn wait_serving(listen: SocketAddr) -> anyhow::Result<()> {
     let started = tokio::time::Instant::now();
     loop {
-        let client = daemon_cli::connect().await?.client;
+        let client = daemon_connect::connect().await?.client;
         let status = client.request::<methods::StatusAnswered>(&StatusParams {});
         let network = status.await?.network;
         let addresses = network.into_iter().flat_map(|network| network.addresses);

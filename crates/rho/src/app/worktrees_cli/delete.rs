@@ -18,7 +18,7 @@ use rho_protocol::{
 
 use super::human_bytes;
 use crate::{
-    app::daemon_cli::{self, Reach},
+    app::daemon_connect::{self, Reach},
     daemon::ConnectAs,
 };
 
@@ -37,7 +37,8 @@ pub(super) async fn run(asked: &[String], yes: bool) -> anyhow::Result<()> {
             "deleting worktrees loses uncommitted work; pass --yes to delete them without a question"
         );
     }
-    let connection = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    let connection =
+        daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     let client = connection.client;
     anyhow::ensure!(
         client

@@ -20,7 +20,7 @@ use rho_providers::auth::browser::{self, BrowserAvailability};
 
 use super::automation::AutomationExit;
 use super::{
-    daemon_cli::{self, Reach},
+    daemon_connect::{self, Reach},
     inline_rows::{choose, Turn},
     secret_input,
 };
@@ -135,7 +135,7 @@ const RESTART: &str = "run `rho daemon restart` once its jobs finish, then try a
 
 async fn connect() -> anyhow::Result<Connection> {
     // A frontend's connection, which alone may change what others can ask.
-    let rho = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    let rho = daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     if !rho.client.daemon_features().contains(&DaemonFeature::Bot) {
         anyhow::bail!("the Rho that runs is older than this one and has no bot; {RESTART}");
     }
