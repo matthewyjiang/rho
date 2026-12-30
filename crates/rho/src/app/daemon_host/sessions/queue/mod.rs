@@ -37,7 +37,7 @@ use crate::{
     },
     session::SessionPersistence,
 };
-use rho_daemon_records::in_place;
+use rho_daemon_records::RecordWriter;
 
 mod admission;
 mod aside;
@@ -62,6 +62,7 @@ use store::{QueueFile, Saved};
 /// Every session's queue, loaded or not.
 pub(super) struct Queues {
     dir: PathBuf,
+    writer: Option<RecordWriter>,
     sessions: Weak<Sessions>,
     queues: Mutex<HashMap<SessionId, Arc<Queue>>>,
     /// The files that did not read, until their session told of them (see
@@ -74,6 +75,9 @@ impl Queues {
     /// `jobs` leave them, whose messages `sessions` runs.
     pub(super) fn open(state_dir: &Path, jobs: &JobRegistry, sessions: Weak<Sessions>) -> Self {
         let dir = state_dir.join("queues");
+        let writer = RecordWriter::open(dir.clone(), "session-queues")
+            .inspect_err(|error| tracing::error!(%error, "could not open the sessions' queues"))
+            .ok();
         let found = store::read_all(&dir);
         let queues = found
             .queues
@@ -84,7 +88,7 @@ impl Queues {
                     SessionJob::Busy(_) | SessionJob::New => None,
                 };
                 let queue = Queue {
-                    file: Some(QueueFile::of(&dir, &id)),
+                    file: Some(QueueFile::of(&dir, &writer, &id)),
                     sessions: Weak::clone(&sessions),
                     state: Mutex::new(load::loaded(saved, last.as_ref())),
                     saving: Mutex::default(),
@@ -92,15 +96,17 @@ impl Queues {
                     joining: tokio::sync::Mutex::default(),
                     admitting: AtomicBool::default(),
                 };
-                // Clears the mark to run on before anything runs.
-                if let Err(error) = queue.save(&queue.lock(), /*run_on*/ false) {
-                    tracing::error!(session = %id, %error, "could not save a session's queue");
-                }
+                // Clears the mark to run on, on disk before anything runs.
+                queue.mark(/*run_on*/ false);
                 (id, Arc::new(queue))
             })
             .collect();
+        if let Some(writer) = &writer {
+            writer.all_saved();
+        }
         Self {
             dir,
+            writer,
             sessions,
             queues: Mutex::new(queues),
             untold: Mutex::new(found.untold),
@@ -114,7 +120,7 @@ impl Queues {
         let queue = queues.entry(id.clone()).or_insert_with(|| {
             Arc::new(Queue {
                 file: match persistence {
-                    SessionPersistence::Saved => Some(QueueFile::of(&self.dir, id)),
+                    SessionPersistence::Saved => Some(QueueFile::of(&self.dir, &self.writer, id)),
                     SessionPersistence::Ephemeral => None,
                 },
                 sessions: Weak::clone(&self.sessions),
@@ -149,7 +155,7 @@ impl Queues {
         if let Some(queue) = queue {
             queue.edit(|state| state.messages.clear());
         }
-        QueueFile::of(&self.dir, id).delete()
+        QueueFile::of(&self.dir, &self.writer, id).delete()
     }
 
     /// What becomes of the message whose turn the last daemon's end cut off
@@ -193,8 +199,20 @@ impl Queues {
     /// The daemon ends to be restarted or updated: the next one runs on the
     /// queues that are not held.
     pub(super) fn leave_running(&self) {
-        for queue in self.lock().values() {
-            queue.leave_running();
+        let queues: Vec<_> = self.lock().values().cloned().collect();
+        for queue in queues.iter().filter(|queue| !queue.is_empty()) {
+            queue.mark(/*run_on*/ true);
+        }
+        if let Some(writer) = &self.writer {
+            // Without its mark a queue stays held.
+            writer.all_placed();
+        }
+    }
+
+    /// See [`RecordWriter::limit_waits`].
+    pub(super) fn limit_waits(&self, until: std::time::Instant) {
+        if let Some(writer) = &self.writer {
+            writer.limit_waits(until);
         }
     }
 
@@ -554,14 +572,16 @@ impl Queue {
         })
     }
 
-    /// Marks the file so the next daemon runs it on, unless it is held.
-    fn leave_running(&self) {
+    /// Has the file say whether the next daemon runs it on, which it never does
+    /// with one that is held. Does not wait for the disk.
+    fn mark(&self, run_on: bool) {
         let _saving = self.saving();
         let state = self.lock().clone();
-        if !state.held {
-            self.save(&state, /*run_on*/ true).unwrap_or_else(|error| {
-                tracing::warn!(%error, "could not mark a queue to run on after the restart");
-            });
+        let Some(file) = self.file.as_ref().filter(|_| !run_on || !state.held) else {
+            return;
+        };
+        if let Err(error) = file.queue(state.saved(run_on)) {
+            tracing::error!(%error, "could not mark a session's queue");
         }
     }
 
@@ -595,7 +615,7 @@ impl Queue {
         let edited = edit(&mut next);
         next.settle();
         if !next.same_saved(&before) {
-            self.save(&next, /*run_on*/ false).or_else(unsaved)?;
+            self.save(&next).or_else(unsaved)?;
         }
         let held = (next.held && !next.unread.is_empty())
             .then(|| (std::mem::take(&mut next.unread), next.problem.clone()));
@@ -609,15 +629,9 @@ impl Queue {
         Ok(edited)
     }
 
-    fn save(&self, state: &State, run_on: bool) -> io::Result<()> {
+    fn save(&self, state: &State) -> io::Result<()> {
         match &self.file {
-            Some(file) => in_place(|| {
-                file.write(&Saved {
-                    run_on,
-                    messages: state.messages.clone(),
-                    settings: state.settings.clone(),
-                })
-            }),
+            Some(file) => file.write(state.saved(/*run_on*/ false)),
             None => Ok(()),
         }
     }
@@ -633,6 +647,14 @@ impl Queue {
 }
 
 impl State {
+    fn saved(&self, run_on: bool) -> Saved {
+        Saved {
+            run_on,
+            messages: self.messages.clone(),
+            settings: self.settings.clone(),
+        }
+    }
+
     /// Whether a file of `other` holds what one of this would.
     fn same_saved(&self, other: &Self) -> bool {
         fn same<T>(these: &[Arc<T>], those: &[Arc<T>]) -> bool {

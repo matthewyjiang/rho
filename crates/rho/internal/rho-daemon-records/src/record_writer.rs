@@ -332,7 +332,11 @@ impl Disk {
                 }
             }
         }
-        self.queue().writing = Arc::default();
+        let mut queue = self.queue();
+        queue.writing = Arc::default();
+        // The disk took them, so what is queued from here on is waited for.
+        queue.hangs = false;
+        drop(queue);
         self.moved.notify_all();
     }
 

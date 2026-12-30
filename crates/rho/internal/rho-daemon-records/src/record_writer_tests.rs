@@ -45,3 +45,33 @@ fn a_stop_waits_for_no_write_that_hangs() {
     drop(release);
     assert_eq!((saved, hung_on), (Err(io::ErrorKind::TimedOut), false));
 }
+
+// Covers: a restart that waited for a disk that took no write loses what it
+// records after that, though the disk writes again.
+// Owner: record writer.
+#[test]
+fn a_disk_that_writes_again_is_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = RecordWriter::open(dir.path().join("jobs"), "test-records").unwrap();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Arc::new(Mutex::new(released));
+    let record = || {
+        let released = Arc::clone(&released);
+        let contents = move || {
+            let _ = released.lock().unwrap().recv_timeout(HANGS_AT_MOST);
+            Ok(b"{}".to_vec())
+        };
+        Some(Arc::new(contents) as _)
+    };
+    writer.queue("one.json".into(), record());
+    writer.limit_waits(Instant::now());
+    let gave_up = writer.saved("one.json").is_err();
+    drop(release);
+    writer.all_placed();
+
+    writer.queue("two.json".into(), record());
+    writer.all_saved();
+
+    let saved = ["one.json", "two.json"].map(|name| writer.dir().join(name).exists());
+    assert_eq!((gave_up, saved), (true, [true, true]));
+}
