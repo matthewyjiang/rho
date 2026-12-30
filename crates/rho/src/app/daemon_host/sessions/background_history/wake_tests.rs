@@ -225,3 +225,19 @@ async fn a_subagents_unsaved_session_is_not_named() {
         .collect();
     assert_eq!(named, [("a1b2c3", &None)]);
 }
+
+// Covers: a client's hold on a session's results ends with the daemon, so the
+// next one wakes the session for a command that ended.
+// Owner: daemon ended-work record.
+#[test]
+fn a_hold_outlives_the_daemon_until_a_turn_ends_it() {
+    let dir = TempDir::new().unwrap();
+    let session = SessionId::new();
+    for held in [true, false] {
+        BackgroundHistory::open(dir.path())
+            .load(&session)
+            .set_held(held);
+        let next = BackgroundHistory::open(dir.path());
+        assert_eq!(next.holds(&session), held);
+    }
+}

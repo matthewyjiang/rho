@@ -1,9 +1,12 @@
 //! Unix daemon process ownership across restart, crash and deliberate stop.
 
-use std::fs;
+use std::{fs, time::Duration};
 
 use pretty_assertions::assert_eq;
-use rho_protocol::{BackgroundStatus, Client, IdleWake, SessionId, SessionSetup};
+use rho_protocol::{
+    methods::SessionMarkMethod, BackgroundStatus, Client, IdleWake, NewSessionMark, SessionId,
+    SessionMarkParams, SessionSetup,
+};
 use serde_json::json;
 
 use super::{
@@ -15,6 +18,7 @@ use super::{
 pub(super) async fn start(
     sandbox: &Sandbox,
     client: &Client,
+    pids: &str,
     kind: &str,
     command: &str,
 ) -> (SessionId, Sleepers) {
@@ -30,7 +34,7 @@ pub(super) async fn start(
     sandbox.prompt_tool_call(client, &session, &call).await;
     let pids = sandbox
         .poll_until("the command to record its pids", async || {
-            let line = fs::read_to_string(sandbox.workspace.join(kind)).ok()?;
+            let line = fs::read_to_string(sandbox.workspace.join(pids)).ok()?;
             let line = line.strip_suffix('\n')?;
             Some(Sleepers(
                 line.split_whitespace()
@@ -53,7 +57,7 @@ async fn restart_preserves_the_stream_and_stop_ends_the_group() {
     let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
     let command = "sleep 600 & echo $$ $! > service; printf B; \
                    until [ -e go ]; do sleep 0.05; done; printf A; wait";
-    let (session, pids) = start(&sandbox, &client, "service", command).await;
+    let (session, pids) = start(&sandbox, &client, "service", "service", command).await;
     let [shell, child] = pids.0[..] else {
         panic!("expected shell and child");
     };
@@ -117,7 +121,9 @@ if suffix == "A" and stream == "BA":
 }
 
 // Covers: an offline exit wakes only the task. Crashing again after its saved
-// notice cannot redeliver it, and the service waits for a worker prompt.
+// notice cannot redeliver it, and the service waits for a worker prompt, as
+// does the task of a session the person marked as done, also one that ends
+// only once the next daemon went through the sessions.
 // Owner: daemon process delivery.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn crashes_before_and_after_delivery_save_one_result() {
@@ -127,12 +133,18 @@ async fn crashes_before_and_after_delivery_save_one_result() {
     fs::write(sandbox.workspace.join("alive"), "").unwrap();
     let command =
         |kind| format!("echo $$ > {kind}; while [ -e alive ]; do sleep 0.05; done; exit 37");
-    let (task, task_pid) = start(&sandbox, &client, "task", &command("task")).await;
-    let (service, service_pid) = start(&sandbox, &client, "service", &command("service")).await;
+    let (task, task_pid) = start(&sandbox, &client, "task", "task", &command("task")).await;
+    let (service, service_pid) =
+        start(&sandbox, &client, "service", "service", &command("service")).await;
+    fs::write(sandbox.workspace.join("later"), "").unwrap();
+    let later = "echo $$ > done; while [ -e later ]; do sleep 0.05; done; exit 37";
+    let (done, done_pid) = start(&sandbox, &client, "done", "task", later).await;
+    let mark = SessionMarkParams::new(done.clone(), Some(NewSessionMark::Done));
+    client.request::<SessionMarkMethod>(&mark).await.unwrap();
     drop(client);
     daemon.kill().unwrap();
     daemon.wait().unwrap();
-    assert!(running(task_pid.0[0]) && running(service_pid.0[0]));
+    assert!(running(task_pid.0[0]) && running(service_pid.0[0]) && running(done_pid.0[0]));
     fs::remove_file(sandbox.workspace.join("alive")).unwrap();
     sandbox
         .poll_until("both offline exits", async || {
@@ -158,25 +170,42 @@ async fn crashes_before_and_after_delivery_save_one_result() {
         })
         .await;
     settled_job(&sandbox, &client, &task).await;
-    assert_eq!((notices(&task), notices(&service)), (1, 0));
+    // timing-ok: nothing shows that a session stays closed
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fs::remove_file(sandbox.workspace.join("later")).unwrap();
+    sandbox
+        .poll_until("the exit in the done session", async || {
+            (!running(done_pid.0[0])).then_some(())
+        })
+        .await;
+    // timing-ok: as above
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        (notices(&task), notices(&service), notices(&done)),
+        (1, 0, 0)
+    );
     drop(client);
     daemon.kill().unwrap();
     daemon.wait().unwrap();
 
     let client = sandbox.start_daemon(MODE).await;
-    let prompt = json!({
-        "id": "prompt", "name": "sessions",
-        "arguments": {"action": "prompt", "session": service, "prompt": "hello"},
-    });
-    sandbox.prompt_tool_call(&client, &task, &prompt).await;
-    settled_job(&sandbox, &client, &task).await;
+    for worker in [&service, &done] {
+        let prompt = json!({
+            "id": format!("prompt-{worker}"), "name": "sessions",
+            "arguments": {"action": "prompt", "session": worker, "prompt": "hello"},
+        });
+        sandbox.prompt_tool_call(&client, &task, &prompt).await;
+        settled_job(&sandbox, &client, &task).await;
+    }
     sandbox
-        .poll_until("the worker's service notification", async || {
-            (notices(&service) > 0).then_some(())
+        .poll_until("both workers' notifications", async || {
+            (notices(&service) > 0 && notices(&done) > 0).then_some(())
         })
         .await;
-    settled_job(&sandbox, &client, &service).await;
-    for session in [&task, &service] {
+    for worker in [&service, &done] {
+        settled_job(&sandbox, &client, worker).await;
+    }
+    for session in [&task, &service, &done] {
         let listed = list(&client, session).await;
         assert_eq!(listed.work.len(), 1);
         let work = &listed.work[0].work;
@@ -199,6 +228,7 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
     let (session, pids) = start(
         &sandbox,
         &client,
+        "service",
         "service",
         "echo $$ > service; exec sleep 120",
     )
@@ -259,11 +289,19 @@ async fn removed_or_replaced_daemon_starts_commands_directly() {
         &sandbox,
         &client,
         "service",
+        "service",
         "echo $$ > service; exec sleep 120",
     )
     .await;
     rho_tui_pty::write_program(&program, "#!/bin/sh\nexit 1\n");
-    let (_, task) = start(&sandbox, &client, "task", "echo $$ > task; exec sleep 120").await;
+    let (_, task) = start(
+        &sandbox,
+        &client,
+        "task",
+        "task",
+        "echo $$ > task; exec sleep 120",
+    )
+    .await;
     drop(client);
     stop(&sandbox);
     assert!(daemon.wait().unwrap().success());
