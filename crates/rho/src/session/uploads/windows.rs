@@ -115,7 +115,7 @@ impl Dir {
     }
 
     fn child(&self, name: &str, kind: Kind, action: Action) -> io::Result<(File, u64)> {
-        crate::daemon::upload_component(name)?;
+        super::validate_component(name)?;
         acquire(Some(&self.file), name, kind, action)
     }
 
@@ -155,7 +155,7 @@ impl Dir {
     }
 
     fn rename(&self, from: &str, to: &str, kind: Kind) -> io::Result<()> {
-        crate::daemon::upload_component(to)?;
+        super::validate_component(to)?;
         if from.eq_ignore_ascii_case(to) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }

@@ -59,7 +59,6 @@ pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
 pub(crate) use paths::{DaemonPaths, SocketFound};
 pub(crate) use pipe::{pipes, Opener, Pipes};
 pub(crate) use platform::Stream as RawStream;
-pub(crate) use platform::{upload_component, uploads::Dir as UploadDir};
 pub(crate) use served_here::ending_here;
 // For an HTTP server an upgrade started on Windows (`app::http_upgrade`).
 #[cfg(windows)]

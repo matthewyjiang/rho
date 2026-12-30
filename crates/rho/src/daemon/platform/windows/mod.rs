@@ -14,9 +14,7 @@ mod memory;
 mod open_files;
 mod process;
 mod restart;
-mod security;
 mod service;
-pub(crate) mod uploads;
 
 pub(crate) use account::{account_lock_path, lock_account_file};
 pub(in crate::daemon) use endpoint::{

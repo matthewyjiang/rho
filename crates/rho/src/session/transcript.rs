@@ -18,7 +18,7 @@ use super::{
     tree::SessionTree,
     Session, SessionExport,
 };
-use crate::daemon::UploadDir;
+use super::uploads::Dir as UploadDir;
 
 #[path = "transcript_preflight.rs"]
 mod preflight;

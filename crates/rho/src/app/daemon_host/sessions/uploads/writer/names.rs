@@ -45,7 +45,7 @@ pub(super) fn receipt(
             || name.trim() != name
             || name.starts_with('.')
             || name.chars().any(char::is_control)
-            || crate::daemon::upload_component(name).is_err()
+            || crate::session::uploads::validate_component(name).is_err()
         {
             continue;
         }
@@ -75,7 +75,7 @@ fn link(target: &Path, name: &str, bytes: u64) -> Option<UploadedAttachment> {
 
 // The volume may also equate names we did not, for example through a short alias.
 pub(super) fn create(
-    dir: &crate::daemon::UploadDir,
+    dir: &crate::session::uploads::Dir,
     slot: &mut UploadedAttachment,
     fallback: Option<&UploadedAttachment>,
 ) -> Result<std::fs::File, RpcError> {

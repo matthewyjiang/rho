@@ -11,7 +11,43 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::layout::workspace_key;
-use crate::daemon::UploadDir as Dir;
+#[cfg(windows)]
+mod security;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+pub(crate) use unix::Dir;
+#[cfg(windows)]
+pub(crate) use windows::Dir;
+
+/// The Windows component rules apply to suggested names on every machine.
+pub(crate) fn validate_component(name: &str) -> std::io::Result<()> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(*prefix)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    });
+    if name.is_empty()
+        || name.ends_with(['.', ' '])
+        || device
+        || name.chars().any(|c| c < ' ' || r#"\/:*?"<>|"#.contains(c))
+        || name.encode_utf16().count() > 255
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
 
 const ROOT: &str = "uploads";
 const DISCARD_STAGE: &str = ".discarding-";
