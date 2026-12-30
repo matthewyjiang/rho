@@ -113,13 +113,14 @@ impl Client {
         cmd: Command,
         execution: ProcessExecution,
         max_bytes: usize,
+        image: super::image::Image,
     ) -> Result<Snapshot, String> {
         let record = self.record.clone();
         let mut client = self;
         // Cancellation of a tool call must not strand a registered Starting record.
         tokio::spawn(async move {
             let start = client.prepare(cmd.as_std(), &execution, max_bytes);
-            let initial = client.bootstrap(start).await;
+            let initial = client.bootstrap(start, image).await;
             match initial {
                 Err(error) if client.reaper.is_none() => client.finish(
                     State::FailedToStart,
@@ -200,11 +201,15 @@ impl Client {
         }
     }
 
-    async fn bootstrap(&mut self, start: Start) -> io::Result<(UnixStream, Snapshot)> {
+    async fn bootstrap(
+        &mut self,
+        start: Start,
+        image: super::image::Image,
+    ) -> io::Result<(UnixStream, Snapshot)> {
         let bytes = serde_json::to_vec(&start)?;
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
         let (mut stream, child) = UnixStream::pair()?;
-        let mut cmd = Command::new("/proc/self/exe");
+        let mut cmd = Command::new(image.path());
         cmd.current_dir(&self.home)
             .env_clear()
             .stdin(OwnedFd::from(child.into_std()?))
@@ -216,6 +221,7 @@ impl Client {
         }
         cmd.as_std_mut().arg0("rho-process-v1");
         rho_tools::process_session::start_in_own_session(cmd.as_std_mut());
+        #[cfg(target_os = "linux")]
         // SAFETY: only an async-signal-safe syscall after fork. Keep the exec-error
         // pipe open through exec, but don't leak unrelated fds into the helper.
         unsafe {
@@ -242,6 +248,7 @@ impl Client {
         }
         let mut child = cmd.spawn()?;
         drop(cmd);
+        #[cfg(target_os = "linux")]
         crate::daemon::isolate_process_helper(&self.home, child.id().unwrap()).await;
         self.reaper = Some(tokio::spawn(async move {
             let _ = child.wait().await;
@@ -286,6 +293,18 @@ impl Client {
             let meta = socket.symlink_metadata()?;
             if !meta.file_type().is_socket() || meta.uid() != rho_local_ipc::current_uid() {
                 return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            #[cfg(not(target_os = "linux"))]
+            if std::os::unix::net::SocketAddr::from_pathname(&socket).is_err() {
+                // The helper bound relative to its home. Only the client needs
+                // a short name, and only until connect returns.
+                use std::os::unix::fs::{symlink, PermissionsExt};
+                let short = tempfile::Builder::new()
+                    .permissions(fs::Permissions::from_mode(0o700))
+                    .tempdir_in("/tmp")?;
+                let alias = short.path().join("owner");
+                symlink(&socket, &alias)?;
+                return UnixStream::connect(alias).await;
             }
             UnixStream::connect(socket).await
         };

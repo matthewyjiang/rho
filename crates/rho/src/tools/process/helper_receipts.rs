@@ -8,34 +8,40 @@ use std::{
 use std::{
     fs::{self, File},
     io,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
 
-pub(super) struct Directory(File);
+pub(super) struct Directory {
+    path: PathBuf,
+    #[cfg(target_os = "linux")]
+    _pin: File,
+}
 
 impl Directory {
     pub(super) fn open(home: &Path) -> io::Result<Self> {
+        let path = home.join("process-v1");
         let file = File::options()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(home.join("process-v1"))?;
+            .open(&path)?;
         private(&file)?;
-        Ok(Self(file))
-    }
-
-    // Pin the checked directory, also keeping sockaddr_un short for long homes.
-    fn path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
+        #[cfg(target_os = "linux")]
+        let path = {
+            use std::os::fd::AsRawFd;
+            PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+        };
+        Ok(Self {
+            path,
+            #[cfg(target_os = "linux")]
+            _pin: file,
+        })
     }
 
     pub(super) fn socket(&self, id: &str) -> io::Result<PathBuf> {
         let uuid = Uuid::parse_str(id).map_err(|_| io::ErrorKind::InvalidInput)?;
-        Ok(self.path().join(uuid.simple().to_string()))
+        Ok(self.path.join(uuid.simple().to_string()))
     }
 
     pub(super) fn read(&self, id: &str) -> io::Result<Receipt> {
@@ -76,7 +82,7 @@ impl Inventory {
             other => other?,
         };
         let inventory = Self::default();
-        for entry in fs::read_dir(dir.path())? {
+        for entry in fs::read_dir(&dir.path)? {
             let name = entry?.file_name();
             let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) else {
                 continue;

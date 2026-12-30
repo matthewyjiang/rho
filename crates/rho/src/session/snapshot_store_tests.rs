@@ -51,7 +51,7 @@ pub(in crate::session) fn create_session() -> (tempfile::TempDir, tempfile::Temp
 
 // Covers: a daemon can die after the append but before receipt cleanup.
 // Owner: session storage; reopening must find the UUID with the result.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn process_consumption_survives_an_interrupted_commit() -> anyhow::Result<()> {
     let (root, cwd, session) = create_session();

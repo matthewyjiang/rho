@@ -440,7 +440,7 @@ impl Service for DaemonHost {
 
     async fn stop(&self) {
         tracing::info!("stop requested");
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         self.sessions
             .stop_helpers
             .store(true, std::sync::atomic::Ordering::Release);

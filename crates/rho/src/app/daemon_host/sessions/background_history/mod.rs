@@ -70,7 +70,7 @@ const RECORD_VERSION: u32 = 1;
 pub(super) struct BackgroundHistory(Arc<Shared>);
 
 struct Shared {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     processes: std::sync::OnceLock<crate::tools::process::helper::Inventory>,
     /// Where subagents' runs are kept.
     rho_home: PathBuf,
@@ -138,7 +138,7 @@ pub(super) struct LoadHistory {
 }
 
 impl BackgroundHistory {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) fn processes(
         &self,
     ) -> &std::sync::OnceLock<crate::tools::process::helper::Inventory> {
@@ -157,7 +157,7 @@ impl BackgroundHistory {
             })
             .ok();
         Self(Arc::new(Shared {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             processes: Default::default(),
             rho_home: rho_home.to_path_buf(),
             files,
@@ -446,14 +446,14 @@ impl LoadHistory {
         state.files.is_some()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) fn track_process(&self, id: &str) {
         if let Some(inventory) = self.shared.processes.get() {
             inventory.track(&self.history.session, id);
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(super) fn retire_processes(&self, receipts: &[String]) {
         let Some(inventory) = self.shared.processes.get() else {
             return;

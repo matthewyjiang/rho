@@ -15,7 +15,7 @@ impl Run {
         limits: ProcessLimits,
         deadline: Option<Duration>,
     ) -> (Self, UnixStream) {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir_in("/tmp").unwrap();
         let id = Uuid::new_v4();
         let owner = Owner::bind(home.path(), "session".into(), id, /*service*/ true).unwrap();
         let socket = owner.socket.clone();
@@ -74,7 +74,7 @@ async fn next(daemon: &mut UnixStream) -> Snapshot {
 
 #[tokio::test]
 async fn a_peer_with_the_wrong_uid_is_rejected_before_the_handshake() {
-    let home = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir_in("/tmp").unwrap();
     let mut owner = Owner::bind(
         home.path(),
         "session".into(),
@@ -110,7 +110,7 @@ async fn reconnect_continues_at_the_cursor_and_collects_the_real_exit() {
         };
         assert_eq!(first.chunks[0].text, "secret");
         drop(daemon);
-        let other = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir_in("/tmp").unwrap();
         for (home, version) in [(other.path(), VERSION), (run.home.path(), VERSION + 1)] {
             let mut rejected = run.connect(home, version).await;
             assert!(rejected.read_u8().await.is_err());

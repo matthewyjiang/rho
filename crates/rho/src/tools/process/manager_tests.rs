@@ -186,7 +186,7 @@ fn live_summaries_freeze_terminal_rows_at_completion() {
 
 // Covers: a terminal poll can be the only copy of a helper claim when
 // another start needs its slot. Owner: manager retention and settlement.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn terminal_helper_claim_holds_its_slot_until_saved() {
     use crate::app::lost_work::ReadEnds;
