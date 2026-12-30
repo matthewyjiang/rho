@@ -199,8 +199,8 @@
       "reason": "session commands and handle syntax describe calls without host execution or presentation"
     },
     {
-      "roots": ["crates/rho/src/session/search_machines.rs", "crates/rho/src/app/session_runtime/origin_stamp.rs", "crates/rho/src/app/interactive_presenter_sessions.rs", "crates/rho/src/app/interactive_presenter_sessions", "crates/rho/src/tools/sessions/answer.rs"],
-      "sequences": [["session_control"], ["mesh"]],
+      "roots": ["crates/rho/src/session/search_machines.rs", "crates/rho/src/app/session_runtime/origin_stamp.rs", "crates/rho/src/app/interactive_presenter_sessions.rs", "crates/rho/src/app/interactive_presenter_sessions", "crates/rho/src/tools/session_call.rs", "crates/rho/src/tools/session_call", "crates/rho/src/app/session_events/tools.rs"],
+      "sequences": [["session_control"], ["mesh"], ["tools", "::", "sessions"]],
       "reason": "history, stamps, cards and tool results use session names and command data without live routing"
     },
     {

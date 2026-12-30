@@ -17,7 +17,7 @@ use super::{
 use crate::{
     presentation::label,
     session::handles,
-    tools::sessions::{result, Route},
+    tools::session_call::{result, Route},
 };
 
 #[path = "interactive_presenter_sessions/control.rs"]

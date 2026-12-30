@@ -24,7 +24,7 @@ use crate::session::command::{
 };
 use crate::{
     presentation::{label::plural, tool_output::strip_escapes},
-    tools::sessions::listed,
+    tools::session_call::answer::listed,
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
 use rho_other_agents::paths::dir_name;

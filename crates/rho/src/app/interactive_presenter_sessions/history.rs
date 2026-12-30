@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{body, result, short_id, string_arg, Verb};
 use crate::{
     presentation::{label::plural, tool_output::strip_escapes},
-    tools::sessions::HistoryAction as Action,
+    tools::session_call::HistoryAction as Action,
 };
 
 fn verb(action: Action) -> Verb {

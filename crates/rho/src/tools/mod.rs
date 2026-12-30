@@ -22,6 +22,7 @@ pub(crate) mod report_to_starter;
 pub(crate) mod request_secret;
 pub mod rho;
 mod sdk_features;
+pub(crate) mod session_call;
 pub(crate) mod sessions;
 pub(crate) mod todo;
 pub(crate) mod tool_name;

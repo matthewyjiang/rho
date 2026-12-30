@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use rho_bot::BotRegistry;
 
-pub(super) const ACTION: &str = "reply";
+use crate::tools::session_call::REPLY;
 
 pub(super) fn metadata() -> ToolMetadata {
     ToolMetadata::new().operation(OperationKind::Other("channel reply".into()))
@@ -19,7 +19,7 @@ pub(super) fn extend_schema(schema: &mut Value) {
     let properties = &mut schema["properties"];
     let action = &mut properties["action"];
     if let Some(actions) = action["enum"].as_array_mut() {
-        actions.push(ACTION.into());
+        actions.push(REPLY.into());
     }
     let described = action["description"].as_str().unwrap_or_default();
     action["description"] = format!("{described} reply: send `text` back for the Discord request `reply_to`, once. A bot posts about it where other people read it.").into();

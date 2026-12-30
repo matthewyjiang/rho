@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 /// what the caller hears of the turn, if there is one. Its data is never
 /// dropped for its size, as other tools' is: a `list`'s and a `read`'s own
 /// limits bound it, and a long list is what a script is for.
-pub(super) fn output(action: Action, result: Value, news: News) -> ToolOutput {
+pub(in crate::tools) fn output(action: Action, result: Value, news: News) -> ToolOutput {
     let mut text = match action {
         Action::List => {
             let mut shown = result.clone();
@@ -71,10 +71,10 @@ fn worktrees(list: &mut Value) -> impl Iterator<Item = (Value, &mut Map<String, 
 
 /// The schema of the data, one shape for each kind of answer, titled with
 /// the actions that give it.
-pub(super) fn schema() -> Value {
+pub(in crate::tools) fn schema() -> Value {
     fn of<T: JsonSchema>(actions: &str) -> Value {
         let mut schema = rho_tools::output_schema::<T>();
-        super::control::strip_docs(&mut schema);
+        super::schema::strip_docs(&mut schema);
         schema["title"] = json!(actions);
         schema
     }

@@ -29,7 +29,7 @@ use crate::{
         agent::starts_subagent,
         plan_exit,
         process::{starts_process, ProcessManager},
-        sessions::{result_session, session_call},
+        session_call::{result_session, session_call},
         todo,
     },
 };
