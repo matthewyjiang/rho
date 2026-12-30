@@ -214,7 +214,7 @@ impl Client {
         let mut child = cmd.spawn()?;
         drop(cmd);
         #[cfg(target_os = "linux")]
-        crate::daemon::isolate_process_helper(&self.home, child.id().unwrap()).await;
+        isolate_process_helper(&self.home, child.id().unwrap()).await;
         self.reaper = Some(tokio::spawn(async move {
             let _ = child.wait().await;
         }));
@@ -538,4 +538,21 @@ pub(crate) async fn stop_unbound(
     })
     .await?;
     Ok(())
+}
+
+/// Move the still-unreaped helper before it starts the command. A failed
+/// move leaves it in the daemon's unit, subject to that unit's KillMode.
+#[cfg(target_os = "linux")]
+async fn isolate_process_helper(home: &Path, pid: u32) {
+    use rho_host_process::user_scope::{caller_slice, move_to_scope};
+
+    let home = home.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(cgroup) = std::fs::read_to_string("/proc/self/cgroup") else { return };
+        let Some(slice) = caller_slice(&cgroup) else { return };
+        let unit = format!("rho-process-{pid}.scope");
+        if let Err(error) = move_to_scope(&unit, slice, pid, &home) {
+            tracing::warn!(target: "rho_coding_agent::daemon::platform::unix::user_scope", %unit, %error, "could not move background process out of the daemon unit; restarting the unit may stop it");
+        }
+    }).await;
 }

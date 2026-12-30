@@ -27,3 +27,4 @@ windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
+tempfile = "3"

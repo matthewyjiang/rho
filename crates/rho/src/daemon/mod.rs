@@ -68,8 +68,6 @@ pub(crate) use platform::{current_user_sid, end_process, keep_user_services_runn
 pub(crate) use platform::process_image;
 // Named outside this module only by the Unix tests of what `rho doctor`
 // reports.
-#[cfg(target_os = "linux")]
-pub(crate) use platform::isolate_process_helper;
 #[cfg(all(test, unix))]
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
