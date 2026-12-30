@@ -8,7 +8,11 @@ use std::{
 use rho_protocol::{ErrorCode, RpcError, SessionPromptAnswer};
 use rho_sdk::SessionId;
 
-use super::{busy, Message, Owner, Queue};
+use super::{
+    busy,
+    restart::{may_pass, pauses},
+    Message, Owner, Queue,
+};
 use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
 use crate::{
     app::{
@@ -175,14 +179,26 @@ impl Queue {
         };
         tokio::spawn(async move {
             let target = rho_protocol::SessionId::new(id.as_str());
-            match sessions.session(&target, &with, FirstTurn::Prompt).await {
-                Ok(opened) => {
-                    opened.release_wake_for_prompt();
-                    sessions.go_on_interrupted(&opened);
+            for pause in pauses() {
+                let error = match sessions.session(&target, &with, FirstTurn::Prompt).await {
+                    Ok(opened) => {
+                        opened.release_wake_for_prompt();
+                        sessions.go_on_interrupted(&opened);
+                        return;
+                    }
+                    Err(error) => error,
+                };
+                if error.error_code() == Some(ErrorCode::DaemonStopping) {
+                    return;
                 }
-                Err(error) if error.error_code() == Some(ErrorCode::DaemonStopping) => {}
-                Err(error) => {
+                let Some(pause) = pause.filter(|_| may_pass(&error)) else {
                     sessions.hold_queue_of(&id, Some(error.message));
+                    return;
+                };
+                tracing::info!(session = %id, %error, ?pause, "could not open a session to run its queue; trying again");
+                // Taken back, or held by a person, meanwhile.
+                if !sessions.pause(pause).await || !self.runs_on() {
+                    return;
                 }
             }
         });
