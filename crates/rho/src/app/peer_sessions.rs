@@ -897,7 +897,7 @@ impl PeerNotice {
     fn shown(&self) -> String {
         match (&self.session, &self.from) {
             (Addressed::There(address), Some(from)) => {
-                crate::app::mesh::addressed::qualified(&from.name, address.session.as_str())
+                crate::session::handles::qualified(&from.name, address.session.as_str())
             }
             (session, _) => shown(session).to_owned(),
         }

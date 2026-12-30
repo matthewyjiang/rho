@@ -17,11 +17,8 @@ use super::{
     router::{elsewhere, permit_peer, qualified, MachineError, Reached, Target},
     workspaces_of, Caller, ControlError, SessionControl,
 };
-use crate::app::mesh::reach::MeshReach;
+use crate::{app::mesh::reach::MeshReach, session::handles::EVERY_MACHINE};
 use rho_bot::is_saved_chat;
-
-/// What `list` and a history search name every machine with.
-pub(crate) const EVERY_MACHINE: &str = "*";
 
 /// The linked machines a caller asks when it asks every one.
 pub(super) struct LinkedMachines {

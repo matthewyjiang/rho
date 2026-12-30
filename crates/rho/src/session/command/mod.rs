@@ -3,15 +3,77 @@
 //! arguments parse.
 
 use schemars::JsonSchema;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::{
-    Action, AnswerParams, CancelParams, ControlError, ListParams, NewParams, PromptParams,
-    ReadParams, SteerParams, WaitParams,
+use crate::caller_context::Access;
+
+pub(crate) mod params;
+
+use params::{
+    AnswerParams, CancelParams, InvalidArguments, ListParams, NewParams, PromptParams, ReadParams,
+    SteerParams, WaitParams,
 };
 
+/// One session-control action. Each maps one to one onto the protocol:
+/// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
+/// `steer`, `cancel`, an attach followed until the turn ends, and
+/// `rho/session/answer_question`, or for an agent outside any session
+/// `rho/session/answer_question_by_agent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Action {
+    List,
+    Read,
+    New,
+    Prompt,
+    Steer,
+    Cancel,
+    Wait,
+    /// Answer a question a session asks: a calling session one a session
+    /// it started asks, and an agent outside any session one of any session
+    /// its grant reaches.
+    Answer,
+}
+
 impl Action {
+    /// Every action, in the order adapters present them.
+    pub(crate) const ALL: [Self; 8] = [
+        Self::List,
+        Self::Read,
+        Self::New,
+        Self::Prompt,
+        Self::Steer,
+        Self::Cancel,
+        Self::Wait,
+        Self::Answer,
+    ];
+
+    /// The action's name, as adapters expose it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Read => "read",
+            Self::New => "new",
+            Self::Prompt => "prompt",
+            Self::Steer => "steer",
+            Self::Cancel => "cancel",
+            Self::Wait => "wait",
+            Self::Answer => "answer",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.name() == name)
+    }
+
+    /// The access the action needs: watching, or acting on a session.
+    pub(crate) fn needs(self) -> Access {
+        match self {
+            Self::List | Self::Read | Self::Wait => Access::Read,
+            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Answer => Access::Write,
+        }
+    }
+
     /// What the action does, for the model choosing a tool.
     pub(crate) fn description(self) -> &'static str {
         match self {
@@ -81,11 +143,11 @@ impl Action {
     pub(crate) fn check_arguments(
         self,
         arguments: &Map<String, Value>,
-    ) -> Result<(), ControlError> {
+    ) -> Result<(), InvalidArguments> {
         fn parse<T: DeserializeOwned>(
             action: Action,
             arguments: &Map<String, Value>,
-        ) -> Result<(), ControlError> {
+        ) -> Result<(), InvalidArguments> {
             parse_arguments::<T>(action.name(), arguments.clone()).map(drop)
         }
         match self {
@@ -113,12 +175,29 @@ pub(crate) fn schema_of<T: JsonSchema>() -> Map<String, Value> {
 pub(crate) fn parse_arguments<T: DeserializeOwned>(
     tool: &str,
     arguments: Map<String, Value>,
-) -> Result<T, ControlError> {
+) -> Result<T, InvalidArguments> {
     serde_json::from_value(Value::Object(arguments))
-        .map_err(|error| ControlError::Invalid(format!("invalid `{tool}` arguments: {error}")))
+        .map_err(|error| InvalidArguments(format!("invalid `{tool}` arguments: {error}")))
 }
 
-pub(super) fn json(result: impl Serialize) -> Result<Value, ControlError> {
-    serde_json::to_value(result)
-        .map_err(|error| ControlError::Invalid(format!("could not encode the result: {error}")))
+/// What a call did.
+pub(crate) struct Ran {
+    /// Its result, as JSON.
+    pub(crate) result: Value,
+    pub(crate) news: News,
+}
+
+/// What the calling session hears of the turn its call started or joined,
+/// without asking (see `app::peer_sessions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum News {
+    /// The call has no turn to tell of, or its caller is told of none here.
+    None,
+    /// It started a turn, which tells of its end and its questions.
+    Started,
+    /// It joined a turn, which tells of its end.
+    Joined,
+    /// It joined a turn, which does not tell of its end on this call's
+    /// account.
+    JoinedUntold,
 }

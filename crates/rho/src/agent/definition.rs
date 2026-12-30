@@ -1,3 +1,4 @@
+use crate::config::agent_keys::{validate_agent_id, AgentIdError};
 use std::{borrow::Cow, collections::BTreeSet, fmt, str::FromStr};
 
 use sha2::{Digest, Sha256};
@@ -178,35 +179,6 @@ impl FromStr for AgentId {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
-}
-
-#[derive(Clone, Debug, Error, PartialEq, Eq)]
-#[error("invalid agent ID '{value}': {reason}")]
-pub struct AgentIdError {
-    value: String,
-    reason: &'static str,
-}
-
-fn validate_agent_id(value: &str) -> Result<(), AgentIdError> {
-    let invalid = |reason| AgentIdError {
-        value: value.to_string(),
-        reason,
-    };
-    if value.is_empty() || value.len() > 64 {
-        return Err(invalid("must contain 1-64 characters"));
-    }
-    if value.starts_with('-') || value.ends_with('-') || value.contains("--") {
-        return Err(invalid("must use single hyphens only between segments"));
-    }
-    if !value
-        .bytes()
-        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
-        return Err(invalid(
-            "must contain only lowercase ASCII letters, digits, and hyphens",
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

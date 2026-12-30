@@ -11,7 +11,10 @@ use std::{
 
 use rho_protocol::ClientEnvironment;
 
-use crate::caller_context::{Access, CallerContext, Scope};
+use crate::{
+    caller_context::{Access, CallerContext, Scope},
+    session::command::Action,
+};
 use rho_other_agents::grant_limits::Workspaces;
 
 /// How many sessions one holder of `rho mcp serve` may have running unless
@@ -33,66 +36,6 @@ pub(crate) const DEFAULT_MAX_SESSIONS: u32 = crate::config::DEFAULT_AGENT_CONCUR
 // before it is queued. With no cap there, there is none here either
 // (`Limits::max_sessions`).
 pub(crate) const DAEMON_MAX_SESSIONS: u32 = crate::config::MAX_AGENT_CONCURRENCY.get() as u32;
-
-/// One session-control action. Each maps one to one onto the protocol:
-/// `rho/job/list`, an attach's replay, `rho/session/new` and `prompt`,
-/// `steer`, `cancel`, an attach followed until the turn ends, and
-/// `rho/session/answer_question`, or for an agent outside any session
-/// `rho/session/answer_question_by_agent`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Action {
-    List,
-    Read,
-    New,
-    Prompt,
-    Steer,
-    Cancel,
-    Wait,
-    /// Answer a question a session asks: a calling session one a session
-    /// it started asks, and an agent outside any session one of any session
-    /// its grant reaches.
-    Answer,
-}
-
-impl Action {
-    /// Every action, in the order adapters present them.
-    pub(crate) const ALL: [Self; 8] = [
-        Self::List,
-        Self::Read,
-        Self::New,
-        Self::Prompt,
-        Self::Steer,
-        Self::Cancel,
-        Self::Wait,
-        Self::Answer,
-    ];
-
-    /// The action's name, as adapters expose it.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::List => "list",
-            Self::Read => "read",
-            Self::New => "new",
-            Self::Prompt => "prompt",
-            Self::Steer => "steer",
-            Self::Cancel => "cancel",
-            Self::Wait => "wait",
-            Self::Answer => "answer",
-        }
-    }
-
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.name() == name)
-    }
-
-    /// The access the action needs: watching, or acting on a session.
-    pub(crate) fn needs(self) -> Access {
-        match self {
-            Self::List | Self::Read | Self::Wait => Access::Read,
-            Self::New | Self::Prompt | Self::Steer | Self::Cancel | Self::Answer => Access::Write,
-        }
-    }
-}
 
 /// Who holds a grant, as refusals and the per-holder session count name it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

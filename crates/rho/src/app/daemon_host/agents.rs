@@ -10,6 +10,9 @@
 //! environment its trust; the daemon user's home stands in for an absent
 //! workspace.
 
+use crate::config::agent_keys::{
+    internal_agent_accepts_claude_runtime, internal_agent_requires_model,
+};
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
@@ -26,8 +29,8 @@ use super::{configured::Place, settings::ConfigStore};
 use crate::{
     agent::{
         configured_model::{self, OverrideChange, OverrideRefusal, OverrideState},
-        internal_agent_accepts_claude_runtime, internal_agent_requires_model, session_runtimes,
-        AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin, AgentRuntimeSpec, ModelPolicy,
+        session_runtimes, AgentAccess, AgentCatalog, AgentCatalogEntry, AgentOrigin,
+        AgentRuntimeSpec, ModelPolicy,
     },
     app::session_options::{reasoning_from_wire, reasoning_to_wire},
     config::Config,

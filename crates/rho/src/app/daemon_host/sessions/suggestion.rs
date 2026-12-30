@@ -8,6 +8,7 @@
 //! `feed_suggestion.rs`). It is never saved, and a request that fails shows
 //! nothing.
 
+use crate::config::agent_keys::PROMPT_SUGGESTION_AGENT_ID;
 use std::{
     sync::{Arc, Weak},
     time::Duration,
@@ -31,7 +32,7 @@ use super::{
     LoadedSession,
 };
 use crate::{
-    agent::{ResolvedRhoModel, PROMPT_SUGGESTION_AGENT_ID},
+    agent::ResolvedRhoModel,
     app::{prompt_content::text_of, session_runtime::CurrentModel},
     config::{Config, InternalAgentModelConfig, ProviderConfigs},
     session::SessionPersistence,

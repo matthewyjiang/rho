@@ -25,7 +25,7 @@ fn config_with(advisor_mode: bool, model: Option<InternalAgentModelConfig>) -> C
         ..Config::default()
     };
     if let Some(model) = model {
-        config.set_internal_agent_model_config(crate::agent::ADVISOR_AGENT_ID, model);
+        config.set_internal_agent_model_config(crate::config::agent_keys::ADVISOR_AGENT_ID, model);
     }
     config
 }

@@ -43,12 +43,14 @@ use super::{
     tool::ServedTool,
     Asker,
 };
+use crate::session::command::{
+    params::{wait_arguments, WaitResult},
+    Action,
+};
 use crate::{
-    app::{
-        mesh::addressed,
-        session_control::{wait_arguments, Action, Caller, ControlError, WaitResult},
-    },
+    app::session_control::{Caller, ControlError},
     caller_context::{CallerContext, Scope},
+    session::handles,
 };
 use rho_other_agents::grant_limits::Workspaces;
 
@@ -330,7 +332,7 @@ fn names_machine(arguments: &Map<String, Value>) -> bool {
     let qualified = arguments
         .get("session")
         .and_then(Value::as_str)
-        .is_some_and(|session| addressed::split_qualified(session).is_some());
+        .is_some_and(|session| handles::split_qualified(session).is_some());
     machine || qualified
 }
 

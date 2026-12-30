@@ -12,13 +12,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{serve::open_credential_store, webhook::read_secret};
+use crate::session::command::Action;
 use crate::{
-    app::{
-        mcp_server::{
-            remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
-            token_store::{self, Accounts},
-        },
-        session_control::Action,
+    app::mcp_server::{
+        remotes::{self, check_name, check_url, Remote, RemoteError, RemoteSet},
+        token_store::{self, Accounts},
     },
     caller_context::CallerContext,
     cli::{Cli, McpRemoteCommand},

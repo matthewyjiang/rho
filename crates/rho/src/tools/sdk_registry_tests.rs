@@ -160,7 +160,7 @@ fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Co
 // Owner: application tool registry (the text for models).
 #[test]
 fn text_for_models_leaves_out_kiro_which_still_works() {
-    use crate::app::session_control::Action;
+    use crate::session::command::Action;
 
     let root = tempfile::tempdir().unwrap();
     let (_, tools) = every_tool(root.path(), crate::config::EditTool::default());

@@ -20,10 +20,10 @@ use super::{
     App, ComposerMode, Entry, ModelSelection, RuntimeModelView, UiPicker,
 };
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
+    config::agent_keys::DECISION_SCREEN_ID,
+    config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{InternalAgentModelConfig, ModelKind},
     decision,
-    permission_classifier::DECISION_SCREEN_ID,
 };
 
 impl App {

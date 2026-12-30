@@ -18,7 +18,6 @@ use tokio::sync::mpsc;
 
 use super::{ensure_auto_classifier_model, ApprovalPolicy, UnattendedApprovals};
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::{
         policy::AppPolicy,
         session_assembly::ApprovalInputs,
@@ -28,6 +27,7 @@ use crate::{
             SessionEvent, SessionRuntime, SessionStorage, Turn, TurnControl, TurnIo, TurnOutcome,
         },
     },
+    config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{Config, InternalAgentModelConfig},
     permission_classifier::ClassifierVerdict,
     permission_classifier_handler::{ClassifierApprovalHandler, CONSECUTIVE_DENY_ESCALATION},

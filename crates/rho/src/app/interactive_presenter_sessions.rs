@@ -15,8 +15,8 @@ use super::{
     format::{push_error_output, split_body_lines, string_arg, truncate},
 };
 use crate::{
-    app::mesh::addressed,
     presentation::label,
+    session::handles,
     tools::sessions::{result, Route},
 };
 
@@ -118,8 +118,8 @@ fn body(lines: Vec<String>) -> ToolBody {
 /// The short form of a session id or handle, as `rho sessions` shows it,
 /// after its machine's name for another machine's session: `laptop:1a2b3c4d`.
 fn short_id(id: &str) -> String {
-    match addressed::split_qualified(id) {
-        Some((machine, id)) => addressed::qualified(machine, &label::short_id(id)),
+    match handles::split_qualified(id) {
+        Some((machine, id)) => handles::qualified(machine, &label::short_id(id)),
         None => label::short_id(id),
     }
 }

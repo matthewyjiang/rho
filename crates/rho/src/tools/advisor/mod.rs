@@ -7,6 +7,7 @@
 
 mod transcript;
 
+use crate::config::agent_keys::{internal_agent_requires_model, ADVISOR_AGENT_ID};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -25,8 +26,8 @@ use tokio::sync::watch;
 
 use crate::{
     agent::{
-        effective_internal_agent_reasoning, internal_agent_requires_model, internal_definition,
-        run_one_shot_with_provider, OneShotAgentRequest, ADVISOR_AGENT_ID,
+        effective_internal_agent_reasoning, internal_definition, run_one_shot_with_provider,
+        OneShotAgentRequest,
     },
     config::{Config, InternalAgentModelConfig, InternalAgentTarget, ProviderConfigs},
     credential_store::build_provider,

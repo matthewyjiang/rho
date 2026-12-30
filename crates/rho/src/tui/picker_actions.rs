@@ -221,7 +221,7 @@ impl App {
             return Ok(());
         };
         let id = target.id.as_str();
-        if id == crate::permission_classifier::DECISION_SCREEN_ID {
+        if id == crate::config::agent_keys::DECISION_SCREEN_ID {
             let selected =
                 self.commit_screen_model(model_picker::parse_internal_agent_model_row(value))?;
             return self.finish_internal_agent_model_flow(target, selected);

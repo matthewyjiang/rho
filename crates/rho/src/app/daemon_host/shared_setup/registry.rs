@@ -16,15 +16,15 @@ use rho_protocol::{
 };
 
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
     app::daemon_host::{auth, settings::ConfigStore},
+    config::agent_keys::DECISION_SCREEN_ID,
+    config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{
         agent_schema, agent_values, apply_agent_changes,
         entries::{to_item, to_json},
         parse_search_endpoint_url, resolve_document, unchosen_auth, AuthOrigin, Config,
         ConfigDocument, InternalAgentModelConfig, InternalAgentTarget, ModelKind, MODEL_LEAVES,
     },
-    permission_classifier::DECISION_SCREEN_ID,
 };
 use rho_other_agents::permission::PermissionMode;
 

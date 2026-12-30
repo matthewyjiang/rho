@@ -43,6 +43,9 @@ pub use streaming::StreamingMode;
 mod icons;
 pub use icons::IconMode;
 
+#[path = "config_agent_keys.rs"]
+pub(crate) mod agent_keys;
+
 #[path = "config_internal_agent.rs"]
 mod internal_agent;
 pub(crate) use internal_agent::{searches_x, AuthSource, CLAUDE_EFFORT_LEVELS};
@@ -840,7 +843,9 @@ impl Config {
         was: &Config,
         now: &Config,
     ) -> NextTurnChanges {
-        use crate::agent::{ADVISOR_AGENT_ID, COMPACTION_AGENT_ID, SESSION_TITLE_AGENT_ID};
+        use crate::config::agent_keys::{
+            ADVISOR_AGENT_ID, COMPACTION_AGENT_ID, SESSION_TITLE_AGENT_ID,
+        };
         let advisor = |config: &Config| {
             (
                 config.advisor_mode,
@@ -882,7 +887,7 @@ impl Config {
     /// Gives this config `from`'s advisor mode and model.
     pub(crate) fn take_advisor_settings(&mut self, from: &Config) {
         self.advisor_mode = from.advisor_mode;
-        self.take_internal_agent(from, crate::agent::ADVISOR_AGENT_ID);
+        self.take_internal_agent(from, crate::config::agent_keys::ADVISOR_AGENT_ID);
     }
 
     /// Gives this config `from`'s permission classifier and screen models,
@@ -901,7 +906,7 @@ impl Config {
         self.auto_compact = from.auto_compact;
         self.compact_threshold_percent = from.compact_threshold_percent;
         self.compact_target_percent = from.compact_target_percent;
-        self.take_internal_agent(from, crate::agent::COMPACTION_AGENT_ID);
+        self.take_internal_agent(from, crate::config::agent_keys::COMPACTION_AGENT_ID);
     }
 
     /// Gives this config the model `from` has for internal agent `id`, or
@@ -925,8 +930,8 @@ pub(crate) fn take_permission_classifier_models(
     from: &Config,
 ) {
     for id in [
-        crate::agent::PERMISSION_CLASSIFIER_AGENT_ID,
-        crate::permission_classifier::DECISION_SCREEN_ID,
+        crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
+        crate::config::agent_keys::DECISION_SCREEN_ID,
     ] {
         match from.internal_agents.get(id) {
             Some(selection) => {

@@ -269,7 +269,7 @@ impl super::Config {
     /// xAI, which searches X as it does: for a session that answers in a
     /// Discord channel.
     pub(crate) fn drop_xai_summarizer(&mut self) {
-        let id = crate::agent::COMPACTION_AGENT_ID;
+        let id = crate::config::agent_keys::COMPACTION_AGENT_ID;
         let rho = self.internal_agent_model(id).and_then(|model| model.rho());
         if rho.is_some_and(|model| searches_x(&model.provider)) {
             self.clear_internal_agent_model(id);

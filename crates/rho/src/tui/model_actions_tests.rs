@@ -9,10 +9,10 @@ use rho_providers::reasoning::ReasoningLevel;
 
 use super::super::InteractiveModelSelection;
 use crate::{
-    agent::ADVISOR_AGENT_ID,
+    config::agent_keys::ADVISOR_AGENT_ID,
+    config::agent_keys::DECISION_SCREEN_ID,
     config::InternalAgentModelConfig,
     model_aliases::ModelAliases,
-    permission_classifier::DECISION_SCREEN_ID,
     tui::{tests::test_app, ComposerMode, Entry, StreamKind},
 };
 

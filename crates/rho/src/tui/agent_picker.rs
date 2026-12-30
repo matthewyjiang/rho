@@ -1,8 +1,9 @@
+use crate::config::agent_keys::internal_agent_requires_model;
 use crate::{
     agent::{
         configured_model::{self, check_override_change, OverrideChange, OverrideState},
-        internal_agent_requires_model, AgentAccess, AgentCatalog, AgentCatalogEntry,
-        AgentCatalogError, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ModelSelection,
+        AgentAccess, AgentCatalog, AgentCatalogEntry, AgentCatalogError, AgentOrigin,
+        AgentRuntimeSpec, ModelPolicy, ModelSelection,
     },
     config::{InternalAgentModelConfig, InternalAgentTarget},
 };
@@ -612,7 +613,7 @@ impl super::App {
     }
 
     pub(super) fn open_selected_internal_agent_model_picker(&mut self, id: &str) -> bool {
-        let internal = crate::agent::is_internal_agent_id(id);
+        let internal = crate::config::agent_keys::is_internal_agent_id(id);
         if internal {
             self.open_internal_agent_model_picker(id, InternalAgentModelPickerOrigin::AgentsPicker);
         }

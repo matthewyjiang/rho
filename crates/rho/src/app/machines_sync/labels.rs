@@ -6,8 +6,8 @@ use rho_protocol::{
     ConfigSchemaAnswer, ModelSelection, SettingChange, SettingKey, SettingSpec, SettingValue,
 };
 
+use crate::config::agent_keys::DECISION_SCREEN_ID;
 use crate::config::{setting_value_text, unset_value};
-use crate::permission_classifier::DECISION_SCREEN_ID;
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 use rho_other_agents::permission::PermissionMode;
 

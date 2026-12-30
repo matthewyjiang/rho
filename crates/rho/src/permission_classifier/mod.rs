@@ -6,7 +6,7 @@ mod verdict;
 use budget::{TranscriptBudget, TranscriptOverBudget};
 pub(crate) use classify::{
     check_screen_config, classify_capability_request, screen_allow_percent, screen_warning,
-    ClassifyRequest, DECISION_SCREEN_ID,
+    ClassifyRequest,
 };
 #[cfg(test)]
 pub(crate) use transcript::render_classifier_transcript;
@@ -20,7 +20,7 @@ pub(crate) use verdict::{
 /// no sign-in.
 pub(crate) fn model_configured(config: &crate::config::Config) -> bool {
     config
-        .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+        .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
         .is_some()
 }
 

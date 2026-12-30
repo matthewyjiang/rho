@@ -54,8 +54,9 @@ use rmcp::{
 
 use rho_protocol::ClientEnvironment;
 
-use super::session_control::{Action, Limits, OutsideCaller, OutsideGrant};
+use super::session_control::{Limits, OutsideCaller, OutsideGrant};
 use crate::caller_context::{Access, CallerContext};
+use crate::session::command::Action;
 
 mod control;
 mod http_server;

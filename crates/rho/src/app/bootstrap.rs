@@ -24,7 +24,9 @@ use super::acp;
 #[cfg(feature = "browser")]
 use super::browser_cli;
 use super::{
-    agent_binding::{root_host_tools, AgentBinder, AgentInvocation, AgentRole, LaunchTools},
+    agent_binding::{
+        root_host_tools, settlement, AgentBinder, AgentInvocation, AgentRole, LaunchTools,
+    },
     automation, bot_cli, cli_config,
     config_repository::ConfigRepository,
     daemon_cli, doctor_cli, forge_cli, interactive, login, machines_cli, mcp_cli, plugins_cli,
@@ -165,10 +167,10 @@ async fn run_startup(cli: Cli) -> anyhow::Result<()> {
     } = prepare_startup(cli).await?;
 
     validate_terminal_mode(&cli)?;
-    let cli_config::SettledConfig {
+    let settlement::SettledConfig {
         config,
         diagnostics,
-    } = cli_config::settle_bound_config(
+    } = settlement::settle_bound_config(
         config,
         &bound_agent,
         Arc::new(crate::credential_store::AppCredentialStore),
@@ -418,7 +420,7 @@ async fn dispatch_early_command(cli: &Cli) -> anyhow::Result<EarlyDispatch> {
 
 struct PreparedStartup {
     cli: Cli,
-    /// The config to settle (see [`cli_config::settle_bound_config`]): the
+    /// The config to settle (see [`settlement::settle_bound_config`]): the
     /// bound agent's own when it runs on rho, else the launch config with
     /// CLI overrides.
     config: crate::config::Config,
@@ -432,7 +434,7 @@ struct PreparedStartup {
     timeout: Option<Duration>,
     bound_agent: super::agent_binding::BoundAgent,
     bound_reasoning_source: rho_providers::model::ReasoningRequestSource,
-    provider_refresh: cli_config::ProviderRefreshStatus,
+    provider_refresh: settlement::ProviderRefreshStatus,
     added_dirs: crate::added_dirs::AddedDirs,
 }
 
@@ -523,12 +525,12 @@ async fn prepare_startup(cli: Cli) -> anyhow::Result<PreparedStartup> {
     let provider_refresh = cli_config::refresh_model_cache(&cli, &config, &store).await?;
     let permission_mode_before_override = config.permission_mode;
     let config_changed = cli_config::apply_overrides(&mut config, &cli, &store)?;
-    cli_config::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;
+    settlement::prepare_model_metadata(&config, Arc::new(store), &provider_refresh).await;
     // Full models.dev snapshot fills in the background for subagent and status
     // labels. Interactive sessions stay cache-only on the first frame, then
     // rewrite the startup prompt once if hydrate lands before the first request.
     tokio::spawn(rho_providers::model::models_dev::ensure_models_dev_catalog());
-    cli_config::normalize_reasoning(
+    settlement::normalize_reasoning(
         &mut config,
         if cli.reasoning.is_some() {
             rho_providers::model::ReasoningRequestSource::Explicit

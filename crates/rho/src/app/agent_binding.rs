@@ -28,6 +28,8 @@ mod model_override;
 pub(crate) use model_override::ModelOverride;
 #[path = "agent_binding_runtime.rs"]
 mod runtime;
+#[path = "agent_binding_settlement.rs"]
+pub(super) mod settlement;
 pub(crate) use runtime::{BoundRuntime, CapacityClass};
 #[path = "agent_binding_cli_sessions.rs"]
 mod cli_sessions;

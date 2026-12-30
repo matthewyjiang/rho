@@ -9,15 +9,15 @@
 //! parent passed down or deny, and the session gets no plan exit. Neither
 //! request then ever reaches the host.
 
-use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, sync::Arc};
 
-use rho_sdk::{ApprovalHandler, ApprovalRequestReceiver, ApprovalSession};
+use rho_sdk::{ApprovalHandler, ApprovalSession};
 
 use crate::{
     app::session_assembly::{ApprovalInputs, SessionApproval},
     config::Config,
     permission_classifier_handler::ClassifierApprovalHandler,
-    permission_policy::{remember_allowed_workspace_writes, Away, SessionWriteLog},
+    permission_policy::{remember_allowed_workspace_writes, Away},
 };
 use rho_other_agents::permission::PermissionMode;
 
@@ -53,26 +53,7 @@ impl ApprovalPolicy {
     /// (`daemon_host/sessions/acp_tools.rs`).
     pub(in crate::app) fn wire(&self, inputs: ApprovalInputs) -> SessionApproval {
         match self {
-            Self::Host(away) => {
-                let ApprovalChannel {
-                    handler, receiver, ..
-                } = approval_channel_for(
-                    inputs.config.permission_mode,
-                    ApprovalChannelOptions {
-                        config: inputs.config,
-                        workspace_path: inputs.workspace_root,
-                        usage_recording: inputs.usage_recording,
-                        session_writes: inputs.session_writes,
-                        credentials: inputs.credentials,
-                        secrets: inputs.secrets,
-                        away: away.clone(),
-                    },
-                );
-                SessionApproval {
-                    session: handler.map(ApprovalSession::from_shared),
-                    receiver,
-                }
-            }
+            Self::Host(away) => host_approval(inputs, away.clone()),
             // Without a receiver the turn has no approval to show; without
             // a session the SDK denies every request.
             Self::Unattended(approvals) => SessionApproval {
@@ -146,82 +127,50 @@ pub(crate) fn ensure_auto_classifier_model(
     crate::permission_classifier::check_screen_config(config, credentials)
 }
 
-struct ApprovalChannelOptions {
-    config: crate::config::Config,
-    workspace_path: PathBuf,
-    usage_recording: rho_sdk::ProviderRequestUsageRecording,
-    session_writes: SessionWriteLog,
-    /// The credentials Auto's classifier signs in with: the session's.
-    credentials: Arc<dyn rho_providers::credentials::CredentialStore>,
-    /// The session's secrets, whose names Auto's classifier reads.
-    secrets: crate::session_environment::SecretsView,
-    away: Away,
-}
-
-struct ApprovalChannel {
-    handler: Option<Arc<dyn ApprovalHandler>>,
-    receiver: Option<ApprovalRequestReceiver>,
-    classifier: Option<Arc<ClassifierApprovalHandler>>,
-}
-
-fn approval_channel_for(mode: PermissionMode, options: ApprovalChannelOptions) -> ApprovalChannel {
-    let ApprovalChannel {
-        handler,
-        receiver,
-        classifier,
-    } = match mode {
+fn host_approval(inputs: ApprovalInputs, away: Away) -> SessionApproval {
+    let channel = || {
+        let capacity = NonZeroUsize::new(16).expect("approval channel capacity is non-zero");
+        rho_sdk::approval_channel(capacity)
+    };
+    let (handler, receiver): (Arc<dyn ApprovalHandler>, _) = match inputs.config.permission_mode {
         PermissionMode::Auto => {
-            let capacity = NonZeroUsize::new(16).expect("approval channel capacity is non-zero");
-            let (human_handler, receiver) = rho_sdk::approval_channel(capacity);
-            // Pass the raw human channel. The classifier records both its own
-            // allows and human escalations into `session_writes`, so a later
-            // isolate_for_run cannot leak grants into the template's log.
+            let (human_handler, receiver) = channel();
+            // The classifier records both its own allows and human escalations
+            // in this session's log, never the parent template's.
             let classifier = ClassifierApprovalHandler::new(
-                options.config,
-                options.workspace_path,
-                options.usage_recording,
-                options.credentials,
-                options.secrets,
+                inputs.config,
+                inputs.workspace_root,
+                inputs.usage_recording,
+                inputs.credentials,
+                inputs.secrets,
                 Some(Arc::new(human_handler)),
-                Some(options.session_writes.clone()),
+                Some(inputs.session_writes),
             );
-            let classifier = Arc::new(classifier.unless_away(options.away));
-            ApprovalChannel {
-                handler: Some(classifier.clone()),
-                receiver: Some(receiver),
-                classifier: Some(classifier),
-            }
+            (Arc::new(classifier.unless_away(away)), receiver)
         }
-        PermissionMode::AllowEdits | PermissionMode::Supervised => {
-            let capacity = NonZeroUsize::new(16).expect("approval channel capacity is non-zero");
-            let (handler, receiver) = rho_sdk::approval_channel(capacity);
-            ApprovalChannel {
-                handler: Some(Arc::new(handler)),
-                receiver: Some(receiver),
-                classifier: None,
-            }
+        PermissionMode::AllowEdits => {
+            let (handler, receiver) = channel();
+            let handler = remember_allowed_workspace_writes(
+                Arc::new(handler),
+                inputs.session_writes,
+                crate::permission_policy::WriteAuthority::Human,
+            );
+            (handler, receiver)
         }
-        PermissionMode::Bypass | PermissionMode::Plan => ApprovalChannel {
-            handler: None,
-            receiver: None,
-            classifier: None,
-        },
+        PermissionMode::Supervised => {
+            let (handler, receiver) = channel();
+            (Arc::new(handler), receiver)
+        }
+        PermissionMode::Bypass | PermissionMode::Plan => {
+            return SessionApproval {
+                session: None,
+                receiver: None,
+            };
+        }
     };
-    // Allow edits records human approvals. Auto records classifier allows and
-    // human escalations on the classifier handler itself. Supervised keeps
-    // every write behind the gate, so its handler stays unwrapped.
-    let handler = match (handler, mode) {
-        (Some(handler), PermissionMode::AllowEdits) => Some(remember_allowed_workspace_writes(
-            handler,
-            options.session_writes,
-            crate::permission_policy::WriteAuthority::Human,
-        )),
-        (other, _) => other,
-    };
-    ApprovalChannel {
-        handler,
-        receiver,
-        classifier,
+    SessionApproval {
+        session: Some(ApprovalSession::from_shared(handler)),
+        receiver: Some(receiver),
     }
 }
 

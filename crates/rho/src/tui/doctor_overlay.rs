@@ -148,10 +148,10 @@ impl App {
             mcp,
             plugins_report: &plugins.report,
             permission_classifier: config
-                .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+                .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
                 .and_then(crate::config::InternalAgentModelConfig::rho),
             permission_screen: config
-                .internal_agent_model(crate::permission_classifier::DECISION_SCREEN_ID),
+                .internal_agent_model(crate::config::agent_keys::DECISION_SCREEN_ID),
             rtk_enabled: config.rtk,
             probes: &probes,
         });

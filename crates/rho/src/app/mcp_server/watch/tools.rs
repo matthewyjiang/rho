@@ -9,10 +9,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::app::{
-    mcp_server::tool::ServedTool,
-    session_control::{schema_of, Action, ControlError},
-};
+use crate::app::{mcp_server::tool::ServedTool, session_control::ControlError};
+use crate::session::command::{schema_of, Action};
 
 const NOTIFY: &str = "notify";
 

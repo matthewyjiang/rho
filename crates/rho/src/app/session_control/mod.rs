@@ -105,6 +105,14 @@ use crate::{
         peer_sessions::Registration,
     },
     daemon::ConnectAs,
+    session::command::{
+        params::{
+            self, AnswerParams, AnswerResult, CancelParams, CancelResult, ListParams, NewParams,
+            PromptParams, PromptResult, PromptedTurn, ReadParams, ReadResult, SteerParams,
+            SteerResult, Titled, WaitParams, WaitResult,
+        },
+        Action, News, Ran,
+    },
 };
 
 mod act;
@@ -112,43 +120,29 @@ mod answer;
 mod catalog;
 mod check;
 mod delivery;
-mod dispatch;
 mod driven;
 mod evidence;
 mod follow;
 mod lead_folder;
 mod list;
 mod new;
-mod params;
 mod policy;
 mod prompt;
 mod read;
 mod router;
 mod transcript;
 
-pub(crate) use super::{daemon_cli::Reach, mesh::addressed};
+pub(crate) use super::daemon_cli::Reach;
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};
 pub(crate) use delivery::{messaged, unanswered};
-use dispatch::json;
-pub(crate) use dispatch::{parse_arguments, schema_of};
 pub(crate) use evidence::{Covered, HistoryOn};
 use follow::Via;
 pub(crate) use follow::{look, Connect, Follow, FollowEnd, Followed, Look, NewsKey};
 pub(crate) use lead_folder::{serve_lead_folders, LeadFolders};
-pub(crate) use list::EVERY_MACHINE;
-pub(crate) use params::{
-    wait_arguments, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
-    ReadResult, SteerResult, Titled, WaitResult, MAX_WAIT_SECS,
-};
-use params::{
-    AnswerParams, CancelParams, ListParams, NewParams, PromptParams, ReadParams, SteerParams,
-    WaitParams,
-};
 pub(crate) use policy::{
-    Action, Caller, Grant, Holder, Limits, MachineReach, Refusal, DAEMON_MAX_SESSIONS,
-    DEFAULT_MAX_SESSIONS,
+    Caller, Grant, Holder, Limits, MachineReach, Refusal, DAEMON_MAX_SESSIONS, DEFAULT_MAX_SESSIONS,
 };
 pub(crate) use router::MachineError;
 use router::{Reached, Routed, Sender, Target};
@@ -277,6 +271,12 @@ fn error_code(error: &ControlError) -> Option<ErrorCode> {
     }
 }
 
+impl From<params::InvalidArguments> for ControlError {
+    fn from(error: params::InvalidArguments) -> Self {
+        Self::Invalid(error.0)
+    }
+}
+
 impl From<ClientError> for ControlError {
     fn from(error: ClientError) -> Self {
         Self::Daemon(error.into())
@@ -289,33 +289,16 @@ impl From<Unreachable> for ControlError {
     }
 }
 
-/// What a call did.
-pub(crate) struct Ran {
-    /// Its result, as JSON.
-    pub(crate) result: Value,
-    pub(crate) news: News,
+fn json(result: impl Serialize) -> Result<Value, ControlError> {
+    serde_json::to_value(result)
+        .map_err(|error| ControlError::Invalid(format!("could not encode the result: {error}")))
 }
 
-/// What the calling session hears of the turn its call started or joined,
-/// without asking (see `app::peer_sessions`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum News {
-    /// The call has no turn to tell of, or its caller is told of none here.
-    None,
-    /// It started a turn, which tells of its end and its questions.
-    Started,
-    /// It joined a turn, which tells of its end.
-    Joined,
-    /// It joined a turn, which does not tell of its end on this call's
-    /// account.
-    JoinedUntold,
-}
-
-impl News {
-    fn started(caller: &Caller) -> Self {
-        match &caller.told {
-            Some(_) => Self::Started,
-            None => Self::None,
+impl Caller {
+    fn started_news(&self) -> News {
+        match &self.told {
+            Some(_) => News::Started,
+            None => News::None,
         }
     }
 }
@@ -372,7 +355,7 @@ impl SessionControl {
                 target,
                 workspace,
             } => {
-                news = News::started(caller);
+                news = caller.started_news();
                 json(self.new_session(caller, params, target, workspace).await?)
             }
             CheckedCall::Prompt { params, at } => {

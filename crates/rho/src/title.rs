@@ -3,10 +3,11 @@
 //! as a title (`app::title_agent` runs it); and what a session or run shows
 //! as without one, a message as a plain-text [`label`].
 
+use crate::config::agent_keys::SESSION_TITLE_AGENT_ID;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rho_sdk::{model::ContentBlock, UserInput};
 
-use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel, SESSION_TITLE_AGENT_ID};
+use crate::agent::{effective_internal_agent_reasoning, ResolvedRhoModel};
 use crate::app::prompt_content::text_of;
 use crate::config::{AuthOrigin, Config, InternalAgentModelConfig, ModelRequired};
 use rho_other_agents::one_shot_progress::OneShotPhase;
