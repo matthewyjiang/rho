@@ -20,6 +20,7 @@
 //! on ACP v2.
 
 mod close;
+mod herdr;
 mod output;
 mod pump;
 

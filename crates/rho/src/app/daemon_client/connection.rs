@@ -31,7 +31,7 @@ use rho_sdk::CancellationToken;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    app::daemon_cli::{self, Unreachable},
+    app::daemon_connect::{self, Unreachable},
     daemon::{ConnectAs, Connection},
 };
 
@@ -114,7 +114,7 @@ struct Routes {
 pub(crate) struct Daemon {
     link: tokio::sync::Mutex<Option<Arc<Link>>>,
     routes: Arc<Mutex<Routes>>,
-    reach: daemon_cli::Reach,
+    reach: daemon_connect::Reach,
     /// What its connections declare.
     connect_as: ConnectAs,
 }
@@ -147,17 +147,17 @@ impl Daemon {
     /// A daemon for a person's frontend, which answers their sessions'
     /// approvals and questions, started when none runs.
     pub(crate) fn for_frontend() -> Self {
-        Self::reaching(daemon_cli::Reach::StartIfNeeded, ConnectAs::Frontend)
+        Self::reaching(daemon_connect::Reach::StartIfNeeded, ConnectAs::Frontend)
     }
 
     /// A daemon for a person's frontend while one runs, never started.
     pub(crate) fn for_frontend_if_running() -> Self {
-        Self::reaching(daemon_cli::Reach::Running, ConnectAs::Frontend)
+        Self::reaching(daemon_connect::Reach::Running, ConnectAs::Frontend)
     }
 
     /// A daemon reached as `reach` allows, by connections that declare
     /// what `connect_as` does.
-    pub(crate) fn reaching(reach: daemon_cli::Reach, connect_as: ConnectAs) -> Self {
+    pub(crate) fn reaching(reach: daemon_connect::Reach, connect_as: ConnectAs) -> Self {
         Self {
             link: tokio::sync::Mutex::default(),
             routes: Arc::default(),
@@ -175,15 +175,15 @@ impl Daemon {
 
     /// As [`Self::link`], but never starts a daemon.
     pub(crate) async fn running_link(&self) -> Result<Arc<Link>, Unreachable> {
-        self.link_by(daemon_cli::Reach::Running).await
+        self.link_by(daemon_connect::Reach::Running).await
     }
 
-    async fn link_by(&self, reach: daemon_cli::Reach) -> Result<Arc<Link>, Unreachable> {
+    async fn link_by(&self, reach: daemon_connect::Reach) -> Result<Arc<Link>, Unreachable> {
         let mut current = self.link.lock().await;
         if let Some(link) = current.as_ref().filter(|link| link.is_alive()) {
             return Ok(Arc::clone(link));
         }
-        let link = self.open(daemon_cli::connect_with(reach, self.connect_as).await?);
+        let link = self.open(daemon_connect::connect_with(reach, self.connect_as).await?);
         *current = Some(Arc::clone(&link));
         Ok(link)
     }

@@ -11,7 +11,7 @@ use rho_protocol::{
 use anyhow::Context as _;
 
 use super::{
-    daemon_cli::{self, Reach},
+    daemon_connect::{self, Reach},
     sessions_cli,
 };
 use crate::{cli::TriggersCommand, daemon::ConnectAs};
@@ -125,7 +125,8 @@ async fn ask(client: &Client, command: TriggersCommand) -> anyhow::Result<()> {
 
 async fn connect() -> anyhow::Result<Client> {
     // A frontend's connection, which alone may change what runs by itself.
-    let connection = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    let connection =
+        daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     let client = connection.client;
     needs(&client, &DaemonFeature::Triggers, "has no triggers")?;
     Ok(client)

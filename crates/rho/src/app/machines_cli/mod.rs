@@ -35,7 +35,7 @@ use rho_protocol::{
 };
 
 use super::{
-    daemon_cli::{self, Reach},
+    daemon_connect::{self, Reach},
     machines_sync::View,
 };
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
@@ -61,7 +61,8 @@ const WAIT_POLL: Duration = Duration::from_secs(1);
 /// `rho machines`: runs `command`, or lists, as `--json` says.
 pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow::Result<()> {
     let command = command.unwrap_or(MachinesCommand::List { json });
-    let connection = daemon_cli::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
+    let connection =
+        daemon_connect::connect_with(Reach::StartIfNeeded, ConnectAs::Frontend).await?;
     let client = &connection.client;
     let reader = Reader {
         clock: Clock::local(),

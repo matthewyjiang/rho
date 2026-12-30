@@ -92,8 +92,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    daemon_cli::Unreachable,
     daemon_client::{Daemon, DaemonError},
+    daemon_connect::Unreachable,
 };
 use crate::{
     app::mesh::{
@@ -131,7 +131,7 @@ mod read;
 mod router;
 mod transcript;
 
-pub(crate) use super::daemon_cli::Reach;
+pub(crate) use super::daemon_connect::Reach;
 pub(crate) use act::{FrontEnds, OutsideCaller, OutsideGrant};
 use check::CheckedCall;
 pub(crate) use check::{ActedOn, Checked};

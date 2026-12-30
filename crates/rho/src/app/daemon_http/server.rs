@@ -349,7 +349,7 @@ impl DaemonConnector for LocalDaemonConnector {
 
 impl LocalDaemonConnector {
     fn reach(&self) -> BoxFuture<anyhow::Result<crate::daemon::RawStream>> {
-        Box::pin(crate::app::daemon_cli::connect_raw_or_start(
+        Box::pin(crate::app::daemon_connect::connect_raw_or_start(
             self.executable.clone(),
         ))
     }

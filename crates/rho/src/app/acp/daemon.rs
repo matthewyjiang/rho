@@ -5,7 +5,7 @@
 use agent_client_protocol::Error as AcpError;
 use rho_protocol::{ClientError, ErrorCode};
 
-use crate::app::{daemon_cli::Unreachable, daemon_client::DaemonError};
+use crate::app::{daemon_client::DaemonError, daemon_connect::Unreachable};
 
 impl From<Unreachable> for AcpError {
     fn from(error: Unreachable) -> Self {
