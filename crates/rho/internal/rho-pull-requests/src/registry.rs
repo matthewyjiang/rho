@@ -25,8 +25,8 @@ use rho_host_process::user_login::UserLogin;
 /// the file does not load.
 pub type ReadForges = Box<dyn Fn() -> BoxFuture<'static, ForgesConfig> + Send + Sync>;
 
-/// The forge that serves each host, by one rule ([`Self::serving`]). Hosts
-/// are in lowercase, as [`super::model::RepoId`] holds them.
+/// The forge that serves each host, by one rule (`Self::serving`). Hosts
+/// are in lowercase, as `super::model::RepoId` holds them.
 ///
 /// Built-in hosts and the hosts with an entry in `[forges]` are trusted: a pull
 /// request on one may be named from any workspace, and a branch whose
@@ -69,8 +69,8 @@ impl ForgeRegistry {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn built_in(gh: Arc<dyn Forge>) -> Self {
-        Self::new(gh, Arc::new(UserLogin::given(Default::default())))
+    pub fn scripted(gh: Arc<super::ScriptedForge>, login: UserLogin) -> Self {
+        Self::new(gh, Arc::new(login))
     }
 
     fn new(gh: Arc<dyn Forge>, login: Arc<UserLogin>) -> Self {

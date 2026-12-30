@@ -50,7 +50,7 @@ impl Fixture {
         git(dir.path(), &["init", "--quiet", "--initial-branch=feature"]);
         git(dir.path(), &["remote", "add", "origin", url]);
         let (gh, entry) = (ScriptedForge::new(), ScriptedForge::new());
-        let forges = ForgeRegistry::built_in(gh.clone()).with(REGISTERED, entry.clone());
+        let forges = ForgeRegistry::from(gh.clone()).with(REGISTERED, entry.clone());
         let service = PullRequests::open(&dir.path().join("state"), forges);
         Self {
             dir,
@@ -164,7 +164,7 @@ fn following(now: &Arc<Mutex<ForgesConfig>>) -> ReadForges {
 #[tokio::test]
 async fn an_entry_then_github_then_a_sign_in_serves_a_host() {
     let entries = Arc::new(Mutex::new(ForgesConfig::default()));
-    let forges = ForgeRegistry::built_in(ScriptedForge::new()).following(following(&entries));
+    let forges = ForgeRegistry::from(ScriptedForge::new()).following(following(&entries));
     let served = |host: &'static str, signed_in: bool| {
         let forges = &forges;
         async move {

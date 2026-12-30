@@ -209,7 +209,7 @@ pub enum ForgeProgram {
     /// `~/…`: this path from the user's home.
     InHome(PathBuf),
     /// A bare name, found where a terminal finds it. It holds only what
-    /// [`is_plain_name`] allows, so a login shell reads it as one word.
+    /// `is_plain_name` allows, so a login shell reads it as one word.
     Named(String),
 }
 

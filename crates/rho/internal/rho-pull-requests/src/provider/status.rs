@@ -2,7 +2,7 @@
 //! would, and saying whether it runs and which accounts it is signed in to,
 //! ported from rho-ui's check (`forge/gh.rs`, its `SCRIPT` and
 //! `check_here_in`). How `gh` is found without a setting is
-//! [`GhCli::find`]'s, which the daemon's pull request reads share.
+//! `GhCli::find`'s, which the daemon's pull request reads share.
 
 use std::{
     collections::BTreeMap,
@@ -26,7 +26,7 @@ use rho_other_agents::executable::{find_on, is_executable_file};
 pub const TOO_OLD: &str = "This gh can't list its accounts as JSON (gh auth status --json). Update it to a newer release.";
 
 /// `program`, a `gh`, where the user set it or, for a name, where a
-/// terminal finds it, in [`GhCli::find`]'s order: on the login's `PATH`, then through the login shell, then among mise's shims.
+/// terminal finds it, in `GhCli::find`'s order: on the login's `PATH`, then through the login shell, then among mise's shims.
 /// The login shell is asked only when the environment isn't what it
 /// printed, whose `PATH` is the shell's own, and then with that
 /// environment, within [`LOGIN_SHELL_DEADLINE`].

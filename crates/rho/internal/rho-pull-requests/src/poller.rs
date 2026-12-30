@@ -55,7 +55,7 @@ pub const WATCH_POLL: Duration = Duration::from_secs(60);
 /// watches and no client asks about, to find its merge: a cadence, not a
 /// cap. It stops once a read finds the pull request merged or closed.
 ///
-/// Receipt: [`super::interest::LISTED_POLL`]'s, whose query this is. Up to
+/// Receipt: `super::interest::LISTED_POLL`'s, whose query this is. Up to
 /// 100 links cost 1 point (`gh_query::SUMMARIES_PER_QUERY`), and a
 /// host's linked reads go together (see `due::due`), so every open link on
 /// a host costs 12 points an hour together, 0.24% of GitHub's 5,000, and
@@ -63,7 +63,7 @@ pub const WATCH_POLL: Duration = Duration::from_secs(60);
 /// is read at the next tick, the host's others with it: one more query. A
 /// merge is marked at most this long after it happens, but for one that has
 /// not changed for a day on an adapter's host, which is read once an hour
-/// ([`due::quiet`]).
+/// (`due::quiet`).
 pub const LINKED_POLL: Duration = Duration::from_secs(300);
 
 /// The rate-limit points rho leaves a host's account: at or below this, it

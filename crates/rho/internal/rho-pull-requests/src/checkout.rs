@@ -55,7 +55,7 @@ pub enum Checkout {
     /// Not in a git repository.
     NotGit,
     /// No branch: a commit, abbreviated as `git` abbreviates it. `lookup`
-    /// asks for its pull request by commit ([`by_commit`]).
+    /// asks for its pull request by commit (`by_commit`).
     Detached {
         commit: String,
         lookup: Option<ByCommit>,
@@ -66,7 +66,7 @@ pub enum Checkout {
     /// The default branch, which has no pull request of its own, of a
     /// repository on a host with an adapter: git says so, as the format has
     /// no word for it. `lookup` asks for the pull request of the commit
-    /// it is at ([`by_commit`]).
+    /// it is at (`by_commit`).
     DefaultBranch {
         branch: String,
         lookup: Option<ByCommit>,
@@ -192,18 +192,18 @@ impl Looked {
 pub struct HeldRepo {
     /// Its folder, absolute and UTF-8, as `rho/git/repos` names it.
     pub folder: PathBuf,
-    /// Never [`Checkout::Repos`]; [`Checkout::branch`] is always some.
+    /// Never `Checkout::Repos`; `Checkout::branch` is always some.
     pub checkout: Checkout,
 }
 
-/// A lookup with the commit HEAD is at ([`Head::Commit`]).
+/// A lookup with the commit HEAD is at (`Head::Commit`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByCommit {
     pub branch: BranchId,
     /// The commits below HEAD that `origin`'s default branch doesn't have,
-    /// nearest first, up to [`BUILDS_ON_AT_MOST`]: while HEAD's own lookup
+    /// nearest first, up to `BUILDS_ON_AT_MOST`: while HEAD's own lookup
     /// finds nothing, the checkout keeps the pull request found for the
-    /// nearest of them ([`super::service::State::kept`]).
+    /// nearest of them (`super::service::State::kept`).
     pub builds_on: Vec<String>,
 }
 
@@ -307,7 +307,7 @@ impl Checkout {
 /// when `forges` trusts its host. On a host whose adapter goes by commit, a
 /// branch is looked up with its commit, and so are a detached head and the
 /// default branch, which have no pull request of their own, when HEAD has
-/// commits `origin`'s default branch doesn't ([`by_commit`]). It asks `git`
+/// commits `origin`'s default branch doesn't (`by_commit`). It asks `git`
 /// alone, never an adapter, so one that hangs holds up no list of sessions.
 ///
 /// # Errors

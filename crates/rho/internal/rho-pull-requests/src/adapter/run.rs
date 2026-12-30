@@ -27,7 +27,7 @@ use rho_other_agents::{
 };
 
 /// How long one call may take, as the format says.
-pub const CALL_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
+pub(crate) const CALL_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 
 /// The most bytes rho reads of one answer: a tripwire for a program that
 /// prints without end. It is half the daemon's own limit on a message
@@ -36,7 +36,7 @@ pub const CALL_DEADLINE: Duration = Duration::from_secs(FORGE_DEADLINE_SECS);
 /// Receipt (2026-12-21): a Gitea pull request with 120 checks answered
 /// 11 KB, and GitHub's full details average 32 KB (812 KB for 25, see
 /// `gh_query::DETAILS_PER_QUERY`), so this is over 250 of those.
-pub const ANSWER_MAX_BYTES: usize = 8 << 20;
+pub(crate) const ANSWER_MAX_BYTES: usize = 8 << 20;
 
 /// How much of the end of an adapter's stderr rho keeps, to say why a call
 /// that printed no JSON failed. Only its last line is shown.
@@ -88,7 +88,7 @@ pub enum FailedAs {
     NoVariable,
     /// The program didn't start, or the login shell that finds it failed.
     NotStarted,
-    /// It ran past [`CALL_DEADLINE`], or rho didn't run it as the calls before
+    /// It ran past `CALL_DEADLINE`, or rho didn't run it as the calls before
     /// it found the forge out of reach.
     TimedOut,
     /// It printed something that isn't the format's.
@@ -250,7 +250,7 @@ pub struct Ready<'a> {
     adapter: &'a Adapter,
     pub program: PathBuf,
     /// The user's home, which it runs in.
-    pub home: PathBuf,
+    home: PathBuf,
     environment: Ambient,
     /// The variables its entry names, with their values.
     named: Vec<(String, String)>,
@@ -270,7 +270,7 @@ impl Ready<'_> {
     /// the host, the verb, `about` (the pull request or branch), how long it
     /// took and the kind of failure, and nothing the adapter was given or
     /// said.
-    pub async fn ask<T>(
+    pub(crate) async fn ask<T>(
         &self,
         verb: Verb,
         about: &str,

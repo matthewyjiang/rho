@@ -81,9 +81,9 @@ pub(super) struct Shared {
 /// How the linked pull requests a session's work waits on stand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Standing {
-    /// See [`SessionRecord::all_merged_at`].
+    /// See `SessionRecord::all_merged_at`.
     pub all_merged_at: Option<u64>,
-    /// See [`SessionRecord::last_forge_merged_at`].
+    /// See `SessionRecord::last_forge_merged_at`.
     pub last_forge_merged_at: Option<u64>,
     /// Whether one is left unmerged.
     pub unmerged: bool,
@@ -584,7 +584,7 @@ impl PullRequests {
         PullRequestInbox::new(Arc::clone(&self.0), session.clone(), cwd.to_owned())
     }
 
-    /// Polls every [`due::tick_period`], or sooner when a new lease pokes
+    /// Polls every `due::tick_period`, or sooner when a new lease pokes
     /// it, until `stopping` resolves; every read under way stops with it. A
     /// tick waits on the slowest host it reads, so the next starts without
     /// waiting for it.
@@ -740,7 +740,7 @@ impl PullRequests {
 
     /// A client lists `session` at `now` (unix milliseconds); `look` is
     /// what its workspace was found to have checked out. The lease lasts two
-    /// periods of [`super::interest::LISTED_POLL`], and until then the
+    /// periods of `super::interest::LISTED_POLL`, and until then the
     /// session's linked PRs' summaries and its branch's lookup are read at
     /// that cadence. A new lease wakes the poller.
     pub fn list(&self, session: &SessionId, look: impl Into<Looked>, now: u64) {
@@ -749,7 +749,7 @@ impl PullRequests {
     }
 
     /// A client opened `session` at `now` (unix milliseconds): its unmerged
-    /// links that wait for their hour as [`due::quiet`] ones are due now,
+    /// links that wait for their hour as `due::quiet` ones are due now,
     /// unless they were read within [`super::poller::LINKED_POLL`].
     pub fn opened(&self, session: &SessionId, now: u64) {
         let mut state = self.0.state();
@@ -777,13 +777,13 @@ impl PullRequests {
     /// A client shows `target` of `session` at `now` (unix milliseconds);
     /// `look` is what its workspace was found to have checked out. Answers
     /// the target's detail: the branch's PR's or the linked PR's, `None`
-    /// while there is none to answer with (see [`Snapshot::answer`]). Then
-    /// leases the target at [`super::interest::SHOWN_POLL`]: after the read,
+    /// while there is none to answer with (see `Snapshot::answer`). Then
+    /// leases the target at `super::interest::SHOWN_POLL`: after the read,
     /// so the tick a new lease wakes finds the target just asked rather than
     /// reading it again.
     ///
     /// It reads the forge first, in the host's line and through its budget
-    /// guard, when [`due::show_reads`] says so: when `read` is
+    /// guard, when `due::show_reads` says so: when `read` is
     /// [`ShowRead::Fresh`], or there is no detail to answer with and the
     /// last attempt did not fail within the shown cadence. A read that
     /// fails is kept as the target's trouble, and a paused host as its
@@ -882,7 +882,7 @@ impl PullRequests {
     }
 
     /// `session`'s pull requests as clients see them at `now` (unix
-    /// milliseconds), from what was last read; see [`wire::session`].
+    /// milliseconds), from what was last read; see `wire::session`.
     /// Never waits on a forge read.
     pub fn view(&self, session: &SessionId, now: u64) -> rho_protocol::SessionPullRequests {
         let budgets = &self.0.budgets;

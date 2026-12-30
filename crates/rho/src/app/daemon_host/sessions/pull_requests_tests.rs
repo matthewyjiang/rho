@@ -17,17 +17,25 @@ use crate::app::{
     mesh::children::RemoteChildren,
     unix_ms,
 };
-use rho_pull_requests::{LinkOrigin, ScriptedForge};
+use rho_host_process::user_login::UserLogin;
+use rho_pull_requests::{ForgeRegistry, LinkOrigin, ScriptedForge};
 
 /// When each test's requests and polls start, in unix milliseconds.
 const NOW: u64 = 1_700_000_000_000;
+
+fn scripted(forge: Arc<ScriptedForge>) -> ForgeRegistry {
+    ForgeRegistry::scripted(
+        forge,
+        UserLogin::new(/*login*/ None, crate::caller_context::SESSION_NAMES),
+    )
+}
 
 /// Sessions in a daemon whose rho home is `home`, reading `forge`.
 fn daemon_sessions(home: &TempDir, forge: &Arc<ScriptedForge>) -> Arc<Sessions> {
     Sessions::new(
         Arc::new(JobRegistry::open(JobStore::open(home.path()).unwrap())),
         home.path(),
-        forge.clone(),
+        scripted(Arc::clone(forge)),
     )
 }
 
@@ -342,7 +350,7 @@ async fn a_hanging_adapter_holds_up_no_other_request_on_the_session() {
     let entry = format!("[forges.\"git.example.com\"]\ncommand = [{adapter:?}]\n");
     std::fs::write(home.join("config.toml"), entry).unwrap();
     let jobs = Arc::new(JobRegistry::open(JobStore::open(&home).unwrap()));
-    let sessions = Sessions::new(jobs, &home, ScriptedForge::new());
+    let sessions = Sessions::new(jobs, &home, scripted(ScriptedForge::new()));
     let session = load(&sessions, &root, Load::Saved).await;
     let id = session_to_wire(session.id.clone());
 

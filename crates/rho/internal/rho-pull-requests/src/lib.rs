@@ -2,32 +2,32 @@
 
 //! Pull requests the daemon links to sessions and watches for them.
 //!
-//! - [`model`]: what a PR is, and what one batched read asks and answers.
-//! - [`gh_query`]: the GraphQL query for a read, and its parser.
-//! - [`forge`]: the provider interface for reads and machine operations.
-//! - [`provider`]: machine operations using the login captured by the host.
-//! - [`gh`]: `GhCli`, which runs `gh` for GitHub.
-//! - [`adapter`]: programs that connect other forges, run as another one.
-//! - [`registry`]: [`ForgeRegistry`], which forge serves a host.
-//! - [`target`]: which pull request a text names.
-//! - [`watch`]: the pure evaluator of one watch against one read.
-//! - [`patch`]: what a pull request changes, as a patch cut to a limit.
-//! - [`news`]: news as the model reads it and as clients show it.
-//! - [`record`]: what the daemon keeps for one session: links, watches, news.
-//! - [`store`]: the per-session record files, replaced atomically.
-//! - [`service`]: [`PullRequests`], the daemon-wide service.
-//! - [`checkout`]: what a session's workspace has checked out.
-//! - [`interest`]: the leases clients take on what they list and show.
-//! - [`due`]: what a poll pass reads, from the state and the leases.
-//! - [`poller`]: one poll pass, the reads a show or a watch makes itself.
-//! - [`line`]: who waits for a host, and the task that reads it in batches.
-//! - [`reader`]: the one door to the forges, a host at a time.
-//! - [`reads`]: what reads of the forge learned, and how it is kept.
-//! - [`inbox`]: [`PullRequestInbox`], one session's side of the service.
-//! - [`shared_read`]: a pull request as text for a model.
-//! - [`wire`]: a session's pull requests as `rho-protocol` sends them.
+//! - `model`: what a PR is, and what one batched read asks and answers.
+//! - `gh_query`: the GraphQL query for a read, and its parser.
+//! - `forge`: the provider interface for reads and machine operations.
+//! - `provider`: machine operations using the login captured by the host.
+//! - `gh`: `GhCli`, which runs `gh` for GitHub.
+//! - `adapter`: programs that connect other forges, run as another one.
+//! - `registry`: `ForgeRegistry`, which forge serves a host.
+//! - `target`: which pull request a text names.
+//! - `watch`: the pure evaluator of one watch against one read.
+//! - `patch`: what a pull request changes, as a patch cut to a limit.
+//! - `news`: news as the model reads it and as clients show it.
+//! - `record`: what the daemon keeps for one session: links, watches, news.
+//! - `store`: the per-session record files, replaced atomically.
+//! - `service`: `PullRequests`, the daemon-wide service.
+//! - `checkout`: what a session's workspace has checked out.
+//! - `interest`: the leases clients take on what they list and show.
+//! - `due`: what a poll pass reads, from the state and the leases.
+//! - `poller`: one poll pass, the reads a show or a watch makes itself.
+//! - `line`: who waits for a host, and the task that reads it in batches.
+//! - `reader`: the one door to the forges, a host at a time.
+//! - `reads`: what reads of the forge learned, and how it is kept.
+//! - `inbox`: `PullRequestInbox`, one session's side of the service.
+//! - `shared_read`: a pull request as text for a model.
+//! - `wire`: a session's pull requests as `rho-protocol` sends them.
 //!
-//! Branch lookups and the parts of [`model::PrDetail`] no watch reads serve
+//! Branch lookups and the parts of `model::PrDetail` no watch reads serve
 //! clients, which list and show a session's pull requests.
 
 // The daemon resolves each session's checkout as a client asks.

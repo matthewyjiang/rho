@@ -162,7 +162,7 @@ pub enum PullRequestError {
     },
     #[error("this session would watch {asked} pull requests, over its limit of {limit}; call unwatch_pull_request on one first")]
     TooManyWatches { limit: usize, asked: usize },
-    /// As [`super::registry::no_forge`] says it.
+    /// As `super::registry::no_forge` says it.
     #[error("{0}")]
     NoForge(String),
     /// In the forge's words.
@@ -326,7 +326,7 @@ impl PullRequestInbox {
     }
 
     /// The PR `target` names in the session's workspace, as
-    /// [`target::resolve`] reads it. It may wait on a forge adapter, up to a
+    /// `target::resolve` reads it. It may wait on a forge adapter, up to a
     /// minute for each of two calls.
     pub async fn resolve(&self, target: &str) -> Result<Named, PullRequestError> {
         if let Some(projects) = &self.projects {

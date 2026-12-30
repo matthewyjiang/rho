@@ -4,10 +4,10 @@
 //!
 //! - [`run`]: finds the program and runs one verb of it.
 //! - [`answer`]: its answers as the pull request service's model.
-//! - [`custom`]: its custom actions as clients get them for one pull
+//! - `custom`: its custom actions as clients get them for one pull
 //!   request.
-//! - [`links`]: the references it claims, which its `resolve` reads.
-//! - [`external`]: [`ExternalForge`], the daemon's forge for a host whose
+//! - `links`: the references it claims, which its `resolve` reads.
+//! - `external`: `ExternalForge`, the daemon's forge for a host whose
 //!   entry in `[forges]` has a `command`.
 //!
 //! `rho forge check` (`app/forge_cli`) runs an adapter through [`run`] too,

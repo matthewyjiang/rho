@@ -230,7 +230,7 @@ pub(super) fn split_url(url: &str) -> Option<(String, &str)> {
 /// number: `/pull/N` (GitHub's), `/pulls/N` (Gitea's), `/-/merge_requests/N`
 /// (GitLab's), or `/pull-requests/N` (Bitbucket's), whatever tab of the PR
 /// follows. Not one rho made up: only a link tells that from the URL of a
-/// file's line ([`names_as_made_up`]).
+/// file's line (`names_as_made_up`).
 pub fn adapter_url(url: &str) -> Option<Named> {
     let (host, path) = split_url(url)?;
     let path = path.split_once('#').map_or(path, |(path, _)| path);

@@ -31,7 +31,7 @@ pub struct Changes {
     pub cut: Cut,
 }
 
-/// A patch as a [`Cutter`] leaves it.
+/// A patch as a `Cutter` leaves it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Cut {
     /// The leading whole files that fit in the limit.

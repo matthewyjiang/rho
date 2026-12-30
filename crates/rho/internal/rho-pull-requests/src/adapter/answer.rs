@@ -100,12 +100,12 @@ impl TryFrom<Description> for Offers {
 }
 
 impl Offers {
-    pub fn merges(&self) -> bool {
+    pub(crate) fn merges(&self) -> bool {
         self.actions.contains(&PullRequestActionKind::Merge)
     }
 
     /// Whether it can merge a pull request in `state`.
-    pub fn merges_in(&self, state: PrState) -> bool {
+    pub(crate) fn merges_in(&self, state: PrState) -> bool {
         self.merges() && state.is_open()
     }
 
@@ -117,7 +117,7 @@ impl Offers {
     }
 
     /// The custom action `id`, if it offers one.
-    pub fn custom(&self, id: &str) -> Option<&format::CustomAction> {
+    pub(crate) fn custom(&self, id: &str) -> Option<&format::CustomAction> {
         self.custom.iter().find(|action| action.id.as_str() == id)
     }
 }
@@ -292,7 +292,7 @@ fn review(review: format::Review) -> Option<Review> {
 
 /// The detail of the pull request `summary` is about, for an adapter that
 /// has no `detail`.
-pub fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
+pub(crate) fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     let checks = Checks::new(Vec::new(), None, &summary);
     let custom = custom::offered(offers, summary.state, &[], Vec::new());
     PrDetail {
@@ -321,7 +321,11 @@ pub fn detail_of(summary: PrSummary, offers: &Offers) -> PrDetail {
     }
 }
 
-pub fn detail(pr: &PrId, answer: format::Detail, offers: &Offers) -> Result<PrDetail, String> {
+pub(crate) fn detail(
+    pr: &PrId,
+    answer: format::Detail,
+    offers: &Offers,
+) -> Result<PrDetail, String> {
     let summary = summary(About::This(pr), answer.summary, offers)?;
     let custom = custom::offered(
         offers,

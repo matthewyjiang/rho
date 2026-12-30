@@ -140,7 +140,7 @@ fn new_commits(news: &News) -> String {
     format!("New commits: the head is now {head}")
 }
 
-/// Which head `news`'s checks ran on, as " on <short oid>", if it knows.
+/// Which head `news`'s checks ran on, as ` on <short oid>`, if it knows.
 /// Nothing after a push to another repository of the pull request only:
 /// its head here is not what changed.
 fn on_head(news: &News) -> String {

@@ -162,7 +162,7 @@ pub fn var<'a>(environment: &'a ClientEnvironment, name: &str) -> Option<&'a str
 }
 
 /// `gh` at `program`, to run with only the login's `environment`, quiet,
-/// with no input, and killed when dropped ([`quiet_gh`]), by
+/// with no input, and killed when dropped (`quiet_gh`), by
 /// [`rho_host_process::supervised_command::supervised_output`], in a process tree of its own that is killed with
 /// all in it once it ends or the call stops waiting, as at its deadline.
 pub fn gh_command(program: &Path, environment: &ClientEnvironment) -> Command {

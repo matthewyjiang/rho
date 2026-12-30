@@ -120,7 +120,7 @@ pub(crate) fn gh_said(why: &str) -> &str {
     line.strip_prefix("gh: ").unwrap_or(line)
 }
 
-/// Why a `gh` that exited as `status` failed, for people: [`gh_said`] of
+/// Why a `gh` that exited as `status` failed, for people: `gh_said` of
 /// its `stderr`, or how it exited when that is blank. A read's failure and
 /// `rho/forge/pull_request/act`'s say this.
 pub fn gh_failure(stderr: &[u8], status: ExitStatus) -> String {

@@ -61,7 +61,7 @@ impl ScriptedForge {
     }
 
     /// The PR now reads as `detail`, its summary included.
-    pub fn set(&self, detail: PrDetail) {
+    pub(crate) fn set(&self, detail: PrDetail) {
         self.world().prs.insert(detail.summary.id.clone(), detail);
     }
 
@@ -291,7 +291,10 @@ impl ScriptedForge {
 /// The scripted forge as the built-in `gh`, for tests that need no other.
 impl From<Arc<ScriptedForge>> for ForgeRegistry {
     fn from(gh: Arc<ScriptedForge>) -> Self {
-        Self::built_in(gh)
+        Self::scripted(
+            gh,
+            rho_host_process::user_login::UserLogin::given(Default::default()),
+        )
     }
 }
 
