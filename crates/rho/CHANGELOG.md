@@ -1,5 +1,62 @@
 # Changelog
 
+## [3.40.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.39.0...rho-coding-agent-v3.40.0) (2026-12-30)
+
+
+### Features
+
+* **bot:** allow channel posts in any private chat turn ([265c635](https://github.com/matthewyjiang/rho/commit/265c635f53a01f63a1bcda33d9c913edcd3fdff6))
+* **bot:** react and reply in the private chat ([#3410](https://github.com/matthewyjiang/rho/issues/3410)) ([769fcd9](https://github.com/matthewyjiang/rho/commit/769fcd91996c68f297ea24669d825169c5be5798))
+* **bot:** save custom looks and keep faces for older clients ([b9aaacb](https://github.com/matthewyjiang/rho/commit/b9aaacba9fa20948312613673be96fdc31af97ca))
+* **bot:** say what it will do first, and keep a log of what was discussed ([21a0549](https://github.com/matthewyjiang/rho/commit/21a0549c81c36d6d0cfefc764b7ea4d9aa9b6be4))
+* **bot:** update the Discord picture when saving a look ([290f145](https://github.com/matthewyjiang/rho/commit/290f145ef1fec48c2ad32d9060153fe55177eb33))
+* **daemon:** keep safe file names on uploaded attachments ([#3361](https://github.com/matthewyjiang/rho/issues/3361)) ([047c0ac](https://github.com/matthewyjiang/rho/commit/047c0acf49b1e3b0faaa3117249da8b281b09889))
+* **process:** keep background commands across macOS daemon restarts ([4dc4f82](https://github.com/matthewyjiang/rho/commit/4dc4f825a5ae2fc905eb3d86594db6bb23a20320))
+* **process:** keep Linux background commands across daemon restarts ([a2d1cb5](https://github.com/matthewyjiang/rho/commit/a2d1cb524148dca9249322ea0cfca0b6cb943823))
+* **sessions:** list what a person sees at once with the first page ([#3401](https://github.com/matthewyjiang/rho/issues/3401)) ([74627e8](https://github.com/matthewyjiang/rho/commit/74627e880d97baf105bf029a2aa0caa9803acd39)), refs [#3090](https://github.com/matthewyjiang/rho/issues/3090)
+* **tui:** show reactions and replies in bot chat ([af5a576](https://github.com/matthewyjiang/rho/commit/af5a57658a83b13e9a7b7e42c581a6d898906e2b))
+
+
+### Bug Fixes
+
+* **acp:** keep following a child while its queued prompt reopens it ([18ed671](https://github.com/matthewyjiang/rho/commit/18ed671e80514210e704ddfcb5d61d0788d11437))
+* **bot:** recognize the owner's Discord requests in lead chats ([be0c3a0](https://github.com/matthewyjiang/rho/commit/be0c3a07c6953235d16cf5c4b5f972d80d6169c9))
+* **daemon:** continue interrupted turns after a restart on a stuck disk ([#3398](https://github.com/matthewyjiang/rho/issues/3398)) ([c1b2995](https://github.com/matthewyjiang/rho/commit/c1b2995322557aad1e66d85b0c1d64e33dd15e49))
+* **daemon:** end a stop at its limit when a write hangs ([#3393](https://github.com/matthewyjiang/rho/issues/3393)) ([7043f2a](https://github.com/matthewyjiang/rho/commit/7043f2a8f95b4799a67f82f01a64da94b5cfa8fd))
+* **daemon:** keep restart wakeups when a session is still saving ([62d1c01](https://github.com/matthewyjiang/rho/commit/62d1c014cffa4f88802466056c3696ba452e62be))
+* **daemon:** let other sessions go on while one waits for the disk ([#3392](https://github.com/matthewyjiang/rho/issues/3392)) ([1496c73](https://github.com/matthewyjiang/rho/commit/1496c739af9be0e740ad37c79e76a61524ea0c7c))
+* **daemon:** open a session again when its queued prompt could not run ([#3396](https://github.com/matthewyjiang/rho/issues/3396)) ([3ab94d9](https://github.com/matthewyjiang/rho/commit/3ab94d978592751641ec3f632515953d57cd6b02))
+* **daemon:** preserve session wake settings and notify idle starters after restart ([73d297e](https://github.com/matthewyjiang/rho/commit/73d297e1c8fb070d22d2d423e8f54ed3f51d6a0a)), refs [#3240](https://github.com/matthewyjiang/rho/issues/3240) [#3170](https://github.com/matthewyjiang/rho/issues/3170)
+* **daemon:** save all sessions' queues together and end a stop on time ([#3397](https://github.com/matthewyjiang/rho/issues/3397)) ([d929c44](https://github.com/matthewyjiang/rho/commit/d929c44af76945b460444ad87c079a669fbf1fed))
+* **daemon:** tell agents about interrupted workflows and stop their steps ([ee15d03](https://github.com/matthewyjiang/rho/commit/ee15d03f6b4463730878e4581adc1d13ebb96b69)), refs [#3031](https://github.com/matthewyjiang/rho/issues/3031)
+* **hooks:** read the hooks file again when Windows refuses it during a save ([#3375](https://github.com/matthewyjiang/rho/issues/3375)) ([8f904b8](https://github.com/matthewyjiang/rho/commit/8f904b88c491cf893aa7c1d6c4e3e13ed76fac82))
+* **mesh:** find NetBird and Tailscale outside the daemon PATH ([cca433a](https://github.com/matthewyjiang/rho/commit/cca433a5f813c608691be62effb2c00cee28dbd4))
+* **process:** end the helpers of commands a restart was about to settle ([#3405](https://github.com/matthewyjiang/rho/issues/3405)) ([cd2e2bb](https://github.com/matthewyjiang/rho/commit/cd2e2bb4494b0b6130bfce0d39af55e0108c38f6))
+* **process:** keep a finished command's output until it is saved ([#3404](https://github.com/matthewyjiang/rho/issues/3404)) ([d0aee6a](https://github.com/matthewyjiang/rho/commit/d0aee6a8395b0b9de3de26e81683db014398822c))
+* **process:** keep background commands of sessions Rho can't open ([#3402](https://github.com/matthewyjiang/rho/issues/3402)) ([a9cab77](https://github.com/matthewyjiang/rho/commit/a9cab77ef16dc6825aba75fcc2d420fcfd185a06))
+* **process:** start background commands without forking the daemon ([#3403](https://github.com/matthewyjiang/rho/issues/3403)) ([e40448d](https://github.com/matthewyjiang/rho/commit/e40448d42ea6d54a039f131144166b0e4a841e3a))
+* **protocol:** end a worktree list whose client is gone ([#3341](https://github.com/matthewyjiang/rho/issues/3341)) ([3f32472](https://github.com/matthewyjiang/rho/commit/3f32472b7c6433b5d054f89680d758d057001185))
+* **sessions:** restore helper image access for macOS recovery ([77b9974](https://github.com/matthewyjiang/rho/commit/77b9974ec5119d1e9f9f60426b009223a8e2be42))
+* **tools:** lower Linux command priority before descendants can change groups ([#3343](https://github.com/matthewyjiang/rho/issues/3343)) ([8b602c4](https://github.com/matthewyjiang/rho/commit/8b602c425113553494d32c26d0bab447a93bacb5))
+* **tui:** notify once per bot message and show readable session answers ([#3350](https://github.com/matthewyjiang/rho/issues/3350)) ([32e3aa6](https://github.com/matthewyjiang/rho/commit/32e3aa683ea64863f0eda615d830444c24a37a29))
+* **tui:** show Markdown characters in answers as they were written ([#3352](https://github.com/matthewyjiang/rho/issues/3352)) ([09eabe7](https://github.com/matthewyjiang/rho/commit/09eabe717ca428601748dedbdb119f7906af74a4))
+* **tui:** show only your pending messages in private bot chat ([33104e2](https://github.com/matthewyjiang/rho/commit/33104e2c0e9ceb559f0c9effcefba38ad670b5a3))
+* **web:** keep fetched pages and search results with the session ([0288c4a](https://github.com/matthewyjiang/rho/commit/0288c4a4c8af6e91a5dc6df8300d08b4cddf2d37)), refs [#3168](https://github.com/matthewyjiang/rho/issues/3168)
+* **windows:** keep settings visible during short sharing conflicts ([#3374](https://github.com/matthewyjiang/rho/issues/3374)) ([c96c947](https://github.com/matthewyjiang/rho/commit/c96c947395f42306beb9a6c68a6c7eedecdd193a))
+* **windows:** search PowerShell output and restore open files during rewind ([00a1a36](https://github.com/matthewyjiang/rho/commit/00a1a36370f60cfd23606b1e077dc895e915f8fa)), refs [#2941](https://github.com/matthewyjiang/rho/issues/2941) [#2753](https://github.com/matthewyjiang/rho/issues/2753)
+
+
+### Performance Improvements
+
+* **daemon:** answer from an unchanged config.toml without its lock ([#3371](https://github.com/matthewyjiang/rho/issues/3371)) ([f98e50a](https://github.com/matthewyjiang/rho/commit/f98e50ac8268db4e17d71f8d58bc667ec0beb020))
+* **daemon:** open a session without copying every job record ([#3390](https://github.com/matthewyjiang/rho/issues/3390)) ([81a095f](https://github.com/matthewyjiang/rho/commit/81a095f904ea71bd1db925b671a2d46e4e617687))
+* **daemon:** wake a turn only for the jobs it depends on ([#3338](https://github.com/matthewyjiang/rho/issues/3338)) ([52f7c09](https://github.com/matthewyjiang/rho/commit/52f7c09a53529d98f9d770cb1594f583d0a10f5b))
+* **pull-requests:** read an adapter's unchanged pull requests once an hour ([#3353](https://github.com/matthewyjiang/rho/issues/3353)) ([5e8db68](https://github.com/matthewyjiang/rho/commit/5e8db68bd5412da1dd6893cd6ac9e19cccd7d34b))
+* **session:** find a session by its name before looking at its files ([#3391](https://github.com/matthewyjiang/rho/issues/3391)) ([f6817c3](https://github.com/matthewyjiang/rho/commit/f6817c36e252949f9c4a803f8b4157f46ac2207a))
+* **sessions:** cut the search index's log back to 16 MB ([#3385](https://github.com/matthewyjiang/rho/issues/3385)) ([05e53c4](https://github.com/matthewyjiang/rho/commit/05e53c46ae0e7deb1c2e125e17240abc2b6834d4))
+* **sessions:** keep a session's later messages in the search index when one is gone ([#3362](https://github.com/matthewyjiang/rho/issues/3362)) ([e5d3fd0](https://github.com/matthewyjiang/rho/commit/e5d3fd0888a83094d1dc0239c6ca4bdb56d7bb37))
+* **triggers:** save triggers without holding up other sessions ([#3394](https://github.com/matthewyjiang/rho/issues/3394)) ([8c95667](https://github.com/matthewyjiang/rho/commit/8c956678c9164951795d37f461b6b3ea0a2141af))
+
 ## [3.39.0](https://github.com/matthewyjiang/rho/compare/rho-coding-agent-v3.38.0...rho-coding-agent-v3.39.0) (2026-12-29)
 
 

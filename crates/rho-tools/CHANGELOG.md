@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.39.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.38.0...rho-agent-tools-v2.39.0) (2026-12-30)
+
+
+### Features
+
+* **bot:** react and reply in the private chat ([#3410](https://github.com/matthewyjiang/rho/issues/3410)) ([769fcd9](https://github.com/matthewyjiang/rho/commit/769fcd91996c68f297ea24669d825169c5be5798))
+
+
+### Bug Fixes
+
+* **tools:** lower Linux command priority before descendants can change groups ([#3343](https://github.com/matthewyjiang/rho/issues/3343)) ([8b602c4](https://github.com/matthewyjiang/rho/commit/8b602c425113553494d32c26d0bab447a93bacb5))
+* **windows:** search PowerShell output and restore open files during rewind ([00a1a36](https://github.com/matthewyjiang/rho/commit/00a1a36370f60cfd23606b1e077dc895e915f8fa)), refs [#2941](https://github.com/matthewyjiang/rho/issues/2941) [#2753](https://github.com/matthewyjiang/rho/issues/2753)
+
 ## [2.38.0](https://github.com/matthewyjiang/rho/compare/rho-agent-tools-v2.37.0...rho-agent-tools-v2.38.0) (2026-12-29)
 
 
