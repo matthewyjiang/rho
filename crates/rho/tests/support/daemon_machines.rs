@@ -6,7 +6,8 @@
 //! setting a bridge up on its own.
 //!
 //! Every daemon and command runs with stand-ins first on its `PATH` for
-//! every program rho asks outside itself: the service managers
+//! every program rho asks outside itself (the listen test puts the overlays
+//! in ~/.local/bin instead): the service managers
 //! (`systemctl`, `launchctl`, `loginctl`), the overlays' CLIs
 //! (`tailscale`, `netbird`) and `ssh`. Each logs how it was called, so no
 //! test reaches this machine's service manager, network or ssh.
@@ -117,7 +118,10 @@ impl Machine {
     /// A machine called `name`, with no bridge, its daemon run with `env`
     /// too.
     async fn start(name: &str, env: &[(&str, &str)]) -> Self {
-        let sandbox = Sandbox::new();
+        Self::start_in(Sandbox::new(), name, env).await
+    }
+
+    async fn start_in(sandbox: Sandbox, name: &str, env: &[(&str, &str)]) -> Self {
         let bin = sandbox.isolated.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for (program, body) in STAND_INS {
@@ -734,7 +738,19 @@ mod listening {
     // Owner: daemon mesh listen, against stand-in systemd, loginctl and NetBird.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn listening_sets_the_bridge_up_once_and_says_what_blocks_it() {
-        let lab = Machine::start("lab", &[]).await;
+        let sandbox = super::Sandbox::new();
+        let bin = sandbox.isolated.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for tool in ["dirname", "sed", "mkdir", "ln", "cat", "rm", "tail"] {
+            std::os::unix::fs::symlink(which::which(tool).unwrap(), bin.join(tool)).unwrap();
+        }
+        let local = sandbox.isolated.home.join(".local/bin");
+        std::fs::create_dir_all(&local).unwrap();
+        std::os::unix::fs::symlink(bin.join("calls.log"), local.join("calls.log")).unwrap();
+        let lab = Machine::start_in(sandbox, "lab", &[("PATH", bin.to_str().unwrap())]).await;
+        for cli in ["tailscale", "netbird"] {
+            std::fs::rename(bin.join(cli), local.join(cli)).unwrap();
+        }
         let _bridge = StartedBridge(&lab.bin);
         let listen = async || {
             lab.client
@@ -746,7 +762,7 @@ mod listening {
         let no_overlay = listen().await.map_err(refusal);
 
         std::fs::write(
-        lab.bin.join("netbird.json"),
+        local.join("netbird.json"),
         format!(
             r#"{{"daemonStatus":"Connected","netbirdIp":"{OVERLAY_IP}/16","fqdn":"lab.netbird.test"}}"#
         ),

@@ -36,7 +36,29 @@ pub(crate) const NETBIRD_PROGRAMS: &[&str] = &["netbird"];
 /// What `<program> status --json` prints; `None` when there is no such
 /// program.
 pub(crate) async fn status_json(program: &str) -> Result<Option<Vec<u8>>, String> {
-    let child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    // Desktop launchers can omit even /usr/local/bin. Extend only the
+    // probe's PATH, without starting a login shell on every link refresh.
+    #[cfg(unix)]
+    {
+        use std::env;
+
+        let mut path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let local = env::home_dir()
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join(".local/bin"));
+        if let Some(dir) = local.and_then(|dir| env::join_paths([dir]).ok()) {
+            path.push(":");
+            path.push(dir);
+        }
+        path.push(":/usr/local/bin:/usr/bin:/bin");
+        #[cfg(target_os = "macos")]
+        path.push(":/opt/homebrew/bin");
+        #[cfg(target_os = "linux")]
+        path.push(":/snap/bin");
+        command.env("PATH", path);
+    }
+    let child = command
         .args(["status", "--json"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

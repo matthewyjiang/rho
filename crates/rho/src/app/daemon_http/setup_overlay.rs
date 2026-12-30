@@ -83,7 +83,7 @@ pub(super) async fn find_overlay() -> Result<Overlay, String> {
     ];
     let mut why = Vec::new();
     for (name, programs, parse) in overlays {
-        let mut said = "not installed".to_owned();
+        let mut said = "CLI not found; check PATH".to_owned();
         for program in programs {
             match status_json(program).await {
                 Ok(Some(json)) => match parse(&json) {
