@@ -19,9 +19,9 @@ use super::{
     App, DefaultTerminal, Entry,
 };
 use crate::{
-    app::workflow_cli::{
-        discover::{discover_workflow_sources, DiscoveredWorkflow},
-        WorkflowOps,
+    app::{
+        session_workflows::{discover_workflow_sources, DiscoveredWorkflow},
+        workflow_cli::WorkflowOps,
     },
     tools::workflow_tracker::WorkflowRailSummary,
 };
