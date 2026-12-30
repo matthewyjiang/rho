@@ -30,7 +30,7 @@ use reports::{notice, Report, Skipped, Target};
 use retention::{Refresh, Retained};
 pub(crate) use setup::{stale, Setup, Validated};
 
-const LABEL: &str = "CLIProxyAPI (daemon)";
+const LABEL: &str = "CLIProxyAPI";
 // One CP4 deadline for the whole pass, not one per account. Batches bound
 // both simultaneous quota calls and work started before a throttle arrives.
 const DEADLINE: Duration = Duration::from_secs(30);
