@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.40.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.39.0...rho-protocol-v1.40.0) (2026-12-30)
+
+
+### Features
+
+* **bot:** react and reply in the private chat ([#3410](https://github.com/matthewyjiang/rho/issues/3410)) ([769fcd9](https://github.com/matthewyjiang/rho/commit/769fcd91996c68f297ea24669d825169c5be5798))
+* **bot:** save custom looks and keep faces for older clients ([b9aaacb](https://github.com/matthewyjiang/rho/commit/b9aaacba9fa20948312613673be96fdc31af97ca))
+* **bot:** update the Discord picture when saving a look ([290f145](https://github.com/matthewyjiang/rho/commit/290f145ef1fec48c2ad32d9060153fe55177eb33))
+* **daemon:** keep safe file names on uploaded attachments ([#3361](https://github.com/matthewyjiang/rho/issues/3361)) ([047c0ac](https://github.com/matthewyjiang/rho/commit/047c0acf49b1e3b0faaa3117249da8b281b09889))
+* **sessions:** list what a person sees at once with the first page ([#3401](https://github.com/matthewyjiang/rho/issues/3401)) ([74627e8](https://github.com/matthewyjiang/rho/commit/74627e880d97baf105bf029a2aa0caa9803acd39)), refs [#3090](https://github.com/matthewyjiang/rho/issues/3090)
+
+
+### Bug Fixes
+
+* **protocol:** end a worktree list whose client is gone ([#3341](https://github.com/matthewyjiang/rho/issues/3341)) ([3f32472](https://github.com/matthewyjiang/rho/commit/3f32472b7c6433b5d054f89680d758d057001185))
+
 ## [1.39.0](https://github.com/matthewyjiang/rho/compare/rho-protocol-v1.38.0...rho-protocol-v1.39.0) (2026-12-29)
 
 
