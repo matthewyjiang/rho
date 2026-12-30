@@ -378,13 +378,15 @@ pub(crate) async fn assemble_tools_and_prompt(
             .rho_capabilities()
             .is_some_and(|capabilities| capabilities.contains(&ToolCapability::Workflow))
         {
-            tool_options = tool_options.workflow(super::workflow_cli::workflow_tool_service(
-                options.cwd.to_path_buf(),
-                Some(options.config_path.clone()),
-                workflow_tracker,
-                options.subagent_pool.clone(),
-                options.environment.clone(),
-            ));
+            tool_options = tool_options.workflow(
+                super::session_workflows::tool_service::workflow_tool_service(
+                    options.cwd.to_path_buf(),
+                    Some(options.config_path.clone()),
+                    workflow_tracker,
+                    options.subagent_pool.clone(),
+                    options.environment.clone(),
+                ),
+            );
         }
         AppToolSet::new(options.config, options.diagnostics.clone(), tool_options).with_mcp(mcp)
     };

@@ -9,8 +9,8 @@ use super::{
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
-        peer_sessions::PeerInbox, session_runtime::QuestionSupport, subagent_pool::SubagentPool,
-        workflow_cli::workflow_tool_service,
+        peer_sessions::PeerInbox, session_runtime::QuestionSupport,
+        session_workflows::tool_service::workflow_tool_service, subagent_pool::SubagentPool,
     },
     browser::Browsers,
     config::Config,

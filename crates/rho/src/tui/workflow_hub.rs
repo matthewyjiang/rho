@@ -11,8 +11,7 @@ use super::{
     PickerLayout, UiPicker,
 };
 use crate::app::{
-    session_workflows as discover,
-    workflow_cli::{self, WorkflowOps},
+    session_workflows as discover, session_workflows::ops::WorkflowOps, workflow_cli,
 };
 use rho_workflow::{
     PlanId, PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, StoredRun,

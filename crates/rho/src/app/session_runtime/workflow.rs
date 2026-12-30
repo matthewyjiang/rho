@@ -19,7 +19,7 @@ use crate::{
     agent::{AgentCapabilities, ToolCapability},
     app::{
         session_workflows::WorkflowLaunch,
-        workflow_cli::{self, WorkflowOps},
+        session_workflows::{ops::WorkflowOps, runtime},
     },
     config::Config,
     tools::workflow_tracker::{start_context_prompts, starting_notice, BackgroundStart},
@@ -161,10 +161,10 @@ impl SessionRuntime {
                 "could not start workflow {workflow_name}: run {run_id} is already running"
             );
         }
-        workflow_cli::spawn_background_run(
+        runtime::spawn_background_run(
             run,
             recovery,
-            workflow_cli::BackgroundRun {
+            runtime::BackgroundRun {
                 cwd: self.storage.cwd().to_path_buf(),
                 config_path: Some(self.build.launch.config_path.clone()),
                 pool: self.build.host.subagent_pool.clone(),

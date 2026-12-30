@@ -20,8 +20,8 @@ use super::{
 };
 use crate::{
     app::{
+        session_workflows::ops::WorkflowOps,
         session_workflows::{discover_workflow_sources, DiscoveredWorkflow},
-        workflow_cli::WorkflowOps,
     },
     tools::workflow_tracker::WorkflowRailSummary,
 };

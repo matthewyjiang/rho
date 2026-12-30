@@ -48,9 +48,11 @@ fn malformed_agent_catalog_error_redacts_private_absolute_path() {
     let error = catalog.find("worker").unwrap_err();
     let local_error = anyhow::Error::from(error.clone());
 
-    assert!(super::super::diagnostic_for_error(&local_error)
-        .message
-        .contains(private_path.to_str().unwrap()));
+    assert!(
+        super::super::diagnostics::diagnostic_for_error(&local_error)
+            .message
+            .contains(private_path.to_str().unwrap())
+    );
     let model_error = model_workflow_tool_error(anyhow::Error::from(error));
     assert_eq!(model_error.kind(), ToolErrorKind::Execution);
     assert_eq!(
@@ -67,9 +69,11 @@ fn opaque_fallback_redacts_nested_and_untrusted_workflow_error_text() {
     let private_path = "/home/alice/private/workflow.star";
     let generic_error = anyhow::anyhow!("read failed at {private_path}")
         .context(format!("could not load {private_path}"));
-    assert!(super::super::diagnostic_for_error(&generic_error)
-        .message
-        .contains(private_path));
+    assert!(
+        super::super::diagnostics::diagnostic_for_error(&generic_error)
+            .message
+            .contains(private_path)
+    );
     let cases = [
         (generic_error, "workflow operation failed"),
         (
@@ -246,10 +250,10 @@ fn preparation_keeps_exact_durable_and_process_facts() {
         CapabilityOperation::ExecuteProcess(process)
             if process.invocation().executable_path() == Path::new("/bin/rho")
                 && process.invocation().arguments()
-                    == [crate::cli::WORKFLOW_PLANNER_WORKER_COMMAND]
+                    == [crate::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND]
                 && process.environment()
                     == &rho_sdk::ProcessEnvironment::InheritListed {
-                        variable_names: vec![super::super::PLANNER_WORKER_ENV.to_owned()],
+                        variable_names: vec![crate::workflow_planner::PLANNER_WORKER_ENV.to_owned()],
                     }
     ));
     assert!(matches!(
@@ -505,7 +509,7 @@ fn node_resolution_reuses_the_authorized_executable_identity() {
     let available_tools = crate::agent::AgentCapabilities::all_host_tools();
     let config = crate::config::Config::default();
     let executables = BTreeMap::from([(executable, identity.clone())]);
-    let host = super::super::AuthorizedPlanHost::new(
+    let host = super::super::plan_host::AuthorizedPlanHost::new(
         directory.path(),
         &config,
         &catalog,
@@ -519,7 +523,7 @@ fn node_resolution_reuses_the_authorized_executable_identity() {
         rho_workflow::HandleLaunch::Supported,
     )
     .unwrap();
-    let resolved = super::super::resolve_nodes_with_host(launchable, &host).unwrap();
+    let resolved = super::super::plan_host::resolve_nodes_with_host(launchable, &host).unwrap();
 
     let rho_workflow::ResolvedNode::Command(command) = &resolved[&node_id] else {
         panic!("command node resolved as an agent");

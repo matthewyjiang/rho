@@ -286,6 +286,13 @@ fn workflow_label(relative_path: &str) -> String {
         .unwrap_or_else(|| relative_path.to_owned())
 }
 
+pub(crate) mod cancel;
+pub(super) mod diagnostics;
+pub(crate) mod ops;
+mod plan_host;
+pub(super) mod runtime;
+pub(super) mod tool_service;
+
 #[cfg(test)]
 #[path = "session_workflows_tests.rs"]
 mod tests;

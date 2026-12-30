@@ -203,7 +203,7 @@ impl AppWorkflowToolService {
     /// (#1659).
     pub(super) async fn authorize_node_resolution_reads(
         &self,
-        program: crate::app::workflow_cli::plan_host::LaunchableProgram<'_>,
+        program: super::super::plan_host::LaunchableProgram<'_>,
         catalog: &crate::agent::AgentCatalog,
         search_path: Option<&OsStr>,
         context: &ToolContext,
@@ -296,8 +296,7 @@ impl AppWorkflowToolService {
         let path = Path::new(executable);
         if path.components().count() == 1 {
             let candidates: Vec<_> =
-                crate::app::workflow_cli::plan_host::executable_candidates(executable, search_path)
-                    .collect();
+                super::super::plan_host::executable_candidates(executable, search_path).collect();
             for candidate in &candidates {
                 self.authorize_read(context, candidate, path_scope(&self.cwd, candidate))
                     .await?;

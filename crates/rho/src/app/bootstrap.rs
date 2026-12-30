@@ -70,7 +70,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         update::remove_update_leftovers(&executable);
     }
     if workflow_cli::planner_worker_requested(&cli) {
-        return workflow_cli::run_planner_worker().await;
+        return crate::workflow_planner::run_planner_worker().await;
     }
     // Before config or anything else: the agent that started it speaks MCP
     // on its stdio, and the relay only passes that on.

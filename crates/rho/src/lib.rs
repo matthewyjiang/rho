@@ -87,6 +87,7 @@ mod usage;
 mod usage_limits;
 mod usage_limits_cache;
 mod web_client;
+mod workflow_planner;
 mod workspace;
 mod worktree;
 

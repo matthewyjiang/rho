@@ -1,6 +1,31 @@
 //! Supervised workflow planning process and its framed channel.
 
-use super::*;
+use rho_workflow::{
+    planning_limits, CollectedSources, InputName, PlanningLimitValues, PlanningLimits,
+    SourceManifest, StarlarkPlanner, WorkflowError, WorkflowResult, WorkflowValue,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+    process::Stdio,
+    sync::{atomic::AtomicBool, Arc},
+    time::Duration,
+};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+/// Argv entry for the internal supervised planner worker process.
+pub(crate) const WORKFLOW_PLANNER_WORKER_COMMAND: &str = "__workflow_planner_worker";
+
+pub(crate) const PLANNER_WORKER_ENV: &str = "RHO_WORKFLOW_PLANNER_WORKER";
+// A 256-bit bearer token authenticates the internal one-shot channel.
+const PLANNER_TOKEN_BYTES: usize = 32;
+const PLANNER_REQUEST_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const PLANNER_RESPONSE_FRAME_BYTES: u64 = 16 * 1024 * 1024;
+const PLANNER_STDERR_BYTES: usize = 64 * 1024;
+// Coarse OS address-space ceiling (RLIMIT_AS except macOS; Windows job
+// ProcessMemoryLimit). Product memory policy is the planning budgets, not this backstop.
+#[cfg(any(all(unix, not(target_os = "macos")), windows))]
+const PLANNER_ADDRESS_SPACE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 use rho_workflow::EvaluatedPlan;
 #[derive(Serialize, Deserialize)]
@@ -18,15 +43,15 @@ struct PlannerWorkerResponse {
     error: Option<String>,
 }
 
-pub(super) fn cancellation_acknowledgement_limit_millis() -> u64 {
+pub(crate) fn cancellation_acknowledgement_limit_millis() -> u64 {
     2_000
 }
 
-pub(super) fn cancellation_acknowledgement_poll_millis() -> u64 {
+pub(crate) fn cancellation_acknowledgement_poll_millis() -> u64 {
     20
 }
 
-pub(super) async fn run_supervised_planner(
+pub(crate) async fn run_supervised_planner(
     sources: &CollectedSources,
     inputs: BTreeMap<InputName, WorkflowValue>,
     limits: &PlanningLimits,
@@ -46,7 +71,7 @@ pub(super) async fn run_supervised_planner(
     )?;
     let mut command = tokio::process::Command::new(std::env::current_exe()?);
     command
-        .args([crate::cli::WORKFLOW_PLANNER_WORKER_COMMAND])
+        .args([WORKFLOW_PLANNER_WORKER_COMMAND])
         .env_clear()
         .env(PLANNER_WORKER_ENV, &request.token)
         .stdin(Stdio::piped())
@@ -156,7 +181,7 @@ fn planner_token() -> String {
     rho_other_agents::secrets::random_hex::<PLANNER_TOKEN_BYTES>()
 }
 
-pub(super) fn valid_planner_token(token: &str) -> bool {
+pub(crate) fn valid_planner_token(token: &str) -> bool {
     token.len() == PLANNER_TOKEN_BYTES * 2 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -195,7 +220,7 @@ async fn read_frame_async(
     Ok(bytes)
 }
 
-pub(super) fn read_frame_sync(mut input: impl Read, limit: u64) -> anyhow::Result<Vec<u8>> {
+fn read_frame_sync(mut input: impl Read, limit: u64) -> anyhow::Result<Vec<u8>> {
     let mut header = [0_u8; 8];
     input.read_exact(&mut header)?;
     let length = u64::from_be_bytes(header);
@@ -314,3 +339,7 @@ fn apply_planner_worker_limits() -> io::Result<()> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "workflow_planner_tests.rs"]
+mod tests;

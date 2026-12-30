@@ -194,7 +194,7 @@
       "reason": "child agents and session options settle models independently of CLI configuration"
     },
     {
-      "roots": ["crates/rho/src/app/session_policy.rs", "crates/rho/src/app/triggers", "crates/rho/src/tools/sdk_registry_session.rs", "crates/rho/src/app/session_workflows.rs"],
+      "roots": ["crates/rho/src/app/session_policy.rs", "crates/rho/src/app/triggers", "crates/rho/src/tools/sdk_registry_session.rs", "crates/rho/src/app/session_workflows.rs", "crates/rho/src/app/session_workflows", "crates/rho/src/app/session_runtime/workflow.rs", "crates/rho/src/app/tools_prompt.rs"],
       "sequences": [["session_control"], ["workflow_cli"], ["daemon_host"], ["mesh"]],
       "reason": "session grants, triggers, tool binding and workflow launches do not need live host routing or CLI dispatch"
     },

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use rho_workflow::{RunLifecycle, WorkflowStore};
 
-use super::{planner_worker, workflow_service, write_json_document};
+use crate::workflow_planner;
 use rho_workflow::driver::{
     cancellation_request_acknowledged, cross_process_cancel_acknowledged,
     request_cross_process_cancel,
@@ -25,30 +25,7 @@ pub(crate) struct CancellationOutcome {
     pub(crate) lifecycle: RunLifecycle,
 }
 
-#[derive(Serialize)]
-struct CancelDocument {
-    run_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    request_id: Option<String>,
-    cancellation_state: CancellationState,
-    lifecycle: RunLifecycle,
-}
-
-pub(super) async fn run_cancel(prefix: &str) -> anyhow::Result<()> {
-    let service = workflow_service()?;
-    let run_id = service.store().resolve_run(prefix)?;
-    let run = service.store().load_run(run_id)?;
-    let rho_home = rho_other_agents::paths::rho_dir()?;
-    let outcome = request_cancellation(&rho_home, run_id, run.state.state.lifecycle).await?;
-    write_json_document(&CancelDocument {
-        run_id: run_id.to_string(),
-        request_id: outcome.request_id,
-        cancellation_state: outcome.state,
-        lifecycle: outcome.lifecycle,
-    })
-}
-
-pub(in crate::app) async fn request_cancellation(
+pub(crate) async fn request_cancellation(
     rho_home: &Path,
     run_id: rho_workflow::RunId,
     lifecycle: RunLifecycle,
@@ -66,8 +43,8 @@ pub(in crate::app) async fn request_cancellation(
     let receipt = request_cross_process_cancel(rho_home, run_id)?;
     let acknowledged = wait_for_cancellation_ack(
         || cancellation_request_acknowledged(rho_home, run_id, &receipt),
-        Duration::from_millis(planner_worker::cancellation_acknowledgement_limit_millis()),
-        Duration::from_millis(planner_worker::cancellation_acknowledgement_poll_millis()),
+        Duration::from_millis(workflow_planner::cancellation_acknowledgement_limit_millis()),
+        Duration::from_millis(workflow_planner::cancellation_acknowledgement_poll_millis()),
     )
     .await?;
     let lifecycle = WorkflowStore::new(rho_home)?
@@ -109,3 +86,7 @@ pub(super) async fn wait_for_cancellation_ack<E>(
         tokio::time::sleep(poll.min(deadline - now)).await;
     }
 }
+
+#[cfg(test)]
+#[path = "cancel_tests.rs"]
+mod tests;

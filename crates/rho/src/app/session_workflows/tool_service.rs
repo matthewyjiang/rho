@@ -30,7 +30,10 @@ use rho_workflow::{
     WorkflowError, WorkflowResult, WorkflowValue,
 };
 
-use super::{diagnostic_for_model_error, ops::WorkflowOps, plan_host::AuthorizedPlanHost, runtime};
+use super::{
+    diagnostics::diagnostic_for_model_error, ops::WorkflowOps, plan_host::AuthorizedPlanHost,
+    runtime,
+};
 
 mod capabilities;
 
@@ -247,13 +250,13 @@ impl AppWorkflowToolService {
             &self.cwd,
             ProcessInvocation::executable(
                 executable,
-                vec![crate::cli::WORKFLOW_PLANNER_WORKER_COMMAND.into()],
+                vec![crate::workflow_planner::WORKFLOW_PLANNER_WORKER_COMMAND.into()],
             ),
             ProcessEnvironment::InheritListed {
-                variable_names: vec![super::PLANNER_WORKER_ENV.to_owned()],
+                variable_names: vec![crate::workflow_planner::PLANNER_WORKER_ENV.to_owned()],
             },
             ProcessOutputLimits::new(
-                usize::try_from(super::PLANNER_RESPONSE_FRAME_BYTES + 8)
+                usize::try_from(crate::workflow_planner::PLANNER_RESPONSE_FRAME_BYTES + 8)
                     .map_err(|_| anyhow::anyhow!("planner response limit does not fit platform"))?,
                 Some(std::time::Duration::from_millis(
                     limits.worker_wall_millis.limit,
@@ -360,13 +363,13 @@ impl AppWorkflowToolService {
                     run_id: run.manifest.run_id.to_string(),
                     request_id: outcome.request_id,
                     cancellation_state: match outcome.state {
-                        super::CancellationState::Acknowledged => {
+                        super::cancel::CancellationState::Acknowledged => {
                             WorkflowCancellationStateSummary::Acknowledged
                         }
-                        super::CancellationState::Pending => {
+                        super::cancel::CancellationState::Pending => {
                             WorkflowCancellationStateSummary::Pending
                         }
-                        super::CancellationState::AlreadyCompleted => {
+                        super::cancel::CancellationState::AlreadyCompleted => {
                             WorkflowCancellationStateSummary::AlreadyCompleted
                         }
                     },
@@ -462,7 +465,7 @@ impl AppWorkflowToolService {
         let limits = rho_workflow::planning_limits()?;
         let sources = self.collect_sources(file, &limits, context).await?;
         let planned =
-            super::planner_worker::run_supervised_planner(&sources, supplied_inputs, &limits)
+            crate::workflow_planner::run_supervised_planner(&sources, supplied_inputs, &limits)
                 .await?;
         let launchable = super::plan_host::ensure_program_launchable(
             &planned.program,
@@ -655,7 +658,7 @@ fn diagnostic_summary(diagnostic: rho_workflow::Diagnostic) -> WorkflowDiagnosti
 fn model_workflow_tool_error(error: anyhow::Error) -> ToolError {
     // Warned, not only told to the model: a daemon's log, at its default
     // level, then says why a run never started.
-    tracing::warn!(error = format!("{error:#}"), "workflow tool call failed");
+    tracing::warn!(target: "rho_coding_agent::app::workflow_cli::tool_service", error = format!("{error:#}"), "workflow tool call failed");
     let diagnostic = diagnostic_for_model_error(&error);
     ToolError::new(ToolErrorKind::Execution, diagnostic.message)
 }

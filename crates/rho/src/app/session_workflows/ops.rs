@@ -1,5 +1,6 @@
 //! Shared workflow plan/run policy used by the CLI and the model tool.
 
+use crate::workflow_planner::run_supervised_planner;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -21,7 +22,6 @@ use super::{
     plan_host::{
         ensure_program_launchable, resolve_nodes_with_host, DiscoveringPlanHost, PlanHost,
     },
-    planner_worker::run_supervised_planner,
 };
 
 /// Owns validate | plan | run | status | cancel | resume policy for both adapters.
@@ -186,7 +186,7 @@ impl WorkflowOps {
             .service
             .delete_workspace_plan(&self.workspace, plan.manifest.plan_id)
         {
-            tracing::warn!(
+            tracing::warn!(target: "rho_coding_agent::app::workflow_cli::ops",
                 plan_id = %plan.manifest.plan_id,
                 error = %error,
                 "could not remove launch-only workflow plan"
@@ -222,7 +222,7 @@ impl WorkflowOps {
         lifecycle: RunLifecycle,
     ) -> anyhow::Result<CancellationOutcome> {
         let rho_home = rho_other_agents::paths::rho_dir()?;
-        Ok(super::request_cancellation(&rho_home, run_id, lifecycle).await?)
+        Ok(super::cancel::request_cancellation(&rho_home, run_id, lifecycle).await?)
     }
 }
 

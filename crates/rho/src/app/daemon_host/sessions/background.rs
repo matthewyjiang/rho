@@ -445,10 +445,14 @@ impl SessionBackground {
                 let run_id = run.parse().map_err(|error| format!("{error}"))?;
                 let rho_home =
                     rho_other_agents::paths::rho_dir().map_err(|error| format!("{error:#}"))?;
-                crate::app::workflow_cli::request_cancellation(&rho_home, run_id, row.lifecycle)
-                    .await
-                    .map(drop)
-                    .map_err(|error| error.to_string())
+                crate::app::session_workflows::cancel::request_cancellation(
+                    &rho_home,
+                    run_id,
+                    row.lifecycle,
+                )
+                .await
+                .map(drop)
+                .map_err(|error| error.to_string())
             }
             wire::BackgroundItem::Subagent { run, .. } => sources
                 .subagents
