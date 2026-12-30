@@ -5,7 +5,7 @@ use tempfile::TempDir;
 
 use super::StartReport;
 use crate::{
-    app::daemon_cli::Unreachable,
+    app::daemon_connect::Unreachable,
     daemon::{
         connect_or_spawn, test_support::RefusingListener, ConnectAs, DaemonPaths, ProcessSpawner,
         RunFrom,

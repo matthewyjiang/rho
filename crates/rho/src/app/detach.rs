@@ -155,7 +155,7 @@ async fn start(
         ContentBlock, ErrorCode, SessionNewQuery, SessionPromptParams,
     };
 
-    use super::{automation, daemon_cli};
+    use super::{automation, daemon_connect};
 
     let timeout_ms = timeout
         .map(|timeout| {
@@ -170,7 +170,7 @@ async fn start(
         .transpose()?;
     let text = automation::prompt_from_stdin(parts, read_stdin)?;
     let environment = new.environment.clone();
-    let client = daemon_cli::connect()
+    let client = daemon_connect::connect()
         .await
         .map_err(|error| AutomationExit::other(error.to_string()))?
         .client;

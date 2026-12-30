@@ -11,6 +11,8 @@ mod daemon_cli;
 // The TUI follows daemon sessions through it too (`tui::daemon_session`,
 // #1667).
 pub(crate) mod daemon_client;
+mod daemon_connect;
+mod daemon_foreground;
 mod daemon_host;
 mod daemon_http;
 mod daemon_listen;

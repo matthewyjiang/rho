@@ -9,9 +9,9 @@ use rho_protocol::{methods, NetworkService, StatusParams};
 use super::serve;
 use crate::{
     app::{
-        daemon_cli,
+        daemon_connect,
         daemon_http::{
-            setup::{mcp_service_note, service, store_to_name},
+            setup::{mcp_service_note, service, store_to_name, Service},
             PROBE_INTERVAL, PROBE_TIMEOUT,
         },
         daemon_listen::{
@@ -20,7 +20,7 @@ use crate::{
         },
         mcp_server::ENDPOINT,
     },
-    cli::{Cli, DaemonServiceCommand, McpServeArgs},
+    cli::{Cli, McpServeArgs},
     daemon::DaemonPaths,
 };
 use rho_sessions::app::config_repository::ConfigRepository;
@@ -49,7 +49,7 @@ pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> 
         })?;
     }
     // First, as it may move a bridge, whose store the record then keeps.
-    service(DaemonServiceCommand::On).await?;
+    service(Service::On).await?;
     let before = record::read(&state_dir);
     let mut record = ListenRecord::load(&state_dir)?;
     record.mcp = settings;
@@ -71,7 +71,7 @@ pub(super) async fn setup(args: &McpServeArgs, cli: &Cli) -> anyhow::Result<()> 
 async fn wait_serving(listen: SocketAddr) -> anyhow::Result<()> {
     let started = tokio::time::Instant::now();
     loop {
-        let client = daemon_cli::connect().await?.client;
+        let client = daemon_connect::connect().await?.client;
         let status = client.request::<methods::StatusAnswered>(&StatusParams {});
         let network = status.await?.network;
         let addresses = network.into_iter().flat_map(|network| network.addresses);

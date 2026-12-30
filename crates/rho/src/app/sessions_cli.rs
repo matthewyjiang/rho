@@ -13,7 +13,7 @@ use rho_protocol::{
 };
 use serde::Serialize;
 
-use super::daemon_cli::{self, Reach};
+use super::daemon_connect::{self, Reach};
 use crate::{
     cli::SessionsCommand,
     daemon::ConnectAs,
@@ -226,7 +226,7 @@ const TELL_DAEMON_TIMEOUT: Duration = Duration::from_secs(5);
 /// saved sessions. Best effort: that work stands whatever the daemon answers.
 async fn tell_daemon<M: Method>(params: &M::Params) {
     let tell = async {
-        let connection = daemon_cli::connect_with(Reach::Running, ConnectAs::Command).await;
+        let connection = daemon_connect::connect_with(Reach::Running, ConnectAs::Command).await;
         if let Ok(connection) = connection {
             let _ = connection.client.request::<M>(params).await;
         }

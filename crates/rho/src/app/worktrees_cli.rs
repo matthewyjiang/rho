@@ -12,7 +12,7 @@ use rho_protocol::{
     WorktreeInFolder, WorktreeListParams, WorktreePruneParams, WorktreeReport, WorktreeVerdict,
 };
 
-use super::daemon_cli::{self, Reach};
+use super::daemon_connect::{self, Reach};
 use crate::cli::WorktreesCommand;
 use crate::daemon::ConnectAs;
 
@@ -42,7 +42,9 @@ async fn connect(dry_run: bool, connect_as: ConnectAs) -> anyhow::Result<Client>
         true => Reach::Running,
         false => Reach::StartIfNeeded,
     };
-    Ok(daemon_cli::connect_with(reach, connect_as).await?.client)
+    Ok(daemon_connect::connect_with(reach, connect_as)
+        .await?
+        .client)
 }
 
 /// The daemon's report of a prune, removing nothing when `dry_run`, and

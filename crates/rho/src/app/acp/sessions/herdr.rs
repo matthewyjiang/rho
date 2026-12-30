@@ -6,14 +6,14 @@ use rho_protocol::{JobState, SessionId};
 use crate::herdr::{HerdrReporter, HerdrSession, HerdrState};
 
 /// Reports a session's job state to Herdr when it changes.
-pub(crate) struct HerdrStatus {
+pub(super) struct HerdrStatus {
     reporter: HerdrReporter,
     session: HerdrSession,
     last: Option<HerdrState>,
 }
 
 impl HerdrStatus {
-    pub(crate) fn new(reporter: &HerdrReporter, id: &SessionId) -> Self {
+    pub(super) fn new(reporter: &HerdrReporter, id: &SessionId) -> Self {
         Self {
             reporter: reporter.clone(),
             session: HerdrSession::without_resume(id.as_str()),
@@ -21,7 +21,7 @@ impl HerdrStatus {
         }
     }
 
-    pub(crate) async fn report(&mut self, state: JobState) {
+    pub(super) async fn report(&mut self, state: JobState) {
         let state = herdr_state(state);
         if !self.reporter.is_enabled() || self.last == Some(state) {
             return;

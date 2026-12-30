@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     app::{http_upgrade, mcp_server::token_store},
-    cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
+    cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     daemon::DaemonPaths,
     daemon::Executable,
     daemon::RunFrom,
@@ -101,16 +101,19 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
     .await
 }
 
-/// Why `rho daemon bridge` refuses on an OS without systemd, launchd or
-/// Task Scheduler.
-pub(super) const NO_SERVICE_MANAGER: &str = "rho daemon bridge installs a systemd, launchd or Task Scheduler service, which this OS has none of; run the bridge as a service by hand: https://matthewyjiang.github.io/rho/bridge#by-hand";
-
 /// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
 pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
     match command {
-        DaemonBridgeCommand::Setup(args) => super::setup::setup(args, cli).await,
-        DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli).await,
-        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli),
+        DaemonBridgeCommand::Setup(BridgeSetupArgs {
+            token,
+            http,
+            url,
+            allow_host,
+        }) => {
+            super::setup::setup(token, *http, url.as_deref(), allow_host, cli.config.clone()).await
+        }
+        DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli.config.clone()).await,
+        DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli.config.clone()),
     }
 }
 

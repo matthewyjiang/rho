@@ -7,7 +7,7 @@ use rho_protocol::{
     AuthKeyParams, ClientEnvironment, ModelRefreshOutcome, ModelRefreshParams, ModelRefreshTarget,
 };
 
-use crate::app::{daemon_cli, secret_input};
+use crate::app::{daemon_connect, secret_input};
 use rho_sessions::{
     app::{config_repository::ConfigRepository, endpoint_login::ProxyLogin},
     config::{Config, ProxySetup},
@@ -33,7 +33,7 @@ pub(in crate::app::login) async fn configure_proxy(
     let login = ProxyLogin::prepare(repository, setup)?;
     let key = secret_input::read_optional(login.prompt()).await?;
     let needs_store = login.needs_store(&key)?;
-    let connection = daemon_cli::connect().await?;
+    let connection = daemon_connect::connect().await?;
     let client = &connection.client;
     if needs_store {
         super::ensure_store(client).await?;

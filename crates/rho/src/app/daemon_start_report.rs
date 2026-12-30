@@ -7,7 +7,7 @@
 use rho_protocol::VersionMismatch;
 use serde::Serialize;
 
-use super::daemon_cli::Unreachable;
+use super::daemon_connect::Unreachable;
 use crate::daemon::Connection;
 
 /// The one JSON object `rho daemon start --json` prints. Clients such as

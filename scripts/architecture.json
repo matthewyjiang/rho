@@ -178,15 +178,22 @@
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
     },
     {
-      "roots": ["crates/rho/src/app/daemon_client"],
+      "roots": ["crates/rho/src/app/daemon_client", "crates/rho/src/app/daemon_connect.rs", "crates/rho/src/app/daemon_spawner.rs"],
       "sequences": [
-        ["agent_client_protocol"],
-        ["app", "::", "acp"],
-        ["app", "::", "attach"],
-        ["super", "::", "acp"],
-        ["super", "::", "attach"]
+        ["agent_client_protocol"], ["acp"], ["attach"], ["herdr"], ["tui"],
+        ["cli"], ["daemon_cli"], ["machines_cli"], ["daemon_host"], ["daemon_foreground"]
       ],
-      "reason": "the daemon client is shared by every frontend; ACP and rho attach build on it, never the reverse"
+      "reason": "shared daemon clients connect without a frontend or the live host"
+    },
+    {
+      "roots": ["crates/rho/src/app/daemon_http/setup.rs", "crates/rho/src/app/daemon_foreground.rs"],
+      "sequences": [["cli"], ["daemon_cli"], ["tui"]],
+      "reason": "daemon startup and service setup take values from command handlers"
+    },
+    {
+      "roots": ["crates/rho/src/tui"],
+      "sequences": [["daemon_cli"], ["daemon_host"], ["daemon_foreground"]],
+      "reason": "the terminal connects through the daemon client, not command dispatch or host internals"
     },
     {
       "roots": ["crates/rho/internal/rho-sessions/src/config*.rs"],
