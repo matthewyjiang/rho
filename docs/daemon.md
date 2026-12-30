@@ -47,18 +47,19 @@ If another process is renewing the same saved sign-in, rho waits up to 45 second
 
 After releasing its lock, the daemon normally exits within about two seconds and logs what it gave up. On Linux and macOS it can wait longer for other credential writes, for example while macOS asks whether rho may use the keychain. Once another daemon runs, it gives those up too, so that it can't replace a newer sign-in.
 
-### Background processes and subagents a stop ends {#lost-processes}
+### Background work a stop ends {#lost-processes}
 
 For work that did not reconnect, the next daemon tells each session’s agent which background processes and subagents the last one took from it, once. For a process, the agent reads that a stop or restart ended it, or, after a crash, that it may still be running and Rho can no longer read or stop it. A subagent never outlives its daemon. The agent reads which session holds what it did so far, where it can read it and let it go on with the `sessions` tool. A subagent on another runtime, such as Claude Code, has to be started again.
 
+For a workflow, the agent gets the run ID and [how to resume it](/workflows/runtime#cancellation-and-process-exit). A clean shutdown cancels the steps. After a crash, a step’s command may still be running. Rho never resumes the workflow on its own.
+
 Work that had ended by itself just before, without the agent having heard, is told with its exit code or result.
 
-- After a clean restart or update, even one that ran out of time to close every session, a lost task or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
+- After a clean restart or update, even one that ran out of time to close every session, a lost task, workflow or subagent can start one turn in its session. That turn takes all the results from the restart together. A client that opens the session within the first [unload period](#unloading-idle-sessions), 60 seconds by default, finds it at work. After that the daemon opens the other sessions itself, one at a time.
 - A lost service, such as a dev server, starts no turn: the agent hears of it with the session's next turn. So does an agent whose last turn you cancelled, whose session you marked done, or that reported to its starter that its work is done, unless it completed another turn since and reported nothing. A turn the stop itself cut off is not a cancelled one.
-- After a crash or `rho daemon stop`, lost tasks, lost subagents and their undelivered results start no turn. The agent hears of them with the session's next turn, whether you, another agent or Rho starts it. Opening the session or a later restart starts none for them either. If a daemon crashes before it can deliver the results from a clean restart, those wait for the next turn too.
+- After a crash or `rho daemon stop`, lost tasks, workflows, subagents and their undelivered results start no turn. The agent hears of them with the session's next turn, whether you, another agent or Rho starts it. Opening the session or a later restart starts none for them either. If a daemon crashes before it can deliver the results from a clean restart, those wait for the next turn too.
 - A session whose client takes no turns from the daemon hears of it with its next prompt, as does one whose client [held its results](/protocol#session-background-work).
 - A session that started another may hear that the other one stopped, and then hear from it again once its lost task woke it.
-- Workflow runs are not told this way.
 
 ## The TUI {#daemon-backed-tui}
 

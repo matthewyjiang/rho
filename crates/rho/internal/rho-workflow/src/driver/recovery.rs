@@ -79,6 +79,13 @@ fn uncertain_nodes(state: &RunStateRecord) -> Vec<TaskInstanceId> {
         .collect()
 }
 
+pub(super) fn record_interruption(journal: &mut RunJournal) -> Result<(), RuntimeError> {
+    mark_uncertain_attempts(&journal.directory, &journal.run.state)?;
+    journal.commit(WorkflowEvent::RunLifecycle {
+        lifecycle: RunLifecycle::NeedsRecovery,
+    })
+}
+
 fn mark_uncertain_attempts(
     run_directory: &std::path::Path,
     state: &RunStateRecord,
@@ -236,10 +243,7 @@ pub(super) fn recover_state(
     } = &plan
     {
         if !uncertain.is_empty() {
-            mark_uncertain_attempts(&journal.directory, &journal.run.state)?;
-            journal.commit(WorkflowEvent::RunLifecycle {
-                lifecycle: RunLifecycle::NeedsRecovery,
-            })?;
+            record_interruption(journal)?;
             send_event(
                 events,
                 RuntimeEvent::NeedsRecovery {

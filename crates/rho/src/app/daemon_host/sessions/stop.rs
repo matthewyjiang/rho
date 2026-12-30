@@ -71,6 +71,7 @@ impl Sessions {
             if session.feed.followed() {
                 self.made_folders.forget(&session.workspace);
             }
+            session.background.workflows().cancel_drivers();
             session.feed.close(told);
         }
     }
@@ -145,7 +146,7 @@ impl Sessions {
                 // What the teardown ends, a later daemon tells the agent;
                 // recorded before it too, should it overrun the deadline.
                 record_background(session).await;
-                engine.shutdown().await;
+                tokio::join!(session.background.workflows().shutdown(), engine.shutdown());
                 record_background(session).await;
                 return (retired, (!saved).then_some(session));
             }

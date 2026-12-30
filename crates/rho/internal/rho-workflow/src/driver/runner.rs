@@ -108,6 +108,10 @@ impl WorkflowRunner {
         self.cancel_check.notify_one();
     }
 
+    pub fn cancellation_token(&self) -> rho_sdk::CancellationToken {
+        self.cancellation.clone()
+    }
+
     pub fn cancellation_request(&self, run_id: RunId) -> CancellationRequest {
         CancellationRequest {
             rho_home: self.rho_home.clone(),

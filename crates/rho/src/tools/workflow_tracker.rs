@@ -145,6 +145,7 @@ struct WorkflowEntry {
     finished: Option<WorkflowFinishedSnapshot>,
     observed: bool,
     explicitly_observed: bool,
+    cancellation: Option<rho_sdk::CancellationToken>,
 }
 
 #[derive(Default)]
@@ -215,6 +216,7 @@ impl WorkflowRunTracker {
                 finished: None,
                 observed: false,
                 explicitly_observed: false,
+                cancellation: None,
             },
         );
         drop(inner);
@@ -277,13 +279,16 @@ impl WorkflowRunTracker {
         let rows = self.summaries(session_id, |entry| {
             entry.finished.is_none() || !entry.observed
         });
-        rows.into_iter().map(|(_, row)| row).collect()
+        rows.into_iter().map(|(_, row, _)| row).collect()
     }
 
     /// Every run of this parent session the tracker keeps, delivered or
     /// not, oldest first, each with when it last started: a resume runs a
     /// run again under its id. The daemon reads it to record each run's end.
-    pub(crate) fn kept_summaries(&self, session_id: &str) -> Vec<(Instant, WorkflowRailSummary)> {
+    pub(crate) fn kept_summaries(
+        &self,
+        session_id: &str,
+    ) -> Vec<(Instant, WorkflowRailSummary, bool)> {
         self.summaries(session_id, |_| true)
     }
 
@@ -293,7 +298,7 @@ impl WorkflowRunTracker {
         &self,
         session_id: &str,
         wanted: impl Fn(&WorkflowEntry) -> bool,
-    ) -> Vec<(Instant, WorkflowRailSummary)> {
+    ) -> Vec<(Instant, WorkflowRailSummary, bool)> {
         let inner = self.inner.lock().expect("workflow tracker lock");
         let mut entries = inner
             .runs
@@ -328,9 +333,51 @@ impl WorkflowRunTracker {
                             .duration_since(entry.started)
                             .as_secs(),
                     },
+                    entry.observed,
                 )
             })
             .collect()
+    }
+
+    pub(crate) fn bind_driver(&self, id: &str, cancellation: rho_sdk::CancellationToken) {
+        if let Some(run) = self
+            .inner
+            .lock()
+            .expect("workflow tracker lock")
+            .runs
+            .get_mut(id)
+        {
+            run.cancellation = Some(cancellation);
+        }
+    }
+
+    pub(crate) fn cancel_drivers(&self) {
+        let inner = self.inner.lock().expect("workflow tracker lock");
+        for token in inner
+            .runs
+            .values()
+            .filter_map(|run| run.cancellation.as_ref())
+        {
+            token.cancel();
+        }
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.cancel_drivers();
+        loop {
+            let finished = self.notified_owned();
+            if self
+                .inner
+                .lock()
+                .expect("workflow tracker lock")
+                .runs
+                .values()
+                .all(|run| run.cancellation.is_none())
+            {
+                return;
+            }
+            finished.await;
+        }
     }
 
     /// Stores the terminal snapshot. No-op when the run was never registered.
@@ -350,6 +397,7 @@ impl WorkflowRunTracker {
             _ => entry.lifecycle,
         };
         entry.outcome = finished.outcome.or(entry.outcome);
+        entry.cancellation = None;
         entry.finished = Some(finished);
         drop(inner);
         self.finished.notify_waiters();

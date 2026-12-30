@@ -20,6 +20,7 @@ pub use cancellation::{
     request_cross_process_cancel,
 };
 use checkout_gate::CheckoutGate;
+pub use drive_session::interrupt_run;
 pub use prepared::AgentSession;
 pub use prepared::{AgentInvocation, CommandInvocation};
 pub use recovery::{preview_recovery, AttemptRecovery, ResetReason};

@@ -1,16 +1,16 @@
 //! The background work a daemon's end took from a session before its agent
 //! heard how it ended, told to that agent once: processes (see
-//! `app::lost_processes`) and subagents (see `app::lost_subagents`).
+//! `app::lost_processes`), subagents (see `app::lost_subagents`) and workflows.
 //!
 //! The daemon keeps on disk which of a session's work its agent has yet to
 //! be told of (see `daemon_host::sessions::background_history`). What an
 //! earlier daemon left there waits in the session's [`LostInbox`], and goes
 //! the way every result of a session's background work does (see
 //! `app::boundary_sources`): the next turn, whoever starts it, takes it at
-//! its first boundary. Only a restart may wake the session for a task
-//! or subagent; after a crash or a stop the work is held. Work leaves the
-//! disk once the conversation is saved with it (see [`ReadEnds`]), so a
-//! daemon that ends before then tells it after all.
+//! its first boundary. Only a restart may wake the session for a task,
+//! a workflow or a subagent; after a crash or a stop the work is held.
+//! Work leaves the disk once the conversation is saved with it (see [`ReadEnds`]),
+//! so a daemon that ends before then tells it after all.
 //!
 //! A result still untold as this daemon unloads its idle session, as a
 //! service's, waits here too, for the session's next turn.
@@ -32,6 +32,11 @@ use crate::{
 pub(crate) enum LostWork {
     Process(LostProcess),
     Subagent(Box<LostSubagent>),
+    Workflow {
+        run: String,
+        status: rho_protocol::BackgroundStatus,
+        held: bool,
+    },
 }
 
 impl LostWork {
@@ -40,6 +45,7 @@ impl LostWork {
         match self {
             Self::Process(process) => process.wakes(),
             Self::Subagent(subagent) => !subagent.held,
+            Self::Workflow { held, .. } => !held,
         }
     }
 
@@ -48,7 +54,8 @@ impl LostWork {
         match (self, other) {
             (Self::Process(process), Self::Process(other)) => process.id == other.id,
             (Self::Subagent(subagent), Self::Subagent(other)) => subagent.run == other.run,
-            (Self::Process(_), Self::Subagent(_)) | (Self::Subagent(_), Self::Process(_)) => false,
+            (Self::Workflow { run, .. }, Self::Workflow { run: other, .. }) => run == other,
+            (Self::Process(_) | Self::Subagent(_) | Self::Workflow { .. }, _) => false,
         }
     }
 
@@ -56,6 +63,7 @@ impl LostWork {
         match self {
             Self::Process(process) => process.held = value,
             Self::Subagent(subagent) => subagent.held = value,
+            Self::Workflow { held, .. } => *held = value,
         }
     }
 }
@@ -142,7 +150,7 @@ impl LostInbox {
         let waiting = self.waiting();
         let subagents = waiting.work.iter().filter_map(|work| match work {
             LostWork::Subagent(subagent) => Some((**subagent).clone()),
-            LostWork::Process(_) => None,
+            LostWork::Process(_) | LostWork::Workflow { .. } => None,
         });
         subagents.collect()
     }
@@ -278,10 +286,17 @@ impl LostBatch {
         self.0.is_empty()
     }
 
+    pub(crate) fn workflows(&self) -> impl Iterator<Item = (&str, rho_protocol::BackgroundStatus)> {
+        self.0.iter().filter_map(|work| match work {
+            LostWork::Workflow { run, status, .. } => Some((run.as_str(), *status)),
+            LostWork::Process(_) | LostWork::Subagent(_) => None,
+        })
+    }
+
     pub(crate) fn processes(&self) -> Vec<&LostProcess> {
         let processes = self.0.iter().filter_map(|work| match work {
             LostWork::Process(process) => Some(process),
-            LostWork::Subagent(_) => None,
+            LostWork::Subagent(_) | LostWork::Workflow { .. } => None,
         });
         processes.collect()
     }
@@ -289,7 +304,7 @@ impl LostBatch {
     pub(crate) fn subagents(&self) -> Vec<&LostSubagent> {
         let subagents = self.0.iter().filter_map(|work| match work {
             LostWork::Subagent(subagent) => Some(&**subagent),
-            LostWork::Process(_) => None,
+            LostWork::Process(_) | LostWork::Workflow { .. } => None,
         });
         subagents.collect()
     }

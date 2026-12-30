@@ -206,11 +206,17 @@ The active owner:
 7. writes a final durable state
 
 Rho does not mark an active process cancelled before the owner has stopped it.
-On a clean application exit, Rho uses the same path.
+On a clean application exit, Rho uses the same path. This includes a daemon
+stop or restart. A cancelled run is listed as `completed` with outcome
+`cancellation`. Use `resume` to continue it.
 
 After an unclean exit, an attempt with uncertain process ownership becomes
 `needs_recovery`. Rho does not infer success and does not start an automatic
-retry. Inspect the process and artifacts, then pass `--recover-uncertain`.
+retry. When the daemon starts, it checks the workflow jobs its predecessor
+left running. Inspect the processes and artifacts and make sure no step is
+still running before passing `--recover-uncertain` or using `recover_uncertain: true`
+with the workflow tool. The [starting agent hears once](/daemon#lost-processes)
+about a workflow the daemon interrupted.
 
 A Rho agent attempt runs in a saved session that session lists leave out,
 whose id its `status.json` records before the agent starts. The session saves

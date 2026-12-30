@@ -173,6 +173,11 @@ impl Entry {
             wire::BackgroundItem::Process { id } => {
                 Some(LostWork::Process(self.untold_process(id, untold)))
             }
+            wire::BackgroundItem::Workflow { run } => Some(LostWork::Workflow {
+                run: run.clone(),
+                status: self.work.status,
+                held: untold.held,
+            }),
             wire::BackgroundItem::Subagent { run, session } => Some(LostWork::Subagent(Box::new(
                 self.untold_subagent(run, session.as_ref(), untold),
             ))),

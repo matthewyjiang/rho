@@ -3,7 +3,7 @@
 
 use std::{io, path::Path, sync::Arc};
 
-use super::jobs::{JobRegistry, JobStore};
+use super::jobs::{JobRegistry, JobState, JobStore, JobSubject, TurnEnd};
 use crate::daemon::DaemonLock;
 
 impl super::DaemonHost {
@@ -26,9 +26,23 @@ impl JobRecords {
     /// earlier daemon left open, and clears the marks of the turns a restart
     /// interrupted, so it takes the daemon lock, which guards that
     /// directory, as proof the caller holds it.
-    pub(in crate::app) fn open(_held: &DaemonLock, state_dir: &Path) -> io::Result<Self> {
+    pub(in crate::app) fn open(
+        _held: &DaemonLock,
+        state_dir: &Path,
+        rho_home: &Path,
+    ) -> io::Result<Self> {
         let store = JobStore::open(state_dir)?;
         let jobs = JobRegistry::open(store);
+        for job in jobs.list() {
+            let (JobSubject::Workflow { workflow_run }, JobState::Ended(TurnEnd::Interrupted)) =
+                (job.subject, job.state)
+            else {
+                continue;
+            };
+            if let Err(error) = rho_workflow::driver::interrupt_run(rho_home, workflow_run) {
+                tracing::warn!(%workflow_run, %error, "could not record interrupted workflow");
+            }
+        }
         // Taken at every start, so only the first daemon after a restart
         // continues what that restart interrupted, and only once.
         let interrupted_by_restart = jobs.take_restart_interrupted();

@@ -65,6 +65,54 @@ pub(super) async fn drive(
     }
 }
 
+fn open_journal(
+    rho_home: &std::path::Path,
+    run_id: RunId,
+) -> Result<(RunJournal, Vec<crate::WorkflowEventRecord>), RuntimeError> {
+    let store = WorkflowStore::new(rho_home)?;
+    let mut guard = store.lock_run(run_id).map_err(|error| {
+        if error.to_string().contains("active writer") {
+            RuntimeError::ActiveOwner
+        } else {
+            RuntimeError::Workflow(error)
+        }
+    })?;
+    let (mut run, records) = store.load_run_with_events(run_id)?;
+    let directory = run_directory(rho_home, run_id);
+    // load_run validates the saved prefix, not the tail. Use the same domain
+    // reducer for the authoritative tail and reuse these events for cancellation.
+    if replay_event_tail(&mut run, &records, &directory)? {
+        store.save_state(&mut guard, &run.state)?;
+    }
+    let mut journal = RunJournal {
+        store,
+        guard,
+        directory,
+        run,
+    };
+    recover_completed_transitions(&mut journal)?;
+    Ok((journal, records))
+}
+
+/// Reconcile an interrupted daemon job without starting any node. A different
+/// owner may already have resumed it; only the writer can change its state.
+pub fn interrupt_run(rho_home: &std::path::Path, run_id: RunId) -> Result<(), RuntimeError> {
+    if !matches!(
+        WorkflowStore::new(rho_home)?.read_run_lifecycle(run_id)?,
+        RunLifecycle::Running | RunLifecycle::Cancelling
+    ) {
+        return Ok(());
+    }
+    let (mut journal, _) = open_journal(rho_home, run_id)?;
+    if matches!(
+        journal.run.state.state.lifecycle,
+        RunLifecycle::Running | RunLifecycle::Cancelling
+    ) {
+        super::recovery::record_interruption(&mut journal)?;
+    }
+    Ok(())
+}
+
 impl<'a> DriveSession<'a> {
     fn bootstrap_run(
         runner: &'a WorkflowRunner,
@@ -72,31 +120,10 @@ impl<'a> DriveSession<'a> {
         recovery: RecoveryDecision,
         events: Option<tokio::sync::mpsc::UnboundedSender<RuntimeEvent>>,
     ) -> Result<DriveStart<'a>, RuntimeError> {
-        let store = WorkflowStore::new(&runner.rho_home)?;
-        let mut guard = store.lock_run(run_id).map_err(|error| {
-            if error.to_string().contains("active writer") {
-                RuntimeError::ActiveOwner
-            } else {
-                RuntimeError::Workflow(error)
-            }
-        })?;
-        let (mut run, records) = store.load_run_with_events(run_id)?;
         let drive_started_at = Instant::now();
-        let directory = run_directory(&runner.rho_home, run_id);
-        // load_run validates the saved prefix, not the tail. Use the same domain
-        // reducer for the authoritative tail and reuse these events for cancellation.
+        let (mut journal, records) = open_journal(&runner.rho_home, run_id)?;
         let cancellation_request_id = latest_cancellation_request(&records);
         let pending_cancellation = latest_pending_cancellation_request(&records);
-        if replay_event_tail(&mut run, &records, &directory)? {
-            store.save_state(&mut guard, &run.state)?;
-        }
-        let mut journal = RunJournal {
-            store,
-            guard,
-            directory,
-            run,
-        };
-        recover_completed_transitions(&mut journal)?;
         let first_start = journal.run.state.state.lifecycle == RunLifecycle::Planned;
         runner.validate_security(&journal.run)?;
         let checkout = CheckoutGate::new(&runner.rho_home, &runner.workspace)?;

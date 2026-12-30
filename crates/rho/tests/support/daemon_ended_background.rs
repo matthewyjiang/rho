@@ -376,3 +376,128 @@ async fn a_subagent_a_restart_ended_wakes_its_parent_once() {
         sandbox.isolated.daemon_log()
     );
 }
+
+// Covers: a daemon exit used to strand a workflow and its waiting parent.
+// Owner: daemon workflow shutdown and delivery.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupted_workflow_notifies_its_parent_once_and_resumes_safely() {
+    use super::tools::{running, Sleepers};
+    for end in ["restart", "stop", "kill"] {
+        let sandbox = Sandbox::new();
+        sandbox.set_permission_mode("bypass");
+        let wf = sandbox.workspace.join("wf");
+        std::fs::create_dir_all(wf.join("agents")).unwrap();
+        let work = json!({"id":"work","name":"bash","arguments":{"command":"test -f working || { echo $$ > working; exec sleep 7103; }"}});
+        std::fs::write(
+            wf.join("main.star"),
+            WORKFLOW.replace(
+                "\"inspect the workspace\"",
+                &json!(work.to_string()).to_string(),
+            ),
+        )
+        .unwrap();
+        std::fs::write(wf.join("agents/fixture.md"), WORKFLOW_AGENT).unwrap();
+        let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), DAEMON_ARGS).await;
+        let parent = sandbox
+            .new_session_with_setup(
+                &client,
+                SessionSetup {
+                    idle_wake: IdleWake::Turn,
+                    ..Default::default()
+                },
+            )
+            .await;
+        sandbox
+            .prompt_tool_call(
+                &client,
+                &parent,
+                &through_codemode(
+                    "flow",
+                    "workflow",
+                    json!({"action":"start","file":"wf/main.star"}),
+                ),
+            )
+            .await;
+        settled_job(&sandbox, &client, &parent).await;
+        let pid = sandbox
+            .poll_until("workflow command", async || {
+                std::fs::read_to_string(sandbox.workspace.join("working"))
+                    .ok()?
+                    .trim()
+                    .parse::<i32>()
+                    .ok()
+            })
+            .await;
+        let guard = Sleepers(vec![pid]);
+        drop(client);
+        let client = match end {
+            "restart" => restart(&sandbox).await,
+            _ => {
+                if end == "kill" {
+                    daemon.kill().unwrap();
+                } else {
+                    stop(&sandbox);
+                }
+                daemon.wait().unwrap();
+                sandbox.start_daemon(MODE).await
+            }
+        };
+        let out = sandbox
+            .rho(MODE)
+            .args(["workflow", "list", "--runs", "--json"])
+            .stdout(std::process::Stdio::piped())
+            .output()
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let run = &listed["runs"][0];
+        let crash = end == "kill";
+        let lifecycle = if crash { "needs_recovery" } else { "completed" };
+        assert_eq!(run["lifecycle"].as_str(), Some(lifecycle), "{end}");
+        if !crash {
+            assert!(!running(pid), "step survived {end}");
+        }
+        drop(guard);
+        let id = run["id"].as_str().unwrap();
+        let notices = |outcome: &str| {
+            sandbox
+                .session_records(&parent)
+                .iter()
+                .filter(|record| {
+                    let text = record.to_string().replace('\\', "");
+                    text.contains(id) && text.contains(&format!(r#""outcome":"{outcome}""#))
+                })
+                .count()
+        };
+        let expected = if crash { "interrupted" } else { "cancelled" };
+        if end != "restart" {
+            settled_job(&sandbox, &client, &parent).await;
+            assert_eq!(notices(expected), 0, "{end}");
+            sandbox.prompt(&client, &parent).await.unwrap();
+        }
+        sandbox
+            .poll_until("the workflow interruption", async || {
+                (notices(expected) > 0).then_some(())
+            })
+            .await;
+        settled_job(&sandbox, &client, &parent).await;
+        drop(client);
+        let client = restart(&sandbox).await;
+        let recovery = if crash {
+            r#", "recover_uncertain": True"#
+        } else {
+            ""
+        };
+        let script = format!(
+            r#"result = call_tool("workflow", {{"action": "resume", "run_id": "{id}"{recovery}}})"#
+        );
+        let resume = json!({"id":"resume","name":"codemode","arguments":{"script":script}});
+        sandbox.prompt_tool_call(&client, &parent, &resume).await;
+        sandbox
+            .poll_until("the resumed workflow result", async || {
+                (notices("completed") > 0).then_some(())
+            })
+            .await;
+        assert_eq!(notices(expected), 1, "{end}");
+    }
+}

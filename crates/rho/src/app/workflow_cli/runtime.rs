@@ -400,6 +400,7 @@ pub(crate) async fn spawn_background_run(
         }
     };
     let runner = Arc::clone(&runtime.runner);
+    tracker.bind_driver(&run_id.to_string(), runner.cancellation_token());
     let custom_providers = runtime.custom_providers.clone();
     tokio::spawn(async move {
         rho_providers::provider::scope_custom_openai_compatible_providers(

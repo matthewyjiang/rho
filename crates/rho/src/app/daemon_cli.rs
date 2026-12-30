@@ -397,7 +397,7 @@ async fn run_foreground(
     let mut stops = StopRequests::listen(paths)?;
     // Everything the host cannot do without is open before the socket is
     // published, so a client never reaches a daemon that cannot serve it.
-    let jobs = JobRecords::open(&lock, &paths.state_dir).with_context(|| {
+    let jobs = JobRecords::open(&lock, &paths.state_dir, &paths.home).with_context(|| {
         format!(
             "could not open the daemon's job records in {}",
             paths.state_dir.display()

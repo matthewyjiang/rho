@@ -24,7 +24,7 @@ use rho_protocol::{
         NotificationCard, NotificationDelivery, NotificationOutcome, NotificationPreview,
         NotificationSubject, NotificationTone, NotificationVisibility,
     },
-    SessionId,
+    BackgroundStatus, SessionId,
 };
 use rho_pull_requests::News;
 
@@ -215,7 +215,55 @@ fn lost_work(lost: &LostBatch, model: &mut Vec<String>) -> Vec<NotificationRow> 
         }
     });
     let processes = processes.into_iter().map(LostProcess::row);
-    processes.chain(subagents).collect()
+    let workflows = lost.workflows().map(|(run, status)| {
+        let (row, text) = workflow_row(run, status);
+        model.push(text);
+        row
+    });
+    processes.chain(subagents).chain(workflows).collect()
+}
+
+fn workflow_row(run: &str, status: BackgroundStatus) -> (NotificationRow, String) {
+    let (outcome, tone, body) = match status {
+        BackgroundStatus::Cancelled => (
+            NotificationOutcome::Cancelled,
+            NotificationTone::Neutral,
+            "The workflow was cancelled. Use workflow resume to continue.",
+        ),
+        BackgroundStatus::Completed => (
+            NotificationOutcome::Completed,
+            NotificationTone::Success,
+            "The workflow completed. Use workflow status for results.",
+        ),
+        BackgroundStatus::Failed => (
+            NotificationOutcome::Failed,
+            NotificationTone::Error,
+            "The workflow failed. Check workflow status before resuming.",
+        ),
+        _ => (
+            NotificationOutcome::Interrupted,
+            NotificationTone::Warning,
+            "The daemon ended during the workflow. Check status and make sure no step \
+             process is still running before using workflow resume with recover_uncertain: true.",
+        ),
+    };
+    let text = format!("[workflow notification]\nrun_id: {run}\n{body}");
+    let card = NotificationCard {
+        title: format!("Workflow {run}"),
+        sender: "workflow".into(),
+        recipient: "parent".into(),
+        delivery: NotificationDelivery::Received,
+        tone,
+        preview: NotificationPreview::Truncated,
+        visibility: NotificationVisibility::Conversation,
+        reference: Some(run.into()),
+        subtitle: None,
+        body: body.into(),
+        output: None,
+        details: Vec::new(),
+    };
+    let subject = NotificationSubject::Workflow { run: run.into() };
+    (NotificationRow::single(card, subject, outcome), text)
 }
 
 fn subagent_result_row(run: CardRun<'_>, notification: &SubagentNotification) -> NotificationRow {

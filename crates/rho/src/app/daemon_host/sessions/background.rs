@@ -345,7 +345,14 @@ impl SessionBackground {
                 }
             });
         let workflows = self.workflows.kept_summaries(session).into_iter();
-        let workflows = workflows.map(|(started, run)| Sighting::new(workflow_work(run), started));
+        let workflows = workflows.map(|(started, run, told)| {
+            let sighting = Sighting::new(workflow_work(run), started);
+            if told {
+                sighting
+            } else {
+                sighting.untold(LostKind::Task)
+            }
+        });
         let subagents = sources
             .subagents
             .iter()
