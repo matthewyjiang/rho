@@ -254,7 +254,8 @@ call_tool("bash", {"command": "touch polled && exec sleep 600"})
             let records = sandbox.session_records(&session);
             let told = records.iter().any(|record| {
                 let record = record.to_string();
-                record.contains("[process notification]") && record.contains("exit 3")
+                // The display card ("Failed (exit 3)") can land in a separate save.
+                record.contains("[process notification]") && record.contains(r#"\nexit_code: 3\n"#)
             });
             told.then_some(())
         })
