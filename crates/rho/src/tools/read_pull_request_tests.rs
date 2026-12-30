@@ -3,13 +3,13 @@ use rho_sdk::{ToolHost, ToolHostCall, Workspace};
 
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::pull_requests::{PullRequests, ScriptedForge},
     config::Config,
     diagnostics::RuntimeDiagnostics,
     git::test_git::git,
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::{PullRequests, ScriptedForge};
 
 // Covers: a user's own session that can't read a pull request of another
 // repository, or in plan mode, or takes `#12` for another repository's; pays

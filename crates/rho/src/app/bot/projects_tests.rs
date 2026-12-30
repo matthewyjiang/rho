@@ -6,10 +6,8 @@ use super::{
     tests::{call, obeying, tools_of},
     *,
 };
-use crate::{
-    app::pull_requests::{PullRequests, ScriptedForge},
-    git::test_git::git,
-};
+use crate::git::test_git::git;
+use rho_pull_requests::{PullRequests, ScriptedForge};
 
 // Covers: anyone in a channel having the owner's sign-in read or watch a repository
 // nobody shared there, by name, by a part of a project or after it was taken

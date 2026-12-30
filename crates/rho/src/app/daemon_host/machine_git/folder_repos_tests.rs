@@ -17,17 +17,17 @@ use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked};
+use crate::git::test_git::git;
+use rho_host_process::user_login::UserLogin;
 #[cfg(unix)]
-use crate::app::pull_requests::{checkout::resolve, PullRequests};
-use crate::{
-    app::pull_requests::{
+use rho_pull_requests::{checkout::resolve, PullRequests};
+use rho_pull_requests::{
+    ForgesConfig,
+    {
         checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
         BranchId, ForgeRegistry, Head, RepoId, ScriptedForge,
     },
-    config::ForgesConfig,
-    git::test_git::git,
 };
-use rho_host_process::user_login::UserLogin;
 #[cfg(unix)]
 use rho_tui_pty::write_program;
 

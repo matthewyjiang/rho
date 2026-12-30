@@ -36,7 +36,6 @@ use crate::app::{
     },
     peer_sessions::{PeerTurnEnd, Receipt},
     prompt_content::Prompt,
-    pull_requests::ScriptedForge,
     unix_ms,
 };
 use crate::{
@@ -44,6 +43,7 @@ use crate::{
     session::{session_root_in, Session as StoredSession},
     tools::ui::SurfaceRequest,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a request paid for a next message suggested in the bot's chat,
 // which shows none

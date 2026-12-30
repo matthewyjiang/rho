@@ -11,12 +11,10 @@ use super::super::{
     Sessions,
 };
 use crate::{
-    app::{
-        daemon_host::jobs::{JobRegistry, JobStore},
-        pull_requests::ScriptedForge,
-    },
+    app::daemon_host::jobs::{JobRegistry, JobStore},
     browser::Browsers,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: what a watch the daemon cannot start answers, as the protocol
 // documents: a frame size with no room or a tab the session does not have

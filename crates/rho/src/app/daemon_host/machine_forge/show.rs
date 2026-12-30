@@ -7,7 +7,8 @@ use rho_protocol::{
 };
 
 use super::{failed, log_call, within_deadline, Machine};
-use crate::app::{daemon_host::text_file::fitting, pull_requests::PrId, unix_ms};
+use crate::app::{daemon_host::text_file::fitting, unix_ms};
+use rho_pull_requests::PrId;
 
 /// Answers `rho/forge/show`.
 pub(super) async fn show(

@@ -29,7 +29,6 @@ use crate::{
                 turn::PromptStart,
             },
         },
-        pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
         triggers::By,
     },
@@ -40,6 +39,7 @@ use crate::{
     tools::process::{KeepWarm, ProcessRole},
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::ScriptedForge;
 
 // Covers: work stopped by a limit or a refusal told as done, or an end told as
 // another kind than it was

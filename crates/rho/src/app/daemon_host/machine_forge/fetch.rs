@@ -45,10 +45,8 @@ use super::{
     absolute, failed, gh_command, log_call, spawn_stream, supervised_output, var, Machine, Origin,
     FORGE_DEADLINE,
 };
-use crate::{
-    app::pull_requests::{gh_failure, GH_TOKEN_DEADLINE},
-    error_causes::with_causes,
-};
+use crate::error_causes::with_causes;
+use rho_pull_requests::{gh_failure, GH_TOKEN_DEADLINE};
 
 /// Where GitHub serves an image uploaded to it from, besides the forge's
 /// own host: `user-images`, `private-user-images`, `camo`, `raw` and

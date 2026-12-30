@@ -18,7 +18,6 @@ use crate::{
     app::{
         lost_work::{LostBatch, LostInbox},
         peer_sessions::{PeerBatch, PeerInbox},
-        pull_requests::{NewsBatch, PullRequestInbox},
         self_questions::{AnswerBatch, AnswerInbox},
         subagent_manager::{SubagentManager, SubagentNotification},
         triggers::{RunBatch, TriggerInbox},
@@ -29,6 +28,7 @@ use crate::{
         workflow_tracker::{WorkflowNotification, WorkflowRunTracker},
     },
 };
+use rho_pull_requests::{NewsBatch, PullRequestInbox};
 
 /// A future that resolves once a source's result may have arrived.
 pub(crate) type Arrival = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;

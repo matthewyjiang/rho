@@ -18,7 +18,6 @@ use crate::{
         lost_work::{LostInbox, ReadEnds},
         notification_delivery::{self, DeliveryLock},
         peer_sessions::PeerInbox,
-        pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         subagent_manager::SubagentManager,
         subagent_messaging::{NoticePermits, SubagentNotice},
@@ -30,6 +29,7 @@ use crate::{
         workflow_tracker::WorkflowRunTracker,
     },
 };
+use rho_pull_requests::PullRequestInbox;
 
 /// The background work a session delivers.
 pub(crate) struct BackgroundSources<'a> {

@@ -66,7 +66,7 @@ pub struct ToolSetOptions {
     environment: crate::session_environment::SessionEnvironment,
     surfaces: Option<super::ui::SurfaceHost>,
     pub(crate) session_secret_asks: super::request_secret::SessionSecretAsks,
-    pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    pull_requests: Option<rho_pull_requests::PullRequestInbox>,
     triggers: Option<crate::app::triggers::TriggerInbox>,
     browser: Option<crate::browser::SessionBrowser>,
     caller: ToolCaller,
@@ -126,7 +126,7 @@ impl ToolSetOptions {
     /// registers no tool: only a daemon root session offers them.
     pub(crate) fn pull_requests(
         mut self,
-        pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+        pull_requests: Option<rho_pull_requests::PullRequestInbox>,
     ) -> Self {
         self.pull_requests = pull_requests;
         self
@@ -280,7 +280,7 @@ pub struct AppToolSet {
     surfaces: Option<super::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service, when the
     /// pull request tools are installed.
-    pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    pull_requests: Option<rho_pull_requests::PullRequestInbox>,
     /// The session's side of the triggers, when the daemon wakes it.
     triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The credentials of the session the tools belong to.
@@ -720,7 +720,7 @@ impl AppToolSet {
 
     /// The session's side of the daemon's pull request service, when it
     /// offers the pull request tools.
-    pub(crate) fn pull_requests(&self) -> Option<&crate::app::pull_requests::PullRequestInbox> {
+    pub(crate) fn pull_requests(&self) -> Option<&rho_pull_requests::PullRequestInbox> {
         self.pull_requests.as_ref()
     }
 
@@ -933,10 +933,7 @@ impl AppToolSet {
     /// Gives a tool set built without a config a process manager and a session's
     /// pull request inbox, as a daemon session whose turns the daemon starts has.
     #[cfg(test)]
-    pub(crate) fn set_awaited_for_tests(
-        &mut self,
-        inbox: crate::app::pull_requests::PullRequestInbox,
-    ) {
+    pub(crate) fn set_awaited_for_tests(&mut self, inbox: rho_pull_requests::PullRequestInbox) {
         self.processes = Some(super::process::ProcessManager::new(Default::default()));
         self.pull_requests = Some(inbox);
     }

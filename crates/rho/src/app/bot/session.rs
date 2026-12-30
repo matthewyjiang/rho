@@ -25,7 +25,8 @@ use super::{
     shown::cleaned,
     work::LONGEST_TASK,
 };
-use crate::{app::pull_requests::PrId, paths::BotPlace, worktree::is_whole_project};
+use crate::{paths::BotPlace, worktree::is_whole_project};
+use rho_pull_requests::PrId;
 
 /// The most messages of one turn.
 //

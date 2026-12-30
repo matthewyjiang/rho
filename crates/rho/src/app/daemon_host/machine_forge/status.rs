@@ -1,11 +1,11 @@
 use super::{host_path, log_call, within_deadline, Machine};
-use crate::{
-    app::pull_requests::provider::status::{find, set_program, state_of, Accounts},
-    config::ForgeProgram,
-};
 use rho_protocol::{
     methods::{ForgeStatusParams, GhFoundBy, GhStatus, FORGE_STATUS},
     Caller, RpcError,
+};
+use rho_pull_requests::{
+    provider::status::{find, set_program, state_of, Accounts},
+    ForgeProgram,
 };
 
 /// Answers `rho/forge/status`: the `gh` the person set, or the one a

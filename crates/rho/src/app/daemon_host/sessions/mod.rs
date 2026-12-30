@@ -51,8 +51,8 @@ use super::{
     wire::state_event,
 };
 use crate::app::{
-    mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
-    session_runtime::SessionHandle, triggers::Triggers,
+    mesh::addressed::Addressed, session_events::LiveEvents, session_runtime::SessionHandle,
+    triggers::Triggers,
 };
 use crate::keyed_locks::{self, KeyedLocks};
 use engine::Engine;
@@ -60,6 +60,7 @@ use errors::{being_deleted, ended_early, stopping, writing};
 use opening::EngineParts;
 use owner::Owner;
 use rho_daemon_records::in_place;
+use rho_pull_requests::ForgeRegistry;
 
 /// How many bytes the list a one-message answer carries may take: a
 /// message less what wraps the list, the JSON-RPC envelope and id, a

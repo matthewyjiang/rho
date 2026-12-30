@@ -21,7 +21,6 @@ use crate::{
     app::{
         agent_binding::{AgentBinder, AgentInvocation, AgentRole, BoundAgent},
         mesh::addressed::Addressed,
-        pull_requests::PullRequestInbox,
         session_assembly::BuiltSession,
     },
     config::Config,
@@ -31,6 +30,7 @@ use crate::{
     tools::{mcp::McpAuthorizationMode, sdk_registry::AppToolSet},
 };
 use rho_other_agents::prompt_policy::PromptPolicy;
+use rho_pull_requests::PullRequestInbox;
 
 /// A plain root agent, `rho`, with every host tool, bound on `config`.
 pub(super) fn root_agent(config: &Config) -> BoundAgent {

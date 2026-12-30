@@ -47,14 +47,10 @@ use rho_protocol::{methods::GitHead, ClientEnvironment};
 use tokio::sync::{mpsc, watch, OnceCell, Semaphore};
 
 use super::dot_git;
-use crate::{
-    app::pull_requests::{
-        checkout::{
-            self, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS, RESOLVES_AT_ONCE,
-        },
-        ForgeRegistry,
-    },
-    git::{may_be_in_repository, may_have},
+use crate::git::{may_be_in_repository, may_have};
+use rho_pull_requests::{
+    checkout::{self, Checkout, CutShort, HeldRepo, Looked, Worktree, MAX_REPOS, RESOLVES_AT_ONCE},
+    ForgeRegistry,
 };
 
 /// The longest a folder's search takes to answer, git included.

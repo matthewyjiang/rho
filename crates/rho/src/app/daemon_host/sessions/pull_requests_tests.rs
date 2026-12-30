@@ -15,9 +15,9 @@ use crate::app::{
         wire::session_to_wire,
     },
     mesh::children::RemoteChildren,
-    pull_requests::{LinkOrigin, ScriptedForge},
     unix_ms,
 };
+use rho_pull_requests::{LinkOrigin, ScriptedForge};
 
 /// When each test's requests and polls start, in unix milliseconds.
 const NOW: u64 = 1_700_000_000_000;

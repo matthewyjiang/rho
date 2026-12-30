@@ -17,18 +17,16 @@ use rho_sdk::CancellationToken;
 
 use super::{errors, open::Workspace, worktree_used::why_kept, Sessions};
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::JobId,
-            machine_git::{Found, SEARCH_LIMIT},
-        },
-        pull_requests::checkout::CutShort,
+    app::daemon_host::{
+        jobs::JobId,
+        machine_git::{Found, SEARCH_LIMIT},
     },
     control_chars::{escape_controls, LineBreaks},
     paths::shown_folder,
     worktree::{Allowed, Kind, Made, NeedsPrograms, Opening, Start, Started, WorktreeError},
 };
 use rho_other_agents::paths::home_dir;
+use rho_pull_requests::checkout::CutShort;
 
 /// A worktree added for a session, and the workspace in it the session
 /// opens in.

@@ -43,12 +43,10 @@ use super::{
     App,
 };
 use crate::{
-    app::{
-        daemon_client::{Daemon, Link},
-        pull_requests::LISTED_LEASE,
-    },
+    app::daemon_client::{Daemon, Link},
     session::catalog,
 };
+use rho_pull_requests::LISTED_LEASE;
 
 /// How often a pull request is shown again: the protocol's cadence, half
 /// the 60 seconds its lease lasts.

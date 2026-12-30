@@ -36,14 +36,14 @@ use crate::{
     app::{
         daemon_host::jobs::{JobId, JobListing, JobRegistry, Left, TurnEnd},
         peer_sessions::PeerTurnEnd,
-        pull_requests::{
-            checkout::{Checkout, Worktree},
-            LINKED_POLL,
-        },
         starter_report::{ReportKind, StarterReport},
         unix_ms,
     },
     session::{NewMark, Session as StoredSession, SessionMark},
+};
+use rho_pull_requests::{
+    checkout::{Checkout, Worktree},
+    LINKED_POLL,
 };
 
 impl Sessions {

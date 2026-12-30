@@ -33,10 +33,10 @@ use crate::app::{
         wire::session_to_wire,
     },
     peer_sessions::PeerEvent,
-    pull_requests::ScriptedForge,
     triggers::By,
 };
 use crate::{caller_context::CallerContext, session::SessionPersistence};
+use rho_pull_requests::ScriptedForge;
 
 /// A session loaded in its own daemon, whose turns are answered.
 pub(in super::super) async fn answered(

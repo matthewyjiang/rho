@@ -5,13 +5,11 @@ use tempfile::TempDir;
 use tokio::{sync::watch, time::timeout};
 
 use super::JobFeed;
-use crate::app::{
-    daemon_host::{
-        jobs::{JobAgent, JobId, JobRecord, JobRegistry, JobStore},
-        sessions::Sessions,
-    },
-    pull_requests::ScriptedForge,
+use crate::app::daemon_host::{
+    jobs::{JobAgent, JobId, JobRecord, JobRegistry, JobStore},
+    sessions::Sessions,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// Failure bound for each change a test waits for; the test synchronizes
 /// on the changes themselves.

@@ -14,7 +14,6 @@ use crate::{
     app::{
         boundary_sources::Reserved,
         peer_sessions::Receipt,
-        pull_requests::{News, READ_FAILURE_LIMIT},
         self_questions::{Answer, AnswerInbox, FormAnswers},
         subagent_manager::SubagentSnapshot,
     },
@@ -25,6 +24,7 @@ use crate::{
     },
 };
 use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::{News, READ_FAILURE_LIMIT};
 use rho_workflow::WorkflowOutcome;
 
 /// The cards `reserved` renders as, for the transcript.

@@ -1,5 +1,5 @@
-use super::pull_requests::{section, News, NEWS_PER_SESSION};
 use crate::notification_format::{join_budgeted_sections, MODEL_NOTIFICATION_BYTES};
+use rho_pull_requests::{section, News, NEWS_PER_SESSION};
 
 /// What a wake ends with while any watch it tells of is still on. Short,
 /// since every wake repeats it; the no-polling line stays because agents

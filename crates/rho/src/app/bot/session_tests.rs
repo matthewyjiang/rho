@@ -15,10 +15,11 @@ use super::{
     *,
 };
 use crate::{
-    app::{policy::AppPolicy, pull_requests::PullRequestInbox},
+    app::policy::AppPolicy,
     tools::{channel_shell::TOOL_NAME, sdk_registry::AppToolSet},
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::PullRequestInbox;
 
 const SESSION: &str = "session";
 

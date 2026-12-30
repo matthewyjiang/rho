@@ -27,7 +27,6 @@ use crate::{
             jobs::{JobId, JobRecord, JobRegistry, JobState, JobStore, TurnEnd, TurnRecord},
             sessions::{open::OpenedSession, t3_wake::WakeDir, LoadedSession},
         },
-        pull_requests::{PullRequests, ScriptedForge},
         session_runtime::{
             host_woken_runtime_on, unattended_runtime_on, HangUntilCancel, InsertedMessage,
             QuestionSupport, SessionEvent, TurnKeys,
@@ -37,6 +36,7 @@ use crate::{
     config::Config,
     session_environment::SessionEnvironment,
 };
+use rho_pull_requests::{PullRequests, ScriptedForge};
 
 /// A prompt of `text` alone.
 fn text_prompt(text: &str) -> Prompt {

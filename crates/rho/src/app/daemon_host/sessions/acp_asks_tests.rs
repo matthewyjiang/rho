@@ -28,10 +28,10 @@ use crate::app::{
             Sessions,
         },
     },
-    pull_requests::ScriptedForge,
     session_runtime::{ApprovalId, TurnControl},
 };
 use rho_other_agents::acp_runtime::person::{Asked, AskedCall, PersonAnswer, PersonAsk};
+use rho_pull_requests::ScriptedForge;
 
 /// Asks the host one question and returns the choice picked. It claims no
 /// shared resource, so two calls can wait on the person at once.

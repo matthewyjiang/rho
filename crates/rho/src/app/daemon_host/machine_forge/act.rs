@@ -13,9 +13,9 @@ use rho_protocol::{
 };
 
 use super::{absolute, log_call, login, within_deadline, Machine};
-use crate::app::pull_requests::provider::act::{pr, run, validate};
+use rho_pull_requests::provider::act::{pr, run, validate};
 #[cfg(doc)]
-use crate::app::pull_requests::ForgeRegistry;
+use rho_pull_requests::ForgeRegistry;
 
 /// Answers `rho/forge/act`: does the action through the forge that serves
 /// the pull request's host ([`ForgeRegistry::serving`]). Refuses what

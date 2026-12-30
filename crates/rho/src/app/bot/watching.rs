@@ -12,7 +12,7 @@ use super::{
     record::{Ask, Channel},
     service::{Bots, Refused},
 };
-use crate::app::pull_requests::{News, NewsBatch, PrId};
+use rho_pull_requests::{News, NewsBatch, PrId};
 
 /// A pull request that is watched, and for whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

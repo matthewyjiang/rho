@@ -5217,6 +5217,7 @@ dependencies = [
  "rho-other-agents",
  "rho-protocol",
  "rho-providers",
+ "rho-pull-requests",
  "rho-sdk",
  "rho-tui-pty",
  "rho-workflow",
@@ -5445,6 +5446,35 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus",
  "zstd",
+]
+
+[[package]]
+name = "rho-pull-requests"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "hex",
+ "percent-encoding",
+ "pretty_assertions",
+ "regex",
+ "rho-agent-tools",
+ "rho-daemon-records",
+ "rho-git",
+ "rho-host-process",
+ "rho-other-agents",
+ "rho-protocol",
+ "rho-sdk",
+ "rho-tui-pty",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml_edit",
+ "tracing",
+ "url",
 ]
 
 [[package]]

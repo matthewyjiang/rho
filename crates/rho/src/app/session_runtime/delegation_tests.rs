@@ -14,7 +14,6 @@ use crate::{
         background_delivery::BackgroundSources,
         mesh::addressed::{here, Addressed},
         peer_sessions::{PeerInbox, PeerTurnEnd, Receipt},
-        pull_requests::{PullRequestInbox, PullRequests, ScriptedForge},
         starter_report::{ReportKind, StarterReport},
         subagent_manager::SubagentManager,
         triggers::{test_support::triggers_in, By, RunBatch, TriggerInbox, Triggers},
@@ -25,6 +24,7 @@ use crate::{
     },
 };
 use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::{PullRequestInbox, PullRequests, ScriptedForge};
 
 #[cfg(unix)]
 const LONG_RUNNING_COMMAND: &str = "sleep 300";

@@ -14,8 +14,8 @@ use crate::app::{
         },
         wire::session_to_wire,
     },
-    pull_requests::ScriptedForge,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a client reads what fills a loaded session's context window,
 // typed (`rho/session/report`) and as the report the TUI's overlay shows

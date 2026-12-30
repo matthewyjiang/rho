@@ -14,15 +14,13 @@ use rho_sdk::SessionId;
 
 use super::{store::store_blocking, t3_wake::WakeSignal, Sessions};
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobSubject, Presence},
-            wire::session_to_wire,
-        },
-        pull_requests::WATCH_POLL,
+    app::daemon_host::{
+        jobs::{JobSubject, Presence},
+        wire::session_to_wire,
     },
     session::Session as StoredSession,
 };
+use rho_pull_requests::WATCH_POLL;
 
 impl Sessions {
     /// Drops everything the daemon keeps of session `id`, which is gone:

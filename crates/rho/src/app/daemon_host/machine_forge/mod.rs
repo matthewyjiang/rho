@@ -27,12 +27,12 @@ use rho_protocol::{
 };
 
 use super::machine::{absolute, failed, host_path, log_call, spawn_stream, Machine};
-use crate::app::pull_requests::{
+use rho_host_process::supervised_command::supervised_output;
+use rho_host_process::user_login::Origin;
+use rho_pull_requests::{
     provider::{gh_command, out_of_time, var},
     ForgeLogin,
 };
-use rho_host_process::supervised_command::supervised_output;
-use rho_host_process::user_login::Origin;
 
 mod act;
 mod artifacts;

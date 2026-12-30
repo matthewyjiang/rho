@@ -9,10 +9,8 @@ use super::super::{
     test_sessions::{load, Load},
     Sessions,
 };
-use crate::app::{
-    daemon_host::jobs::{JobRegistry, JobStore},
-    pull_requests::ScriptedForge,
-};
+use crate::app::daemon_host::jobs::{JobRegistry, JobStore};
+use rho_pull_requests::ScriptedForge;
 
 // Covers: the daemon hides the job and forgets the pull requests and queue of
 // a session it has not loaded and nothing is saved under, as after another

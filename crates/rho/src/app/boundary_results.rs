@@ -12,7 +12,6 @@ use crate::{
         lost_processes::{self, LostProcess},
         lost_subagents::{self, SubagentEnd},
         lost_work::LostBatch,
-        pull_requests::News,
         subagent_messaging::{NoticeDelivery, SubagentNotice},
     },
     display_transcript::{DisplayRow, DisplayTranscript, NotificationRow},
@@ -27,6 +26,7 @@ use rho_protocol::{
     },
     SessionId,
 };
+use rho_pull_requests::News;
 
 fn pull_request_row(news: &News) -> NotificationRow {
     let (card, subject, events) = news.notification();
