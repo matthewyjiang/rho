@@ -113,13 +113,14 @@ impl Client {
         cmd: Command,
         execution: ProcessExecution,
         max_bytes: usize,
+        image: super::image::Image,
     ) -> Result<Snapshot, String> {
         let record = self.record.clone();
         let mut client = self;
         // Cancellation of a tool call must not strand a registered Starting record.
         tokio::spawn(async move {
             let start = client.prepare(cmd.as_std(), &execution, max_bytes);
-            let initial = client.bootstrap(start).await;
+            let initial = client.bootstrap(start, image).await;
             match initial {
                 Err(error) if client.reaper.is_none() => client.finish(
                     State::FailedToStart,
@@ -200,14 +201,15 @@ impl Client {
         }
     }
 
-    async fn bootstrap(&mut self, start: Start) -> io::Result<(UnixStream, Snapshot)> {
+    async fn bootstrap(
+        &mut self,
+        start: Start,
+        image: super::image::Image,
+    ) -> io::Result<(UnixStream, Snapshot)> {
         let bytes = serde_json::to_vec(&start)?;
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
         let (mut stream, child) = UnixStream::pair()?;
-        #[cfg(target_os = "linux")]
-        let mut cmd = Command::new("/proc/self/exe");
-        #[cfg(not(target_os = "linux"))]
-        let mut cmd = Command::new(std::env::current_exe()?);
+        let mut cmd = Command::new(image.path());
         cmd.current_dir(&self.home)
             .env_clear()
             .stdin(OwnedFd::from(child.into_std()?))

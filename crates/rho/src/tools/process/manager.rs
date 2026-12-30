@@ -200,6 +200,14 @@ impl ProcessManager {
         let client;
         #[cfg(unix)]
         let binding = self.binding.lock().await;
+        #[cfg(unix)]
+        let image = if self.inner.lock().unwrap().helpers.is_some() {
+            super::helper::image::pin().inspect_err(|error| {
+                tracing::warn!(%error, "cannot pin the running Rho binary; command will not survive restart");
+            }).ok()
+        } else {
+            None
+        };
         {
             let mut inner = self.inner.lock().unwrap();
             let live = inner
@@ -217,10 +225,9 @@ impl ProcessManager {
             inner.prune_for_start()?;
             #[cfg(unix)]
             {
-                client = inner
-                    .helpers
-                    .as_ref()
-                    .map(|binding| binding.client(rec.clone(), self.exited.clone()));
+                client = inner.helpers.as_ref().zip(image).map(|(binding, image)| {
+                    (binding.client(rec.clone(), self.exited.clone()), image)
+                });
             }
             inner.records.insert(id.clone(), rec.clone());
         }
@@ -228,8 +235,10 @@ impl ProcessManager {
         #[cfg(unix)]
         {
             drop(binding);
-            if let Some(client) = client {
-                return client.launch(cmd, execution, self.limits().max_bytes).await;
+            if let Some((client, image)) = client {
+                return client
+                    .launch(cmd, execution, self.limits().max_bytes, image)
+                    .await;
             }
         }
         spawn_owned(

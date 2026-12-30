@@ -35,6 +35,9 @@ const STOP: u8 = 1;
 const ACK: u8 = 2;
 const STOP_NOW: u8 = 3;
 
+#[path = "helper_image.rs"]
+pub(crate) mod image;
+
 #[path = "helper_client.rs"]
 mod client;
 pub(crate) use client::stop_unbound;

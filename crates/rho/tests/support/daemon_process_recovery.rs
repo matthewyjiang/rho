@@ -241,3 +241,31 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
     stop(&sandbox);
     assert!(!running(pids.0[0]));
 }
+
+// Covers: the old daemon must not send a command to an installer's replacement
+// or lose the ability to start a process while the path is absent.
+// Owner: daemon process launch.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_or_replaced_daemon_starts_commands_directly() {
+    let sandbox = Sandbox::new();
+    let program = sandbox.isolated.path().join("rho");
+    fs::hard_link(env!("CARGO_BIN_EXE_rho"), &program).unwrap();
+    let (mut daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho_at(&program, MODE), &[])
+        .await;
+    fs::remove_file(&program).unwrap();
+    let (_, service) = start(
+        &sandbox,
+        &client,
+        "service",
+        "echo $$ > service; exec sleep 120",
+    )
+    .await;
+    rho_tui_pty::write_program(&program, "#!/bin/sh\nexit 1\n");
+    let (_, task) = start(&sandbox, &client, "task", "echo $$ > task; exec sleep 120").await;
+    drop(client);
+    stop(&sandbox);
+    assert!(daemon.wait().unwrap().success());
+    assert!(!running(service.0[0]) && !running(task.0[0]));
+}
