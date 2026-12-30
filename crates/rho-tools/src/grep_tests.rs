@@ -15,6 +15,50 @@ fn call_grep(dir: &TempDir, args: serde_json::Value) -> Result<String, ToolError
         .map(|output| output.text().to_owned())
 }
 
+// Covers: Windows PowerShell redirection must produce searchable text.
+// Owner: PowerShell to grep boundary
+#[cfg(windows)]
+#[test]
+fn grep_finds_powershell_redirection() {
+    let dir = TempDir::new().unwrap();
+    let output = std::process::Command::new("powershell.exe")
+        .current_dir(dir.path())
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(crate::powershell::wrapped_command(
+            "'needle' > a.txt; 'second' >> a.txt; \
+             'needle' | Out-File old.txt -Encoding Unicode; 'second' >> old.txt",
+        ))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let results = [".", "a.txt", "old.txt"]
+        .map(|path| call_grep(&dir, json!({"pattern": "^(needle|second)", "path": path})).unwrap());
+    for result in &results {
+        assert!(
+            result.contains("1 | needle") && result.contains("2 | second"),
+            "{results:?}, bytes: {:?}",
+            std::fs::read(dir.path().join("a.txt")).unwrap()
+        );
+    }
+}
+
+// Covers: a byte order mark is not part of the first line.
+// Owner: grep file decoding
+#[test]
+fn anchored_search_handles_byte_order_marks() {
+    let dir = TempDir::new().unwrap();
+    let text = "\u{feff}needle 🦀\r\n";
+    for bytes in [
+        text.as_bytes().to_vec(),
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+    ] {
+        std::fs::write(dir.path().join("a.txt"), bytes).unwrap();
+        let result = call_grep(&dir, json!({"pattern": "^needle 🦀$"})).unwrap();
+        assert!(result.contains("1 | needle 🦀"), "{result}");
+    }
+}
+
 fn write(dir: &TempDir, relative: &str, content: &str) {
     let path = dir.path().join(relative);
     if let Some(parent) = path.parent() {
@@ -223,10 +267,17 @@ fn early_exit_modes_skip_binary_and_gitignore() {
     write(&dir, "visible.txt", "needle\n");
     std::fs::write(dir.path().join("bin.dat"), b"needle\0x\n").unwrap();
 
+    let binary: Vec<_> = "\u{feff}needle\0x\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(dir.path().join("wide.dat"), binary).unwrap();
+
     for mode in ["files_with_matches", "count"] {
         let content = call_grep(&dir, json!({"pattern": "needle", "output_mode": mode})).unwrap();
         assert!(content.contains("visible.txt"), "{mode}: {content}");
         assert!(!content.contains("secret.txt"), "{mode}: {content}");
+        assert!(!content.contains("wide.dat"), "{mode}: {content}");
         assert!(!content.contains("bin.dat"), "{mode}: {content}");
     }
 }

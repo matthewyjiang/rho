@@ -576,6 +576,7 @@ fn restore_applies_safe_actions_and_audits_conflicts() -> anyhow::Result<()> {
     let checkpoint = store.finalize(open, Revision::from_u64(1), CheckpointOutcome::Completed)?;
 
     fs::write(&conflicted, b"external-change")?;
+    let _reader = fs::File::open(&modified)?;
     let current = store.observe_current(&checkpoint);
     let audit = store.restore(
         &one(&checkpoint),
@@ -585,7 +586,7 @@ fn restore_applies_safe_actions_and_audits_conflicts() -> anyhow::Result<()> {
     );
 
     assert_eq!(fs::read(&created_before_turn)?, b"original");
-    assert_eq!(fs::read(&modified)?, [0, 0xff, 0x80]);
+    assert_eq!(fs::read(&modified)?, [0, 0xff, 0x80], "{:?}", audit.entries);
     assert!(!deleted_before_turn.exists());
     assert_eq!(fs::read(&conflicted)?, b"external-change");
     assert_eq!(
