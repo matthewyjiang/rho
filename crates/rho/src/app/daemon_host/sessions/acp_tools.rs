@@ -262,13 +262,19 @@ impl ToolsSetup<'_> {
                 subagent_pool.clone(),
             ))
             .workflow(workflow_tool_service(
+                crate::tools::sessions::bundle,
                 cwd.clone(),
                 Some(config_path),
                 tracker,
                 subagent_pool,
                 environment.clone(),
             ));
-        let mut set = AppToolSet::new(&config, diagnostics, options);
+        let mut set = AppToolSet::new(
+            crate::tools::sessions::bundle,
+            &config,
+            diagnostics,
+            options,
+        );
         if let Some(report) = &report {
             set.add_bundle(report_to_starter_bundle(report.clone()));
             // It asks without waiting: nothing below the top of a tree

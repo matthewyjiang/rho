@@ -229,6 +229,7 @@ async fn a_person_takes_over_whatever_tools_the_agent_has() {
         let config = Config::with_test_model();
         let with = |capabilities: &[ToolCapability]| {
             AppToolSet::new(
+                crate::tools::sessions::bundle,
                 &config,
                 RuntimeDiagnostics::new(&config),
                 ToolSetOptions::new(AgentCapabilities::new(

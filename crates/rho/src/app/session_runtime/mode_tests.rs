@@ -53,6 +53,7 @@ async fn advisor_rebuild_keeps_the_session_mode_approvals() {
     };
     let mut runtime = idle_runtime(home.path(), &opening).await;
     runtime.built.tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &opening,
         runtime.built.diagnostics.clone(),
         ToolSetOptions::new(AgentCapabilities::new(

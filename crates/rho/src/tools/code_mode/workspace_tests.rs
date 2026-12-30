@@ -21,6 +21,7 @@ async fn scripts_branch_on_workspace_and_process_results() {
         ..Config::default()
     };
     let tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),

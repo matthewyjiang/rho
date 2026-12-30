@@ -21,6 +21,7 @@ use crate::app::{
 async fn publication_during_final_snapshot_stays_ordered_for_idle_delivery() {
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

@@ -165,6 +165,7 @@ impl SessionRuntime {
             run,
             recovery,
             runtime::BackgroundRun {
+                live_tools: self.build.host.live_tools,
                 cwd: self.storage.cwd().to_path_buf(),
                 config_path: Some(self.build.launch.config_path.clone()),
                 pool: self.build.host.subagent_pool.clone(),

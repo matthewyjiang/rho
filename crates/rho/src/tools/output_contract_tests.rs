@@ -31,6 +31,7 @@ async fn delegated_agent_list_omits_combined_data_over_configured_budget() {
             ..Config::default()
         },
         DelegationBundleOptions {
+            live_tools: crate::tools::sessions::bundle,
             cwd: dir.path().to_path_buf(),
             tools: DelegationToolSelection::Manage,
             config_path: dir.path().join("config.toml"),

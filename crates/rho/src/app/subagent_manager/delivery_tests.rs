@@ -6,6 +6,7 @@ use rho_other_agents::subagent::{RunState, RunStatus};
 /// A manager whose run `abc123` of session `session` ended.
 fn with_ended_run(root: &std::path::Path) -> SubagentManager {
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.join("config.toml"),
         root.to_path_buf(),

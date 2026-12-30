@@ -191,6 +191,7 @@ async fn a_finished_call_links_what_it_started() {
         .unwrap()
         .process_id;
     let subagents = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

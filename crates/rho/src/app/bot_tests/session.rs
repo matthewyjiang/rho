@@ -49,7 +49,12 @@ fn channel_tools(session: &ChannelSession, pull_requests: Option<&PullRequestInb
         ..Default::default()
     };
     let mut tools = AppToolSet::disabled();
-    tools.add_channel_tools(session, pull_requests, &config);
+    tools.add_channel_tools(
+        crate::tools::sessions::bundle,
+        session,
+        pull_requests,
+        &config,
+    );
     tools.bind_session_search(SESSION);
     tools
 }

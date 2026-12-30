@@ -106,6 +106,7 @@ enum FirstTurn {
 
 /// One child run on the Rho runtime, after binding and permit acquisition.
 pub(crate) struct ChildRun {
+    pub(crate) live_tools: crate::tools::sdk_registry::LiveTools,
     /// A Rho agent, whose binding carries the config the child settles,
     /// all but its MCP servers: the child connects those the file at
     /// `config_path` names as it starts.
@@ -145,6 +146,7 @@ pub(crate) struct ChildRun {
 /// the run could not be reported or failed; a stop ends it as stopped.
 pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
     let ChildRun {
+        live_tools,
         bound,
         config_path,
         cwd,
@@ -258,7 +260,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
             // The child takes its slot again before a request it makes
             // after giving it back for a question.
             model_requests: Some(slot),
-            ..HostCapabilities::unattended(approvals)
+            ..HostCapabilities::unattended(live_tools, approvals)
         },
         run: RunShape {
             role,

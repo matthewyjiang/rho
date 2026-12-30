@@ -67,6 +67,7 @@ async fn model_prompt_switch_rebinds_advisor_with_live_history() {
     let advisor = AdvisorSessionStore::new();
     advisor.bind_session(session.clone());
     let tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         diagnostics.clone(),
         ToolSetOptions::new(AgentCapabilities::new(

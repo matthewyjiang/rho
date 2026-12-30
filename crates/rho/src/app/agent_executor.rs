@@ -34,6 +34,7 @@ use frozen::{apply_frozen, frozen_cli_launch, FrozenCliLaunch};
 
 #[derive(Clone)]
 pub(crate) struct AgentExecutor {
+    live_tools: crate::tools::sdk_registry::LiveTools,
     config: Arc<std::sync::RwLock<Config>>,
     config_path: PathBuf,
     cwd: PathBuf,
@@ -335,6 +336,7 @@ impl AgentExecutor {
     /// An executor whose runs take capacity from `concurrency`: a pool of
     /// their own, or one their host shares (see `subagent_pool`).
     pub(crate) fn new(
+        live_tools: crate::tools::sdk_registry::LiveTools,
         config: Config,
         config_path: PathBuf,
         cwd: PathBuf,
@@ -343,6 +345,7 @@ impl AgentExecutor {
         notices: SubagentNoticeBridge,
     ) -> Self {
         Self {
+            live_tools,
             config: Arc::new(std::sync::RwLock::new(config)),
             config_path,
             cwd,
@@ -666,6 +669,7 @@ impl AgentExecutor {
         let notices = self.notices.clone();
         let persisted_output = output_file.clone();
         let approvals = self.approvals.clone();
+        let live_tools = self.live_tools;
         let task_steering_slot = steering_slot.clone();
         let task_concurrency = self.concurrency.clone();
         let task_queue = queue.clone();
@@ -796,6 +800,7 @@ impl AgentExecutor {
                         }) as Arc<dyn NoticePoster>
                     });
                     let ran = headless_host::run_child(ChildRun {
+                        live_tools,
                         bound,
                         config_path,
                         cwd,

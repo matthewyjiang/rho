@@ -32,6 +32,7 @@ use rho_other_agents::{
 async fn a_finished_served_agent_call_links_its_subagent() {
     let root = tempfile::tempdir().unwrap();
     let subagents = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

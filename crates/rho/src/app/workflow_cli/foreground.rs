@@ -44,6 +44,7 @@ pub(crate) async fn execute_run(
     // this process's environment (#1659).
     let environment = SessionEnvironment::of_terminal(&config);
     let runtime = WorkflowRuntime::build(
+        crate::tools::sessions::bundle,
         &run,
         &std::env::current_dir()?,
         config_path,

@@ -106,17 +106,15 @@ struct TriggerTool {
     max_output_bytes: usize,
 }
 
-/// The tool over one session's inbox, for an agent with `capabilities`, if
-/// it has it.
+/// The tool over one session's inbox, for an agent with `capabilities`.
 pub(super) fn bundle(
     inbox: &TriggerInbox,
     capabilities: &AgentCapabilities,
     environment: &SessionEnvironment,
     config: &Config,
-) -> Option<StaticToolBundle> {
+) -> StaticToolBundle {
     let has = |capability| capabilities.contains(&capability);
-    has(ToolCapability::Triggers).then(|| {
-        StaticToolBundle::script_only(
+    StaticToolBundle::script_only(
             vec![Arc::new(TriggerTool {
                 inbox: inbox.clone(),
                 may_check: [
@@ -133,7 +131,6 @@ pub(super) fn bundle(
             })],
             "`trigger`: run a prompt on a schedule, or when what a command prints changes, such as when CI fails",
         )
-    })
 }
 
 fn invalid(message: impl Into<String>) -> ToolError {

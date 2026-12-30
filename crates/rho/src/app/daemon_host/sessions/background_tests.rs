@@ -89,6 +89,7 @@ async fn a_subagent_nobody_stopped_is_recorded_lost() {
     let home = TempDir::new().unwrap();
     let session = SessionId::new();
     let subagents = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         home.path().join("config.toml"),
         home.path().to_path_buf(),

@@ -14,6 +14,7 @@ use super::{
 
 fn service() -> AppWorkflowToolService {
     AppWorkflowToolService {
+        live_tools: crate::tools::sessions::bundle,
         cwd: "/workspace".into(),
         config_path: None,
         tracker: crate::tools::workflow_tracker::WorkflowRunTracker::new(),
@@ -301,6 +302,7 @@ fn preparation_keeps_exact_durable_and_process_facts() {
 #[test]
 fn workspace_config_declares_primary_workspace_scope() {
     let capabilities = AppWorkflowToolService {
+        live_tools: crate::tools::sessions::bundle,
         cwd: "/workspace".into(),
         config_path: Some("rho.toml".into()),
         tracker: crate::tools::workflow_tracker::WorkflowRunTracker::new(),

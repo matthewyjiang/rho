@@ -59,6 +59,7 @@ fn auto_workflow_requires_configured_permission_classifier_model() {
 
     let workspace = tempfile::tempdir().unwrap();
     let error = match WorkflowRuntime::build(
+        crate::tools::sessions::bundle,
         &run,
         workspace.path(),
         Some(config.configured_path().unwrap()),

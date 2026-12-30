@@ -4,7 +4,7 @@
 use super::{
     super::{
         channel_reads, channel_shell, code_mode::ContextExposure, message_channel, pull_request,
-        read_pull_request, sessions, web,
+        read_pull_request, web,
     },
     AppToolSet,
 };
@@ -18,6 +18,7 @@ impl AppToolSet {
     /// no others: what they reach is `channel`'s to say.
     pub(crate) fn add_channel_tools(
         &mut self,
+        live_tools: super::LiveTools,
         channel: &ChannelSession,
         pull_requests: Option<&PullRequestInbox>,
         config: &Config,
@@ -38,12 +39,12 @@ impl AppToolSet {
                 max_output_bytes,
             ));
         }
-        self.add_bundle(sessions::own_bundle(
-            channel.clone(),
-            self.session_search.clone(),
+        self.add_bundle(live_tools(super::LiveTool::Channel {
+            channel,
+            binding: self.session_search.clone(),
             recall,
             max_output_bytes,
-        ));
+        }));
         self.add_bundle(message_channel::bundle(channel.clone()));
         self.add_bundle(channel_shell::bundle(channel.clone(), max_output_bytes));
         for bundle in web::sdk_bundles(

@@ -45,7 +45,12 @@ pub async fn work_request(
     let channel = bots.channel_session(CHANNEL, &session);
     channel.turn_began(rho_bot::Asker::At(ask.clone()));
     let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
-    tools.add_channel_tools(&channel, /*pull_requests*/ None, &Default::default());
+    tools.add_channel_tools(
+        crate::tools::sessions::bundle,
+        &channel,
+        /*pull_requests*/ None,
+        &Default::default(),
+    );
     let call = ToolCall::new("proposal".into(), "start_work".into(), arguments);
     let reply = |block| ScriptedTurn::completed(ModelResponse::Assistant(vec![block]));
     let provider = ScriptedProvider::new(

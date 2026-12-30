@@ -68,6 +68,7 @@ pub(crate) struct SessionLaunch {
 /// approvals, and what it serves its tools.
 #[derive(Clone)]
 pub(crate) struct HostCapabilities {
+    pub(crate) live_tools: crate::tools::sdk_registry::LiveTools,
     /// Whether the host can put questions to a person.
     pub(crate) questions: QuestionSupport,
     /// Whether the host can ask a person for a secret and give it to the
@@ -157,8 +158,12 @@ impl HostCapabilities {
     /// A host nobody watches live (`rho run`, Rho subagents, workflow
     /// nodes): it asks nobody, the session decides its approvals with
     /// `approvals`, and its children run in this process on its own pool.
-    pub(crate) fn unattended(approvals: UnattendedApprovals) -> Self {
+    pub(crate) fn unattended(
+        live_tools: crate::tools::sdk_registry::LiveTools,
+        approvals: UnattendedApprovals,
+    ) -> Self {
         Self {
+            live_tools,
             questions: QuestionSupport::Unavailable,
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             surfaces: None,
@@ -437,6 +442,7 @@ pub(super) async fn build_session(
         workspace_root,
         session_writes,
     } = assemble_session(SessionAssemblyOptions {
+        live_tools: build.host.live_tools,
         model_settles,
         config,
         config_path: build.launch.config_path.clone(),
@@ -487,7 +493,12 @@ pub(super) async fn build_session(
         extend_tools: |mut tools: AppToolSet| {
             match &build.host.bot {
                 Some(BotSession::Channel(channel)) => {
-                    tools.add_channel_tools(channel, build.host.pull_requests.as_ref(), config);
+                    tools.add_channel_tools(
+                        build.host.live_tools,
+                        channel,
+                        build.host.pull_requests.as_ref(),
+                        config,
+                    );
                     return tools;
                 }
                 Some(BotSession::Chat(chat)) => {

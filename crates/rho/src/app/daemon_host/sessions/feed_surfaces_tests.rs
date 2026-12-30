@@ -71,6 +71,7 @@ impl Branch {
         let host = SurfaceHost::default();
         let config = Config::default();
         let tool_set = AppToolSet::new(
+            crate::tools::sessions::bundle,
             &config,
             RuntimeDiagnostics::new(&config),
             ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Ui].into()))

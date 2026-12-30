@@ -614,6 +614,7 @@ impl DelegationToolSelection {
 }
 
 pub(super) struct DelegationBundleOptions {
+    pub live_tools: crate::tools::sdk_registry::LiveTools,
     pub cwd: PathBuf,
     pub tools: DelegationToolSelection,
     pub config_path: PathBuf,
@@ -661,6 +662,7 @@ pub(super) fn sdk_bundle(
     mutation_observer: Arc<dyn rho_tools::WorkspaceMutationObserver>,
 ) -> SdkDelegationBundle {
     let manager = SubagentManager::new(
+        options.live_tools,
         config.clone(),
         options.config_path,
         options.cwd.clone(),

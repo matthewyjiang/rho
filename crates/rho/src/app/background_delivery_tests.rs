@@ -19,6 +19,7 @@ const SESSION_ID: &str = "delivery-fixture";
 
 fn manager(root: &std::path::Path) -> SubagentManager {
     SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.join("config.toml"),
         root.to_path_buf(),

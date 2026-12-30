@@ -103,6 +103,7 @@ async fn workflow_hook_envelopes_in_queue_order() {
             test_support::test_workflow(),
         );
         let mut runtime = WorkflowRuntime::build(
+            crate::tools::sessions::bundle,
             &run,
             workspace.path(),
             Some(settings.configured_path().unwrap()),

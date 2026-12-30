@@ -102,6 +102,7 @@ fn a_subagent_results_card_is_as_urgent_as_its_ending() {
         .collect();
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

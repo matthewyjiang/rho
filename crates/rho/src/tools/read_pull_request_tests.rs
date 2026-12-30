@@ -31,7 +31,12 @@ async fn a_users_session_reads_any_pull_request_from_a_script() {
     let tools_with = |capabilities| {
         let inbox = service.inbox(&rho_sdk::SessionId::new(), &workspace);
         let options = ToolSetOptions::new(capabilities).pull_requests(Some(inbox));
-        AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+        AppToolSet::new(
+            crate::tools::sessions::bundle,
+            &config,
+            RuntimeDiagnostics::new(&config),
+            options,
+        )
     };
 
     let limited = AgentCapabilities::new([ToolCapability::ReadFile].into_iter().collect());

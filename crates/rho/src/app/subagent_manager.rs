@@ -282,6 +282,7 @@ impl SubagentManager {
     /// A manager whose runs take capacity from `pool`, and report to its
     /// observer when it has one.
     pub(crate) fn new(
+        live_tools: crate::tools::sdk_registry::LiveTools,
         config: crate::config::Config,
         config_path: PathBuf,
         cwd: PathBuf,
@@ -291,6 +292,7 @@ impl SubagentManager {
         Self {
             inner: Arc::new(Mutex::new(HashMap::new())),
             executor: AgentExecutor::new(
+                live_tools,
                 config,
                 config_path,
                 cwd,

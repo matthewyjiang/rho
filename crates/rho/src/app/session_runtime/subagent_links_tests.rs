@@ -14,6 +14,7 @@ use crate::session::tree::SubagentLink;
 fn a_save_links_each_agent_result_to_the_run_its_call_started() {
     let root = tempfile::tempdir().unwrap();
     let subagents = crate::app::subagent_manager::SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

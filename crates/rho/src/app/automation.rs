@@ -310,7 +310,10 @@ async fn run_session(
         },
         host: HostCapabilities {
             environment,
-            ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+            ..HostCapabilities::unattended(
+                crate::tools::sessions::bundle,
+                UnattendedApprovals::Alone,
+            )
         },
         run: RunShape {
             role: SessionRole::Run,

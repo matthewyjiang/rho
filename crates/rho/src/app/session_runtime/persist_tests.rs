@@ -423,7 +423,12 @@ async fn a_fork_first_saved_by_a_child_edit_keeps_what_its_parent_saw() {
                 .map(|name| ToolCapability::parse(name.to_owned()))
                 .into(),
         ));
-        AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+        AppToolSet::new(
+            crate::tools::sessions::bundle,
+            &config,
+            RuntimeDiagnostics::new(&config),
+            options,
+        )
     };
     let call = async |tools: &AppToolSet, name: &str, arguments| {
         let policy = ScopedWorkspacePolicy::new()

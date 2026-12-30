@@ -115,6 +115,7 @@ impl Fixture {
         );
         let processes = ProcessManager::new(ProcessLimits::default());
         let subagents = SubagentManager::new(
+            crate::tools::sessions::bundle,
             crate::config::Config::default(),
             home.path().join("config.toml"),
             home.path().to_path_buf(),

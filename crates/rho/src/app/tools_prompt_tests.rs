@@ -85,6 +85,7 @@ impl Fixture {
         cwd: &'a std::path::Path,
     ) -> ToolsAndPromptOptions<'a> {
         ToolsAndPromptOptions {
+            live_tools: crate::tools::sessions::bundle,
             model_settles: ModelSettles::AtOpen,
             config,
             config_path: cwd.join("config.toml"),
@@ -125,6 +126,7 @@ async fn assemble_awaiting_catalog(
 ) -> (bool, String) {
     let fixture = Fixture::new(config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        live_tools: crate::tools::sessions::bundle,
         await_catalog_names,
         ..fixture.options(config, cwd)
     })
@@ -181,6 +183,7 @@ async fn a_session_without_tools_is_told_of_none() {
     let config = Config::with_test_model();
     let fixture = Fixture::new(&config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        live_tools: crate::tools::sessions::bundle,
         no_tools: true,
         session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Available,
         ..fixture.options(&config, cwd.path())
@@ -299,6 +302,7 @@ async fn deferred_mcp_connect_returns_pending_inventory_without_waiting() {
     let assembled = tokio::time::timeout(
         TEST_BUDGET,
         assemble_tools_and_prompt(ToolsAndPromptOptions {
+            live_tools: crate::tools::sessions::bundle,
             defer_tool_sources: true,
             ..fixture.options(&config, cwd.path())
         }),
@@ -343,6 +347,7 @@ auth = { type = "bearer", token_env = "TOKEN" }"#,
     };
     let fixture = Fixture::new(&config);
     let assembled = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        live_tools: crate::tools::sessions::bundle,
         defer_tool_sources: true,
         ..fixture.options(&config, cwd.path())
     })

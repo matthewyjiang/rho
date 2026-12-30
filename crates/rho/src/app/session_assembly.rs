@@ -44,6 +44,7 @@ use crate::{
 /// Everything a caller must supply to assemble a session, including the three
 /// policy hooks that differ between callers.
 pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
+    pub live_tools: crate::tools::sdk_registry::LiveTools,
     pub model_settles: ModelSettles,
     pub config: &'a Config,
     pub config_path: PathBuf,
@@ -230,6 +231,7 @@ where
     Options: FnOnce(Arc<dyn ModelProvider>) -> anyhow::Result<SessionOptions>,
 {
     let SessionAssemblyOptions {
+        live_tools,
         config,
         config_path,
         cwd,
@@ -335,6 +337,7 @@ where
         prompt_template,
         pending_tool_sources,
     } = assemble_tools_and_prompt(ToolsAndPromptOptions {
+        live_tools,
         model_settles,
         config,
         config_path,

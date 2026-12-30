@@ -762,6 +762,7 @@ async fn open_runtime(
             host_prompt,
         },
         host: HostCapabilities {
+            live_tools: crate::tools::sessions::bundle,
             session_secret_asks,
             questions,
             surfaces,

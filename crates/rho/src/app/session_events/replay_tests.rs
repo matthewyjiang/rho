@@ -963,6 +963,7 @@ fn replayed_messages_split_where_live_ones_do() {
 fn replayed_calls_take_their_kind_from_the_session_tools() {
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(AgentCapabilities::new(
@@ -1009,6 +1010,7 @@ fn replayed_calls_take_their_kind_from_the_session_tools() {
 fn sessions_calls_are_titled_by_action_and_target() {
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Sessions].into())),
@@ -1060,6 +1062,7 @@ fn sessions_calls_are_titled_by_action_and_target() {
 fn process_call_titles_name_what_they_run() {
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Process].into())),

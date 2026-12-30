@@ -9,6 +9,7 @@ use crate::app::subagent_host_input::SubagentHostInputBridge;
 async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
     let root = tempfile::tempdir().unwrap();
     let executor = AgentExecutor::new(
+        crate::tools::sessions::bundle,
         Config::with_model("openai-codex", "gpt-parent", "codex"),
         root.path().join("config.toml"),
         root.path().to_owned(),
@@ -78,6 +79,7 @@ async fn follow_up_waits_for_previous_writers_even_across_cancellation() {
 #[test]
 fn parent_selection_updates_are_shared_with_executor_clones() {
     let executor = AgentExecutor::new(
+        crate::tools::sessions::bundle,
         Config::default(),
         PathBuf::new(),
         PathBuf::new(),
@@ -152,6 +154,7 @@ fn a_parent_that_stays_on_its_auth_keeps_who_chose_it() {
             ..Config::default()
         };
         let executor = AgentExecutor::new(
+            crate::tools::sessions::bundle,
             config,
             PathBuf::new(),
             PathBuf::new(),
@@ -183,6 +186,7 @@ fn update_selection_does_not_alter_bound_claude_runtime() {
     use rho_other_agents::prompt_policy::PromptPolicy;
 
     let executor = AgentExecutor::new(
+        crate::tools::sessions::bundle,
         Config {
             permission_mode: rho_other_agents::permission::PermissionMode::Plan,
             ..Config::with_model("openai-codex", "gpt-parent-before", "codex")

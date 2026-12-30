@@ -60,6 +60,7 @@ impl Fixture {
         }
         let config = Config::default();
         let tools = AppToolSet::new(
+            crate::tools::sessions::bundle,
             &config,
             RuntimeDiagnostics::new(&config),
             ToolSetOptions::new(AgentCapabilities::new(
@@ -73,6 +74,7 @@ impl Fixture {
             ))
             .workflow(
                 crate::app::session_workflows::tool_service::workflow_tool_service(
+                    crate::tools::sessions::bundle,
                     workspace.path().to_path_buf(),
                     /*config_path*/ None,
                     crate::tools::workflow_tracker::WorkflowRunTracker::new(),

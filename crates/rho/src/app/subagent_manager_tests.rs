@@ -10,6 +10,7 @@ use crate::session::tree::SubagentLink;
 fn terminal_observation_reconciles_notices_and_cannot_be_undone_by_restore() {
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),
@@ -61,6 +62,7 @@ fn terminal_observation_reconciles_notices_and_cannot_be_undone_by_restore() {
 fn task_identity_prefers_nonblank_generated_titles() {
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),
@@ -115,6 +117,7 @@ fn task_identity_prefers_nonblank_generated_titles() {
 fn a_call_names_its_run_only_when_it_started_one() {
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),
@@ -166,6 +169,7 @@ fn a_call_names_its_run_only_when_it_started_one() {
 fn a_call_keeps_the_title_its_run_showed_when_it_finished() {
     let root = tempfile::tempdir().unwrap();
     let manager = SubagentManager::new(
+        crate::tools::sessions::bundle,
         crate::config::Config::default(),
         root.path().join("config.toml"),
         root.path().to_path_buf(),

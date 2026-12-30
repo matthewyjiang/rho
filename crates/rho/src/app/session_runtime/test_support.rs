@@ -169,7 +169,7 @@ pub(in crate::app) async fn unattended_runtime_on(
         lost_work: None,
         browser: None,
         questions,
-        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        ..HostCapabilities::unattended(crate::tools::sessions::bundle, UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, |_| None).await
 }
@@ -190,7 +190,7 @@ pub(in crate::app) async fn host_woken_runtime_on(
         lost_work: None,
         browser: None,
         children: ChildAgents::HostThreads,
-        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        ..HostCapabilities::unattended(crate::tools::sessions::bundle, UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, |_| None).await
 }
@@ -217,7 +217,7 @@ pub(in crate::app) async fn idle_woken_runtime_on(
         starter_report: None,
         idle_turns: super::IdleTurns::Host,
         cache_warming: super::CacheWarming::Followed(Default::default()),
-        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        ..HostCapabilities::unattended(crate::tools::sessions::bundle, UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, pull_requests).await
 }
@@ -243,7 +243,7 @@ pub(in crate::app) async fn reporting_runtime_on(
             Addressed::Here(rho_sdk::SessionId::new()),
         )),
         idle_turns: super::IdleTurns::Host,
-        ..HostCapabilities::unattended(UnattendedApprovals::Alone)
+        ..HostCapabilities::unattended(crate::tools::sessions::bundle, UnattendedApprovals::Alone)
     };
     saved_runtime_on(root, config, host, runtime, provider, |_| None).await
 }
@@ -283,7 +283,8 @@ pub(in crate::app) async fn unsaved_unattended_runtime_on(
     let id = rho_sdk::SessionId::new();
     let built = built_with(config, id.clone(), runtime, provider).await;
     let mut build = test_build(config, root);
-    build.host = HostCapabilities::unattended(UnattendedApprovals::Alone);
+    build.host =
+        HostCapabilities::unattended(crate::tools::sessions::bundle, UnattendedApprovals::Alone);
     let (file_root, id) = (root.to_path_buf(), id.to_string());
     let storage = SessionStorage::unsaved(
         root.to_path_buf(),
@@ -318,6 +319,7 @@ pub(in crate::app) fn test_build(config: &Config, workspace_root: &Path) -> Sess
             session_secret_asks: crate::tools::request_secret::SessionSecretAsks::Unavailable,
             children: ChildAgents::InProcess,
             idle_turns: super::IdleTurns::Never,
+            live_tools: crate::tools::sessions::bundle,
             subagent_pool: crate::app::subagent_pool::SubagentPool::Own,
             environment: Default::default(),
             mcp_authorization: McpAuthorizationMode::NonInteractive,

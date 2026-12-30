@@ -77,6 +77,7 @@ pub(super) async fn assemble(session: ReadOnlySession<'_>) -> anyhow::Result<Bui
     config.permission_mode = PermissionMode::Plan;
     let diagnostics = RuntimeDiagnostics::new(&config);
     let assembled = assemble_session(SessionAssemblyOptions {
+        live_tools: crate::tools::sessions::bundle,
         model_settles: ModelSettles::AtOpen,
         config: &config,
         config_path,

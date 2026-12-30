@@ -140,6 +140,7 @@ async fn session(root: &Path, provider: &ScriptedProvider, shape: Shape) -> Sess
     let provider: Arc<dyn ModelProvider> = Arc::new(provider.clone());
     let diagnostics = RuntimeDiagnostics::new(&config);
     let tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         diagnostics.clone(),
         ToolSetOptions::new(AgentCapabilities::new([ToolCapability::Advisor].into()))

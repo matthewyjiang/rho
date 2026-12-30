@@ -137,6 +137,7 @@ impl Fixture {
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let manager = SubagentManager::new(
+            crate::tools::sessions::bundle,
             crate::config::Config::default(),
             root.path().join("config.toml"),
             root.path().to_path_buf(),

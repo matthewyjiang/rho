@@ -154,13 +154,19 @@ fn served_set(root: &std::path::Path, idle: IdleDelivery) -> AppToolSet {
             SubagentPool::Own,
         ))
         .workflow(workflow_tool_service(
+            crate::tools::sessions::bundle,
             root.to_owned(),
             Some(root.join("config.toml")),
             tracker,
             SubagentPool::Own,
             Default::default(),
         ));
-    AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
+    AppToolSet::new(
+        crate::tools::sessions::bundle,
+        &config,
+        RuntimeDiagnostics::new(&config),
+        options,
+    )
 }
 
 // Covers: every tool rho serves an agent, as listed to it, fits the

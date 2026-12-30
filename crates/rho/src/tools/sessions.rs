@@ -28,7 +28,7 @@ mod control;
 mod linked;
 mod reply;
 
-use super::sdk_registry::SessionBinding;
+use super::sdk_registry::{LiveTool, SessionBinding, StaticToolBundle};
 use control::OpenWork;
 
 use super::session_call::{answer, schema, Route};
@@ -73,50 +73,52 @@ impl Action {
     }
 }
 
-/// The tool for a session that may read only its own conversation and its bot's
-/// Rho chat, and see and stop the work it had started for `channel`.
-pub(super) fn own_bundle(
-    channel: ChannelSession,
-    binding: SessionBinding,
-    recall: RecallStore,
-    max_output_bytes: usize,
-) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
-        reach: Reach::Own(channel),
-        binding,
-        recall: Some(recall),
-        max_output_bytes,
-        environment: SessionEnvironment::default(),
-        agent_concurrency: None,
-        max_session_depth: 0,
-        root: root(),
-    })])
+pub(crate) fn bundle(tool: LiveTool<'_>) -> StaticToolBundle {
+    let sessions = match tool {
+        LiveTool::Sessions {
+            binding,
+            recall,
+            environment,
+            config,
+        } => Sessions {
+            reach: Reach::All,
+            binding,
+            recall,
+            environment: environment.clone(),
+            max_output_bytes: config.max_output_bytes,
+            agent_concurrency: config.agent_concurrency,
+            max_session_depth: config.max_session_depth,
+            root: root(),
+        },
+        LiveTool::Channel {
+            binding,
+            channel,
+            recall,
+            max_output_bytes,
+        } => Sessions {
+            reach: Reach::Own(channel.clone()),
+            binding,
+            recall: Some(recall),
+            max_output_bytes,
+            environment: SessionEnvironment::default(),
+            agent_concurrency: None,
+            max_session_depth: 0,
+            root: root(),
+        },
+        LiveTool::Trigger {
+            inbox,
+            capabilities,
+            environment,
+            config,
+        } => return super::trigger::bundle(inbox, capabilities, environment, config),
+    };
+    StaticToolBundle::new(vec![Arc::new(sessions)])
 }
 
 fn root() -> Result<std::path::PathBuf, String> {
     rho_other_agents::paths::rho_dir()
         .map(|path| path.join("sessions"))
         .map_err(|error| error.to_string())
-}
-
-pub(super) fn sdk_bundle(
-    binding: SessionBinding,
-    recall: Option<RecallStore>,
-    max_output_bytes: usize,
-    environment: SessionEnvironment,
-    agent_concurrency: Option<NonZeroUsize>,
-    max_session_depth: u32,
-) -> super::sdk_registry::StaticToolBundle {
-    super::sdk_registry::StaticToolBundle::new(vec![Arc::new(Sessions {
-        reach: Reach::All,
-        binding,
-        recall,
-        max_output_bytes,
-        environment,
-        agent_concurrency,
-        max_session_depth,
-        root: root(),
-    })])
 }
 
 /// Which sessions the tool reaches.

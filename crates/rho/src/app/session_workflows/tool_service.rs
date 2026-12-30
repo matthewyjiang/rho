@@ -41,6 +41,7 @@ mod capabilities;
 /// the session's subagent `pool` and whose runs take the session's
 /// `environment` as it is when they start or resume.
 pub(in crate::app) fn workflow_tool_service(
+    live_tools: crate::tools::sdk_registry::LiveTools,
     cwd: PathBuf,
     config_path: Option<PathBuf>,
     tracker: WorkflowRunTracker,
@@ -48,6 +49,7 @@ pub(in crate::app) fn workflow_tool_service(
     environment: SessionEnvironment,
 ) -> Arc<dyn WorkflowToolService> {
     Arc::new(AppWorkflowToolService {
+        live_tools,
         cwd,
         config_path,
         tracker,
@@ -57,6 +59,7 @@ pub(in crate::app) fn workflow_tool_service(
 }
 
 struct AppWorkflowToolService {
+    live_tools: crate::tools::sdk_registry::LiveTools,
     cwd: PathBuf,
     config_path: Option<PathBuf>,
     tracker: WorkflowRunTracker,
@@ -426,6 +429,7 @@ impl AppWorkflowToolService {
             run,
             recovery,
             runtime::BackgroundRun {
+                live_tools: self.live_tools,
                 cwd: self.cwd.clone(),
                 config_path: self.config_path.clone(),
                 pool: self.pool.clone(),

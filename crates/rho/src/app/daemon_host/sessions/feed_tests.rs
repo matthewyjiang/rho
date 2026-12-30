@@ -957,6 +957,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     // location JSON cannot hold.
     let config = crate::config::Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         crate::diagnostics::RuntimeDiagnostics::new(&config),
         crate::tools::sdk_registry::ToolSetOptions::new(crate::agent::AgentCapabilities::new(

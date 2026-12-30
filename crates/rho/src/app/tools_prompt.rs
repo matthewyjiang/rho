@@ -31,6 +31,7 @@ pub(crate) enum ModelSettles {
 }
 
 pub(crate) struct ToolsAndPromptOptions<'a> {
+    pub(crate) live_tools: crate::tools::sdk_registry::LiveTools,
     pub(crate) model_settles: ModelSettles,
     pub(crate) config: &'a Config,
     pub(crate) config_path: PathBuf,
@@ -380,6 +381,7 @@ pub(crate) async fn assemble_tools_and_prompt(
         {
             tool_options = tool_options.workflow(
                 super::session_workflows::tool_service::workflow_tool_service(
+                    options.live_tools,
                     options.cwd.to_path_buf(),
                     Some(options.config_path.clone()),
                     workflow_tracker,
@@ -388,7 +390,13 @@ pub(crate) async fn assemble_tools_and_prompt(
                 ),
             );
         }
-        AppToolSet::new(options.config, options.diagnostics.clone(), tool_options).with_mcp(mcp)
+        AppToolSet::new(
+            options.live_tools,
+            options.config,
+            options.diagnostics.clone(),
+            tool_options,
+        )
+        .with_mcp(mcp)
     };
     tools.attach_openapi(openapi);
     if let Some(reload_options) = reload_options {

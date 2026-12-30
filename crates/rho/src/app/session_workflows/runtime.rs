@@ -251,6 +251,7 @@ impl CommandHostFactory for WorkflowCommandHosts {
 
 /// Where a background run is driven from, and who hears how it went.
 pub(crate) struct BackgroundRun {
+    pub(crate) live_tools: crate::tools::sdk_registry::LiveTools,
     /// The workspace the run was planned in.
     pub(crate) cwd: PathBuf,
     /// The config the run settles its agents against; `None` for the
@@ -282,6 +283,7 @@ pub(crate) async fn spawn_background_run(
     background: BackgroundRun,
 ) -> anyhow::Result<StoredRun> {
     let BackgroundRun {
+        live_tools,
         cwd,
         config_path,
         pool,
@@ -295,6 +297,7 @@ pub(crate) async fn spawn_background_run(
         workspace: cwd.clone(),
     });
     let runtime = match WorkflowRuntime::build(
+        live_tools,
         &run,
         &cwd,
         config_path,
@@ -408,6 +411,7 @@ impl WorkflowRuntime {
     /// taking capacity from `nodes` and all its children running in
     /// `environment`.
     pub(in crate::app) fn build(
+        live_tools: crate::tools::sdk_registry::LiveTools,
         run: &StoredRun,
         cwd: &std::path::Path,
         config_path: Option<std::path::PathBuf>,
@@ -484,6 +488,7 @@ impl WorkflowRuntime {
         let (concurrency, observer) = nodes.into_parts(config.agent_concurrency);
         let app_agent_executor = Arc::new(
             AgentExecutor::new(
+                live_tools,
                 config.clone(),
                 config_path,
                 cwd.clone(),

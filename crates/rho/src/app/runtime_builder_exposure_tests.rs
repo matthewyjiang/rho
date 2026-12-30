@@ -112,6 +112,7 @@ async fn codemode_mode_selects_each_live_provider_request() {
     use CodemodeMode::{On, Only};
     let config = Config::default();
     let mut tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -192,6 +193,7 @@ async fn codemode_mode_selects_each_live_provider_request() {
 async fn no_script_calls_a_tool_that_stands_alone() {
     let config = Config::default();
     let mut tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -234,6 +236,7 @@ async fn only_mode_routes_natives_through_codemode() {
     let root = tempfile::tempdir().unwrap();
     let config = Config::default();
     let tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -284,6 +287,7 @@ async fn tool_search_returns_schemas_without_declaring_hits() {
     for mode in [CodemodeMode::On, CodemodeMode::Only] {
         let config = Config::default();
         let mut tools = AppToolSet::new(
+            crate::tools::sessions::bundle,
             &config,
             RuntimeDiagnostics::new(&config),
             ToolSetOptions::default(),

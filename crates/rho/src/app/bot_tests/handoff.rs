@@ -40,7 +40,12 @@ async fn only_live_work_mentions_can_propose_a_designated_lead_task() {
     assert!(propose().await.is_err());
     begin(204, JOHN);
     let mut tools = crate::tools::sdk_registry::AppToolSet::disabled();
-    tools.add_channel_tools(&session, /*pull_requests*/ None, &Default::default());
+    tools.add_channel_tools(
+        crate::tools::sessions::bundle,
+        &session,
+        /*pull_requests*/ None,
+        &Default::default(),
+    );
     let schema = tools
         .tools()
         .iter()

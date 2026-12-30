@@ -145,8 +145,13 @@ fn every_tool(root: &std::path::Path, edit_tool: crate::config::EditTool) -> (Co
             .as_ref(),
             &rho_sdk::SessionId::new(),
         ));
-    let mut tools = AppToolSet::new(&config, RuntimeDiagnostics::new(&config), options)
-        .with_plan_exit_host(&config);
+    let mut tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
+        &config,
+        RuntimeDiagnostics::new(&config),
+        options,
+    )
+    .with_plan_exit_host(&config);
     tools.set_plan_exit_registered(rho_other_agents::permission::PermissionMode::Plan);
     // Advisor mode is off by default; the registry still owns the name.
     tools.set_advisor_registered(true);
@@ -352,6 +357,7 @@ async fn ambiguous_shell_input_reaches_approval_as_structured_process_facts() {
     let expected_environment =
         ProcessEnvironment::inherit_except(rho_providers::credential_env_vars());
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -536,6 +542,7 @@ async fn sdk_skill_tool_loads_discovered_skill_outside_workspace_root() {
     );
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -606,6 +613,7 @@ async fn sdk_skill_tool_rejects_model_invocation_of_user_only_skill() {
     );
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -655,6 +663,7 @@ async fn sdk_skill_tool_loads_embedded_agent_creator_without_workspace() {
     );
     let config = Config::default();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::default(),
@@ -703,6 +712,7 @@ async fn sdk_skill_tool_loads_embedded_agent_creator_without_workspace() {
 fn security_declarations_distinguish_network_builtins_from_host_tools() {
     let config = Config::with_test_model();
     let tool_set = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(capabilities(&["web_search", "rho", "todo"])),
@@ -735,6 +745,7 @@ fn advisor_registration_toggles_without_rebuilding_the_tool_set() {
     let config = Config::default();
     let store = AdvisorSessionStore::new();
     let mut tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(capabilities(&["advisor", "read_file"])).advisor(store),
@@ -781,6 +792,7 @@ fn auto_edit_tool_constructs_the_preferred_provider_format() {
         ..Config::with_model("anthropic", "claude-opus-4-8", "anthropic-api-key")
     };
     let tools = AppToolSet::new(
+        crate::tools::sessions::bundle,
         &config,
         RuntimeDiagnostics::new(&config),
         ToolSetOptions::new(capabilities(&["edit", "read_file"])),
@@ -804,6 +816,7 @@ async fn resumed_and_forked_sessions_remember_the_files_they_saw() {
     let config = Config::default();
     let tools = || {
         AppToolSet::new(
+            crate::tools::sessions::bundle,
             &config,
             RuntimeDiagnostics::new(&config),
             ToolSetOptions::new(capabilities(&["read_file", "write"])),

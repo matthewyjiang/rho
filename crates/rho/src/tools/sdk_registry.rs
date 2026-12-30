@@ -8,7 +8,7 @@ mod bundle;
 mod caller;
 #[path = "sdk_registry_session.rs"]
 mod session;
-pub(super) use session::SessionBinding;
+pub(crate) use session::{LiveTool, LiveTools, SessionBinding};
 #[path = "sdk_registry_channel.rs"]
 mod channel;
 #[path = "sdk_registry_inventory.rs"]
@@ -335,7 +335,12 @@ impl AppToolSet {
         }
     }
 
-    pub fn new(config: &Config, diagnostics: RuntimeDiagnostics, options: ToolSetOptions) -> Self {
+    pub fn new(
+        live_tools: LiveTools,
+        config: &Config,
+        diagnostics: RuntimeDiagnostics,
+        options: ToolSetOptions,
+    ) -> Self {
         let ToolSetOptions {
             capabilities,
             advisor,
@@ -401,14 +406,12 @@ impl AppToolSet {
                 }
                 ToolCaller::ExternalAgent(_) => None,
             };
-            tool_set.add_bundle(super::sessions::sdk_bundle(
-                tool_set.session_search.clone(),
+            tool_set.add_bundle(live_tools(LiveTool::Sessions {
+                binding: tool_set.session_search.clone(),
                 recall,
-                config.max_output_bytes,
-                environment.clone(),
-                config.agent_concurrency,
-                config.max_session_depth,
-            ));
+                config,
+                environment: &environment,
+            }));
         }
         if capabilities.contains(&ToolCapability::Rho) {
             tool_set.add_bundle(super::rho::sdk_bundle(
@@ -444,11 +447,16 @@ impl AppToolSet {
             }
             tool_set.pull_requests = Some(inbox);
         }
-        if let Some(inbox) = &triggers {
-            let bundle = super::trigger::bundle(inbox, &capabilities, &environment, config);
-            if let Some(bundle) = bundle {
-                tool_set.add_bundle(bundle);
-            }
+        if let Some(inbox) = triggers
+            .as_ref()
+            .filter(|_| capabilities.contains(&ToolCapability::Triggers))
+        {
+            tool_set.add_bundle(live_tools(LiveTool::Trigger {
+                inbox,
+                capabilities: &capabilities,
+                environment: &environment,
+                config,
+            }));
         }
         tool_set.triggers = triggers;
         if let Some(browser) = browser {
@@ -512,6 +520,7 @@ impl AppToolSet {
             let mut bundle = super::agent::sdk_bundle(
                 config,
                 DelegationBundleOptions {
+                    live_tools,
                     cwd: delegation.cwd,
                     tools: selection,
                     config_path: delegation.config_path,
@@ -663,20 +672,10 @@ impl AppToolSet {
         self.bundles.push(Box::new(bundle));
     }
 
-    pub(crate) fn bind_session_search(&self, id: &str) {
-        self.session_search.bind(id);
-    }
-
     /// Has `questionnaire` ask through `questions` and return at once, for
     /// a session that reports to its starter (see `app::self_questions`).
     pub(crate) fn bind_self_questions(&self, questions: crate::app::self_questions::SelfQuestions) {
         self.self_asks.bind(questions);
-    }
-
-    /// Gives the `sessions` tool the inbox where the daemon tells this
-    /// session of the turns it starts (see `app::peer_sessions`).
-    pub(crate) fn bind_peer_sessions(&self, inbox: crate::app::peer_sessions::PeerInbox) {
-        self.session_search.bind_peers(inbox);
     }
 
     /// Binds what the tools keep beside the session's transcript: the tool
