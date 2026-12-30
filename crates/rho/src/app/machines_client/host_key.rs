@@ -116,7 +116,7 @@ impl HostKeys {
         match self.offered(host).await {
             Ok(refused) => refused,
             Err(why) => {
-                tracing::warn!(%host, %why, "could not check the ssh host key");
+                tracing::warn!(target: "rho_coding_agent::app::machines_cli::host_key", %host, %why, "could not check the ssh host key");
                 Refused::Unverified
             }
         }

@@ -5,58 +5,40 @@
 //! what a machine may do and pairing each act for a person.
 
 mod everywhere;
-mod host_key;
 mod join;
 mod link;
 mod prompt;
-mod ssh;
-mod ssh_hosts;
-mod steps;
 mod sync;
 mod sync_text;
 mod text;
 
 use std::{
-    future::Future,
     io::{self, IsTerminal, Write as _},
     path::PathBuf,
-    time::Duration,
 };
 
 use rho_protocol::{
-    methods::{
-        DeviceList, DevicePair, DeviceRevoke, DeviceRevokes, MeshGrantUpdate, MeshList, MeshListen,
-        MeshRename, MeshUnlink,
-    },
+    methods::{DeviceList, DevicePair, DeviceRevoke, DeviceRevokes, MeshRename},
     Client, ClientError, DaemonFeature, DaemonId, Device, DeviceKind, DeviceListParams,
     DevicePairParams, DevicePairResponse, DeviceRevokeParams, DeviceRevokesParams, ErrorCode,
-    LinkGrantFolders, LinkedMachine, MeshGrantUpdateParams, MeshListParams, MeshListResponse,
-    MeshListenParams, MeshListenResponse, MeshRenameParams, MeshUnlinkParams, PermissionMode,
+    LinkGrantFolders, LinkedMachine, MeshGrantUpdateParams, MeshListResponse, MeshListenResponse,
+    MeshRenameParams, PermissionMode,
 };
 
 use super::{
     daemon_connect::{self, Reach},
+    machines_client::{
+        by_id, could_not, could_not_say,
+        labels::{grant_sentence, Clock, Reader},
+        listen_quietly, listening_notes, machines, older_daemon,
+        steps::{change_access, list, unlink_machine},
+        wait_for, WAIT_POLL,
+    },
     machines_sync::View,
 };
 use crate::{cli::MachinesCommand, daemon::ConnectAs};
-pub(crate) use sync_text::restrictions;
 use sync_text::SyncState;
 use text::Listing;
-
-pub(crate) use host_key::{OfferedKey, Refused};
-pub(crate) use join::{OtherMachine, OtherResult, Others};
-pub(crate) use link::NoLinkString;
-pub(crate) use ssh::{SshFailure, INSTALL_COMMAND};
-pub(crate) use ssh_hosts::{is_host, ssh_hosts};
-pub(crate) use steps::*;
-pub(crate) use text::{and_list, link_state, may_here, may_there, whose_value, Clock, Reader};
-
-/// How often a command waiting for another machine or a device to take
-/// its string asks the daemon whether one has.
-//
-// A person watches the wait, so it should end within about a second of
-// the other side; each ask is one read of the credential store.
-const WAIT_POLL: Duration = Duration::from_secs(1);
 
 /// `rho machines`: runs `command`, or lists, as `--json` says.
 pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow::Result<()> {
@@ -166,21 +148,12 @@ pub(super) async fn run(command: Option<MachinesCommand>, json: bool) -> anyhow:
     Ok(())
 }
 
-/// This machine and the machines linked with it; `could not {what}`
-/// otherwise.
-async fn machines(client: &Client, what: &str) -> anyhow::Result<MeshListResponse> {
-    client
-        .request::<MeshList>(&MeshListParams::default())
-        .await
-        .map_err(|error| could_not(what, error))
-}
-
 /// What `rho machines` lists: this machine, the machines linked with it,
 /// and the devices paired with it, but not the linked machines' own
 /// credentials, which are machines rather than devices; and what this
 /// machine revoked or removed everywhere that some machines have yet to.
 async fn listing(client: &Client) -> anyhow::Result<Listing> {
-    let mesh = machines(client, "list machines").await?;
+    let mesh = list(client).await?;
     let revokes = if has(client, DaemonFeature::JoinOnce) {
         client
             .request::<DeviceRevokes>(&DeviceRevokesParams::default())
@@ -229,11 +202,6 @@ async fn listing(client: &Client) -> anyhow::Result<Listing> {
                 .collect()
         }),
     })
-}
-
-/// The machine of `machines` whose daemon id is `id`.
-fn by_id<'a>(machines: &'a [LinkedMachine], id: &DaemonId) -> Option<&'a LinkedMachine> {
-    machines.iter().find(|machine| machine.identity.id == *id)
 }
 
 /// Whether `machine` said, once connected, that it vouches and joins once,
@@ -299,14 +267,10 @@ async fn allow(
             .collect::<io::Result<Vec<_>>>()?;
         update = update.with_folders(LinkGrantFolders::Only { folders });
     }
-    let set = client
-        .request::<MeshGrantUpdate>(&update)
-        .await
-        .map_err(|error| could_not(&what, error))?
-        .grant;
+    let set = change_access(client, name, &update).await?;
     println!(
         "{}",
-        text::grant_sentence(&machine.name, "here", &set, reader.home.as_deref())
+        grant_sentence(&machine.name, "here", &set, reader.home.as_deref())
     );
     Ok(())
 }
@@ -316,6 +280,7 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     let what = format!("unlink {name}");
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
+    let target = name;
     let name = &machine.name;
     let question = format!(
         "unlink {name}? it can no longer start or drive sessions here, and this machine forgets how to reach it [y/N] "
@@ -323,11 +288,7 @@ async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Result<()> {
     if !go_ahead(yes, &question, &format!("left {name} linked"), &what)? {
         return Ok(());
     }
-    let unlinked = client
-        .request::<MeshUnlink>(&MeshUnlinkParams::new(machine.identity.id.to_string()))
-        .await
-        .map_err(|error| could_not(&what, error))?;
-    if unlinked.unlinked_there {
+    if unlink_machine(client, target, &machine.identity.id).await? {
         println!("unlinked {name}; {name} forgot this machine too");
     } else {
         println!(
@@ -379,13 +340,6 @@ fn need(client: &Client, feature: DaemonFeature, what: &str) -> anyhow::Result<(
         return Ok(());
     }
     Err(older_daemon(what))
-}
-
-fn older_daemon(what: &str) -> anyhow::Error {
-    could_not_say(
-        what,
-        "the Rho daemon here is out of date; run `rho daemon restart` once its sessions finish, then try again",
-    )
 }
 
 /// `rho machines pair --json`: has this machine listen, mints a device's
@@ -450,29 +404,6 @@ async fn device_pairing(
         .request::<DevicePair>(&params)
         .await
         .map_err(|error| could_not(what, error))
-}
-
-/// Asks `poll` every [`WAIT_POLL`] until it finds what is waited for, or
-/// else, once Unix second `expires_at` passes, fails with `expired`.
-//
-// Not `AsyncFnMut`: a task that waits like this could not be spawned.
-async fn wait_for<T, F>(
-    expires_at: u64,
-    expired: &str,
-    mut poll: impl FnMut() -> F,
-) -> anyhow::Result<T>
-where
-    F: Future<Output = anyhow::Result<Option<T>>>,
-{
-    loop {
-        tokio::time::sleep(WAIT_POLL).await;
-        if let Some(found) = poll().await? {
-            return Ok(found);
-        }
-        if Clock::local().now > expires_at {
-            anyhow::bail!("{expired}");
-        }
-    }
 }
 
 /// The devices paired now.
@@ -547,29 +478,6 @@ async fn listen(client: &Client, what: &str) -> anyhow::Result<MeshListenRespons
     Ok(listening)
 }
 
-/// What a person should know of this machine's bridge, as `listening` says:
-/// that it was just turned on, and what may stop it.
-fn listening_notes(listening: &MeshListenResponse) -> Vec<String> {
-    let turned_on = listening.started.then(|| {
-        format!(
-            "turned this machine's bridge on; other machines and devices reach it at {}",
-            listening.url
-        )
-    });
-    turned_on
-        .into_iter()
-        .chain(listening.notes.clone())
-        .collect()
-}
-
-/// [`listen`], leaving what it says to the caller.
-async fn listen_quietly(client: &Client, what: &str) -> anyhow::Result<MeshListenResponse> {
-    client
-        .request::<MeshListen>(&MeshListenParams::default())
-        .await
-        .map_err(|error| could_not(what, error))
-}
-
 /// `text` as a QR code drawn in text, light on dark so a terminal with a
 /// dark background shows dark modules on light, as a camera reads them;
 /// none for a text too long for one.
@@ -584,20 +492,4 @@ fn qr(text: &str) -> Option<String> {
             .quiet_zone(true)
             .build(),
     )
-}
-
-/// `could not {what}: …`, with what the daemon said.
-fn could_not(what: &str, error: ClientError) -> anyhow::Error {
-    match error {
-        ClientError::Rpc { error, .. } if error.error_code() == Some(ErrorCode::MethodNotFound) => {
-            older_daemon(what)
-        }
-        ClientError::Rpc { error, .. } => could_not_say(what, &error.message),
-        error => could_not_say(what, &error.to_string()),
-    }
-}
-
-/// `could not {what}: {why}`.
-fn could_not_say(what: &str, why: &str) -> anyhow::Error {
-    anyhow::anyhow!("could not {what}: {why}")
 }

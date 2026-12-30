@@ -12,8 +12,8 @@ use super::{
     could_not_say, need,
     prompt::{Choice, Person, PersonLeft},
     sync_text as say,
-    text::{and_list, whose_value, Reader},
 };
+use crate::app::machines_client::labels::{and_list, whose_value, Reader};
 use crate::{
     app::machines_sync::{
         self, decide, follow_the_same, is_near, keep_all, read_until, set_up, share, Decision,
@@ -201,7 +201,7 @@ async fn start(client: &Client, before: &View, asks: Asks) -> anyhow::Result<()>
     ready(before, asks, "--yes")?;
     println!("{EXPERIMENTAL}");
     print!("{}", say::needs_update(before));
-    for line in say::restrictions(before) {
+    for line in before.restrictions() {
         println!("{line}");
     }
     print!("{}", say::cannot_tell(before));
@@ -245,7 +245,7 @@ async fn join(client: &Client, reader: &Reader, before: &View, asks: Asks) -> an
     }
     println!("{EXPERIMENTAL}");
     print!("{}", say::needs_update(before));
-    for line in say::restrictions(before) {
+    for line in before.restrictions() {
         println!("{line}");
     }
     let differ = match asks {

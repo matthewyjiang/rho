@@ -178,12 +178,17 @@
       "reason": "on Windows a stdin probe waits behind the ACP transport's pending stdin read and hangs session startup; use crate::stdio::stdin_is_terminal"
     },
     {
-      "roots": ["crates/rho/src/app/daemon_client", "crates/rho/src/app/daemon_connect.rs", "crates/rho/src/app/daemon_spawner.rs"],
+      "roots": ["crates/rho/src/app/daemon_client", "crates/rho/src/app/daemon_connect.rs", "crates/rho/src/app/daemon_spawner.rs", "crates/rho/src/app/machines_client", "crates/rho/src/app/machines_sync"],
       "sequences": [
         ["agent_client_protocol"], ["acp"], ["attach"], ["herdr"], ["tui"],
         ["cli"], ["daemon_cli"], ["machines_cli"], ["daemon_host"], ["daemon_foreground"]
       ],
       "reason": "shared daemon clients connect without a frontend or the live host"
+    },
+    {
+      "roots": ["crates/rho/src/app/machines_client", "crates/rho/src/app/machines_sync"],
+      "sequences": [["mesh", "::"], ["mesh", "as"], ["::", "mesh"], ["daemon_http"]],
+      "reason": "machine clients share link policy without depending on the mesh or HTTP service"
     },
     {
       "roots": ["crates/rho/src/app/daemon_http/setup.rs", "crates/rho/src/app/daemon_foreground.rs"],
@@ -192,7 +197,7 @@
     },
     {
       "roots": ["crates/rho/src/tui"],
-      "sequences": [["daemon_cli"], ["daemon_host"], ["daemon_foreground"]],
+      "sequences": [["daemon_cli"], ["machines_cli"], ["daemon_host"], ["daemon_foreground"]],
       "reason": "the terminal connects through the daemon client, not command dispatch or host internals"
     },
     {

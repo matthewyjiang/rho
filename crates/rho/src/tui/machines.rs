@@ -3,7 +3,7 @@
 //!
 //! The pages are `/config`'s ([`ConfigPage`]), built by `machines_pages`
 //! from what this module keeps; `machines_linking` links a machine. The
-//! work is `app::machines_cli`'s, as `rho machines` does it, and runs as
+//! work is `app::machines_client`'s, as `rho machines` does it, and runs as
 //! background tasks on the daemon connection the settings use. The daemon
 //! doesn't tell of links that change, so they are read when a page opens
 //! and after each change.
@@ -28,7 +28,11 @@ use super::{
 };
 use crate::app::{
     daemon_client::Link,
-    machines_cli::{self, LinkCode, LinkFailure, OfferedKey, Others},
+    machines_client::{
+        host_key::OfferedKey,
+        join::Others,
+        steps::{self, LinkCode, LinkFailure},
+    },
 };
 use rho_other_agents::control_chars::{escape_controls, LineBreaks};
 
@@ -208,7 +212,7 @@ impl App {
             MachinesTask::List,
             async move |link| {
                 tokio::time::sleep(delay).await;
-                let listed = machines_cli::list(link.client()).await;
+                let listed = steps::list(link.client()).await;
                 listed.map_err(|error| error.to_string())
             },
             MachinesOutput::Listed,
@@ -440,9 +444,9 @@ impl App {
         self.spawn_machines(
             MachinesTask::Change,
             async move |link| {
-                machines_cli::change_access(link.client(), &name, &update)
+                steps::change_access(link.client(), &name, &update)
                     .await
-                    .map(|()| format!("changed what {name} may do"))
+                    .map(|_| format!("changed what {name} may do"))
                     .map_err(|error| error.to_string())
             },
             MachinesOutput::Changed,
@@ -533,7 +537,7 @@ impl App {
                     self.spawn_machines(
                         MachinesTask::Change,
                         async move |link| {
-                            let there = machines_cli::unlink_machine(link.client(), &name, &id)
+                            let there = steps::unlink_machine(link.client(), &name, &id)
                                 .await
                                 .map_err(|error| error.to_string())?;
                             Ok::<_, String>(if there {

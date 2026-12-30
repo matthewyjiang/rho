@@ -14,8 +14,12 @@ use super::{
     settings_screen::ConfigPage,
     App, ComposerMode, Entry, InlineChoice, InlineChoicePending,
 };
-use crate::app::machines_cli::{
-    self, Clock, LinkCode, LinkFailure, OfferedKey, OtherMachine, OtherResult, Others,
+use crate::app::machines_client::{
+    host_key::OfferedKey,
+    join::{OtherMachine, OtherResult, Others},
+    labels::{and_list, Clock},
+    ssh_hosts::is_host,
+    steps::{self, LinkCode, LinkFailure},
 };
 
 /// What a person gave to link with.
@@ -84,8 +88,8 @@ impl LinkTarget {
     /// What the line `text` names; why it is nothing to link with.
     pub(super) fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
-        if machines_cli::is_pairing_string(text) {
-            return match machines_cli::link_string_from(text) {
+        if steps::is_pairing_string(text) {
+            return match steps::link_string_from(text) {
                 Ok(from) => Ok(Self::Code {
                     string: text.to_owned(),
                     from: shown(&from),
@@ -93,7 +97,7 @@ impl LinkTarget {
                 Err(failure) => Err(failure_page("", &failure).title),
             };
         }
-        if !machines_cli::is_host(text) {
+        if !is_host(text) {
             return Err("enter an SSH host or a link code".into());
         }
         Ok(Self::Host(text.to_owned()))
@@ -160,11 +164,11 @@ impl App {
         // Only over ssh can it be told to link with the others.
         if matches!(target, LinkTarget::Host(_)) && !others.is_empty() {
             let others = others.iter().map(|machine| shown(&machine.name));
-            let names = machines_cli::and_list(std::iter::once(this.clone()).chain(others));
+            let names = and_list(std::iter::once(this.clone()).chain(others));
             if !left_out.is_empty() {
                 access.push_str(&format!(
                     "\nMachines that restrict {this} are left out: {}.",
-                    machines_cli::and_list(left_out.iter().map(|machine| shown(&machine.name)))
+                    and_list(left_out.iter().map(|machine| shown(&machine.name)))
                 ));
             }
             options.push(InlineChoiceOption::available(
@@ -241,10 +245,10 @@ impl App {
                 let (client, mut notes) = (link.client(), Vec::new());
                 let result = match &target {
                     LinkTarget::Host(host) => {
-                        machines_cli::link_host(client, host, trust, &mut notes).await
+                        steps::link_host(client, host, trust, &mut notes).await
                     }
                     LinkTarget::Code { string, .. } => {
-                        machines_cli::link_code(client, string, &mut notes).await
+                        steps::link_code(client, string, &mut notes).await
                     }
                 };
                 Ok((notes, result))
@@ -319,7 +323,7 @@ impl App {
         let host = host.clone();
         let started = self.spawn_machines(
             MachinesTask::LinkOthers,
-            async move |_| machines_cli::link_others(&host, &this).await,
+            async move |_| steps::link_others(&host, &this).await,
             MachinesOutput::LinkedOthers,
         );
         if !started {
@@ -352,7 +356,7 @@ impl App {
             }
         };
         let left = match others {
-            OthersStage::Done(others) => machines_cli::and_list(
+            OthersStage::Done(others) => and_list(
                 (others.iter())
                     .filter(|other| matches!(other.result, OtherResult::NotLinked { .. }))
                     .map(|other| shown(&other.machine.name)),
@@ -444,7 +448,9 @@ impl App {
     /// still works, or else a new one.
     pub(super) fn request_link_code(&mut self, reach: Reach) {
         match &mut self.machines.code {
-            Some(LinkCodeState::Works(code, for_reach)) if Clock::local().now < code.expires_at => {
+            Some(LinkCodeState::Works(code, for_reach))
+                if Clock::local().now < code.minted.expires_at =>
+            {
                 *for_reach = reach;
                 let code = code.clone();
                 self.open_link_code(&code, reach);
@@ -457,7 +463,7 @@ impl App {
                     MachinesTask::OfferCode,
                     async move |link| {
                         let mut notes = Vec::new();
-                        let result = (machines_cli::offer_code(link.client(), &mut notes).await)
+                        let result = (steps::offer_code(link.client(), &mut notes).await)
                             .map_err(|error| error.to_string());
                         Ok::<_, String>((notes, result))
                     },
@@ -517,8 +523,7 @@ impl App {
         self.spawn_machines(
             MachinesTask::CodeTaken,
             async move |link| {
-                (machines_cli::code_taken(link.client(), &code).await)
-                    .map_err(|error| error.to_string())
+                (steps::code_taken(link.client(), &code).await).map_err(|error| error.to_string())
             },
             MachinesOutput::CodeTaken,
         );
@@ -529,7 +534,7 @@ impl App {
             Reach::All => " --all",
             Reach::OnlyThis => "",
         };
-        let command = format!("rho machines link {}{all}", code.string);
+        let command = format!("rho machines link {}{all}", code.minted.pairing);
         let others = (self.machines.listed.iter())
             .flat_map(|listed| &listed.machines)
             .any(links_others);
@@ -537,7 +542,7 @@ impl App {
         if reach == Reach::All && others {
             with.push_str(" and your other machines");
         }
-        let until = Clock::local().moment(code.expires_at);
+        let until = Clock::local().moment(code.minted.expires_at);
         let choice = InlineChoice::new(
             "Run on the new machine",
             format!(
@@ -577,7 +582,7 @@ impl App {
                 }
                 self.read_machines();
             }
-            Err(_) if Clock::local().now >= code.expires_at => {
+            Err(_) if Clock::local().now >= code.minted.expires_at => {
                 if showing {
                     let (choice, answers) = expired_code().choice(reach);
                     self.open_machines_choice(choice, answers);

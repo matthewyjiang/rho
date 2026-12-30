@@ -5,13 +5,10 @@
 use rho_protocol::{methods::SharedMoved, DaemonId, LinkState};
 use serde::Serialize;
 
-use super::{
-    could_not_say,
-    text::{and_list, link_state, Clock},
-};
+use super::could_not_say;
+use crate::app::machines_client::labels::{and_list, link_state, Clock};
 use crate::app::machines_sync::{
-    is_near, restricted_here, restricted_there, Allows, Counts, Decision, Outcome, Setting,
-    Standing, Syncs, Unreadable, View, Waiting,
+    is_near, Allows, Counts, Decision, Outcome, Setting, Standing, Syncs, Unreadable, View, Waiting,
 };
 
 /// Whether settings sync, as `rho machines` lists it.
@@ -368,27 +365,6 @@ pub(super) fn widest<'a>(labels: impl Iterator<Item = &'a str>) -> usize {
 fn row(label: &str, said: &str, width: usize) -> String {
     let row = format!("  {label:<width$}{said}");
     format!("{}\n", row.trim_end())
-}
-
-/// What a restricted link means for the settings, a sentence without its
-/// period for each linked machine that restricts this one or is restricted
-/// here.
-pub(crate) fn restrictions(view: &View) -> Vec<String> {
-    let this = &view.this_machine.name;
-    let said = view.linked().iter().filter_map(|machine| {
-        let name = &machine.name;
-        let when = match view.syncs(&machine.identity.id) {
-            Syncs::Yes => "",
-            Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
-        };
-        match (restricted_here(machine), restricted_there(machine)) {
-            (true, true) => Some(format!("{name} and {this} restrict each other: {name} is sent these settings too{when}, but neither takes the other's")),
-            (true, false) => Some(format!("{name} is a restricted link: it receives these settings too{when}, but its own aren't taken here")),
-            (false, true) => Some(format!("{name} restricts {this}, so it doesn't take {this}'s settings")),
-            (false, false) => None,
-        }
-    });
-    said.collect()
 }
 
 /// Why there is no machine to join, and what a person does.

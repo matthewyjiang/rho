@@ -14,6 +14,7 @@ use std::path::Path;
 use rho_protocol::{LinkGrant, VouchRefusal};
 use serde::{Deserialize, Serialize};
 
+use crate::app::machines_client::full_grant;
 use rho_atomic_file::state_file;
 
 /// The file's name in the daemon's state directory.
@@ -70,16 +71,6 @@ pub(crate) fn admits(accepted: bool, grant: &LinkGrant) -> Result<(), VouchRefus
         return Err(VouchRefusal::NotAccepted);
     }
     full_grant(grant)
-}
-
-/// Whether `grant` is all a new link may do, as a vouch to or for the
-/// machine it is given needs: one a person lowered refuses as
-/// [`VouchRefusal::GrantLowered`].
-pub(crate) fn full_grant(grant: &LinkGrant) -> Result<(), VouchRefusal> {
-    if *grant != LinkGrant::default() {
-        return Err(VouchRefusal::GrantLowered);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

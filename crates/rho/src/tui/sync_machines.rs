@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     app::{
-        machines_cli::and_list,
+        machines_client::labels::and_list,
         machines_sync::{is_near, NoRestore, Setting, Standing, Stop, View},
     },
     tui::inline_choice::InlineChoiceOption,

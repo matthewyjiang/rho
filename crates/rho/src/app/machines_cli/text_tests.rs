@@ -8,7 +8,8 @@ use rho_protocol::{
     PushEnvironment, RevokePendingOn,
 };
 
-use super::{listing, Clock, Listing, Reader, SyncState};
+use super::{listing, Listing, Reader, SyncState};
+use crate::app::machines_client::labels::Clock;
 use crate::app::machines_sync::Counts;
 
 /// 2026-12-07 02:00 UTC.

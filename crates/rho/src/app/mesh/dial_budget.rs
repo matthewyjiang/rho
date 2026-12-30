@@ -19,18 +19,9 @@ use std::{
 
 use anyhow::Context as _;
 
-use crate::app::daemon_http::macos_firewall_commands::allow_path_rho_commands;
-
-/// The longest connecting to another machine's bridge waits, its name
-/// looked up included.
-//
-// Tripwire. Measured from a Linux workstation over NetBird 0.80, 10 TCP
-// connects to each peer: 14 to 19 ms to two direct peers, 95 to 115 ms to
-// a relayed one. 10 s is about 90 times the slowest, and lets the kernel
-// send an unanswered SYN again three times (Linux resends at 1, 3 and
-// 7 s) while an overlay's path comes up. The ssh step of `rho machines
-// link HOST` gives ssh the same (`machines_cli::link`).
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+use crate::app::machines_client::{
+    macos_firewall_commands::allow_path_rho_commands, CONNECT_TIMEOUT,
+};
 
 /// The longest each step after connecting waits for the other machine:
 /// the WebSocket's handshake, or an answer. For an HTTP request it runs
@@ -40,7 +31,7 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 // code is redeemed in about a millisecond at the bridge (`POST /pair`'s,
 // measured in `daemon_http::redeem`), a daemon answers a hello within
 // milliseconds, and a relayed NetBird round trip took at most 115 ms
-// (above). It is longer than CONNECT_TIMEOUT, so a request that ran out
+// (see `CONNECT_TIMEOUT`). It is longer than CONNECT_TIMEOUT, so a request that ran out
 // of it had connected ([`FarBridge::send`]).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 

@@ -11,7 +11,7 @@ use rho_protocol::{
 use serde::Serialize;
 
 use super::labels::{plain, Labels, MODE};
-use crate::app::mesh::vouch::full_grant;
+use crate::app::machines_client::full_grant;
 
 /// The shared setup as this machine's daemon last told it, with the
 /// machines linked with this one, their names safe to write to a terminal.
@@ -166,13 +166,13 @@ pub(crate) fn is_near(machine: &LinkedMachine) -> bool {
 
 /// Whether this machine lets `machine` do less than a new link may, so it
 /// takes no settings that come by way of it.
-pub(crate) fn restricted_here(machine: &LinkedMachine) -> bool {
+fn restricted_here(machine: &LinkedMachine) -> bool {
     full_grant(&machine.may_here).is_err()
 }
 
 /// Whether `machine` is known to let this one do less than a new link may,
 /// so it takes none of this one's settings.
-pub(crate) fn restricted_there(machine: &LinkedMachine) -> bool {
+fn restricted_there(machine: &LinkedMachine) -> bool {
     (machine.may_there.as_ref()).is_some_and(|grant| full_grant(grant).is_err())
 }
 
@@ -187,6 +187,27 @@ pub(crate) struct Counts {
 }
 
 impl View {
+    /// What a restricted link means for the settings, a sentence without its
+    /// period for each linked machine that restricts this one or is restricted
+    /// here.
+    pub(crate) fn restrictions(&self) -> Vec<String> {
+        let this = &self.this_machine.name;
+        let said = self.linked().iter().filter_map(|machine| {
+            let name = &machine.name;
+            let when = match self.syncs(&machine.identity.id) {
+                Syncs::Yes => "",
+                Syncs::No | Syncs::NeedsUpdate | Syncs::Unknown => " once it syncs",
+            };
+            match (restricted_here(machine), restricted_there(machine)) {
+                (true, true) => Some(format!("{name} and {this} restrict each other: {name} is sent these settings too{when}, but neither takes the other's")),
+                (true, false) => Some(format!("{name} is a restricted link: it receives these settings too{when}, but its own aren't taken here")),
+                (false, true) => Some(format!("{name} restricts {this}, so it doesn't take {this}'s settings")),
+                (false, false) => None,
+            }
+        });
+        said.collect()
+    }
+
     pub(crate) fn new(
         setup: SharedSetup,
         settings: ConfigSchemaAnswer,

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     app::{
-        machines_cli::whose_value,
+        machines_client::labels::whose_value,
         machines_sync::{mode_allows, Allows, Decision, Setting, Standing, Unreadable, View},
     },
     tui::inline_choice::InlineChoiceOption,

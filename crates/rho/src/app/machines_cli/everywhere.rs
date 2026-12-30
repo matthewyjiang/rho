@@ -16,6 +16,7 @@ use rho_protocol::{
 };
 
 use super::{could_not, could_not_say, devices, go_ahead, linked, machines, need, text};
+use crate::app::machines_client::labels::and_list;
 use crate::cli::VouchSetting;
 
 /// `rho machines unpair DEVICE --everywhere`: revokes the device on this
@@ -61,7 +62,7 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
         .chain(listed.machines.iter().map(|machine| machine.name.clone()));
     let question = format!(
         "revoke {name} on {}? it can no longer reach any of them [y/N] ",
-        text::and_list(everywhere)
+        and_list(everywhere)
     );
     if !go_ahead(yes, &question, &format!("left {name} paired"), &what)? {
         return Ok(());
@@ -72,7 +73,7 @@ pub(super) async fn unpair(client: &Client, device: &str, yes: bool) -> anyhow::
         .map_err(|error| could_not(&what, error))?;
     let here = match revoked.revoked.as_slice() {
         [] => format!("{name} was paired with no device here"),
-        names => format!("revoked {} here", text::and_list(names.iter().cloned())),
+        names => format!("revoked {} here", and_list(names.iter().cloned())),
     };
     println!("{here}; {}", asked("revoke", revoked.machines));
     Ok(())
@@ -87,7 +88,7 @@ pub(super) async fn unlink(client: &Client, name: &str, yes: bool) -> anyhow::Re
     let listed = machines(client, &what).await?;
     let machine = linked(&listed, name).map_err(|why| could_not_say(&what, &why))?;
     let name = &machine.name;
-    let others = text::and_list(
+    let others = and_list(
         listed
             .machines
             .iter()
@@ -130,7 +131,7 @@ fn asked(verb: &str, machines: Vec<DaemonIdentity>) -> String {
     names.sort();
     format!(
         "asked {} to {verb} it too, each as soon as it is connected; `rho machines` lists those that haven't yet",
-        text::and_list(names.into_iter())
+        and_list(names.into_iter())
     )
 }
 

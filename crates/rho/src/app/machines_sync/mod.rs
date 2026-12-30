@@ -30,8 +30,7 @@ pub(crate) use steps::{
     decide, follow_the_same, keep_all, read_until, set_up, share, Outcome, Started, SyncError,
 };
 pub(crate) use view::{
-    is_near, restricted_here, restricted_there, Allows, Counts, Setting, Side, Standing, Syncs,
-    Unreadable, View, Waiting,
+    is_near, Allows, Counts, Setting, Side, Standing, Syncs, Unreadable, View, Waiting,
 };
 
 #[cfg(test)]

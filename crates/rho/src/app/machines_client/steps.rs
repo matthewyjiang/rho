@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use rho_protocol::{
     methods::{MeshGrantUpdate, MeshLinkCode, MeshUnlink},
-    Client, DaemonId, LinkState, LinkedMachine, MeshGrantUpdateParams, MeshLinkCodeParams,
-    MeshListResponse, MeshUnlinkParams,
+    Client, DaemonId, LinkGrant, LinkState, LinkedMachine, MeshGrantUpdateParams,
+    MeshLinkCodeParams, MeshLinkCodeResponse, MeshListResponse, MeshUnlinkParams,
 };
 
 use super::{
@@ -25,9 +25,6 @@ impl LinkCode {
         self.before.push(Link::of(machine));
     }
 }
-
-/// The commands that let rho through a Mac's firewall, for the page about it.
-pub(crate) use crate::app::daemon_http::macos_firewall_commands::allow_path_rho_command;
 
 /// Why this machine is not linked with another.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,8 +55,7 @@ impl From<String> for LinkFailure {
 /// A link string to give another machine.
 #[derive(Clone, Debug)]
 pub(crate) struct LinkCode {
-    pub(crate) string: String,
-    pub(crate) expires_at: u64,
+    pub(crate) minted: MeshLinkCodeResponse,
     /// The links made before it, so that a new one shows.
     before: Vec<Link>,
 }
@@ -196,14 +192,19 @@ pub(crate) async fn offer_code(
 ) -> anyhow::Result<LinkCode> {
     let what = "offer a link";
     notes.extend(listening_notes(&listen_quietly(client, what).await?));
+    mint_code(client).await
+}
+
+/// Mint after listening so the caller can report bridge notices first.
+pub(in crate::app) async fn mint_code(client: &Client) -> anyhow::Result<LinkCode> {
+    let what = "offer a link";
     let before = machines(client, what).await?.machines;
     let minted = client
         .request::<MeshLinkCode>(&MeshLinkCodeParams::default())
         .await
         .map_err(|error| could_not(what, error))?;
     Ok(LinkCode {
-        string: minted.pairing,
-        expires_at: minted.expires_at,
+        minted,
         before: before.iter().map(Link::of).collect(),
     })
 }
@@ -211,7 +212,7 @@ pub(crate) async fn offer_code(
 /// Waits until a machine linked with this one by `code`; fails once it
 /// expired.
 pub(crate) async fn code_taken(client: &Client, code: &LinkCode) -> anyhow::Result<LinkedMachine> {
-    link::linked_since(client, &code.before, code.expires_at).await
+    link::linked_since(client, &code.before, code.minted.expires_at).await
 }
 
 /// Changes what a linked machine may do here.
@@ -219,11 +220,11 @@ pub(crate) async fn change_access(
     client: &Client,
     name: &str,
     update: &MeshGrantUpdateParams,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<LinkGrant> {
     client
         .request::<MeshGrantUpdate>(update)
         .await
-        .map(|_| ())
+        .map(|set| set.grant)
         .map_err(|error| could_not(&format!("change what {name} may do"), error))
 }
 

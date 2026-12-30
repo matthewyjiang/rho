@@ -8,9 +8,12 @@ use super::{
     machines_linking::Reach,
     InlineChoice,
 };
-use crate::app::machines_cli::{
-    allow_path_rho_command, LinkFailure, NoLinkString, OfferedKey, Refused, SshFailure,
-    INSTALL_COMMAND,
+use crate::app::machines_client::{
+    host_key::{OfferedKey, Refused},
+    link::NoLinkString,
+    macos_firewall_commands::allow_path_rho_command,
+    ssh::{SshFailure, INSTALL_COMMAND},
+    steps::LinkFailure,
 };
 
 /// The first rho with `rho machines link --json`, which linking runs there.

@@ -18,32 +18,25 @@
 
 use std::{
     io::{self, IsTerminal as _},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use rho_protocol::{
     methods::{DeviceVouch, MeshLinkAll},
-    Client, ClientError, DaemonFeature, DaemonId, DaemonIdentity, Device, DeviceClientId,
-    DeviceVouchParams, ErrorCode, JoinOutcome, JoinedMachine, LinkState, LinkedMachine,
-    MeshLinkAllParams, VouchRefusal, VouchedPairing,
+    Client, ClientError, DaemonFeature, DaemonId, Device, DeviceClientId, DeviceVouchParams,
+    ErrorCode, JoinOutcome, JoinedMachine, LinkState, LinkedMachine, MeshLinkAllParams,
+    VouchRefusal, VouchedPairing,
 };
-use serde::{Deserialize, Serialize};
 
 use super::{
     by_id, could_not, could_not_say, devices, link, machines, need, pair, qr, reported_join_once,
     text, Clock, Reader, WAIT_POLL,
 };
-
-/// The longest `link --all` waits for the machine it joins through to
-/// connect with this one before asking it.
-//
-// Tripwire: the supervisor reads a new link from its store within
-// STORE_POLL (5 s) and dials it then, which takes milliseconds on
-// loopback. A first dial that fails gives up within CONNECT_TIMEOUT
-// (10 s) and one answer step (30 s, `mesh::dial_budget`), and the next try
-// starts 2 seconds later (the supervisor's MIN_BACKOFF): 47 s. 60 s leaves
-// that try 13 s, hundreds of times what one takes.
-pub(super) const JOIN_WAIT: Duration = Duration::from_secs(60);
+use crate::app::machines_client::{
+    join::{LinkedAll, OtherMachine, OtherResult, Others, JOIN_WAIT},
+    labels::{and_list, link_state},
+    link::{minted_by, redeem},
+};
 
 /// `rho machines pair --all`, as the module says, naming the device
 /// `name`, unless the device names itself.
@@ -134,7 +127,7 @@ pub(super) async fn pair_all(client: &Client, name: Option<String>) -> anyhow::R
     anyhow::bail!(
         "could not add {} to {}, as said above",
         device.name,
-        text::and_list(refused.into_iter())
+        and_list(refused.into_iter())
     )
 }
 
@@ -252,7 +245,7 @@ async fn add(
             WaitsOn::Link,
             format!(
                 "waiting for {name} ({}) to come online",
-                text::link_state(&state, name, &Clock::local())
+                link_state(&state, name, &Clock::local())
             ),
         )),
         Some(VouchRefusal::NoAnswer) => Some((
@@ -306,59 +299,6 @@ fn hand_out(device: &str, machine: &str, vouched: &VouchedPairing) {
         }
     }
     println!("{}", vouched.pairing);
-}
-
-/// What `rho machines link TARGET --all` did, and `--json` prints: the link
-/// with the machine TARGET names, then what came of each machine that one
-/// is linked with.
-#[derive(Debug, Serialize, Deserialize)]
-pub(super) struct LinkedAll {
-    /// The machine TARGET names.
-    machine: LinkedMachine,
-    /// Whether the two were linked before.
-    already_linked: bool,
-    #[serde(flatten)]
-    pub(super) others: Others,
-}
-
-/// What came of linking with the machines another one is linked with.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Others {
-    Asked {
-        others: Vec<OtherMachine>,
-    },
-    /// They could not be asked for, as `error` says; the link with the
-    /// machine itself stands.
-    NotAsked {
-        error: String,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct OtherMachine {
-    /// The machine, as it names itself.
-    pub(crate) machine: DaemonIdentity,
-    #[serde(flatten)]
-    pub(crate) result: OtherResult,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "snake_case")]
-pub(crate) enum OtherResult {
-    Linked {
-        link: Box<LinkedMachine>,
-    },
-    AlreadyLinked {
-        link: Box<LinkedMachine>,
-    },
-    /// `message` names the machine, why, and what to do; `refusal` is why
-    /// it made no link code, when that is what went wrong.
-    NotLinked {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        refusal: Option<VouchRefusal>,
-        message: String,
-    },
 }
 
 /// `rho machines link TARGET --all`, as the module says, running `rho`
@@ -418,9 +358,9 @@ async fn link_via(
     let pairing = link::link_string_for(client, target, rho).await?;
     // Run again with the host or string that linked the two; a string
     // minted over ssh for it then goes unused, and expires.
-    match link::minted_by(&pairing).and_then(|id| by_id(&listed.machines, id)) {
+    match minted_by(&pairing).and_then(|id| by_id(&listed.machines, id)) {
         Some(machine) => Ok((machine.clone(), true)),
-        None => Ok((link::redeem(client, pairing).await?, false)),
+        None => Ok((redeem(client, pairing).await?, false)),
     }
 }
 
@@ -530,7 +470,7 @@ fn not_linked(others: &[OtherMachine]) -> anyhow::Result<()> {
     }
     anyhow::bail!(
         "could not confirm links with {}: see the reasons above",
-        text::and_list(names.into_iter())
+        and_list(names.into_iter())
     )
 }
 
@@ -551,7 +491,7 @@ async fn connected(client: &Client, id: &DaemonId, what: &str) -> anyhow::Result
             ));
         };
         let name = &machine.name;
-        let state = || text::link_state(&machine.state, name, &Clock::local());
+        let state = || link_state(&machine.state, name, &Clock::local());
         let again = format!("run `rho machines link {name} --all`");
         let waited = started.elapsed() >= JOIN_WAIT;
         let why = match &machine.state {

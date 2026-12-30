@@ -10,7 +10,7 @@ use super::{on_connection, Target, LOST};
 use crate::{
     app::{
         daemon_client::{Daemon, Link},
-        machines_cli::and_list,
+        machines_client::labels::and_list,
         machines_sync::{
             decide, follow_the_same, set_up, share, stop, Decision, Outcome, Setting, Started,
             Stop, SyncError, View,

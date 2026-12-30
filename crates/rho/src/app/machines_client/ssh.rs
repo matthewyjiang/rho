@@ -11,7 +11,7 @@ use std::{
 use tokio::process::Command;
 
 use super::host_key::{HostKeys, Refused};
-use crate::app::mesh::dial_budget::CONNECT_TIMEOUT;
+use super::CONNECT_TIMEOUT;
 
 /// The longest `ssh HOST rho machines link --json` runs.
 //
@@ -33,7 +33,7 @@ pub(crate) const INSTALL_COMMAND: &str =
 
 /// Who answers what ssh asks, such as for a password.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Asks {
+pub(in crate::app) enum Asks {
     /// The person, at the terminal the command runs in.
     Terminal,
     /// Nobody: ssh fails instead of asking, and takes only host keys that
@@ -43,10 +43,10 @@ pub(super) enum Asks {
 
 /// A host to run rho on, and the rho there, searched for unless named.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Remote<'a> {
-    pub(super) host: &'a str,
-    pub(super) rho: Option<&'a str>,
-    pub(super) asks: Asks,
+pub(in crate::app) struct Remote<'a> {
+    pub(in crate::app) host: &'a str,
+    pub(in crate::app) rho: Option<&'a str>,
+    pub(in crate::app) asks: Asks,
 }
 
 /// Why rho on another machine could not be run over ssh, or what it said.
@@ -101,7 +101,7 @@ impl Remote<'_> {
         })
         .await
         .map_err(|_| {
-            tracing::warn!(host = %self.host, limit = ?limit, waited = ?started.elapsed(), "timed out running rho over ssh");
+            tracing::warn!(target: "rho_coding_agent::app::machines_cli::ssh", host = %self.host, limit = ?limit, waited = ?started.elapsed(), "timed out running rho over ssh");
             SshFailure::TimedOut
         })?
         .map_err(|error| SshFailure::NoSsh(match error.kind() {
@@ -155,7 +155,7 @@ impl Remote<'_> {
 impl SshFailure {
     /// It in words, for `rho machines link`: what failed on `remote`, and
     /// what to do. `args` are those rho was run with.
-    pub(super) fn said(&self, remote: &Remote<'_>, args: &str) -> String {
+    pub(in crate::app) fn said(&self, remote: &Remote<'_>, args: &str) -> String {
         let host = remote.host;
         match self {
             Self::NoSsh(why) => why.clone(),

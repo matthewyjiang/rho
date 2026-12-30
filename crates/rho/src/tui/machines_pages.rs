@@ -11,8 +11,10 @@ use super::{
     sync_machines::SyncRows,
     App, PickerBadge, PickerBadgeTone, PickerItem, UiPicker,
 };
-use crate::app::machines_cli::{
-    link_state, may_here, may_there, ssh_hosts, Clock, OtherResult, Reader,
+use crate::app::machines_client::{
+    join::OtherResult,
+    labels::{link_state, may_here, may_there, Clock, Reader},
+    ssh_hosts::ssh_hosts,
 };
 use rho_other_agents::{paths::shown_folder, permission::PermissionMode};
 
