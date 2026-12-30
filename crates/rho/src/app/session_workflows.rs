@@ -287,5 +287,5 @@ fn workflow_label(relative_path: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "discover_tests.rs"]
+#[path = "session_workflows_tests.rs"]
 mod tests;

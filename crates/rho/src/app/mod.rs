@@ -80,6 +80,7 @@ mod secret_input;
 mod server_log;
 mod session_assembly;
 mod session_commands;
+pub(crate) mod session_workflows;
 pub(crate) mod workspace_rewind;
 // Session control through the rho daemon.
 #[cfg(feature = "browser")]

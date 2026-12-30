@@ -10,7 +10,7 @@ use super::{
     InlineChoiceOption, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     PickerLayout, UiPicker,
 };
-use crate::app::workflow_cli::{self, discover, WorkflowOps};
+use crate::app::{session_workflows as discover, workflow_cli::{self, WorkflowOps}};
 use rho_workflow::{
     PlanId, PlanInventory, RunId, RunInventory, RunInventoryItem, RunLifecycle, StoredRun,
     UnsupportedRecord, WorkflowError, WorkflowOutcome,

@@ -35,8 +35,6 @@ use rho_workflow::driver::{AttemptRecovery, ResetReason};
 
 #[path = "workflow_cli/cancel.rs"]
 mod cancel;
-#[path = "workflow_cli/discover.rs"]
-pub(crate) mod discover;
 #[path = "workflow_cli/documents.rs"]
 mod documents;
 #[path = "workflow_cli/ops.rs"]

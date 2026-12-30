@@ -12,7 +12,7 @@ use crate::{
             CommandRejected, InsertedMessage, PromptScope, SavedCompaction, SessionRuntime,
             StartedBy, WorkflowStart,
         },
-        workflow_cli::discover::WorkflowLaunch,
+        session_workflows::WorkflowLaunch,
     },
     config::Config,
 };

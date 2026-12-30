@@ -13,7 +13,7 @@ use crate::{
     agent::{AgentCapabilities, AgentRuntimeSpec, ToolCapability},
     app::{
         session_commands::{command_args, CommandFiles, CommandScope, CommandSet, Hosting},
-        workflow_cli::discover as workflows,
+        session_workflows as workflows,
     },
     commands::COMMANDS,
     config::Config,

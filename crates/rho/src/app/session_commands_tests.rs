@@ -6,7 +6,7 @@ use super::{
     may_be_command, resolve, test_support::Fixture, BuiltInCommand, CommandScope, CommandSet,
     Hosting, PromptCommand,
 };
-use crate::app::{session_runtime::AgentTask, workflow_cli::discover::WorkflowLaunch};
+use crate::app::{session_runtime::AgentTask, session_workflows::WorkflowLaunch};
 
 /// A host that runs every command.
 const ALL: CommandSet = CommandSet {

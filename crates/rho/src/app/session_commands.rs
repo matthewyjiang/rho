@@ -27,7 +27,7 @@ use crate::{
     agent::{AgentCatalog, AgentCatalogError, AgentRuntimeSpec},
     app::{
         session_runtime::{AgentTask, CommandRejected, SessionRuntime, SessionTools},
-        workflow_cli::discover::{self as workflows, WorkflowLaunch},
+        session_workflows::{self as workflows, WorkflowLaunch},
     },
     commands::{create_agent_turn, init_turn, CommandId, CommandInvocation, CommandParseError},
     config::Config,

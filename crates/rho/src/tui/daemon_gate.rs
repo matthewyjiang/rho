@@ -3,7 +3,7 @@
 //! intentional classification.
 
 use crate::{
-    app::workflow_cli::discover,
+    app::session_workflows as discover,
     commands::{CommandId, CommandInvocation, CommandParseError},
 };
 
