@@ -122,6 +122,8 @@ pub fn ensure_writable(path: &Path) -> std::io::Result<()> {
 pub enum StagedAccess<'a> {
     /// Its user alone.
     Private,
+    /// Apply saved permissions to the private file before syncing it.
+    Custom(&'a dyn Fn(&File) -> std::io::Result<()>),
     /// Whom the umask lets, as for any file a program makes.
     Umask,
     /// Whom this file lets: its permissions, on Unix its owner and group, and
@@ -162,6 +164,7 @@ impl StagedFile {
         // of owner.
         match access {
             StagedAccess::Umask => {}
+            StagedAccess::Custom(apply) => apply(&file)?,
             StagedAccess::Private => set_private_file_permissions(&file)?,
             StagedAccess::Like(original) => access::copy(original, &file)?,
             StagedAccess::LikeWherePossible(original) => {
@@ -245,9 +248,10 @@ fn create_temp_file(path: &Path, access: &StagedAccess<'_>) -> std::io::Result<F
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(match access {
             StagedAccess::Umask => 0o666,
-            StagedAccess::Private | StagedAccess::Like(_) | StagedAccess::LikeWherePossible(_) => {
-                0o600
-            }
+            StagedAccess::Private
+            | StagedAccess::Custom(_)
+            | StagedAccess::Like(_)
+            | StagedAccess::LikeWherePossible(_) => 0o600,
         });
     }
     // Only where it is needed: a network share may refuse the right.

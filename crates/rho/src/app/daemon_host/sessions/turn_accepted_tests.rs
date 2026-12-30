@@ -23,9 +23,9 @@ use crate::app::{
         wire::session_to_wire,
     },
     prompt_content::PromptContext,
-    pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
 };
+use rho_pull_requests::ScriptedForge;
 
 const TIMEOUT_MS: u64 = 3_600_000;
 

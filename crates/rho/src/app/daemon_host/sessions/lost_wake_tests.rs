@@ -16,10 +16,11 @@ use crate::{
                 Sessions,
             },
         },
-        pull_requests::{unix_ms, LinkOrigin, ScriptedForge},
+        unix_ms,
     },
     caller_context::CallerContext,
 };
+use rho_pull_requests::{LinkOrigin, ScriptedForge};
 
 // Covers: a lost task leaves asleep a session whose last turn the person
 // cancelled, and wakes one whose turn the daemon's own end cut off, which is

@@ -41,9 +41,10 @@ use super::{
     runtime_logins, runtime_sign_in,
     sessions::{session_environment, Asker, GuestInstalls},
 };
-use crate::app::{mesh::identity::ThisMachine, pull_requests::ForgeRegistry, triggers::By};
+use crate::app::{mesh::identity::ThisMachine, triggers::By};
 use rho_host_process::user_login::{Login, Origin, UserLogin};
 use rho_other_agents::claude_runtime::install::has_npm;
+use rho_pull_requests::ForgeRegistry;
 
 /// The daemon's machine.
 pub(super) struct Machine {
@@ -255,7 +256,7 @@ impl Machine {
 
     /// This machine, with the forges whose entries `config` reads.
     #[cfg(test)]
-    pub(super) fn with_forges(self, config: crate::app::pull_requests::ReadForges) -> Self {
+    pub(super) fn with_forges(self, config: rho_pull_requests::ReadForges) -> Self {
         let forges = ForgeRegistry::for_daemon(std::sync::Arc::clone(&self.login));
         Self {
             forges: std::sync::Arc::new(forges.following(config)),

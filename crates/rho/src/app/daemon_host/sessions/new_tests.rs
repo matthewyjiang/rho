@@ -17,11 +17,11 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        pull_requests::ScriptedForge,
         session_options::reasoning_to_wire,
     },
     config::Config,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// A daemon's sessions with nothing loaded, recording jobs under `home`.
 fn new_sessions(home: &TempDir) -> Arc<Sessions> {

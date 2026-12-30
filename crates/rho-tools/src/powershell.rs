@@ -23,7 +23,7 @@ impl PowerShell {
 pub(crate) fn spec(hand_over_after: Option<Duration>) -> ToolSpec {
     shell_process::shell_tool_spec(
         "powershell",
-        "Runs a PowerShell command with `powershell.exe -NoProfile -NonInteractive -Command`",
+        "For new UTF-8 files use `write` or `Set-Content -Encoding UTF8` (adds a BOM). `>` and `>>` write UTF-16; use `Add-Content` to follow an existing BOM. Runs a PowerShell command with `powershell.exe -NoProfile -NonInteractive -Command`",
         "`New-TemporaryFile` or under `$env:TEMP`, never to a fixed path such as `C:\\Temp\\out.md`",
         hand_over_after,
     )

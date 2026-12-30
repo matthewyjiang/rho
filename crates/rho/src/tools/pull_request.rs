@@ -18,12 +18,10 @@ use rho_sdk::{
 use serde_json::{json, Value};
 
 use super::sdk_registry::{StaticToolBundle, ToolCaller};
-use crate::app::{
-    bot::ChannelSession,
-    pull_requests::{
-        CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
-        PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
-    },
+use crate::app::bot::ChannelSession;
+use rho_pull_requests::{
+    CheckCounts, Gate, LastRead, LinkOrigin, Linked, ListedPullRequest, Mergeable, PrState,
+    PullRequestError, PullRequestInbox, Rollup, Unlinked, Unwatched, Watched,
 };
 
 /// The tool whose presence adds the pull request block to the system prompt.
@@ -142,7 +140,7 @@ impl Tool for PullRequestTool {
 
     fn call<'a>(&'a self, invocation: ToolInvocation, _context: ToolContext) -> ToolFuture<'a> {
         Box::pin(async move {
-            let now = crate::app::pull_requests::unix_ms();
+            let now = crate::app::unix_ms();
             let arguments = invocation.arguments();
             let text = match self.action {
                 Action::Watch => {

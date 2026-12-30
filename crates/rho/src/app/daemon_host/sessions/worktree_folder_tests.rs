@@ -18,18 +18,15 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{unix_now, JobId, JobRegistry, JobStore, Presence, RemovedWorktree},
-            sessions::{
-                grant::OpenWith,
-                reopen::FirstTurn,
-                test_sessions::{files, isolated_delete_home},
-                unattended::SavedOpening,
-                Pass, Prune,
-            },
+    app::daemon_host::{
+        jobs::{unix_now, JobId, JobRegistry, JobStore, Presence, RemovedWorktree},
+        sessions::{
+            grant::OpenWith,
+            reopen::FirstTurn,
+            test_sessions::{files, isolated_delete_home},
+            unattended::SavedOpening,
+            Pass, Prune,
         },
-        pull_requests::ScriptedForge,
     },
     caller_context::{CallerContext, Scope},
     git::test_git::git,
@@ -37,6 +34,7 @@ use crate::{
     worktree::{Aside, Kind, Made},
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::ScriptedForge;
 
 const NAME: &str = "shop-1a2b3c4d";
 const BRANCH: &str = "rho/shop-1a2b3c4d";

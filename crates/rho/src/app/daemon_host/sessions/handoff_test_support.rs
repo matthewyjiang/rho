@@ -23,13 +23,11 @@ use super::{
     test_sessions::{load_on, Load, TEST_BUDGET},
     LoadedSession, Sessions,
 };
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        wire::session_to_wire,
-    },
-    pull_requests::ScriptedForge,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    wire::session_to_wire,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// What the summary writer answers, which the summary holds as is.
 pub(super) const SUMMARY: &str = "summary text";

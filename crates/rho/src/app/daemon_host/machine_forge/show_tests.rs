@@ -5,14 +5,12 @@ use rho_protocol::{methods::PullRequestId, ErrorCode};
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        machine_test_support::caller,
-        sessions::Sessions,
-    },
-    pull_requests::ScriptedForge,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    machine_test_support::caller,
+    sessions::Sessions,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a pull request no session has linked is read by its ID, its host
 // in any case, and leaves nothing behind: the service keeps no session for it

@@ -12,11 +12,11 @@ use crate::{
                 Sessions,
             },
         },
-        pull_requests::ScriptedForge,
         push::Sent,
     },
     tools::ui::{Found, WaitingItem, WaitingItemId},
 };
+use rho_pull_requests::ScriptedForge;
 
 /// The category of a push's `body`, and what the device opens in it.
 fn open(body: &str) -> (String, rho_protocol::SurfacePushContent) {

@@ -13,10 +13,8 @@ use super::{
     },
     *,
 };
-use crate::{
-    app::pull_requests::{unix_ms, PullRequests, ScriptedForge},
-    git::test_git::git,
-};
+use crate::{app::unix_ms, git::test_git::git};
+use rho_pull_requests::{PullRequests, ScriptedForge};
 
 // Covers: news told in another place than where it was asked for, twice, to
 // nobody because whoever asked may not ask any more or its turn began another

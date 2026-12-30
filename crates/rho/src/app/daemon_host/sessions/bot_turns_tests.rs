@@ -24,11 +24,11 @@ use crate::app::{
             TEST_BUDGET,
         },
     },
-    pull_requests::ScriptedForge,
     session_runtime::HangUntilCancel,
 };
 use crate::session::Session as StoredSession;
 use crate::{agent::BOT_AGENT_ID, caller_context::CallerContext};
+use rho_pull_requests::ScriptedForge;
 
 /// A daemon whose bot is in the fake's channel, where a session on
 /// `provider` answers.

@@ -3,11 +3,11 @@
 //! slow or broken says so in its own entry.
 
 use super::{log_call, out_of_time, Machine, FORGE_DEADLINE};
-use crate::app::pull_requests::ForgeListing;
 use rho_protocol::{
     methods::{ForgeListParams, ForgeListResponse, FORGE_LIST},
     Caller, RpcError,
 };
+use rho_pull_requests::ForgeListing;
 use tokio::time::{timeout_at, Instant};
 
 /// Answers `rho/forge/list`: github.com, then the hosts with an entry and

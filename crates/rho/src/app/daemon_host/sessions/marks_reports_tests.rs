@@ -14,9 +14,8 @@ use super::{
     },
     lead, Fixture, Told, TEST_BUDGET,
 };
-use crate::app::{
-    daemon_host::jobs::JobRecord, pull_requests::LinkOrigin, starter_report::ReportKind,
-};
+use crate::app::{daemon_host::jobs::JobRecord, starter_report::ReportKind};
+use rho_pull_requests::LinkOrigin;
 
 /// Who sends one of a reporting session's prompts.
 #[derive(Clone, Copy)]

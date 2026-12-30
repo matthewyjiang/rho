@@ -39,14 +39,11 @@ use rho_protocol::{
 use rho_providers::credentials::CredentialStoreBackend;
 
 use crate::{
-    app::{
-        daemon_listen::NetworkNow,
-        mesh::identity::ThisMachine,
-        pull_requests::{unix_ms, ForgeRegistry},
-    },
+    app::{daemon_listen::NetworkNow, mesh::identity::ThisMachine, unix_ms},
     daemon::{Ending, Shutdown},
 };
 use rho_host_process::user_login::UserLogin;
+use rho_pull_requests::ForgeRegistry;
 
 mod agents;
 mod agents_file;

@@ -27,7 +27,6 @@ use crate::{
             wire::session_to_wire,
         },
         peer_sessions::{PeerEvent, PeerTurnEnd},
-        pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
     caller_context::{Access, Scope},
@@ -36,6 +35,7 @@ use crate::{
     workspace::{HooksSaid, ProjectTrust},
 };
 use rho_other_agents::agent_runtime::AgentRuntime;
+use rho_pull_requests::ScriptedForge;
 
 fn environment(variables: &[(&str, &str)]) -> ClientEnvironment {
     variables

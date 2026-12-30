@@ -61,9 +61,7 @@ pub(crate) mod entries;
 mod file_mode;
 pub(crate) use file_mode::{permission_mode_in, FileMode};
 
-#[path = "config_forges.rs"]
-mod forges;
-pub(crate) use forges::{AdapterConfig, ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+use rho_pull_requests::ForgesConfig;
 
 #[path = "config_mcp.rs"]
 pub(crate) mod mcp;

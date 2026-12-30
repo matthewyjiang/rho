@@ -14,11 +14,9 @@ use rho_sdk::{
 use serde_json::json;
 
 use super::sdk_registry::StaticToolBundle;
-use crate::app::{
-    bot::ChannelSession,
-    pull_requests::{unix_ms, PullRequestInbox},
-};
+use crate::app::{bot::ChannelSession, unix_ms};
 use crate::context_fence::fence_context;
+use rho_pull_requests::PullRequestInbox;
 
 struct ReadPullRequest {
     inbox: PullRequestInbox,

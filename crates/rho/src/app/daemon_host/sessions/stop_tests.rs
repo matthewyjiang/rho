@@ -18,12 +18,12 @@ use crate::{
             },
         },
         lost_work::ReadEnds,
-        pull_requests::{LinkOrigin, PullRequests, ScriptedForge},
         session_runtime::BackgroundWait,
     },
     daemon::Ending,
     tools::process::{ProcessLimits, ProcessManager},
 };
+use rho_pull_requests::{LinkOrigin, PullRequests, ScriptedForge};
 
 /// Whether a daemon with one session drained in time as it ended, when the
 /// requests it had already read took `requests` from the stop request, and

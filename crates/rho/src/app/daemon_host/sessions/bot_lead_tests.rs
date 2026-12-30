@@ -23,8 +23,8 @@ use crate::app::{
         },
         wire::session_to_wire,
     },
-    pull_requests::ScriptedForge,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a handoff to a non-Git lead lost after private approval, delivered
 // twice, or sent to a new worker instead of the designated session.

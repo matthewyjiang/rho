@@ -14,12 +14,10 @@ use tempfile::TempDir;
 use super::super::{test_sessions::load_browsing, Sessions};
 use super::test_client::{connect, next, open_tab, Pointing, BUDGET};
 use crate::{
-    app::{
-        daemon_host::jobs::{JobRegistry, JobStore},
-        pull_requests::ScriptedForge,
-    },
+    app::daemon_host::jobs::{JobRegistry, JobStore},
     browser::{drive::PersonTabs, Browsers},
 };
+use rho_pull_requests::ScriptedForge;
 
 fn cursor(notification: DaemonNotification) -> Option<BrowserCursorParams> {
     match notification {

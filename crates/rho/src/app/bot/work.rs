@@ -26,7 +26,7 @@ use super::{
     work_stop::WorkStop,
 };
 use crate::{
-    app::pull_requests::unix_ms,
+    app::unix_ms,
     context_fence::fence_context,
     control_chars::{escape_controls, LineBreaks},
     notification_format::MODEL_NOTIFICATION_BYTES,

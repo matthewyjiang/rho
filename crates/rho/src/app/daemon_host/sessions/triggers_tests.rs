@@ -10,12 +10,12 @@ use crate::{
             sessions::test_sessions::{load, Load},
             wire::session_to_wire,
         },
-        pull_requests::ScriptedForge,
         triggers::By,
     },
     workspace::ProjectTrusts,
 };
 use rho_other_agents::permission::PermissionMode;
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a run opening its closed session before the clients are back, which
 // takes the session from the one that had it; one never opened after that; and

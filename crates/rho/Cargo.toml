@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
+rho-pull-requests = { path = "internal/rho-pull-requests" }
 rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-daemon-records = { path = "internal/rho-daemon-records" }
 rho-git = { path = "internal/rho-git" }
@@ -177,6 +178,7 @@ bundled-sqlite = ["rusqlite/bundled", "rho-providers/bundled-sqlite"]
 [dev-dependencies]
 rho-gateways = { path = "internal/rho-gateways", features = ["test-support"] }
 rho-other-agents = { path = "internal/rho-other-agents", features = ["test-support"] }
+rho-pull-requests = { path = "internal/rho-pull-requests", features = ["test-support"] }
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
 rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-daemon-records = { path = "internal/rho-daemon-records", features = ["test-support"] }

@@ -31,12 +31,10 @@ use super::{
     machine_fs::{canonical, check_name, make_root, modified_ns, project_root},
 };
 use crate::blocking::host_work as blocking;
-use crate::{
-    app::pull_requests::checkout::CutShort,
-    git::{self, output_within, NoOutput},
-};
+use crate::git::{self, output_within, NoOutput};
 #[cfg(unix)]
 use rho_host_process::supervised_command::kill_group;
+use rho_pull_requests::checkout::CutShort;
 
 mod clone;
 mod diff;

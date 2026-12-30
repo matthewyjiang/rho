@@ -83,7 +83,7 @@ pub(crate) struct HostCapabilities {
     /// daemon root session; `None` leaves the session without the pull
     /// request tools. One whose idle turns the daemon doesn't start can't
     /// watch.
-    pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    pub(crate) pull_requests: Option<rho_pull_requests::PullRequestInbox>,
     /// The session's side of the daemon's triggers, for a session whose
     /// idle turns the daemon starts; `None` leaves the session without the
     /// `trigger` tool, and no trigger runs in it.

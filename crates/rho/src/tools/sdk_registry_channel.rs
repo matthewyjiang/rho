@@ -8,11 +8,8 @@ use super::{
     },
     AppToolSet,
 };
-use crate::{
-    agent::AgentCapabilities,
-    app::{bot::ChannelSession, pull_requests::PullRequestInbox},
-    config::Config,
-};
+use crate::{agent::AgentCapabilities, app::bot::ChannelSession, config::Config};
+use rho_pull_requests::PullRequestInbox;
 
 impl AppToolSet {
     /// Adds the tools of a session that answers in `channel`, to a set with

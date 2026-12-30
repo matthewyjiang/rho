@@ -157,9 +157,9 @@ mod slow_disk {
                 Sessions,
             },
         },
-        pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     };
+    use rho_pull_requests::ScriptedForge;
 
     // Covers: a session opening while the disk does not give its record of
     // background work, which holds up every request

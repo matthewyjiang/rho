@@ -18,12 +18,12 @@ use super::{
 use crate::{
     app::{
         daemon_host::jobs::{JobId, JobRecord, JobRegistry, JobStore, Presence},
-        pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
     caller_context::CallerContext,
     session::{clearing, Session as StoredSession, SessionOrigin},
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a session deleted without the daemon loses its job, though the
 // daemon already hid it as one whose files are away; and the job of one an

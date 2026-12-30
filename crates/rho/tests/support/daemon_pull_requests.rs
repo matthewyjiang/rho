@@ -27,14 +27,14 @@ const PULL_REQUEST: &str = "cli/cli#14578";
 /// daemon builds to read one pull request's detail.
 const CAPTURED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/app/pull_requests/fixtures/gh_conversation.json"
+    "/internal/rho-pull-requests/src/fixtures/gh_conversation.json"
 );
 
 /// A detail read, as [`CAPTURED`] is, of [`OPEN_PULL_REQUEST`], which is
 /// open with its checks running.
 const CAPTURED_OPEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/src/app/pull_requests/fixtures/gh_checks_running.json"
+    "/internal/rho-pull-requests/src/fixtures/gh_checks_running.json"
 );
 
 /// The pull request [`CAPTURED_OPEN`] is of.

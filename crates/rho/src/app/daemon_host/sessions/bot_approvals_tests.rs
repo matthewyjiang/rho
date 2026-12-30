@@ -21,8 +21,8 @@ use crate::app::{
         },
         wire::session_to_wire,
     },
-    pull_requests::ScriptedForge,
 };
+use rho_pull_requests::ScriptedForge;
 
 struct Asking {
     sessions: Arc<Sessions>,

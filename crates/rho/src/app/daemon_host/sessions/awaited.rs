@@ -21,7 +21,6 @@ use crate::{
         boundary_sources::{any_arrived, BoundarySource},
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
-        pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         session_runtime::BackgroundWait,
         subagent_manager::SubagentManager,
@@ -33,6 +32,7 @@ use crate::{
         workflow_tracker::{WorkflowRailSummary, WorkflowRunTracker},
     },
 };
+use rho_pull_requests::PullRequestInbox;
 
 /// Whether a session that waits on `awaited` waits on `item` of its
 /// background work between turns, as `rho/session/background/list` says:
