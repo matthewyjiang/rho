@@ -1,4 +1,4 @@
-//! Linux daemon process ownership across restart, crash and deliberate stop.
+//! Unix daemon process ownership across restart, crash and deliberate stop.
 
 use std::fs;
 
@@ -12,7 +12,7 @@ use super::{
     tools::{running, Sleepers},
 };
 
-async fn start(
+pub(super) async fn start(
     sandbox: &Sandbox,
     client: &Client,
     kind: &str,
@@ -209,7 +209,11 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
 
     let dir = sandbox.isolated.rho_home().join("process-v1");
     let silent = uuid::Uuid::new_v4();
-    let socket = dir.join(silent.simple().to_string());
+    // macOS test homes can exceed sockaddr_un even before the UUID.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let alias = short.path().join("d");
+    std::os::unix::fs::symlink(&dir, &alias).unwrap();
+    let socket = alias.join(silent.simple().to_string());
     let owner = UnixListener::bind(&socket).unwrap();
     owner.set_nonblocking(true).unwrap();
     let file = fs::OpenOptions::new()
@@ -236,4 +240,32 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
     drop(owner);
     stop(&sandbox);
     assert!(!running(pids.0[0]));
+}
+
+// Covers: the old daemon must not send a command to an installer's replacement
+// or lose the ability to start a process while the path is absent.
+// Owner: daemon process launch.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_or_replaced_daemon_starts_commands_directly() {
+    let sandbox = Sandbox::new();
+    let program = sandbox.isolated.path().join("rho");
+    fs::hard_link(env!("CARGO_BIN_EXE_rho"), &program).unwrap();
+    let (mut daemon, client) = sandbox
+        .spawn_daemon(sandbox.rho_at(&program, MODE), &[])
+        .await;
+    fs::remove_file(&program).unwrap();
+    let (_, service) = start(
+        &sandbox,
+        &client,
+        "service",
+        "echo $$ > service; exec sleep 120",
+    )
+    .await;
+    rho_tui_pty::write_program(&program, "#!/bin/sh\nexit 1\n");
+    let (_, task) = start(&sandbox, &client, "task", "echo $$ > task; exec sleep 120").await;
+    drop(client);
+    stop(&sandbox);
+    assert!(daemon.wait().unwrap().success());
+    assert!(!running(service.0[0]) && !running(task.0[0]));
 }

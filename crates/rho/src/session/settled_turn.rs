@@ -95,7 +95,7 @@ pub(crate) struct TurnMark {
     turn_error: Option<TurnError>,
     /// Only the processes this save tells the agent about, never a rolling
     /// copy of earlier saves. The result and its receipt share one append.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) consumed_processes: Vec<String>,
 }
@@ -109,14 +109,14 @@ impl TurnMark {
             turn_ms: settled.took_ms,
             turn_continues: settled.continues,
             turn_error: settled.failure,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             consumed_processes: Vec::new(),
         }
     }
 
     /// A cut-off script can lose its calls' answers. Step checkpoints and
     /// normal turn completions include them.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn interrupted(&self) -> bool {
         match self.turn_end {
             None

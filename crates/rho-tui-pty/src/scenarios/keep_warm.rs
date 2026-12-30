@@ -194,10 +194,7 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
     let mut harness = spawn()?;
     let result = (|| -> Result<()> {
         for (command, told) in [
-            #[cfg(target_os = "linux")]
             ("restart", "reconnected to rho daemon"),
-            #[cfg(not(target_os = "linux"))]
-            ("restart", "Ended with the daemon"),
             ("stop", "the rho daemon stopped"),
         ] {
             harness.set_phase(command);
@@ -216,7 +213,6 @@ pub(super) fn run_daemon_gone(runner: &ScenarioRunner) -> Result<ScenarioOutcome
                 home.daemon_log()
             );
             harness.wait_for_text(told, STREAM)?;
-            #[cfg(target_os = "linux")]
             if command == "restart" {
                 harness.wait_for_text("1 process running", STREAM)?;
                 harness.wait_for_text(HELD_FIFO, STREAM)?;

@@ -9,6 +9,8 @@ use crate::{session::SessionPersistence, tools::process::helper};
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn scan_processes(&self) {
+        #[cfg(not(target_os = "linux"))]
+        helper::image::remember();
         let home = self.rho_home.clone();
         let owners = tokio::task::spawn_blocking(move || helper::Inventory::scan(&home)).await;
         let owners = match owners {
