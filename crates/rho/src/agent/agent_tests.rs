@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::config::agent_keys::{ADVISOR_AGENT_ID, SESSION_TITLE_AGENT_ID};
 use crate::workspace::ProjectTrust;
 
 // Covers: one bad user definition must not stop discovery (and so startup),

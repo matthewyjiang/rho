@@ -14,7 +14,8 @@ use rho_sdk::SessionId;
 use serde::{Deserialize, Serialize};
 
 use super::{aside, Message};
-use rho_atomic_file::{is_staged, write_bytes_atomically_with_durability, WriteDurability};
+use rho_atomic_file::is_staged;
+use rho_daemon_records::RecordWriter;
 
 /// A queue as its file holds it.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -34,43 +35,51 @@ pub(super) struct Saved {
 
 /// One session's queue file.
 pub(super) struct QueueFile {
-    path: PathBuf,
+    dir: PathBuf,
+    /// `None` when the directory could not be made: then nothing is saved.
+    writer: Option<RecordWriter>,
     session: SessionId,
 }
 
 impl QueueFile {
-    pub(super) fn of(dir: &Path, session: &SessionId) -> Self {
+    pub(super) fn of(dir: &Path, writer: &Option<RecordWriter>, session: &SessionId) -> Self {
         Self {
-            path: dir.join(format!("{session}.json")),
+            dir: dir.to_owned(),
+            writer: writer.clone(),
             session: session.clone(),
         }
     }
 
     /// Replaces the file with `saved`, or deletes it when nothing waits.
-    pub(super) fn write(&self, saved: &Saved) -> io::Result<()> {
-        let dir = self.dir();
-        if saved.messages.is_empty() {
-            return match fs::remove_file(&self.path) {
-                Ok(()) => rho_atomic_file::sync_dir(dir),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error),
-            };
-        }
-        rho_atomic_file::create_private_dir(dir)?;
-        let contents = serde_json::to_vec(saved)?;
-        write_bytes_atomically_with_durability(&self.path, &contents, WriteDurability::Durable)?;
-        rho_atomic_file::sync_dir(dir)
+    /// Waits until the disk has it, or a stop has no more time.
+    pub(super) fn write(&self, saved: Saved) -> io::Result<()> {
+        self.queue(saved)?.saved(&self.name())
     }
 
-    fn dir(&self) -> &Path {
-        self.path
-            .parent()
-            .expect("a queue file sits in a directory")
+    /// Has the writer do what [`Self::write`] does, and waits for nothing.
+    pub(super) fn queue(&self, saved: Saved) -> io::Result<&RecordWriter> {
+        let writer = self.writer()?;
+        if saved.messages.is_empty() {
+            writer.queue(self.name(), None);
+        } else {
+            let contents = move || Ok(serde_json::to_vec(&saved)?);
+            writer.queue(self.name(), Some(Arc::new(contents)));
+        }
+        Ok(writer)
+    }
+
+    fn writer(&self) -> io::Result<&RecordWriter> {
+        let missing = || io::Error::other("the folder of the queues could not be made");
+        self.writer.as_ref().ok_or_else(missing)
+    }
+
+    fn name(&self) -> String {
+        format!("{}.json", self.session)
     }
 
     /// Deletes the file, and every one set aside for it.
     pub(super) fn delete(&self) -> io::Result<()> {
-        let entries = match fs::read_dir(self.dir()) {
+        let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
@@ -84,7 +93,7 @@ impl QueueFile {
             }
         }
         match deleted {
-            true => rho_atomic_file::sync_dir(self.dir()),
+            true => rho_atomic_file::sync_dir(&self.dir),
             false => Ok(()),
         }
     }

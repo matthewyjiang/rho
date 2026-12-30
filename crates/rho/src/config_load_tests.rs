@@ -519,7 +519,7 @@ auth = "anthropic-api-key"
 
     assert_eq!(
         config
-            .internal_agent_model(crate::agent::ADVISOR_AGENT_ID)
+            .internal_agent_model(crate::config::agent_keys::ADVISOR_AGENT_ID)
             .map(|selection| selection.target.clone()),
         Some(crate::config::InternalAgentTarget::ClaudeCli {
             model: Some("opus".into())
@@ -703,7 +703,7 @@ auth = "api-key"
     .unwrap();
 
     assert_eq!(
-        conversation_triple(&config, crate::agent::ADVISOR_AGENT_ID),
+        conversation_triple(&config, crate::config::agent_keys::ADVISOR_AGENT_ID),
         (
             "anthropic".to_string(),
             "claude-sonnet-4-5".to_string(),

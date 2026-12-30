@@ -14,13 +14,13 @@ use serde_json::{Map, Value};
 use super::{
     answer::{by_choice_values, not_open, Answerer},
     canonical,
-    dispatch::parse_arguments,
     lead_folder::{self, Asked, LeadFolder, NewWorkspace},
     prompt_content,
     router::{elsewhere, starts_nothing_there, MachineError, Routed, Target},
     Action, AnswerParams, Caller, CancelParams, ControlError, ListParams, NewParams, PromptParams,
     ReadParams, SessionControl, SteerParams, WaitParams,
 };
+use crate::session::command::parse_arguments;
 
 /// A call that passed [`SessionControl::check`].
 pub(crate) struct Checked {

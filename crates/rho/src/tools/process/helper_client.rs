@@ -209,43 +209,8 @@ impl Client {
         let bytes = serde_json::to_vec(&start)?;
         let len = u32::try_from(bytes.len()).map_err(io::Error::other)?;
         let (mut stream, child) = UnixStream::pair()?;
-        let mut cmd = Command::new(image.path());
-        cmd.current_dir(&self.home)
-            .env_clear()
-            .stdin(OwnedFd::from(child.into_std()?))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(debug_assertions)]
-        if let Some(lock) = std::env::var_os(crate::daemon::test_owner::VARIABLE) {
-            cmd.env(crate::daemon::test_owner::VARIABLE, lock);
-        }
-        cmd.as_std_mut().arg0("rho-process-v1");
-        rho_tools::process_session::start_in_own_session(cmd.as_std_mut());
-        #[cfg(target_os = "linux")]
-        // SAFETY: only an async-signal-safe syscall after fork. Keep the exec-error
-        // pipe open through exec, but don't leak unrelated fds into the helper.
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::syscall(
-                    libc::SYS_close_range,
-                    3u32,
-                    u32::MAX,
-                    libc::CLOSE_RANGE_CLOEXEC,
-                ) < 0
-                {
-                    // Rust opens its own descriptors close-on-exec. Keep that
-                    // baseline on pre-5.11 kernels and older seccomp filters.
-                    let error = io::Error::last_os_error();
-                    if !matches!(
-                        error.raw_os_error(),
-                        Some(libc::ENOSYS | libc::EINVAL | libc::EPERM)
-                    ) {
-                        return Err(error);
-                    }
-                }
-                Ok(())
-            });
-        }
+        let mut cmd = Command::from(helper_command(&image.path(), &self.home));
+        cmd.stdin(OwnedFd::from(child.into_std()?));
         let mut child = cmd.spawn()?;
         drop(cmd);
         #[cfg(target_os = "linux")]
@@ -379,6 +344,7 @@ impl Client {
                 }
             };
             tokio::select! {
+                biased;
                 _ = detached.changed() => (),
                 () = follow => (),
             }
@@ -391,12 +357,8 @@ impl Client {
     ) -> io::Result<Option<UnixStream>> {
         match result {
             Ok(Some((stream, view))) => {
-                if self.apply(view) {
-                    Ok(Some(stream))
-                } else {
-                    let _ = stream.try_write(&[ACK]);
-                    Ok(None)
-                }
+                self.apply(view);
+                Ok(Some(stream))
             }
             Ok(None) => Ok(None),
             Err(error) => {
@@ -411,7 +373,7 @@ impl Client {
         if let Some(intent) = self.intent {
             write.write_u8(intent).await?;
         }
-        loop {
+        while self.record.lock().unwrap().state.is_live() {
             let next = frame(&mut read, &self.id);
             tokio::pin!(next);
             let view = loop {
@@ -426,14 +388,31 @@ impl Client {
                     }
                 }
             };
-            if !self.apply(view) {
-                let _ = write.write_u8(ACK).await;
-                return Ok(());
-            }
+            self.apply(view);
+        }
+        self.settled().await;
+        let _ = write.write_u8(ACK).await;
+        self.record.lock().unwrap().released = true;
+        self.exited.notify_waiters();
+        Ok(())
+    }
+
+    /// Resolves once nobody needs the helper's copy of the result: the saved
+    /// conversation has it, or the session's shutdown ended the command.
+    async fn settled(&self) {
+        loop {
+            let changed = {
+                let record = self.record.lock().unwrap();
+                if record.told || (self.intent.is_some() && !record.stop_asked) {
+                    return;
+                }
+                record.notify.clone().notified_owned()
+            };
+            changed.await;
         }
     }
 
-    fn apply(&self, view: Snapshot) -> bool {
+    fn apply(&self, view: Snapshot) {
         let live = view.state.is_live();
         if !live {
             if let Ok(Receipt { end: Some(end), .. }) = self.receipt() {
@@ -474,7 +453,6 @@ impl Client {
         if !live {
             self.exited.notify_waiters();
         }
-        live
     }
 
     fn apply_end(&self, end: &super::End) {
@@ -500,8 +478,27 @@ impl Client {
         view.state = state;
         view.next_cursor = view.available_cursor;
         view.terminal_detail = Some(detail);
+        self.record.lock().unwrap().released = true;
         self.apply(view);
     }
+}
+
+/// Starts `program`, a copy of this one, as [`super::process_helper`] in the
+/// Rho home. Give it no `pre_exec` hook: std then forks, which stops the threads
+/// of a large daemon until its page tables are copied. The helper does such
+/// work itself.
+pub(super) fn helper_command(program: &Path, home: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg0("rho-process-v1")
+        .current_dir(home)
+        .env_clear()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(debug_assertions)]
+    if let Some(lock) = std::env::var_os(crate::daemon::test_owner::VARIABLE) {
+        cmd.env(crate::daemon::test_owner::VARIABLE, lock);
+    }
+    cmd
 }
 
 async fn frame(read: &mut (impl AsyncRead + Unpin), id: &str) -> io::Result<Snapshot> {

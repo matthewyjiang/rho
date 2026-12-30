@@ -112,7 +112,7 @@ fn a_current_version_index_gains_its_missing_parts() {
     let complete = schema_parts(&fresh).unwrap();
 
     for missing in [
-        "alter table sessions drop column mark",
+        "drop index sessions_places_idx; alter table sessions drop column mark",
         "drop trigger search_session_update",
         "drop table search_journal_identity",
         "drop index sessions_parent_idx",

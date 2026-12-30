@@ -45,7 +45,7 @@ pub(super) use control::{ended_trigger_target, trigger_target};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     History(HistoryAction),
-    Control(crate::app::session_control::Action),
+    Control(crate::session::command::Action),
     /// The built-in lead replies to what a bot sent it from a channel.
     Reply,
 }
@@ -66,7 +66,7 @@ impl Route {
     /// `read`, whether it names an `anchor`. A `null` anchor counts as
     /// absent, as every `null` argument does (see [`Action::parse`]).
     pub(crate) fn of(arguments: &serde_json::Value) -> Option<Self> {
-        use crate::app::session_control::Action as Control;
+        use crate::session::command::Action as Control;
         let name = arguments.get("action")?.as_str()?;
         let anchored = arguments
             .get("anchor")
@@ -87,7 +87,7 @@ impl Route {
     /// `None` for a call that names no one session: a `list`, and history,
     /// whose `read` names a search handle as `session`.
     pub(crate) fn session_call(self) -> Option<rho_protocol::SessionCall> {
-        use crate::app::session_control::Action as Control;
+        use crate::session::command::Action as Control;
         match self {
             Self::Control(Control::New) => Some(rho_protocol::SessionCall::Started),
             Self::Control(

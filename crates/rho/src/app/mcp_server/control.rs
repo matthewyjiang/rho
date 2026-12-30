@@ -22,10 +22,11 @@ use rho_protocol::{
 use serde_json::{Map, Value};
 
 use super::lasts::{denies, lasts_of, Lasts};
+use crate::session::command::Action;
 use crate::{
     app::{
         daemon_client::{Daemon, DaemonError},
-        session_control::{messaged, unanswered, Action, ControlError, OutsideCaller, Reach},
+        session_control::{messaged, unanswered, ControlError, OutsideCaller, Reach},
     },
     daemon::ConnectAs,
 };

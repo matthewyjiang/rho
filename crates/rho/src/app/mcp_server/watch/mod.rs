@@ -56,7 +56,8 @@ use super::{
     webhooks::{Unbound, WebhookSet},
     Asker, Terms,
 };
-use crate::app::session_control::{parse_arguments, Action, ControlError, OutsideCaller};
+use crate::app::session_control::{ControlError, OutsideCaller};
+use crate::session::command::{parse_arguments, Action};
 
 mod book;
 mod delivery;
@@ -299,7 +300,8 @@ impl Watches {
             ServedTool::Watch => {
                 self.watch(
                     call,
-                    parse_arguments(ServedTool::Watch.name(), arguments)?,
+                    parse_arguments(ServedTool::Watch.name(), arguments)
+                        .map_err(ControlError::from)?,
                     target,
                 )
                 .await
@@ -307,7 +309,8 @@ impl Watches {
             ServedTool::Unwatch => {
                 self.unwatch(
                     call.caller,
-                    parse_arguments(ServedTool::Unwatch.name(), arguments)?,
+                    parse_arguments(ServedTool::Unwatch.name(), arguments)
+                        .map_err(ControlError::from)?,
                 )
                 .await
             }

@@ -6,6 +6,7 @@
 //! saved, is heard by no hook but the `before_tool_use` gate, and ends
 //! with the title.
 
+use crate::config::agent_keys::SESSION_TITLE_AGENT_ID;
 use std::{num::NonZeroUsize, path::PathBuf, sync::Arc, time::Duration};
 
 use rho_sdk::{SessionId, StopReason, UserInput};
@@ -17,7 +18,7 @@ use super::{
 };
 use crate::{
     added_dirs::AddedDirs,
-    agent::{internal_definition, AgentRuntimeSpec, SESSION_TITLE_AGENT_ID},
+    agent::{internal_definition, AgentRuntimeSpec},
     config::{CodemodeConfig, Config},
     session_environment::SessionEnvironment,
     title::{title_from_answer, title_model_from_config},

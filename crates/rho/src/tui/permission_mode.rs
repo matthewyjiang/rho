@@ -1,5 +1,5 @@
 use super::{agent_picker::InternalAgentModelPickerOrigin, App, ComposerMode, Entry};
-use crate::agent::PERMISSION_CLASSIFIER_AGENT_ID;
+use crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID;
 use rho_other_agents::permission::PermissionMode;
 
 const SELECT_CLASSIFIER_MODEL_STARTUP_STATUS: &str =

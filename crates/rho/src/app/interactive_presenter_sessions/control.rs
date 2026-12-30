@@ -15,9 +15,12 @@ use serde_json::Value;
 
 use super::{body, child_card, quoted_first_line, result, session_arg, short_id, string_arg, Verb};
 use crate::agent::agent_display_name_on;
-use crate::app::session_control::{
-    Action, AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn,
-    ReadResult, SteerResult, Titled, WaitResult,
+use crate::session::command::{
+    params::{
+        AnswerResult, CancelResult, ListResult, NewResult, PromptResult, PromptedTurn, ReadResult,
+        SteerResult, Titled, WaitResult,
+    },
+    Action,
 };
 use crate::{
     presentation::{label::plural, tool_output::strip_escapes},

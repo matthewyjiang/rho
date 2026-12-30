@@ -17,9 +17,9 @@ use rho_tools::cancellation::RunCancellation;
 use super::{run_prompt, HeadlessView, ParentQuestions, PromptEnd, RunReporter, Stops};
 use crate::{
     app::{
+        agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         agent_binding::{narrower_permission_mode, BoundAgent},
         agent_concurrency::RunSlot,
-        cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         session_runtime::{
             subagent_session, CurrentMcp, HostCapabilities, LeftOut, NodeSession, QuestionSupport,
             RunShape, SessionBuild, SessionLaunch, SessionOpening, SessionRole, SessionRuntime,

@@ -52,12 +52,12 @@ impl Default for CompactionConfig {
 impl From<&Config> for CompactionConfig {
     fn from(config: &Config) -> Self {
         let summarizer = config
-            .internal_agent_model(crate::agent::COMPACTION_AGENT_ID)
+            .internal_agent_model(crate::config::agent_keys::COMPACTION_AGENT_ID)
             .and_then(|selection| {
                 // The compaction agent cannot delegate, so config load keeps
                 // every selection on Rho's stack.
                 crate::agent::ResolvedRhoModel::for_agent(
-                    crate::agent::COMPACTION_AGENT_ID,
+                    crate::config::agent_keys::COMPACTION_AGENT_ID,
                     &config.providers,
                     selection,
                 )

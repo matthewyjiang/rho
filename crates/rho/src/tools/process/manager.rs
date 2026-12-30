@@ -348,6 +348,7 @@ impl ProcessManager {
             let mut record = record.lock().unwrap();
             if saved(&record) && !record.told {
                 record.told = true;
+                record.notify.notify_waiters();
                 any = true;
             }
         }
@@ -564,7 +565,7 @@ impl ProcessManager {
                 Some(super::KeptProcess {
                     started: record.started,
                     role: record.role,
-                    told: record.told,
+                    told: record.told && (record.released || !record.helper),
                     helper: record.helper,
                     stop_asked: record.stop_asked,
                     summary: super::LiveProcessSummary {

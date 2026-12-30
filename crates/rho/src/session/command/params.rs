@@ -16,8 +16,11 @@ use rho_protocol::{
 use schemars::JsonSchema;
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
-use super::ControlError;
 use rho_other_agents::agent_runtime::AgentRuntime;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct InvalidArguments(pub(crate) String);
 
 /// How many sessions `list` returns by default.
 //
@@ -87,10 +90,10 @@ pub(crate) struct ListParams {
 }
 
 impl ListParams {
-    pub(super) fn limit(&self) -> Result<usize, ControlError> {
+    pub(crate) fn limit(&self) -> Result<usize, InvalidArguments> {
         let limit = self.limit.map_or(DEFAULT_LIST_LIMIT, NonZeroUsize::get);
         if limit > MAX_LIST_LIMIT {
-            return Err(ControlError::Invalid(format!(
+            return Err(InvalidArguments(format!(
                 "list limit: limit {MAX_LIST_LIMIT}, asked {limit}"
             )));
         }
@@ -99,7 +102,7 @@ impl ListParams {
 
     /// Whether `job` passes the filters that need no path: `state`,
     /// `opened_by`, and `hide_idle`.
-    pub(super) fn keeps(&self, job: &JobSummary) -> bool {
+    pub(crate) fn keeps(&self, job: &JobSummary) -> bool {
         self.state.is_none_or(|state| job.state == state)
             && self
                 .opened_by
@@ -200,7 +203,7 @@ impl SessionEntry {
     /// Its title is the one the daemon follows while it has the session
     /// loaded, which starts as the saved one; else the one `saved` holds
     /// for it, which the entry takes.
-    pub(super) fn of_job(
+    pub(crate) fn of_job(
         job: JobSummary,
         writers: &HashMap<JobId, SessionId>,
         saved: &mut HashMap<SessionId, String>,
@@ -246,21 +249,21 @@ pub(crate) struct ReadParams {
 
 /// Which characters of a transcript `read` returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Window {
-    pub(super) start: usize,
+pub(crate) struct Window {
+    pub(crate) start: usize,
     chars: usize,
 }
 
 impl ReadParams {
-    pub(super) fn window(&self) -> Result<Window, ControlError> {
+    pub(crate) fn window(&self) -> Result<Window, InvalidArguments> {
         let chars = self.chars.map_or(DEFAULT_READ_CHARS, NonZeroUsize::get);
         if chars > MAX_READ_CHARS {
-            return Err(ControlError::Invalid(format!(
+            return Err(InvalidArguments(format!(
                 "read window: limit {MAX_READ_CHARS} characters, asked {chars}"
             )));
         }
         if self.from.is_some() && self.start > 0 {
-            return Err(ControlError::Invalid(
+            return Err(InvalidArguments(
                 "a read takes `start` or `from`, not both".to_owned(),
             ));
         }
@@ -289,7 +292,7 @@ pub(crate) struct ReadResult {
 }
 
 impl ReadResult {
-    pub(super) fn window(session: SessionId, transcript: &str, window: Window) -> Self {
+    pub(crate) fn window(session: SessionId, transcript: &str, window: Window) -> Self {
         let total_chars = transcript.chars().count();
         let start = window.start.min(total_chars);
         let end = start.saturating_add(window.chars).min(total_chars);
@@ -387,7 +390,7 @@ impl NewParams {
     /// The caller's words are quoted and escaped, so none passes for rho's.
     /// The repositories come last and their number first, so a long list
     /// that is cut hides neither how many there are nor the rest.
-    pub(super) fn setup(&self) -> Option<String> {
+    pub(crate) fn setup(&self) -> Option<String> {
         // Every field, so that a new one is named here too, or left out on
         // purpose: the approval names these three already.
         let Self {
@@ -580,13 +583,13 @@ pub(crate) struct AnswerParams {
 
 impl AnswerParams {
     /// The answer the call gives: its `answers`, or a decline.
-    pub(super) fn answer(&self) -> Result<QuestionAnswer, ControlError> {
+    pub(crate) fn answer(&self) -> Result<QuestionAnswer, InvalidArguments> {
         match (&self.answers, self.decline) {
             (Some(answers), false) => Ok(QuestionAnswer::Answers {
                 answers: answers.clone(),
             }),
             (None, true) => Ok(QuestionAnswer::Decline),
-            (Some(_), true) | (None, false) => Err(ControlError::Invalid(
+            (Some(_), true) | (None, false) => Err(InvalidArguments(
                 "`answer` takes either `answers` or `decline: true`".into(),
             )),
         }
@@ -626,17 +629,17 @@ pub(crate) struct WaitParams {
 }
 
 impl WaitParams {
-    pub(super) fn timeout(&self) -> Result<Duration, ControlError> {
+    pub(crate) fn timeout(&self) -> Result<Duration, InvalidArguments> {
         let secs = self.timeout_secs.unwrap_or(DEFAULT_WAIT_SECS);
         if secs > MAX_WAIT_SECS {
-            return Err(ControlError::Invalid(format!(
+            return Err(InvalidArguments(format!(
                 "wait timeout: limit {MAX_WAIT_SECS} s, asked {secs} s; call again with the cursor to wait longer"
             )));
         }
         Ok(Duration::from_secs(secs))
     }
 
-    pub(super) fn cursor(&self) -> Result<Option<Cursor>, ControlError> {
+    pub(crate) fn cursor(&self) -> Result<Option<Cursor>, InvalidArguments> {
         self.cursor.as_deref().map(parse_cursor).transpose()
     }
 }
@@ -677,12 +680,12 @@ pub(crate) struct WaitResult {
 }
 
 /// A cursor as `wait` hands it out: `<stream>:<seq>`.
-pub(super) fn format_cursor(cursor: &Cursor) -> String {
+pub(crate) fn format_cursor(cursor: &Cursor) -> String {
     format!("{}:{}", cursor.stream, cursor.seq.0)
 }
 
-pub(super) fn parse_cursor(text: &str) -> Result<Cursor, ControlError> {
-    let invalid = || ControlError::Invalid(format!("cursor {text:?} is not one `wait` returned"));
+pub(crate) fn parse_cursor(text: &str) -> Result<Cursor, InvalidArguments> {
+    let invalid = || InvalidArguments(format!("cursor {text:?} is not one `wait` returned"));
     let (stream, seq) = text.rsplit_once(':').ok_or_else(invalid)?;
     let seq = seq.parse().map_err(|_| invalid())?;
     if stream.is_empty() {

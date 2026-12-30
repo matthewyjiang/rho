@@ -24,7 +24,7 @@ use rho_workflow::{
 };
 
 use super::{
-    agent_binding::{root_host_tools, LaunchTools},
+    agent_binding::{root_host_tools, settlement, LaunchTools},
     automation, cli_config,
     config_repository::ConfigRepository,
 };
@@ -353,7 +353,7 @@ async fn prepare_plan(file: &Path, inputs: &[String], cli: &Cli) -> anyhow::Resu
         cli,
         &crate::credential_store::AppCredentialStore,
     )?;
-    cli_config::normalize_reasoning(
+    settlement::normalize_reasoning(
         &mut config,
         if cli.reasoning.is_some() {
             rho_providers::model::ReasoningRequestSource::Explicit

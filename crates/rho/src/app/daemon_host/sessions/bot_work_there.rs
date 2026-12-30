@@ -27,6 +27,7 @@ use super::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::session::command::params::WaitResult;
 use crate::{
     app::{
         daemon_host::{jobs::SessionJob, wire::session_to_wire},
@@ -35,7 +36,7 @@ use crate::{
             children::{ChildStarter, Heard, RemoteChild},
             reach::MeshReach,
         },
-        session_control::{look, Look, WaitResult},
+        session_control::{look, Look},
         unix_ms,
     },
     caller_context::{CallerContext, Scope},

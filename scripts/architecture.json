@@ -184,6 +184,26 @@
       "reason": "the daemon client is shared by every frontend; ACP and rho attach build on it, never the reverse"
     },
     {
+      "roots": ["crates/rho/src/config*.rs"],
+      "sequences": [["agent", "::"], ["permission_classifier", "::"]],
+      "reason": "settings own agent keys without loading runtime definitions or classifier policy"
+    },
+    {
+      "roots": ["crates/rho/src/app/headless_host/child.rs", "crates/rho/src/app/session_options", "crates/rho/src/app/agent_binding*.rs"],
+      "sequences": [["cli_config"]],
+      "reason": "child agents and session options settle models independently of CLI configuration"
+    },
+    {
+      "roots": ["crates/rho/src/session/command", "crates/rho/src/session/handles.rs"],
+      "sequences": [["app"], ["daemon"], ["tui"], ["tools"]],
+      "reason": "session commands and handle syntax describe calls without host execution or presentation"
+    },
+    {
+      "roots": ["crates/rho/src/session/search_machines.rs", "crates/rho/src/app/session_runtime/origin_stamp.rs", "crates/rho/src/app/interactive_presenter_sessions.rs", "crates/rho/src/app/interactive_presenter_sessions", "crates/rho/src/tools/sessions/answer.rs"],
+      "sequences": [["session_control"], ["mesh"]],
+      "reason": "history, stamps, cards and tool results use session names and command data without live routing"
+    },
+    {
       "roots": ["crates/rho/src/app/session_runtime"],
       "sequences": [["agent_client_protocol"], ["app", "::", "acp"]],
       "reason": "the session runtime is UI- and protocol-free; ACP adapts it from app::acp, never the reverse"

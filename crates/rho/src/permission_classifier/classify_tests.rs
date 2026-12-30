@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::config::agent_keys::DECISION_SCREEN_ID;
 use pretty_assertions::assert_eq;
 use rho_providers::{model::models_dev::ModelMetadata, reasoning::ReasoningLevel};
 use rho_sdk::{
@@ -23,10 +24,10 @@ use super::{
         ClassifyRequest, Screen, PROVIDER_UNAVAILABLE, SIGN_IN_FAILED,
     },
     classify_capability_request, render_classifier_transcript, ClassifierVerdict, TranscriptBudget,
-    TranscriptOverBudget, DECISION_SCREEN_ID, DEFAULT_SCREEN_ALLOW_PERCENT, REVIEW_QUESTION,
+    TranscriptOverBudget, DEFAULT_SCREEN_ALLOW_PERCENT, REVIEW_QUESTION,
 };
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
+    config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{Config, InternalAgentModelConfig},
 };
 

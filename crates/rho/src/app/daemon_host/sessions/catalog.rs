@@ -90,28 +90,32 @@ impl Sessions {
             _ => (Vec::new(), Vec::new()),
         };
         let jobs = self.jobs.clone();
-        let page = store_blocking("list the sessions", move || {
-            Ok(catalog::list(
-                cwd.as_deref(),
-                cursor.as_deref(),
-                limit,
-                &jobs.pruned_worktrees(),
-            ))
+        let (page, top) = store_blocking("list the sessions", move || {
+            let (cwd, pruned) = (cwd.as_deref(), jobs.pruned_worktrees());
+            let page = catalog::list(cwd, cursor.as_deref(), limit, &pruned);
+            Ok(page.map(|page| {
+                let top = match cursor {
+                    None => catalog::top_after(&page, &jobs.busy_sessions(), cwd, limit, &pruned),
+                    Some(_) => Vec::new(),
+                };
+                (page, top)
+            }))
         })
         .await?
         .map_err(catalog_failed("list the sessions"))?;
         catalog::reconcile_behind();
-        let seen = self.listing_of(page.sessions.iter().map(|summary| summary.id.as_str()));
-        Ok(SessionListDetailedResponse::new(
-            page.sessions
-                .into_iter()
-                .zip(seen)
-                .map(|(summary, seen)| summary_to_wire(summary, seen))
-                .collect(),
-            page.next_cursor,
-        )
-        .with_remote(remote)
-        .with_remote_by_holder(remote_by_holder))
+        let listed = page.sessions.len();
+        let rows: Vec<_> = page.sessions.into_iter().chain(top).collect();
+        let seen = self.listing_of(rows.iter().map(|summary| summary.id.as_str()));
+        let mut rows = rows
+            .into_iter()
+            .zip(seen)
+            .map(|(summary, seen)| summary_to_wire(summary, seen));
+        let sessions = rows.by_ref().take(listed).collect();
+        Ok(SessionListDetailedResponse::new(sessions, page.next_cursor)
+            .with_top(rows.collect())
+            .with_remote(remote)
+            .with_remote_by_holder(remote_by_holder))
     }
 
     /// Lists `children`, the sessions this daemon's sessions started on

@@ -65,6 +65,7 @@ struct Start {
 
 /// Private entry point before normal CLI and runtime setup.
 pub fn process_helper() -> std::process::ExitCode {
+    leave_daemon();
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -72,6 +73,20 @@ pub fn process_helper() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(_) => std::process::ExitCode::FAILURE,
+    }
+}
+
+/// Leaves the daemon's session, so nothing sent to that ends the command, and
+/// closes what the daemon had open. Call before anything here opens a file.
+fn leave_daemon() {
+    // SAFETY: neither call takes a pointer, and only the standard descriptors
+    // have an owner in this process yet.
+    unsafe {
+        libc::setsid();
+        // Before Linux 5.9, or under a filter, only what the daemon opened
+        // close-on-exec is closed, which is all that Rust opens.
+        #[cfg(target_os = "linux")]
+        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
     }
 }
 
@@ -313,6 +328,12 @@ impl Owner {
                     if finished.is_some() || offline.is_some() => {
                     if finished.is_some() {
                         return Ok(());
+                    }
+                    // It may never open the session, and is there all the same.
+                    let home = self.path.ancestors().nth(2);
+                    if home.is_some_and(crate::daemon::runs_for) {
+                        offline = Some(Instant::now() + retention);
+                        continue;
                     }
                     expired = true;
                     offline = None;

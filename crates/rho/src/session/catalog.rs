@@ -7,7 +7,7 @@
 use std::{
     borrow::Cow,
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +19,7 @@ use std::{
 
 use super::{
     folder_check::{self, Presence},
-    index,
+    index::{self, SessionPlace},
     layout::session_dir_in_root,
     person_facing, session_root, Session, SessionSummary, SessionTarget,
 };
@@ -234,6 +234,90 @@ pub(super) fn list_in_root(
     Ok(page(summaries, after.as_ref(), limit))
 }
 
+/// Of the sessions on the pages after `first`, [`list`]'s first, those a client
+/// that puts each under the one that started it needs to show what a person sees
+/// at once: the main rows not put away, which are leads and those no listed
+/// session started, and the starters, at any depth, of the sessions of
+/// `first` and of those `at_work`. None when they are more than `limit`: a part
+/// of them would not be enough; nor when they can't be read, as [`list`] still
+/// lists without an index. Blocking.
+pub(crate) fn top_after(
+    first: &CatalogPage,
+    at_work: &HashSet<rho_sdk::SessionId>,
+    cwd: Option<&Path>,
+    limit: NonZeroUsize,
+    pruned: &HashMap<String, PathBuf>,
+) -> Vec<SessionSummary> {
+    session_root()
+        .map_err(CatalogError::Store)
+        .and_then(|root| top_after_in_root(&root, first, at_work, cwd, limit, pruned))
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the top sessions of later pages");
+            Vec::new()
+        })
+}
+
+fn top_after_in_root(
+    root: &Path,
+    first: &CatalogPage,
+    at_work: &HashSet<rho_sdk::SessionId>,
+    cwd: Option<&Path>,
+    limit: NonZeroUsize,
+    pruned: &HashMap<String, PathBuf>,
+) -> Result<Vec<SessionSummary>, CatalogError> {
+    let Some(next) = parse_cursor(first.next_cursor.as_deref())? else {
+        return Ok(Vec::new());
+    };
+    let cwd = cwd.map(|cwd| saved_as(root, cwd)).transpose()?.flatten();
+    let listed_of = |ids: HashSet<&str>| {
+        let mut rows = index::rows_of(root, ids).map_err(CatalogError::Store)?;
+        rows.retain(|row| cwd.as_ref().is_none_or(|cwd| row.cwd == *cwd));
+        keep_listed(root, &mut rows, pruned);
+        Ok::<_, CatalogError>(rows)
+    };
+    let here: HashSet<&str> = first.sessions.iter().map(|row| row.id.as_str()).collect();
+    let places = index::places(root, cwd.as_deref()).map_err(CatalogError::Store)?;
+    let later = || {
+        places
+            .iter()
+            .filter(|place| !here.contains(place.id.as_str()))
+    };
+    // Where nothing starts sessions, all are such.
+    let is_main =
+        |place: &&SessionPlace| !place.is_away && (place.is_lead || place.started_by.is_none());
+    if later().filter(is_main).count() > limit.get() {
+        return Ok(Vec::new());
+    }
+    let started_by = places
+        .iter()
+        .filter_map(|place| place.started_by.as_deref());
+    let starters = listed_of(started_by.collect())?;
+    let starters: HashSet<&str> = starters.iter().map(|row| row.id.as_str()).collect();
+    let starter_of = |place: &SessionPlace| starters.get(place.started_by.as_deref()?).copied();
+    let is_main =
+        |place: &&SessionPlace| !place.is_away && (place.is_lead || starter_of(place).is_none());
+    let mut top: HashSet<&str> = later()
+        .filter(is_main)
+        .map(|place| place.id.as_str())
+        .collect();
+    let by_id: HashMap<&str, &SessionPlace> = places
+        .iter()
+        .map(|place| (place.id.as_str(), place))
+        .collect();
+    let at_work = at_work.iter().map(rho_sdk::SessionId::as_str);
+    let mut under: Vec<&str> = here.iter().copied().chain(at_work).collect();
+    while let Some(id) = under.pop() {
+        let starter = by_id.get(id).and_then(|place| starter_of(place));
+        if let Some(starter) = starter.filter(|id| !here.contains(id) && top.insert(id)) {
+            under.push(starter);
+        }
+    }
+    if top.len() > limit.get() {
+        return Ok(Vec::new());
+    }
+    Ok(page(listed_of(top)?, Some(&next), limit).sessions)
+}
+
 /// The sessions the catalog lists after `after`, newest first, by their rows:
 /// more than `limit` where there are, for [`page`] to tell that a page follows.
 fn first_listable(
@@ -259,14 +343,19 @@ fn first_listable(
             let cwd = row.cwd.to_string_lossy().into_owned();
             (row.updated_at, row.id.clone(), cwd)
         });
-        person_facing::keep(root, &mut rows);
-        retain_listable(&mut rows, pruned);
-        let saved = rows.into_iter().filter(|row| row.path.exists());
-        listed.extend(saved.take(wanted - listed.len()));
+        keep_listed(root, &mut rows, pruned);
+        listed.extend(rows.into_iter().take(wanted - listed.len()));
         if is_last || listed.len() >= wanted {
             return Ok(listed);
         }
     }
+}
+
+/// Keeps the `rows` the catalog lists.
+fn keep_listed(root: &Path, rows: &mut Vec<SessionSummary>, pruned: &HashMap<String, PathBuf>) {
+    person_facing::keep(root, rows);
+    retain_listable(rows, pruned);
+    rows.retain(|row| row.path.exists());
 }
 
 /// Every session the catalog lists, in no order: [`list`]'s sessions,

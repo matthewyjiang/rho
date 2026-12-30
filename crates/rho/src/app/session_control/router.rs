@@ -34,11 +34,12 @@ use super::{
     Caller, ControlError, Daemon, DaemonError, Grant, Holder, MachineReach, SessionControl,
 };
 use crate::app::mesh::{
-    addressed::{self, Addressed},
+    addressed::Addressed,
     children::Heard,
     reach::MeshReach,
     supervisor::{LinkUnavailable, PeerLink},
 };
+use crate::session::handles;
 use rho_other_agents::grant_limits::Workspaces;
 
 /// The longest session control waits for a linked machine to answer a
@@ -107,7 +108,7 @@ impl Routed {
 
 /// Session `session` of the machine called `machine`, as results name it.
 pub(super) fn qualified(machine: &str, session: &SessionId) -> SessionId {
-    SessionId::new(addressed::qualified(machine, session.as_str()))
+    SessionId::new(handles::qualified(machine, session.as_str()))
 }
 
 impl Target {
@@ -150,6 +151,19 @@ pub(super) enum Sender {
 }
 
 impl Reached<'_> {
+    pub(super) fn peer(machine: &DaemonIdentity) -> Result<Self, ControlError> {
+        let reach = MeshReach::get().ok_or_else(|| MachineError::NoLinks {
+            named: machine.name.clone(),
+            machine: machine.name.clone(),
+        })?;
+        let link = reach.links.link(&machine.id).map_err(MachineError::from)?;
+        Ok(Reached::Peer {
+            machine: machine.clone(),
+            link,
+            reach,
+        })
+    }
+
     /// Sends `M`, waiting at most [`PEER_TIMEOUT`] for a linked machine.
     pub(super) async fn request<M: Method>(
         &self,
@@ -376,7 +390,7 @@ impl SessionControl {
         caller: &Caller,
         session: &SessionId,
     ) -> Result<Routed, ControlError> {
-        let Some((machine, id)) = addressed::split_qualified(session.as_str()) else {
+        let Some((machine, id)) = handles::split_qualified(session.as_str()) else {
             return Ok(Routed {
                 target: Target::Local,
                 session: session.clone(),
@@ -393,18 +407,7 @@ impl SessionControl {
     pub(super) fn reached(&self, target: &Target) -> Result<Reached<'_>, ControlError> {
         match target {
             Target::Local => Ok(Reached::Local(&self.daemon)),
-            Target::Peer(machine) => {
-                let reach = MeshReach::get().ok_or_else(|| MachineError::NoLinks {
-                    named: machine.name.clone(),
-                    machine: machine.name.clone(),
-                })?;
-                let link = reach.links.link(&machine.id).map_err(MachineError::from)?;
-                Ok(Reached::Peer {
-                    machine: machine.clone(),
-                    link,
-                    reach,
-                })
-            }
+            Target::Peer(machine) => Reached::peer(machine),
         }
     }
 

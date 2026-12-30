@@ -871,7 +871,7 @@ impl AppToolSet {
                 permission_requests: sender,
                 classifier_configured: config
                     .internal_agents
-                    .contains_key(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID),
+                    .contains_key(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID),
             })),
             slot,
             permission_requests: Some(receiver),

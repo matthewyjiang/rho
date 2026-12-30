@@ -55,7 +55,7 @@ pub(crate) fn config_for_new_session(
 ) -> anyhow::Result<Config> {
     file.providers.activate()?;
     let mut config = crate::app::relaunch_config(agent, file);
-    crate::app::cli_config::normalize_reasoning(
+    crate::app::agent_binding::settlement::normalize_reasoning(
         &mut config,
         rho_providers::model::ReasoningRequestSource::PersistedOrDefault,
     )?;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::{DraftOptions, LaunchFlag, SettingOrigin, SettingOrigins};
 use crate::{
-    agent::PERMISSION_CLASSIFIER_AGENT_ID,
+    config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID,
     config::{AuthOrigin, Config, InternalAgentModelConfig},
 };
 use rho_other_agents::permission::PermissionMode;

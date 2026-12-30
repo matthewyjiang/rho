@@ -171,7 +171,7 @@ pub(crate) fn apply_agent_changes(
     let auto_without_classifier = |config: &Config| {
         config.permission_mode == rho_other_agents::permission::PermissionMode::Auto
             && config
-                .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+                .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
                 .is_none()
     };
     if auto_without_classifier(&after) && !auto_without_classifier(&before) {

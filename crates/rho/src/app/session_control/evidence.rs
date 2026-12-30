@@ -5,24 +5,24 @@
 
 use futures_util::future::join_all;
 use rho_protocol::{
-    methods::SessionEvidenceRead, ClientError, ErrorCode, SessionEvidenceParams, SessionId,
+    methods::SessionEvidenceRead, ClientError, DaemonIdentity, ErrorCode, SessionEvidenceParams,
+    SessionId,
 };
 use serde_json::{Map, Value};
 
 use super::{
     error_code,
-    router::{MachineError, Target},
+    router::{MachineError, Reached, Target},
     Action, Caller, ControlError, DaemonError, SessionControl,
 };
 use crate::{
     app::mesh::reach::MeshReach,
-    session::search::{Answer, Gaps, Machines},
+    session::search::{for_each_machine, qualify_read, Answer, Gaps, Machines, Request},
 };
 
 /// One linked machine whose history a call reads.
 pub(crate) struct HistoryOn {
-    target: Target,
-    pub(crate) machine: String,
+    machine: DaemonIdentity,
 }
 
 /// The machines a search covers.
@@ -45,18 +45,73 @@ impl Covered {
     pub(crate) fn is_here_alone(&self) -> bool {
         self.here && self.linked.is_empty() && self.refused.is_empty()
     }
+
+    /// What each linked machine answers the tool's `arguments` with, all
+    /// asked at once, and which of them didn't and why.
+    pub(crate) async fn evidence_of_each(
+        &self,
+        arguments: &Map<String, Value>,
+    ) -> (Vec<Answer>, Gaps) {
+        let asked = self
+            .linked
+            .iter()
+            .map(|on| async move { (on, on.evidence(arguments.clone()).await) });
+        let mut answers = Vec::new();
+        let mut gaps = Gaps {
+            not_searched: self.refused.clone(),
+            ..Gaps::default()
+        };
+        for (on, answered) in join_all(asked).await {
+            let answer = answered
+                .map_err(|error| said(&on.machine.name, &error))
+                .and_then(|result| Answer::read(Some(on.machine.name.clone()), result));
+            match answer {
+                Ok(answer) => answers.push(answer),
+                Err(why) => gaps.not_searched.push(why),
+            }
+        }
+        (answers, gaps)
+    }
 }
 
 impl HistoryOn {
     /// `target`, unless it is this machine.
     fn of(target: Target) -> Option<Self> {
-        let machine = target.machine_name()?.to_owned();
-        Some(Self { target, machine })
+        match target {
+            Target::Local => None,
+            Target::Peer(machine) => Some(Self { machine }),
+        }
     }
 
-    /// `error`, which kept this machine from answering, for the caller.
-    pub(crate) fn said(&self, error: &ControlError) -> String {
-        said(&self.machine, error)
+    /// Reads one passage, naming its machine in the result or the error.
+    pub(crate) async fn read(&self, request: &Request, budget: usize) -> anyhow::Result<String> {
+        let arguments = for_each_machine(request)?;
+        let result = self
+            .evidence(arguments)
+            .await
+            .map_err(|error| anyhow::Error::msg(said(&self.machine.name, &error)))?;
+        qualify_read(&self.machine.name, result, budget)
+    }
+
+    /// What the machine answers the tool's `arguments` with. It goes on
+    /// after the answer is given up as late, so its index is ready for the
+    /// next call.
+    async fn evidence(&self, arguments: Map<String, Value>) -> Result<Value, ControlError> {
+        let answered = Reached::peer(&self.machine)?
+            .request::<SessionEvidenceRead>(&SessionEvidenceParams::new(arguments))
+            .await;
+        match answered {
+            Ok(answered) => Ok(answered.result),
+            Err(error) => Err(match error_code(&error) {
+                Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound) => {
+                    MachineError::NoHistory {
+                        machine: self.machine.name.clone(),
+                    }
+                    .into()
+                }
+                _ => error,
+            }),
+        }
     }
 }
 
@@ -119,60 +174,6 @@ impl SessionControl {
         caller.grant.permit(Action::Read)?;
         let routed = self.routed(caller, &SessionId::new(session))?;
         Ok((HistoryOn::of(routed.target), routed.session.to_string()))
-    }
-
-    /// What the machine `on` answers the tool's `arguments` with. It goes on
-    /// after the answer is given up as late, so its index is ready for the
-    /// next call.
-    pub(crate) async fn evidence(
-        &self,
-        on: &HistoryOn,
-        arguments: Map<String, Value>,
-    ) -> Result<Value, ControlError> {
-        let answered = self
-            .reached(&on.target)?
-            .request::<SessionEvidenceRead>(&SessionEvidenceParams::new(arguments))
-            .await;
-        match answered {
-            Ok(answered) => Ok(answered.result),
-            Err(error) => Err(match error_code(&error) {
-                Some(ErrorCode::NotForLinkedMachines | ErrorCode::MethodNotFound) => {
-                    MachineError::NoHistory {
-                        machine: on.machine.clone(),
-                    }
-                    .into()
-                }
-                _ => error,
-            }),
-        }
-    }
-
-    /// What each linked machine of `covered` answers the tool's `arguments` with, all
-    /// asked at once, and which of them didn't and why.
-    pub(crate) async fn evidence_of_each(
-        &self,
-        covered: &Covered,
-        arguments: &Map<String, Value>,
-    ) -> (Vec<Answer>, Gaps) {
-        let asked = covered
-            .linked
-            .iter()
-            .map(|on| async move { (on, self.evidence(on, arguments.clone()).await) });
-        let mut answers = Vec::new();
-        let mut gaps = Gaps {
-            not_searched: covered.refused.clone(),
-            ..Gaps::default()
-        };
-        for (on, answered) in join_all(asked).await {
-            let answer = answered
-                .map_err(|error| on.said(&error))
-                .and_then(|result| Answer::read(Some(on.machine.clone()), result));
-            match answer {
-                Ok(answer) => answers.push(answer),
-                Err(why) => gaps.not_searched.push(why),
-            }
-        }
-        (answers, gaps)
     }
 }
 

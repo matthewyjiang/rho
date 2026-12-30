@@ -215,7 +215,7 @@ fn custom_openai_compatible_promotes_stored_key_over_keyless() {
     let store = MemoryCredentialStore::default();
     let mut config = Config::load(Some(path)).unwrap();
     let classifier = config
-        .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+        .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
         .unwrap()
         .expect_rho()
         .clone();
@@ -258,7 +258,7 @@ fn an_internal_agent_uses_the_key_of_its_own_endpoint() {
     }
     let sends_key = |config: &Config| {
         config
-            .internal_agent_model(crate::agent::PERMISSION_CLASSIFIER_AGENT_ID)
+            .internal_agent_model(crate::config::agent_keys::PERMISSION_CLASSIFIER_AGENT_ID)
             .unwrap()
             .expect_rho()
             .auth_for(&config.providers, &store)

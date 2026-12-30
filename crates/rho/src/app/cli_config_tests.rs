@@ -16,7 +16,8 @@ use {
     },
 };
 
-use super::{apply_overrides, normalize_reasoning, refresh_model_cache, validate};
+use super::{apply_overrides, refresh_model_cache, validate};
+use crate::app::agent_binding::settlement::normalize_reasoning;
 
 /// Normalizes `config`'s persisted or default reasoning, as a launch
 /// without `--reasoning` does.
@@ -666,30 +667,6 @@ fn not_configurable_models_retain_persisted_preference_and_reject_explicit_contr
             .contains("does not expose configurable reasoning"));
     });
     let _ = std::fs::remove_dir_all(cache_dir);
-}
-
-#[test]
-fn only_capability_backed_providers_prepare_capabilities_during_startup() {
-    let refresh = super::ProviderRefreshStatus::NotAttempted;
-    let xai = Config::with_model("xai", "unseen-model", "xai-api-key");
-    let kimi = Config::with_model("kimi-code", "unseen-model", "kimi-oauth");
-    let anthropic = Config::with_model("anthropic", "unseen-model", "anthropic-api-key");
-
-    assert!(!super::needs_startup_capability_refresh(
-        &xai,
-        xai.expect_conversation_model(),
-        &refresh
-    ));
-    assert!(super::needs_startup_capability_refresh(
-        &kimi,
-        kimi.expect_conversation_model(),
-        &refresh
-    ));
-    assert!(super::needs_startup_capability_refresh(
-        &anthropic,
-        anthropic.expect_conversation_model(),
-        &refresh
-    ));
 }
 
 #[test]

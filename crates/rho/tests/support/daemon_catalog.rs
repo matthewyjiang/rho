@@ -407,6 +407,21 @@ async fn the_detailed_list_names_agents_and_the_sessions_that_started_them() {
         "log:\n{}",
         sandbox.isolated.daemon_log()
     );
+
+    let list = async |limit| {
+        let params = SessionListParams {
+            limit: NonZeroU32::new(limit),
+            ..SessionListParams::default()
+        };
+        call::<SessionListDetailed>(&client, &params).await.unwrap()
+    };
+    let all = list(100).await;
+    let last_main = all.sessions.iter().rposition(|row| row.parent.is_none());
+    // Two have no parent, so the page before the last of them is not empty.
+    let (newest, later) = all.sessions.split_at(last_main.unwrap());
+    let first = list(newest.len() as u32).await;
+    assert_eq!((all.top, first.sessions), (vec![], newest.to_vec()));
+    assert_eq!(first.top, later[..1]);
 }
 
 // Covers: a rename saves the trimmed title, which an attached client

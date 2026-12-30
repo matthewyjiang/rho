@@ -1,3 +1,4 @@
+use crate::config::agent_keys::{Builtin, ReservedId};
 use std::borrow::Cow;
 use std::{
     collections::BTreeMap,
@@ -8,7 +9,7 @@ use thiserror::Error;
 
 use super::{
     definition::{AgentDefinition, AgentFingerprint, AgentId},
-    internal::{internal_definitions, is_internal_agent_id},
+    internal::internal_definitions,
     parser::parse_definition,
 };
 use crate::plugins::{PluginAgentFiles, PluginAgentTiers};
@@ -16,23 +17,24 @@ use crate::workspace::{ProjectTrust, ProjectTrusts};
 use rho_other_agents::agent_runtime::AgentRuntime;
 
 /// The built-in root agent. It is never offered for delegation.
-pub(crate) const DEFAULT_AGENT_ID: &str = "default";
+pub(crate) const DEFAULT_AGENT_ID: &str = Builtin::Default.id();
 
 /// The built-in agent that leads a goal across pull requests by running
 /// other sessions. Like the default agent it is a session's own agent, and
 /// never offered for delegation: a delegated run has no turns of its own to
 /// be woken for.
-pub(crate) const LEAD_AGENT_ID: &str = "lead";
+pub(crate) const LEAD_AGENT_ID: &str = Builtin::Lead.id();
 
 /// The agent that answers in the channels of the machine's bot.
-pub(crate) const BOT_AGENT_ID: &str = "bot";
+pub(crate) const BOT_AGENT_ID: &str = Builtin::Bot.id();
 
 /// The runtime whose session agent ([`AgentRuntime::session_agent`]) `id`
 /// is, if it is one.
 pub(crate) fn session_agent_runtime(id: &str) -> Option<AgentRuntime> {
-    AgentRuntime::ALL
-        .into_iter()
-        .find(|runtime| runtime.session_agent() == Some(id))
+    match ReservedId::of(id) {
+        Some(ReservedId::Runtime(runtime)) => Some(runtime),
+        None | Some(ReservedId::Internal | ReservedId::BuiltIn | ReservedId::Host) => None,
+    }
 }
 
 /// How a person is shown the agent `id` a session or subagent runs as: not
@@ -68,40 +70,26 @@ pub(crate) fn session_engine(agent: Option<&str>) -> AgentRuntime {
         .unwrap_or(AgentRuntime::Rho)
 }
 
-const BUILTINS: &[(&str, &str)] = &[
-    (
-        DEFAULT_AGENT_ID,
-        include_str!("../builtin_agents/default.md"),
-    ),
-    (BOT_AGENT_ID, include_str!("../builtin_agents/bot.md")),
-    ("explorer", include_str!("../builtin_agents/explorer.md")),
-    (LEAD_AGENT_ID, include_str!("../builtin_agents/lead.md")),
-    (
-        "orchestrator",
-        include_str!("../builtin_agents/orchestrator.md"),
-    ),
-    ("pr-worker", include_str!("../builtin_agents/pr-worker.md")),
-    ("reviewer", include_str!("../builtin_agents/reviewer.md")),
-    ("worker", include_str!("../builtin_agents/worker.md")),
-    // The runtimes' session agents: see `AgentRuntime::session_agent`.
-    (
-        "claude-cli",
-        include_str!("../builtin_agents/claude-cli.md"),
-    ),
-    (
-        "antigravity",
-        include_str!("../builtin_agents/antigravity.md"),
-    ),
-    ("devin", include_str!("../builtin_agents/devin.md")),
-    ("kiro", include_str!("../builtin_agents/kiro.md")),
-];
+fn source(agent: Builtin) -> &'static str {
+    match agent {
+        Builtin::Default => include_str!("../builtin_agents/default.md"),
+        Builtin::Bot => include_str!("../builtin_agents/bot.md"),
+        Builtin::Explorer => include_str!("../builtin_agents/explorer.md"),
+        Builtin::Lead => include_str!("../builtin_agents/lead.md"),
+        Builtin::Orchestrator => include_str!("../builtin_agents/orchestrator.md"),
+        Builtin::PrWorker => include_str!("../builtin_agents/pr-worker.md"),
+        Builtin::Reviewer => include_str!("../builtin_agents/reviewer.md"),
+        Builtin::Worker => include_str!("../builtin_agents/worker.md"),
+        Builtin::ClaudeCli => include_str!("../builtin_agents/claude-cli.md"),
+        Builtin::Antigravity => include_str!("../builtin_agents/antigravity.md"),
+        Builtin::Devin => include_str!("../builtin_agents/devin.md"),
+        Builtin::Kiro => include_str!("../builtin_agents/kiro.md"),
+    }
+}
 
 /// The definition file rho embeds for the built-in agent `id`.
 pub(crate) fn builtin_source(id: &str) -> Option<&'static str> {
-    BUILTINS
-        .iter()
-        .find(|(builtin, _)| *builtin == id)
-        .map(|(_, contents)| *contents)
+    Builtin::named(id).map(source)
 }
 
 /// The definition rho embeds for the built-in agent `id`, whatever any file
@@ -339,7 +327,9 @@ impl AgentCatalog {
 
     fn load_builtins(&mut self) -> Result<(), AgentCatalogError> {
         let mut tier = TierLoad::new(AgentOrigin::BuiltIn);
-        for (id, contents) in BUILTINS {
+        for &builtin in Builtin::ALL {
+            let id = builtin.id();
+            let contents = source(builtin);
             let path = PathBuf::from(format!("<builtin:{id}>"));
             let definition = parse_definition(&path, id, contents)?;
             tier.insert(definition, path)?;
@@ -479,7 +469,7 @@ impl TierLoad {
                 ReservedId::Host => {
                     format!("agent ID '{id}' is reserved by Rho; plugin agents cannot use it")
                 }
-                ReservedId::Runtime => format!(
+                ReservedId::Runtime(_) => format!(
                     "agent ID '{id}' is Rho's built-in agent for sessions on that runtime and cannot be overridden"
                 ),
             };
@@ -532,7 +522,7 @@ impl TierLoad {
         let blocks = |id: &AgentId| {
             !matches!(
                 reserved_id(self.origin, id),
-                Some(ReservedId::BuiltIn | ReservedId::Runtime)
+                Some(ReservedId::BuiltIn | ReservedId::Runtime(_))
             )
         };
         if let Some(id) = id.filter(blocks) {
@@ -543,44 +533,12 @@ impl TierLoad {
     }
 }
 
-/// An id Rho owns, so catalog files and model overrides cannot take it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReservedId {
-    /// Internal agents, reserved from every tier.
-    Internal,
-    /// Built-in agents, reserved from plugins only.
-    BuiltIn,
-    /// Ids Rho uses outside the catalog (the permission screen's
-    /// `[internal_agents]` key), reserved from plugins only.
-    Host,
-    /// The runtimes' session agents ([`AgentRuntime::session_agent`]), built
-    /// in and reserved from every tier.
-    Runtime,
-}
-
-impl ReservedId {
-    fn of(id: &AgentId) -> Option<Self> {
-        let id = id.as_str();
-        if is_internal_agent_id(id) {
-            Some(Self::Internal)
-        } else if session_agent_runtime(id).is_some() {
-            Some(Self::Runtime)
-        } else if BUILTINS.iter().any(|(builtin, _)| *builtin == id) {
-            Some(Self::BuiltIn)
-        } else if id == crate::permission_classifier::DECISION_SCREEN_ID {
-            Some(Self::Host)
-        } else {
-            None
-        }
-    }
-}
-
 /// The reservation that stops a file from `origin` defining `id`. Only
 /// internal ids and the runtimes' session agents are reserved from the
 /// files users own.
 fn reserved_id(origin: AgentOrigin, id: &AgentId) -> Option<ReservedId> {
-    match ReservedId::of(id)? {
-        reserved @ (ReservedId::Internal | ReservedId::Runtime) => Some(reserved),
+    match ReservedId::of(id.as_str())? {
+        reserved @ (ReservedId::Internal | ReservedId::Runtime(_)) => Some(reserved),
         reserved @ (ReservedId::BuiltIn | ReservedId::Host) => {
             origin.is_plugin().then_some(reserved)
         }
@@ -590,7 +548,7 @@ fn reserved_id(origin: AgentOrigin, id: &AgentId) -> Option<ReservedId> {
 /// Whether Rho owns `id`: an internal, built-in, or host agent id. Such ids
 /// never take a catalog model override.
 pub(crate) fn is_reserved_agent_id(id: &AgentId) -> bool {
-    ReservedId::of(id).is_some()
+    ReservedId::of(id.as_str()).is_some()
 }
 
 /// The agent id a definition file's name claims, when it is a valid id.

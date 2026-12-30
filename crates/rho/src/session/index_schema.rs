@@ -7,6 +7,12 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 pub(super) const INDEX_SCHEMA_VERSION: u32 = 3;
 
+/// The person-facing rows with messages (see `SessionOrigin::is_person_facing`),
+/// which `sessions_places_idx` holds: a change here needs a new name there.
+/// That one starts with the id, so that a save finds its entry in place.
+pub(super) const LISTED: &str = r#"message_count > 0 and (origin is null
+    or origin not in ('"run"', '"subagent"', '"workflow_node"', '"fork"'))"#;
+
 /// Brings the index's schema up to this build's. Every process runs this as
 /// it opens the index, so one already there is only read: it takes no write
 /// lock, which another process may hold.
@@ -124,7 +130,7 @@ pub(super) fn migrate_index_with_hook(
         transaction.execute("update sessions set file_size = null", [])?;
     }
     validate_index_columns(&transaction)?;
-    transaction.execute_batch(
+    transaction.execute_batch(&format!(
         "create index if not exists sessions_workspace_updated_idx
             on sessions(workspace_key, updated_at desc);
          create index if not exists sessions_workspace_id_idx
@@ -134,8 +140,11 @@ pub(super) fn migrate_index_with_hook(
          create index if not exists sessions_id_idx on sessions(id);
          create index if not exists sessions_newest_idx
             on sessions(updated_at desc, id, cwd);
+         create index if not exists sessions_places_idx
+            on sessions(id, cwd, agent_starter, mark, updated_at, message_count, origin)
+            where {LISTED};
          create table if not exists filled (root text primary key);",
-    )?;
+    ))?;
     transaction.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)?;
     before_commit(&transaction)?;
     crate::session::search_journal::install(&transaction)?;

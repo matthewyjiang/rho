@@ -57,8 +57,8 @@ use super::{
 use crate::{
     agent::DEFAULT_AGENT_ID,
     app::{
+        agent_binding::settlement::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         agent_binding::{root_host_tools, LaunchTools},
-        cli_config::{settle_bound_config, ProviderRefreshStatus, SettledConfig},
         mesh::addressed::Addressed,
         peer_sessions::PeerInbox,
         prompt_content::PromptContext,

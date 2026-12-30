@@ -571,8 +571,8 @@ fn catalog_entry_cannot_override(
     group: &PartialInternalAgent,
     aliases: &ModelAliases,
 ) -> bool {
-    let catalog =
-        crate::agent::AgentId::new(id).is_ok_and(|id| !crate::agent::is_reserved_agent_id(&id));
+    let catalog = crate::config::agent_keys::validate_agent_id(id).is_ok()
+        && crate::config::agent_keys::ReservedId::of(id).is_none();
     let rho = matches!(
         group.runtime.as_deref(),
         None | Some(crate::config::RHO_RUNTIME_KEY)
@@ -700,7 +700,9 @@ fn internal_agent_runtime_key(
 ) -> InternalAgentRuntimeKey {
     let to = match runtime {
         None | Some(crate::config::RHO_RUNTIME_KEY) => return InternalAgentRuntimeKey::Rho,
-        Some(CLAUDE_CLI_RUNTIME_KEY) if crate::agent::internal_agent_accepts_claude_runtime(id) => {
+        Some(CLAUDE_CLI_RUNTIME_KEY)
+            if crate::config::agent_keys::internal_agent_accepts_claude_runtime(id) =>
+        {
             return InternalAgentRuntimeKey::ClaudeCli
         }
         Some(CLAUDE_CLI_RUNTIME_KEY) => format!(

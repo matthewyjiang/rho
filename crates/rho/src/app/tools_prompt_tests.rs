@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
+use crate::config::agent_keys::ADVISOR_AGENT_ID;
 use pretty_assertions::assert_eq;
 use rho_sdk::SystemPrompt;
 
 use crate::{
-    agent::{
-        AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy,
-        ADVISOR_AGENT_ID,
-    },
+    agent::{AgentDefinition, AgentId, AgentRuntimeSpec, ModelPolicy, ToolCapability, ToolPolicy},
     app::agent_binding::{AgentBinder, AgentInvocation, AgentRole},
     config::Config,
     diagnostics::RuntimeDiagnostics,

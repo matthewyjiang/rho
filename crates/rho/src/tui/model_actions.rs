@@ -1,7 +1,8 @@
 use rho_providers::credentials::available_auth_modes;
 
+use crate::config::agent_keys::ADVISOR_AGENT_ID;
 use crate::{
-    agent::{carry_internal_agent_reasoning, ADVISOR_AGENT_ID},
+    agent::carry_internal_agent_reasoning,
     config::{AuthSource, InternalAgentModelConfig},
 };
 
@@ -164,7 +165,7 @@ impl App {
         id: &str,
         config: Option<InternalAgentModelConfig>,
     ) -> anyhow::Result<()> {
-        let (subject, fallback) = if crate::agent::is_internal_agent_id(id) {
+        let (subject, fallback) = if crate::config::agent_keys::is_internal_agent_id(id) {
             (format!("internal agent {id}"), "conversation model")
         } else {
             (format!("agent {id}"), "its default model")

@@ -374,8 +374,8 @@ model = "title-model"
 // Owner: config persistence
 #[test]
 fn screen_model_settings_round_trip_through_save() {
+    use crate::config::agent_keys::DECISION_SCREEN_ID;
     use crate::config::ModelKind;
-    use crate::permission_classifier::DECISION_SCREEN_ID;
     let cases = [
         (Some(ModelKind::Text), None),
         (Some(ModelKind::Decision), Some(90)),
@@ -419,7 +419,10 @@ fn a_claude_cli_advisor_round_trips_through_save() {
         };
         let mut advisor = crate::config::InternalAgentModelConfig::claude_cli(model.clone());
         advisor.reasoning = Some(rho_providers::reasoning::ReasoningLevel::High);
-        config.set_internal_agent_model_config(crate::agent::ADVISOR_AGENT_ID, advisor.clone());
+        config.set_internal_agent_model_config(
+            crate::config::agent_keys::ADVISOR_AGENT_ID,
+            advisor.clone(),
+        );
 
         config.save(Some(path.clone())).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -437,7 +440,7 @@ fn a_claude_cli_advisor_round_trips_through_save() {
         let reloaded = Config::load(Some(path)).unwrap();
         assert_eq!(
             reloaded
-                .internal_agent_model(crate::agent::ADVISOR_AGENT_ID)
+                .internal_agent_model(crate::config::agent_keys::ADVISOR_AGENT_ID)
                 .cloned(),
             Some(advisor),
             "model {model:?} did not round trip"

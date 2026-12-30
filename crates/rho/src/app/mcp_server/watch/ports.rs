@@ -16,6 +16,7 @@ use super::{
     watcher::{Denied, End, FollowPort, Ports, Reconnect, Record, Unfollowed},
     Watches,
 };
+use crate::session::command::{params::wait_arguments, Action};
 use crate::{
     app::{
         mcp_server::{
@@ -23,12 +24,10 @@ use crate::{
             tokens::TokenSet,
             webhooks::{WebhookSet, WebhookTarget},
         },
-        mesh::addressed,
-        session_control::{
-            wait_arguments, Action, Connect, Follow, Followed, Limits, OutsideCaller, Reach,
-        },
+        session_control::{Connect, Follow, Followed, Limits, OutsideCaller, Reach},
     },
     caller_context::CallerContext,
+    session::handles,
 };
 
 /// Unix time, in seconds.
@@ -53,7 +52,7 @@ impl ServerPorts {
     /// Whether the session is a machine's linked with this one, which the
     /// daemon's `wait` follows, as `<machine>:<id>` names it.
     fn on_linked_machine(&self) -> bool {
-        self.server.is_none() && addressed::split_qualified(self.key.1.as_str()).is_some()
+        self.server.is_none() && handles::split_qualified(self.key.1.as_str()).is_some()
     }
 
     /// Applies how the watch ended, unless it was replaced or removed

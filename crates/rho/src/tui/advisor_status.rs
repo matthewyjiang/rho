@@ -5,7 +5,7 @@
 //! Each surface renders the same three states so none of them claims the
 //! advisor is working when it is not.
 
-use crate::{agent::ADVISOR_AGENT_ID, config::InternalAgentModelConfig};
+use crate::{config::agent_keys::ADVISOR_AGENT_ID, config::InternalAgentModelConfig};
 
 use super::{model_names::ModelNames, RuntimeModelView};
 

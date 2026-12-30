@@ -3,6 +3,7 @@
 //! daemon's `rho/agents/file/*` share these, so both refuse the same agents
 //! and re-authorize the file the same way before touching it.
 
+use crate::config::agent_keys::is_internal_agent_id;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -11,8 +12,8 @@ use super::{
     authorize::AuthorizeAgentPathError,
     authorize_existing_agent_file,
     edit::{remove_agent_file, replace_agent_file},
-    is_internal_agent_id, parse_definition, AgentAccess, AgentCatalog, AgentCatalogError,
-    AgentOrigin, SaveDefinitionError,
+    parse_definition, AgentAccess, AgentCatalog, AgentCatalogError, AgentOrigin,
+    SaveDefinitionError,
 };
 
 /// The definition file of one of the user's agents: the effective

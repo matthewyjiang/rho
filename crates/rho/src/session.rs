@@ -7,9 +7,6 @@ use std::{
 use std::{fs, io::Write};
 
 #[cfg(test)]
-use uuid::Uuid;
-
-#[cfg(test)]
 use rho_providers::model::ContentBlock;
 use rho_providers::model::Message;
 #[cfg(test)]
@@ -20,6 +17,7 @@ mod append_cursor;
 pub(crate) mod catalog;
 pub(crate) mod child_choice;
 pub(crate) mod clearing;
+pub(crate) mod command;
 mod delete;
 mod display_marks;
 mod display_rows;
@@ -27,6 +25,7 @@ mod engine;
 mod engine_change;
 mod file_record;
 mod folder_check;
+pub(crate) mod handles;
 mod id_match;
 mod index;
 mod instructions;
@@ -54,6 +53,8 @@ mod snapshot_store;
 #[cfg(test)]
 #[path = "session_summary_tests.rs"]
 mod summary_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
@@ -815,58 +816,6 @@ impl Session {
         provenance: SessionProvenance,
     ) -> anyhow::Result<Self> {
         Self::create_with_id_in_root(&session_root()?, cwd, id, Some(agent), provenance)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn create_in_root(session_root: &Path, cwd: &Path) -> anyhow::Result<Self> {
-        Self::create_in_root_from(session_root, cwd, SessionOrigin::Interactive)
-    }
-
-    /// [`Self::create_in_root`], for a session that came from `origin`.
-    #[cfg(test)]
-    pub(crate) fn create_in_root_from(
-        session_root: &Path,
-        cwd: &Path,
-        origin: impl Into<SessionProvenance>,
-    ) -> anyhow::Result<Self> {
-        Self::create_with_id_in_root(
-            session_root,
-            cwd,
-            &Uuid::new_v4().to_string(),
-            None,
-            origin.into(),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn create_with_id_in_root_for_test(
-        session_root: &Path,
-        cwd: &Path,
-        id: &str,
-    ) -> anyhow::Result<Self> {
-        Self::create_with_id_in_root(
-            session_root,
-            cwd,
-            id,
-            None,
-            SessionOrigin::Interactive.into(),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn create_in_root_with_agent(
-        session_root: &Path,
-        cwd: &Path,
-        agent_id: &str,
-        agent_fingerprint: &str,
-    ) -> anyhow::Result<Self> {
-        Self::create_with_id_in_root(
-            session_root,
-            cwd,
-            &Uuid::new_v4().to_string(),
-            Some(&SavedAgent::named(agent_id, agent_fingerprint)),
-            SessionOrigin::Interactive.into(),
-        )
     }
 
     fn create_with_id_in_root(

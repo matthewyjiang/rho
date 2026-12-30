@@ -78,7 +78,7 @@ impl SessionMark {
     /// Whether it keeps a session last active at `active_at` out of the
     /// person's way at `now`: snoozed until later, or done with nothing
     /// since.
-    fn puts_away(&self, active_at: u64, now: u64) -> bool {
+    pub(super) fn puts_away(&self, active_at: u64, now: u64) -> bool {
         match self {
             Self::Snoozed { until } => *until > now,
             Self::Done { at } => active_at <= *at,

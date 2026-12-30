@@ -40,6 +40,30 @@ fn second_acquire_names_the_running_daemon_until_the_first_releases() {
     acquire(&paths).unwrap();
 }
 
+// Covers: a daemon of a home too long for a socket path of its own, which
+// serves in a runtime directory, counts as none.
+// Owner: daemon single-instance lock.
+#[cfg(unix)]
+#[test]
+fn a_daemon_of_a_long_home_is_found() {
+    let root = TempDir::new().unwrap();
+    let home = root.path().canonicalize().unwrap().join("h".repeat(110));
+    std::fs::create_dir(&home).unwrap();
+    let paths = DaemonPaths::resolve(&home, |_| Some("/tmp".into())).unwrap();
+    let _lock = acquire(&paths).unwrap();
+    let record = DaemonRecord {
+        pid: 4242,
+        version: env!("CARGO_PKG_VERSION").into(),
+        protocol: PROTOCOL_VERSION,
+        started_at: 1,
+        socket: paths.socket.clone(),
+        session: None,
+    };
+    write_record(&paths, &record).unwrap();
+
+    assert!(runs_for(&home));
+}
+
 // Covers: a daemon's lock is released the moment it is dropped, even
 // while a fork shares its open file description (a clone of the file stands
 // in for the fork's), so the next daemon takes it at once.

@@ -11,10 +11,9 @@ use rho_sdk::{
 
 use super::{control, execution_error};
 use crate::{
-    app::session_control::{self, addressed::split_qualified, Caller, Covered, HistoryOn},
-    session::search::{
-        for_each_machine, merge, qualify_read, Answer, Machines, Request, LINKED_BUDGET,
-    },
+    app::session_control::{self, Caller, Covered, HistoryOn},
+    session::handles::split_qualified,
+    session::search::{for_each_machine, merge, Answer, Machines, Request, LINKED_BUDGET},
 };
 
 /// Where a call reads history.
@@ -90,7 +89,12 @@ pub(super) async fn run<Ran: Future<Output = Result<String, ToolError>>>(
         Place::Machines(covered) => {
             unless_cancelled(cancellation, search(covered, request, budget, here)).await
         }
-        Place::Linked(on) => unless_cancelled(cancellation, read(&on, &request, budget)).await,
+        Place::Linked(on) => {
+            unless_cancelled(cancellation, async {
+                on.read(&request, budget).await.map_err(execution_error)
+            })
+            .await
+        }
     }
 }
 
@@ -129,9 +133,7 @@ async fn search<Ran: Future<Output = Result<String, ToolError>>>(
             Err(error) => Err(format!("this machine: {}", error.message())),
         })
     };
-    let core = session_control::shared();
-    let (own, (mut answers, mut gaps)) =
-        tokio::join!(own, core.evidence_of_each(&covered, &arguments));
+    let (own, (mut answers, mut gaps)) = tokio::join!(own, covered.evidence_of_each(&arguments));
     match own {
         Some(Ok(own)) => answers.insert(0, own),
         Some(Err(why)) => gaps.not_searched.insert(0, why),
@@ -144,16 +146,6 @@ async fn search<Ran: Future<Output = Result<String, ToolError>>>(
         ));
     }
     merge(&request, answers, gaps, budget).map_err(execution_error)
-}
-
-/// Reads the passage `request` names on the linked machine `on`.
-async fn read(on: &HistoryOn, request: &Request, budget: usize) -> Result<String, ToolError> {
-    let arguments = for_each_machine(request).map_err(execution_error)?;
-    let result = session_control::shared()
-        .evidence(on, arguments)
-        .await
-        .map_err(|error| ToolError::new(ToolErrorKind::Execution, on.said(&error)))?;
-    qualify_read(&on.machine, result, budget).map_err(execution_error)
 }
 
 fn unreadable(error: serde_json::Error) -> ToolError {

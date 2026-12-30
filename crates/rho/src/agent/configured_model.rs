@@ -13,6 +13,9 @@
 //! they agree on which agents take an entry and how it combines with the
 //! file.
 
+use crate::config::agent_keys::{
+    internal_agent_accepts_claude_runtime, internal_agent_requires_model,
+};
 use std::collections::BTreeMap;
 
 use rho_providers::CredentialStore;
@@ -21,8 +24,7 @@ use thiserror::Error;
 use crate::config::{Config, InternalAgentModelConfig, InternalAgentTarget};
 
 use super::{
-    effective_internal_agent_reasoning, internal_agent_accepts_claude_runtime,
-    internal_agent_requires_model, is_reserved_agent_id, AgentAccess, AgentCatalogEntry,
+    effective_internal_agent_reasoning, is_reserved_agent_id, AgentAccess, AgentCatalogEntry,
     AgentDefinition, AgentId, AgentOrigin, AgentRuntimeSpec, ModelPolicy, ModelSelection,
     ReasoningLevel,
 };

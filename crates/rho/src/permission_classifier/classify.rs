@@ -1,5 +1,6 @@
 use std::{path::Path, sync::Arc};
 
+use crate::config::agent_keys::{DECISION_SCREEN_ID, PERMISSION_CLASSIFIER_AGENT_ID};
 use anyhow::{anyhow, bail, Context};
 use rho_providers::{
     model::{
@@ -17,7 +18,7 @@ use rho_sdk::{
 };
 
 use crate::{
-    agent::{effective_internal_agent_reasoning, PERMISSION_CLASSIFIER_AGENT_ID},
+    agent::effective_internal_agent_reasoning,
     config::{
         Config, InternalAgentModelConfig, InternalAgentTarget, ModelKind, RhoInternalAgentModel,
     },
@@ -34,11 +35,6 @@ use rho_sdk::decision::{
     text::{questions_block, system_prompt, AnswerStyle},
     Answer, DecisionModel, DecisionRequest, Question,
 };
-
-/// Config entry, `[internal_agents.permission-classifier-screen]`, naming a
-/// decision model or another chat model that answers the screen in place of
-/// the classifier's own model. It is not an agent: it has no prompt or tools.
-pub(crate) const DECISION_SCREEN_ID: &str = "permission-classifier-screen";
 
 /// Context reserved for the classifier's own output when sizing the transcript.
 ///

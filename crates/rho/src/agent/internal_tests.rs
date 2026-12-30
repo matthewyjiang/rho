@@ -1,11 +1,11 @@
-use pretty_assertions::assert_eq;
-use rho_providers::reasoning::ReasoningLevel;
-
-use super::{
-    carry_internal_agent_reasoning, effective_internal_agent_reasoning,
+use crate::config::agent_keys::{
     internal_agent_accepts_claude_runtime, internal_agent_requires_model, ADVISOR_AGENT_ID,
     SESSION_TITLE_AGENT_ID,
 };
+use pretty_assertions::assert_eq;
+use rho_providers::reasoning::ReasoningLevel;
+
+use super::{carry_internal_agent_reasoning, effective_internal_agent_reasoning};
 use crate::config::InternalAgentModelConfig;
 
 fn selection(
