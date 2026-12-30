@@ -36,6 +36,7 @@ fn bot() -> Discord {
         ..Default::default()
     });
     Discord {
+        upload: None,
         application: ApplicationId(3),
         account: AccountId(4),
         owner: Owner {

@@ -16,6 +16,8 @@ use rho_protocol::{
 use super::{
     folders,
     modes::DefaultMode,
+    picture::Upload,
+    picture_file,
     record::{Account, Bot, Channel, Discord, Level, Owner, Server},
     service::{Bots, Live, Refused},
     shown::{cleaned, shown_account, NAME_CHARS},
@@ -85,6 +87,8 @@ impl Bots {
             self.0.unix_ms,
         );
         bot.look = params.look.as_ref().map(|look| serde_json::json!(look));
+        let picture = self.stage_picture(params.look.as_ref(), params.picture.as_ref())?;
+        bot.picture = picture.as_ref().map(picture_file::Staged::id);
         let directory = self.directory();
         let _creating = directory
             .as_ref()
@@ -99,10 +103,19 @@ impl Bots {
             record.bot = Some(bot);
             Ok(())
         })?;
+        if let Some(picture) = picture {
+            picture.keep();
+        }
         Ok(self.shown())
     }
 
     pub fn set(&self, params: &BotSetParams) -> Result<(), Refused> {
+        if params.on_discord && params.picture.is_none() {
+            return Err(Refused::Picture(
+                "updating Discord requires a picture".into(),
+            ));
+        }
+        let picture = self.stage_picture(params.look.as_ref(), params.picture.as_ref())?;
         let name = params.name.as_deref().map(name_of_bot).transpose()?;
         let face = params
             .look
@@ -117,6 +130,13 @@ impl Bots {
                 bot.name = name;
             }
             if let Some(face) = face {
+                bot.picture = picture.as_ref().map(picture_file::Staged::id);
+                if params.on_discord {
+                    let discord = bot.discord.as_mut().ok_or(Refused::NotOnDiscord)?;
+                    discord.upload.get_or_insert(Upload::Pending).request();
+                } else if let Some(discord) = &mut bot.discord {
+                    discord.upload = None;
+                }
                 bot.face = face;
                 bot.look = params.look.as_ref().map(|look| serde_json::json!(look));
             }
@@ -124,7 +144,23 @@ impl Bots {
                 bot.place.clone_from(&params.place);
             }
             Ok(())
-        })
+        })?;
+        if let Some(picture) = picture {
+            picture.keep();
+        }
+        Ok(())
+    }
+
+    fn stage_picture(
+        &self,
+        look: Option<&BotLook>,
+        picture: Option<&rho_protocol::BotPicture>,
+    ) -> Result<Option<picture_file::Staged>, Refused> {
+        match (look, picture) {
+            (_, None) => Ok(None),
+            (None, Some(_)) => Err(Refused::Picture("a bot picture requires a look".into())),
+            (Some(_), Some(png)) => picture_file::stage(&self.0.identity, png).map(Some),
+        }
     }
 
     /// Signs in as the bot of `token`. That of the bot this machine has
@@ -141,6 +177,7 @@ impl Bots {
         register: impl FnOnce() -> Result<(), Refused>,
     ) -> Result<BotState, Refused> {
         let _signing = self.signing().await?;
+        let _uploading = self.0.uploading.lock().await;
         self.change(|record, live| {
             record.refuse_while_removing(live)?;
             match &record.bot {
@@ -185,16 +222,21 @@ impl Bots {
                 )
             });
             let discord = bot.discord.get_or_insert_with(|| Discord {
+                upload: None,
                 application: app.id,
                 account: account.id,
                 owner: owner.clone(),
                 channels: BTreeMap::new(),
             });
             discord.is_of(owner);
-            Ok(
-                (account.bot && discord.account == account.id && bot.look.is_none())
-                    .then_some(bot.face),
-            )
+            if let Some(upload) = &mut discord.upload {
+                upload.request();
+                return Ok(None);
+            }
+            Ok((account.bot
+                && discord.account == account.id
+                && (bot.look.is_none() || bot.picture.is_some()))
+            .then_some((bot.face, bot.picture)))
         });
         if saved.is_err() && self.state().record.discord().is_err() {
             // Or it would be of a bot nobody can remove.
@@ -214,15 +256,16 @@ impl Bots {
         self.0.signed_in.notify_one();
         // Keep the sign-in lock through the optional write. Neither a new
         // token nor a removal can supersede this association in between.
-        if let Some(face) = face {
+        if let Some((face, picture)) = face {
             let current = || {
-                self.state()
-                    .record
-                    .bot
-                    .as_ref()
-                    .is_some_and(|bot| bot.look.is_none() && bot.face == face)
+                self.state().record.bot.as_ref().is_some_and(|bot| {
+                    bot.picture == picture
+                        && (picture.is_some() || bot.look.is_none() && bot.face == face)
+                })
             };
+            let kept = picture.and_then(|id| picture_file::read(&self.0.identity, id).ok());
             let png: Option<&[u8]> = match face {
+                _ if picture.is_some() => kept.as_deref(),
                 BotFace::Chat => Some(include_bytes!("faces/chat.png")),
                 BotFace::Cat => Some(include_bytes!("faces/cat.png")),
                 BotFace::Bunny => Some(include_bytes!("faces/bunny.png")),

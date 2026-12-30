@@ -18,14 +18,14 @@ use super::{
 };
 
 /// The first wait before connecting again, doubled each time.
-const MIN_PAUSE: Duration = Duration::from_secs(2);
+pub(super) const MIN_PAUSE: Duration = Duration::from_secs(2);
 
 /// The longest wait, and how long a connection lasts to count as one that
 /// works, which starts the waits over.
 //
 // Either way at most 720 sign-ins a day, of the 1,000 after which Discord
 // resets the token.
-const MAX_PAUSE: Duration = Duration::from_secs(2 * 60);
+pub(super) const MAX_PAUSE: Duration = Duration::from_secs(2 * 60);
 
 impl Bots {
     /// Keeps the bot connected, whichever it is, and saves how far it read
@@ -42,6 +42,7 @@ impl Bots {
         tokio::select! {
             () = stopped => {}
             () = connected => {}
+            () = self.pictures() => {}
         }
         self.save_noticed();
     }

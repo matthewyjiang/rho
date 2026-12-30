@@ -19,6 +19,7 @@ fn bot() -> Discord {
     };
     let channel = Channel::new("agents".to_owned(), server, MessageId(100));
     Discord {
+        upload: None,
         application: ApplicationId(3),
         account: AccountId(4),
         owner: Owner {

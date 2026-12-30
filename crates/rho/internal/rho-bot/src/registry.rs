@@ -93,6 +93,7 @@ impl BotRegistry {
             check(&record)?;
             self.register(&self.legacy.named(identity, record))?;
         }
+        super::picture_file::collect(dir, self.all());
         Ok(())
     }
 

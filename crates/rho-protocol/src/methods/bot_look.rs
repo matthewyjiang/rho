@@ -4,7 +4,23 @@ use schemars::JsonSchema;
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::BotFace;
+/// The drawing a client shows as the bot. Protocol minors may add faces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum BotFace {
+    #[default]
+    Chat,
+    Cat,
+    Bunny,
+    Cloud,
+    Shield,
+    Sprout,
+    /// A face a newer daemon sends; draw [`Self::Chat`] for it.
+    #[serde(other)]
+    #[schemars(extend("x-rho-other" = true))]
+    Unknown,
+}
 
 /// Draw the bot's face instead for an unknown shape, and use flat for an
 /// unknown material. The daemon need not know either id.

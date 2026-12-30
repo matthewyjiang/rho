@@ -1581,6 +1581,17 @@
         },
         "name": {
           "type": "string"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotPicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PNG of `look` for an empty Discord profile at sign-in. Requires\n`look` and [`super::DaemonFeature::BotDiscordPicture`]."
         }
       },
       "required": [
@@ -2219,6 +2230,13 @@
           "description": "The name of the app's owner, who may ask in every channel.",
           "type": "string"
         },
+        "picture_waits": {
+          "description": "Why the latest requested picture has not reached Discord yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "servers": {
           "description": "The servers it is on, by name, as far as Discord told.",
           "items": {
@@ -2800,6 +2818,11 @@
         }
       ]
     },
+    "BotPicture": {
+      "description": "A 256 × 256 PNG, at most 384 KiB, sent as standard base64. The wire\ntype checks the size; the daemon checks the image before saving it.",
+      "maxLength": 524288,
+      "type": "string"
+    },
     "BotReadTool": {
       "anyOf": [
         {
@@ -2959,6 +2982,21 @@
             "string",
             "null"
           ]
+        },
+        "on_discord": {
+          "description": "Replace even a picture uploaded at Discord. Requires `picture`.\nSaving a look without this cancels a waiting upload. Renaming alone does not.",
+          "type": "boolean"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BotPicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "PNG of `look`. Requires `look` and [`super::DaemonFeature::BotDiscordPicture`].\nA new look without a picture discards the previous PNG."
         },
         "place": {
           "anyOf": [
@@ -6705,6 +6743,11 @@
         {
           "const": "bot_look",
           "description": "Accepts a custom look in `rho/bot/add` and `rho/bot/set`. Earlier\ndaemons silently ignore it, so offer only faces without this feature.",
+          "type": "string"
+        },
+        {
+          "const": "bot_discord_picture",
+          "description": "Accepts a PNG with a bot look and can update its Discord picture.",
           "type": "string"
         },
         {

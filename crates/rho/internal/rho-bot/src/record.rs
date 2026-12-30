@@ -329,6 +329,8 @@ pub(super) struct Bot {
     /// Keep even fields a newer daemon added when saving unrelated edits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) look: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) picture: Option<Uuid>,
     /// The session of its private chat, once it was opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) chat: Option<String>,
@@ -347,6 +349,7 @@ impl Bot {
             name,
             face,
             look: None,
+            picture: None,
             chat: None,
             discord: None,
             place: Some(Place::since(now, &id.to_string())),
@@ -357,6 +360,8 @@ impl Bot {
 /// The bot on Discord.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Discord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) upload: Option<super::picture::Upload>,
     pub(super) application: ApplicationId,
     pub(super) account: AccountId,
     pub(super) owner: Owner,

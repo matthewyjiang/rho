@@ -728,6 +728,7 @@ fn why_not(why: Refused) -> String {
         | Refused::NoName
         | Refused::LongName(_)
         | Refused::UnknownFace
+        | Refused::Picture(_)
         | Refused::NotOnDiscord
         | Refused::NotAToken
         | Refused::BadToken

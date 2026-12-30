@@ -577,6 +577,8 @@ pub enum DaemonFeature {
     /// Accepts a custom look in `rho/bot/add` and `rho/bot/set`. Earlier
     /// daemons silently ignore it, so offer only faces without this feature.
     BotLook,
+    /// Accepts a PNG with a bot look and can update its Discord picture.
+    BotDiscordPicture,
     /// It serves `rho/bot/linked/*`, so the bot of a machine it is linked
     /// with can use folders here.
     ///

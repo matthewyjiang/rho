@@ -84,6 +84,7 @@ impl Bots {
             invite(discord.application),
         );
         shown.connection = live.shown_connection(discord);
+        shown.picture_waits = discord.upload.as_ref().map(|upload| upload.reason());
         shown.servers = live
             .servers
             .iter()

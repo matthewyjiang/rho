@@ -11,8 +11,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    bot_look, BotLook, BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode, SecretValue,
-    SessionId,
+    bot_look, BotLook, BotPicture, BotWorkApproval, DaemonId, DaemonIdentity, PermissionMode,
+    SecretValue, SessionId,
 };
 
 /// Read the bots, and follow them: from then on the connection hears
@@ -220,23 +220,7 @@ impl Bot {
     }
 }
 
-/// The drawing a client shows as the bot. Protocol minors may add faces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum BotFace {
-    #[default]
-    Chat,
-    Cat,
-    Bunny,
-    Cloud,
-    Shield,
-    Sprout,
-    /// A face a newer daemon sends; draw [`Self::Chat`] for it.
-    #[serde(other)]
-    #[schemars(extend("x-rho-other" = true))]
-    Unknown,
-}
+pub use super::bot_look::BotFace;
 
 /// The machine's bot on Discord, and where it stands there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -249,6 +233,9 @@ pub struct BotDiscord {
     /// The link that adds it to a server.
     pub invite: String,
     pub connection: BotConnection,
+    /// Why the latest requested picture has not reached Discord yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_waits: Option<String>,
     /// The servers it is on, by name, as far as Discord told.
     pub servers: Vec<BotServer>,
     /// The channels added, by server and name.
@@ -267,6 +254,7 @@ impl BotDiscord {
             owner: owner.into(),
             invite: invite.into(),
             connection: BotConnection::Connecting,
+            picture_waits: None,
             servers: Vec::new(),
             channels: Vec::new(),
         }
@@ -492,6 +480,10 @@ pub struct BotAddParams {
         deserialize_with = "bot_look::requested"
     )]
     pub look: Option<BotLook>,
+    /// PNG of `look` for an empty Discord profile at sign-in. Requires
+    /// `look` and [`super::DaemonFeature::BotDiscordPicture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<BotPicture>,
 }
 
 impl BotAddParams {
@@ -507,6 +499,7 @@ impl BotAddParams {
             name: name.into(),
             face,
             look: None,
+            picture: None,
             additional: false,
         }
     }
@@ -532,6 +525,14 @@ pub struct BotSetParams {
         deserialize_with = "bot_look::requested"
     )]
     pub look: Option<BotLook>,
+    /// PNG of `look`. Requires `look` and [`super::DaemonFeature::BotDiscordPicture`].
+    /// A new look without a picture discards the previous PNG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<BotPicture>,
+    /// Replace even a picture uploaded at Discord. Requires `picture`.
+    /// Saving a look without this cancels a waiting upload. Renaming alone does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_discord: bool,
     /// Where to put it among the bots ([`Bot::place`]). Requires
     /// [`super::DaemonFeature::CustomOrder`]: an earlier daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

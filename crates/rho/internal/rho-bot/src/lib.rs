@@ -54,6 +54,10 @@ mod news;
 mod open_work;
 mod outbound;
 mod owed;
+mod picture;
+mod picture_file;
+#[cfg(test)]
+mod picture_tests;
 mod prompts;
 mod record;
 mod registry;

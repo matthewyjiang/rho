@@ -28,6 +28,7 @@ fn always() -> BTreeSet<DaemonFeature> {
         DaemonFeature::Bot,
         DaemonFeature::MultipleBots,
         DaemonFeature::BotLook,
+        DaemonFeature::BotDiscordPicture,
         DaemonFeature::GuestHost,
         DaemonFeature::GuestPackInstall,
         DaemonFeature::Host,

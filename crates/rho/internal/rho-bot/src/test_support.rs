@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     net::{TcpListener, TcpStream},
+    sync::oneshot,
 };
 
 use super::{
@@ -53,6 +54,9 @@ pub struct World {
     pub profile: Value,
     pub stall_profile: Option<tokio::sync::oneshot::Sender<()>>,
     pub profile_changes: Vec<Value>,
+    /// Hold the next picture until the test sends the release signal.
+    pub hold_picture: Option<oneshot::Sender<oneshot::Sender<()>>>,
+    pub picture_error: Option<(u16, Value)>,
     pub messages: HashMap<ChannelId, Vec<Value>>,
     pub open: Vec<Value>,
     /// The last archived first.
@@ -141,6 +145,8 @@ impl Fake {
             app: app("9"),
             profile: json!({ "id": BOT, "bot": true, "avatar": null }),
             profile_changes: Vec::new(),
+            hold_picture: None,
+            picture_error: None,
             stall_profile: None,
             rate_limit_posts: false,
             lose_receipt: false,
@@ -517,6 +523,14 @@ async fn answer(stream: TcpStream, world: Arc<Mutex<World>>) {
     // A server in front of the real one may refuse a write that doesn't say
     // how long it is.
     let is_unmeasured = length.is_none() && !head[0].starts_with("get ");
+    if head[0].starts_with("patch /api/v10/users/@me ") {
+        let hold = world.lock().unwrap().hold_picture.take();
+        if let Some(started) = hold {
+            let (release, wait) = oneshot::channel();
+            started.send(release).unwrap();
+            let _ = wait.await;
+        }
+    }
     let (status, answer) = match signed {
         _ if is_unmeasured => (411, json!({})),
         Some(bot) => world.lock().unwrap().answer(&head[0], &body, bot),
@@ -584,7 +598,10 @@ impl World {
                     if let Some(code) = self.refuses {
                         return (403, json!({ "code": code }));
                     }
-                    self.profile["avatar"] = json!("uploaded");
+                    if let Some(error) = self.picture_error.take() {
+                        return error;
+                    }
+                    self.profile["avatar"] = self.profile_changes.last().unwrap()["avatar"].clone();
                 }
                 self.profile.clone()
             }

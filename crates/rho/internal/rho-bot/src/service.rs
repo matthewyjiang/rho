@@ -56,6 +56,8 @@ pub enum Refused {
     LongName(usize),
     #[error("this Rho does not know that face")]
     UnknownFace,
+    #[error("{0}")]
+    Picture(String),
     #[error("the bot is not on Discord; add it there with `rho bot add discord`")]
     NotOnDiscord,
     #[error("that is not a token; copy it from the Bot page of your app")]
@@ -198,6 +200,8 @@ pub(super) struct Shared {
     /// Held while the bot is added, and while what was removed is deleted, so
     /// its token and its record are of one bot.
     pub(super) signing: tokio::sync::Mutex<()>,
+    /// Serializes sign-in pictures with replacements, without blocking saves.
+    pub(super) uploading: tokio::sync::Mutex<()>,
     /// Held while a channel's history is read and while a level is raised,
     /// so no older @ gets the raised one.
     pub(super) reading: tokio::sync::Mutex<()>,
@@ -415,6 +419,7 @@ impl Bots {
             credentials,
             lead_name,
             state: Mutex::new(State { record, live }),
+            uploading: tokio::sync::Mutex::default(),
             signing: tokio::sync::Mutex::default(),
             reading: tokio::sync::Mutex::default(),
             signed_in: Notify::new(),
@@ -454,6 +459,7 @@ impl Bots {
         }
         let State { record, live } = &mut *state;
         let before = record.clone();
+        let before_picture = before.bot.as_ref().and_then(|bot| bot.picture);
         let changed = change(record, live).and_then(|answer| {
             if *record != before {
                 self.save(record)
@@ -470,7 +476,12 @@ impl Bots {
         if changed.is_err() {
             *record = before;
         }
+        let replaced = before_picture
+            .filter(|id| Some(*id) != state.record.bot.as_ref().and_then(|bot| bot.picture));
         drop(state);
+        if let Some(id) = replaced {
+            super::picture_file::remove(&self.0.identity, id);
+        }
         self.publish();
         changed
     }

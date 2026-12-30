@@ -21,6 +21,11 @@ use super::{
 
 type Current<'a> = &'a (dyn Fn() -> bool + Send + Sync);
 
+enum Picture<'a> {
+    Fill(Option<&'a [u8]>),
+    Replace(&'a [u8]),
+}
+
 #[derive(Clone, Copy)]
 enum Policy<'a> {
     Ordinary,
@@ -170,6 +175,25 @@ impl Api {
     /// Best effort after setup. Unlike a message author, the profile must
     /// explicitly say the bot has no picture before we may give it one.
     pub async fn fill_picture(&self, account: AccountId, png: Option<&[u8]>, current: Current<'_>) {
+        let _ = self.picture(account, Picture::Fill(png), current).await;
+    }
+
+    /// With consent to replace even a picture already on Discord.
+    pub async fn replace_picture(
+        &self,
+        account: AccountId,
+        png: &[u8],
+        current: Current<'_>,
+    ) -> Result<(), ApiError> {
+        self.picture(account, Picture::Replace(png), current).await
+    }
+
+    async fn picture(
+        &self,
+        account: AccountId,
+        picture: Picture<'_>,
+        current: Current<'_>,
+    ) -> Result<(), ApiError> {
         use base64::{engine::general_purpose::STANDARD, Engine as _};
 
         #[derive(Deserialize)]
@@ -182,23 +206,26 @@ impl Api {
             _other: HashMap<String, serde::de::IgnoredAny>,
         }
 
-        let Ok(profile) = self
-            .once::<Profile>("/users/@me", Policy::Setup(current))
-            .await
-        else {
-            return;
-        };
-        if !profile.bot || profile.id != account.to_string() || !profile.avatar.is_null() {
-            return;
+        let policy = Policy::Setup(current);
+        let profile: Profile = self.once("/users/@me", policy).await?;
+        if !profile.bot || profile.id != account.to_string() {
+            return Err(ApiError::Refused("the token isn't for this bot".to_owned()));
         }
-        let Some(png) = png else { return };
+        let png = match picture {
+            Picture::Replace(png) => png,
+            Picture::Fill(Some(png)) if profile.avatar.is_null() => png,
+            Picture::Fill(_) => return Ok(()),
+        };
         let avatar = format!("data:image/png;base64,{}", STANDARD.encode(png));
         let request = self
             .request(Method::PATCH, "/users/@me", "")
             .json(&json!({ "avatar": avatar }));
-        let _ = self
-            .answer("PATCH /users/@me", request, Policy::Setup(current))
-            .await;
+        let response = self.answer("PATCH /users/@me", request, policy).await?;
+        match response.status() {
+            status if status.is_success() => Ok(()),
+            StatusCode::BAD_REQUEST => Err(ApiError::Refused("it rejected the picture".to_owned())),
+            status => Err(refused(status)),
+        }
     }
 
     /// Turns on that the bot reads what messages say, unless `app` has it.
@@ -583,7 +610,16 @@ impl Api {
                 .expect("no request here streams its body");
             let response = match policy {
                 Policy::Ordinary => request.send().await.map_err(unreachable)?,
-                Policy::Once(current) | Policy::Setup(current) => {
+                Policy::Setup(current) => {
+                    // Once Discord has a PATCH, abandoning the response could let an
+                    // older request apply after its replacement. Drain to ANSWER_WITHIN.
+                    if !current() {
+                        return Err(ApiError::Refused("the picture changed".to_owned()));
+                    }
+                    let request = request.build().map_err(unreachable)?;
+                    self.one_shot.execute(request).await.map_err(unreachable)?
+                }
+                Policy::Once(current) => {
                     let request = request.build().map_err(unreachable)?;
                     let mut sending =
                         std::pin::pin!(async { self.one_shot.execute(request).await });
