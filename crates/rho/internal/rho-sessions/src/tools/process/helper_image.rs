@@ -29,7 +29,7 @@ use rho_atomic_file::FileIdentity;
 static IMAGE: std::sync::OnceLock<(PathBuf, FileIdentity)> = std::sync::OnceLock::new();
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn remember() {
+pub fn remember() {
     let Ok(path) = std::env::current_exe().and_then(std::fs::canonicalize) else {
         return;
     };

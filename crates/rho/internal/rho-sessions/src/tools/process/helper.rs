@@ -40,7 +40,7 @@ const ACK: u8 = 2;
 const STOP_NOW: u8 = 3;
 
 #[path = "helper_image.rs"]
-pub(crate) mod image;
+pub mod image;
 
 #[path = "helper_client.rs"]
 mod client;
