@@ -91,6 +91,7 @@ async fn launchd_restart_preserves_service_until_daemon_stop() {
             &sandbox,
             &client,
             "service",
+            "service",
             "echo $$ > service; exec sleep 600",
         )
         .await;

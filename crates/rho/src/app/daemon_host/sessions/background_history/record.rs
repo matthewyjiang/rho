@@ -268,8 +268,8 @@ pub(super) struct Record {
     #[serde(skip)]
     recorded: HashSet<Run>,
     /// Whether a client asked that the session's results wait for its next
-    /// turn, which each untold entry keeps for a later daemon.
-    #[serde(skip)]
+    /// turn, which each untold entry keeps for a later daemon too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
 }
 
@@ -421,14 +421,17 @@ impl Record {
     /// turn, which a later daemon keeps to for what this one leaves untold,
     /// an earlier one's included. Whether that changed the record.
     pub(super) fn set_held(&mut self, held: bool) -> bool {
-        self.held = held;
-        let mut changed = false;
+        let mut changed = std::mem::replace(&mut self.held, held) != held;
         for entry in self.running.iter_mut().chain(&mut self.ended) {
             if let Some(untold) = &mut entry.untold {
                 changed |= std::mem::replace(&mut untold.held, held) != held;
             }
         }
         changed
+    }
+
+    pub(super) fn held(&self) -> bool {
+        self.held
     }
 
     /// Only this daemon's runs can grant a wake. Older entries have no live run.

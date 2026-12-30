@@ -1,11 +1,20 @@
 //! A recovered process belongs to the same session that started it. Use
 //! the normal reopen lock and idle watcher, never a second delivery path.
 
+use std::time::Duration;
+
 use rho_protocol::RpcError;
 use rho_sdk::SessionId;
 
-use super::{open_failed, unattended::OpenedFor, OpenedSession, Sessions};
-use rho_sessions::{session::SessionPersistence, tools::process::helper};
+use super::{
+    super::jobs::SessionJob, open_failed, unattended::OpenedFor, LoadedSession, OpenedSession,
+    Sessions,
+};
+use rho_sessions::{
+    app::triggers::START_GAP,
+    session::SessionPersistence,
+    tools::process::{helper, ProcessManager},
+};
 
 impl Sessions {
     pub(in crate::app::daemon_host) async fn scan_processes(&self) {
@@ -25,10 +34,7 @@ impl Sessions {
 
     /// A client or lost-task wake that opens first binds the same receipts
     /// under the session's reopen lock, before its idle watcher starts.
-    pub(in crate::app::daemon_host) async fn recover_processes(
-        &self,
-        reconnect: std::time::Duration,
-    ) {
+    pub(in crate::app::daemon_host) async fn recover_processes(&self, reconnect: Duration) {
         if self
             .unless_stopping(tokio::time::sleep(reconnect))
             .await
@@ -40,10 +46,30 @@ impl Sessions {
             if self.stopping.is_cancelled() {
                 return;
             }
-            if let Err(error) = self.session_unattended(&id, OpenedFor::Queue).await {
-                tracing::warn!(session = %id, %error, "could not reopen session for its background processes");
+            if self.rests(&id).await {
+                continue;
+            }
+            match self.session_unattended(&id, OpenedFor::Queue).await {
+                Ok(session) if self.wakes_for_process(&session) => {
+                    let gap = tokio::time::sleep(Duration::from_secs(START_GAP));
+                    if self.unless_stopping(gap).await.is_none() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(session = %id, %error, "could not reopen session for its background processes");
+                }
             }
         }
+    }
+
+    /// Whether just opened `session` starts a turn for a command that ended.
+    fn wakes_for_process(&self, session: &LoadedSession) -> bool {
+        let ended = |processes: ProcessManager| processes.has_task_result();
+        session.idle_wake.is_some()
+            && (matches!(self.jobs.session_job(&session.id), SessionJob::Busy(_))
+                || session.background.processes().is_some_and(ended))
     }
 
     pub(super) async fn bind_processes(&self, opened: &OpenedSession) -> Result<(), RpcError> {

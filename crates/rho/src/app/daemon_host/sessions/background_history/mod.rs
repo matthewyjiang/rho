@@ -249,6 +249,11 @@ impl BackgroundHistory {
         self.0.handoff.contains_key(session) && self.lost(session).has_waking()
     }
 
+    /// Whether `session`'s results wait for its next turn.
+    pub(super) fn holds(&self, session: &SessionId) -> bool {
+        self.0.read(session).held()
+    }
+
     pub(super) fn sessions_with_lost_tasks(&self) -> Vec<SessionId> {
         self.0.handoff.keys().cloned().collect()
     }

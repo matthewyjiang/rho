@@ -20,6 +20,9 @@
 //! daemon's end cut off is no cancelled one: it is recorded as interrupted
 //! (see `turn`).
 //!
+//! The same goes for a command that outlived the daemon and ended since (see
+//! `process_recovery`).
+//!
 //! Without a clean handoff the work waits for the session's next turn, as
 //! does what a turn ended without taking.
 
@@ -56,15 +59,33 @@ impl Sessions {
     /// Holds the work the session was not told of for its next turn if the
     /// person is through with it. Call before its idle watcher starts.
     pub(super) async fn hold_lost_if_through(&self, session: &LoadedSession) {
-        if let Some(lost) = session.background.lost_work() {
-            // One without a watcher starts no turn for it.
-            if lost.has_waking()
-                && session.idle_wake.is_some()
-                && self.is_through_with(&session.id).await
-            {
-                lost.set_held(true);
-            }
+        // One without a watcher starts no turn for it.
+        if session.idle_wake.is_none() {
+            return;
         }
+        let lost = session.background.lost_work();
+        let lost = lost.filter(|lost| lost.has_waking());
+        // While a command runs, a hold would have the idle unload end it.
+        let ended = session
+            .background
+            .processes()
+            .is_some_and(|processes| processes.has_task_result() && !processes.has_live_task());
+        if (lost.is_none() && !ended) || !self.rests(&session.id).await {
+            return;
+        }
+        if let Some(lost) = lost {
+            lost.set_held(true);
+        }
+        if ended {
+            session.hold_wake_under(&session.turn());
+            session.mark_wake_given_up();
+        }
+    }
+
+    /// Whether nothing an earlier daemon left session `id` is to wake it: the
+    /// person is through with it, or its results were held for its next turn.
+    pub(super) async fn rests(&self, id: &SessionId) -> bool {
+        self.background_history.holds(id) || self.is_through_with(id).await
     }
 
     /// Wakes each closed session an earlier daemon's end took a task from,
