@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     app::{http_upgrade, mcp_server::token_store},
-    cli::{Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
+    cli::{BridgeSetupArgs, Cli, DaemonBridgeCommand, DaemonServeArgs, DaemonTokenCommand},
     daemon::DaemonPaths,
     daemon::Executable,
     daemon::RunFrom,
@@ -104,15 +104,13 @@ pub(crate) async fn serve(args: &DaemonServeArgs, cli: &Cli) -> anyhow::Result<(
 /// `rho daemon bridge`: sets this machine up for the bridge, or undoes it.
 pub(crate) async fn bridge(command: &DaemonBridgeCommand, cli: &Cli) -> anyhow::Result<()> {
     match command {
-        DaemonBridgeCommand::Setup(args) => {
-            super::setup::setup(
-                &args.token,
-                args.http,
-                args.url.as_deref(),
-                &args.allow_host,
-                cli.config.clone(),
-            )
-            .await
+        DaemonBridgeCommand::Setup(BridgeSetupArgs {
+            token,
+            http,
+            url,
+            allow_host,
+        }) => {
+            super::setup::setup(token, *http, url.as_deref(), allow_host, cli.config.clone()).await
         }
         DaemonBridgeCommand::Pair { name } => super::setup::pair(name, cli.config.clone()).await,
         DaemonBridgeCommand::Remove { token } => super::setup::remove(token, cli.config.clone()),
