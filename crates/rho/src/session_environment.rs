@@ -31,6 +31,7 @@ use std::{
     sync::{Arc, OnceLock, PoisonError, RwLock},
 };
 
+use rho_host_process::child_env::{daemon_runtime_root, DAEMON_RUNTIME_ENV};
 use rho_protocol::ClientEnvironment;
 use rho_providers::credentials::CredentialStore;
 use rho_sdk::ProcessEnvironment;
@@ -39,7 +40,6 @@ use crate::{
     caller_context::SESSION_ID_ENV,
     config::Config,
     credential_store,
-    daemon::DaemonPaths,
     hooks::{Presence, Watch},
     session_secrets::{EnvName, GiveRefused, SecretFilter, SecretTurn, SessionSecrets},
     session_temp_dir::SessionTempDir,
@@ -146,7 +146,7 @@ impl CommandDirs {
         std::iter::once(("RHO_HOME".to_owned(), self.rho_home.clone()))
             .chain(self.runtime_dir.iter().flat_map(|dir| {
                 [
-                    (DaemonPaths::RUNTIME_ENV.to_owned(), dir.clone()),
+                    (DAEMON_RUNTIME_ENV.to_owned(), dir.clone()),
                     // Restored by rho_tools::login_shell_script after Bash startup.
                     ("RHO_PARENT_HOME".to_owned(), self.rho_home.clone()),
                     ("RHO_PARENT_RUNTIME_DIR".to_owned(), dir.clone()),
@@ -315,7 +315,7 @@ impl SessionEnvironment {
                 .to_owned(),
             runtime_dir: if cfg!(unix) {
                 Some(
-                    DaemonPaths::runtime_root(|key| std::env::var_os(key))
+                    daemon_runtime_root(|key| std::env::var_os(key))
                         .filter(|root| std::path::Path::new(root).is_absolute())
                         .unwrap_or_default()
                         .into_string()
@@ -436,7 +436,7 @@ impl SessionEnvironment {
         let runtime_dir = self.dirs.get().and_then(|dirs| dirs.runtime_dir.clone());
         match runtime_dir {
             Some(dir) => {
-                current.edited(|variables| variables.insert(DaemonPaths::RUNTIME_ENV.into(), dir))
+                current.edited(|variables| variables.insert(DAEMON_RUNTIME_ENV.into(), dir))
             }
             None => current,
         }

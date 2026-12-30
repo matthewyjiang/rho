@@ -81,7 +81,7 @@ async fn a_run_opens_its_closed_session_once_clients_had_time_to_come_back() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_users_hook_runs_when_a_trigger_is_held() {
-    use crate::daemon::DaemonPaths;
+    use rho_host_process::child_env::daemon_runtime_root;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
@@ -122,7 +122,7 @@ async fn the_users_hook_runs_when_a_trigger_is_held() {
         .await
         .expect("the hook never ran")
         .map(|line| line.unwrap().unwrap());
-    let listens = DaemonPaths::runtime_root(|key| std::env::var_os(key)).unwrap_or_default();
+    let listens = daemon_runtime_root(|key| std::env::var_os(key)).unwrap_or_default();
     assert_eq!(dir, format!("dir={}", listens.display()));
     let event: serde_json::Value = serde_json::from_str(&event).unwrap();
     assert_eq!(event["payload"]["held"]["kind"], "check_failed");
