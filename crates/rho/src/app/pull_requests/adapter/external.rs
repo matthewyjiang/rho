@@ -37,8 +37,8 @@ use crate::{
         patch::Changes,
     },
     config::{AdapterConfig, ForgeProgram},
-    user_login::UserLogin,
 };
+use rho_host_process::user_login::UserLogin;
 
 /// How many calls of one adapter a read runs at once.
 ///

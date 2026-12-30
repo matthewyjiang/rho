@@ -5211,6 +5211,7 @@ dependencies = [
  "rho-browser",
  "rho-gateways",
  "rho-git",
+ "rho-host-process",
  "rho-local-ipc",
  "rho-other-agents",
  "rho-protocol",
@@ -5295,6 +5296,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "rho-host-process"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "pretty_assertions",
+ "rho-agent-tools",
+ "rho-atomic-file",
+ "rho-other-agents",
+ "rho-protocol",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

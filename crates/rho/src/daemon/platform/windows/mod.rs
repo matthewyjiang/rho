@@ -24,8 +24,8 @@ pub(in crate::daemon) use endpoint::{
 };
 pub(crate) use endpoint::{Accepted, Stream};
 pub(crate) use files::{
-    create_private_dir, create_private_file, prepare_private_dir, sync_dir, DaemonPathError,
-    FileIdentity, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
+    create_private_file, prepare_private_dir, sync_dir, DaemonPathError, FileIdentity,
+    REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(in crate::daemon) use files::{open_lock_file, open_log_file, running_identity};
 pub(crate) use memory::{limit_memory_arenas, release_freed_memory};

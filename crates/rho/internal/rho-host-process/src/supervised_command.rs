@@ -21,7 +21,7 @@ use tokio::{
 ///
 /// `kill` must be idempotent and safe to call repeatedly: the run loop calls it
 /// on every exit path and `Drop` calls it again.
-pub(crate) trait ProcessTree: Sized + Send {
+pub trait ProcessTree: Sized + Send {
     /// Configures the command before spawn.
     fn prepare(command: &mut Command);
 
@@ -31,7 +31,7 @@ pub(crate) trait ProcessTree: Sized + Send {
 }
 
 #[cfg(unix)]
-pub(crate) struct SupervisedTree {
+pub struct SupervisedTree {
     pid: Option<u32>,
 }
 
@@ -54,7 +54,7 @@ impl ProcessTree for SupervisedTree {
 }
 
 #[cfg(windows)]
-pub(crate) struct SupervisedTree(rho_tools::process_supervision::WindowsJob);
+pub struct SupervisedTree(rho_tools::process_supervision::WindowsJob);
 
 #[cfg(windows)]
 impl ProcessTree for SupervisedTree {
@@ -81,14 +81,14 @@ impl Drop for SupervisedTree {
 /// of its own: on Unix a session with no terminal, so nothing in it can
 /// prompt on one, and everything in it is killed once it ends or the caller
 /// stops waiting, as at a deadline.
-pub(crate) async fn supervised_output(command: &mut Command) -> io::Result<Output> {
+pub async fn supervised_output(command: &mut Command) -> io::Result<Output> {
     run_supervised(command, None).await
 }
 
 /// [`supervised_output`] with `input` written to the command's standard
 /// input, which then closes, while its output is read, so neither waits on
 /// a full pipe.
-pub(crate) async fn supervised_output_with_input(
+pub async fn supervised_output_with_input(
     command: &mut Command,
     input: Vec<u8>,
 ) -> io::Result<Output> {
@@ -97,7 +97,7 @@ pub(crate) async fn supervised_output_with_input(
 
 /// [`supervised_output`] of a command that may print much: `take` gets its
 /// standard output as it comes, and the answer holds none of it.
-pub(crate) async fn supervised_feed(
+pub async fn supervised_feed(
     command: &mut Command,
     mut take: impl FnMut(&[u8]),
 ) -> io::Result<Output> {
@@ -132,17 +132,17 @@ const DRAIN_DEADLINE: Duration = Duration::from_secs(1);
 
 /// How much of what a command prints [`supervised_output_capped`] reads.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct OutputCaps {
+pub struct OutputCaps {
     /// The most bytes of standard output; one more ends the command.
-    pub(crate) stdout: usize,
+    pub stdout: usize,
     /// How much of the end of its error output is kept, in bytes. The rest
     /// is read and dropped.
-    pub(crate) stderr_tail: usize,
+    pub stderr_tail: usize,
 }
 
 /// Why [`supervised_output_capped`] has no output.
 #[derive(Debug)]
-pub(crate) enum CappedError {
+pub enum CappedError {
     Io(io::Error),
     /// It printed more than [`OutputCaps::stdout`], and was killed.
     TooLong,
@@ -152,8 +152,8 @@ pub(crate) enum CappedError {
 /// it reads no more than `caps` allows. Everything the command started is
 /// killed as soon as the command itself ends, so one it left behind holding
 /// its output open keeps no caller waiting; one that left the tree, as a
-/// daemon does, holds it up for [`DRAIN_DEADLINE`].
-pub(crate) async fn supervised_output_capped(
+/// daemon does, holds it up for `DRAIN_DEADLINE`.
+pub async fn supervised_output_capped(
     command: &mut Command,
     input: Vec<u8>,
     caps: OutputCaps,
@@ -164,7 +164,7 @@ pub(crate) async fn supervised_output_capped(
 /// [`supervised_output_capped`] that also hands `on_printed` each piece of
 /// standard output as it is read, for a program that waits for someone who
 /// has to see what it printed.
-pub(crate) async fn supervised_output_streamed(
+pub async fn supervised_output_streamed(
     command: &mut Command,
     input: Vec<u8>,
     caps: OutputCaps,
@@ -260,7 +260,7 @@ async fn read_tail(
 
 /// How `command` ended, run as [`supervised_output`] runs one but with what
 /// it prints discarded unread, as when that is a secret.
-pub(crate) async fn supervised_status(command: &mut Command) -> io::Result<ExitStatus> {
+pub async fn supervised_status(command: &mut Command) -> io::Result<ExitStatus> {
     SupervisedTree::prepare(command);
     let mut child = command
         .stdout(Stdio::null())
@@ -295,14 +295,14 @@ async fn run_supervised(command: &mut Command, input: Option<Vec<u8>>) -> io::Re
 /// a child started in a group or session of its own, by the id it had
 /// (`Child::id`, `None` once reaped), as the login shell and a clone stop.
 #[cfg(unix)]
-pub(crate) fn kill_group(leader: Option<u32>) {
+pub fn kill_group(leader: Option<u32>) {
     signal_group(leader, libc::SIGKILL);
 }
 
 /// Sends `signal` to the process group `leader` leads, as [`kill_group`]
 /// does; signal 0 sends none. Answers whether the group had a member.
 #[cfg(unix)]
-pub(crate) fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
+pub fn signal_group(leader: Option<u32>, signal: libc::c_int) -> bool {
     let Some(group) = leader.and_then(|id| libc::pid_t::try_from(id).ok()) else {
         return false;
     };

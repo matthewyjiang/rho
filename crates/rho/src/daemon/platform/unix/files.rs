@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -59,15 +59,6 @@ impl DaemonPathError {
     }
 }
 
-/// Creates `path` and its missing parents with mode 0700. An existing
-/// directory is left as it is.
-pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-}
-
 /// Creates `path` with mode 0700, or verifies an existing one is a real
 /// directory owned by this user and closed to everyone else.
 pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
@@ -75,7 +66,7 @@ pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
         path: path.to_path_buf(),
         message: error.to_string(),
     };
-    match create_private_dir(path) {
+    match rho_atomic_file::create_private_dir(path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(io_error(error)),

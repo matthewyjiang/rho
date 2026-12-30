@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 
-use crate::user_login::unix::account_home;
+use rho_host_process::user_login::unix::account_home;
 
 /// Where the lock file `file_name` of the OS account this process runs as
 /// is: in the account's own home, which no environment variable redirects.

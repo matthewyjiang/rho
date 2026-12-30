@@ -17,15 +17,13 @@ use rho_protocol::{
 use serde::Deserialize;
 
 use super::{gh_command, var};
+use crate::blocking::host_work;
 use crate::{
     app::pull_requests::{login_shell_finds, GhCli, Sought},
     config::ForgeProgram,
 };
-use crate::{
-    blocking::host_work,
-    supervised_command::supervised_output,
-    user_login::{Origin, LOGIN_SHELL_DEADLINE},
-};
+use rho_host_process::supervised_command::supervised_output;
+use rho_host_process::user_login::{Origin, LOGIN_SHELL_DEADLINE};
 use rho_other_agents::executable::{find_on, is_executable_file};
 
 /// What a `gh` too old for `gh auth status --json` is said to be.

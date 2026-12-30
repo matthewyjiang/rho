@@ -56,7 +56,7 @@ impl QueueFile {
                 Err(error) => Err(error),
             };
         }
-        crate::daemon::create_private_dir(dir)?;
+        rho_atomic_file::create_private_dir(dir)?;
         let contents = serde_json::to_vec(saved)?;
         write_bytes_atomically_with_durability(&self.path, &contents, WriteDurability::Durable)?;
         crate::daemon::sync_dir(dir)

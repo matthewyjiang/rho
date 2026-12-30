@@ -499,7 +499,7 @@ async fn establish_session(
                 env_from_env,
                 secrets,
                 environment,
-                crate::child_env::rho_home().as_deref(),
+                rho_host_process::child_env::rho_home().as_deref(),
             )?;
             // Servers and anything they launch must not take over the TUI's terminal.
             #[cfg(unix)]
@@ -777,7 +777,7 @@ async fn refresh_tools(maintenance: &SessionMaintenance) {
 }
 
 /// Gives a stdio server the base set from `environment`, which says where the
-/// session's daemon is (`rho_home`, see [`crate::child_env::apply_base`]), and
+/// session's daemon is (`rho_home`, see [`rho_host_process::child_env::apply_base`]), and
 /// the session's caller context and id, then its config's `env`, then its
 /// `env_from_env` read from `environment`, then `secrets`, the values of its
 /// `env_from_secret` by name.
@@ -789,7 +789,7 @@ fn apply_stdio_environment(
     environment: &Ambient,
     rho_home: Option<&Path>,
 ) -> anyhow::Result<()> {
-    crate::child_env::apply_base(command, rho_home, |name| environment.read_os(name));
+    rho_host_process::child_env::apply_base(command, rho_home, |name| environment.read_os(name));
     // A `rho mcp serve` registered as a session's server starts from the
     // session's depth and scope, so its caps hold across hops (#1672). Each
     // call then carries the session's current ones (#1765). A server that

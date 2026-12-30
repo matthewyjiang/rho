@@ -38,8 +38,8 @@ use crate::{
     },
     config::{AdapterConfig, ForgeConfig, ForgesConfig},
     git::test_git::git,
-    user_login::{Login, UserLogin},
 };
+use rho_host_process::user_login::{Login, UserLogin};
 use rho_tui_pty::{process_is_running, write_program};
 
 const HOST: &str = "git.example.com";
@@ -596,7 +596,10 @@ printf '%s|' "$TOKEN" "${SECRET-unset}" "$PWD" "$@" > "$dir/ran"; echo null"#,
         shell: fake.dir.path().join("shell"),
         path: "/usr/bin:/bin".to_owned(),
     };
-    let login = Arc::new(UserLogin::new(Some(login)));
+    let login = Arc::new(UserLogin::new(
+        Some(login),
+        crate::caller_context::SESSION_NAMES,
+    ));
     for (program, kind) in [
         ("no-such-adapter", FailedAs::NotStarted),
         ("~/no-such-adapter", FailedAs::NoProgram),

@@ -5,7 +5,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use tokio::process::Command;
 
 use super::{AdapterFailed, FailedAs, ReadError, RepoId, Site, ANSWER_MAX_BYTES};
-use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
+use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use rho_other_agents::executable::find_on;
 
 fn variable<'a>(env: &'a ClientEnvironment, key: &str) -> Option<&'a OsStr> {
@@ -34,7 +34,7 @@ impl Cli {
             ReadError::Failed("No home directory in the daemon login environment.".into())
         })?;
         let mut command = Command::new(&self.path);
-        crate::child_env::apply_base(&mut command, /*rho_home*/ None, |name| {
+        rho_host_process::child_env::apply_base(&mut command, /*rho_home*/ None, |name| {
             variable(&self.env, name).map(OsStr::to_owned)
         });
         command

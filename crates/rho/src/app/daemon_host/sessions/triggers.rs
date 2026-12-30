@@ -42,8 +42,8 @@ use crate::{
     grant_limits::ModeCap,
     hooks::run_for_held_trigger,
     session_environment::SessionEnvironment,
-    user_login::UserLogin,
 };
+use rho_host_process::user_login::UserLogin;
 use rho_other_agents::ambient::Ambient;
 
 /// How long a run waits before its session, which another process has open,

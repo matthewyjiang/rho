@@ -147,21 +147,7 @@ pub(crate) fn validate_stdio_environment(
     env_from_env: &BTreeMap<String, String>,
     env_from_secret: &[String],
 ) -> anyhow::Result<()> {
-    let mut child_names = ChildVariables::default();
-    for (name, value) in env {
-        validate_process_env_name(name, "env")?;
-        validate_process_env_value(value, name)?;
-        if !child_names.insert(name) {
-            bail!("stdio env repeats child variable `{name}`");
-        }
-    }
-    for (name, source) in env_from_env {
-        validate_process_env_name(name, "env_from_env")?;
-        validate_process_env_name(source, "env_from_env source")?;
-        if !child_names.insert(name) {
-            bail!("stdio env repeats child variable `{name}` across env and env_from_env");
-        }
-    }
+    let mut child_names = rho_host_process::child_env::ChildVariables::validate(env, env_from_env)?;
     for name in env_from_secret {
         validate_secret_name(name)?;
         if !child_names.insert(name) {
@@ -171,54 +157,6 @@ pub(crate) fn validate_stdio_environment(
         }
     }
     Ok(())
-}
-
-/// The child variable names a stdio server's config sets so far.
-#[derive(Default)]
-struct ChildVariables(Vec<String>);
-
-impl ChildVariables {
-    /// Adds `name`; `false` when a name already added sets the same variable.
-    fn insert(&mut self, name: &str) -> bool {
-        if self.0.iter().any(|seen| same_variable(seen, name)) {
-            return false;
-        }
-        self.0.push(name.to_owned());
-        true
-    }
-}
-
-/// Whether `left` and `right` name one variable of a child process.
-#[cfg(not(windows))]
-fn same_variable(left: &str, right: &str) -> bool {
-    left == right
-}
-
-/// Whether `left` and `right` name one variable of a child process: on
-/// Windows, whether its ordinal case-insensitive comparison, which matches
-/// environment names, finds them equal.
-#[cfg(windows)]
-fn same_variable(left: &str, right: &str) -> bool {
-    use windows_sys::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
-
-    let left: Vec<u16> = left.encode_utf16().collect();
-    let right: Vec<u16> = right.encode_utf16().collect();
-    let (Ok(left_len), Ok(right_len)) = (i32::try_from(left.len()), i32::try_from(right.len()))
-    else {
-        return left == right;
-    };
-    // SAFETY: each pointer and length describe a buffer that outlives the
-    // call, and the function only reads them.
-    let compared = unsafe {
-        CompareStringOrdinal(
-            left.as_ptr(),
-            left_len,
-            right.as_ptr(),
-            right_len,
-            /*bIgnoreCase*/ 1,
-        )
-    };
-    compared == CSTR_EQUAL
 }
 
 /// Reject `headers_from_secret` names that are not stored-secret names, and
@@ -257,26 +195,6 @@ pub(crate) fn validate_secret_name(name: &str) -> anyhow::Result<()> {
             .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
     {
         bail!("an MCP secret name must contain only ASCII letters, digits, '-' or '_'");
-    }
-    Ok(())
-}
-
-fn validate_process_env_name(name: &str, field: &str) -> anyhow::Result<()> {
-    if name.is_empty() {
-        bail!("stdio {field} variable name must not be empty");
-    }
-    if name.contains('=') {
-        bail!("stdio {field} variable name must not contain '='");
-    }
-    if name.contains('\0') {
-        bail!("stdio {field} variable name must not contain NUL");
-    }
-    Ok(())
-}
-
-fn validate_process_env_value(value: &str, name: &str) -> anyhow::Result<()> {
-    if value.contains('\0') {
-        bail!("stdio env value for `{name}` must not contain NUL");
     }
     Ok(())
 }

@@ -4,14 +4,13 @@
 //! desktop launcher does.
 
 #[cfg(unix)]
-pub(crate) mod unix;
+pub mod unix;
 
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use rho_protocol::ClientEnvironment;
 use tokio::sync::Mutex;
 
-use crate::caller_context::outside_sessions;
 #[cfg(unix)]
 use crate::supervised_command::kill_group;
 
@@ -21,7 +20,7 @@ use crate::supervised_command::kill_group;
 // Here `zsh -l -c env` took 10 ms or less (5 runs), and 2.1 s over a fresh
 // ssh connection; 30 s catches a login profile that waits for input or a
 // home directory that hangs.
-pub(crate) const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
+pub const LOGIN_SHELL_DEADLINE: Duration = Duration::from_secs(30);
 
 /// What the login shell prints before its `env`, after whatever its login
 /// files print.
@@ -32,7 +31,7 @@ const ENV_MARKER: &str = "--rho-login-environment--";
 /// and the locale. The rest of the daemon's environment, such as a
 /// session's depth or trust when an agent started the daemon, is the
 /// daemon's and never a login's. `HOME` and `SHELL` come from the passwd
-/// database, and `PATH` is the system's ([`standard_path`]).
+/// database, and `PATH` is the system's (`standard_path`).
 const LOGIN_VARIABLES: &[&str] = &[
     "USER",
     "LOGNAME",
@@ -64,16 +63,16 @@ enum Environment {
     /// its fallback, so no call waits on it twice.
     Login(Login, Mutex<Option<(ClientEnvironment, Origin)>>),
     /// No login, as on Windows or when the lookup failed: the daemon's own,
-    /// [outside any session](outside_sessions).
-    Daemon,
+    /// without the names excluded by the caller.
+    Daemon(&'static [&'static str]),
     /// A test's, standing for what a login shell printed.
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     Given(ClientEnvironment),
 }
 
 /// Where a login's environment came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
+pub enum Origin {
     /// The login shell printed it, so its `PATH` finds what a login's
     /// does.
     LoginShell,
@@ -89,11 +88,11 @@ pub(crate) enum Origin {
 
 /// Where the user logs in, and with what.
 #[derive(Clone)]
-pub(crate) struct Login {
-    pub(crate) home: PathBuf,
-    pub(crate) shell: PathBuf,
-    /// The `PATH` its shell starts from ([`standard_path`]), read once.
-    pub(crate) path: String,
+pub struct Login {
+    pub home: PathBuf,
+    pub shell: PathBuf,
+    /// The `PATH` its shell starts from (`standard_path`), read once.
+    pub path: String,
 }
 
 /// Why the login shell printed no environment.
@@ -105,11 +104,11 @@ enum ShellFailed {
 
 /// The user's login on this machine, and the environment its shell gives,
 /// read once and kept.
-pub(crate) struct UserLogin(Environment);
+pub struct UserLogin(Environment);
 
 impl UserLogin {
     /// The login of the account this process runs as.
-    pub(crate) fn of_this_account() -> Self {
+    pub fn of_this_account(excluded: &'static [&'static str]) -> Self {
         #[cfg(unix)]
         let login = match unix::login_account() {
             Ok(account) => Some(Login {
@@ -127,34 +126,25 @@ impl UserLogin {
         };
         #[cfg(not(unix))]
         let login = None;
-        Self::new(login)
+        Self::new(login, excluded)
     }
 
-    /// [`Self::of_this_account`], one per process, for what runs programs
-    /// for the user outside a daemon call, such as credential commands: its
-    /// login shell is read once, when the first of them runs.
-    pub(crate) fn of_this_process() -> std::sync::Arc<Self> {
-        static LOGIN: std::sync::OnceLock<std::sync::Arc<UserLogin>> = std::sync::OnceLock::new();
-        std::sync::Arc::clone(LOGIN.get_or_init(|| std::sync::Arc::new(Self::of_this_account())))
-    }
-
-    /// `login`, or with none this process's own environment, outside any
-    /// session.
-    pub(crate) fn new(login: Option<Login>) -> Self {
+    /// `login`, or with none this process's own environment, without `excluded`.
+    pub fn new(login: Option<Login>, excluded: &'static [&'static str]) -> Self {
         Self(match login {
             Some(login) => Environment::Login(login, Mutex::default()),
-            None => Environment::Daemon,
+            None => Environment::Daemon(excluded),
         })
     }
 
     /// One whose shell printed `environment`, for tests.
-    #[cfg(test)]
-    pub(crate) fn given(environment: ClientEnvironment) -> Self {
+    #[cfg(feature = "test-support")]
+    pub fn given(environment: ClientEnvironment) -> Self {
         Self(Environment::Given(environment))
     }
 
     /// Where the user logs in, if this process knows it.
-    pub(crate) fn account(&self) -> Option<&Login> {
+    pub fn account(&self) -> Option<&Login> {
         match &self.0 {
             Environment::Login(login, _) => Some(login),
             _ => None,
@@ -166,21 +156,21 @@ impl UserLogin {
     /// With no login shell, the daemon's own, outside any session. The
     /// `rho/fs/*`, `rho/git/*` and `rho/forge/*` calls run git and `gh` with
     /// it, so each is the one the user's shell would find.
-    pub(crate) async fn environment(&self) -> ClientEnvironment {
+    pub async fn environment(&self) -> ClientEnvironment {
         self.environment_and_origin().await.0
     }
 
     /// [`Self::environment`], and where it came from.
-    pub(crate) async fn environment_and_origin(&self) -> (ClientEnvironment, Origin) {
+    pub async fn environment_and_origin(&self) -> (ClientEnvironment, Origin) {
         let (login, read) = match &self.0 {
             Environment::Login(login, read) => (login, read),
-            Environment::Daemon => {
+            Environment::Daemon(excluded) => {
                 return (
-                    outside_sessions(ClientEnvironment::of_this_process()),
+                    crate::child_env::without_names(ClientEnvironment::of_this_process(), excluded),
                     Origin::Fallback,
                 )
             }
-            #[cfg(test)]
+            #[cfg(feature = "test-support")]
             Environment::Given(environment) => return (environment.clone(), Origin::LoginShell),
         };
         // Held while the shell runs, so calls meanwhile wait for its answer.
@@ -199,7 +189,7 @@ impl UserLogin {
     /// `finds` misses that program in the environment kept from an earlier
     /// call, the login shell is asked anew, as the user may have installed
     /// it since; later calls get what it prints now.
-    pub(crate) async fn environment_finding(
+    pub async fn environment_finding(
         &self,
         finds: impl Fn(&ClientEnvironment) -> bool,
     ) -> (ClientEnvironment, Origin) {
@@ -298,9 +288,9 @@ fn environment_file_path(file: &str) -> Option<String> {
         .filter(|path| !path.is_empty())
 }
 
-/// [`starting_variables`] as a client sends them: a variable that is not
+/// `starting_variables` as a client sends them: a variable that is not
 /// UTF-8 is left out.
-pub(crate) fn starting_environment(login: &Login) -> ClientEnvironment {
+pub fn starting_environment(login: &Login) -> ClientEnvironment {
     starting_variables(login)
         .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))

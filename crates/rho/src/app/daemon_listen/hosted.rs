@@ -22,7 +22,7 @@ use crate::{
         mcp_server::{HttpMcp, HttpMcpAddress, Registration, ENDPOINT},
         server_log::ServerLog,
     },
-    caller_context::outside_sessions,
+    caller_context::SESSION_NAMES,
     workspace::ProjectTrusts,
 };
 use rho_other_agents::client_variables::same_name;
@@ -155,7 +155,7 @@ pub(in crate::app) fn check(entry: &ListenAddress) -> anyhow::Result<Vec<String>
 /// the daemon by hand, which speaks for nobody on another machine.
 fn for_other_machines(process: ClientEnvironment) -> ClientEnvironment {
     let trusts = ProjectTrusts::variables();
-    outside_sessions(process)
+    rho_host_process::child_env::without_names(process, SESSION_NAMES)
         .into_iter()
         .filter(|(name, _)| !trusts.iter().any(|trust| same_name(name, trust)))
         .collect()

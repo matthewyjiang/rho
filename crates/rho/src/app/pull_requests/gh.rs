@@ -29,7 +29,7 @@ use super::{
     model::{Batch, FetchPlan},
 };
 use crate::config::ForgeProgram;
-use crate::supervised_command::{supervised_output, supervised_status};
+use rho_host_process::supervised_command::{supervised_output, supervised_status};
 use rho_other_agents::executable::{find_on, is_executable_file};
 
 /// Why a read got no answer. Each holds the reason in the words of `gh`, the
@@ -259,7 +259,7 @@ impl GhCli {
         let cli = if cli.shell.is_some() {
             cli
         } else {
-            match crate::user_login::unix::login_account() {
+            match rho_host_process::user_login::unix::login_account() {
                 Ok(account) => cli.or_login_shell(account.shell.into()),
                 Err(error) => {
                     tracing::warn!(

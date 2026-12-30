@@ -24,7 +24,7 @@ use super::{
     listed::{self, ListedFile},
 };
 use crate::app::pull_requests::{gh_failure, is_http_refusal, Changes, Cutter};
-use crate::supervised_command::{supervised_feed, supervised_output};
+use rho_host_process::supervised_command::{supervised_feed, supervised_output};
 
 /// The most files GitHub gives on one page of a list.
 const PER_PAGE: usize = 100;

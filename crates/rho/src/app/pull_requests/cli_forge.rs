@@ -34,7 +34,7 @@ use super::{
     },
     Changes,
 };
-use crate::user_login::UserLogin;
+use rho_host_process::user_login::UserLogin;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Site {

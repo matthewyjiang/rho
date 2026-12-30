@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rho_host_process::child_env::real_home;
 use rho_protocol::DaemonEndpoint;
 
 use super::platform::{self, DaemonPathError};
@@ -142,21 +143,8 @@ impl DaemonPaths {
     /// private to this user.
     pub(crate) fn open_log_file(&self) -> io::Result<fs::File> {
         if let Some(dir) = self.log_file.parent() {
-            platform::create_private_dir(dir)?;
+            rho_atomic_file::create_private_dir(dir)?;
         }
         platform::open_log_file(&self.log_file)
     }
-}
-
-/// Creates `rho_home`, private to this user, if it is missing, then returns
-/// its canonical path, which is what [`DaemonPaths::resolve`] takes.
-///
-/// Every spelling of one home (relative, a trailing slash, `//`, `.`, `..`, a
-/// symlink) shares the home's one lock, so it must also name the same socket.
-/// Canonicalizing only after the home exists keeps that true for a daemon
-/// that creates its home, and keeps two relative homes in different
-/// directories apart.
-pub(crate) fn real_home(rho_home: &Path) -> io::Result<PathBuf> {
-    platform::create_private_dir(rho_home)?;
-    fs::canonicalize(rho_home)
 }

@@ -31,8 +31,8 @@ use tokio::process::Command;
 use crate::{
     config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
-    user_login::{Origin, UserLogin},
 };
+use rho_host_process::user_login::{Origin, UserLogin};
 use rho_other_agents::{
     client_variables::ClientVariables,
     executable::{find_on, is_executable_file},
@@ -126,7 +126,13 @@ pub(crate) fn host_auth(auth: Option<&CredentialCommandConfig>) -> CustomHostAut
 pub(crate) fn register_all(hosts: &BTreeMap<String, ProviderEndpointConfig>) {
     for (provider, endpoint) in hosts {
         if let Some(auth) = &endpoint.auth {
-            let runner = auth.runner(UserLogin::of_this_process());
+            static LOGIN: std::sync::OnceLock<Arc<UserLogin>> = std::sync::OnceLock::new();
+            let login = LOGIN.get_or_init(|| {
+                Arc::new(UserLogin::of_this_account(
+                    crate::caller_context::SESSION_NAMES,
+                ))
+            });
+            let runner = auth.runner(Arc::clone(login));
             register_credential_command(provider, endpoint.base_url.as_str(), Arc::new(runner));
         }
     }
@@ -161,9 +167,9 @@ impl ProgramRunner {
         let (variables, home, program) = self.find().await?;
         let mut command = Command::new(&program);
         // First: it clears the environment.
-        crate::child_env::apply_base(
+        rho_host_process::child_env::apply_base(
             &mut command,
-            crate::child_env::rho_home().as_deref(),
+            rho_host_process::child_env::rho_home().as_deref(),
             |name| variables.get(name).map(OsString::from),
         );
         command.args(&self.command[1..]).current_dir(&home);

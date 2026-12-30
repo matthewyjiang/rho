@@ -19,15 +19,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use super::platform;
-
 /// Returns the path of a copy of `executable` in `dir`, copying it there
 /// first unless a copy of the file as it is now is already there, and
 /// removes every other file in `dir`.
 pub(crate) fn stage(executable: &Path, dir: &Path) -> io::Result<PathBuf> {
     let name = copy_name(executable)?;
     let copy = dir.join(&name);
-    platform::create_private_dir(dir)?;
+    rho_atomic_file::create_private_dir(dir)?;
     if !copy.try_exists()? {
         // Copied under another name first, so `copy` never names a partial
         // file that a later start would trust.

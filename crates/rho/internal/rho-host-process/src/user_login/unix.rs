@@ -10,13 +10,13 @@ use anyhow::Context;
 /// What the passwd database gives the effective uid to log in with: its
 /// home and its login shell, `/bin/sh` where the record names none, as
 /// login(1) and sshd read an empty one.
-pub(crate) struct LoginAccount {
-    pub(crate) home: PathBuf,
-    pub(crate) shell: PathBuf,
+pub struct LoginAccount {
+    pub home: PathBuf,
+    pub shell: PathBuf,
 }
 
 /// The effective uid's [`LoginAccount`].
-pub(crate) fn login_account() -> anyhow::Result<LoginAccount> {
+pub fn login_account() -> anyhow::Result<LoginAccount> {
     // SAFETY: geteuid has no arguments or memory-safety preconditions.
     let user = unsafe { libc::geteuid() };
     let home = account_home(user, "login")?;
@@ -35,7 +35,7 @@ pub(crate) fn login_account() -> anyhow::Result<LoginAccount> {
 }
 
 /// Resolve the OS account, not the environment-dependent notion of home.
-pub(crate) fn account_home(user: libc::uid_t, what: &str) -> anyhow::Result<PathBuf> {
+pub fn account_home(user: libc::uid_t, what: &str) -> anyhow::Result<PathBuf> {
     passwd_entry(user, &format!("{what} lock"), |record| {
         if record.pw_dir.is_null() {
             anyhow::bail!("OS account for uid {user} has no home directory");

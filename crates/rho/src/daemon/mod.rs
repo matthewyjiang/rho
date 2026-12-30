@@ -54,7 +54,7 @@ pub(crate) use lock::{
     wait_until_released, DaemonLock, LockHolder,
 };
 pub(crate) use login_session::{restart_moves_into_gui, LoginSession};
-pub(crate) use paths::{real_home, DaemonPaths, SocketFound};
+pub(crate) use paths::{DaemonPaths, SocketFound};
 pub(crate) use pipe::{pipes, Opener, Pipes};
 pub(crate) use platform::Stream as RawStream;
 pub(crate) use platform::{upload_component, uploads::Dir as UploadDir};
@@ -72,10 +72,9 @@ pub(crate) use platform::process_image;
 #[cfg(all(test, unix))]
 pub(crate) use platform::DaemonPathError;
 pub(crate) use platform::{
-    account_lock_path, create_private_dir, create_private_file, limit_memory_arenas,
-    lock_account_file, prepare_private_dir, raise_open_file_limit, release_freed_memory,
-    stderr_is_journal_stream, sync_dir, FileIdentity, StopRequests, REPLACEABLE_WHILE_RUNNING,
-    STARTS_BESIDE_A_STOPPED_ONE,
+    account_lock_path, create_private_file, limit_memory_arenas, lock_account_file,
+    prepare_private_dir, raise_open_file_limit, release_freed_memory, stderr_is_journal_stream,
+    sync_dir, FileIdentity, StopRequests, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 #[cfg(unix)]
 pub(crate) use platform::{adopt, reap_exited_children, set_close_on_exec};

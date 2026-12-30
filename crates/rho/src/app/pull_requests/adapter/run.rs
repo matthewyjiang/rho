@@ -17,11 +17,9 @@ use rho_protocol::{
 use serde::{de::IgnoredAny, Serialize};
 use tokio::process::Command;
 
-use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
-use crate::{
-    config::{AdapterConfig, ForgeProgram},
-    user_login::{Origin, UserLogin},
-};
+use crate::config::{AdapterConfig, ForgeProgram};
+use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
+use rho_host_process::user_login::{Origin, UserLogin};
 use rho_other_agents::{
     ambient::Ambient,
     client_variables::ClientVariables,
@@ -242,7 +240,7 @@ impl Adapter {
             home,
             environment,
             named,
-            rho_home: crate::child_env::rho_home(),
+            rho_home: rho_host_process::child_env::rho_home(),
         })
     }
 }
@@ -309,7 +307,7 @@ impl Ready<'_> {
         })?;
         let mut command = Command::new(&self.program);
         // First: it clears the environment.
-        crate::child_env::apply_base(&mut command, self.rho_home.as_deref(), |name| {
+        rho_host_process::child_env::apply_base(&mut command, self.rho_home.as_deref(), |name| {
             self.environment.read_os(name)
         });
         command

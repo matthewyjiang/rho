@@ -36,8 +36,8 @@ use crate::{
     cli::ForgeCommand,
     config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
-    user_login::UserLogin,
 };
+use rho_host_process::user_login::UserLogin;
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";
@@ -77,7 +77,9 @@ pub(super) async fn run(command: &ForgeCommand) -> anyhow::Result<()> {
     let entry = ForgeConfig::Adapter(config.clone());
     entry.may_serve(&entry_host).map_err(anyhow::Error::msg)?;
 
-    let login = Arc::new(UserLogin::of_this_account());
+    let login = Arc::new(UserLogin::of_this_account(
+        crate::caller_context::SESSION_NAMES,
+    ));
     let adapter = Adapter::new(host, config, login);
     // The adapter has a session of its own, which none of these reach:
     // dropping the check kills it.

@@ -1,8 +1,6 @@
 use super::gh_command;
-use crate::{
-    app::pull_requests::gh_failure,
-    supervised_command::{supervised_output, supervised_output_with_input},
-};
+use crate::app::pull_requests::gh_failure;
+use rho_host_process::supervised_command::{supervised_output, supervised_output_with_input};
 use rho_protocol::{
     methods::{ForgePullRequestAction, PullRequestId, PullRequestMergeMethod},
     ClientEnvironment, ErrorCode, RpcError,

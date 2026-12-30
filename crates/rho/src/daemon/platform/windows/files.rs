@@ -42,19 +42,13 @@ impl DaemonPathError {
     }
 }
 
-/// Creates `path` and its missing parents. An existing directory is left as
-/// it is.
-pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
-    fs::create_dir_all(path)
-}
-
 /// Creates `path`, or verifies an existing one is a real directory.
 pub(crate) fn prepare_private_dir(path: &Path) -> Result<(), DaemonPathError> {
     let io_error = |error: io::Error| DaemonPathError::Io {
         path: path.to_path_buf(),
         message: error.to_string(),
     };
-    match create_private_dir(path) {
+    match rho_atomic_file::create_private_dir(path) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(io_error(error)),

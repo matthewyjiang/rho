@@ -9,7 +9,8 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::DaemonPathError;
-use crate::daemon::paths::{real_home, DaemonPaths};
+use crate::daemon::paths::DaemonPaths;
+use rho_host_process::child_env::real_home;
 
 fn resolve(
     rho_home: &Path,

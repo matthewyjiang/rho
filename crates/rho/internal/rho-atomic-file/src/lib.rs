@@ -14,6 +14,21 @@ pub use replace::{
     replace_regular_if_unchanged, ReplaceError, ReplacedAccess, Replacement,
 };
 
+/// Creates missing parents and the directory itself. Existing directories
+/// are left as they are.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(windows)]
+    fs::create_dir_all(path)
+}
+
 /// How hard an atomic write works to survive a power loss.
 ///
 /// Every variant keeps the same reader contract: a unique temp file is written

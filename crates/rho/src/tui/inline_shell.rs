@@ -1,6 +1,6 @@
 use super::inline_shell_config::{resolve_shell, ShellArgv};
 use crate::presentation::tool_output::{stream_lines, strip_escapes};
-use crate::supervised_command::{ProcessTree, SupervisedTree};
+use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
 
 use std::{path::Path, process::Stdio};
 

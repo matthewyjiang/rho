@@ -562,7 +562,7 @@ fn ending_of(
 }
 
 #[cfg(unix)]
-use super::super::machine::signal_group;
+use rho_host_process::supervised_command::signal_group;
 
 /// Closes the console, off the runtime's threads, since ConPTY may wait
 /// for its output to be read as it closes.

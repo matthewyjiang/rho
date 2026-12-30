@@ -117,7 +117,7 @@ impl WatchStore {
     /// Takes the store's lock for as long as the file is held, creating
     /// the private directory first; `None` while another server holds it.
     pub(crate) fn lock(&self) -> anyhow::Result<Option<File>> {
-        crate::daemon::create_private_dir(&self.dir)
+        rho_atomic_file::create_private_dir(&self.dir)
             .with_context(|| format!("could not create {}", self.dir.display()))?;
         let path = self.lock_path();
         let file = OpenOptions::new()

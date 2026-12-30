@@ -27,7 +27,7 @@ use super::{
     target::{number_of, page, split_url, Named},
     Changes,
 };
-use crate::user_login::UserLogin;
+use rho_host_process::user_login::UserLogin;
 
 use client::{program, GitLab};
 

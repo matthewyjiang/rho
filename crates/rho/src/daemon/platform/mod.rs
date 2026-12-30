@@ -8,7 +8,7 @@
 //! | Concern | Items |
 //! |---|---|
 //! | Endpoint | [`Listener`], [`Stream`], [`connect`], [`connect_restarting`], [`remove_endpoint`], [`inspect_endpoint`] |
-//! | Private files | [`DaemonPathError`], [`create_private_dir`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
+//! | Private files | [`DaemonPathError`], [`prepare_private_dir`], [`create_private_file`], [`sync_dir`], [`open_lock_file`], [`open_log_file`], [`FileIdentity`], [`running_identity`], [`account_lock_path`], [`lock_account_file`] |
 //! | Process | [`spawn_detached`], [`MACHINE_VARIABLES`], [`is_variable`], [`request_stop`], [`StopRequests`], [`stderr_is_journal_stream`] |
 //! | Login session | [`login_session`], [`session_of_new_daemon`] |
 //! | Memory | [`limit_memory_arenas`], [`release_freed_memory`] |
@@ -79,11 +79,10 @@ use windows as imp;
 
 pub(crate) use imp::uploads;
 pub(crate) use imp::{
-    account_lock_path, create_private_dir, create_private_file, limit_memory_arenas,
-    lock_account_file, login_session, prepare_private_dir, raise_open_file_limit,
-    release_freed_memory, session_of_new_daemon, stderr_is_journal_stream, sync_dir, Accepted,
-    DaemonPathError, FileIdentity, StopRequests, Stream, REPLACEABLE_WHILE_RUNNING,
-    STARTS_BESIDE_A_STOPPED_ONE,
+    account_lock_path, create_private_file, limit_memory_arenas, lock_account_file, login_session,
+    prepare_private_dir, raise_open_file_limit, release_freed_memory, session_of_new_daemon,
+    stderr_is_journal_stream, sync_dir, Accepted, DaemonPathError, FileIdentity, StopRequests,
+    Stream, REPLACEABLE_WHILE_RUNNING, STARTS_BESIDE_A_STOPPED_ONE,
 };
 pub(super) use imp::{
     connect, connect_restarting, inspect_endpoint, is_variable, open_lock_file, open_log_file,

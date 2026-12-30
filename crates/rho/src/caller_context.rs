@@ -21,11 +21,9 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use anyhow::Context;
-use rho_protocol::ClientEnvironment;
 use serde::{Deserialize, Serialize};
 
 use crate::grant_limits::{ModeCap, Workspaces};
-use rho_other_agents::client_variables;
 #[cfg(test)]
 use rho_other_agents::permission::PermissionMode;
 
@@ -48,19 +46,8 @@ pub(crate) const ENV_NAMES: [&str; 2] = [SESSION_DEPTH_ENV, SESSION_SCOPE_ENV];
 /// a prompt it says whose shell sent it.
 pub(crate) const SESSION_ID_ENV: &str = "RHO_SESSION_ID";
 
-/// `environment` without what says which session a process is of, which the
-/// daemon's own has when a command of one started it: for what the daemon
-/// runs for a person's login or for another machine, which are in none.
-pub(crate) fn outside_sessions(environment: ClientEnvironment) -> ClientEnvironment {
-    let of_session = |name: &str| {
-        let mut names = ENV_NAMES.iter().chain([&SESSION_ID_ENV]);
-        names.any(|of_session| client_variables::same_name(name, of_session))
-    };
-    environment
-        .into_iter()
-        .filter(|(name, _)| !of_session(name))
-        .collect()
-}
+/// Excluded from the process environment when running outside a session.
+pub(crate) const SESSION_NAMES: &[&str] = &[SESSION_DEPTH_ENV, SESSION_SCOPE_ENV, SESSION_ID_ENV];
 
 /// The key of the context in a request's `_meta`, and of the experimental
 /// capability a server declares to say it reads it. A client sends the

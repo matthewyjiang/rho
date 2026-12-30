@@ -75,7 +75,7 @@ impl RecordWriter {
     /// The writer of the files in `dir`, created private. `what` names them in
     /// the log, and the thread, in at most 15 bytes.
     pub(crate) fn open(dir: PathBuf, what: &'static str) -> io::Result<Self> {
-        crate::daemon::create_private_dir(&dir)?;
+        rho_atomic_file::create_private_dir(&dir)?;
         delete_staged(&dir);
         let disk = Arc::new(Disk::at(dir, what));
         let thread = std::thread::Builder::new().name(what.into()).spawn({

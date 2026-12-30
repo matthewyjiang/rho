@@ -12,17 +12,15 @@ use tempfile::TempDir;
 use super::{
     resolve, ByCommit, Checkout, CutShort, HeldRepo, Looked, Unanswered, Worktree, MAX_REPOS,
 };
+#[cfg(unix)]
+use crate::app::pull_requests::service::{PullRequests, ShowRead, ShowTarget};
 use crate::app::pull_requests::{
     model::{BranchId, Head, RepoId},
     registry::ForgeRegistry,
     test_forge::ScriptedForge,
 };
-#[cfg(unix)]
-use crate::{
-    app::pull_requests::service::{PullRequests, ShowRead, ShowTarget},
-    user_login::UserLogin,
-};
 use crate::{config::ForgesConfig, git::test_git::git};
+use rho_host_process::user_login::UserLogin;
 #[cfg(unix)]
 use rho_tui_pty::write_program;
 
@@ -147,8 +145,10 @@ async fn gitcafe_shorthand_stays_on_the_origin_host() {
             origin: Some("git@git.cafe:team/app.git"),
         },
     );
-    let forges =
-        ForgeRegistry::for_daemon(std::sync::Arc::new(crate::user_login::UserLogin::new(None)));
+    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::new(
+        /*login*/ None,
+        crate::caller_context::SESSION_NAMES,
+    )));
     let named = super::super::target::resolve(&forges, "other/lib#12", dir.path(), &[])
         .await
         .unwrap();
@@ -168,8 +168,10 @@ async fn gitlab_checkout_and_links_keep_the_subgroup() {
             origin: Some("git@gitlab.com:team/sub/app.git"),
         },
     );
-    let forges =
-        ForgeRegistry::for_daemon(std::sync::Arc::new(crate::user_login::UserLogin::new(None)));
+    let forges = ForgeRegistry::for_daemon(std::sync::Arc::new(UserLogin::new(
+        /*login*/ None,
+        crate::caller_context::SESSION_NAMES,
+    )));
     let checkout = resolve(&forges, dir.path(), Worktree::Shared)
         .await
         .unwrap();

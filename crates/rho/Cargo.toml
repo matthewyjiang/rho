@@ -17,6 +17,7 @@ rho-gateways = { path = "internal/rho-gateways" }
 rho-other-agents = { path = "internal/rho-other-agents" }
 rho-atomic-file = { path = "internal/rho-atomic-file" }
 rho-git = { path = "internal/rho-git" }
+rho-host-process = { path = "internal/rho-host-process" }
 rho-local-ipc = { path = "internal/rho-local-ipc" }
 rho-workflow = { path = "internal/rho-workflow" }
 rho-sdk = { version = "6.13.1", path = "../rho-sdk" }
@@ -151,7 +152,6 @@ windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
-    "Win32_Globalization",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Authorization",
@@ -179,6 +179,7 @@ rho-other-agents = { path = "internal/rho-other-agents", features = ["test-suppo
 rho-workflow = { path = "internal/rho-workflow", features = ["test-support"] }
 rho-atomic-file = { path = "internal/rho-atomic-file", features = ["test-support"] }
 rho-git = { path = "internal/rho-git", features = ["test-support"] }
+rho-host-process = { path = "internal/rho-host-process", features = ["test-support"] }
 rho-local-ipc = { path = "internal/rho-local-ipc", features = ["test-support"] }
 pretty_assertions = "1"
 # The fake APNs server push tests send to over HTTP/2 (`app/push`).

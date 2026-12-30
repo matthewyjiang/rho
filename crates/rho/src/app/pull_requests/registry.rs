@@ -18,10 +18,8 @@ use super::{
     gitlab::{GitLabForge, GITLAB},
     model::GITHUB,
 };
-use crate::{
-    config::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig},
-    user_login::UserLogin,
-};
+use crate::config::{ForgeConfig, ForgeHost, ForgeProgram, ForgesConfig};
+use rho_host_process::user_login::UserLogin;
 
 /// Reads `[forges]` as `config.toml` has it now, or as it last had it while
 /// the file does not load.
@@ -72,7 +70,13 @@ impl ForgeRegistry {
 
     #[cfg(test)]
     pub(super) fn built_in(gh: Arc<dyn Forge>) -> Self {
-        Self::new(gh, Arc::new(UserLogin::new(None)))
+        Self::new(
+            gh,
+            Arc::new(UserLogin::new(
+                /*login*/ None,
+                crate::caller_context::SESSION_NAMES,
+            )),
+        )
     }
 
     fn new(gh: Arc<dyn Forge>, login: Arc<UserLogin>) -> Self {

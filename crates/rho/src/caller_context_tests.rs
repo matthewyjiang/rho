@@ -125,6 +125,7 @@ fn a_login_is_in_no_session() {
         ("RHO_SESSION_SCOPE", "scope"),
     ];
     let daemons = daemons.map(|(name, value)| (name.to_owned(), value.to_owned()));
-    let environment = outside_sessions(daemons.into_iter().collect());
+    let environment =
+        rho_host_process::child_env::without_names(daemons.into_iter().collect(), SESSION_NAMES);
     assert_eq!(environment.iter().collect::<Vec<_>>(), [("PATH", "/bin")]);
 }

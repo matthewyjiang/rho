@@ -61,7 +61,7 @@ impl Registration {
     /// unique to the process.
     pub(crate) fn register(dir: &Path, id: &str, record: &ServerRecord) -> anyhow::Result<Self> {
         let servers = dir.join(SERVERS);
-        crate::daemon::create_private_dir(&servers)
+        rho_atomic_file::create_private_dir(&servers)
             .with_context(|| format!("could not create {}", servers.display()))?;
         sweep(&servers);
         let lock_path = servers.join(format!("{id}.{LOCK}"));

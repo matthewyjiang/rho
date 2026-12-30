@@ -45,8 +45,8 @@ use crate::{
         pull_requests::{unix_ms, ForgeRegistry},
     },
     daemon::{Ending, Shutdown},
-    user_login::UserLogin,
 };
+use rho_host_process::user_login::UserLogin;
 
 mod agents;
 mod agents_file;
@@ -190,7 +190,9 @@ impl DaemonHost {
         store_environment: Option<CredentialStoreBackend>,
         this_machine: ThisMachine,
     ) -> Self {
-        let login = Arc::new(UserLogin::of_this_account());
+        let login = Arc::new(UserLogin::of_this_account(
+            crate::caller_context::SESSION_NAMES,
+        ));
         let forges = ForgeRegistry::for_daemon(Arc::clone(&login));
         let sessions = Sessions::new(Arc::clone(&jobs), rho_home, forges);
         let shared_setup = Arc::new(shared_setup::SharedStore::new(

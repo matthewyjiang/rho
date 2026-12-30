@@ -1,0 +1,28 @@
+[package]
+name = "rho-host-process"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT AND Apache-2.0"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+anyhow = "1"
+rho-atomic-file = { path = "../rho-atomic-file" }
+rho-other-agents = { path = "../rho-other-agents" }
+rho-protocol = { path = "../../../rho-protocol" }
+rho-tools = { path = "../../../rho-tools", package = "rho-agent-tools", default-features = false }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+
+[dev-dependencies]
+pretty_assertions = "1"

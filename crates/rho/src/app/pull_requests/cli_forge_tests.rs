@@ -6,7 +6,13 @@ use super::*;
 #[test]
 fn shorthand_and_links_stay_on_the_saved_login_host() {
     for site in [Site::Gitea, Site::Codeberg] {
-        let forge = CliForge(site, Arc::new(UserLogin::new(None)));
+        let forge = CliForge(
+            site,
+            Arc::new(UserLogin::new(
+                /*login*/ None,
+                crate::caller_context::SESSION_NAMES,
+            )),
+        );
         let repo = RepoId::from_url(&format!("git@{}:team/app.git", site.host())).unwrap();
         let url = format!("https://{}/other/lib/pulls/7", site.host());
         let linked = forge

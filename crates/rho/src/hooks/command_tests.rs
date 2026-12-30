@@ -266,7 +266,7 @@ async fn a_running_handler_sees_only_its_clients_base_set_and_allowlist() {
         .lines()
         .filter_map(|line| line.split_once('='))
         .collect::<BTreeMap<_, _>>();
-    let rho_home = crate::child_env::rho_home().map(|home| home.display().to_string());
+    let rho_home = rho_host_process::child_env::rho_home().map(|home| home.display().to_string());
     let expected = [
         ("PATH", "/usr/bin:/bin"),
         ("MY_HOOK_TOKEN", "token"),

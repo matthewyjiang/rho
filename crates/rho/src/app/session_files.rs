@@ -64,7 +64,7 @@ impl SessionFiles {
     /// private: records name the user's sessions. `what` names them in the
     /// log.
     pub(crate) fn open(dir: PathBuf, version: u32, what: &'static str) -> io::Result<Self> {
-        crate::daemon::create_private_dir(&dir)?;
+        rho_atomic_file::create_private_dir(&dir)?;
         Ok(Self { dir, version, what })
     }
 

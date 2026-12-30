@@ -6,7 +6,7 @@ use std::{process::Output, sync::LazyLock, time::Duration};
 
 use tokio::{process::Command, sync::watch};
 
-use crate::supervised_command::{supervised_output_streamed, CappedError, OutputCaps};
+use rho_host_process::supervised_command::{supervised_output_streamed, CappedError, OutputCaps};
 
 /// How long a program may run and how much of what it prints rho reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

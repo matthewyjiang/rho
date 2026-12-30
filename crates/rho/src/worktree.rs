@@ -35,7 +35,7 @@ use std::{
 use rho_protocol::SessionWorktree;
 use rho_sdk::CancellationToken;
 
-use crate::supervised_command::supervised_output;
+use rho_host_process::supervised_command::supervised_output;
 
 mod adding;
 mod aside;

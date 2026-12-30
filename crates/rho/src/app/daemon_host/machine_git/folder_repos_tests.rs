@@ -18,10 +18,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::{super::dot_git::Held, followed, walk, FolderRepos, Found, Repo, Walked};
 #[cfg(unix)]
-use crate::{
-    app::pull_requests::{checkout::resolve, PullRequests},
-    user_login::UserLogin,
-};
+use crate::app::pull_requests::{checkout::resolve, PullRequests};
 use crate::{
     app::pull_requests::{
         checkout::{Checkout, CutShort, HeldRepo, Worktree, MAX_REPOS},
@@ -30,6 +27,7 @@ use crate::{
     config::ForgesConfig,
     git::test_git::git,
 };
+use rho_host_process::user_login::UserLogin;
 #[cfg(unix)]
 use rho_tui_pty::write_program;
 

@@ -1,7 +1,7 @@
 //! Transport for glab API calls. Never follow a URL supplied by a response.
 use super::super::adapter::run::ANSWER_MAX_BYTES;
 use super::{ReadError, GITLAB};
-use crate::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
+use rho_host_process::supervised_command::{supervised_output_capped, CappedError, OutputCaps};
 use rho_other_agents::executable::find_on;
 use rho_protocol::ClientEnvironment;
 use serde::de::DeserializeOwned;

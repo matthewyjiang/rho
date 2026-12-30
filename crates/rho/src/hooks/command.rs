@@ -9,7 +9,7 @@ use std::{process::Stdio, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 use crate::daemon::DaemonPaths;
-use crate::supervised_command::{ProcessTree, SupervisedTree};
+use rho_host_process::supervised_command::{ProcessTree, SupervisedTree};
 use rho_other_agents::{ambient::Ambient, cli_runtime::StderrTail};
 
 use super::{config::HookDefinition, protocol::MAX_DECISION_BYTES};
@@ -67,7 +67,11 @@ pub async fn run_hook(
     cancellation: rho_sdk::CancellationToken,
 ) -> Result<HookRunOutput, HookRunError> {
     let started = std::time::Instant::now();
-    let mut command = build_command(hook, environment, crate::child_env::rho_home().as_deref());
+    let mut command = build_command(
+        hook,
+        environment,
+        rho_host_process::child_env::rho_home().as_deref(),
+    );
     SupervisedTree::prepare(&mut command);
     let mut child = command
         .spawn()
@@ -137,7 +141,7 @@ pub async fn run_hook(
 /// `rho_home` as the home of the daemon serving it.
 ///
 /// Nothing else of `environment` reaches a hook: the child gets the documented
-/// base set of [`crate::child_env`], which says where the session's daemon is
+/// base set of [`rho_host_process::child_env`], which says where the session's daemon is
 /// so a hook's `rho` reaches it, plus the names the hook allowlisted, so
 /// provider credentials and unrelated secrets cannot reach a hook program by
 /// accident. A name that is unset is simply absent from the child. A hook that
@@ -160,7 +164,9 @@ fn build_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    crate::child_env::apply_base(&mut command, rho_home, |name| environment.read_os(name));
+    rho_host_process::child_env::apply_base(&mut command, rho_home, |name| {
+        environment.read_os(name)
+    });
     // Before the client's `XDG_RUNTIME_DIR`, which may not be the daemon's.
     if let Some(dir) = environment.read_os(DaemonPaths::RUNTIME_ENV) {
         command.env(DaemonPaths::RUNTIME_ENV, dir);
