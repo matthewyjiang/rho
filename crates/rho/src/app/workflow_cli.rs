@@ -39,7 +39,6 @@ mod runtime_present;
 #[path = "workflow_cli/runtime_tui.rs"]
 mod runtime_tui;
 use documents::{run_status, write_plan};
-pub(crate) use runtime_tui::watch_run;
 mod foreground;
 
 const WORKFLOW_WIRE_VERSION: u32 = 2;

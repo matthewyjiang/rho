@@ -49,7 +49,7 @@ mod sessions_cli;
 
 mod triggers_cli;
 mod uninstall;
-pub(crate) mod workflow_cli;
+mod workflow_cli;
 mod worktrees_cli;
 
 pub use automation::{AutomationExit, AutomationInterrupted};

@@ -1,5 +1,7 @@
 //! In-app `/workflow` hub: start workflows and check runs from the chat TUI.
 
+mod watch;
+
 use std::{cmp::Reverse, str::FromStr};
 
 use crate::tui::DefaultTerminal;
@@ -10,7 +12,6 @@ use super::{
     InlineChoiceOption, InlineChoicePending, PickerBadge, PickerBadgeTone, PickerItem,
     PickerLayout, UiPicker,
 };
-use crate::app::workflow_cli;
 use rho_sessions::app::session_workflows as discover;
 use rho_sessions::app::session_workflows::ops::WorkflowOps;
 use rho_workflow::{
@@ -574,7 +575,7 @@ impl App {
         };
         let suspended = terminal_session
             .run_suspended(terminal, "Opening workflow watch…", || async move {
-                workflow_cli::watch_run(run).await
+                watch::watch_run(run).await
             })
             .await;
         self.terminal_session = Some(terminal_session);

@@ -196,9 +196,9 @@
       "reason": "daemon startup and service setup take values from command handlers"
     },
     {
-      "roots": ["crates/rho/src/tui"],
-      "sequences": [["daemon_cli"], ["machines_cli"], ["daemon_host"], ["daemon_foreground"]],
-      "reason": "the terminal connects through the daemon client, not command dispatch or host internals"
+      "roots": ["crates/rho/src/tui.rs", "crates/rho/src/tui"],
+      "sequences": [["daemon_cli"], ["machines_cli"], ["workflow_cli"], ["daemon_host"], ["daemon_foreground"]],
+      "reason": "the terminal does not depend on command dispatch or daemon host internals"
     },
     {
       "roots": ["crates/rho/internal/rho-sessions/src/config*.rs"],
