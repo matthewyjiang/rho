@@ -78,6 +78,9 @@ pub struct QueuedMessage {
     /// without.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
+    /// What the person replied or reacted to in a bot’s private chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Box<super::PromptAbout>>,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -99,6 +102,7 @@ impl QueuedMessage {
             attachments,
             from,
             steer: false,
+            about: None,
         }
     }
 

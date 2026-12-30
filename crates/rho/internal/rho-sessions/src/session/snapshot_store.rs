@@ -234,7 +234,8 @@ impl Session {
             display_messages,
             display_keys: marks.display.keys,
             display_subagents: marks.display.subagents,
-            display_origins: marks.display.origins,
+            display_origins: marks.display.origins.into_boxed_slice(),
+            display_about: marks.display.about.into_boxed_slice(),
             display_outputs: marks.display.outputs,
             turn: marks.turn,
         };

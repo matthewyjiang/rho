@@ -51,6 +51,7 @@ fn saved_texts(texts: &[&str]) -> Vec<ProjectedMessage> {
         .map(|text| ProjectedMessage {
             in_turn: true,
             message_origin: None,
+            about: None,
             output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string(*text).unwrap(),
@@ -977,6 +978,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
     let unsaved = |message| ProjectedMessage {
         in_turn: true,
         message_origin: None,
+        about: None,
         output: None,
         origin: None,
         message,
@@ -990,6 +992,7 @@ fn events_json_cannot_hold_are_dropped_live_and_saved() {
         ProjectedMessage {
             in_turn: true,
             message_origin: None,
+            about: None,
             output: None,
             origin: Some(DisplayRowOrigin {
                 node: NodeId::from_string("saved").unwrap(),

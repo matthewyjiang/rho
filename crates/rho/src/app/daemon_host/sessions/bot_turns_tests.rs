@@ -538,6 +538,22 @@ async fn only_the_owner_prompts_a_channels_session_in_rho() {
         let refused = answers.sessions.steer(steer).await.unwrap_err();
         assert!(refused.message.contains("Only its owner"), "{what}");
     };
+    let person =
+        crate::app::daemon_host::sessions::test_connection::connect_person(&answers.sessions).await;
+    let reaction = prompt(None).about(wire::PromptAbout::reaction(
+        wire::SearchLocation::ToolCall {
+            id: wire::ToolCallId::new("posted"),
+        },
+        "Everyone ready?",
+        "👍",
+    ));
+    let result = person
+        .request::<wire::methods::SessionPromptQueried>(&reaction)
+        .await;
+    assert_eq!(
+        result.err().and_then(|error| error.error_code()),
+        Some(wire::ErrorCode::InvalidParams)
+    );
     refused("open").await;
     answers.sessions.loaded().remove(&answers.session.id);
     refused("closed").await;

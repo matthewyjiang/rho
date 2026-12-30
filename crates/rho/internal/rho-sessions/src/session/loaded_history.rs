@@ -51,6 +51,7 @@ pub(in crate::session) fn display_through(
             key: row.key,
             subagent: row.subagent,
             message_origin: row.message_origin,
+            about: row.about,
             output: row.output,
             settled: None,
         })
@@ -67,6 +68,7 @@ pub(in crate::session) fn display_through(
             in_turn: true,
             subagent: None,
             message_origin: None,
+            about: None,
             output: None,
             settled: None,
         },

@@ -121,7 +121,7 @@ pub use left_out::LeftOut;
 pub use mode::{config_in_mode, ModeMove, SameMode, SessionPermission};
 pub use open::{subagent_session, NodeSession, SavedHistory, SessionOpening};
 pub use origin_stamp::stamp_origin;
-pub use persist::{KeptSteer, SessionStorage};
+pub use persist::{SessionStorage, SteerSave};
 pub use prompt::{PromptScope, REASONING_DEADLINE_REACHED};
 pub use prompt_gate::CancelCause;
 pub use prompt_turn::{PlanReport, TurnView, IMPLEMENT_PLAN};

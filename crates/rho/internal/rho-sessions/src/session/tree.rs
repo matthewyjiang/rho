@@ -19,8 +19,8 @@ pub use items::{RowPrompt, SessionTreeItem, SessionTreeItemContent};
 
 use super::display_marks::attach_outputs;
 pub use super::display_marks::{
-    finished_call, DisplayKeys, DisplayMarks, DisplayOrigins, DisplayOutputs, DisplaySubagents,
-    MessageKey, ShownOutput, ShownSurface, SubagentLink,
+    finished_call, DisplayKeys, DisplayMarks, DisplayOutputs, DisplaySubagents, MessageKey,
+    ShownOutput, ShownSurface, SubagentLink,
 };
 use super::display_rows::{DisplayRowFormat, StoredDisplayRow};
 use super::persistence::{
@@ -68,6 +68,8 @@ pub struct ProjectedMessage {
     /// saved with it; `None` for any other row, and for one saved before
     /// origins were.
     pub message_origin: Option<MessageOrigin>,
+    /// The full quote and action on a private chat user row, absent on older rows.
+    pub about: Option<Box<rho_protocol::PromptAbout>>,
     /// What the row, a tool result, showed that the model did not get, as
     /// saved for it; `None` for one that showed no more, and for one saved
     /// before outputs were.
@@ -173,8 +175,12 @@ pub(crate) struct SessionNode<D = StoredDisplayRow> {
     /// not, by row. Rho before them ignores the field.
     /// Read into [`StoredDisplayMessage::message_origin`] when the node
     /// loads.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) display_origins: DisplayOrigins,
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub(crate) display_origins: Box<[(usize, MessageOrigin)]>,
+    /// Reactions and replies by row in this node's display, not model history.
+    /// Loaded into [`StoredDisplayMessage::about`].
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub(crate) display_about: Box<[(usize, Box<rho_protocol::PromptAbout>)]>,
     /// What tool results in this node's display rows, or in an earlier
     /// node's, showed that the model did not get. Rho before them ignores
     /// the field. Read into [`StoredDisplayMessage::output`] when a branch's
@@ -210,15 +216,6 @@ impl SessionNode {
             &self.timestamp,
             self.id.as_str(),
         )?;
-        // Metadata from outside a save may name missing rows. Replay without it.
-        for (row, key) in self.display_keys {
-            match display_messages.get_mut(row) {
-                Some(message) => message.key = Some(key),
-                None => {
-                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display key names no saved row")
-                }
-            }
-        }
         for (row, subagent) in self.display_subagents {
             match display_messages.get_mut(row) {
                 Some(message) => message.subagent = Some(subagent),
@@ -227,14 +224,12 @@ impl SessionNode {
                 }
             }
         }
-        for (row, origin) in self.display_origins {
-            match display_messages.get_mut(row) {
-                Some(message) => message.message_origin = Some(origin),
-                None => {
-                    tracing::warn!(target: "rho_coding_agent::session::tree", row, "display origin names no saved row")
-                }
-            }
-        }
+        super::display_marks::attach_user_marks(
+            &mut display_messages,
+            self.display_keys,
+            self.display_origins.into_vec(),
+            self.display_about.into_vec(),
+        );
         Ok(SessionNode {
             id: self.id,
             parent_id: self.parent_id,
@@ -245,7 +240,8 @@ impl SessionNode {
             display_messages,
             display_keys: DisplayKeys::new(),
             display_subagents: DisplaySubagents::new(),
-            display_origins: DisplayOrigins::new(),
+            display_origins: Default::default(),
+            display_about: Default::default(),
             display_outputs: self.display_outputs,
             turn: self.turn,
         })

@@ -260,7 +260,11 @@ fn live_and_replayed_turns_agree() {
         SessionTools::of_tool_set_for_tests(&tool_set),
         /*configured_window*/ None,
     );
-    live.prompt(&UserInput::text("list files"), /*origin*/ None);
+    live.prompt(
+        &UserInput::text("list files"),
+        /*origin*/ None,
+        /*about*/ None,
+    );
     let step = || {
         SessionEvent::Run(RunEvent::StepStarted {
             step: 0,
@@ -450,7 +454,11 @@ fn a_message_keeps_its_live_id_when_replayed() {
     ] {
         let mut live =
             LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
-        live.prompt(&UserInput::text("list files"), /*origin*/ None);
+        live.prompt(
+            &UserInput::text("list files"),
+            /*origin*/ None,
+            /*about*/ None,
+        );
         let mut events: Vec<_> = first_step(call_arguments)
             .iter()
             .flat_map(|event| live.map(event))
@@ -716,6 +724,7 @@ fn replayed_events_carry_their_rows_time_and_closings_none() {
     .map(|(row, (saved_at, message))| ProjectedMessage {
         in_turn: true,
         message_origin: None,
+        about: None,
         output: None,
         origin: Some(origin(row)),
         message,
@@ -1025,7 +1034,11 @@ fn live_calls_continue_the_numbering_of_the_saved_transcript() {
     ];
     let mut live = LiveEvents::new(Path::new("/work"), tools(), /*configured_window*/ None);
     live.replay(&saved_rows(&saved), Path::new("/work"), tools());
-    live.prompt(&UserInput::text("again"), /*origin*/ None);
+    live.prompt(
+        &UserInput::text("again"),
+        /*origin*/ None,
+        /*about*/ None,
+    );
     let call_id = rho_sdk::ToolCallId::from_string("reused").unwrap();
     let live_calls: Vec<_> = [
         SessionEvent::Run(RunEvent::ToolProposed {
@@ -1291,6 +1304,7 @@ fn replayed_user_rows_carry_who_wrote_them() {
         let rows = vec![ProjectedMessage {
             in_turn: true,
             message_origin: saved,
+            about: None,
             ..saved_rows(std::slice::from_ref(&message)).remove(0)
         }];
         let mut transcript = SavedTranscript::default();

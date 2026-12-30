@@ -105,6 +105,9 @@ fn a_turn_reads_as_who_said_what() {
          [context compacted: 263 → 65 messages, 247276 → 54798 tokens]\n\n\
          [the turn failed: the provider failed]"
     );
+    let post = transcript.start_of("post").unwrap();
+    let posted: String = transcript.text().chars().skip(post).collect();
+    assert!(posted.starts_with("[posted]\nTwo files, é."), "{posted}");
     let next = transcript.start_of("ext").unwrap();
     let next: String = transcript.text().chars().skip(next).collect();
     assert!(next.starts_with("[user]\nthanks"), "{next}");

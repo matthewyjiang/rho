@@ -58,6 +58,8 @@ fn enums_marked_open_read_unknown_values_as_unknown() {
     let unseen_tag = || json!({ "type": "from_a_newer_daemon" });
     let unseen_kind = || json!({ "kind": "from_a_newer_daemon" });
     let cases = [
+        ("AboutAct", reads_as(unseen_kind(), AboutAct::Unknown)),
+        ("AboutAuthor", reads_as(unseen(), AboutAuthor::Unknown)),
         ("AgentAccess", reads_as(unseen(), AgentAccess::Unknown)),
         (
             "AgentModelPolicy",

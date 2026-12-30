@@ -73,10 +73,12 @@ impl LiveEvents {
         id: SteeringId,
         input: &UserInput,
         origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
         key: MessageKey,
     ) {
         let noted = Noted {
             key: Some(key),
+            about,
             ..Noted::of(input, origin)
         };
         self.steers.record(id, noted);
@@ -89,11 +91,13 @@ fn user_message(id: &SteeringId, message: MessageId, noted: Noted) -> FeedEvent 
     let Noted {
         content,
         origin,
+        about,
         key,
     } = noted;
     let message = key.map_or(message, |key| user_message_id(&key));
     FeedEvent {
         origin,
+        about,
         ..FeedEvent::from(WireEvent::UserMessage {
             message,
             content,

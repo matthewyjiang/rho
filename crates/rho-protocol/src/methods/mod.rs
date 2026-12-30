@@ -260,6 +260,7 @@
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Serialize};
 
+mod about;
 mod agents;
 mod auth;
 mod background;
@@ -363,6 +364,7 @@ mod usage;
 mod whole;
 mod worktree;
 
+pub use about::*;
 pub use agents::*;
 pub use auth::*;
 pub use background::*;

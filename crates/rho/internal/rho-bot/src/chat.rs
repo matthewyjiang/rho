@@ -128,10 +128,19 @@ struct Turn {
     /// them a message, nor shown a surface, nor been reminded that it didn't:
     /// silence after that is its answer.
     owed: bool,
-    /// Whether it sent its owner a message or showed them a surface.
+    latest: Latest,
+    /// Whether it sent its owner a message, reacted or showed them a surface.
     told: bool,
     /// Whether its owner did nothing since the reminder on its way was due.
     reminding: bool,
+}
+
+#[derive(Default)]
+enum Latest {
+    #[default]
+    NoMessage,
+    Unmarked,
+    Reacted,
 }
 
 impl Bots {
@@ -277,6 +286,35 @@ impl ChatSession {
         let mut turn = self.turn();
         turn.owed = true;
         turn.reminding = false;
+    }
+
+    pub fn is_message(about: Option<&rho_protocol::PromptAbout>) -> bool {
+        about.is_none_or(|a| a.act == rho_protocol::AboutAct::Reply)
+    }
+
+    /// Both kinds are the owner's turn. Only a written message needs an answer
+    /// and gives `react` a new target. A reaction leaves any earlier debt alone.
+    pub fn owner_prompt(&self, about: Option<&rho_protocol::PromptAbout>) {
+        if !Self::is_message(about) {
+            return;
+        }
+        let mut turn = self.turn();
+        turn.latest = Latest::Unmarked;
+        turn.owed = true;
+        turn.reminding = false;
+    }
+
+    pub fn react(&self, emoji: &str) -> Result<String, String> {
+        let emoji = crate::about::standard_emoji(emoji)?;
+        let mut turn = self.turn();
+        match turn.latest {
+            Latest::NoMessage => return Err("Your owner wrote nothing in this turn.".into()),
+            Latest::Reacted => return Err("You already reacted to that message.".into()),
+            Latest::Unmarked => turn.latest = Latest::Reacted,
+        }
+        turn.owed = false;
+        turn.told = true;
+        Ok(format!("Reacted with {emoji}."))
     }
 
     pub async fn send(

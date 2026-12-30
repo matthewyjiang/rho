@@ -205,6 +205,7 @@ impl SessionRuntime {
             model: input,
             calls: Vec::new(),
             origin: None,
+            about: None,
         })
     }
 }

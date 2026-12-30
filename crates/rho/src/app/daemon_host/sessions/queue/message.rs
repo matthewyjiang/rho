@@ -57,6 +57,8 @@ pub(in crate::app::daemon_host) struct Message {
     /// the row its turn saves always says which message it was.
     pub(in crate::app::daemon_host::sessions) key: KeyDigest,
     pub(in crate::app::daemon_host::sessions) content: Vec<ContentBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::app::daemon_host::sessions) about: Option<Box<rho_protocol::PromptAbout>>,
     pub(in crate::app::daemon_host::sessions) author: PromptAuthor,
     pub(in crate::app::daemon_host::sessions) owner: Owner,
     /// The session in whose shell the client that sent it ran, as with
@@ -220,7 +222,7 @@ impl Message {
             text.truncate(end);
             text.push('…');
         }
-        let listed = QueuedMessage::new(
+        let mut listed = QueuedMessage::new(
             self.turn.clone(),
             text,
             attachments,
@@ -228,6 +230,7 @@ impl Message {
                 .clone()
                 .or_else(|| (self.owner != Owner::Person).then_some(MessageOrigin::Unknown)),
         );
+        listed.about.clone_from(&self.about);
         match self.steers {
             true => listed.steering(),
             false => listed,

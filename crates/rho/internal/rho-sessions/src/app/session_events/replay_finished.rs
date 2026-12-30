@@ -54,6 +54,7 @@ impl FinishedCalls {
             notification: None,
             after_entry: None,
             origin: None,
+            about: None,
         } = event
         else {
             self.finish(sent);

@@ -276,6 +276,7 @@ pub(super) fn resume_turn() -> DaemonTurn {
             model: note,
             calls: Vec::new(),
             origin: Some(MessageOrigin::rho(RhoNotice::Restart)),
+            about: None,
         }),
         notice: Some(RESUME_NOTICE.to_owned()),
     }

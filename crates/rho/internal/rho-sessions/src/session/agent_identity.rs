@@ -396,6 +396,7 @@ impl Session {
                     display_keys: Default::default(),
                     display_subagents: Default::default(),
                     display_origins: Default::default(),
+                    display_about: Default::default(),
                     display_outputs: Default::default(),
                     turn: Default::default(),
                 },
@@ -435,6 +436,7 @@ impl Session {
                         && node.display_keys.is_empty()
                         && node.display_subagents.is_empty()
                         && node.display_origins.is_empty()
+                        && node.display_about.is_empty()
                         && matches!(
                             node.transition.model_messages(),
                             [] | [Message::System(_)]

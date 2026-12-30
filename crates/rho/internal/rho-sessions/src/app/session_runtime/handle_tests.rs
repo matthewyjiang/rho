@@ -98,6 +98,7 @@ async fn steering_through_the_handle_reaches_only_a_running_model_turn() {
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),
@@ -215,6 +216,7 @@ async fn a_cancelled_prompt_takes_no_steering() {
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),

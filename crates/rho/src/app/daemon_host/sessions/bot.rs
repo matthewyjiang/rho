@@ -87,6 +87,11 @@ pub(super) fn quiet_lifetime(engine: &Engine) -> Option<Duration> {
     }
 }
 
+pub(super) enum ChatInput<'a> {
+    OwnerPrompt(Option<&'a wire::PromptAbout>),
+    Other,
+}
+
 impl LoadedSession {
     /// Refuses every turn of a session of the bot whose place another took.
     pub(super) fn check_bot_place(&self) -> Result<(), RpcError> {
@@ -110,6 +115,7 @@ impl LoadedSession {
         &self,
         runtime: &mut SessionRuntime,
         asker: Asker,
+        input: ChatInput<'_>,
     ) -> anyhow::Result<()> {
         let Some(bot) = &self.bot else {
             return Ok(());
@@ -118,12 +124,22 @@ impl LoadedSession {
             .map_err(anyhow::Error::msg)?;
         bot.turn_began(asker);
         if let BotSession::Chat(chat) = bot {
-            // The job knows of a prompt that waited too, which `asker` doesn't
-            // say. What they did on a surface as the last turn ended, or in
-            // one that failed, was that turn's to the job, and waits for this.
-            let prompted = self.jobs.prompted_by(&self.job) == Some(wire::PromptedBy::Person);
-            let surfaces = self.background.surfaces();
-            if prompted || surfaces.is_some_and(|surfaces| surfaces.has_action()) {
+            // A click or a resumed turn can be the person's without carrying
+            // a message to react to. A pending click also needs an answer
+            // when the only prompt is a reaction.
+            match input {
+                ChatInput::OwnerPrompt(about) => chat.owner_prompt(about),
+                ChatInput::Other => {
+                    if self.jobs.prompted_by(&self.job) == Some(wire::PromptedBy::Person) {
+                        chat.owner_joined();
+                    }
+                }
+            }
+            if self
+                .background
+                .surfaces()
+                .is_some_and(|surfaces| surfaces.has_action())
+            {
                 chat.owner_joined();
             }
         }

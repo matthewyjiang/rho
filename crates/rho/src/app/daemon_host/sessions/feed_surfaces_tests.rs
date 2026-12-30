@@ -124,6 +124,7 @@ impl Branch {
             self.rows.push(ProjectedMessage {
                 in_turn: true,
                 message_origin: None,
+                about: None,
                 origin: Some(DisplayRowOrigin {
                     node: NodeId::from_string("node").unwrap(),
                     row: self.rows.len(),

@@ -10,7 +10,7 @@ use rho_sdk::{
 
 use super::{
     origin_stamp::stamp_origin,
-    persist::{KeptSteer, TurnCheckpoint},
+    persist::{SteerSave, TurnCheckpoint},
 };
 
 /// Carries cancellation for the session's current prompt, and steering for
@@ -208,14 +208,14 @@ impl PromptGate {
     /// runs, it is still starting, it runs a command, or it was cancelled:
     /// a cancelling run could accept a steer it never applies.
     ///
-    /// The run gets `input` stamped with the time it arrived, and with the
-    /// session that sent it when `origin` names one; the saved transcript
-    /// shows it as sent, marked with `origin`, and under the key `kept` names.
+    /// Stamp the model copy (the quoted input when supplied, otherwise
+    /// `input`) with the time and sender. Only the original `input` is shown.
     pub(super) fn steer(
         &self,
         input: UserInput,
+        model: Option<UserInput>,
         origin: Option<MessageOrigin>,
-        kept: Option<KeptSteer>,
+        save: Option<SteerSave>,
     ) -> Option<
         Result<
             impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static,
@@ -226,10 +226,11 @@ impl PromptGate {
             PromptGateState::Active(work) if !work.token.is_cancelled() => {
                 work.steering.as_ref().map(|steering| {
                     let model =
-                        stamp_origin(input.clone(), origin.as_ref()).stamped(MessageTime::now());
+                        stamp_origin(model.unwrap_or_else(|| input.clone()), origin.as_ref())
+                            .stamped(MessageTime::now());
                     steering
                         .checkpoint
-                        .record_steer(&model, &input, origin, kept);
+                        .record_steer(&model, &input, origin, save);
                     steering.handle.request_steer_retractable(model)
                 })
             }

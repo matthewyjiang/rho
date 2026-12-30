@@ -211,6 +211,7 @@ async fn run_prompt(
     let input = UserInput::text("go");
     let turn = Turn {
         origin: None,
+        about: None,
         display: input.clone(),
         model: input,
         calls: Vec::new(),

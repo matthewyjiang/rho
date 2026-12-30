@@ -94,6 +94,7 @@ async fn no_next_message_is_suggested_in_the_chat() {
                 unattended: false,
                 kept: false,
                 steers: false,
+                about: None,
                 owed: false,
                 sent_ms: unix_ms(),
                 brought: None,
@@ -247,6 +248,7 @@ enum Then {
     Nothing,
     AgentSteers,
     OwnerSteers,
+    OwnerWithdraws,
     AnsweredThenOwnerSteers,
     OwnerActs,
 }
@@ -338,6 +340,29 @@ fn notify(session: &LoadedSession) {
     child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
 }
 
+// Covers: a click that starts a turn let the bot react to an older message
+// instead of answering the click.
+// Owner: daemon bot chat
+#[tokio::test]
+async fn a_surface_action_needs_an_answer_but_cannot_be_reacted_to() {
+    let chat = Chatting::on().await;
+    let BotSession::Chat(owner) = &chat.bot else {
+        panic!("expected private chat");
+    };
+    act(&chat.sessions, &chat.session).await;
+    chat.sessions.watch_idle_results(&chat.session);
+    let asked = || chat.model.requests.load(Ordering::SeqCst);
+    until(|| asked() == 1, "no turn started").await;
+    let reaction = owner.react("👍");
+    chat.model.may.add_permits(1);
+    until(
+        || chat.session.turn().active.is_none(),
+        "the turn didn't end",
+    )
+    .await;
+    assert_eq!((reaction.is_err(), asked()), (true, 2));
+}
+
 // Covers: the bot told at each end of a turn its owner had no part in that it
 // owes an answer, so that it writes to them all night; or not told so once the
 // owner started, joined or acted before the turn; and its silence after that
@@ -358,6 +383,7 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
         (OwnerActed, Nothing, 3),
         (OwnerActedAsTurnEnded, Nothing, 2),
         (Notice, OwnerSteers, 3),
+        (Notice, OwnerWithdraws, 1),
         (Prompt(owner), AnsweredThenOwnerSteers, 3),
         (Prompt(owner), OwnerActs, 3),
     ] {
@@ -406,10 +432,14 @@ async fn only_a_turn_the_owner_wrote_in_owes_an_answer() {
             Nothing => {}
             OwnerActs => act(&sessions, &session).await,
             AgentSteers => drop(sessions.steer(steer).await.unwrap()),
-            OwnerSteers | AnsweredThenOwnerSteers => {
+            OwnerSteers | AnsweredThenOwnerSteers | OwnerWithdraws => {
                 let person = connect_person(&sessions).await;
                 let steered = person.request::<SessionSteerQueried>(&steer);
-                steered.await.unwrap();
+                let accepted = steered.await.unwrap();
+                if matches!(then, OwnerWithdraws) {
+                    let outcome = session.withdraw_steer(&accepted.id).await.unwrap();
+                    assert_eq!(outcome, wire::UnsteerOutcome::Withdrawn);
+                }
             }
         }
         model.may.add_permits(1);
@@ -474,4 +504,81 @@ async fn a_silent_turn_leaves_the_unread_mark_as_it_was() {
     notify(session);
     until(|| asked() == 4 && at_rest(), "no turn failed").await;
     assert!(seen().ended_unseen());
+}
+
+// Covers: reacting to a message while the bot waits to post in Discord
+// must not authorize the post or dismiss its confirmation.
+// Owner: daemon bot chat
+#[tokio::test]
+async fn reacting_does_not_confirm_a_post() {
+    let chat = Chatting::on().await;
+    let session = &chat.session;
+    chat.sessions.watch_idle_results(session);
+    chat.model.post_twice.store(true, Ordering::SeqCst);
+    chat.model.may.add_permits(1);
+    let person = connect_person(&chat.sessions).await;
+    let prompt = wire::SessionPromptQuery::from(wire::SessionPromptParams {
+        author: wire::PromptAuthor::Person,
+        session: session_to_wire(session.id.clone()),
+        content: vec![wire::ContentBlock::Text { text: "yes".into() }],
+        timeout_ms: None,
+        environment: Default::default(),
+        idempotency_key: None,
+        grant: None,
+    });
+    person
+        .request::<wire::methods::SessionPromptQueried>(&prompt)
+        .await
+        .unwrap();
+    let waiting = || session.inputs.lock().unwrap().waiting();
+    until(waiting, "no confirmation").await;
+    let reaction = prompt.steering().about(wire::PromptAbout::reaction(
+        wire::SearchLocation::ToolCall {
+            id: wire::ToolCallId::new("posted"),
+        },
+        "Post it?",
+        "👍",
+    ));
+    person
+        .request::<wire::methods::SessionPromptQueried>(&reaction)
+        .await
+        .unwrap();
+    assert!(waiting());
+    assert!(chat._kept.0.said().is_empty());
+}
+
+// Covers: cancelling an accepted reply before it runs lost the quote and
+// discarded slash-prefixed text as a command. Owner: private chat admission.
+#[tokio::test]
+async fn an_accepted_reply_keeps_its_quote_when_cancelled() {
+    use rho_sessions::app::agent_binding::CapacityClass;
+    use std::num::NonZeroUsize;
+    let Some(_home) = isolated_delete_home() else {
+        return;
+    };
+    let chat = Chatting::on().await;
+    let budget = chat.sessions.subagents.concurrency();
+    budget.set_total(Some(NonZeroUsize::MIN));
+    let never = rho_sdk::CancellationToken::new();
+    let _slot = budget.join(CapacityClass::Rho).acquire(&never).await;
+    let query: rho_protocol::SessionPromptQuery = serde_json::from_value(json!({
+        "session": chat.session.id.as_str(), "environment": {},
+        "content": [{"type": "text", "text": "/compact"}],
+        "about": {"author": "bot", "message": {"kind": "tool_call", "id": "post"}, "text": "Which command?", "act": {"kind":"reply"}}
+    })).unwrap();
+    let about = query.about.clone();
+    let person = connect_person(&chat.sessions).await;
+    person
+        .request::<wire::methods::SessionPromptQueried>(&query)
+        .await
+        .unwrap();
+    chat.session.cancel_turn();
+    let mut engine = chat.session.engine.lock().await;
+    let runtime = engine.as_mut().unwrap().as_rho_mut().unwrap();
+    let history = runtime
+        .saved_file()
+        .unwrap()
+        .active_display_history()
+        .unwrap();
+    assert_eq!(history.last().and_then(|row| row.about.clone()), about);
 }

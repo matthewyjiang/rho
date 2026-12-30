@@ -67,8 +67,56 @@ pub struct DisplayMarks {
     pub(crate) subagents: DisplaySubagents,
     /// Who wrote each user message the person did not.
     pub(crate) origins: DisplayOrigins,
+    /// Which message each reaction or reply refers to, with its quote.
+    pub(crate) about: Vec<(usize, Box<rho_protocol::PromptAbout>)>,
     /// What results showed that the model did not get.
     pub(crate) outputs: DisplayOutputs,
+}
+
+impl DisplayMarks {
+    /// A prompt is the first row of its save.
+    pub(crate) fn prompt(
+        origin: Option<MessageOrigin>,
+        about: Option<Box<rho_protocol::PromptAbout>>,
+    ) -> Self {
+        Self {
+            origins: origin.into_iter().map(|origin| (0, origin)).collect(),
+            about: about.into_iter().map(|about| (0, about)).collect(),
+            ..Self::default()
+        }
+    }
+}
+
+pub(super) fn attach_user_marks(
+    rows: &mut [StoredDisplayMessage],
+    keys: DisplayKeys,
+    origins: DisplayOrigins,
+    about: Vec<(usize, Box<rho_protocol::PromptAbout>)>,
+) {
+    for (row, key) in keys {
+        match rows.get_mut(row) {
+            Some(message) => message.key = Some(key),
+            None => {
+                tracing::warn!(target: "rho_coding_agent::session::tree", row, "display key names no saved row")
+            }
+        }
+    }
+    for (row, origin) in origins {
+        match rows.get_mut(row) {
+            Some(message) => message.message_origin = Some(origin),
+            None => {
+                tracing::warn!(target: "rho_coding_agent::session::tree", row, "display origin names no saved row")
+            }
+        }
+    }
+    for (row, about) in about {
+        match rows.get_mut(row) {
+            Some(message) => message.about = Some(about),
+            None => {
+                tracing::warn!(target: "rho_coding_agent::session::tree", row, "display quote names no saved row")
+            }
+        }
+    }
 }
 
 /// What a result of call `call` showed a person that the model did not get,

@@ -13,6 +13,10 @@ daemon and its frontends: the Rho TUI, Rho UI, the `rho acp` adapter, and MCP.
   returns a typed error that says whether to restart the daemon or update the
   client, and what a daemon restart would cost: how much work in progress it
   interrupts and how many other clients it disconnects.
+- With `DaemonFeature::PromptAbout`, use `SessionPromptQuery::about` to
+  reply or react in a bot's private chat. `PromptAbout` carries the original
+  message's location, author and text with the action. Older daemons ignore
+  this field. Check the feature before offering either action.
 - After the handshake, the daemon serves a connection's requests concurrently
   and answers each one when it completes, so responses can arrive out of
   order and pair with their requests by id. Requests also run concurrently, so

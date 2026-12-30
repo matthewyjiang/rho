@@ -8,7 +8,7 @@ use rho_protocol::MessageOrigin;
 use rho_sdk::{SteeringId, SteeringRetraction, UserInput};
 
 use super::{
-    persist::KeptSteer,
+    persist::SteerSave,
     prompt_gate::{CancelCause, PromptGate},
     tree::SavedTree,
 };
@@ -104,23 +104,21 @@ impl SessionHandle {
         origin: Option<MessageOrigin>,
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
-        self.gate
-            .steer(input, origin, /*kept*/ None)
-            .ok_or(SteerError::NotRunning)?
-            .map_err(SteerError::from_sdk)
+        self.steer_with_save(input, /*model*/ None, origin, /*save*/ None)
     }
 
-    /// [`Self::steer`] with a message that its host keeps
-    /// until the conversation has it, as `kept` says.
-    pub fn steer_kept(
+    /// Like [`Self::steer`], with an optional model copy and a receipt
+    /// for the host when a checkpoint writes the steer's row.
+    pub fn steer_with_save(
         &self,
         input: UserInput,
+        model: Option<UserInput>,
         origin: Option<MessageOrigin>,
-        kept: KeptSteer,
+        save: Option<SteerSave>,
     ) -> Result<impl Future<Output = Result<SteeringId, rho_sdk::Error>> + Send + 'static, SteerError>
     {
         self.gate
-            .steer(input, origin, Some(kept))
+            .steer(input, model, origin, save)
             .ok_or(SteerError::NotRunning)?
             .map_err(SteerError::from_sdk)
     }

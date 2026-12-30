@@ -12,6 +12,7 @@ pub(super) fn saved_rows(messages: &[Message]) -> Vec<ProjectedMessage> {
         .map(|(row, message)| ProjectedMessage {
             in_turn: true,
             message_origin: None,
+            about: None,
             output: None,
             origin: Some(origin(row)),
             message: message.clone(),

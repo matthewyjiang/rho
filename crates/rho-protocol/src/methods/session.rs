@@ -749,6 +749,9 @@ pub struct SessionEventEnvelope {
     /// origin rides beside the event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<super::MessageOrigin>,
+    /// What the person replied or reacted to in a bot’s private chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Box<super::PromptAbout>>,
 }
 
 impl SessionEventEnvelope {
@@ -760,6 +763,7 @@ impl SessionEventEnvelope {
             notification: None,
             after_entry: None,
             origin: None,
+            about: None,
         }
     }
 }

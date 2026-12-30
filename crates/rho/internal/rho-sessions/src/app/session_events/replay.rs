@@ -8,8 +8,8 @@ use std::{
 };
 
 use rho_protocol::{
-    display::Presentation, MessageId, MessageOrigin, PlanEntry, SearchLocation,
-    SessionEvent as WireEvent, ToolCallId, ToolCallUpdate, ToolStatus,
+    display::Presentation, MessageId, PlanEntry, SearchLocation, SessionEvent as WireEvent,
+    ToolCallId, ToolCallUpdate, ToolStatus,
 };
 use rho_sdk::{
     model::{self, Message, SemanticMessage, ToolResult},
@@ -560,9 +560,6 @@ struct Replay {
     /// The run the row being rendered, an `agent` call's result, links, as
     /// saved with it.
     subagent: Option<SubagentLink>,
-    /// Who wrote the row being rendered, a user message, when the person
-    /// did not, as saved with it.
-    message_origin: Option<MessageOrigin>,
     /// What the row being rendered, a tool result, showed that the model
     /// did not get, as saved for it.
     output: Option<Arc<ShownOutput>>,
@@ -641,7 +638,6 @@ impl Replay {
             saved_at: None,
             turn_end: None,
             subagent: None,
-            message_origin: None,
             output: None,
             shown: None,
             events: Vec::new(),
@@ -655,10 +651,9 @@ impl Replay {
         self.saved_at = row.saved_at;
         self.turn_end = row.turn_end;
         self.subagent = row.subagent.clone();
-        self.message_origin = row.message_origin.clone();
         self.output = row.output.clone();
         self.shown = None;
-        self.message(&row.message, calls);
+        self.message(row, calls);
         if let Some(end) = row.settled.as_ref().and_then(past_turn_end) {
             self.push(end);
         }
@@ -703,7 +698,8 @@ impl Replay {
         std::mem::take(&mut self.events)
     }
 
-    fn message(&mut self, message: &Message, calls: &mut dyn CallSource) {
+    fn message(&mut self, row: &ProjectedMessage, calls: &mut dyn CallSource) {
+        let message = &row.message;
         // A result is kept, shared, until its call's last result.
         if let Message::ToolResult(result) = message {
             self.result(result, calls);
@@ -720,7 +716,8 @@ impl Replay {
                         content,
                         steer: None,
                     });
-                    event.origin = replayed_origin(&semantic, self.message_origin.as_ref());
+                    event.about = row.about.clone();
+                    event.origin = replayed_origin(&semantic, row.message_origin.as_ref());
                     self.push(event);
                 }
             }

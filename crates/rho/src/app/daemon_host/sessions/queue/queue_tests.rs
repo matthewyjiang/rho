@@ -37,6 +37,7 @@ pub(in crate::app::daemon_host::sessions) fn message(text: &str, owner: Owner) -
         unattended: false,
         kept: true,
         steers: false,
+        about: None,
         owed: false,
         sent_ms: unix_ms(),
         brought: None,
@@ -142,12 +143,25 @@ fn who_reaches_a_message() {
 // Owner: the queue's store.
 #[test]
 fn each_change_outlives_the_daemon() {
+    use rho_protocol::{AboutAuthor, MessageId, PromptAbout, SearchLocation};
     let home = TempDir::new().unwrap();
-    let first = message("first", Owner::Person);
+    let mut first = message("first", Owner::Person);
+    Arc::make_mut(&mut first).about = Some(Box::new(PromptAbout::reply(
+        SearchLocation::Message {
+            id: MessageId::new("original"),
+        },
+        AboutAuthor::Person,
+        "which one?",
+    )));
     let second = message("second", there('a'));
     let of_next_daemon = || {
         let queue = queue(&queues(&home));
-        let waits = texts(&queue.lock().messages);
+        let state = queue.lock();
+        if let Some(reply) = state.messages.iter().find(|m| m.turn == first.turn) {
+            assert_eq!(reply.listed().about, first.about);
+        }
+        let waits = texts(&state.messages);
+        drop(state);
         (waits, queue.runs_on())
     };
     let waits = |texts: &[&str]| texts.iter().map(ToString::to_string).collect::<Vec<_>>();

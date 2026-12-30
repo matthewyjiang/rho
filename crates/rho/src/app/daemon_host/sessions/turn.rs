@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use super::{
     super::{jobs::TurnEnd, wire::state_event},
+    bot::ChatInput,
     budget::{self, Lending},
     cancel::{end_waiting, runtime_unless_cancelled},
     cost,
@@ -366,7 +367,9 @@ impl TurnTask {
                                         reasoning,
                                         input,
                                         author: message.author,
+                                        prompted_by: message.prompted_by(),
                                         written_by: message.written_by.clone(),
+                                        about: message.about.clone(),
                                         asker,
                                         user_key,
                                     };
@@ -606,8 +609,10 @@ struct PromptTurn {
     reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
+    prompted_by: wire::PromptedBy,
     /// Who wrote it, when the person did not.
     written_by: Option<wire::MessageOrigin>,
+    about: Option<Box<wire::PromptAbout>>,
     /// Who asked, for a session that answers in a channel.
     asker: Asker,
     /// The key its user message is saved under, if any.
@@ -632,7 +637,9 @@ async fn run_turn(
         reasoning,
         input: prompt,
         author,
+        prompted_by,
         written_by,
+        about,
         asker,
         user_key,
     }: PromptTurn,
@@ -646,10 +653,14 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    let owner = matches!(asker, Asker::Owner)
-        && author == wire::PromptAuthor::Person
-        && written_by.is_none();
-    view.session.bot_turn_began(runtime, asker)?;
+    let person = author == wire::PromptAuthor::Person && written_by.is_none();
+    let owner = matches!(asker, Asker::Owner) && person;
+    let chat_input = if person && prompted_by == wire::PromptedBy::Person {
+        ChatInput::OwnerPrompt(about.as_deref())
+    } else {
+        ChatInput::Other
+    };
+    view.session.bot_turn_began(runtime, asker, chat_input)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -681,7 +692,13 @@ async fn run_turn(
         WakePrompt::Watch(signal) => return wake::watch(view, &scope, &input, signal?).await,
     };
     let home = rho_other_agents::paths::home_dir();
-    let command = if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
+    let command = if let Some(about) = about.as_deref() {
+        let model = PromptContext::about(about, &input).map_err(anyhow::Error::msg)?;
+        Ok(PromptCommand::Turn {
+            input: model,
+            calls: Vec::new(),
+        })
+    } else if let Some(wire::MessageOrigin::Discord { .. }) = &written_by {
         // What people write there is no command.
         Ok(PromptCommand::Turn {
             input: input.clone(),
@@ -712,6 +729,7 @@ async fn run_turn(
             model: wake::model_input(&origin, model),
             calls,
             origin: written_by,
+            about,
         },
         PromptCommand::RunAsAgent(task) => {
             runtime.rebind_agent(&scope, &task, config).await?;
@@ -728,6 +746,7 @@ async fn run_turn(
                 model: task.input,
                 calls: Vec::new(),
                 origin: written_by,
+                about,
             }
         }
         PromptCommand::Compact { instructions } => {
@@ -769,7 +788,7 @@ async fn run_turn(
     // The command stays the shown message; the model gets its expansion.
     view.session
         .live()
-        .prompt(&turn.display, turn.origin.clone());
+        .prompt(&turn.display, turn.origin.clone(), turn.about.clone());
     // A turn builds a large future; keep it on the heap.
     let ended = Box::pin(runtime.run_prompt_turn(view, &scope, turn, config)).await?;
     Ok(match ended {
@@ -806,7 +825,8 @@ async fn run_daemon_turn(
     if empty_delivery(&view.session) && !cancel.is_cancelled() {
         return Ok(delivered_nothing);
     }
-    view.session.bot_turn_began(runtime, Asker::Other)?;
+    view.session
+        .bot_turn_began(runtime, Asker::Other, ChatInput::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {

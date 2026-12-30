@@ -339,6 +339,7 @@ pub(crate) async fn run_child(run: ChildRun) -> anyhow::Result<()> {
                         model: input,
                         calls: Vec::new(),
                         origin: None,
+                        about: None,
                     })
                 }
             };

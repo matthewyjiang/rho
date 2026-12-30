@@ -94,6 +94,8 @@ pub struct StreamEvent {
     ///
     /// NEXT_MAJOR(rho-protocol): add origin to SessionEvent::UserMessage and remove SessionEventEnvelope::origin, HistoryEvent::origin and StreamEvent::origin.
     pub origin: Option<MessageOrigin>,
+    /// What the person replied or reacted to, for a user message.
+    pub about: Option<Box<crate::PromptAbout>>,
 }
 
 /// The event as a [`crate::methods::SESSION_HISTORY`] page carries it:
@@ -107,12 +109,14 @@ impl From<StreamEvent> for HistoryEvent {
             notification,
             after_entry,
             origin,
+            about,
         } = event;
         let mut page = HistoryEvent::new(event);
         page.at = at;
         page.notification = notification;
         page.after_entry = after_entry;
         page.origin = origin;
+        page.about = about;
         page
     }
 }
@@ -127,6 +131,7 @@ impl StreamEvent {
             notification: None,
             after_entry: None,
             origin: None,
+            about: None,
         }
     }
 }

@@ -13,7 +13,7 @@ use rho_sdk::{
 
 use super::{
     steers::{SteerRow, Steered},
-    Anchor, KeptSteer, Receipt, SaveScope, SessionStorage, StoredSession, TurnDisplay,
+    Anchor, Receipt, SaveScope, SessionStorage, SteerSave, StoredSession, TurnDisplay,
 };
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
@@ -99,7 +99,13 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     let shown = Message::user_text("shown");
 
     // Compacted mid-turn, after a save wrote the reply: gone, then kept.
-    let mut display = TurnDisplay::new(shown.clone(), input.clone(), 1, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        shown.clone(),
+        input.clone(),
+        1,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     let extended = vec![earlier.clone(), input.clone(), reply.clone()];
     let pending = display.pending_rows(&extended, SaveScope::Step);
     assert_eq!(pending.rows, vec![shown.clone(), reply.clone()]);
@@ -119,7 +125,13 @@ fn turn_display_follows_only_history_that_extends_the_turn() {
     }
 
     // Compacted before the first save, then grown past the turn's position.
-    let mut display = TurnDisplay::new(shown.clone(), input, 1, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        shown.clone(),
+        input,
+        1,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     for (history, written) in [
         (vec![summary.clone()], vec![shown]),
         (vec![summary, reply, later.clone(), later], Vec::new()),
@@ -176,12 +188,18 @@ fn turn_saves_key_replies_and_steers_in_turn_order() {
         content: vec![ContentBlock::Text("partial".into())],
         ..Default::default()
     }));
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     display.steered.push(Steered {
         model: steer.clone(),
         shown: steer_shown.clone(),
         origin: None,
-        kept: None,
+        save: None,
         id: None,
         row: SteerRow::Unwritten,
     });
@@ -242,12 +260,18 @@ fn a_checklist_restatement_is_no_row_of_a_turn() {
     let summary = Message::user_text("summary");
     let (first, second) = (restated_for_tests("first"), restated_for_tests("second"));
     let steer = restated_for_tests("pasted");
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     display.steered.push(Steered {
         model: steer.clone(),
         shown: steer.clone(),
         origin: None,
-        kept: None,
+        save: None,
         id: None,
         row: SteerRow::Unwritten,
     });
@@ -299,12 +323,18 @@ fn turn_saves_mark_message_origins_on_their_rows() {
     let steer = Message::user_text("[from session] use tabs");
     let steer_shown = Message::user_text("use tabs");
     let person_steer = Message::user_text("also lint");
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, Some(prompter.clone()));
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        Some(prompter.clone()),
+        /*about*/ None,
+    );
     display.steered.push(Steered {
         model: steer.clone(),
         shown: steer_shown.clone(),
         origin: Some(steerer.clone()),
-        kept: None,
+        save: None,
         id: None,
         row: SteerRow::Unwritten,
     });
@@ -312,7 +342,7 @@ fn turn_saves_mark_message_origins_on_their_rows() {
         model: person_steer.clone(),
         shown: person_steer.clone(),
         origin: None,
-        kept: None,
+        save: None,
         id: None,
         row: SteerRow::Unwritten,
     });
@@ -359,7 +389,13 @@ fn only_a_prompt_answered_by_replies_alone_rolls_back() {
     );
     let result = Message::ToolResult(rho_sdk::model::ToolResult::succeeded("call", "file").into());
     let steer = Message::user_text("steer");
-    let display = TurnDisplay::new(input.clone(), input.clone(), 1, /*user_origin*/ None);
+    let display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        1,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
 
     for (history, expected) in [
         (vec![earlier.clone(), input.clone(), reply.clone()], Some(1)),
@@ -388,7 +424,13 @@ fn turn_display_shows_recorded_rows_for_background_results() {
     let card = Message::System("card".into());
     let reply = Message::assistant_text("reply");
     let history = vec![input.clone(), result.clone(), reply.clone()];
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
 
     let pending = display.pending_rows(&history, SaveScope::Step);
     assert_eq!(pending.rows, vec![input]);
@@ -505,7 +547,7 @@ async fn a_shown_message_is_saved_for_the_model_too_and_once() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let (display, model) = (UserInput::text("/shown"), UserInput::text("read"));
     let checkpoint = runtime
-        .install_turn_checkpoint(&display, &model, /*origin*/ None)
+        .install_turn_checkpoint(&display, &model, /*origin*/ None, /*about*/ None)
         .unwrap();
     let stored = runtime.storage.file().unwrap().clone();
     let session = runtime.built.session.clone();
@@ -545,7 +587,7 @@ async fn a_turn_that_fails_before_its_run_saves_its_end() {
     let prompt = runtime.begin_prompt(&config).await.unwrap();
     let input = UserInput::text("prompt");
     let checkpoint = runtime
-        .install_turn_checkpoint(&input, &input, /*origin*/ None)
+        .install_turn_checkpoint(&input, &input, /*origin*/ None, /*about*/ None)
         .unwrap();
     let stored = runtime.storage.file().unwrap().clone();
 
@@ -593,7 +635,7 @@ async fn a_save_waiting_on_the_disk_leaves_the_worker_free() {
         let prompt = runtime.begin_prompt(&config).await.unwrap();
         let input = UserInput::text("prompt");
         let checkpoint = runtime
-            .install_turn_checkpoint(&input, &input, /*origin*/ None)
+            .install_turn_checkpoint(&input, &input, /*origin*/ None, /*about*/ None)
             .unwrap();
         let stored = runtime.storage.file().unwrap().clone();
         let reads_display = || {
@@ -657,7 +699,13 @@ fn a_kept_steer_is_saved_under_its_own_key_among_equal_ones() {
     let input = Message::user_text("input");
     let steer = Message::user_text("[stamped] again");
     let saved = Arc::new(Mutex::new(Vec::new()));
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     let key = |name: &str| MessageKey::new(name);
     for (name, row) in [
         ("withdrawn", SteerRow::Withdrawn),
@@ -669,7 +717,8 @@ fn a_kept_steer_is_saved_under_its_own_key_among_equal_ones() {
             model: steer.clone(),
             shown: Message::user_text("again"),
             origin: None,
-            kept: Some(KeptSteer {
+            save: Some(SteerSave {
+                about: None,
                 key: key(name),
                 saved: Receipt::new(move || saved.lock().unwrap().push(name)),
             }),
@@ -705,7 +754,13 @@ fn a_kept_steer_is_saved_under_its_own_key_among_equal_ones() {
 fn a_kept_steer_a_compaction_took_is_saved_as_read() {
     let input = Message::user_text("input");
     let saved = Arc::new(Mutex::new(Vec::new()));
-    let mut display = TurnDisplay::new(input.clone(), input.clone(), 0, /*user_origin*/ None);
+    let mut display = TurnDisplay::new(
+        input.clone(),
+        input.clone(),
+        0,
+        /*user_origin*/ None,
+        /*about*/ None,
+    );
     let pending = display.pending_rows(&[input, Message::assistant_text("reply")], SaveScope::Step);
     let _ = display.mark_written(pending);
     for name in ["read", "unread"] {
@@ -718,7 +773,8 @@ fn a_kept_steer_a_compaction_took_is_saved_as_read() {
             model: Message::user_text("[stamped] again"),
             shown: Message::user_text("again"),
             origin: None,
-            kept: Some(KeptSteer {
+            save: Some(SteerSave {
+                about: None,
                 key: MessageKey::new(name),
                 saved: Receipt::new(move || saved.lock().unwrap().push(name)),
             }),

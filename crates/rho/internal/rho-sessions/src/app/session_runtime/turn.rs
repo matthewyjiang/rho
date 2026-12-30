@@ -40,6 +40,7 @@ pub struct Turn {
     /// Who wrote the prompt, when the person did not: saved with it, and
     /// named to the model when another session sent it.
     pub origin: Option<MessageOrigin>,
+    pub about: Option<Box<rho_protocol::PromptAbout>>,
 }
 
 /// What a turn starts its run from: a prompt, or the history the session
@@ -215,12 +216,13 @@ impl SessionRuntime {
                 model,
                 calls,
                 origin,
+                about,
             }) => {
                 // Stamp before the checkpoint copies it, so the saved turn
                 // finds the exact message the run appends.
                 let model = stamp_origin(model, origin.as_ref()).stamped(MessageTime::now());
                 (
-                    self.install_turn_checkpoint(&display, &model, origin),
+                    self.install_turn_checkpoint(&display, &model, origin, about),
                     RunInput::Prompt { model, calls },
                     Some(display),
                 )

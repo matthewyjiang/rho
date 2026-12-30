@@ -680,6 +680,11 @@ pub enum DaemonFeature {
     ///
     /// NEXT_MAJOR(rho-protocol): drop the AgentPromptSteers gate and the fallback to a separate steer on busy.
     AgentPromptSteers,
+    /// Accepts [`super::SessionPromptQuery::about`] in a bot's private chat.
+    /// Earlier daemons ignore it, losing the quote or the reaction.
+    ///
+    /// NEXT_MAJOR(rho-protocol): drop the PromptAbout gate and move about onto SessionPromptParams and SessionEvent::UserMessage.
+    PromptAbout,
     /// A feature a newer daemon names that this crate does not know.
     #[serde(other)]
     #[schemars(extend("x-rho-other" = true))]
