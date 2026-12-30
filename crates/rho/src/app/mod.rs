@@ -68,6 +68,7 @@ mod plugins_cli;
 mod policy;
 pub(crate) mod prompt_content;
 pub(crate) mod provider_context_report;
+mod pull_request_news;
 pub(crate) mod pull_requests;
 mod push;
 pub(crate) mod question_choices;

@@ -958,7 +958,11 @@ async fn pull_request_news_is_acknowledged_only_when_its_boundary_is_applied() {
         (rejected, applied, acknowledged),
         (
             (true, true),
-            UserInput::text(news.prompt(inbox)),
+            UserInput::text(crate::app::pull_request_news::prompt(
+                &news.news,
+                news.dropped,
+                inbox.may_watch()
+            )),
             (false, false)
         )
     );

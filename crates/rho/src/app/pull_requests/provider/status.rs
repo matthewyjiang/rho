@@ -17,7 +17,6 @@ use rho_protocol::{
 use serde::Deserialize;
 
 use super::{gh_command, var};
-use crate::blocking::host_work;
 use crate::{
     app::pull_requests::{login_shell_finds, GhCli, Sought},
     config::ForgeProgram,
@@ -109,7 +108,10 @@ pub(crate) async fn state_of(
 ) -> Result<GhState, RpcError> {
     let broken = |why: String| Ok(GhState::Broken { why });
     let program = gh.clone();
-    if !host_work(move || is_executable_file(&program)).await? {
+    if !tokio::task::spawn_blocking(move || is_executable_file(&program))
+        .await
+        .map_err(rho_host_process::host_work_stopped)?
+    {
         return broken("There's no program there.".to_owned());
     }
     let mut command = gh_command(&gh, environment);

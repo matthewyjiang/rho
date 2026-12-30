@@ -12,7 +12,7 @@ use super::{
     record::{Ask, Channel},
     service::{Bots, Refused},
 };
-use crate::app::pull_requests::{news_updates, News, NewsBatch, PrId};
+use crate::app::pull_requests::{News, NewsBatch, PrId};
 
 /// A pull request that is watched, and for whom.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ impl Watch {
 
     /// What the turn that tells of its news reads.
     pub(crate) fn turn(&self) -> AskedTurn {
-        let news = news_updates(&self.news);
+        let news = crate::app::pull_request_news::updates(&self.news);
         AskedTurn {
             prompt: format!("[Rho] News of a pull request you watch for someone here. Post only if it is what they asked for: else end your turn without a post.\n\n{news}"),
             images: Vec::new(),

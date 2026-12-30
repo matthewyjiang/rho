@@ -143,7 +143,11 @@ impl BoundaryResults<'_> {
                     )));
                 }
                 Reserved::PullRequests(inbox, news) => {
-                    model.push(news.prompt(inbox));
+                    model.push(crate::app::pull_request_news::prompt(
+                        &news.news,
+                        news.dropped,
+                        inbox.may_watch(),
+                    ));
                     rows.extend(
                         news.news
                             .iter()

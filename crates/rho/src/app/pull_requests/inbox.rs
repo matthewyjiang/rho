@@ -13,7 +13,6 @@ use super::{
     checkout::{Checkout, Worktree},
     gh::ReadError,
     model::{Mergeable, PrDetail, PrId, PrState, Rollup, ThreadState},
-    news,
     poller::{DetailError, BUDGET_FLOOR, WATCHES_PER_SESSION},
     record::{LinkOrigin, Stood},
     service::{Detailed, Entry, Shared},
@@ -36,8 +35,7 @@ pub(crate) struct PullRequestInbox {
     wakes: bool,
 }
 
-/// News a turn took: [`Self::prompt`] for the model, and each item's
-/// `News::card` for clients.
+/// News a turn took for the model and the client transcript.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NewsBatch {
     /// Oldest first.
@@ -49,11 +47,6 @@ pub(crate) struct NewsBatch {
 impl NewsBatch {
     pub(crate) fn is_empty(&self) -> bool {
         self.news.is_empty()
-    }
-
-    /// Its text for the model of `inbox`'s session; see [`news::prompt`].
-    pub(crate) fn prompt(&self, inbox: &PullRequestInbox) -> String {
-        news::prompt(&self.news, self.dropped, inbox.may_watch())
     }
 
     /// The seqs of its news.
