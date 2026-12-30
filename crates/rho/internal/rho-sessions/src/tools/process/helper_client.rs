@@ -404,7 +404,7 @@ impl Client {
         }
         self.settled().await;
         let _ = write.write_u8(ACK).await;
-        self.record.lock().unwrap().released = true;
+        self.release();
         self.exited.notify_waiters();
         Ok(())
     }
@@ -489,12 +489,18 @@ impl Client {
         record.notify.notify_waiters();
     }
 
+    fn release(&self) {
+        let mut record = self.record.lock().unwrap();
+        record.released = true;
+        record.notify.notify_waiters();
+    }
+
     fn finish(&self, state: State, detail: String) {
         let mut view = snapshot(&self.record, u64::MAX);
         view.state = state;
         view.next_cursor = view.available_cursor;
         view.terminal_detail = Some(detail);
-        self.record.lock().unwrap().released = true;
+        self.release();
         self.show(view);
     }
 }
@@ -524,6 +530,20 @@ async fn on_disk<T: Send + 'static>(
     CALLS.run(work).await.map_err(io::Error::other)?
 }
 
+/// Resolves once the helper of a result nobody waits for knows.
+async fn released(record: &SharedRecord) {
+    loop {
+        let changed = {
+            let record = record.lock().unwrap();
+            if record.released || !record.told {
+                return;
+            }
+            record.notify.clone().notified_owned()
+        };
+        changed.await;
+    }
+}
+
 async fn frame(read: &mut (impl AsyncRead + Unpin), id: &str) -> io::Result<Snapshot> {
     let len = read.read_u64().await?;
     let mut bytes = Vec::new();
@@ -541,13 +561,16 @@ fn instant(time: SystemTime) -> Instant {
         .unwrap_or(now)
 }
 
+/// Stops the commands of a session no one opens. The helpers of `unwanted`
+/// ones, whose results nobody will read, let go of those too.
 pub async fn stop_unbound(
     home: &Path,
     session: &SessionId,
     receipts: Vec<Receipt>,
+    unwanted: &[String],
 ) -> io::Result<()> {
     let binding = Binding::new(home, session);
-    let records = binding.recover(receipts, &[], Arc::default()).await?;
+    let records = binding.recover(receipts, unwanted, Arc::default()).await?;
     for record in &records {
         if let Some(stop) = &record.lock().unwrap().stop {
             let _ = stop.send(Duration::ZERO);
@@ -557,6 +580,7 @@ pub async fn stop_unbound(
     timeout(STOP_GRACE * 4, async {
         for record in records {
             ended(&record).await;
+            released(&record).await;
         }
     })
     .await?;

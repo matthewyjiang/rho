@@ -4,7 +4,8 @@ use std::{fs, time::Duration};
 
 use pretty_assertions::assert_eq;
 use rho_protocol::{
-    methods::SessionMarkMethod, BackgroundStatus, Client, IdleWake, NewSessionMark, SessionId,
+    methods::{SessionDelete, SessionMarkMethod},
+    BackgroundStatus, Client, DeleteWork, IdleWake, NewSessionMark, SessionDeleteParams, SessionId,
     SessionMarkParams, SessionSetup,
 };
 use serde_json::json;
@@ -270,6 +271,68 @@ async fn serve_before_reopening_processes_and_stop_during_grace() {
     drop(owner);
     stop(&sandbox);
     assert!(!running(pids.0[0]));
+}
+
+// Covers: deleting a session nobody opened since a crash leaves its command
+// running, or the helper of one that ended. One whose files are only away for a
+// while keeps it.
+// Owner: daemon session delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delete_ends_the_command_of_a_session_nobody_opened() {
+    let sandbox = Sandbox::new();
+    let (mut daemon, client) = sandbox.spawn_daemon(sandbox.rho(MODE), &[]).await;
+    let command = "echo $$ > service; exec sleep 600";
+    let (session, pids) = start(&sandbox, &client, "service", "service", command).await;
+    fs::write(sandbox.workspace.join("alive"), "").unwrap();
+    let command = "echo $$ > task; while [ -e alive ]; do sleep 0.05; done";
+    let (ended, ended_pids) = start(&sandbox, &client, "task", "task", command).await;
+    drop(client);
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    fs::remove_file(sandbox.workspace.join("alive")).unwrap();
+    sandbox
+        .poll_until("the offline exit", async || {
+            (!running(ended_pids.0[0])).then_some(())
+        })
+        .await;
+    let client = sandbox.start_daemon(MODE).await;
+    let home = sandbox.isolated.rho_home();
+    let files = sandbox.session_dir(&session).unwrap();
+    let delete = SessionDeleteParams {
+        session,
+        unless_attached: false,
+        work: DeleteWork::Refuse,
+    };
+
+    let away = home.join("away");
+    fs::rename(&files, &away).unwrap();
+    // Finds nothing, so the daemon looks for sessions that are gone.
+    client.request::<SessionDelete>(&delete).await.unwrap_err();
+    sandbox
+        .poll_until("the daemon to miss the session's files", async || {
+            let log = sandbox.isolated.daemon_log();
+            log.contains("nothing is saved under a session")
+                .then_some(())
+        })
+        .await;
+    // timing-ok: nothing shows that a command is left alone
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(running(pids.0[0]));
+
+    fs::rename(&away, &files).unwrap();
+    for session in [delete.session.clone(), ended] {
+        let delete = SessionDeleteParams {
+            session,
+            ..delete.clone()
+        };
+        client.request::<SessionDelete>(&delete).await.unwrap();
+    }
+    sandbox
+        .poll_until("the command, both helpers and receipts to go", async || {
+            let left = fs::read_dir(home.join("process-v1")).unwrap().count();
+            (left == 0 && !running(pids.0[0])).then_some(())
+        })
+        .await;
 }
 
 // Covers: the old daemon must not send a command to an installer's replacement

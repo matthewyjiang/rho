@@ -45,6 +45,10 @@ impl Sessions {
         super::marks::lists_changed();
         let watched = ids.iter().map(|id| self.forget_watched(id));
         let watched = watched.fold(Ok(()), Result::and);
+        // Not in `forget_watched`: a session whose files are only away keeps
+        // its commands.
+        #[cfg(unix)]
+        self.end_unbound_processes(ids);
         self.jobs.forget_sessions(ids).and(watched)
     }
 
