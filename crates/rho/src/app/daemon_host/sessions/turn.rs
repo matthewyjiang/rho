@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use super::{
     super::{jobs::TurnEnd, wire::state_event},
+    bot::ChatInput,
     budget::{self, Lending},
     cancel::{end_waiting, runtime_unless_cancelled},
     cost,
@@ -366,6 +367,7 @@ impl TurnTask {
                                         reasoning,
                                         input,
                                         author: message.author,
+                                        prompted_by: message.prompted_by(),
                                         written_by: message.written_by.clone(),
                                         about: message.about.clone(),
                                         asker,
@@ -607,6 +609,7 @@ struct PromptTurn {
     reasoning: Option<PersistentReasoningTurn>,
     input: Prompt,
     author: wire::PromptAuthor,
+    prompted_by: wire::PromptedBy,
     /// Who wrote it, when the person did not.
     written_by: Option<wire::MessageOrigin>,
     about: Option<Box<wire::PromptAbout>>,
@@ -634,6 +637,7 @@ async fn run_turn(
         reasoning,
         input: prompt,
         author,
+        prompted_by,
         written_by,
         about,
         asker,
@@ -649,11 +653,14 @@ async fn run_turn(
     } = prompt;
     // Back to the session, for its next prompt, unless a model turn sends it.
     let context = UnsentContext::take(&view.session, context);
-    let owner = matches!(asker, Asker::Owner)
-        && author == wire::PromptAuthor::Person
-        && written_by.is_none();
-    view.session
-        .bot_turn_began(runtime, asker, about.as_deref())?;
+    let person = author == wire::PromptAuthor::Person && written_by.is_none();
+    let owner = matches!(asker, Asker::Owner) && person;
+    let chat_input = if person && prompted_by == wire::PromptedBy::Person {
+        ChatInput::OwnerPrompt(about.as_deref())
+    } else {
+        ChatInput::Other
+    };
+    view.session.bot_turn_began(runtime, asker, chat_input)?;
     let mut scope = match runtime.begin_prompt(config).await {
         Ok(scope) => scope,
         // A daemon session loads again only once the daemon unloads it.
@@ -819,7 +826,7 @@ async fn run_daemon_turn(
         return Ok(delivered_nothing);
     }
     view.session
-        .bot_turn_began(runtime, Asker::Other, /*about*/ None)?;
+        .bot_turn_began(runtime, Asker::Other, ChatInput::Other)?;
     let mut scope = runtime.begin_prompt(config).await?;
     runtime.resume_reasoning_turn(&mut scope)?;
     if scope.attached_tool_sources() {

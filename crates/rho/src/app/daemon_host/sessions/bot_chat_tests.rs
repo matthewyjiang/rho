@@ -340,6 +340,29 @@ fn notify(session: &LoadedSession) {
     child.tell_ended(None, PeerTurnEnd::Cancelled, Receipt::new(|| {}));
 }
 
+// Covers: a click that starts a turn let the bot react to an older message
+// instead of answering the click.
+// Owner: daemon bot chat
+#[tokio::test]
+async fn a_surface_action_needs_an_answer_but_cannot_be_reacted_to() {
+    let chat = Chatting::on().await;
+    let BotSession::Chat(owner) = &chat.bot else {
+        panic!("expected private chat");
+    };
+    act(&chat.sessions, &chat.session).await;
+    chat.sessions.watch_idle_results(&chat.session);
+    let asked = || chat.model.requests.load(Ordering::SeqCst);
+    until(|| asked() == 1, "no turn started").await;
+    let reaction = owner.react("👍");
+    chat.model.may.add_permits(1);
+    until(
+        || chat.session.turn().active.is_none(),
+        "the turn didn't end",
+    )
+    .await;
+    assert_eq!((reaction.is_err(), asked()), (true, 2));
+}
+
 // Covers: the bot told at each end of a turn its owner had no part in that it
 // owes an answer, so that it writes to them all night; or not told so once the
 // owner started, joined or acted before the turn; and its silence after that

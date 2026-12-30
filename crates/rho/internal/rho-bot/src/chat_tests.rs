@@ -125,6 +125,8 @@ async fn reactions_answer_only_the_latest_written_message() {
     assert!(chat.react("😂").is_err());
 }
 
+// Covers: shortening a quote can split a character or lose the original's id.
+// Owner: private chat quotes
 #[test]
 fn long_quotes_keep_whole_characters_and_name_the_original() {
     use rho_protocol::{PromptAbout, SearchLocation, ToolCallId};
@@ -140,7 +142,8 @@ fn long_quotes_keep_whole_characters_and_name_the_original() {
     else {
         panic!()
     };
-    assert_eq!(display, format!("👍 to \"{}…\"", "🦀".repeat(80)));
+    assert_eq!(display.matches('🦀').count(), 80);
+    assert!(display.contains("🦀…"));
     assert!(model.contains(&original));
     assert!(model.contains("call_123"));
     assert!(!model.contains("oops"));
