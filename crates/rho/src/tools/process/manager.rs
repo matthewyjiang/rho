@@ -1,7 +1,7 @@
 use super::{
     handover::SilenceNotice,
     record::{Record, SharedRecord},
-    supervisor::{reader, supervise},
+    supervisor::{reader, supervise, Drain},
     types::{terminal, KeepWarm, ProcessLimits},
     ProcessRole, Snapshot, State, Stream,
 };
@@ -195,52 +195,15 @@ impl ProcessManager {
             inner.records.insert(id.clone(), rec.clone());
         }
         self.started.notify_waiters();
-        match rho_tools::niceness::spawn(&mut cmd) {
-            Ok(mut child) => {
-                let tree = match ProcessTree::attach(&child) {
-                    Ok(tree) => Arc::new(tree),
-                    Err(error) => {
-                        let _ = child.start_kill();
-                        mark_terminal(&rec, State::FailedToStart, Some(error), &self.exited);
-                        return Ok(snapshot(&rec, 0));
-                    }
-                };
-                let stdout = child.stdout.take().unwrap();
-                let stderr = child.stderr.take().unwrap();
-                let (tx, rx) = mpsc::channel(64);
-                let (stop_tx, stop_rx) = mpsc::unbounded_channel();
-                {
-                    let mut r = rec.lock().unwrap();
-                    r.state = State::Running;
-                    r.stop = Some(stop_tx);
-                    r.tree = Some(tree.clone());
-                    r.notify.notify_waiters();
-                }
-                let limits = self.limits();
-                tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
-                tokio::spawn(reader(Stream::Stderr, stderr, tx));
-                tokio::spawn(supervise(
-                    rec.clone(),
-                    child,
-                    rx,
-                    stop_rx,
-                    timeout,
-                    limits,
-                    tree,
-                    self.exited.clone(),
-                ));
-                Ok(snapshot(&rec, 0))
-            }
-            Err(e) => {
-                mark_terminal(
-                    &rec,
-                    State::FailedToStart,
-                    Some(e.to_string()),
-                    &self.exited,
-                );
-                Ok(snapshot(&rec, 0))
-            }
-        }
+        spawn_owned(
+            cmd,
+            &rec,
+            timeout,
+            self.limits(),
+            &self.exited,
+            Drain::UntilEof,
+        );
+        Ok(snapshot(&rec, 0))
     }
     #[cfg(test)]
     pub async fn poll(
@@ -871,4 +834,53 @@ impl Drop for Inner {
             }
         }
     }
+}
+
+pub(super) fn spawn_owned(
+    mut cmd: tokio::process::Command,
+    rec: &SharedRecord,
+    timeout: Option<Duration>,
+    limits: ProcessLimits,
+    exited: &Arc<Notify>,
+    drain: Drain,
+) {
+    let mut child = match rho_tools::niceness::spawn(&mut cmd) {
+        Ok(child) => child,
+        Err(error) => {
+            mark_terminal(rec, State::FailedToStart, Some(error.to_string()), exited);
+            return;
+        }
+    };
+    let tree = match ProcessTree::attach(&child) {
+        Ok(tree) => Arc::new(tree),
+        Err(error) => {
+            let _ = child.start_kill();
+            mark_terminal(rec, State::FailedToStart, Some(error), exited);
+            return;
+        }
+    };
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel(64);
+    let (stop_tx, stop_rx) = mpsc::unbounded_channel();
+    {
+        let mut r = rec.lock().unwrap();
+        r.state = State::Running;
+        r.stop = Some(stop_tx);
+        r.tree = Some(tree.clone());
+        r.notify.notify_waiters();
+    }
+    tokio::spawn(reader(Stream::Stdout, stdout, tx.clone()));
+    tokio::spawn(reader(Stream::Stderr, stderr, tx));
+    tokio::spawn(supervise(
+        rec.clone(),
+        child,
+        drain,
+        rx,
+        stop_rx,
+        timeout,
+        limits,
+        tree,
+        exited.clone(),
+    ));
 }

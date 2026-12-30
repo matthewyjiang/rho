@@ -91,6 +91,7 @@ impl LongCommands for ProcessManager {
         tokio::spawn(supervise(
             record,
             command.child,
+            super::supervisor::Drain::Bounded,
             outputs,
             stop_requests,
             command.timeout,

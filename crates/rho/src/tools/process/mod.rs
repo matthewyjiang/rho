@@ -7,6 +7,8 @@ use super::sdk_registry::ToolBundle;
 mod display;
 mod exact;
 mod handover;
+#[cfg(unix)]
+pub(crate) mod helper;
 mod manager;
 mod notify;
 mod output;

@@ -1,5 +1,5 @@
 use super::{
-    handover::{SilenceNotice, SilenceWatch},
+    handover::SilenceWatch,
     record::{RetainedChunk, SharedRecord},
     types::{Chunk, ProcessLimits, State, Stream},
 };
@@ -12,6 +12,11 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::mpsc,
 };
+
+pub(super) enum Drain {
+    UntilEof,
+    Bounded,
+}
 
 /// How long the output of a process rho ended may take to end after the process: as
 /// long as the process itself had.
@@ -88,6 +93,7 @@ fn whole_utf8_len(bytes: &[u8]) -> usize {
 pub(super) async fn supervise(
     rec: SharedRecord,
     mut child: tokio::process::Child,
+    drain: Drain,
     mut rx: mpsc::Receiver<(Stream, Vec<u8>)>,
     mut stop: mpsc::UnboundedReceiver<Duration>,
     timeout: Option<Duration>,
@@ -95,9 +101,6 @@ pub(super) async fn supervise(
     tree: Arc<ProcessTree>,
     exited: Arc<tokio::sync::Notify>,
 ) {
-    // The agent didn't choose to run it here, and its call wouldn't have
-    // waited for output that something it started keeps open either.
-    let handed_over = rec.lock().unwrap().silence != SilenceNotice::Off;
     let mut silence = SilenceWatch::new(rec.clone());
     let mut final_state = State::Exited;
     // When to stop reading output that doesn't end, once rho ended it.
@@ -139,7 +142,7 @@ pub(super) async fn supervise(
             }
             status = child.wait() => {
                 record_exit(&rec, status);
-                if handed_over {
+                if matches!(drain, Drain::Bounded) {
                     give_up = Some(tokio::time::Instant::now() + DRAIN_GRACE);
                 }
                 // The leader can exit while descendants survive (`sleep

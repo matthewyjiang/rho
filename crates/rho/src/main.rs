@@ -14,6 +14,10 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(sandbox::HELPER.as_ref()) {
         return sandbox::helper().into();
     }
+    #[cfg(unix)]
+    if std::env::args_os().next().as_deref() == Some("rho-process-v1".as_ref()) {
+        return rho_coding_agent::process_helper();
+    }
     rho_providers::set_rho_version(env!("CARGO_PKG_VERSION"))
         .expect("provider version must be configured before provider initialization");
     rho_providers::ensure_rustls_ring_provider();

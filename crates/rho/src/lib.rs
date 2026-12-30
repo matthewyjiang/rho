@@ -103,3 +103,6 @@ pub use rho_tools as tools_lib;
 #[cfg(test)]
 pub(crate) use tls::reqwest_client;
 pub(crate) use tls::reqwest_client_builder;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use tools::process::helper::process_helper;
