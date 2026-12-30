@@ -139,3 +139,77 @@ async fn a_subagent_nobody_stopped_is_recorded_lost() {
         ]
     );
 }
+
+#[cfg(unix)]
+mod slow_disk {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt as _, sync::Arc};
+
+    use tempfile::TempDir;
+    use tokio::{task::spawn_blocking, time::timeout};
+
+    use crate::app::{
+        daemon_host::{
+            jobs::{JobRegistry, JobStore},
+            sessions::{
+                job_record::SessionJobRecord,
+                reopen::FirstTurn,
+                test_sessions::{opened_unadded, Load, TEST_BUDGET},
+                Sessions,
+            },
+        },
+        pull_requests::ScriptedForge,
+        session_files,
+        session_runtime::HangUntilCancel,
+    };
+
+    // Covers: a session opening while the disk does not give its record of
+    // background work, which holds up every request
+    // Owner: daemon background watcher.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_record_the_disk_keeps_back_holds_up_no_other_session() {
+        let (root, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let jobs = JobRegistry::open(JobStore::open(home.path()).unwrap());
+        let sessions = Sessions::new(Arc::new(jobs), home.path(), ScriptedForge::new());
+        let (job, opened) = opened_unadded(
+            &sessions,
+            &root,
+            Load::Saved,
+            Arc::new(HangUntilCancel),
+            /*parent*/ None,
+        )
+        .await;
+        let id = opened.engine.session_id().clone();
+        // Read once, before the record is one that waits.
+        sessions.background_history.lost(&id);
+        let record = home.path().join("daemon/background");
+        let record = record.join(session_files::name_of(&id).unwrap());
+        let path = CString::new(record.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path` is a live, NUL-terminated C string.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+        let adding = tokio::spawn({
+            let sessions = Arc::clone(&sessions);
+            async move {
+                let job = SessionJobRecord::Register(job);
+                sessions.add(job, opened, FirstTurn::Prompt).await
+            }
+        });
+        // Opens once the daemon reads the record, which then waits for its end.
+        let open = move || std::fs::OpenOptions::new().write(true).open(record);
+        let disk = timeout(TEST_BUDGET, spawn_blocking(open))
+            .await
+            .expect("nothing read the record")
+            .unwrap()
+            .unwrap();
+        let others = spawn_blocking({
+            let sessions = Arc::clone(&sessions);
+            move || sessions.loaded().len()
+        });
+        let others = timeout(TEST_BUDGET, others).await;
+        drop(disk);
+        others
+            .expect("the read of one session's record held up the others")
+            .unwrap();
+        adding.await.unwrap().unwrap();
+    }
+}

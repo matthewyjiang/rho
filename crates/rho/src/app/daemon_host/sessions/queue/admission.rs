@@ -1,6 +1,9 @@
 //! A prompt from session control waits for the queue file, not the runtime.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{atomic::Ordering, Arc},
+};
 
 use rho_protocol::{ErrorCode, RpcError, SessionPromptAnswer};
 use rho_sdk::SessionId;
@@ -10,7 +13,7 @@ use crate::app::daemon_host::jobs::{JobId, JobRecord, Keeping, SessionJob};
 use crate::{
     app::{
         daemon_host::sessions::{
-            reopen::{parse_session, saved_workspace},
+            reopen::{not_found, parse_session, saved_workspace},
             start::queued,
             Entered, FirstTurn, Hold, OpenWith, Sessions, TurnKind,
         },
@@ -85,35 +88,54 @@ impl Sessions {
                 self.refuse_closed_above(&id, cap, /*limit*/ None)?;
             }
             let pending = self.pending(&id, &message);
-            let loaded = self.loaded();
-            if loaded.contains_key(&id) {
-                continue;
-            }
-            self.refuse_when_stopping()?;
-            // A catalog-only session needs its job now, not after MCP startup:
-            // admission counts sessions in the job list. As on reopen, its
-            // first use makes the job permanent.
-            if matches!(self.jobs.session_job(&id), SessionJob::New) {
-                self.jobs
-                    .add(JobRecord {
-                        keeping: Keeping::OnceUsed,
-                        ..JobRecord::new_session(JobId::generate(), workspace, id.clone())
-                    })
-                    .map_err(|_| super::super::stopping())?;
-            }
             let queue = self.queues.of(&id, SessionPersistence::Saved);
+            // The session is added under this too, so it stays unloaded and no
+            // other prompt to it gets in between. Every other session goes on
+            // while the disk takes the message.
+            let joining = queue.joining.lock().await;
+            // The stop waits for this, so a restart finds the message queued.
+            let unloading = tokio::select! {
+                biased;
+                () = self.stopping.cancelled() => return Err(super::super::stopping()),
+                unloading = self.unloading.read() => unloading,
+            };
+            {
+                let loaded = self.loaded();
+                // Deleted meanwhile, its queue is gone too.
+                if loaded.contains_key(&id) || !self.queues.has(&id, &queue) {
+                    continue;
+                }
+                self.refuse_when_stopping()?;
+                // A catalog-only session needs its job now, not after MCP startup:
+                // admission counts sessions in the job list. As on reopen, its
+                // first use makes the job permanent.
+                if matches!(self.jobs.session_job(&id), SessionJob::New) {
+                    self.jobs
+                        .add(JobRecord {
+                            keeping: Keeping::OnceUsed,
+                            ..JobRecord::new_session(JobId::generate(), workspace, id.clone())
+                        })
+                        .map_err(|_| super::super::stopping())?;
+                }
+                queue.admitting.store(true, Ordering::Release);
+            }
             let open = !queue.runs_on() || self.restart_resumes.waits(&id);
-            let answer = if let Some(turn) = queue.waits_with(&message.key) {
+            let saved = if let Some(turn) = queue.waits_with(&message.key) {
                 queue.edit(|state| state.resume(&message.owner, &turn));
-                queued(turn, /*sent_again*/ true)
+                Ok(queued(turn, /*sent_again*/ true))
             } else {
                 message.steers = !command && queue.can_join();
-                queue
-                    .enqueue(&Arc::new(message), pending)
-                    .map_err(save_error)?;
-                answer
+                queue.enqueue(&Arc::new(message), pending).map(|()| answer)
             };
-            drop(loaded);
+            queue.admitting.store(false, Ordering::Release);
+            let answer = saved.map_err(save_error)?;
+            // Deleted during the save, which may have come after its queue was
+            // cleared.
+            if !self.queues.has(&id, &queue) {
+                queue.edit(|state| state.messages.clear());
+                return Err(not_found(&id));
+            }
+            drop((joining, unloading));
             if open && queue.runs_on() {
                 queue.open_for_prompt(id, with);
             }
@@ -126,6 +148,10 @@ impl Sessions {
             .lock()
             .iter()
             .filter(|(_, queue)| {
+                // Before its state, which has the message once this is unset.
+                if queue.admitting.load(Ordering::Acquire) {
+                    return true;
+                }
                 let state = queue.lock();
                 !state.held
                     && state
@@ -169,3 +195,7 @@ fn save_error(error: std::io::Error) -> RpcError {
         format!("could not save the message: {error}"),
     )
 }
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;

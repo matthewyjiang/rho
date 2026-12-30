@@ -458,10 +458,9 @@ impl LoadedSession {
 }
 
 impl Sessions {
-    /// Starts `session`'s background watcher. Call once, as the session is
-    /// added.
-    pub(super) fn watch_background(&self, session: &Arc<LoadedSession>) {
-        let history = self.background_history.load(&session.id);
+    /// Starts `session`'s background watcher, which records in `history`.
+    /// Call once, as the session is added.
+    pub(super) fn watch_background(&self, session: &Arc<LoadedSession>, history: LoadHistory) {
         session.background.follow_in(history);
         let watcher = watch(Arc::downgrade(session));
         let dropped = session.background.dropped.clone();

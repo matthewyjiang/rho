@@ -54,6 +54,7 @@ use crate::app::{
     mesh::addressed::Addressed, pull_requests::ForgeRegistry, session_events::LiveEvents,
     session_runtime::SessionHandle, triggers::Triggers,
 };
+use crate::blocking::in_place;
 use crate::keyed_locks::{self, KeyedLocks};
 use engine::Engine;
 use errors::{being_deleted, ended_early, stopping, writing};
@@ -868,6 +869,11 @@ impl Sessions {
         };
         // Before the lock every opening takes, and the first turn.
         self.read_lost_runs(&session).await;
+        // Read here, as the disk may keep it waiting.
+        let history = in_place(|| self.background_history.load(&session));
+        let queue = self.queues.of(&session, opened.engine.persistence());
+        // Before the lock every opening takes: a prompt may be saving.
+        let joining = queue.joining.lock().await;
         let choices = self.choices.changes.lock().await;
         let mut entry = LoadedSession::new(
             job.job(),
@@ -877,7 +883,7 @@ impl Sessions {
             &self.wakes,
             &self.settings,
         );
-        entry.queue = self.queues.of(&session, entry.persistence);
+        entry.queue = Arc::clone(&queue);
         entry.forget_begun_messages(&self.jobs, job.job());
         entry.feed.seed_spend(spend);
         // Before its idle watcher starts.
@@ -926,7 +932,7 @@ impl Sessions {
                     // Before any attach, so every replay ends with it.
                     entry.report_activity();
                     self.watch_idle_results(&entry);
-                    self.watch_background(&entry);
+                    self.watch_background(&entry, history);
                     watch_browser(&entry);
                     self.watch_cache_warm(&entry);
                     if let Some(shortest) = compacts_quiet {
@@ -937,6 +943,7 @@ impl Sessions {
                         tool_sources::attach_when_loaded(&entry, loaded);
                     }
                     drop(loaded);
+                    drop(joining);
                     // Once `loaded` is free: it reads the loaded sessions.
                     self.watch_self_questions(&entry, reopening);
                     // Once `loaded` is free: it takes other sessions' turn
