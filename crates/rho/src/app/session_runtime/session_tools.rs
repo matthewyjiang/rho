@@ -81,7 +81,7 @@ impl<'a> SessionTools<'a> {
 
     /// The session's side of the daemon's pull request service, when it
     /// offers the pull request tools.
-    pub(crate) fn pull_requests(self) -> Option<&'a crate::app::pull_requests::PullRequestInbox> {
+    pub(crate) fn pull_requests(self) -> Option<&'a rho_pull_requests::PullRequestInbox> {
         self.0.pull_requests()
     }
 

@@ -9,16 +9,14 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobRegistry, JobStore, Presence},
-            sessions::{test_sessions::files, worktree_delete::Step},
-        },
-        pull_requests::ScriptedForge,
+    app::daemon_host::{
+        jobs::{JobRegistry, JobStore, Presence},
+        sessions::{test_sessions::files, worktree_delete::Step},
     },
     git::test_git::{git, hide_edit_git_records_as_none},
     worktree::Aside,
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a kept worktree turns stale once its session's job has not
 // changed for 14 days, and never while a job uses it or once it is gone

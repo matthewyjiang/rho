@@ -10,10 +10,8 @@ use rho_protocol::{
 };
 
 use super::*;
-use crate::{
-    app::{daemon_host::machine_test_support::*, pull_requests::GH_ACTIONS},
-    config::ForgesConfig,
-};
+use crate::app::daemon_host::machine_test_support::*;
+use rho_pull_requests::{ForgesConfig, GH_ACTIONS};
 use rho_tui_pty::write_program;
 
 /// A `gh` at `path` that prints its version as a real one does, and, for
@@ -116,7 +114,7 @@ async fn status_finds_gh_as_the_login_would() {
             found(
                 GhFoundBy::Setting,
                 &old,
-                broken(crate::app::pull_requests::provider::status::TOO_OLD),
+                broken(rho_pull_requests::provider::status::TOO_OLD),
             ),
         ),
     ];

@@ -11,10 +11,10 @@ use crate::{
                 LoadedSession,
             },
         },
-        pull_requests::ScriptedForge,
     },
     session::Session as StoredSession,
 };
+use rho_pull_requests::ScriptedForge;
 
 fn sessions(home: &Path, bots: Bots) -> Arc<Sessions> {
     let jobs = Arc::new(JobRegistry::open(JobStore::open(home).unwrap()));

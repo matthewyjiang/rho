@@ -9,7 +9,7 @@ use rho_protocol::{
 };
 
 use super::{failed, log_call, login, spawn_stream, within_deadline, Machine};
-use crate::app::pull_requests::{Changes, Cut};
+use rho_pull_requests::{Changes, Cut};
 
 /// Answers `rho/forge/diff`. A client that leaves before the answer ends
 /// the `gh` or the adapter that reads for it.

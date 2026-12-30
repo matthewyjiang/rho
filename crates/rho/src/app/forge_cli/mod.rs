@@ -21,23 +21,23 @@ use serde_json::Value;
 
 use self::format::{Findings, Format};
 use super::{
-    pull_requests::{
-        adapter::{
-            answer::{self, About, Offers},
-            run::{Adapter, Ready, Verb},
-            too_long, web_host, Links,
-        },
-        url_on_adapter, PrId, GITHUB,
-    },
     read_config_file,
     shutdown_signal::{ShutdownSignals, TerminalClosed},
 };
 use crate::{
     cli::ForgeCommand,
-    config::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig},
     control_chars::{escape_controls, LineBreaks},
 };
 use rho_host_process::user_login::UserLogin;
+use rho_pull_requests::{
+    adapter::{
+        answer::{self, About, Offers},
+        run::{Adapter, Ready, Verb},
+        too_long, web_host, Links,
+    },
+    url_on_adapter, PrId, GITHUB,
+};
+use rho_pull_requests::{AdapterConfig, ForgeConfig, ForgeHost, ForgesConfig};
 
 /// A branch no repository has, whose lookup must answer `null`.
 const NO_BRANCH: &str = "rho-forge-check/no-such-branch";

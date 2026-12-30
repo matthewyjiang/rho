@@ -15,7 +15,7 @@ use super::super::{
     test_sessions::{load, load_started, prompt_from, Load, TEST_BUDGET},
     LoadedSession, Sessions,
 };
-use crate::app::pull_requests::ScriptedForge;
+use rho_pull_requests::ScriptedForge;
 
 // Covers: a session whose turn another session's prompt started replies to
 // it with a prompt of its own: that is a hop of their conversation, as a

@@ -37,13 +37,13 @@ use crate::{
         },
         mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerInbox, PeerNotice, PeerTurnEnd},
-        pull_requests::ScriptedForge,
         session_runtime::{HangUntilCancel, SessionEvent, TurnControl},
         starter_report::{ReportKind, StarterReport},
     },
     caller_context::CallerContext,
     grant_limits::Workspaces,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// What every prompt of these tests asks.
 const PROMPT: &str = "hello";

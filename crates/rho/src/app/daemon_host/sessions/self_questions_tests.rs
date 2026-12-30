@@ -17,11 +17,11 @@ use crate::{
             TurnRecord, Word, WordChange, WorkLeft,
         },
         mesh::addressed::Addressed,
-        pull_requests::ScriptedForge,
         session_runtime::HangUntilCancel,
     },
     caller_context::CallerContext,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// What a reporting session's job keeps of a question it asked.
 #[derive(Debug)]

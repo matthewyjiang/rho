@@ -14,13 +14,11 @@ use super::super::{
     test_sessions::{load, prompts_shown, until, Load},
     Sessions,
 };
-use crate::app::{
-    daemon_host::{
-        jobs::{JobRegistry, JobStore},
-        wire::session_to_wire,
-    },
-    pull_requests::ScriptedForge,
+use crate::app::daemon_host::{
+    jobs::{JobRegistry, JobStore},
+    wire::session_to_wire,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// Bounds each wait on an explicit signal; never the way the test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);

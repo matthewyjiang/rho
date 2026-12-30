@@ -95,7 +95,7 @@ use super::{
     vouch,
 };
 use crate::{
-    app::{daemon_http::host_environment, pull_requests::unix_ms},
+    app::{daemon_http::host_environment, unix_ms},
     daemon::reverse::ReverseStream,
 };
 

@@ -48,12 +48,10 @@ use super::{
     unattended::{NotUnattended, OpenedFor},
     LoadedSession, Sessions,
 };
+use crate::app::{daemon_host::wire::session_to_wire, unix_ms};
 #[cfg(test)]
-use crate::app::pull_requests::ScriptedForge;
-use crate::app::{
-    daemon_host::wire::session_to_wire,
-    pull_requests::{unix_ms, ForgeRegistry, PullRequestInbox, PullRequests},
-};
+use rho_pull_requests::ScriptedForge;
+use rho_pull_requests::{ForgeRegistry, PullRequestInbox, PullRequests};
 
 /// The daemon's pull request service, owned by [`Sessions`], and what it
 /// keeps to wake the unloaded sessions its news, or a trigger's run, is for.
@@ -182,7 +180,9 @@ impl Sessions {
     /// `UNLOAD_IDLE_AFTER`).
     pub(in crate::app::daemon_host) async fn poll_pull_requests(&self, reconnect: Duration) {
         tokio::join!(
-            self.pull_requests.service.run(self.stopping.cancelled()),
+            self.pull_requests
+                .service
+                .run(self.stopping.cancelled(), unix_ms),
             self.wake_unloaded(reconnect),
             self.tell_finished(),
             self.report_pull_requests(unix_ms),

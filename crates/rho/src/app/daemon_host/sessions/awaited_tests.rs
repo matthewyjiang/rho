@@ -11,12 +11,12 @@ use crate::{
     app::{
         agent_executor::AgentRunHandle,
         peer_sessions::{PeerTurnEnd, Receipt},
-        pull_requests::ScriptedForge,
         subagent_pool::SubagentPool,
     },
     tools::process::{KeepWarm, ProcessLimits, ProcessRole},
 };
 use rho_other_agents::subagent::{RunState, RunStatus};
+use rho_pull_requests::ScriptedForge;
 
 /// A command that outlives every wait here, in the shell of either platform.
 const LONG_RUNNING_COMMAND: &str = "sleep 300";

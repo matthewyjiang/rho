@@ -9,21 +9,19 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::{
-    app::{
-        daemon_host::{
-            jobs::{JobId, JobRecord, JobRegistry, JobStore},
-            sessions::{
-                open::Workspace,
-                worktree::{Restore, Restored},
-                Pass, Prune, Sessions,
-            },
+    app::daemon_host::{
+        jobs::{JobId, JobRecord, JobRegistry, JobStore},
+        sessions::{
+            open::Workspace,
+            worktree::{Restore, Restored},
+            Pass, Prune, Sessions,
         },
-        pull_requests::ScriptedForge,
     },
     git::test_git::git,
     workspace::ProjectTrust,
     worktree::{Allowed, Start},
 };
+use rho_pull_requests::ScriptedForge;
 
 // Covers: the repositories a session's worktree is added of are those
 // named, by their folders with `/` between parts, each once and in the

@@ -54,7 +54,7 @@ pub(super) struct SessionAssemblyOptions<'a, ExtendTools, Approval, Options> {
     /// The session's A2UI surfaces, when its host's clients draw them.
     pub(crate) surfaces: Option<crate::tools::ui::SurfaceHost>,
     /// The session's side of the daemon's pull request service.
-    pub(crate) pull_requests: Option<crate::app::pull_requests::PullRequestInbox>,
+    pub(crate) pull_requests: Option<rho_pull_requests::PullRequestInbox>,
     /// The session's side of the daemon's triggers.
     pub(crate) triggers: Option<crate::app::triggers::TriggerInbox>,
     /// The session's way to the daemon's browser.

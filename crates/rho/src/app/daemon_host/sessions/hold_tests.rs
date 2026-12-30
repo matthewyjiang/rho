@@ -12,7 +12,7 @@ use crate::app::daemon_host::{
         Entered, LoadedSession, OpenWith, Sessions,
     },
 };
-use crate::app::pull_requests::ScriptedForge;
+use rho_pull_requests::ScriptedForge;
 
 fn new_sessions(home: &TempDir) -> Arc<Sessions> {
     Sessions::new(

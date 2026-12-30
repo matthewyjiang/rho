@@ -27,12 +27,12 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        pull_requests::ScriptedForge,
         triggers::By,
     },
     daemon::Ending,
     tools::workflow_tracker::WorkflowFinishedSnapshot,
 };
+use rho_pull_requests::ScriptedForge;
 
 const GRACE: Duration = Duration::from_secs(60);
 

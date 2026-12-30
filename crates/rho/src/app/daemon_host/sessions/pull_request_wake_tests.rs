@@ -23,11 +23,11 @@ use crate::{
             wire::session_to_wire,
         },
         mesh::addressed::Addressed,
-        pull_requests::{PullRequestInbox, ScriptedForge},
         triggers::By,
     },
     caller_context::CallerContext,
 };
+use rho_pull_requests::{PullRequestInbox, ScriptedForge};
 
 /// A daemon whose pull requests `forge` scripts, with a session that
 /// watches [`TEST_PULL_REQUEST`], its client asking for daemon turns.

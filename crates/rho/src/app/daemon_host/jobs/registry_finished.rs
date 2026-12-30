@@ -9,12 +9,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::JobRegistry;
-use crate::app::{
-    daemon_host::jobs::{
-        unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, Presence, TurnEnd,
-    },
-    pull_requests::Standing,
+use crate::app::daemon_host::jobs::{
+    unix_now_ms, JobEvent, JobId, JobRecord, JobState, JobSubject, Presence, TurnEnd,
 };
+use rho_pull_requests::Standing;
 
 /// What a session's job keeps for [`Work::finished_at`]; every time is in
 /// unix milliseconds.

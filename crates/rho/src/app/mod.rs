@@ -68,7 +68,7 @@ mod plugins_cli;
 mod policy;
 pub(crate) mod prompt_content;
 pub(crate) mod provider_context_report;
-pub(crate) mod pull_requests;
+mod pull_request_news;
 mod push;
 pub(crate) mod question_choices;
 #[cfg(debug_assertions)]
@@ -120,3 +120,13 @@ pub(crate) use session_options::{
     SettingOrigins,
 };
 pub(crate) use session_runtime::SettingChangeError;
+
+pub(crate) fn unix_ms() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}

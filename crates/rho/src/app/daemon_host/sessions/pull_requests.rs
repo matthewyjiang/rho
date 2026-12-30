@@ -40,17 +40,14 @@ use super::{
     store::store_blocking,
     ConfigStore, Sessions,
 };
-use crate::{
-    app::{
-        daemon_host::machine_git::FolderRepos,
-        pull_requests::{
-            checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
-            ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ShowRead,
-            ShowTarget,
-        },
+use crate::{app::daemon_host::machine_git::FolderRepos, session::Session as StoredSession};
+use rho_pull_requests::{
+    ForgesConfig,
+    {
+        checkout::{Looked, Worktree, RESOLVES_AT_ONCE},
+        ForgeRegistry, LinkOrigin, PullRequestError, PullRequests, ReadForges, ShowRead,
+        ShowTarget,
     },
-    config::ForgesConfig,
-    session::Session as StoredSession,
 };
 
 /// The most sessions one `list` names.

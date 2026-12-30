@@ -22,7 +22,7 @@ use super::{
     reopen::parse_session,
     Entered, KeyDigest, LoadedSession, OpenWith, Sessions, TurnTask,
 };
-use crate::app::{bot::Asker, prompt_content::Prompt, pull_requests::unix_ms};
+use crate::app::{bot::Asker, prompt_content::Prompt, unix_ms};
 pub(in crate::app::daemon_host) use install::GuestInstalls;
 use pack::Pack;
 

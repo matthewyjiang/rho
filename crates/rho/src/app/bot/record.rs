@@ -21,7 +21,7 @@ use super::{
     work::Started,
 };
 use crate::{
-    app::{pull_requests::unix_ms, state_file},
+    app::{state_file, unix_ms},
     paths::{BotPlace, BotRoot},
 };
 use uuid::Uuid;

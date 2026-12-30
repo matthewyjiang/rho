@@ -21,10 +21,7 @@ use super::super::{
 };
 use crate::{
     agent::{AgentCapabilities, ToolCapability},
-    app::{
-        daemon_host::jobs::{JobRegistry, JobStore},
-        pull_requests::ScriptedForge,
-    },
+    app::daemon_host::jobs::{JobRegistry, JobStore},
     browser::{
         config::BrowserConfig,
         drive::{PersonTabs, Refused},
@@ -35,6 +32,7 @@ use crate::{
     diagnostics::RuntimeDiagnostics,
     tools::sdk_registry::{AppToolSet, ToolSetOptions},
 };
+use rho_pull_requests::ScriptedForge;
 
 /// A tool set's tabs that hold none, for a session whose person's
 /// actions the tests never carry out. They count the times they were

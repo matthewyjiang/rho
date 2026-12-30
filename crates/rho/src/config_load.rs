@@ -146,7 +146,7 @@ const FILE_ONLY: [FileOnly; 9] = [
         key: "forges",
         label: "Source control forges",
         docs: "/configuration#source-control-forges",
-        encode: |config| non_empty(&config.forges, super::ForgesConfig::is_empty),
+        encode: |config| non_empty(&config.forges, rho_pull_requests::ForgesConfig::is_empty),
     },
     FileOnly {
         key: "prompt_templates",

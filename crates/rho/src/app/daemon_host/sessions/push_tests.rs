@@ -15,9 +15,9 @@ use crate::app::{
         },
     },
     daemon_http::devices,
-    pull_requests::ScriptedForge,
     push::{Push, Sent},
 };
+use rho_pull_requests::ScriptedForge;
 
 /// The device names the daemon's pushes would go to now.
 fn pushed_to(sessions: &Sessions) -> Vec<String> {

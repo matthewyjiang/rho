@@ -31,7 +31,6 @@ use crate::{
         lost_processes::LostKind,
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
-        pull_requests::PullRequestInbox,
         self_questions::AnswerInbox,
         session_runtime::{BackgroundWait, SessionRuntime},
         subagent_manager::{BackgroundChild, SubagentManager},
@@ -44,6 +43,7 @@ use crate::{
     },
 };
 use rho_other_agents::subagent::RunState;
+use rho_pull_requests::PullRequestInbox;
 use rho_workflow::{RunLifecycle, WorkflowOutcome};
 
 /// A loaded session's background work, read without its runtime's lock.

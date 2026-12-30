@@ -81,7 +81,6 @@ use crate::{
         lost_work::LostInbox,
         peer_sessions::PeerInbox,
         policy::AppPolicy,
-        pull_requests::PullRequestInbox,
         session_assembly::{ApprovalInputs, SessionApproval},
         session_events::{runtime_model, LinkSources},
         session_runtime::{ApprovalPolicy, ModeMove, QuestionSupport, SameMode, SessionPermission},
@@ -111,6 +110,7 @@ use rho_other_agents::{
     permission::PermissionMode,
     run_artifacts::AttachmentEvent,
 };
+use rho_pull_requests::PullRequestInbox;
 
 mod calls;
 mod cards;

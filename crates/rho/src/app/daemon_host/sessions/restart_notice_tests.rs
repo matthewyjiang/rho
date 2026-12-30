@@ -16,10 +16,10 @@ use crate::{
         },
         mesh::addressed::Addressed,
         peer_sessions::{PeerEvent, PeerNotice},
-        pull_requests::ScriptedForge,
     },
     caller_context::CallerContext,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// How the session that reports to the starter stands as the daemon starts.
 #[derive(Debug)]

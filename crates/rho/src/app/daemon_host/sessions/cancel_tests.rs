@@ -27,11 +27,11 @@ use crate::{
         bot::Asker,
         daemon_host::wire::session_to_wire,
         prompt_content::{Prompt, PromptContext},
-        pull_requests::ScriptedForge,
     },
     caller_context::CallerContext,
     daemon::Ending,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// Bounds each wait on the daemon's own tasks; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(10);

@@ -25,11 +25,11 @@ use crate::{
             },
             wire::session_to_wire,
         },
-        pull_requests::ScriptedForge,
     },
     git::test_git::git,
     workspace::TRUST_PROJECT_HOOKS_ENV,
 };
+use rho_pull_requests::ScriptedForge;
 
 /// A daemon whose bot asks its person for work in the Git project `shop`,
 /// while the user's hooks file has a wrong blocking hook.

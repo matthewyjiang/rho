@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::{
-    config::{ConfigError, ForgeProgram, ProviderEndpointConfig},
+    config::{ConfigError, ProviderEndpointConfig},
     program_run::{run_within, RunFailure, RunLimits, RESTARTING},
 };
 use rho_host_process::user_login::{Origin, UserLogin};
@@ -37,6 +37,7 @@ use rho_other_agents::{
     client_variables::ClientVariables,
     executable::{find_on, is_executable_file},
 };
+use rho_pull_requests::ForgeProgram;
 
 /// A credential command's limits: a credential is far smaller than 64 KiB.
 pub(crate) const CREDENTIAL_LIMITS: RunLimits = RunLimits {

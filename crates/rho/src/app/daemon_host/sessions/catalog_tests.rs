@@ -14,8 +14,8 @@ use crate::app::daemon_host::{
     },
     wire::session_to_wire,
 };
-use crate::app::pull_requests::ScriptedForge;
 use rho_other_agents::subagent::{self, RunState, RunStatus};
+use rho_pull_requests::ScriptedForge;
 
 /// Bounds each wait on an explicit signal; never the way a test syncs.
 const TEST_BUDGET: Duration = Duration::from_secs(5);
